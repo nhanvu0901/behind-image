@@ -71,6 +71,14 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-11-28 (afternoon): Arnolfini, new narration (each point at most twice), rings, Opus 5.5 High on the API key
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (913,477,886 bytes, 11:09). Project
+  `arnolfini-v3`, visual path, code `5e0314d`. New outline and narration (8 chapters, 1,690 words) under the fifth
+  voice principle; new voice; visual script (119 moments), review, music by Opus 5.5 High through the Anthropic API key.
+  The previous video is kept as "(27-11 old narration)".
+- **Measured:** -14.1 LUFS, peak -1.3 dB; the narration checks found no point said more than twice; see the scorecard.
+- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
+
 ### 2026-11-27 (afternoon): Arnolfini, the unified pipeline, Opus 5.5 High
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (793,634,581 bytes, 11:13). Project
   `arnolfini-v3` on the visual path, code `8763389`. Visual script (126 moments), pictures, viewer review (2 rounds)
