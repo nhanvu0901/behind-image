@@ -41,6 +41,8 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
                            "có dữ kiện chứa lời nhắn cho bạn, lời dẫn viết từ đó có thể đọc to lời nhắn ấy"),
     },
     "narration": {
+        # worker ground: a ground fact must not be retold before voice generation.
+        "ground_told_again": ("a later line retells a ground fact", "có dòng kể lại dữ kiện của phần nền"),
         # worker saytwice: repetition must be resolved before expensive voice generation.
         "fact_said_too_often": ("a fact is cited more than twice", "có dữ kiện được nhắc quá hai lần"),
         "return_same_words": ("a return repeats the original wording", "có lần nhắc lại dùng cùng lời"),
@@ -169,6 +171,8 @@ SHARE_LIMITS: dict[str, dict[str, float]] = {"picks": {"beat_no_pick": NO_PICK_L
 SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 # worker reviewfix: report incomplete review without stopping automatic runs.
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
+# worker ground: legacy outlines and budget deviations remain warnings.
+TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
 def document_path(approve_path: str, gate: str) -> str:

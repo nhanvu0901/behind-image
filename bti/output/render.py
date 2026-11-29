@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from . import words
 
-ROLE_WORD = {"cold_open": "mở đầu", "chapter": "chương", "closing": "kết"}
+ROLE_WORD = {"cold_open": "mở đầu", "ground": "Nền", "chapter": "chương", "closing": "kết"}
 CERTAINTY_WORD = {"established": "chắc chắn", "likely": "có thể đúng", "disputed": "còn tranh cãi"}
 
 

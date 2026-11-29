@@ -149,6 +149,7 @@ def test_sentence_profile_is_information():
 
 def test_outline_validation():
     o = make_outline()
+    o.chapters[1].role = "ground"
     assert validate.blocking(validate.validate_outline(o)) == []
     o.thesis, o.chapters[0].title, o.chapters[1].word_budget = "", "", 0
     o.chapters.append(type(o.chapters[0])("c01", "chapter", "dup", False, "", 10))
@@ -168,6 +169,7 @@ def test_outline_source_excluded(tproj):
     save_options(tproj, {"exclude": ["hodge_aid"]})
     b = build_brief(tproj)
     o = make_outline()
+    o.chapters[1].role = "ground"
 
     # Fact cites one excluded source and one active source -> warning "source_excluded"
     o.facts[0].sources = ["PAY-01", "HOD-01"]

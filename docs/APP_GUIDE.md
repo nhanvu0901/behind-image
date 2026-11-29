@@ -754,3 +754,6 @@ tab kiểm tra cũng cảnh báo nếu đến cuối cảnh vùng được nhắ
 (`camera_off_region`) hoặc máy quay tới chi tiết quá muộn (`thing_arrives_late`).
 
 Khi một người, vị thánh hoặc đồ vật được gọi tên lần đầu và đang hiện trên hình, bản dựng cần hiện tên ở dải dưới. Nếu danh tính còn chưa chắc, dòng nhỏ giữ cách nói thận trọng của lời dẫn; với hình mượn, dòng nhỏ có thể ghi thông tin tác phẩm có trong hồ sơ.
+
+<!-- worker ground -->
+Phần Nền là chương thứ hai, kể đầy đủ các dữ kiện làm nền cho câu hỏi. Kiểm tra báo thiếu phần Nền (`ground_missing`), ngân sách ngoài 8–18% (`ground_budget`), hoặc dữ kiện mở đầu chỉ được kể lại ở 40% cuối (`ground_fact_late`). Một dòng sau phần Nền chỉ dẫn dữ kiện của phần này, hoặc dài hơn 30 từ khi dẫn lại, được báo `ground_told_again`; hãy giữ lần nhắc ngắn và thêm ý mới.

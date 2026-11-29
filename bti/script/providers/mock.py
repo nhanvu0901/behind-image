@@ -72,7 +72,7 @@ def _mock_outline(user: str, retry: bool) -> str:
         paras = [("PAY-01", "The picture rewards a long look.")]
     title = (re.search(r"^Title: (.+)$", user, re.M) or [0, "the painting"])[1]
     details = re.findall(r"^(D\d+) (.+?)  \[", user, re.M)
-    chap_titles = ["COLD OPEN", "THE MERCHANT CITY", "THE ROOM", "THE MIRROR", "TWO READINGS", "CLOSING"]
+    chap_titles = ["COLD OPEN", "THE GROUND", "THE ROOM", "THE MIRROR", "TWO READINGS", "CLOSING"]
     n = len(chap_titles)
     chunk = max(1, len(paras) // 8)
     facts, certs = [], ["established", "likely", "disputed", "established"]
@@ -86,14 +86,14 @@ def _mock_outline(user: str, retry: bool) -> str:
         facts.append(line)
     b0 = min(130, max(70, round(target * 0.06))) if target >= 700 else round(target * 0.10)
     rem = max(target - b0, 1)
-    weights = (0.19, 0.20, 0.22, 0.22, 0.17)
+    weights = (0.13, 0.21, 0.22, 0.23, 0.21)
     budgets = [b0] + [round(rem * w) for w in weights]
     L = ["Here is the outline.", "", "```", "OUTLINE", "", f"THESIS: What is {title} really showing, and how much of it can the sources prove?", "",
          "HOOKS", f"h1: Look at the mirror on the back wall of {title}, and ask who is standing in it.",
          "h2: Most people call this a wedding portrait, but almost nothing in the room says so.",
          "h3: A painter signed his name above a mirror as if he were a witness.", "HOOK CHOICE: h1", "", "FACTS"] + facts + ["", "CHAPTERS"]
     for i, t in enumerate(chap_titles):
-        role = "cold_open" if i == 0 else "closing" if i == n - 1 else "chapter"
+        role = "cold_open" if i == 0 else "ground" if i == 1 else "closing" if i == n - 1 else "chapter"
         fs = ", ".join(f"f{(i + k) % 8 + 1:02d}" for k in range(2))
         show = "; ".join(filter(None, [details[i][0] if i < len(details) else "", "the whole painting" if i in (0, n - 1) else "a detail of the room"]))
         L += [f"## c{i + 1:02d} {t}", f"ROLE: {role}", f"CARD: {'no' if i == 0 else 'yes'}", f"BUDGET: {budgets[i]}",

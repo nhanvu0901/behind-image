@@ -111,3 +111,8 @@ def test_saytwice_warnings_stop_automatic_narration_approval():
         assert code in checks.STOPS['narration']
         verdict = checks.vet('narration', [{'level': 'warning', 'code': code, 'message': 'repeat'}])
         assert verdict[0] == 'warning' and verdict[1][0]['code'] == code
+
+
+def test_ground_return_stops_automatic_narration_approval():
+    verdict = checks.vet('narration', [{'level': 'warning', 'code': 'ground_told_again', 'message': 'repeat'}])
+    assert verdict[0] == 'warning' and verdict[1][0]['code'] == 'ground_told_again'
