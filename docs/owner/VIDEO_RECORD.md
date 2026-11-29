@@ -45,6 +45,12 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   ONE consistent rule for when each is used (11-28). A ring on a thing that already fills the view, a ring in the
   middle of a line of writing and one ring for a list of three were judged wrong; the ring round the lit candle was right.
 
+**Feeling** (added 2026-11-29)
+- The narration must carry feeling toward the work; a hedged, calculated conclusion "feels no emotion toward the art"
+  and sounds machine-made. Measured on the 11-29 narration: 19.9 hedging words per 1,000 against 4.1 in the
+  competitor's video of the same painting, and 22 scorekeeping words (lean, tip, weigh, evidence). Research:
+  `docs/research/2026-11-29-emotion-in-narration-corpus.md` and `-web.md`.
+
 **Repetition** (added 2026-11-27)
 - A fact said again and again "sound AI" ("the second wife and non is recorded we repeated this too much").
 - Who the main subject is belongs at the start, told once: a late chapter that asks "So who are these two?" and tells
@@ -96,6 +102,10 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
     It is mentioned but it is not being seen so it's kind of confusing for the viewer."
   - "in 08:17 we darken the wrong object confusing as well" (the dim round half of the mirror frame on "Details this
     tiny can carry an argument").
+- **NOT GOOD (owner, 2026-11-29, later):** "I still feel the narration a bit AI, 'In our view the memorial weighs a
+  little more, but beyond the paint itself the evidence simply stops.' dont make such complicated conclusion like
+  this, feel no emotion toward the art, make it more emotion"; and on method: "look at the pipeline at overall before
+  making conclusion".
 - **Found while analysing (mine):** the candle clause lasts 1.8 s, under the 2.5 s shot floor, so its moment was joined
   into the mirror shot, whose dim was still on: the candle is named while it is darkened. At 8:17 the script asked for
   a pointer on a general sentence, against its instruction, and nothing checks that.
