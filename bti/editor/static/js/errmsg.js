@@ -1034,3 +1034,15 @@ export const POINTSEQ_SENTENCES = {
 };
 export const POINTSEQ_CODES = Object.keys(POINTSEQ_SENTENCES);
 Object.assign(BUILD, POINTSEQ_SENTENCES);
+// worker narrcheck: observational narration measures.
+export const NARRCHECK_SENTENCES = {
+  softener_density: (i) => `Dòng ${w(i.beat)} có nhiều từ rào đón: “${i.sentence || ''}”. Hãy bỏ từ không cần thiết.`,
+  softener_stack: (i) => `Dòng ${w(i.beat)} dùng nhiều từ rào đón trong một câu: “${i.sentence || ''}”. Hãy giữ tối đa một từ cần thiết.`,
+  ledger_words: (i) => `Dòng ${w(i.beat)} dùng từ cân đo: “${i.sentence || ''}”. Hãy nói bằng hình ảnh cụ thể.`,
+  instruction_echo: (i) => `Dòng ${w(i.beat)} lặp lời hướng dẫn “${i.found || ''}”. Hãy viết lại bằng lời mới.`,
+  too_many_things: (i) => `Dòng ${w(i.beat)} có thể nhắc quá nhiều thứ quá nhanh: “${i.sentence || ''}”. Hãy tách câu hoặc giảm số hình.`,
+  opener_repeated: (i) => `Dòng ${w(i.beat)} mở câu bằng So hoặc Or quá nhiều: “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
+  belief_twice: (i) => `Dòng ${w(i.beat)} nhắc điều người kể tin ở nhiều chương: “${i.sentence || ''}”. Hãy giữ ở một chương.`,
+};
+export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
+Object.assign(BUILD, NARRCHECK_SENTENCES);

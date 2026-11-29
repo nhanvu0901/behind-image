@@ -49,6 +49,7 @@ def agent(client, world, tmp_path, monkeypatch):
     # worker saytwice: preserve the fixed beat ids used by the picture-agent fake.
     from bti.script import generate
     monkeypatch.setattr(generate, "repetition_repairs", lambda *args: {})
+    monkeypatch.setattr(generate, "voice_issues", lambda *args: [])
     world.build("voiced")
     add_main_painting(client)
     (tmp_path / "work").mkdir()

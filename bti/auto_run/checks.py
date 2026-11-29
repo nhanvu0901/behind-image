@@ -170,6 +170,12 @@ SHARE_LIMITS: dict[str, dict[str, float]] = {"picks": {"beat_no_pick": NO_PICK_L
 # the number a share is of: "lines" (the lines of the narration, the default) or "outside" (the lines about something outside the painting)
 SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 # worker reviewfix: report incomplete review without stopping automatic runs.
+# worker narrcheck: measure on multiple paintings before considering a gate.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
+    "softener_density", "softener_stack", "ledger_words", "instruction_echo",
+    "too_many_things", "opener_repeated", "belief_twice",
+})
+
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
 # worker ground: legacy outlines and budget deviations remain warnings.
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})

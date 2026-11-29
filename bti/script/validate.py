@@ -6,6 +6,7 @@ Errors block approval. Warnings and info never do.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from . import cold_open, sourcenames
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
@@ -311,6 +312,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                 for f in b.facts:
                     if f not in known:
                         out.append(issue("warning", "unknown_fact", f"Beat {b.id} cites fact {f}, which is not in the outline.", **where))
+    out.extend(voice_issues(n))
     out.extend(repetition_issues(n, brief))
     out.extend(ground_repetition_issues(n, outline))
     target = outline.target_words if outline else 0
@@ -384,3 +386,67 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
 
 def blocking(issues: list[dict]) -> list[dict]:
     return [i for i in issues if i["level"] == "error"]
+
+# narrcheck: observational measures; these never block approval or automatic runs.
+def voice_issues(n: Narration) -> list[dict]:
+    from .stats import LEDGER_RE, WORD_RE, voice_counts
+    rows = [(c, b, s) for c in n.chapters for b in c.beats for s in sentences(b.text)]
+    out = []
+    def add(code, c, b, s, fix, **extra):
+        out.append(issue('warning', code, f'{c.id}/{b.id}: "{s}". {fix}', chapter=c.id, beat=b.id, sentence=s, **extra))
+    total = sum(count_words(b.text) for c in n.chapters for b in c.beats)
+    ranked = sorted(((voice_counts(s)[0], c, b, s) for c, b, s in rows), key=lambda x: -x[0])
+    soft = sum(x[0] for x in ranked)
+    if total and soft * 1000 / total > 9:
+        for count, c, b, s in ranked[:10]:
+            if count:
+                add('softener_density', c, b, s, f'{soft * 1000 / total:.1f} softeners per 1000 words; remove unnecessary hedges and state supported facts plainly.', count=count)
+    so = [(c,b,s) for c,b,s in rows if re.match(r'^\W*so\b', s, re.I)]
+    beliefs = [(c,b,s) for c,b,s in rows if re.search(r'\b(?:i (?:think|believe|suspect)|we (?:think|believe|lean)|in our view)\b', s, re.I)]
+    belief_chapters = {c.id for c,b,s in beliefs}
+    prompt_runs = _instruction_runs()
+    for c,b,s in rows:
+        count = voice_counts(s)[0]
+        if count >= 2: add('softener_stack', c,b,s, 'Use at most one necessary softener.', count=count)
+        found = LEDGER_RE.findall(s)
+        if found: add('ledger_words', c,b,s, 'Replace bookkeeping words with a concrete, plain observation.', found=found)
+        words = WORD_RE.findall(s)
+        lowered = [w.lower() for w in words]
+        spans = []
+        for i in range(len(words) - 5):
+            best = i
+            for source, pos in prompt_runs.get(tuple(lowered[i:i+6]), []):
+                length = 6
+                while i + length < len(words) and pos + length < len(source) and lowered[i + length] == source[pos + length]:
+                    length += 1
+                best = max(best, i + length)
+            if best > i and not any(a <= i and best <= z for a, z in spans):
+                spans.append((i, best))
+        for a,z in spans:
+            add('instruction_echo', c,b,s, 'Rewrite the borrowed instruction in fresh words.', found=' '.join(words[a:z]))
+        if (len(so) > 4 and (c,b,s) in so) or re.match(r'^\W*or\b', s, re.I):
+            add('opener_repeated', c,b,s, 'Vary sentence openings; do not start with Or.')
+        if len(belief_chapters) > 1 and (c,b,s) in beliefs:
+            add('belief_twice', c,b,s, 'State the narrator’s belief in only one chapter.')
+        clauses = s.split(',')
+        if c.role == 'cold_open' and len(clauses) >= 3 and (sum(count_words(x) < 7 for x in clauses) >= 3 or sum(count_words(x) <= 8 for x in clauses) >= 2):
+            add('too_many_things', c,b,s, 'Give each visible thing enough time, in separate sentences.')
+    for c in n.chapters:
+        for b in c.beats:
+            parts = [part.strip() for item in b.show for part in item.split(';') if part.strip()]
+            if len(parts) > len(sentences(b.text)) and count_words(b.text) < 8 * len(parts):
+                add('too_many_things', c,b,b.text, 'Give the pictured things more time or simplify the show hints.', parts=len(parts))
+    return out
+
+
+@lru_cache(maxsize=1)
+def _instruction_runs():
+    from pathlib import Path
+    from .stats import WORD_RE
+    prompt_dir = Path(__file__).resolve().parents[2] / 'prompts'
+    runs = {}
+    for path in prompt_dir.glob('*.md'):
+        words = [x.lower() for x in WORD_RE.findall(path.read_text(encoding='utf-8'))]
+        for i in range(len(words)-5):
+            runs.setdefault(tuple(words[i:i+6]), []).append((words, i))
+    return runs

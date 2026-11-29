@@ -18,7 +18,7 @@ from .runner import Job, JobError
 from .stats import WPS_DEFAULT, count_words
 from .store import (NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
                     save_narration, save_outline, script_dir, script_lock)
-from .validate import markup_in, outline_gate, repetition_issues, ground_repetition_issues
+from .validate import markup_in, outline_gate, repetition_issues, ground_repetition_issues, voice_issues
 
 PER_CALL_TIMEOUT = 300.0
 
@@ -292,6 +292,9 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
 
     # worker saytwice: one repair round after all selected chapters are written.
     repairs = repetition_repairs(narr, brief, outline)
+    for problem in voice_issues(narr):
+        cid = problem["chapter"]
+        repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
     repaired = []
     for cid in [c.id for c in outline.chapters if c.id in repairs and c.id in want]:
         if job.cancel.is_set():
