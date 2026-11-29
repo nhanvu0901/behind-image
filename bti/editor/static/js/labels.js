@@ -1116,10 +1116,23 @@ export const SCORECARD_LABELS = {
   col: { metric: 'Chỉ số', value: 'Kết quả', target: 'Mục tiêu', status: 'Đánh giá' },
   status: { ok: 'Đạt', warn: 'Ngoài mục tiêu', na: 'Chưa xuất' },
   summary: (passed, total, failed) => (failed ? `${passed}/${total} mục đạt · ${failed} mục cần xem` : `${passed}/${total} mục đạt`),
+  // pointrule: requested versus drawn pointer counts.
+  pointerCounts: (asked, drawn, missed) => `${asked} yêu cầu, ${drawn} đã vẽ, ${missed} chưa đạt`,
+  pointerReason: {
+    outside: 'Vùng nằm ngoài khung hình.', person: 'Vùng là người hoặc một phần cơ thể.',
+    fills: 'Vùng chiếm khung hình; camera đã chỉ vào vùng này.', read: 'Hộp đọc đã chỉ vào vùng này.',
+    repeat: 'Vùng đã được chỉ hai lần.', timing: 'Không đủ thời gian trong ranh giới cảnh.',
+    group: 'Một vùng khác trong cùng danh sách không thể hiện.', device_overlap: 'Dấu chỉ trùng thời gian với một thiết bị khác.',
+    group_mixed_devices: 'Danh sách cần nhiều loại dấu chỉ cùng lúc.', unknown: 'Không tìm thấy dấu chỉ hoặc lý do bỏ qua.',
+  },
   sheetsTitle: 'Tờ ảnh tổng hợp',
   sheetsHint: 'Bấm vào từng tờ ảnh để mở kích thước đầy đủ.',
   sheetTile: (n, a, b) => (a != null && b != null ? `Tờ ${n} (cảnh ${a}–${b})` : `Tờ ${n}`),
   metric: {
+    // pointrule: C6 pointer scorecard lines.
+    pointer_not_enclosing: 'Vòng tròn chưa bao hết vùng được chỉ',
+    pointer_off_word: 'Dấu chỉ lệch thời điểm đọc',
+    pointers_asked_vs_drawn: 'Dấu chỉ yêu cầu và đã vẽ',
     // mapnames: text visible in the exported video.
     vietnamese_on_screen: 'Chữ tiếng Việt trên màn hình',
     small_painting_share: 'Tranh chính nhỏ giữa hai dải đen',

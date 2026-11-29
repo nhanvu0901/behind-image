@@ -675,7 +675,7 @@ def compute_metrics(
     export_rev: str | None = None,
     style_root: Path | None = None,
 ) -> dict:
-    """Compute all 12 phase-0 scorecard metrics for `project_dir`."""
+    """Compute the quality scorecard metrics for `project_dir`."""
     pdir = Path(project_dir)
     if sb is None:
         sb = _read_json(pdir / "storyboard.json")
@@ -717,6 +717,9 @@ def compute_metrics(
         _metric_loudness(audio, tgt),
         _metric_pause_vs_speech(audio, tgt),
     ]
+    if visual is not None:
+        from .pointer import pointer_metrics
+        metrics.extend(pointer_metrics(sb, visual, timing or {}, picks or {}))
     passed = sum(1 for m in metrics if m["ok"] is True)
     failed = sum(1 for m in metrics if m["ok"] is False)
     na = sum(1 for m in metrics if m["ok"] is None)

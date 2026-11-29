@@ -21,6 +21,13 @@ METRIC_LABEL: dict[str, str] = {
     "pause_vs_speech": "Độ chênh nhạc trong khoảng lặng so với lời nói",
 }
 
+# pointrule: scorecard labels for the three C6 checks.
+METRIC_LABEL.update({
+    "pointer_not_enclosing": "Vòng tròn chưa bao hết vùng được chỉ",
+    "pointer_off_word": "Dấu chỉ lệch thời điểm đọc",
+    "pointers_asked_vs_drawn": "Dấu chỉ yêu cầu và đã vẽ",
+})
+
 STEP_VI: dict[str, str] = {
     "outline": "Lập dàn ý",
     "narration": "Viết lời dẫn",
@@ -60,6 +67,8 @@ def _fmt_value(m: dict) -> str:
     k, v = m.get("key"), m.get("value")
     if v is None:
         return "Chưa có (chưa xuất video)" if k in ("loudness", "pause_vs_speech") else "Chưa có dữ liệu"
+    if k == "pointers_asked_vs_drawn":
+        return "%d yêu cầu, %d đã vẽ, %d chưa đạt" % (m.get("asked", 0), m.get("drawn", 0), v)
     if k == "small_painting_share":
         return "%s (%s giây / %d cảnh)" % (_pct(v, 1), words.num(m.get("seconds"), 1), m.get("shot_count") or 0)
     if k == "marks_per_minute":
@@ -196,6 +205,14 @@ def scorecard_md(sc: dict, title: str = "") -> str:
                 for it in under:
                     L.append("- Cảnh `%s` (%s): chỉ dài %s giây (dưới 3 giây)" % (it.get("shot"), words.clock(it.get("time")), words.num(it.get("duration"), 2)))
                 L.append("")
+            continue
+        if key == "pointers_asked_vs_drawn" and items:
+            has_details = True
+            L.append("### Những dấu chỉ chưa vẽ")
+            L.append("")
+            for it in items:
+                L.append("- %s (%s): %s" % (it.get("region"), words.clock(it.get("time")), it.get("message")))
+            L.append("")
             continue
         if m.get("ok") is False and items:
             has_details = True

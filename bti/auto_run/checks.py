@@ -249,6 +249,17 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
     }
     metrics = scorecard.get("metrics")
     metrics = [m for m in metrics if isinstance(m, dict)] if isinstance(metrics, list) else []
+    # pointrule: a valid dimming shape is not an oversized white ring.
+    adjusted = []
+    for metric in metrics:
+        if metric.get("key") == "biggest_mark":
+            items = metric.get("items") or []
+            dimmed = [item for item in items if item.get("technique") in ("HI-01", "X-HI-01")]
+            if dimmed:
+                metric = {**metric, "items": [item for item in items if item not in dimmed],
+                          "over_30_count": max(0, (metric.get("over_30_count") or 0) - len(dimmed))}
+        adjusted.append(metric)
+    metrics = adjusted
     missing = set(labels) - {m.get("key") for m in metrics}
     if missing:
         hard.append({"code": "validation_failed", "level": "warning", "metric": "scorecard",
@@ -286,4 +297,16 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
                      "message": "Vietnamese text is visible or has not been checked.",
                      "why": "Vietnamese text is visible or has not been checked",
                      "why_vi": "Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra."})
+    # pointrule: each C6 scorecard line is a storyboard gate.
+    descriptions = {
+        "pointer_not_enclosing": "Vòng tròn chưa bao hết vùng được chỉ.",
+        "pointer_off_word": "Dấu chỉ lệch thời điểm đọc.",
+        "pointers_asked_vs_drawn": "Có dấu chỉ được yêu cầu nhưng chưa được vẽ.",
+    }
+    by_key = {m.get("key"): m for m in metrics}
+    for key, description in descriptions.items():
+        metric = by_key.get(key)
+        if metric is None or metric.get("ok") is not True:
+            hard.append({"code": "validation_failed", "metric": key, "level": "warning",
+                         "message": description, "why": key, "why_vi": description})
     return hard, other
