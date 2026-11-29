@@ -1317,3 +1317,10 @@ Object.assign(CODE, { chapter_not_in_outline: 'Chương không có trong dàn ý
 
 // worker ground: structure and repetition checks.
 Object.assign(CODE, { ground_missing: 'Thiếu phần Nền', ground_budget: 'Độ dài phần Nền chưa phù hợp', ground_fact_late: 'Dữ kiện được kể quá muộn', ground_told_again: 'Kể lại phần Nền' });
+
+// worker pointseq: pointer word check and viewer-review named_not_seen label.
+export const CODE_POINTSEQ = {
+  point_word_not_name: 'Từ đặt dấu chỉ không gọi tên vật',
+  review_named_not_seen: 'Không thấy rõ vật được gọi tên',
+};
+Object.assign(CODE, CODE_POINTSEQ);

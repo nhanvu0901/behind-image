@@ -35,3 +35,32 @@ def window(words, shot_start, shot_end, sentence_end, hard_end, config):
     if beginning > first or stop + 1e-9 < needed or stop > beginning + maximum + 1e-9:
         return None
     return [round(beginning if t == first else t, 6) for t in words], round(stop, 6)
+
+
+def dim_contains_box(center: tuple[float, float], rx: float, ry: float, shape: str,
+                     box: tuple[float, float, float, float]) -> bool:
+    """True when all four corners of `box` sit inside the lit `X-HI-01` shape."""
+    cx, cy = float(center[0]), float(center[1])
+    rx_val = max(1e-6, float(rx))
+    ry_val = max(1e-6, float(ry))
+    for x, y in ((box[0], box[1]), (box[2], box[1]), (box[0], box[3]), (box[2], box[3])):
+        if shape == "rect":
+            if abs(x - cx) > rx_val + 1e-6 or abs(y - cy) > ry_val + 1e-6:
+                return False
+        else:
+            if ((x - cx) / rx_val) ** 2 + ((y - cy) / ry_val) ** 2 > 1.0 + 1e-6:
+                return False
+    return True
+
+
+def ring_hits_box(center: tuple[float, float], radius: float, box: tuple[float, float, float, float]) -> bool:
+    """True when a circle centered at `center` with `radius` overlaps `box`."""
+    nx = min(max(float(center[0]), float(box[0])), float(box[2]))
+    ny = min(max(float(center[1]), float(box[1])), float(box[3]))
+    return ((float(center[0]) - nx) ** 2 + (float(center[1]) - ny) ** 2) <= float(radius) ** 2 + 1e-6
+
+
+def box_inside_box(inner: tuple[float, float, float, float], outer: tuple[float, float, float, float]) -> bool:
+    """True when `inner` lies completely inside `outer`."""
+    return (float(outer[0]) - 1e-6 <= float(inner[0]) and float(inner[2]) <= float(outer[2]) + 1e-6
+            and float(outer[1]) - 1e-6 <= float(inner[1]) and float(inner[3]) <= float(outer[3]) + 1e-6)

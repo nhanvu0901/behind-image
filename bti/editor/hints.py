@@ -369,6 +369,11 @@ HINTS.update({
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
 })
 
+# worker pointseq: pointer word check.
+HINTS.update({
+    "point_word_not_name": _t("after_fix", "Move the pointer to the spoken word that names the region (or remove the pointer on a general or idea moment), then save the visual script again."),
+})
+
 
 # One source for the codes the operations routes share with the rest of the API: their table (bti/ops/errors.py) wins, and an
 # operations error carries exactly this sentence (it takes it from the same table), so the two cannot drift. tests/state checks it.

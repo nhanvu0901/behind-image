@@ -8,7 +8,7 @@ Read `inputs/narration.json` and `inputs/timing.json` for every line, sentence, 
 
 ## How to think about a moment
 
-1. **One moment, one subject.** A moment is a sentence or a clause, usually three to seven seconds of speech and never under 1.5 seconds, inside one line. Cover every word in order, without gaps or overlaps. For each sentence ask: what is this about, and what does the viewer want to see right now? Where a sentence turns from one thing to another, start a new moment at the turn.
+1. **One moment, one subject.** A moment is a sentence or a clause, usually three to seven seconds of speech and never under 2.5 seconds, inside one line. A clause shorter than that cannot have a view of its own: make it one moment with its neighbour, and give that moment a view that holds the things of both, with a pointer on each at its own word. Cover every word in order, without gaps or overlaps. For each sentence ask: what is this about, and what does the viewer want to see right now? Where a sentence turns from one thing to another, start a new moment at the turn.
 2. **Show the subject itself.**
    - *A person the sentence is about:* their face or figure (a head or bust region; make one when the painting only has the whole figure). Never a hand, a garment or an object while the person is being introduced or their identity or fate is discussed. Why: a hand on screen while a man is being named was the owner's strongest complaint.
    - *A thing in the painting:* a region that frames that thing. A sentence that lists several visible things is one moment whose region holds them all.
