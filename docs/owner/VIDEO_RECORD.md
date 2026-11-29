@@ -41,9 +41,14 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 **Pointers** (added 2026-11-27)
 - The white circle that draws on a thing as it is named is wanted ("we lost the white circle animation for example
   when talk about the candle"); what was wrong on 11-26 was its size and where it was put, not the device.
+- Two pointing devices exist, the white circle and the dimmed background that leaves the thing normal; the owner wants
+  ONE consistent rule for when each is used (11-28). A ring on a thing that already fills the view, a ring in the
+  middle of a line of writing and one ring for a list of three were judged wrong; the ring round the lit candle was right.
 
 **Repetition** (added 2026-11-27)
 - A fact said again and again "sound AI" ("the second wife and non is recorded we repeated this too much").
+- Who the main subject is belongs at the start, told once: a late chapter that asks "So who are these two?" and tells
+  it again "repeated the intro" and comes "this far in video" (11-28).
 
 **Camera and pace**
 - No zooming out and back in on the same frame: "just keep it, keep the first" (11-21).
@@ -77,7 +82,18 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   voice principle; new voice; visual script (119 moments), review, music by Opus 5.5 High through the Anthropic API key.
   The previous video is kept as "(27-11 old narration)".
 - **Measured:** -14.1 LUFS, peak -1.3 dB; the narration checks found no point said more than twice; see the scorecard.
-- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
+- **NOT GOOD (owner, 2026-11-28):**
+  - "the map got vietnamese word in it" (labels "Bản đồ Lucca", "Bản đồ Brugge"; cause in code, not in a prompt).
+  - Narration, chapter 7: "So who are these two? The oldest inventory entry for this panel calls the man Hernoul le
+    Fin ... Giovanni married Costanza Trenta in 1426": "This repeated the intro, and wait this far in video to tell
+    who the main subject is?"
+  - Rings: "there are only one animation of the white circle is use correct which is the candle the rest is wrong".
+- **WANTS (owner, 2026-11-28):** one consistent rule for the two pointing animations, the white circle and "change
+  the color background to dark and keep the object normal to highlight the object": "the rules of it are inconsistent
+  and we need to think of a unified rule that is more consistent".
+- **Found while analysing (mine):** the narration check did report two repetition warnings on this narration (`f10`
+  in three lines, the same words in two lines about the inscription) and I told the owner it reported none; of six
+  pointer targets the script asked for, one was drawn; four of the five rings came from a rule of the composer.
 
 ### 2026-11-27 (afternoon): Arnolfini, the unified pipeline, Opus 5.5 High
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (793,634,581 bytes, 11:13). Project
