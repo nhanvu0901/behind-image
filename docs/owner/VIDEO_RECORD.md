@@ -91,6 +91,11 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - **WANTS (owner, 2026-11-28):** one consistent rule for the two pointing animations, the white circle and "change
   the color background to dark and keep the object normal to highlight the object": "the rules of it are inconsistent
   and we need to think of a unified rule that is more consistent".
+- **Decided (owner, 2026-11-28 evening):** yes to the ground chapter straight after the cold open; yes to the one
+  pointer rule (ring for a small thing, dimmed background for a larger or long one, nothing when it fills the view,
+  always at the naming word); "no need" for a pointer on people; and on the orange at 4:12: "seem redundant since
+  before the narrative talk about the orange ... out of nowhere, when we talk about orange in general, they zoom in
+  to that and circle the orange. That doesn't make any sense."
 - **Found while analysing (mine):** the narration check did report two repetition warnings on this narration (`f10`
   in three lines, the same words in two lines about the inscription) and I told the owner it reported none; of six
   pointer targets the script asked for, one was drawn; four of the five rings came from a rule of the composer.
