@@ -23,7 +23,7 @@ from bti.fsio import atomic_replace
 SCHEMA_OUTLINE = "bti.outline/1"
 SCHEMA_NARRATION = "bti.narration/1"
 CERTAINTY = ("established", "likely", "disputed")
-ROLES = ("cold_open", "chapter", "closing")
+ROLES = ("cold_open", "ground", "chapter", "closing")
 # The ids the rest of the code can read back. A chapter id is what the narration parser finds in a heading (`parse.CH_ID_RE`
 # is built from this source); a beat id is what `Narration.new_beat_id` makes. Anything else is refused, never coerced.
 CHAPTER_ID_SRC = r"c\d{1,6}"

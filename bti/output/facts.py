@@ -66,6 +66,8 @@ class Facts:
     export_manifest: dict | None = None
     export_ok: bool = False
     export_reason: str | None = None
+    scorecard_doc: dict | None = None
+    scorecard_rev: str | None = None
     approvals: dict = field(default_factory=dict)     # gate -> {by, at, stands} | None
     steps: list = field(default_factory=list)         # [{step, label, state}]
     current: str | None = None
@@ -169,6 +171,8 @@ def _job_row(path: Path, script: bool) -> dict | None:
             detail = ("%s câu" % meta["chunks"]) if meta.get("chunks") else ""
         elif kind == "export" and res.get("report_status"):
             detail = "kiểm tra: " + str(res["report_status"])
+            if res.get("parts_rendered") is not None and res.get("parts_reused") is not None:
+                detail += " · dựng mới %d, dùng lại %d đoạn" % (res["parts_rendered"], res["parts_reused"])
         elif kind in ("outline", "narration"):
             ch = r.get("chapters") if isinstance(r.get("chapters"), list) else []
             detail = str(ch[0].get("message") or "") if kind == "outline" and ch and isinstance(ch[0], dict) else ("%d chương" % len(ch) if ch else "")
@@ -319,6 +323,16 @@ def collect(pdir: Path, *, jobs: bool = True) -> Facts:
         f.export_manifest, f.export_ok, f.export_reason = export_done(pdir)
     except Exception as e:      # noqa: BLE001
         prob("the export cannot be read: %s" % str(e)[:150])
+
+    # the scorecard (7_quality)
+    try:
+        sc = _read_json(pdir / "scorecard" / "scorecard.json")
+        if isinstance(sc, dict) and sc.get("schema") == "bti.scorecard/1":
+            from . import parts as P
+            f.scorecard_doc = sc
+            f.scorecard_rev = P.scorecard_rev(f)
+    except Exception as e:      # noqa: BLE001
+        prob("the scorecard cannot be read: %s" % str(e)[:150])
 
     # who approved what
     f.approvals = {

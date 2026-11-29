@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Body, Request
 
 from bti import agents as AG
 from bti import auto as auto_mod                      # c5cli: which gates and which kinds of spending an agent may use
@@ -29,13 +29,18 @@ from bti.script import store as sstore
 
 from . import hints as hints_mod
 from . import pipeline_api
-from .common import ApiError, compute_rev, read_json, safe_join, storyboard_approval, storyboard_shape_problem
+from .common import ApiError, compute_rev, read_json, safe_join, storyboard_approval, storyboard_shape_problem, write_json_atomic
 
 log = logging.getLogger("bti.editor")
 
 # ----------------------------------------------------------------------------------------------------------- the vocabulary of `needs`
 # An unmet condition of an action that is not `ready`: a stable word, what it means and how to meet it.
 NEEDS: dict[str, tuple[str, str]] = {
+    "visual_script": ("The visual script is not written yet.", "Run visual.plan first."),
+    "visual_composed": ("The storyboard does not match the current visual script and timing.", "Compose the storyboard again before approving or exporting."),
+    "visual_script_valid": ("The visual script has validation errors.", "Read GET /api/projects/{pid}/visual and correct its issues before approving pictures."),
+    "scorecard": ("The quality scorecard is missing or out of date.", "Call scorecard.make."),
+    "visual_review_available": ("The visual review worker is not installed.", "Install the visual review worker before reviewing this project."),
     "book_data": ("The project has no book data (it was imported from an earlier edit).", "Nothing: the script steps do not apply to this project."),
     "documents_readable": ("A document of the step cannot be read (see `problems`).", "Repair the file named in `problems`, then ask for the state again."),
     "outline": ("There is no outline yet.", "Make one: outline.generate or outline.import."),
@@ -50,6 +55,7 @@ NEEDS: dict[str, tuple[str, str]] = {
     "picks_saved_files": ("The saved files of the last run of the agent's choice of pictures (cache/picks_auto: plan, search, choice) are not in the project, so what the agent chose cannot be read again.",
                           "Call picks.auto for these lines (with redo true): it chooses again."),      # fixes4
     "storyboard": ("The project has no storyboard yet.", "Run draft.start, then proposal.apply."),
+    "music_library": ("The recording library is empty.", "Add CC0 or public-domain recordings to the music library."),
     "storyboard_readable": ("storyboard.json cannot be read.", "Call storyboard.restore."),
     "storyboard_approved": ("The storyboard is not approved, or it was edited after it was approved.", "Call storyboard.approve."),
     "history_copy": ("There is no good copy of the storyboard in history/.", "Make a new draft: draft.start."),
@@ -92,6 +98,8 @@ JOBS = "GET /api/jobs/{job_id}"
 LONGJOBS = "GET /api/longjobs/{job_id}"
 
 SPECS: list[Spec] = [
+    Spec("pipeline.set", "artwork", "Chọn cách dựng", "PUT", P + "/pipeline-setting",
+         when="Choose visual or legacy with the current project revision."),
     # ---- script
     Spec("outline.generate", "script", "Lập dàn ý", "POST", P + "/outline/generate", long_job=True, follow=JOBS, role="script.outline",
          cost=("model", "a few minutes"),
@@ -124,6 +132,11 @@ SPECS: list[Spec] = [
               "in the same call: its revision changes and its approval stops standing (the answer says so). While the storyboard does not fit the voice (`storyboard_off_voice`) the title is stored all the same, "
               "the storyboard is left as it is and the answer says it takes the title when `storyboard.retime` has fitted it to the voice."),
     Spec("title.cancel", "script", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a title job of the project runs."),
+    # musicstep: optional music accompanies the export, with no approval gate.
+    Spec("music.auto", "export", "Chọn nhạc lại", "POST", P + "/music/auto", long_job=True, follow=LONGJOBS, role="music",
+         cost=("model", "about 1 minute"), when="Once the storyboard and timing exist and the music library is nonempty. An agent chooses and places recordings; this is not a gate."),
+    Spec("music.set", "export", "Đặt nhạc", "PUT", P + "/music", when="Once the storyboard and timing exist. The caller supplies music and base_rev."),
+    Spec("music.clear", "export", "Bỏ nhạc", "POST", P + "/music/clear", when="Once a music document exists. The caller supplies base_rev."),
     # ---- voice
     Spec("voice.generate", "voice", "Tạo giọng đọc", "POST", P + "/voice/generate", long_job=True, follow=LONGJOBS,
          cost=("machine_time", "about 1 hour"),
@@ -147,6 +160,12 @@ SPECS: list[Spec] = [
     Spec("picks.auto", "picks", "Để agent chọn hình", "POST", P + "/picks/auto", long_job=True, follow=LONGJOBS, role="picks",       # c3picks
          cost=("model", "about 20 minutes"),
          when="Once the picks step is open. Needs the approved narration, a main painting and a usable agent; refused while the picks are approved unless `redo` is true, and while another long job of the project runs (the agent's choice, a prompt-box turn or a draft: one at a time; an automatic run goes on: only the run itself, as the `actor` `agent:auto`, takes it, any other caller is refused with `agent_job_running`). It never approves and never calls the paid suggestion service. Advances while no line has pictures yet."),
+    # mapnames: geocode and recompose existing maps without a model.
+    Spec("visual.resolve_maps", "picks", "Tìm lại địa điểm bản đồ", "POST", P + "/visual/resolve-maps",
+         when="Resolve the places of maps without coordinates and recompose the storyboard."),
+    # planner: visual-script planning action
+    Spec("visual.plan", "picks", "Viết kịch bản hình", "POST", P + "/visual/plan", long_job=True, follow=LONGJOBS, role="picks",
+         cost=("model", "about 30 minutes"), when="Needs approved narration, word timing, a main painting and an available agent. Replans from the narration and the full picture pool."),
     Spec("picks.retry_missing", "picks", "Tải lại hình đã chọn", "POST", P + "/picks/retry-missing", long_job=True, follow=LONGJOBS,         # fixes4
          when="Listed only while a line of the picks says that a picture the agent chose could not be downloaded (`missing` with the code `import_limited`: the source limited the downloads; a `web_budget` is not retried here). "
               "No model and no search: for each such line it reads what the agent chose in the saved files of the last run of picks.auto (cache/picks_auto: plan, search, choice, and the second choice when there is one), "
@@ -155,6 +174,9 @@ SPECS: list[Spec] = [
               "Ready while such lines exist and the saved files are there (`picks_saved_files` otherwise), the picks are open, and no agent job runs. It advances once for the lines it has not looked at since the last run of picks.auto: "
               "the automatic run takes it once, before the pictures gate; a line still limited after that stays listed (call it again later by hand). Optional body field `beats` (a list of line ids) limits it to those lines. "
               "Writing drops the approval of the picks, as every edit does."),
+    Spec("picks.tighten", "picks", "Đo lại khung chi tiết", "POST", P + "/picks/tighten", long_job=True, follow=LONGJOBS, role="picks",       # tightbox
+         cost=("model", "about 5 minutes"),
+         when="Listed only while the main painting has non-tight regions (`tight` not true). Runs a second-look session on 1,024-px gridded full-resolution cut-outs of those regions (confirmed on clean 6-per-sheet check images) and updates ONLY the main painting's regions in one undoable batch; never changes any beat's chosen pictures. Optional body field `regions` (a list of region names, or null for all non-tight regions) limits which regions are measured. Needs the picks step open, a usable agent and no agent job running; writing drops the approval of the picks, as every edit does. Never advances (`advances` is false: manual action, not part of automatic running)."),
     Spec("picks.edit", "picks", "Nhờ agent sửa chọn hình", "POST", P + "/picks/edit", long_job=True, follow=LONGJOBS, role="picks",       # c2box
          cost=("model", "about 30 seconds"),
          when="Once the picks step is open. Ready unless the agent cannot run, another long job of the project runs (a prompt-box turn, a draft or the agent's choice of pictures: one at a time) or an automatic run goes on. The caller supplies the instruction and the scope (`fill`): {\"beats\": [ids]}, {\"chapter\": id} or {\"all\": true}. One call, typed picks operations (never an import), one batch in the change log; a request that needs a new picture ends as `escalate`, and then POST .../picks/auto with those lines does the work."),
@@ -164,6 +186,8 @@ SPECS: list[Spec] = [
          when="While the picks are not approved. Needs the approved narration, picks with a main painting and no errors. Advances."),
     Spec("picks.cancel", "picks", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a picks job (suggestions, a clip or the agent's choice of pictures) of the project runs."),
     # ---- storyboard (step 5, page step id `edit`)
+    Spec("storyboard.compose", "edit", "Dựng storyboard", "POST", P + "/storyboard/compose",
+         when="When a visual script exists. Composes in seconds without a model."),  # composer
     Spec("draft.start", "edit", "Dựng bản nháp", "POST", P + "/draft/start", long_job=True, follow=LONGJOBS, role="draft",
          cost=("model", "about 20 minutes"),
          when="Once step 5 is open. Needs the voice and the approved picks, no draft job running, the pictures agent not working (one agent run at a time) and a usable agent. Advances while there is no draft (or it is out of date) and no storyboard. Optional body field `note` (text, at most 600 characters, `--set note=...`): the owner's wish for this draft (for example \"fewer close-ups\"), put into the agent's task file; leave it out when the owner gave none."),
@@ -178,6 +202,9 @@ SPECS: list[Spec] = [
               "voice put it; the opening shot is missing or no longer needed): listed only then. No model and no cost. Moves them to where the voice puts them, puts the opening "
               "shot in or takes it out, and applies the identity style again with the project's title (`title.json`) on the channel-name beat; no shot of the model or the owner is changed except the start of the shot after the opening shot. "
               "One batch in the change log (undoable: `bti undo` gives back the whole document the batch changed, the shots, the end of the video and the identity). Advances when something can be moved; approving the storyboard and the export are refused (`storyboard_off_voice`) until it is done."),
+    Spec("storyboard.review", "edit", "Xem lại storyboard", "POST", P + "/draft/review", long_job=True, follow=LONGJOBS, role="draft",
+         cost=("model", "about 10 to 15 minutes plus any repairs"),
+         when="After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed."),
     Spec("storyboard.approve", "edit", "Duyệt storyboard", "POST", P + "/approve", gate=True,
          when="While the storyboard is not approved (or was edited after). The route refuses while validation errors remain: call storyboard.validate first, and while the storyboard "
               "does not fit the voice (`storyboard_off_voice`: call storyboard.retime). Advances."),
@@ -193,14 +220,14 @@ SPECS: list[Spec] = [
          when="The newest batch that can be undone now: it still has its copies, nothing undid it, and nothing it changed was changed since. `step` is the step of its document."),
     Spec("draft.edit", "edit", "Nhờ agent sửa", "POST", P + "/draft/edit", long_job=True, follow=LONGJOBS, role="edit.fast",
          cost=("model", "from about 30 seconds to about 20 minutes"),
-         when="While the storyboard is readable. Ready unless a draft job runs, the pictures agent is working (one agent run at a time), an automatic run goes on or the agent cannot run. The caller supplies the instruction and the scope (`fill`)."),
+         when="While the storyboard is readable. Ready unless a draft job runs, the pictures agent is working (one agent run at a time), an automatic run goes on or the agent cannot run. The caller supplies the instruction and the scope (`fill`). A whole-storyboard edit that changes the storyboard is followed by a viewer review within the same job (additional model time)."),
     Spec("identity.set", "edit", "Chọn kiểu mở đầu", "PUT", P + "/identity",
          when="While the storyboard is readable. The caller supplies the style (`fill`); GET .../identity lists them. Optional body field `video_title` (`--set video_title=...`): the video's title shown under the channel name, one line of at most 90 characters (an empty text takes it away); with a title the style may also be left out of a direct call to the route. Refused with `storyboard_off_voice` while the storyboard does not fit the voice (call storyboard.retime first; title.set stores a title in that case all the same)."),
     Spec("draft.cancel", "edit", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a draft job of the project runs."),
     # ---- export
     Spec("export.start", "export", "Xuất video", "POST", P + "/export/start", long_job=True, follow=LONGJOBS,
          cost=("machine_time", "about 25 minutes"),
-         when="Once the storyboard is approved. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported."),
+         when="Once the storyboard is approved. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts."),
     Spec("export.cancel", "export", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While an export job of the project runs."),
     # ---- c6auto: the automatic run (bti/auto_run/): `step` is the step the project is at (the export is the last one, so this is its default)
     Spec("auto.run", "export", "Chạy tự động", "POST", P + "/auto/run", long_job=True, follow=LONGJOBS,
@@ -214,6 +241,15 @@ SPECS: list[Spec] = [
          when="Listed when the app has an output folder (`output/<artwork key>/`) and the project is not a reference project. Always ready: fills (or refills) the folder from the project as it stands "
               "(the video, the readable documents, the log, the index); the body `{\"clean\": true}` also removes the working folder's caches when the export stands. A project of the same painting "
               "as the folder's last project takes it over."),
+    # ---- scorecard: quality scorecard, contact sheets and render record (bti/scorecard/)
+    Spec("scorecard.make", "export", "Chấm điểm chất lượng", "POST", P + "/scorecard/make",
+         cost=("machine_time", "a few seconds"),
+         when="Once the project has a readable storyboard and timing.json. Computes the quality scorecard, contact sheets and render record into scorecard/ and output/<key>/7_quality/; never gates anything."),
+    # BEGIN review2 actions
+    Spec("visual.edit", "edit", "Sửa kịch bản hình", "POST", P + "/visual/edit", long_job=True, follow=LONGJOBS, role="picks",
+         cost=("model", "several minutes and picture search"), auto_ok=False,
+         when="A visual script exists. Supply an instruction and moment, line or whole-script scope."),
+    # END review2 actions
 ]
 SPEC: dict[str, Spec] = {s.id: s for s in SPECS}
 assert len(SPEC) == len(SPECS), "duplicate action id"
@@ -226,7 +262,7 @@ OPEN = ("done", "current", "available", "waiting")        # page states of a ste
 BLOCKER_NEED = {"script": "narration_approved", "voice": "voice_done", "picks": "picks_approved", "edit": "storyboard_approved"}
 ACTIVE_JOB = ("queued", "waiting", "running")
 # what a running job of a kind blocks: the jobs kinds of one family run one at a time
-FAMILY = {"outline": "script", "narration": "script", "voice": "voice", "draft": "draft", "export": "export", "picks": "picks", "auto": "auto", "title": "title"}      # titlestep: `title`
+FAMILY = {"outline": "script", "narration": "script", "voice": "voice", "draft": "draft", "compose": "draft", "export": "export", "picks": "picks", "auto": "auto", "title": "title"}      # titlestep: `title`
 CANCEL_ID = {"outline": "outline.cancel", "narration": "narration.cancel", "voice": "voice.cancel", "draft": "draft.cancel",
              "export": "export.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel"}
 SCRIPT_JOB_KINDS = ("outline", "narration")
@@ -253,6 +289,7 @@ class Ctx:
 
     def __init__(self, root: Path, pid: str, pipe: dict, jobs: list[dict], picks_provider: Any = None):
         self.root, self.pid, self.d = root, pid, root / pid
+        self.pipeline = pipeline_setting(self.d)
         self.pipe, self.jobs, self.picks_provider = pipe, jobs, picks_provider
         self.steps = {s["id"]: s for s in pipe.get("steps", [])}
         self.imported = bool(pipe.get("imported"))
@@ -269,6 +306,7 @@ class Ctx:
         self.picks_main = self.picks_ok = False
         self.picks_lines = (0, 0)             # c3picks: (lines of the narration, lines that are settled: pictures or skipped)
         self.picks_issues: list[dict] = []
+        self.non_tight_regions: list[str] = []            # tightbox: main-painting regions whose `tight` flag is not true
         self.retry_lines: list[str] = []                  # fixes4: the lines that say `import_limited` (picks.retry_missing)
         self.retry_files = False                          # ... whether the saved files of the last run of picks.auto are there
         self.retry_untried: list[str] = []                # ... and which of the lines it has not looked at yet
@@ -276,11 +314,13 @@ class Ctx:
         self.draft_ready = {"voice": False, "picks": False}
         self.draft_state: dict = {"state": "none"}
         self.proposal: str | None = None
-        self.sb_exists = self.sb_corrupt = False
+        self.sb_exists = self.sb_corrupt = self.sb_old_narration = False
+        self.proposal_after_sb = False
         self.sb_rev: str | None = None
         self.sb_approval = "none"
         self.has_history = False
-        self.has_audio = self.has_timing = True
+        self.has_audio = True
+        self.has_timing = (self.d / "timing.json").is_file()
         self.picks_ops_rev: str | None = None
         self.auto: dict = auto_mod.default_doc()          # c5cli: what the owner allowed (auto.json)
         self.sb_record: Any = None                        # c5cli: the storyboard's approval record
@@ -407,6 +447,7 @@ def _load_picks(c: Ctx) -> None:
     c.narration_ok = c.narration_ok or bool(nv["approved"])
     if pd is not None:
         c.picks_issues = [i for i in doc.blocking(doc.issues(pd, c.d, nv["beat_ids"] if nv["present"] else None)) if i.get("code") != "no_main"]
+        c.non_tight_regions = doc.non_tight_regions(pd)
         from bti.picks.auto import retry                                                # fixes4
         f = retry.facts(c.d, pd)
         c.retry_lines, c.retry_files, c.retry_untried = f["lines"], f["files"], f["untried"]
@@ -434,6 +475,39 @@ def _file_named(d: Path, sb: dict, key: str, default: str) -> bool:
         return False
 
 
+def storyboard_old_narration(d: Path, sb: dict) -> bool:
+    """Judge composed storyboards by their timing hash; legacy storyboards by beat ids or draft proposals."""
+    from bti.draft.inputs import canon_hash
+    made_from = sb.get("made_from")
+    if isinstance(made_from, dict) and made_from:
+        timing_path = d / "timing.json"
+        if not timing_path.is_file():
+            return False
+        return made_from.get("timing") != canon_hash(read_json(timing_path))
+    from bti.picks.context import narration_view
+    ids = set(narration_view(d)["beat_ids"])
+    if not ids:
+        return False
+    beats = [s.get("beat") for s in sb.get("shots", []) if isinstance(s, dict) and isinstance(s.get("beat"), str) and s.get("beat")]
+    if beats:
+        return sum(b not in ids for b in beats) * 2 > len(beats)
+    # Compiled shots have word anchors, not beat ids. A saved draft records the
+    # narration hash; use it only when picks were approved after the storyboard.
+    from datetime import datetime
+    picks = read_json(d / "picks.json")
+    approved_at = (picks.get("approval") or {}).get("approved_at")
+    if not approved_at or datetime.fromisoformat(approved_at.replace("Z", "+00:00")).timestamp() <= (d / "storyboard.json").stat().st_mtime:
+        return False
+    current = canon_hash(read_json(d / "script" / "narration.json"))
+    sb_time = (d / "storyboard.json").stat().st_mtime
+    proposals = sorted((p for p in (d / "proposals").glob("draft_*.json") if p.stat().st_mtime <= sb_time), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in proposals:
+        old_hash = (read_json(path).get("made_from") or {}).get("narration")
+        if old_hash:
+            return old_hash != current
+    return False
+
+
 def _load_storyboard(c: Ctx) -> None:
     f = c.d / "storyboard.json"
     c.sb_exists = f.is_file()
@@ -452,7 +526,10 @@ def _load_storyboard(c: Ctx) -> None:
                   fix=hints_mod.hint("storyboard_corrupt", 409, c.pid)["fix"] if c.has_history else hints_mod.hint("no_history_copy", 404, c.pid)["fix"],
                   vi="Storyboard không đọc được.")
         return
+    c.sb_old_narration = not c.imported and _try(lambda: storyboard_old_narration(c.d, sb), False)
     c.sb_rev, c.sb_approval = compute_rev(sb), storyboard_approval(sb)
+    if c.sb_old_narration:
+        c.sb_approval = "stale"
     ident = sb.get("identity") if isinstance(sb.get("identity"), dict) else {}      # titlestep
     c.sb_title = ident["video_title"].strip() or None if isinstance(ident.get("video_title"), str) else None
     c.sb_record = (sb.get("approvals") or {}).get("storyboard") if isinstance(sb.get("approvals"), dict) else None      # c5cli
@@ -537,13 +614,13 @@ def _load_changes(c: Ctx) -> None:
 
 
 def _load_agent_jobs(c: Ctx, longjobs: Any) -> None:
-    """join2: whether the agent's choice of pictures (a `picks` job with `meta.action` `auto`) runs: the one `picks` job that holds the agent; and whether an
+    """join2/tightbox: whether the agent's choice or tightening of pictures (a `picks` job with `meta.action` in `("auto", "tighten")`) runs: the one `picks` job that holds the agent; and whether an
     automatic run (kind `auto`) goes on."""
     c.run_going = any(j.get("kind") == "auto" for j in c.jobs)
     if longjobs is None:
         return
     for j in longjobs.for_project(c.pid, c.d, kind="picks"):
-        if j.get("state") in ACTIVE_JOB and (j.get("meta") or {}).get("action") == "auto":
+        if j.get("state") in ACTIVE_JOB and ((j.get("meta") or {}).get("action") in ("auto", "tighten") or (j.get("meta") or {}).get("visual_action") == "edit"):
             c.picks_agent_running = True
             return
 
@@ -554,6 +631,8 @@ def _load_draft(c: Ctx) -> None:
     c.draft_ready = {"voice": bool(r["voice"]["ok"]), "picks": bool(r["picks"]["ok"])}
     c.draft_state = draft_run.state(c.d)
     c.proposal = c.draft_state.get("proposal") if isinstance(c.draft_state.get("proposal"), str) else None
+    if c.sb_old_narration and c.proposal:
+        c.proposal_after_sb = _try(lambda: (c.d / "proposals" / (c.proposal + ".json")).stat().st_mtime_ns > (c.d / "storyboard.json").stat().st_mtime_ns, False)
 
 
 def running_jobs(pid: str, d: Path, script_jobs, preview_jobs, longjobs) -> list[dict]:
@@ -662,6 +741,54 @@ def b_title_set(c: Ctx):
     return E(["documents_readable"] if c.script_error else [], fill=["text"], template={"base_rev": c.title_rev, "text": None, "actor": "cli:title"})
 
 
+# musicstep: the optional document is independent of storyboard approval.
+def b_music_auto(c: Ctx):
+    if not c.sb_exists or c.sb_corrupt:
+        return None
+    from bti.music import library, store as music_store
+    try:
+        idx = library.index()
+        has_library = bool(idx)
+        music_doc = music_store.read(c.d)
+        has_document = music_doc is not None
+    except Exception:
+        idx, has_library, music_doc, has_document = {}, False, None, False
+    if has_document and has_library and getattr(c, "has_timing", False):
+        try:
+            from bti.engine.timing import Timing
+            from bti.music.document import MusicError, validate as validate_music
+            from bti.music.export import landmarks
+            sb = read_json(c.d / "storyboard.json")
+            tm = Timing.load(c.d / "timing.json")
+            duration = tm.resolve(sb["end"])
+            validate_music(music_doc, idx, tm, duration, landmarks(sb, tm))
+        except MusicError:
+            has_document = False
+        except Exception:
+            pass
+    needs = [] if has_library else ["music_library"]
+    if c.agent_busy("title"):
+        needs.append("no_running_job")
+    needs += _model_needs(c, "music")
+    return E(needs, {"actor": c.actor("music")}, advances=has_library and not has_document)
+
+
+def b_music_set(c: Ctx):
+    if not c.sb_exists or c.sb_corrupt:
+        return None
+    from bti.music import store as music_store
+    rev = music_store.revision(music_store.read(c.d))
+    return E(fill=["music"], template={"base_rev": rev, "music": None, "actor": "cli:music"})
+
+
+def b_music_clear(c: Ctx):
+    if not c.sb_exists or c.sb_corrupt:
+        return None
+    from bti.music import store as music_store
+    doc = music_store.read(c.d)
+    return E([], {"base_rev": music_store.revision(doc), "actor": "cli:music"}) if doc is not None else None
+
+
 def b_voice_generate(c: Ctx):
     if not c.open("voice") or c.imported:
         return None
@@ -713,6 +840,34 @@ def b_picks_suggest(c: Ctx):
     return E(needs, fill=["beats", "confirm_paid"], template={"beats": None, "confirm_paid": None})
 
 
+# planner: ready only after the word timing is present.
+def b_visual_resolve_maps(c: Ctx):
+    from bti.visual import store, maps
+    visual = _try(lambda: store.load(c.d), None)
+    picks = _try(lambda: __import__("bti.picks.doc", fromlist=["load_or_new"]).load_or_new(c.d), {})
+    if not visual or not list(maps.unresolved(visual, picks)):
+        return None
+    needs = ["no_running_job"] if c.agent_busy("picks") else []
+    return E(needs, {"actor": c.actor("picks")}, advances=True)
+
+
+def b_visual_plan(c: Ctx):
+    if not _picks_open(c):
+        return None
+    needs = [] if c.narration_ok else ["narration_approved"]
+    if not c.has_timing:
+        needs.append("timing")
+    if c.picks_error:
+        needs.append("documents_readable")
+    elif not c.picks_main:
+        needs.append("main_asset")
+    if c.agent_busy("picks"):
+        needs.append("no_running_job")
+    needs += _model_needs(c, "picks")
+    advances = not (c.d / "visual.json").is_file() or (c.has_timing and _try(lambda: visual_errors(c.d), None) != [])
+    return E(list(dict.fromkeys(needs)), {"actor": c.actor("picks")}, advances=advances)
+
+
 def b_picks_auto(c: Ctx):                                                   # c3picks
     if not _picks_open(c):
         return None
@@ -745,6 +900,21 @@ def b_picks_retry_missing(c: Ctx):                                          # fi
     return E(list(dict.fromkeys(needs)), {"beats": None, "actor": "cli:state"}, advances=bool(c.retry_untried))
 
 
+def b_picks_tighten(c: Ctx):                                                # tightbox
+    """Listed only while the main painting has non-tight regions; ready when a main asset and usable agent exist and no agent job runs."""
+    if not _picks_open(c) or not c.non_tight_regions:
+        return None
+    needs: list[str] = []
+    if c.picks_error:
+        needs.append("documents_readable")
+    elif not c.picks_main:
+        needs.append("main_asset")
+    if c.agent_busy("picks"):
+        needs.append("no_running_job")
+    needs += _model_needs(c, "picks")
+    return E(list(dict.fromkeys(needs)), {"regions": None, "base_rev": c.picks_ops_rev, "actor": c.actor("picks")}, advances=False)
+
+
 def b_picks_put(c: Ctx):
     if not _picks_open(c):
         return None
@@ -767,6 +937,13 @@ def b_picks_approve(c: Ctx):
             needs.append("main_asset")
         if c.picks_issues:
             needs.append("picks_errors")
+    if c.pipeline["value"] == "visual":
+        if not (c.d / "visual.json").is_file():
+            needs.append("visual_script")
+        elif not c.has_timing:
+            needs.append("timing")
+        elif _try(lambda: visual_errors(c.d), None) != []:
+            needs.append("visual_script_valid")
     return E(list(dict.fromkeys(needs)), {"rev": c.picks_rev} if c.picks is not None else None, advances=True)
 
 
@@ -801,11 +978,33 @@ def _edit_open(c: Ctx) -> bool:
     return c.open("edit")
 
 
+def b_storyboard_compose(c: Ctx):
+    # composer: offered only for projects with a visual script.
+    if not (c.d / "visual.json").is_file():
+        return None
+    needs = [] if (c.d / "timing.json").is_file() else ["timing"]
+    if c.agent_busy("draft"):
+        needs.append("no_running_job")
+    if c.has_timing and _try(lambda: visual_errors(c.d), None) != []:
+        needs.append("visual_script_valid")
+    if not c.picks_ok:
+        needs.append("picks_approved")
+    if not c.picks_main:
+        needs.append("main_asset")
+    from bti.draft.inputs import canon_hash
+    visual = _try(lambda: read_json(c.d / "visual.json"), None)
+    timing = _try(lambda: read_json(c.d / "timing.json"), None) if c.has_timing else None
+    sb = _try(lambda: read_json(c.d / "storyboard.json"), {}) if c.sb_exists else {}
+    made_from = (sb.get("made_from") or {}) if isinstance(sb, dict) else {}
+    stale = made_from.get("visual") != canon_hash(visual) or made_from.get("timing") != canon_hash(timing)
+    return E(needs, {"base_rev": c.sb_rev, "actor": c.actor("draft")}, advances=stale)
+
+
 def b_draft_start(c: Ctx):
     if not _edit_open(c):
         return None
     needs = c.blocker_need("edit")
-    if c.title_waits():                                                     # titlestep: the channel-name beat shows the video's title: wait for it while an agent can write it
+    if c.title_waits() and not c.sb_old_narration:                          # titlestep: the channel-name beat shows the video's title: wait for it while an agent can write it
         needs.append("title_done")
     if not c.draft_ready["voice"]:
         needs.append("voice_done")
@@ -815,13 +1014,13 @@ def b_draft_start(c: Ctx):
         needs.append("no_running_job")
     needs += _model_needs(c, "draft")
     st = c.draft_state.get("state")
-    return E(list(dict.fromkeys(needs)), {"provider": "agy", "note": None}, advances=not c.sb_exists and st in ("none", "stale"))      # note: optional, null = none
+    return E(list(dict.fromkeys(needs)), {"provider": "agy", "note": None}, advances=(not c.sb_exists and st in ("none", "stale")) or (c.sb_old_narration and (st in ("none", "stale") or (st == "done" and not c.proposal_after_sb))))      # note: optional, null = none
 
 
 def b_proposal_apply(c: Ctx):
-    if not _edit_open(c) or c.sb_exists or c.proposal is None:
+    if not _edit_open(c) or (c.sb_exists and not c.sb_old_narration) or c.proposal is None:
         return None
-    return E(body={"accept": "all"}, advances=c.draft_state.get("state") == "done", path_args={"prop_id": c.proposal})
+    return E(body={"accept": "all", **({"base_rev": c.sb_rev} if c.sb_old_narration else {})}, advances=c.draft_state.get("state") == "done" and (not c.sb_old_narration or c.proposal_after_sb), path_args={"prop_id": c.proposal})
 
 
 def b_storyboard_restore(c: Ctx):
@@ -838,10 +1037,39 @@ def b_storyboard_validate(c: Ctx):
     return E() if _sb_ok(c) else None
 
 
-def b_storyboard_approve(c: Ctx):
-    if not _sb_ok(c) or c.sb_approval == "fresh":
+def b_storyboard_review(c: Ctx):
+    if not _sb_ok(c) or c.imported or c.sb_old_narration or c.sb_approval == "fresh":
         return None
-    return E(["storyboard_fits_voice"] if c.sb_off else [], {"rev": c.sb_rev}, advances=True)
+    from bti.draft.review import load_report
+    if load_report(c.d, c.sb_rev) is not None:
+        needs = visual_composition_needs(c.d) if c.pipeline["value"] == "visual" else []
+        return E(needs, body={"actor": c.actor("draft")}, advances=False)
+    needs = ["no_running_job"] if c.agent_busy("draft") else []
+    if c.pipeline["value"] == "visual":
+        needs += visual_composition_needs(c.d)
+        import importlib.util
+        if importlib.util.find_spec("bti.visual.review") is None:
+            needs.append("visual_review_available")
+    if not c.draft_ready["voice"]:
+        needs.append("voice_done")
+    if not c.draft_ready["picks"]:
+        needs.append("picks_approved")
+    if c.sb_off:
+        needs.append("storyboard_fits_voice")
+    needs += _model_needs(c, "draft")
+    return E(needs, {"actor": c.actor("draft")}, advances=True)
+
+
+def b_storyboard_approve(c: Ctx):
+    if not _sb_ok(c) or c.sb_approval == "fresh" or c.sb_old_narration:
+        return None
+    needs = ["storyboard_fits_voice"] if c.sb_off else []
+    if c.pipeline["value"] == "visual":
+        needs += visual_composition_needs(c.d)
+        from bti.scorecard import build
+        if build.is_stale(c.d, build.load_scorecard(c.d)):
+            needs.append("scorecard")
+    return E(needs, {"rev": c.sb_rev}, advances=True)
 
 
 def b_storyboard_retime(c: Ctx):
@@ -850,7 +1078,7 @@ def b_storyboard_retime(c: Ctx):
     if not _sb_ok(c) or not c.sb_off:
         return None
     needs = [] if c.draft_ready["voice"] else ["voice_done"]
-    return E(needs, {"base_rev": c.sb_rev, "actor": "cli:retime"}, advances=any(p.get("repair") for p in c.sb_off), problems=[p["code"] for p in c.sb_off][:12])
+    return E(needs, {"base_rev": c.sb_rev, "actor": "cli:retime"}, advances=not c.sb_old_narration and any(p.get("repair") for p in c.sb_off), problems=[p["code"] for p in c.sb_off][:12])
 
 
 def b_storyboard_preview(c: Ctx):
@@ -898,6 +1126,8 @@ def b_export_start(c: Ctx):
     if not c.open("export"):
         return None
     needs = c.blocker_need("export")
+    if c.pipeline["value"] == "visual":
+        needs += visual_composition_needs(c.d)
     if c.sb_exists and not c.sb_corrupt and c.sb_approval != "fresh":
         needs.append("storyboard_approved")
     elif c.sb_off:                                   # introflow: an approved storyboard whose voice was made again since
@@ -912,13 +1142,33 @@ def b_export_start(c: Ctx):
 
 
 # c6auto: the actions of a person's own content or choice that are never taken by the automatic run (so they are not part of its cost)
-RUN_MANUAL = frozenset({"picks.import_clip", "draft.edit", "picks.edit"})
+RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit"})
 
 
-def cost_about(spec: Spec) -> str:
+def cost_about(spec: Spec, c: Ctx | None = None) -> str:
     """What a cost line says: the spec's own words, and for `picks.auto` with the owner's switch for the web search ON, the paid searches it may make
     (`, up to 80 web searches (You.com)`). With the switch off the line is the spec's, so nothing paid is ever implied."""
     about = spec.cost[1]
+    # ---- partexport: tell an agent when prior exported parts exist that a small edit only re-renders its changed parts
+    if spec.id == "export.start" and c is not None:
+        has_parts = False
+        try:
+            pdir = c.d / "cache" / "export" / "parts"
+            has_parts = pdir.is_dir() and any(p.is_file() and ".partial" not in p.name for p in pdir.glob("part_*.mp4"))
+        except OSError:
+            has_parts = False
+        if has_parts or c.work("export") in ("stale", "done"):
+            return "only changed ~60 s parts (full export: about 25 minutes)"
+    # planner: the same owner switch also makes this action use paid web search.
+    if spec.id in {"visual.plan", "visual.edit"}:
+        from bti.picks import websettings
+        from bti.picks.auto import webround
+        try:
+            on = websettings.for_run()
+        except Exception:
+            on = {"on": False, "max": 0}
+        if on["on"]:
+            about += webround.cost_line(on["max"])
     if spec.id == "picks.auto":
         from bti.picks import websettings
         from bti.picks.auto import webround
@@ -937,6 +1187,10 @@ def run_cost(c: Ctx) -> dict | None:
     (an agent that chooses the pictures) is in the sum without a change here. None when the run may start nothing that costs."""
     left: dict[str, list[tuple[str, str]]] = {}
     for s in SPECS:
+        if c.pipeline["value"] == "legacy" and s.id == "visual.plan":
+            continue
+        if c.pipeline["value"] == "visual" and s.id in {"picks.auto", "draft.start"}:
+            continue
         if s.cost and s.cost[0] != "paid" and s.long_job and s.id not in RUN_MANUAL and not s.id.startswith("auto.") and c.page_state(s.step) != "done" and auto_mod.spend_allowed(c.auto, s.cost[0]):
             left.setdefault(s.cost[0], []).append((s.id.split(".")[0], cost_about(s)))
     if not left:
@@ -961,18 +1215,88 @@ def b_output_build(c: Ctx):
     return E([], {})
 
 
+def b_scorecard_make(c: Ctx):
+    """scorecard: build quality scorecard, contact sheets and render record when storyboard and timing exist."""
+    if not c.sb_exists or c.sb_corrupt:
+        return None
+    needs = [] if c.has_timing else ["timing"]
+    if c.pipeline["value"] == "visual":
+        needs += visual_composition_needs(c.d)
+    from bti.scorecard import build
+    from bti.draft.review import load_report
+    reviewed = c.sb_approval == "fresh" or _try(lambda: load_report(c.d, c.sb_rev), None) is not None
+    advances = c.pipeline["value"] == "visual" and reviewed and build.is_stale(c.d, build.load_scorecard(c.d))
+    return E(needs, {}, advances=advances)
+
+
+def pipeline_setting(d: Path) -> dict:
+    project = pipeline_api.project_meta(d, strict=True)
+    return {"value": project.get("pipeline", "legacy"), "rev": sstore.revision(project)}
+
+
+def visual_errors(d: Path) -> list[dict]:
+    from bti.visual import store
+    from bti.visual.validate import validate
+    visual = store.load(d)
+    timing = sstore.read_object(d / "timing.json", "timing")
+    picks = sstore.read_object(d / "picks.json", "picks")
+    return [i for i in validate(visual, timing, picks) if i.get("level") != "review"]
+
+
+
+def visual_composition_needs(d: Path) -> list[str]:
+    from bti.draft.inputs import canon_hash
+    if not (d / "visual.json").is_file():
+        return ["visual_script"]
+    if not (d / "timing.json").is_file():
+        return ["timing"]
+    if _try(lambda: visual_errors(d), None) != []:
+        return ["visual_script_valid"]
+    visual = _try(lambda: read_json(d / "visual.json"), None)
+    timing = _try(lambda: read_json(d / "timing.json"), None)
+    sb = _try(lambda: read_json(d / "storyboard.json"), {})
+    made = (sb.get("made_from") or {}) if isinstance(sb, dict) else {}
+    if made.get("visual") != canon_hash(visual) or made.get("timing") != canon_hash(timing):
+        return ["visual_composed"]
+    return []
+
+def b_pipeline_set(c: Ctx):
+    return E(fill=["pipeline"], template={"pipeline": None, "base_rev": c.pipeline["rev"]})
+
+
+def b_visual_edit(c: Ctx):
+    if c.pipeline["value"] != "visual" or not _edit_open(c) or not (c.d / "visual.json").is_file():
+        return None
+    from bti.visual import store
+    visual = store.load(c.d)
+    needs = (["no_running_job"] if c.box_busy() else []) + _model_needs(c, "picks")
+    if not c.has_timing:
+        needs.append("timing")
+    elif _try(lambda: visual_errors(c.d), None) != []:
+        needs.append("visual_script_valid")
+    return E(needs, fill=["instruction", "scope"], template={"instruction": None, "scope": None,
+             "base_rev": store.revision(visual), "actor": c.actor("picks")})
+
+
 BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
+    "pipeline.set": b_pipeline_set,
+    # review2 supplies the public action specs; storyboard.review is the single review action shown by this state machine.
+    "visual.edit": b_visual_edit,
     "outline.generate": b_outline_generate, "outline.import": b_outline_import, "outline.approve": b_outline_approve,
     "narration.generate": b_narration_generate, "narration.import": b_narration_import, "narration.ops": b_narration_ops,
     "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "voice.generate": b_voice_generate,
     "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
     "picks.import_clip": b_picks_import_clip, "picks.suggest": b_picks_suggest, "picks.put": b_picks_put,
-    "picks.auto": b_picks_auto, "picks.retry_missing": b_picks_retry_missing, "picks.edit": b_picks_edit, "picks.ops": b_picks_ops, "picks.approve": b_picks_approve,
+    "visual.resolve_maps": b_visual_resolve_maps,
+    "visual.plan": b_visual_plan,  # planner
+    "picks.auto": b_picks_auto, "picks.retry_missing": b_picks_retry_missing, "picks.tighten": b_picks_tighten, "picks.edit": b_picks_edit, "picks.ops": b_picks_ops, "picks.approve": b_picks_approve,
+    "storyboard.compose": b_storyboard_compose,  # composer
     "draft.start": b_draft_start, "proposal.apply": b_proposal_apply, "storyboard.restore": b_storyboard_restore,
-    "storyboard.validate": b_storyboard_validate, "storyboard.retime": b_storyboard_retime, "storyboard.approve": b_storyboard_approve, "storyboard.preview": b_storyboard_preview,
+    "storyboard.validate": b_storyboard_validate, "storyboard.retime": b_storyboard_retime, "storyboard.review": b_storyboard_review, "storyboard.approve": b_storyboard_approve, "storyboard.preview": b_storyboard_preview,
     "storyboard.put": b_storyboard_put, "storyboard.ops": b_storyboard_ops, "changes.list": b_changes_list, "changes.undo": b_changes_undo,
     "draft.edit": b_draft_edit, "identity.set": b_identity_set,
-    "export.start": b_export_start, "auto.run": b_auto_run, "output.build": b_output_build,
+    "music.auto": b_music_auto, "music.set": b_music_set, "music.clear": b_music_clear,
+    "export.start": b_export_start, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
 }
 CANCELS = set(CANCEL_ID.values())
 
@@ -996,7 +1320,7 @@ def _action(spec: Spec, e: dict, c: Ctx, job: dict | None = None) -> dict:
     out = {"id": spec.id, "step": e.get("step") or spec.step, "label": _label(spec, c), "method": spec.method, "path": path, "body": e["body"],
            "ready": not needs, "needs": needs, "gate": spec.gate, "auto_ok": _auto_ok(spec, c), "long_job": spec.long_job,
            "uses_model": spec.role is not None, "agent": c.agent(spec.role) if spec.role else None,
-           "cost": ({"kind": spec.cost[0], "about": cost_about(spec)} if spec.cost else None) if spec.id != "auto.run" else e.get("run_cost"),      # c6auto: the run's own cost
+           "cost": ({"kind": spec.cost[0], "about": cost_about(spec, c)} if spec.cost else None) if spec.id != "auto.run" else e.get("run_cost"),      # c6auto: the run's own cost
            "advances": bool(e["advances"]) and not needs and spec.id != "auto.run"}
     if spec.follow:
         out["follow"] = spec.follow
@@ -1013,6 +1337,11 @@ def build_actions(c: Ctx) -> list[dict]:
     rows: list[tuple[dict, bool]] = []
     for spec in SPECS:
         if spec.id in CANCELS:
+            continue
+        path = c.pipeline["value"]
+        if path == "legacy" and spec.id in {"visual.plan", "visual.resolve_maps", "storyboard.compose"}:
+            continue
+        if path == "visual" and spec.id in {"picks.auto", "picks.retry_missing", "picks.suggest", "picks.tighten", "picks.edit", "draft.start", "proposal.apply", "draft.edit"}:
             continue
         e = _try(lambda: BUILDERS[spec.id](c))
         if e is not None:
@@ -1072,6 +1401,15 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     _try(lambda: _load_draft(c))
     _try(lambda: _load_auto(c))                                      # c5cli
     _try(lambda: _load_agent_jobs(c, longjobs))                      # join2
+    if c.sb_old_narration:
+        edit = c.steps.get("edit")
+        if edit:
+            if edit["state"] == "done":
+                edit["state"] = "current"
+            edit["detail"] = "Storyboard được dựng cho lời dẫn cũ. Cần dựng bản nháp mới."
+        export = c.steps.get("export")
+        if export and export["state"] in ("done", "current", "available"):
+            export.update(state="waiting", blocked_by="edit")
     steps = _steps_out(pipe)
     for p in c.problems:                                            # a step that carries a problem says so on its line
         s = next((x for x in steps if x["step"] == p.get("step")), None)
@@ -1080,9 +1418,20 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
             if p.get("vi") and p["vi"] not in s["detail"]:
                 s["detail"] = (s["detail"] + " " + p["vi"]).strip()
     problems = [{k: v for k, v in p.items() if k != "vi"} for p in c.problems]
-    answer = {"project": pid, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
+    answer = {"project": pid, "pipeline": c.pipeline, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
               "next_actions": build_actions(c), "jobs": jobs, "problems": problems,
               "auto": auto_mod.public(c.auto), "approvals": _try(lambda: approvals_of(c), {g: None for g in auto_mod.GATES})}      # c5cli
+    # planner: preserve every searched wording from the visual script for the owner.
+    if not c.imported:
+        from bti.visual import store as visual_store
+        from bti.visual.job import missing_sentences
+        visual = _try(lambda: visual_store.load(d), None)
+        if isinstance(visual, dict):
+            answer["visual_missing"] = _try(lambda: missing_sentences(visual), [])
+            if answer["visual_missing"]:
+                picks_step = next((step for step in answer["steps"] if step["step"] == "picks"), None)
+                if picks_step is not None:
+                    picks_step["detail"] = " ".join([picks_step.get("detail") or "", *answer["visual_missing"]]).strip()
     if not c.imported:                                               # titlestep: the video's title (state none | done | stale, the text, who chose it, how many candidates)
         from bti.title import view as title_view
         answer["title"] = title_view.summary(d)
@@ -1102,6 +1451,20 @@ def make_router(projects_root: Path, *, pdir: Callable[[str], Path], script_jobs
     """`pdir(pid)` is the app's own helper (404 for an unknown project); the registries are the app's, like pipeline_api's."""
     r = APIRouter(prefix="/api", tags=["state"])
     root = Path(projects_root)
+
+    @r.put("/projects/{pid}/pipeline-setting")
+    def put_pipeline_setting(pid: str, body: dict = Body(...)):
+        d = pdir(pid)
+        with auto_mod._lock(d):
+            project = pipeline_api.project_meta(d, strict=True)
+            rev = sstore.revision(project)
+            if body.get("base_rev") != rev:
+                raise ApiError(409, "project revision changed", code="stale_revision", rev=rev)
+            if body.get("pipeline") not in ("visual", "legacy"):
+                raise ApiError(422, "pipeline must be visual or legacy", code="invalid_field", field="pipeline")
+            project["pipeline"] = body["pipeline"]
+            write_json_atomic(d / "project.json", project)
+            return pipeline_setting(d)
 
     @r.get("/projects/{pid}/state")
     def get_state(pid: str, request: Request):

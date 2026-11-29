@@ -84,6 +84,8 @@ export const textSourceLabel = (v) => TEXT_SOURCE[v] || String(v || '');
 export const EASE = { linear: 'Đều', in_quad: 'Chậm rồi nhanh (nhẹ)', out_quad: 'Nhanh rồi chậm (nhẹ)', in_cubic: 'Chậm rồi nhanh', out_cubic: 'Nhanh rồi chậm', inout_sine: 'Mượt hai đầu (nhẹ)', inout_cubic: 'Mượt hai đầu' };
 export const VALUE = {
   ...EASE,
+  // composer: pair entrance
+  together: 'Hiện cùng lúc',
   log: 'Theo tỉ lệ (log)', upper_all: 'In hoa toàn bộ', upper: 'In hoa', as_is: 'Giữ nguyên', as_typed: 'Như đã gõ',
   right: 'Phải', left: 'Trái', top: 'Trên', bottom: 'Dưới',
   all: 'Tất cả', cross: 'Chữ thập', frame: 'Khung hình', cover: 'Phủ kín (cắt bớt)', stretch: 'Kéo giãn', contain: 'Vừa trong khung',
@@ -661,7 +663,7 @@ export const SHOT_WORDS = {
   title: (t) => t,
   // text cards: "Thẻ tiêu đề: <title>"
   card: { 'X-CARD-01': 'Thẻ chương', 'X-CARD-02': 'Thẻ tiêu đề', 'X-CARD-03': 'Credit cuối phim', 'X-CARD-04': 'Thẻ câu hỏi', 'TXT-01': 'Tiêu đề chương', 'ID-MARK-01': 'Mốc chương', 'ID-MARK-02': 'Mốc chương',
-    'ID-BRAND-01': 'Tên kênh', 'ID-BRAND-02': 'Tên kênh', 'ID-BRAND-03': 'Tên kênh và tựa video' },
+    'ID-BRAND-01': 'Tên kênh', 'ID-BRAND-02': 'Tên kênh', 'ID-BRAND-03': 'Tên kênh và tựa video', 'ID-BRAND-04': 'Tên kênh và tựa video' },
   // overlays: a short phrase each ("vòng sáng"); the others use the lower-case `label_vi`
   overlay: {
     'HI-01': 'vòng sáng', 'AN-01': 'khoanh tròn', 'AN-02': 'viền quanh', 'AN-03': 'tia phối cảnh', 'AN-05': 'thước kích thước', 'AN-06': 'lưới', 'X-ANN-01': 'nhãn chi tiết',
@@ -981,3 +983,337 @@ TITLE_LABELS.tookInFail = 'Không tải được storyboard mới: ';
    `case 'content_box_unsure': return W.issue.contentBoxUnsure;` line, which that file's owner adds). */
 PICKS_LABELS.issue.content_box_unsure = () => 'Chưa chắc phần nào của tranh chính là mặt tranh (quanh ảnh có dải đen hoặc sáng chưa rõ): dùng cả ảnh như trước. Nếu ảnh có nền đen, hãy đặt vùng tranh cho đúng.';
 PICKS_PAGE_LABELS.issue.contentBoxUnsure = 'Chưa chắc phần nào của tranh chính là mặt tranh (quanh ảnh có dải đen hoặc sáng chưa rõ): dùng cả ảnh như trước.';
+
+// ---- worker pointfix: short names for the viewer's checks.
+export const POINTFIX_LABELS = {
+  small_detail_not_lit: 'Chi tiết nhỏ chưa được rọi sáng',
+  highlight_nothing_to_dim: 'Vùng sáng chiếm quá nhiều khung hình',
+  text_too_brief: 'Chữ hiện quá nhanh',
+};
+
+// ---- worker tightbox (2026-11-21): labels for the second look (`picks.tighten` and tight detail regions on the main painting)
+export const PICKS_TIGHTEN_LABELS = {
+  button: 'Đo lại khung chi tiết',
+  working: 'Agent đang đo lại khung chi tiết...',
+  tightTag: 'khít',
+};
+
+// ---- worker boxcam (2026-11-21): short names for region framing and arrival checks.
+export const BOXCAM_LABELS = {
+  camera_off_region: 'Vùng được nhắc bị cắt ngoài khung',
+  thing_arrives_late: 'Máy quay tới chi tiết quá muộn',
+};
+Object.assign(CODE, BOXCAM_LABELS);
+
+// ---- worker partexport (2026-11-21): incremental ~60 s export parts (kept after clean; reused on small edits)
+OUTPUT_LABELS.hint = 'Mỗi tác phẩm có một thư mục riêng trong "output": video, lời dẫn, các cảnh và nhật ký. Khi xuất video xong, ứng dụng xóa các tệp tạm của dự án (video ghép tạm, ảnh xem thử, bản ghi từng lượt chạy của agent, nhật ký dài và các đoạn dựng cũ) nhưng giữ lại các đoạn dựng của lần xuất này để khi sửa nhỏ chỉ dựng lại các đoạn đã đổi. Tài liệu, hình, giọng đọc, lịch sử sửa và video không bị xóa. Tắt đi nếu bạn muốn giữ toàn bộ tệp tạm.';
+export const PARTEXPORT_LABELS = {
+  reusedNote: 'Đã có sẵn, dùng lại',
+  renderedNote: 'Đã dựng mới',
+  partsPlan: (toRender, reused, total) => (
+    toRender === 0
+      ? `Dùng lại cả ${total} đoạn (không cần dựng lại)`
+      : reused === 0
+        ? `Sẽ dựng mới ${total}/${total} đoạn`
+        : `Sẽ dựng mới ${toRender} đoạn, dùng lại ${reused} đoạn đã có`
+  ),
+  partsSummary: (rendered, reused) => (
+    rendered === 0
+      ? `Đã dùng lại cả ${reused} đoạn (không phải dựng lại).`
+      : reused === 0
+        ? `Đã dựng mới ${rendered} đoạn (dùng lại 0 đoạn).`
+        : `Đã dựng mới ${rendered} đoạn, dùng lại ${reused} đoạn.`
+  ),
+};
+Object.assign(EXPORT_LABELS, PARTEXPORT_LABELS);
+
+// ---- worker namefirst: first presentation of a named figure.
+CODE.name_not_shown = "Chưa hiện tên khi giới thiệu";
+
+// ---- worker introrules (2026-11-21): cold-open script checks.
+export const CODE_INTRORULES = {
+  cold_open_missing_name: 'Mở đầu thiếu tên tranh hoặc họa sĩ',
+  cold_open_late_name: 'Mở đầu đọc tên tranh hoặc họa sĩ muộn',
+  cold_open_first_line_long: 'Dòng mở đầu quá dài',
+  cold_open_no_early_turn: 'Mở đầu chưa đặt mâu thuẫn sớm',
+  cold_open_no_closing_question: 'Mở đầu chưa kết bằng câu hỏi mở',
+  cold_open_roadmap: 'Mở đầu có câu giới thiệu kế hoạch video',
+  cold_open_word_count: 'Độ dài phần mở đầu ngoài 60–145 từ',
+};
+Object.assign(CODE, CODE_INTRORULES);
+
+// ---- worker idfix (2026-11-21): non-cast strip on main painting without light.
+export const CODE_IDFIX = {
+  strip_without_light: 'Nhãn vật chưa có đèn rọi',
+};
+Object.assign(CODE, CODE_IDFIX);
+
+// worker introopen: first sentence identifies the painting and painter.
+export const CODE_INTROOPEN = {
+  cold_open_first_sentence_names: "Câu đầu thiếu tên tranh hoặc họa sĩ",
+};
+Object.assign(CODE, CODE_INTROOPEN);
+
+// worker listmark
+Object.assign(CODE, { year_already_on_screen: "Năm đã hiện trong nhãn" });
+
+// ---- worker voiceplain (2026-11-22): attribution phrases in narration
+export const CODE_VOICEPLAIN = {
+  attribution_phrase: 'Lời dẫn dùng cụm quy cho học giả hoặc cách đọc',
+};
+Object.assign(CODE, CODE_VOICEPLAIN);
+// worker viewreview: remaining findings after the viewer review.
+Object.assign(CODE, {
+  review_picture_mismatch: 'Hình chưa khớp lời dẫn',
+  review_text_wrong: 'Chữ trên hình chưa đúng',
+  review_context_missing: 'Thiếu lời giới thiệu',
+  review_picture_repeated: 'Hình bị lặp',
+});
+// worker subjdraft: subject visibility and year label.
+Object.assign(CODE, {
+  subject_not_on_screen: 'Chưa thấy chủ thể được nhắc đến',
+  year_already_on_screen: 'Năm đã hiện trong nhãn',
+});
+
+// ---- worker pictime (2026-11-26): borrowed picture duration warnings
+export const CODE_PICTIME = {
+  outside_picture_brief: 'Hình ngoài tranh hiện quá ngắn',
+  outside_picture_dropped: 'Dòng phải bỏ bớt hình ngoài tranh vì không đủ thời lượng',
+};
+Object.assign(CODE, CODE_PICTIME);
+// worker musicstep: optional music in the export step.
+export const MUSIC_LABELS = {
+  title: 'Nhạc', empty: 'Chưa chọn nhạc.', choose: 'Chọn nhạc lại', clear: 'Bỏ nhạc',
+  choosing: 'Đang chọn nhạc…', unavailable: 'Thư viện nhạc đang trống hoặc chưa có storyboard.',
+  invalid: 'Không đọc được danh sách nhạc. Hãy chọn nhạc lại hoặc bỏ nhạc.',
+  chosen: 'Đã chọn nhạc.', cleared: 'Đã bỏ nhạc.', failed: 'Chọn nhạc chưa xong. Hãy thử lại.',
+  roles: { bed: 'Nhạc nền', swell: 'Nhạc dâng', ident: 'Tên kênh', ending: 'Kết' },
+};
+Object.assign(EXPORT_LABELS.stale, { music: 'Nhạc đã thay đổi.' });
+// worker subjvis: borrowed picture caption.
+Object.assign(CODE, { borrowed_without_caption: 'Hình mượn chưa có ghi chú' });
+// worker introsweep: ID-BRAND-04 raking sweep ident variant labels.
+Object.assign(VALUE, {
+  A: 'Cách A — Quét chéo một nhịp',
+  B: 'Cách B — Đèn rọi hai nhịp',
+  C: 'Cách C — Đèn hạ góc quét',
+});
+
+// worker reviewfix: incomplete viewer review.
+Object.assign(CODE, { review_incomplete: "Chưa xem hết các cảnh" });
+// capwrite: the caption shown under a borrowed picture.
+export const CAPWRITE_LABEL = "Chú thích trên video";
+// ---- worker scorecard: quality scorecard and contact sheets on the export page
+export const SCORECARD_LABELS = {
+  title: 'Bảng chấm chất lượng',
+  make: 'Chấm điểm',
+  remake: 'Chấm lại',
+  making: 'Đang chấm…',
+  empty: 'Chưa có bảng chấm chất lượng. Bấm “Chấm điểm” để đo và tạo các tờ ảnh.',
+  notReady: 'Cần có storyboard và thời gian giọng đọc trước khi chấm điểm.',
+  stale: 'Storyboard hoặc bản xuất đã đổi sau lần chấm trước.',
+  doneToast: 'Đã chấm chất lượng xong.',
+  col: { metric: 'Chỉ số', value: 'Kết quả', target: 'Mục tiêu', status: 'Đánh giá' },
+  status: { ok: 'Đạt', warn: 'Ngoài mục tiêu', na: 'Chưa xuất' },
+  summary: (passed, total, failed) => (failed ? `${passed}/${total} mục đạt · ${failed} mục cần xem` : `${passed}/${total} mục đạt`),
+  // pointrule: requested versus drawn pointer counts.
+  pointerCounts: (asked, drawn, missed) => `${asked} yêu cầu, ${drawn} đã vẽ, ${missed} chưa đạt`,
+  pointerReason: {
+    outside: 'Vùng nằm ngoài khung hình.', person: 'Vùng là người hoặc một phần cơ thể.',
+    fills: 'Vùng chiếm khung hình; camera đã chỉ vào vùng này.', read: 'Hộp đọc đã chỉ vào vùng này.',
+    repeat: 'Vùng đã được chỉ hai lần.', timing: 'Không đủ thời gian trong ranh giới cảnh.',
+    group: 'Một vùng khác trong cùng danh sách không thể hiện.', device_overlap: 'Dấu chỉ trùng thời gian với một thiết bị khác.',
+    group_mixed_devices: 'Danh sách cần nhiều loại dấu chỉ cùng lúc.', unknown: 'Không tìm thấy dấu chỉ hoặc lý do bỏ qua.',
+  },
+  sheetsTitle: 'Tờ ảnh tổng hợp',
+  sheetsHint: 'Bấm vào từng tờ ảnh để mở kích thước đầy đủ.',
+  sheetTile: (n, a, b) => (a != null && b != null ? `Tờ ${n} (cảnh ${a}–${b})` : `Tờ ${n}`),
+  metric: {
+    // pointrule: C6 pointer scorecard lines.
+    pointer_not_enclosing: 'Vòng tròn chưa bao hết vùng được chỉ',
+    pointer_off_word: 'Dấu chỉ lệch thời điểm đọc',
+    pointers_asked_vs_drawn: 'Dấu chỉ yêu cầu và đã vẽ',
+    // mapnames: text visible in the exported video.
+    vietnamese_on_screen: 'Chữ tiếng Việt trên màn hình',
+    small_painting_share: 'Tranh chính nhỏ giữa hai dải đen',
+    marks_per_minute: 'Số dấu chỉ mỗi phút (đèn rọi, vòng tròn)',
+    biggest_mark: 'Dấu chỉ lớn nhất so với chiều cao khung',
+    marks_on_person: 'Dấu chỉ đặt lên người',
+    name_strips: 'Nhãn tên trên màn hình',
+    borrowed_pictures: 'Hình mượn ngoài tranh',
+    short_shots: 'Cảnh thường ngắn dưới 2,5 giây',
+    repeated_regions: 'Vùng tranh lặp lại nhiều nhất',
+    subject_not_shown: 'Đoạn nhắc chủ thể nhưng không chiếu',
+    unfilled_identity: 'Mốc chương hoặc tên kênh chưa phủ kín khung',
+    loudness: 'Độ lớn tiếng tổng thể',
+    pause_vs_speech: 'Nhạc trong khoảng lặng so với lời nói',
+  },
+  target: {
+    maxPct: (p) => `Tối đa ${p}%`,
+    maxRate: (n) => `Tối đa ${n}/phút`,
+    zero: '0',
+    strips: '0 lặp tên, 0 vật thường',
+    borrowed: (minS, maxGap) => `Từ ${minS} giây/hình · trống tối đa ${maxGap} giây`,
+    maxRepeat: (n) => `Tối đa ${n} lần`,
+    loudness: (t, tol) => `${t} ± ${tol} LUFS`,
+    pause: (lo, hi) => `${lo}–${hi} dB dưới lời`,
+  },
+};
+
+// ---- worker visualpage: Step 4 "Kịch bản hình" and Step 5 "Dựng hình" (visual path)
+export const VISUAL_PAGE_LABELS = {
+  step4: {
+    title: '4. Kịch bản hình',
+    sub: 'Kịch bản hình ảnh theo từng câu lời dẫn: mỗi khoảnh khắc cho thấy hình gì, nói về ai và lý do chọn.',
+    loading: 'Đang tải kịch bản hình...',
+    empty: 'Chưa có kịch bản hình. Hãy bấm nút để lập kịch bản hình từ lời dẫn và giọng đọc.',
+    noMoments: 'Câu này chưa có khoảnh khắc nào.',
+    retry: 'Thử lại',
+    chapterN: (n) => `Chương ${n}`,
+    chapterNamed: (n, name) => `Chương ${n} · ${name}`,
+    lineNo: (n) => `Câu ${n}`,
+    momentNo: (n) => `Khoảnh khắc ${n}`,
+    lineMoments: (n) => `${n} khoảnh khắc`,
+    selectAll: 'Chọn cả chương',
+    selectAllHint: 'Chọn mọi câu của chương này cho ô yêu cầu sửa.',
+    collapse: 'Thu gọn',
+    expand: 'Mở ra',
+    rowsHint: 'Bấm vào câu để chọn. Giữ Ctrl (hoặc ⌘) để chọn nhiều câu, Shift để chọn một dãy.',
+    counts: {
+      moments: (n) => `${n} khoảnh khắc`,
+      borrowed: (n) => `${n} lượt hình mượn`,
+      notFound: (n) => `${n} hình chưa tìm thấy`,
+      allFound: 'Đủ hình cần tìm',
+      topRegionsLead: 'Vùng tranh dùng nhiều nhất:',
+      regionCount: (name, n) => `${name} (${n} lần)`,
+      none: 'Chưa có dữ liệu',
+    },
+    actions: {
+      plan: 'Viết kịch bản hình',
+      replan: 'Lập lại kịch bản hình',
+      planning: 'Đang lập kịch bản hình…',
+      cancel: 'Dừng',
+      cancelling: 'Đang dừng…',
+      approve: 'Duyệt kịch bản hình',
+      approved: 'Đã duyệt kịch bản hình',
+      approving: 'Đang duyệt…',
+      confirmReplanTitle: 'Lập lại kịch bản hình?',
+      confirmReplanMsg: 'Kho hình đã tìm trước đó vẫn được giữ nguyên. Mô hình sẽ lập lại kịch bản hình mới từ lời dẫn và kho hình hiện có.',
+      confirmReplanOk: 'Lập lại',
+      planDone: 'Đã lập xong kịch bản hình.',
+      planCancelled: 'Đã dừng lập kịch bản hình.',
+      planFailed: 'Chưa lập được kịch bản hình: ',
+      approvedOk: 'Đã duyệt kịch bản hình.',
+      needs: {
+        narration_approved: 'Cần duyệt lời dẫn ở bước Kịch bản trước.',
+        timing: 'Cần có thời gian từng từ ở bước Giọng đọc trước.',
+        main_asset: 'Cần chọn bức tranh chính trước.',
+        no_running_job: 'Đang có một việc khác chạy trên dự án.',
+        documents_readable: 'Có tệp dữ liệu chưa đọc được.',
+        picks_errors: 'Còn lỗi trong phần chọn hình cần sửa trước.',
+        picks: 'Chưa có dữ liệu chọn hình.',
+        agent_unavailable: 'Agent đang chọn chưa dùng được.',
+        model_missing: 'Chưa cấu hình mô hình cho bước này.',
+        fallback: 'Chưa đủ điều kiện để chạy lúc này.',
+      },
+    },
+    show: {
+      whole: 'Cả bức tranh',
+      region: (name) => `Cận cảnh: ${name}`,
+      regionAny: 'một chi tiết của tranh',
+      picture: (cap) => (cap ? `Hình mượn: ${cap}` : 'Hình mượn'),
+      noCaption: 'Chưa có chú thích hình',
+      pair: 'Ghép hai hình cạnh nhau',
+      map: (places) => (places ? `Bản đồ: ${places}` : 'Bản đồ'),
+      mapSign: 'Bản đồ',
+      mapFallback: 'Chưa dựng được bản đồ, đang dùng hình dự phòng:',
+      notFoundBadge: 'Chưa tìm thấy hình cần tìm',
+      openWantedBadge: 'Đang chờ tìm hình',
+      notFoundSubject: (name) => `Cần tìm hình: ${name}`,
+      triedLabel: 'Các từ khóa đã thử:',
+      triedNone: 'chưa ghi từ khóa nào',
+      fallbackLabel: 'Đang dùng hình dự phòng:',
+      missingAsset: 'Hình không còn trong kho',
+    },
+    move: {
+      hold: 'Giữ yên',
+      push: 'Tiến vào',
+      travel: 'Lia máy quay',
+      pull: 'Lùi ra',
+    },
+    meta: {
+      about: 'Nói về:',
+      aboutNotShown: (why) => `Chưa chiếu trực tiếp: ${why}`,
+      intro: 'Hiện tên:',
+      introAt: (name, sub, where) => `${name}${sub ? ` (${sub})` : ''}${where ? ` · tại chữ “${where}”` : ''}`,
+      point: 'Chỉ vào:',
+      pointItem: (name, where) => `${name}${where ? ` (tại “${where}”)` : ''}`,
+      read: 'Đọc chữ:',
+      labels: 'Gắn nhãn:',
+      number: 'Con số:',
+      why: 'Lý do:',
+    },
+  },
+  step5: {
+    composeFirstTitle: 'Dựng storyboard từ kịch bản hình',
+    composeFirstHelp: 'Dự án đã có kịch bản hình và giọng đọc. Bấm để dựng thành danh sách cảnh trong vài giây (không gọi mô hình).',
+    composeButton: 'Dựng storyboard',
+    recomposeButton: 'Dựng lại từ kịch bản hình',
+    composing: 'Đang dựng storyboard…',
+    composeDone: 'Đã dựng xong storyboard từ kịch bản hình.',
+    composeFail: 'Chưa dựng được storyboard: ',
+    momentWordsLead: 'Lời khoảnh khắc:',
+    tabs: {
+      shots: (n) => `Các cảnh (${n})`,
+      notes: (n) => `Ghi chú dựng (${n})`,
+      scorecard: (summary) => (summary ? `Chấm chất lượng (${summary})` : 'Chấm chất lượng'),
+      review: (n) => `Rà soát hình (${n})`,
+    },
+    notesTitle: 'Ghi chú của bộ dựng cảnh',
+    notesHint: 'Những chỗ bộ dựng phải điều chỉnh để giữ nhịp, thời lượng và nhãn chữ đúng quy chuẩn.',
+    notesEmpty: 'Không có điều chỉnh nào: mọi khoảnh khắc đều vừa khít.',
+    notesGroup: {
+      timing: 'Nhịp cảnh và thời lượng',
+      pair: 'Ghép đôi hình',
+      camera: 'Khung hình máy quay',
+      intro: 'Nhãn giới thiệu tên',
+      caption: 'Chú thích hình mượn',
+      mark: 'Dấu chỉ chi tiết',
+      device: 'Khung đọc chữ, nhãn và số liệu',
+      boundary: 'Ranh giới chương và cảnh đã khóa',
+    },
+    linePrefix: (n) => `câu ${n}`,
+    shotPrefix: (n) => `cảnh ${n}`,
+    jumpShot: 'Xem cảnh',
+    reviewTitle: 'Điểm còn lại sau khi rà soát hình',
+    reviewEmpty: 'Không còn điểm cần lưu ý sau khi rà soát hình.',
+    reviewNotRun: 'Chưa có kết quả rà soát hình cho bản dựng này.',
+    reviewRounds: (n) => `Đã rà soát qua ${n} lượt.`,
+  },
+  editBox: {
+    title: 'Nhờ agent sửa kịch bản hình',
+    placeholder: 'Ví dụ: đổi hình câu 12 sang bản đồ từ Lucca tới Bruges, hoặc thêm đèn rọi vào chiếc gương…',
+    send: 'Gửi yêu cầu',
+    sending: 'Đang gửi…',
+    running: 'Đang sửa kịch bản hình…',
+    cancel: 'Dừng',
+    done: 'Đã cập nhật kịch bản hình.',
+    empty: 'Hãy nhập điều bạn muốn sửa.',
+    tooLong: 'Yêu cầu quá dài (tối đa 2000 ký tự).',
+    scopeAll: 'Phạm vi: Cả kịch bản hình',
+    scopeLines: (list) => `Phạm vi: Câu ${list}`,
+    scopeLineOne: (n) => `Phạm vi: Câu ${n}`,
+    scopeShots: (list) => `Phạm vi: Cảnh ${list}`,
+    scopeShotOne: (n) => `Phạm vi: Cảnh ${n}`,
+    failed: 'Chưa sửa được kịch bản hình: ',
+  },
+};
+
+// worker saytwice: repetition checks.
+Object.assign(CODE, { fact_in_too_many_chapters: 'Dữ kiện có trong quá hai chương', fact_said_too_often: 'Dữ kiện được nói quá hai lần', return_same_words: 'Lần nhắc lại dùng cùng lời', sentence_repeated: 'Câu chữ bị lặp' });
+
+// worker stalechap: chapter in narration that is not in the approved outline.
+Object.assign(CODE, { chapter_not_in_outline: 'Chương không có trong dàn ý' });
+
+// worker ground: structure and repetition checks.
+Object.assign(CODE, { ground_missing: 'Thiếu phần Nền', ground_budget: 'Độ dài phần Nền chưa phù hợp', ground_fact_late: 'Dữ kiện được kể quá muộn', ground_told_again: 'Kể lại phần Nền' });

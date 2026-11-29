@@ -81,7 +81,7 @@ def test_registry_file_is_valid_and_consistent():
     schema = json.loads((REPO / "style/gae/techniques.schema.json").read_text())
     reg = json.loads((REPO / "style/gae/techniques.json").read_text())
     jsonschema.validate(reg, schema)
-    assert len(reg["techniques"]) == 86
+    assert len(reg["techniques"]) == 87
     assert all("available" in t["engine"] for t in reg["techniques"])
     b = R.load_bundle("gae")
     from bti.engine import techniques  # noqa: F401
@@ -95,7 +95,7 @@ def test_registry_file_is_valid_and_consistent():
 
 def test_load_style_shape():
     s = load_style("gae")
-    assert set(s) == {"style", "techniques", "intents"} and len(s["techniques"]) == 86 and "point_at" in s["intents"]
+    assert set(s) == {"style", "techniques", "intents"} and len(s["techniques"]) == 87 and "point_at" in s["intents"]
 
 
 def test_ring_default_radius_is_relative_to_the_visible_frame(arnolfini):
@@ -103,7 +103,7 @@ def test_ring_default_radius_is_relative_to_the_visible_frame(arnolfini):
     assert 0 < whole < 4386 * 0.15                                   # was 1307 px of a 4386 px wide picture: covered everything
     close = arnolfini.default_params("AN-01", {"asset": "A", "camera": {"zoom": 1.0}})["radius"]
     assert close == pytest.approx(0.234 * 1920 / 2, rel=0.02)
-    assert arnolfini.default_params("AN-01", {"asset": "A", "region": "DOG"})["radius"] == 330
+    assert arnolfini.default_params("AN-01", {"asset": "A", "region": "DOG"})["radius"] == pytest.approx(379.5)
 
 
 def test_norm_folds_accents():
@@ -111,3 +111,9 @@ def test_norm_folds_accents():
     assert norm("Dürer,") == "durer" and norm("Velázquez") == "velazquez" and norm("it's") == "its"
     tm = Timing({"duration": 1, "words": [{"w": "Dürer", "s": 0, "e": 1}, {"w": "Durer", "s": 1, "e": 2}]})
     assert tm.stale({"w": 0, "text": "Durer"}) is None and tm.stale({"w": 0, "text": "Dorer"})
+
+
+def test_ring_radius_covers_tall_region(arnolfini):
+    asset = arnolfini._saved['assets']['A']
+    asset['regions']['TALL_TEST'] = {'x': 1000, 'y': 1000, 'rx': 16, 'ry': 80}
+    assert arnolfini.default_params('AN-01', {'asset': 'A', 'region': 'TALL_TEST', 'camera': {'zoom': 1.0}})['radius'] == pytest.approx(92)

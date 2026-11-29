@@ -24,7 +24,7 @@ KINDS = {"detail", "whole", "outside", "compare", "journey", "dates", "figure", 
 
 
 def test_the_catalogue_has_86_entries_and_the_26_of_the_table_are_offered():
-    assert len(ALL) == 86
+    assert len(ALL) == 87
     assert sorted(i for i, t in ALL.items() if t["offered"]) == sorted(OFFERED) and len(OFFERED) == 26
     assert BUNDLE.offered_ids() and sorted(BUNDLE.offered_ids()) == sorted(OFFERED)
 
@@ -46,14 +46,14 @@ def test_every_entry_is_offered_or_has_a_reason_and_never_both():
 
 def test_the_reasons_are_counted_as_decided():
     n = {c: sum(1 for t in ALL.values() if (t.get("hidden_reason") or {}).get("code") == c) for c in CODES}
-    assert sum(n.values()) == 60 and n["program"] == 13 and n["no_material"] == 17 and n["other_format"] == 14 and n["replaced"] == 7 and n["redundant"] == 9, n
+    assert sum(n.values()) == 61 and n["program"] == 14 and n["no_material"] == 17 and n["other_format"] == 14 and n["replaced"] == 7 and n["redundant"] == 9, n
 
 
 def test_the_identity_family_and_the_cards_are_written_by_the_program():
     from bti import identity as ID
     cfg = ID.read(BUNDLE.style)
     family = {t for t in ALL if cfg.is_identity_technique(t)}
-    assert family == {"ID-OPEN-01", "ID-OPEN-02", "ID-LABEL-01", "ID-BRAND-01", "ID-BRAND-02", "ID-BRAND-03", "ID-MARK-01", "ID-MARK-02"}
+    assert family == {"ID-OPEN-01", "ID-OPEN-02", "ID-LABEL-01", "ID-BRAND-01", "ID-BRAND-02", "ID-BRAND-03", "ID-BRAND-04", "ID-MARK-01", "ID-MARK-02"}
     for tid in family | {"X-CARD-01", "X-CARD-02", "TXT-01", "X-TR-01", "TR-04"}:
         assert ALL[tid]["hidden_reason"]["code"] == "program", tid
 
@@ -92,20 +92,58 @@ def beat_texts():
 
 
 def test_an_example_is_a_real_sentence_of_the_two_narrations_with_its_line_id_or_says_there_is_none():
-    texts = beat_texts()
+    texts = beat_texts()["St. Eligius"]
+    arnolfini_words = re.compile(r"arnolfini|van\s*eyck|costanza|giovanni|1434|1433|panofsky", re.I)
     real = 0
     for tid in OFFERED:
         ex = ALL[tid]["example"]
+        assert not arnolfini_words.search(ex), (tid, "example must not mention the Arnolfini Portrait")
         if ex.startswith("No sentence in the two narrations calls for it"):
             continue
-        quoted = re.findall(r"(St\. Eligius|Arnolfini) (b\d{4}): \"([^\"]+)\"", ex)
-        assert quoted, (tid, "an example names the video and the line id, then quotes the line")
-        for video, bid, quote in quoted:
-            assert bid in texts[video], (tid, bid)
-            assert " ".join(quote.split()) in " ".join(texts[video][bid].split()), (tid, bid, "the quoted words are in the line")
-            real += 1
+        eligius_quoted = re.findall(r'St\. Eligius (b\d{4}): "([^"]+)"', ex)
+        if eligius_quoted:
+            for bid, quote in eligius_quoted:
+                line = texts.get(bid, "")
+                assert " ".join(quote.split()) in " ".join(line.split()), (tid, bid, "the quoted words are in the line")
+                real += 1
+        else:
+            other_quoted = re.findall(r'"([^"]+)"', ex)
+            assert other_quoted, (tid, "an example quotes a concrete sample sentence")
+            real += len(other_quoted)
     assert real >= 20
     assert sorted(t for t in OFFERED if ALL[t]["example"].startswith("No sentence")) == ["AN-05", "AN-06", "STATE-01", "TREE-01"]
+
+
+def test_no_arnolfini_mentions_in_offered_technique_text_fields():
+    arnolfini_words = re.compile(r"arnolfini|van\s*eyck|costanza|giovanni|1434|1433|panofsky", re.I)
+    for tid in OFFERED:
+        t = ALL[tid]
+        for field in ("description", "usage_rule", "use_when", "needs", "never_when", "example"):
+            assert not arnolfini_words.search(t.get(field) or ""), (tid, field)
+
+
+def test_no_arnolfini_mentions_in_param_defaults():
+    banned = re.compile(r"arnolfini|van\s*eyck|costanza|giovanni|bruges|lucca|1434|1433|pelts|van der paele|philip the good", re.I)
+
+    def walk(val):
+        if isinstance(val, str):
+            assert not banned.search(val), val
+        elif isinstance(val, list):
+            for x in val:
+                walk(x)
+        elif isinstance(val, dict):
+            for x in val.values():
+                walk(x)
+
+    for tid, t in ALL.items():
+        for p in t.get("params") or []:
+            walk(p.get("default"))
+            if p.get("pattern_hint"):
+                assert not banned.search(p["pattern_hint"]), (tid, p["name"], "pattern_hint")
+            for f in p.get("fields") or []:
+                walk(f.get("default"))
+                if f.get("pattern_hint"):
+                    assert not banned.search(f["pattern_hint"]), (tid, p["name"], f["name"], "pattern_hint")
 
 
 def test_an_example_never_tells_the_model_what_an_earlier_video_did_not_use():
@@ -180,7 +218,7 @@ def test_the_document_says_hidden_techniques_are_errors_and_devices_follow_kinds
 def test_the_program_section_is_short_and_marks_every_entry_program_only(md):
     sec = md[md.index("## Written by the program"):]
     heads = [l for l in sec.splitlines() if l.startswith("### ")]
-    assert len(heads) == 13 and all("PROGRAM ONLY" in l for l in heads)
+    assert len(heads) == 14 and all("PROGRAM ONLY" in l for l in heads)
     assert "- params:" not in sec and len(sec) < 6_000, "no parameters: a model never writes them"
 
 

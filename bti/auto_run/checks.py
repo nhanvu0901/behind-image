@@ -41,6 +41,12 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
                            "có dữ kiện chứa lời nhắn cho bạn, lời dẫn viết từ đó có thể đọc to lời nhắn ấy"),
     },
     "narration": {
+        # worker ground: a ground fact must not be retold before voice generation.
+        "ground_told_again": ("a later line retells a ground fact", "có dòng kể lại dữ kiện của phần nền"),
+        # worker saytwice: repetition must be resolved before expensive voice generation.
+        "fact_said_too_often": ("a fact is cited more than twice", "có dữ kiện được nhắc quá hai lần"),
+        "return_same_words": ("a return repeats the original wording", "có lần nhắc lại dùng cùng lời"),
+        "sentence_repeated": ("words repeat across narration lines", "có câu chữ bị lặp giữa các dòng"),
         "words_off_target": ("the length is more than 15% away from the target: the video would not be the length that was planned",
                              "độ dài lời dẫn lệch quá 15% so với mục tiêu"),
         "unknown_fact": ("a line cites a fact that is not in the outline", "có dòng nhắc dữ kiện không có trong dàn ý"),
@@ -50,6 +56,16 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
                                 "có dòng nêu tên tác giả sách nguồn, giọng đọc sẽ đọc to tên đó"),
         "source_talk": ("a line speaks about the sources themselves (the books, a passage, a doubt about a source) or carries a remark meant for the owner, and the voice would read it aloud",
                         "có dòng nói về chính các sách nguồn hoặc mang lời nhắn dành cho chủ kênh"),
+        # worker introrules: cold-open hook and naming rules
+        "cold_open_missing_name": ("the cold open does not speak both the painting's name and the painter's name in ordinary speech outside quotations",
+                                   "mở đầu chưa đọc tên bức tranh hoặc tên họa sĩ ngoài ngoặc kép"),
+        "cold_open_no_closing_question": ("the cold open does not close on an open question",
+                                          "mở đầu chưa kết bằng một câu hỏi mở"),
+        "cold_open_roadmap": ("the cold open uses a plan-of-the-video phrase instead of opening inside the painting and puzzle",
+                              "mở đầu nói câu giới thiệu kế hoạch video thay vì đi thẳng vào tranh"),
+        # worker voiceplain (2026-11-22): literature-review attribution phrases read aloud by the voice
+        "attribution_phrase": ("a line attributes a claim to historians, scholars, critics or another reading instead of speaking in the channel's own voice, and the voice would read it aloud",
+                               "có dòng quy nhận định cho học giả, nhà phê bình hoặc cách đọc khác thay vì kể bằng giọng của kênh"),
     },
     "picks": {
         "beat_no_pick": ("more than a quarter of the lines of the narration have no picture (up to a quarter the run goes on: the draft shows the main painting there)",
@@ -61,6 +77,11 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
                                "hơn 34% số dòng nói về thứ ngoài bức tranh chỉ có tranh chính, chưa tìm được hình của chính thứ đó"),
     },
     "storyboard": {
+        # worker viewreview: the viewer model found a remaining substantive issue.
+        "review_picture_mismatch": ("the picture does not show the spoken subject", "hình chưa cho thấy điều lời dẫn đang nói"),
+        "review_text_wrong": ("on-screen text is wrong or duplicated", "chữ trên hình chưa đúng hoặc bị lặp"),
+        "review_context_missing": ("a name or detail lacks its introduction or meaning", "tên hoặc chi tiết chưa được giới thiệu rõ"),
+        "review_picture_repeated": ("a picture repeats for unrelated lines", "hình bị lặp ở những câu không liên quan"),
         "audio_missing": ("the audio file does not exist", "thiếu tệp âm thanh"),
         "asset_size_mismatch": ("a picture's recorded size differs from its file: regions and camera keys are in the wrong space",
                                 "kích thước ghi của một hình khác kích thước thật"),
@@ -94,6 +115,16 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
                               "có hiệu ứng chỉ có một hai mục để hiện nên không có ý nghĩa"),
         "figure_on_wrong_picture": ("a large figure is laid over another picture although the picks of its line hold the picture of the thing counted (the first video laid 42 ships over the saint)",
                                     "có con số lớn nằm trên hình không phải thứ được đếm"),
+        # worker subjdraft: a named subject must be visible.
+        # worker subjvis: outside image without a usable caption record.
+        "borrowed_without_caption": ("a borrowed picture has no usable record for a caption", "có hình mượn chưa có thông tin để ghi chú"),
+        "subject_not_on_screen": ("the named subject is not visible when spoken", "có chủ thể chưa hiện khi lời dẫn nhắc đến"),
+        # pointfix: a viewer needs to locate details and read labels.
+        "name_not_shown": ("a first-presented person has no on-screen name", "có người được giới thiệu nhưng chưa hiện tên"),
+        "year_already_on_screen": ("a large year is already visible in a simultaneous label or caption", "năm đã hiện trong nhãn"),
+        "small_detail_not_lit": ("a small named detail in the painting has no visual pointer", "có chi tiết nhỏ chưa được rọi sáng"),
+        "highlight_nothing_to_dim": ("a spotlight covers so much of the frame that little can be darkened", "có vùng sáng chiếm quá nhiều khung hình"),
+        "text_too_brief": ("on-screen text is not fully visible for long enough to read", "có chữ hiện quá nhanh"),
         "outside_on_painting": ("a line about something outside the painting has its picture but shows the painting for most of the line (the picture is on screen for less than 45% of it, 25% when the line has two kinds, or for less than 3.5 seconds): the viewer never sees what the narrator speaks of",
                                 "có dòng nói về thứ ngoài tranh, đã có hình, nhưng vẫn chỉ hiện bức tranh"),
         "outside_picture_small": ("a picture that is not the painting is drawn smaller than 80% of its default fit: it sits small between black bars", "có hình ngoài tranh hiện nhỏ lọt thỏm giữa hai dải đen"),
@@ -101,6 +132,19 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         "frame_off_painting": ("a camera key of a shot on the main painting shows more than 1% of the frame outside the painted area of the picture: a band of the museum photograph's black ground, "
                                "or of the matte past the picture's edge, stands at a side of the frame (the first test video had about a dozen such shots, the close-ups of the mirror)",
                                "có cảnh máy quay trượt ra ngoài mặt tranh: một dải đen của nền ảnh bảo tàng hiện ở mép khung hình"),
+        # --- boxcam (2026-11-21): a named region must stay wholly inside the frame and arrive early enough to be seen (bti/engine/viewchecks.py)
+        "camera_off_region": ("at the end of a main-painting shot pointing at a region, that region's box extends outside the frame so the viewer cannot see all of it",
+                              "cuối cảnh chỉ vào một vùng của tranh chính nhưng vùng đó bị cắt mép ra ngoài khung hình"),
+        "thing_arrives_late": ("a named region stays wholly inside the frame for less than 2 seconds and less than 55% of the shot, so the camera arrives too late",
+                               "chi tiết được gọi tên chỉ nằm gọn trong khung quá muộn và quá ngắn nên người xem không kịp thấy"),
+        # --- idfix (2026-11-21): a non-cast strip on the main painting needs a light unless its region covers > 60% of the frame (bti/engine/viewchecks.py)
+        "strip_without_light": ("an X-ANN-01 strip naming a non-cast thing on the main painting has no HI-01, X-HI-01, or AN-01 on screen during the strip",
+                                "nhãn gọi tên vật trên tranh chính chưa có đèn rọi hay vòng tròn cùng xuất hiện trong lúc hiện nhãn"),
+        # --- pictime (2026-11-26): borrowed pictures and MAP-01 must stay on screen at least 3.0 s
+        "outside_picture_brief": ("a borrowed picture or map stays on screen for less than 3.0 seconds, so the viewer barely sees it",
+                                  "có hình ngoài tranh hoặc bản đồ hiện quá ngắn (dưới 3 giây), người xem chưa kịp nhìn"),
+        "outside_picture_dropped": ("a narration line with several outside pictures could not hold all of them at 3.0 seconds each, so one picture had to be dropped",
+                                    "có dòng nhiều hình ngoài tranh nhưng không đủ thời lượng nên phải bỏ bớt một hình"),
     },
 }
 # gate -> codes that never stop the run (they stay in the log)
@@ -108,12 +152,15 @@ TOLERATED: dict[str, frozenset[str]] = {
     # outline_note (worker fixscript): the model's own remark to the owner (a NOTE line, never part of a fact or of the narration). The page shows it among the checks and the
     # run log keeps it with its count; it does not stop the run, because the narration never sees it and the outline already handled the thing it talks about
     "outline": frozenset({"fact_unused", "no_hook_choice", "budget_sum", "outline_note"}),
-    "narration": frozenset({"spoken_chars", "beat_too_long", "long_sentence", "no_show", "chapter_off_budget"}),
+    "narration": frozenset({
+        "spoken_chars", "beat_too_long", "long_sentence", "no_show", "chapter_off_budget",
+        "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_no_early_turn", "cold_open_word_count",
+    }),
     # a flagged picture (size, licence or the like) is not a reason to stop: the owner said copyright is not a blocker, and a picture from the owner's own books always carries
     # the flag "unknown". The run goes on and writes the count into its log.
     # panelbox: the painted area of the main painting was not sure (`content_box_unsure`): the whole picture is used, which is the old behaviour; the warning stays in the log
     "picks": frozenset({"asset_flag", "content_box_unsure"}),
-    # fixdraft: `shot_short` (under 1.5 s) is a flash, not a defect of substance: the video is still watchable and the owner sees it in the list
+    # fixdraft: `shot_short` (under 2.5 s) is a flash, not a defect of substance: the video is still watchable and the owner sees it in the list
     "storyboard": frozenset({"project_name_differs", "unknown_source", "unknown_intent", "first_shot_transition", "shot_short"}),
 }
 # gate -> {code: share}: the warning stops the run only when MORE than this share of the lines of the document has it (the code is also in STOPS, for the sentence)
@@ -122,6 +169,10 @@ OUTSIDE_NO_PICTURE_LIMIT = 0.34          # worker linekinds: of the lines about 
 SHARE_LIMITS: dict[str, dict[str, float]] = {"picks": {"beat_no_pick": NO_PICK_LIMIT, "outside_no_picture": OUTSIDE_NO_PICTURE_LIMIT}}
 # the number a share is of: "lines" (the lines of the narration, the default) or "outside" (the lines about something outside the painting)
 SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
+# worker reviewfix: report incomplete review without stopping automatic runs.
+TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
+# worker ground: legacy outlines and budget deviations remain warnings.
+TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
 def document_path(approve_path: str, gate: str) -> str:
@@ -184,3 +235,78 @@ def vet(gate: str, issues: Any, lines: int | None = None, outside: int | None = 
     if v["stopping"]:
         return "warning", v["stopping"], v["tolerated"]
     return "ok", [], v["tolerated"]
+
+
+# worker pipewire: only these individual scorecard findings block visual exports.
+def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
+    hard, other = [], []
+    labels = {
+        "marks_on_person": ("a mark is on a person", "có dấu chỉ đặt lên người"),
+        "biggest_mark": ("a mark exceeds the size limit", "có dấu chỉ lớn quá giới hạn"),
+        "short_shots": ("a shot is shorter than the floor", "có cảnh ngắn hơn thời lượng tối thiểu"),
+        "borrowed_pictures": ("a borrowed picture lasts less than three seconds", "có hình mượn hiện dưới ba giây"),
+        "name_strips": ("a name strip subtitle repeats the name", "có dòng phụ lặp lại tên trên nhãn"),
+    }
+    metrics = scorecard.get("metrics")
+    metrics = [m for m in metrics if isinstance(m, dict)] if isinstance(metrics, list) else []
+    # pointrule: a valid dimming shape is not an oversized white ring.
+    adjusted = []
+    for metric in metrics:
+        if metric.get("key") == "biggest_mark":
+            items = metric.get("items") or []
+            dimmed = [item for item in items if item.get("technique") in ("HI-01", "X-HI-01")]
+            if dimmed:
+                metric = {**metric, "items": [item for item in items if item not in dimmed],
+                          "over_30_count": max(0, (metric.get("over_30_count") or 0) - len(dimmed))}
+        adjusted.append(metric)
+    metrics = adjusted
+    missing = set(labels) - {m.get("key") for m in metrics}
+    if missing:
+        hard.append({"code": "validation_failed", "level": "warning", "metric": "scorecard",
+                     "message": "Missing scorecard metrics: " + ", ".join(sorted(missing)),
+                     "why": "the scorecard is missing required measurements", "why_vi": "bảng chấm điểm thiếu số đo bắt buộc"})
+    for metric in metrics:
+        key = metric.get("key")
+        value = metric.get("value")
+        items = metric.get("items") or []
+        count = 0
+        if key == "marks_on_person" or key == "short_shots":
+            selected = items if value else []
+            count = value
+        elif key == "biggest_mark":
+            selected = items if metric.get("over_30_count") else []
+            count = metric.get("over_30_count")
+        elif key == "borrowed_pictures":
+            selected = [item for item in items if item.get("under_3s")]
+            count = value.get("under_3s_count") if isinstance(value, dict) else 0
+        elif key == "name_strips":
+            selected = [item for item in items if item.get("sub_repeats")]
+            count = value.get("sub_repeats") if isinstance(value, dict) else 0
+        else:
+            selected = []
+        if isinstance(count, (int, float)) and count > len(selected):
+            selected = [*selected, {"count_without_details": count - len(selected)}]
+        hard.extend({"code": "validation_failed", "metric": key, "level": "warning", "message": str(item),
+                     "why": labels[key][0], "why_vi": labels[key][1]} for item in selected)
+        if not selected and metric.get("ok") is False:
+            other.append({"code": key, "level": "warning", "message": str(value)})
+    # mapnames: every visual scorecard must prove there is no Vietnamese text.
+    text_metric = next((m for m in metrics if m.get("key") == "vietnamese_on_screen"), None)
+    if text_metric is None or text_metric.get("ok") is not True or text_metric.get("value") != 0:
+        hard.append({"code": "vietnamese_on_screen", "metric": "vietnamese_on_screen", "level": "warning",
+                     "message": "Vietnamese text is visible or has not been checked.",
+                     "why": "Vietnamese text is visible or has not been checked",
+                     "why_vi": "Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra."})
+    # pointrule: each C6 scorecard line is a storyboard gate.
+    descriptions = {
+        "pointer_not_enclosing": "Vòng tròn chưa bao hết vùng được chỉ.",
+        "pointer_off_word": "Dấu chỉ lệch thời điểm đọc.",
+        "pointers_asked_vs_drawn": "Có dấu chỉ được yêu cầu nhưng chưa được vẽ.",
+    }
+    by_key = {m.get("key"): m for m in metrics}
+    for key, description in descriptions.items():
+        metric = by_key.get(key)
+        if metric is None or metric.get("ok") is not True:
+            hard.append({"code": "validation_failed", "metric": key, "level": "warning",
+                         "message": description, "why": key, "why_vi": description})
+    return hard, other

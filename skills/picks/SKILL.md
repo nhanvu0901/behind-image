@@ -24,6 +24,8 @@ if the owner allowed it) approves the picks, and the storyboard draft starts fro
 ## The actions and operations it uses
 
 <!-- BEGIN GENERATED: actions -->
+The visual path uses `visual.plan` and the picks gate; `picks.auto` and `picks.edit` are legacy actions.
+
 | id | step | page button | gate | cost | long job |
 |---|---|---|---|---|---|
 | `picks.search` | picks | Tìm hình |  |  |  |
@@ -33,7 +35,10 @@ if the owner allowed it) approves the picks, and the storyboard draft starts fro
 | `picks.suggest` | picks | Gợi ý hình (tốn tiền) |  | paid: You.com calls, charged per beat | yes |
 | `picks.put` | picks | Lưu chọn hình |  |  |  |
 | `picks.auto` | picks | Để agent chọn hình |  | model: about 20 minutes | yes |
+| `visual.resolve_maps` | picks | Tìm lại địa điểm bản đồ |  |  |  |
+| `visual.plan` | picks | Viết kịch bản hình |  | model: about 30 minutes | yes |
 | `picks.retry_missing` | picks | Tải lại hình đã chọn |  |  | yes |
+| `picks.tighten` | picks | Đo lại khung chi tiết |  | model: about 5 minutes | yes |
 | `picks.edit` | picks | Nhờ agent sửa chọn hình |  | model: about 30 seconds | yes |
 | `picks.ops` | picks | Sửa chọn hình |  |  |  |
 | `picks.approve` | picks | Duyệt chọn hình | yes |  |  |
@@ -46,16 +51,22 @@ revision itself, a refused batch writes nothing, and every batch can be undone (
 <!-- BEGIN GENERATED: ops -->
 | operation | what it does |
 |---|---|
+| `set_subjects` | Replace the project's subject table. |
+| `set_about` | Set the subjects of a narration line in spoken order. |
 | `set_main` | Choose the main picture (the whole painting) of the video. |
 | `set_region` | Set (add or replace) a named region of an asset: a point, with an optional radius, in pixels of the stored picture. |
 | `remove_region` | Remove a named region of an asset (the pictures of a line that use it must be changed in the same batch, before this operation). |
 | `set_picks` | Replace all the pictures of one narration line (use skip_beat to show the main picture instead). |
 | `add_pick` | Add one picture to a narration line, at the end or at a position. |
+| `remove_stale_beats` | Remove picks for lines no longer in the current narration, including their names. |
 | `remove_pick` | Remove one picture of a narration line, by its position among the pictures of the line (counting from 0, as the earlier operations of the batch left them). |
 | `skip_beat` | Make a narration line show the main picture again (it keeps no pictures of its own). |
 | `import` | Bring one found picture into the project (the same sources and code path as POST .../picks/import and .../picks/import-book-image). Imports run first, before anything is written; a dry run only checks the shape. Videos are cut by the long job, not here. A download is polite and patient (one request a second to a host; a refusal of "too many requests" is waited for, up to about six minutes before the error `source_rate_limited`): send a batch with an import with a long timeout. |
+| `set_caption` | Set or clear the short caption shown under a borrowed picture. |
+| `set_picture_info` | Set the cast shown by a picture and its period. |
 | `set_content_box` | Set the painted area of a picture: the box (pixels of the stored picture) that is the painting itself, without the black or grey ground of a museum photograph round a panel. The camera of the video never leaves the box of the main painting; the program finds one by itself when a picture is imported or made the main one, and this replaces what it found. |
 | `clear_content_box` | Take away the painted area of a picture, so that the program finds it again from the picture (the main painting gets the new finding when the picks are saved). |
+| `set_map_places` | Create a map record with ordered geocoded places. |
 <!-- END GENERATED: ops -->
 
 Pictures come from `picks.search` (the answer lists the `source` and `source_id` of each candidate) and are brought in with `picks.import`
@@ -101,9 +112,9 @@ Fixture project `ops1` (a project with a narration of six lines and four picture
 # fixture: ops
 $ bti schema ops picks
 operations of the picks (send them with: bti ops <project> picks --file ops.json):
-  set_main: Choose the main picture (the whole painting) of the video.
-    required: asset
-    example: {"op":"set_main","asset":"B"}
+  set_subjects: Replace the project's subject table.
+    required: subjects
+    example: {"op":"set_subjects","subjects":[{"id":"memory","kind":"idea","name":"memory","strip":false,"where":null}]}
 ...
 (bti schema ops picks --json gives every JSON Schema)
 $ cat > ops.json <<'EOF'

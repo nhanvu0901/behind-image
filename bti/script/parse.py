@@ -467,7 +467,7 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
                 k, v = _KEYS[km.group(1).strip().lower()], km.group(2).strip()
                 last_key = k
                 if k == "role":
-                    cur.role = v.lower().replace(" ", "_") if v.lower().replace(" ", "_") in ("cold_open", "chapter", "closing") else "chapter"
+                    cur.role = v.lower().replace(" ", "_") if v.lower().replace(" ", "_") in ("cold_open", "ground", "chapter", "closing") else "chapter"
                 elif k == "card":
                     cur.card = _yes(v)
                 elif k == "budget":

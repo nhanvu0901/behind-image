@@ -23,7 +23,7 @@ STAMP = "2026-11-19T09:00:00-0800"
 BOOKS = [{"work_id": "payne_gae/002", "book_id": "payne_gae", "pdf_pages": [23, 35]}, {"work_id": "hodge_aid/003", "book_id": "hodge_aid", "pdf_pages": [22, 25]}]
 
 CHAPTERS = [("c01", "cold_open", "COLD OPEN", ["High on the back wall hangs a mirror. In Latin, it says Vermeer was here.", "Below it stands a woman, a pearl at her ear."]),
-            ("c02", "chapter", "THE ROOM", ["The room is small and the light comes from the left.", "A map of the provinces covers the wall behind her.", "Dutch merchants bought such pictures by the yard."]),
+            ("c02", "ground", "THE ROOM", ["The room is small and the light comes from the left.", "A map of the provinces covers the wall behind her.", "Dutch merchants bought such pictures by the yard."]),
             ("c03", "closing", "CLOSING", ["It is only a view, but it is a view worth keeping."])]
 
 
@@ -305,4 +305,4 @@ def export_world(proj, monkeypatch, fail_t0=None, real_timeline=False):
     (proj.d / "audio").mkdir(exist_ok=True)
     (proj.d / "audio" / "mix.m4a").write_text(json.dumps({"kind": "audio", "codec": "aac", "duration": getattr(proj, 'duration', 30.0)}), encoding="utf-8")
     hooks.register(proj.root, proj.out)
-    return run, Settings(render_threads=2, part_seconds=240.0, render_speed=2.0), tools
+    return run, Settings(render_threads=2, part_seconds=60.0, render_speed=2.0), tools

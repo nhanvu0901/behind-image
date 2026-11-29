@@ -266,7 +266,10 @@ def test_job_cancel_timeout_and_listing(c):
     assert j["error_kind"] == "rate_limit" and j["alternatives"] == []                                # only the mock is enabled
 
 
-def test_validation_retry_through_the_api(c):
+def test_validation_retry_through_the_api(c, monkeypatch):
+    # worker saytwice: isolate the format retry from the repetition repair.
+    from bti.script import generate
+    monkeypatch.setattr(generate, "repetition_repairs", lambda *args: {})
     narration_ready(c, "[mock:bad c04]")
     retry = [x for x in mock_mod.CALLS if x["retry"]]
     assert len(retry) == 1 and "Validation failed" in retry[0]["user"]
@@ -301,7 +304,7 @@ def test_no_key_value_is_ever_in_a_response(c, monkeypatch):
 # ------------------------------------------------------------------------------------------------------------ worker fixscript: voice, notes, length
 OUTLINE_WITH_NOTE = ("OUTLINE\nTHESIS: T\nHOOKS\nh1: a\nHOOK CHOICE: h1\nFACTS\nf01 | established | PAY-01 | A fact.\n"
                      "f02 | disputed | PAY-02 | Another fact. | conflict: PAY-02 may describe another painting, so the owner should check it before it is used.\n"
-                     "CHAPTERS\n## c01 COLD OPEN\nBUDGET: 100\nFACTS: f01, f02\n## c02 CLOSING\nBUDGET: 100\nFACTS: f01\n"
+                     "CHAPTERS\n## c01 COLD OPEN\nBUDGET: 100\nFACTS: f01, f02\n## c02 GROUND\nROLE: ground\nBUDGET: 100\nFACTS: f01\n"
                      "NOTE: Paragraph PAY-02 seems to describe another painting.\nTARGET WORDS: 200")
 
 
@@ -353,3 +356,19 @@ def test_a_line_that_names_an_author_of_a_source_book_is_a_warning_the_page_and_
     assert c.get(P + "/narration").json()["issues"] == put["issues"]                                    # the page and the run read the same list
     r = c.post(P + "/narration/approve", json={"rev": put["rev"]})
     assert r.status_code == 200 and r.json()["approved"] is True                                       # a warning never blocks the approval by itself
+
+
+def test_api_key_missing_is_refused_before_a_script_job(c, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = c.post(P + "/outline/generate", json={"model": "claudeapi:claude-opus-5-5@high"})
+    assert r.status_code == 409 and r.json()["code"] == "claude_api_key_missing"
+    assert c.get(P + "/script/jobs").json() == []
+
+
+def test_selected_api_agent_reports_missing_key_before_a_script_job(c, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    rev = c.get(P + "/agent").json()["rev"]
+    assert c.put(P + "/agent", json={"agent": "opusapi", "base_rev": rev}).status_code == 200
+    r = c.post(P + "/outline/generate", json={})
+    assert r.status_code == 409 and r.json()["code"] == "claude_api_key_missing"
+    assert c.get(P + "/script/jobs").json() == []

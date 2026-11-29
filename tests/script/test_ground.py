@@ -1,0 +1,90 @@
+from bti.script.store import Outline, OChapter, NChapter, Narration, Beat
+from bti.script.validate import validate_outline, validate_narration
+from bti.script.parse import parse_outline
+from bti.script.generate import repetition_repairs
+
+
+def outline():
+    return Outline(thesis='Question', target_words=1000, chapters=[
+        OChapter('c01', 'cold_open', 'Open', False, '', 100, ['f1']),
+        OChapter('c02', 'ground', 'Ground', True, '', 100, ['f1']),
+        OChapter('c03', 'chapter', 'Middle', True, '', 300, []),
+        OChapter('c04', 'chapter', 'Later', True, '', 300, []),
+        OChapter('c05', 'closing', 'End', True, '', 200, [])])
+
+
+def test_role_survives_store_and_parser():
+    o = outline()
+    assert Outline.from_dict(o.to_dict()).chapters[1].role == 'ground'
+    text = 'THESIS: Question\n\n## c01 Opening\nROLE: cold_open\nCARD: no\nBUDGET: 100\n\n## c02 Ground\nROLE: ground\nCARD: yes\nBUDGET: 100\n'
+    assert parse_outline(text).outline.chapters[1].role == 'ground'
+
+
+def test_missing_budget_and_late_fact():
+    o = outline()
+    o.chapters[1].role = 'chapter'
+    o.chapters[1].facts = []
+    o.chapters[3].facts = ['f1']
+    issues = validate_outline(o)
+    assert any(i['code'] == 'ground_missing' and i['level'] == 'error' for i in issues)
+    assert any(i['code'] == 'ground_fact_late' and i['fact'] == 'f1' for i in issues)
+    o.approval = {'approved': True, 'sha1': o.rev()}
+    assert next(i for i in validate_outline(o) if i['code'] == 'ground_missing')['level'] == 'warning'
+    o.chapters[1].role = 'ground'
+    o.chapters[1].word_budget = 79
+    assert any(i['code'] == 'ground_budget' for i in validate_outline(o))
+
+
+def test_ground_return_and_repair():
+    o = outline()
+    n = Narration(chapters=[NChapter('c02', 'ground', 'Ground', True, [Beat('b1', 'Ground fact.', ['f1'], [])]),
+                            NChapter('c03', 'chapter', 'Later', True, [Beat('b2', 'A short return.', ['f1'], []), Beat('b3', 'A new point.', ['f1', 'f2'], [])])])
+    issues = [i for i in validate_narration(n, o) if i['code'] == 'ground_told_again']
+    assert [i['beat'] for i in issues] == ['b2']
+    assert 'c03' in repetition_repairs(n, None, o)
+
+
+def test_ground_return_boundaries_and_unrelated_facts():
+    o = outline()
+    n = Narration(chapters=[NChapter('c02', 'ground', 'Ground', True, [Beat('b1', 'Known.', ['f1'], [])]),
+                            NChapter('c03', 'chapter', 'Later', True, [
+                                Beat('b2', ' '.join(['word'] * 30), ['f1', 'f2'], []),
+                                Beat('b3', ' '.join(['word'] * 31), ['f1', 'f2'], []),
+                                Beat('b4', ' '.join(['word'] * 31), ['f2'], []),
+                            ])])
+    assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b3']
+
+
+def test_ground_budget_limits_and_fact_return_rule():
+    o = outline()
+    for budget in (80, 180):
+        o.chapters[1].word_budget = budget
+        assert not any(i['code'] == 'ground_budget' for i in validate_outline(o))
+    o.chapters[1].word_budget = 181
+    assert any(i['code'] == 'ground_budget' for i in validate_outline(o))
+    o.chapters[1].facts = []
+    o.chapters[2].facts = ['f1']
+    o.chapters[3].facts = ['f1']
+    assert not any(i['code'] == 'ground_fact_late' for i in validate_outline(o))
+
+
+def test_ground_narration_roundtrip_preserves_card():
+    n = Narration(chapters=[NChapter('c02', 'ground', 'Ground', True, [Beat('b1', 'A fact.', ['f1'], ['faces'])])])
+    restored = Narration.from_dict(n.to_dict())
+    assert restored.chapters[0].role == 'ground'
+    assert restored.chapters[0].card is True
+
+
+def test_late_fact_needs_a_cold_open():
+    o = outline()
+    o.chapters[0].role = 'chapter'
+    o.chapters[1].facts = []
+    o.chapters[3].facts = ['f1']
+    assert not any(i['code'] == 'ground_fact_late' for i in validate_outline(o))
+
+
+def test_return_uses_ground_outline_fact_assignments():
+    o = outline()
+    n = Narration(chapters=[NChapter('c02', 'ground', 'Ground', True, [Beat('b1', 'Ground.', [], [])]),
+                            NChapter('c03', 'chapter', 'Later', True, [Beat('b2', 'A return.', ['f1'], [])])])
+    assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b2']

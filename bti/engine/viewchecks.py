@@ -21,12 +21,15 @@ import re
 import threading
 from pathlib import Path
 
+from bti.picks.doc import subject_places
+
 from . import limits as L
 from .timing import norm
 from .vfx import EASE
 
 # ----------------------------------------------------------------------------------------------------------- thresholds
-MIN_SHOT_S = 1.5            # the briefings: "none under 1.5 s" (the engine's own error floor, `shot_too_short`, is 0.2 s)
+MIN_SHOT_S = 2.5            # the briefings: "none under 2.5 s" (the engine's own error floor, `shot_too_short`, is 0.2 s)
+OUTSIDE_MIN_SHOT_S = 3.0    # a borrowed picture or MAP-01 must stay on screen for at least this long
 SMALL_COVER = 0.6           # the main painting covers less of the screen than this: it is "small between black bars"
 SMALL_SHARE = 0.06          # more than this share of the running time with the painting small raises `upright_whole_share`
 SMALL_SHOT_S = 1.0          # a shot counts in the report when the painting is small for at least this long in it
@@ -45,12 +48,13 @@ BASE_EXPLAINERS = ("MAP-", "TIME-", "TREE-", "STATE-")
 HIGHLIGHTS = {"HI-01": "floor", "X-HI-01": "surround_floor"}        # technique -> the parameter that says how dark the rest goes
 
 HINTS = {
+    "name_not_shown": "Show the person’s name on its picture during this line.",
     "shot_short": "Merge this shot into the one before it or move its cut later so that it lasts at least %.1f seconds." % MIN_SHOT_S,
     "upright_whole_share": ("Keep the whole painting only for the pull back that ends the cold open, for one chapter opening and for the last shot; "
                             "give every other shot a framing that fills the screen (the painting at full width with a slow travel up or down, or a wide band of it)."),
-    "highlight_off_frame": "Aim the camera so that the region stays well inside the frame for the whole window of the highlight, or remove the highlight.",
-    "highlight_too_dark": ("Remove the highlight when the camera already frames its subject closely; otherwise raise its floor (`floor` for HI-01, `surround_floor` "
-                           "for X-HI-01) to about 0.6 so that the rest of the picture stays visible."),
+    "highlight_off_frame": "Aim the camera so that the named region stays well inside the frame for the whole window, or use a tighter region.",
+    "highlight_too_dark": ("Raise its floor (`floor` for HI-01, `surround_floor` for X-HI-01) to at least 0.6 so that the rest of the picture stays visible; "
+                           "end the camera wider or use a tighter region when needed."),
     "caption_placeholder": "Write a caption that comes from the narration or from the picture's own title, or leave it empty; never a placeholder or a note to the reader.",
     "caption_repeats": "Say it once: remove the repeated words from the caption.",
     "text_not_in_narration": ("Show only what the narration says: take the word or figure from the narration, or leave it out (an empty label is better than a guess; "
@@ -319,10 +323,52 @@ class _Ctx:
 
 
 # ----------------------------------------------------------------------------------------------------------- 1. a shot that flickers
+def is_program_shot(shot: dict, spec: dict | None = None, style=None) -> bool:
+    """True for shots written by the compiler for the opening hold, cards, or channel identity (which keep their own lengths)."""
+    if not isinstance(shot, dict):
+        return False
+    if shot.get("id") == "s0000":
+        return True
+    if spec is not None and spec.get("kind") == "card":
+        return True
+    if shot.get("source") == "identity":
+        return True
+    tid = shot.get("technique")
+    if not isinstance(tid, str) or not tid:
+        return False
+    if style is not None:
+        from bti.identity import read as read_identity
+        cfg = read_identity(style)
+        if cfg is not None:
+            return cfg.is_identity_technique(tid)
+    return tid.startswith("ID-")
+
+
+def is_borrowed_shot(shot: dict, main_asset: str | None, spec: dict | None = None, style=None) -> bool:
+    """True for a non-program shot whose main picture is not the main painting, or a MAP-01 shot."""
+    if not isinstance(shot, dict) or is_program_shot(shot, spec, style):
+        return False
+    if shot.get("technique") == "MAP-01":
+        return True
+    slots = shot.get("slots")
+    if not isinstance(slots, dict):
+        return False
+    primary = None
+    img = slots.get("image")
+    if isinstance(img, dict) and isinstance(img.get("asset"), str):
+        primary = img["asset"]
+    else:
+        for v in slots.values():
+            if isinstance(v, dict) and isinstance(v.get("asset"), str):
+                primary = v["asset"]
+                break
+    return bool(primary and main_asset and primary != main_asset)
+
+
 def _short_shots(c: _Ctx) -> list[dict]:
     out = []
     for i, sp in enumerate(c.spans):
-        if sp is None:
+        if sp is None or is_program_shot(c.shots[i], c.specs[i], c.bundle.style):
             continue
         d = sp[1] - sp[0]
         if 0.2 <= d < MIN_SHOT_S - 1e-6:
@@ -483,7 +529,7 @@ def _highlights(c: _Ctx) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------------------------------------- text on the screen
-NOT_TEXT = {"id", "via", "holds", "from", "to", "view_start_center", "view_end_center", "box", "ref", "region_iso"}
+NOT_TEXT = {"id", "via", "holds", "from", "to", "view_start_center", "view_end_center", "box", "ref", "region_iso", "frame_aspect"}
 PLACEHOLDER = re.compile(r"\b(unknown author|anonymous author|lorem ipsum|placeholder|your text here|sample narration|todo|tbd)\b", re.I)
 PLACEHOLDER_WHOLE = {"unknown", "anonymous", "untitled", "n/a", "na", "none", "null", "undefined", "nan", "xxx", "test", "example"}
 META_WORD = re.compile(r"\b(narration|narrator|voice[- ]?over)\b", re.I)
@@ -549,6 +595,55 @@ def _asset_words(c: _Ctx, shot: dict) -> set:
         if isinstance(a, dict):
             for f in ("title", "artist", "year"):
                 out.update(tokens(a.get(f) if isinstance(a.get(f), str) else str(a.get(f) or "")))
+    return out
+
+
+def usable_picture_title(record, asset_id=""):
+    from bti.picks.doc import caption_valid
+    title = (record or {}).get("caption") or (record or {}).get("title") or ""
+    return (caption_valid(title, asset_id) and not PLACEHOLDER.search(title)
+            and title.strip().casefold() not in PLACEHOLDER_WHOLE)
+
+
+def _borrowed_without_caption(c):
+    picks = _picks_doc(c.project_dir)
+    main = picks.get("main_asset")
+    if not main:
+        return []
+    out = []
+    for i, shot in enumerate(c.shots):
+        if shot.get("technique") not in ("X-LAY-01", "LAY-01", "X-CMP-01"):
+            continue
+        overlays = shot.get("overlays") or []
+        if any(o.get("technique") == "X-ANN-01" for o in overlays):
+            continue
+        slots = shot.get("slots") or {}
+        swaps = [(slots.get("swap_%d" % n) or {}).get("asset") for n in range(1, 7)] if shot.get("technique") == "X-CMP-01" else []
+        swaps = [key for key in swaps if key]
+        multiple_swaps = len(swaps) > 1
+        if not multiple_swaps and any(o.get("technique") == "X-ANN-02" for o in overlays):
+            continue
+        keys = [v.get("asset") for v in slots.values() if isinstance(v, dict)]
+        for key in dict.fromkeys(k for k in keys if k and k != main):
+            if multiple_swaps and key in swaps and c.spans[i]:
+                sp = c.spans[i]
+                seconds = max(0.001, float((shot.get("params") or {}).get("seconds_per_swap") or 2.5))
+                index = swaps.index(key)
+                start = sp[0] + index * seconds
+                end = min(sp[1], start + seconds) if index < len(swaps) - 1 else sp[1]
+                if end <= start:
+                    continue
+                moment = (start + end) / 2.0
+                if any(span and span[0] <= moment < span[1] for span in
+                       (_overlay_span(c, o, sp) for o in overlays if o.get("technique") == "X-ANN-02")):
+                    continue
+            record = dict(c.assets.get(key) or {})
+            caption = ((picks.get("assets") or {}).get(key) or {}).get("caption")
+            if caption:
+                record["caption"] = caption
+            if not usable_picture_title(record, key):
+                out.append(_issue("borrowed_without_caption", "shots[%d]" % i,
+                                  "Picture %s has no usable record for a caption." % key, shot=c.sid(i), asset=key))
     return out
 
 
@@ -669,7 +764,7 @@ def _texts_not_in_narration(c: _Ctx) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------------------------------------- 6. pictures no line uses
-def lines_assets(project_dir) -> set | None:
+def lines_assets(project_dir, beat_ids=None) -> set | None:
     """The pictures that some line of the narration has (picks.json of the project) and the main painting; None when there is no picks.json."""
     if project_dir is None:
         return None
@@ -682,7 +777,9 @@ def lines_assets(project_dir) -> set | None:
     if not isinstance(doc, dict) or not isinstance(doc.get("assets"), dict) or not isinstance(doc.get("beats"), dict):
         return None
     out = {doc["main_asset"]} if isinstance(doc.get("main_asset"), str) else set()
-    for entry in doc["beats"].values():
+    for bid, entry in doc["beats"].items():
+        if beat_ids is not None and bid not in beat_ids:
+            continue
         if isinstance(entry, dict) and entry.get("status") != "skip":
             for it in entry.get("items") or []:
                 if isinstance(it, dict) and isinstance(it.get("asset"), str):
@@ -691,7 +788,8 @@ def lines_assets(project_dir) -> set | None:
 
 
 def _unused_pictures(c: _Ctx) -> list[dict]:
-    allowed = lines_assets(c.project_dir)
+    timing_beats = {b["id"] for b in (getattr(c.tm, "beats", None) or []) if isinstance(b, dict) and isinstance(b.get("id"), str)}
+    allowed = lines_assets(c.project_dir, beat_ids=timing_beats or None)
     if allowed is None:
         return []
     used: dict = {}
@@ -744,6 +842,42 @@ SMALL_PICTURE_PX = 1000                 # a picture whose long side is under thi
 SMALL_PICTURE_MAX_ZOOM = 2.0
 OVERLAP_MIN_S = 1.0                     # a device belongs to a beat when they share at least this long (or half of the device, when it is shorter)
 MIN_ITEMS = {"MAP-01": ("places", 2), "TIME-01": ("items", 3), "KEY-01": ("labels", 3), "TREE-01": ("nodes", 3)}
+
+# --- boxcam: one frame rule for a region of the main painting, and the two framing checks
+FRAME_FILL = 0.62                       # a region fills this share of the frame's width or height (whichever is reached first)
+SHARP_ZOOM = 2.0                        # never zoom a normal picture past 2.0 screen px per source px
+WHOLE_FIT_PCT = 95.5                    # whole-painting fit share when no style/identity override is given
+MATTE_HEADROOM = 1.04                   # a frame kept in the matte band (a small picture whose tight fit would pass the sharp limit) keeps this much room: a drift of up to 4 % that follows it (the channel-name beat's 3 % in the identity, the hold push) stays in the band
+REGION_IN_TOL_PX = 1.0                  # source-px tolerance so contentbox.fit_frame 0.01 px rounding never false-fires on edge regions
+ARRIVE_MIN_S = 2.0                      # a named region stays wholly inside the frame for at least 2.0 s ...
+ARRIVE_MIN_SHARE = 0.55                 # ... OR at least 55% of the shot (whichever is shorter)
+ARRIVE_STEP_S = 0.05                    # camera sampling step for checking region arrival time
+TRAVEL_MARGIN = 0.08                    # headroom share along the travel axis at head/tail ends of an oversized region
+HEAD_FIT_FILL = 0.85                    # matched head/face region must fit within this share of the travel frame
+
+_NON_PERSON_REGION_TOKENS = frozenset({
+    "bed", "window", "tabard", "gown", "skirt", "dress", "sleeve", "fur", "band", "full",
+    "room", "wall", "floor", "bench", "chair", "mirror", "chandelier", "shelves", "shelf",
+    "counter", "dog", "carpet", "shoes", "boots", "pattens", "tree", "orange", "oranges",
+    "doorway", "hem", "cushion", "beads", "rosary", "signature", "inscription", "scales",
+    "coins", "ring", "girdle", "buckle", "coral", "vessel", "pitcher", "pitchers", "frame",
+    "table", "ceiling",
+})
+_HEAD_TOKENS = frozenset({"head", "face"})
+_EXCLUDED_HEAD_CAND_TOKENS = frozenset({
+    "band", "full", "room", "chair", "dog", "two", "both", "light", "standing", "hands", "faces",
+})
+_PERSON_REGION_TOKENS = frozenset({
+    "figure", "person", "man", "woman", "saint", "couple", "husband", "wife", "merchant",
+    "lady", "girl", "boy", "king", "queen", "virgin", "christ", "angel", "portrait",
+    "body", "standing", "reclining", "seated", "nguoi", "thanh", "chong", "vo",
+})
+_GENERIC_PERSON_TOKENS = frozenset({
+    "figure", "full", "whole", "body", "standing", "reclining", "seated", "head", "face",
+    "bust", "upper", "lower", "left", "right", "side", "front", "back", "tight", "close",
+    "med", "the", "of", "in", "on", "and", "a", "an", "his", "her", "with", "cua",
+    "nguoi", "toan", "than", "ben", "trai", "phai",
+})
 
 HINTS.update({
     "device_wrong_kind": ("Use a device only on a line whose kinds call for it (MAP-01: journey; TIME-01: dates; NUM-01: figure; DOC-01: inscription; AN-03 and AN-06: construction; TREE-01: relations; "
@@ -977,6 +1111,715 @@ CATALOGUE_ISSUES = {
 
 
 # ----------------------------------------------------------------------------------------------------------- entry
+# pointfix: point out small details and keep on-screen text readable.
+SMALL_ON_SCREEN = 0.40
+THIN_ON_SCREEN = 0.20
+THIN_MAX_SPAN = 0.70  # keeps full-height standing figures / painting-wide bands out of the thin clause
+MAX_LIT_AREA = 0.45
+HINTS.update({
+    "small_detail_not_lit": "Add HI-01 on the named detail during this line, using a tight region.",
+    "highlight_nothing_to_dim": "End the camera wider or use a tighter region so that the surroundings can darken.",
+    "text_too_brief": "Start the shot or overlay earlier, or drop the text.",
+})
+
+
+def is_small_on_screen(x: float, y: float, rx: float, ry: float, cx: float, cy: float, z: float,
+                       w: float | None = None, h: float | None = None, box=None) -> bool:
+    """True when region `(x, y, rx, ry)` sits wholly inside camera `(cx, cy, z)` and is small:
+    under `SMALL_ON_SCREEN` of both frame sides, or a thin thing whose narrower side is under
+    `THIN_ON_SCREEN` of the visible painted surface while its longer side does not exceed `THIN_MAX_SPAN`."""
+    if z <= 0 or rx <= 0 or ry <= 0:
+        return False
+    if not box_inside_frame((x - rx, y - ry, x + rx, y + ry), cx, cy, z)[0]:
+        return False
+    ws = 2.0 * rx * z / L.CANVAS_W
+    hs = 2.0 * ry * z / L.CANVAS_H
+    if ws < SMALL_ON_SCREEN - 1e-9 and hs < SMALL_ON_SCREEN - 1e-9:
+        return True
+    vw, vh = L.CANVAS_W / z, L.CANVAS_H / z
+    if w and h and float(w) > 0 and float(h) > 0:
+        bx0, by0, bx1, by1 = _valid_box(box, float(w), float(h))
+        ow = min(bx1, cx + vw / 2.0) - max(bx0, cx - vw / 2.0)
+        oh = min(by1, cy + vh / 2.0) - max(by0, cy - vh / 2.0)
+        w_vis = (2.0 * rx / ow) if ow > 1e-6 else ws
+        h_vis = (2.0 * ry / oh) if oh > 1e-6 else hs
+    else:
+        w_vis, h_vis = ws, hs
+    return min(w_vis, h_vis) < THIN_ON_SCREEN - 1e-9 and max(w_vis, h_vis) <= THIN_MAX_SPAN + 1e-9
+
+
+def _highlight_nothing_to_dim(c):
+    out = []
+    for i, shot in enumerate(c.shots):
+        sp = c.spans[i]
+        if not sp or not c.has_camera(i):
+            continue
+        keys = c.keys_of(i, sp)
+        if not keys:
+            continue
+        for j, ov in enumerate(shot.get("overlays") or []):
+            tid = ov.get("technique")
+            if tid not in HIGHLIGHTS:
+                continue
+            span = _overlay_span(c, ov, sp)
+            p = {**c.bundle.param_defaults(tid), **(ov.get("params") or {})}
+            if not span or not (_num(p.get("rx")) and _num(p.get("ry"))):
+                continue
+            cx, cy, z = camera_at(keys, sum(span) / 2)
+            point = _region_xy(c.assets.get(c.primary(i)) or {}, p.get("at"))
+            if point is None:
+                continue
+            sx = L.CANVAS_W / 2 + (point[0] - cx) * z
+            sy = L.CANVAS_H / 2 + (point[1] - cy) * z
+            xr, yr = p["rx"] * z, p["ry"] * z
+            if xr <= 0 or yr <= 0:
+                continue
+            # Integrate the ellipse clipped to the frame, not its unbounded area.
+            left, right = max(0.0, sx-xr), min(float(L.CANVAS_W), sx+xr)
+            step = max(0.0, right-left) / 256
+            area = 0.0
+            for k in range(256):
+                xx = left + (k + .5) * step
+                half = yr * math.sqrt(max(0.0, 1 - ((xx-sx)/xr)**2))
+                area += max(0.0, min(L.CANVAS_H, sy+half) - max(0.0, sy-half)) * step
+            if p.get("shape") == "rect":
+                area = max(0.0, min(L.CANVAS_W,sx+xr)-max(0.0,sx-xr)) * max(0.0, min(L.CANVAS_H,sy+yr)-max(0.0,sy-yr))
+            share = area / (L.CANVAS_W * L.CANVAS_H)
+            if share > MAX_LIT_AREA:
+                out.append(_issue("highlight_nothing_to_dim", "shots[%d].overlays[%d]" % (i,j),
+                    "Spotlight on %s covers %.1f%% of the frame." % (c.sid(i), 100*share), shot=c.sid(i), overlay=ov.get("id"), share=_r(share,3), limit=MAX_LIT_AREA))
+    return out
+
+
+def _small_detail_not_lit(c):
+    out = []
+    rows = _beat_rows(c)
+    main = (c._picks or {}).get("main_asset") or c.main_asset()
+    asset = c.assets.get(main) or {}
+    regs = asset.get("regions") or {}
+    size = c.size(main) if main else None
+    aw, ah = size if size else (None, None)
+    for row in rows:
+        if "detail" not in (row["kinds"] or []):
+            continue
+        seen_regions = set()
+        for item in row["entry"].get("items") or []:
+            name = item.get("region") if isinstance(item, dict) and item.get("asset") == main else None
+            if isinstance(name, str) and name in seen_regions:
+                continue
+            if isinstance(name, str):
+                seen_regions.add(name)
+            reg = regs.get(name) if isinstance(name, str) else None
+            if not isinstance(reg, dict) or not all(_num(reg.get(k)) for k in ("x","y","rx","ry")):
+                continue
+            x,y,rx,ry = (float(reg[k]) for k in ("x","y","rx","ry"))
+            candidates = []
+            all_small = True
+            for i, shot in enumerate(c.shots):
+                sp = c.spans[i]
+                if not sp or c.primary(i) != main or not c.has_camera(i) or min(sp[1],row["t1"]) <= max(sp[0],row["t0"]):
+                    continue
+                keys = c.keys_of(i,sp)
+                if not keys:
+                    continue
+                a,b=max(sp[0],row["t0"]),min(sp[1],row["t1"])
+                n = max(1, int(math.ceil((b-a) / SAMPLE_S)))
+                moments = [a + (b-a)*k/n for k in range(n+1)] + [key[0] for key in keys if a < key[0] < b]
+                poses = [camera_at(keys,t) for t in moments]
+                if all(is_small_on_screen(x, y, rx, ry, cx, cy, z, aw, ah) for cx, cy, z in poses):
+                    candidates.append((i, max(2*rx*z/L.CANVAS_W for _,_,z in poses), max(2*ry*z/L.CANVAS_H for _,_,z in poses)))
+                else:
+                    all_small = False
+            if not candidates or not all_small:
+                continue
+            found = False
+            for i, _, _ in candidates:
+                for ov in c.shots[i].get("overlays") or []:
+                    tid=ov.get("technique")
+                    if tid not in ("HI-01","X-HI-01","AN-01","KEY-01"):
+                        continue
+                    span=_overlay_span(c,ov,c.spans[i])
+                    if not span or min(span[1],row["t1"]) <= max(span[0],row["t0"]):
+                        continue
+                    p=ov.get("params") or {}
+                    if tid == "KEY-01":
+                        from .techniques.explain_over import plan_label_times
+                        pp = {**c.bundle.param_defaults(tid), **p}
+                        labels = [dict(v, at=_resolved_at(c, v.get("at"), span[0])) for v in pp.get("labels", []) if isinstance(v,dict)]
+                        starts = plan_label_times(labels, span[0], span[1]-span[0], float(pp.get("fade_s",.3)), float(pp.get("leave_s",.5)))
+                        refs = [v.get("ref") for v, at in zip(labels, starts) if span[0] + at < row["t1"] and span[1] > row["t0"]]
+                    else:
+                        refs = [p.get("at")]
+                    for ref in refs:
+                        pt=_region_xy(asset,ref)
+                        target=regs.get(ref) if isinstance(ref,str) else None
+                        tx=float(target.get("rx") or 0) if isinstance(target,dict) else 0
+                        ty=float(target.get("ry") or 0) if isinstance(target,dict) else 0
+                        if pt and ((x-rx <= pt[0]-tx and pt[0]+tx <= x+rx and y-ry <= pt[1]-ty and pt[1]+ty <= y+ry) or (tid in ("HI-01", "X-HI-01", "AN-01") and isinstance(target, dict) and pt[0]-tx <= x-rx and x+rx <= pt[0]+tx and pt[1]-ty <= y-ry and y+ry <= pt[1]+ty)):
+                            found=True
+                            break
+                    if found: break
+                if found: break
+            if not found:
+                i, width_share, height_share = candidates[0]
+                limit = SMALL_ON_SCREEN if (width_share < SMALL_ON_SCREEN and height_share < SMALL_ON_SCREEN) else THIN_ON_SCREEN
+                out.append(_issue("small_detail_not_lit", "shots[%d]" % i, "Line %s names small region %s without a pointer in shot %s (%.1f%% of width, %.1f%% of height)." % (row["id"],name,c.sid(i),100*width_share,100*height_share), beat=row["id"],region=name,shot=c.sid(i),width_share=_r(width_share,3),height_share=_r(height_share,3),limit=limit))
+    return out
+
+
+def _resolved_at(c, value, t0):
+    if isinstance(value,dict):
+        if _num(value.get("_t")):
+            return value
+        try:
+            return {"_t":c.tm.resolve(value)}
+        except Exception:
+            return 0.0
+    return value
+
+
+def _text_windows(c, tid, p, span, spec):
+    from .techniques.explain_over import plan_label_times
+    t0,t1=span
+    dur=t1-t0
+    if tid == "KEY-01":
+        labels=[dict(it,at=_resolved_at(c,it.get("at"),t0)) for it in p.get("labels",[]) if isinstance(it,dict)]
+        fade=float(p.get("fade_s",.3)); leave=float(p.get("leave_s",.5))
+        for it, at in zip(labels,plan_label_times(labels,t0,dur,fade,leave)):
+            yield str(it.get("text", "")), max(0.0,dur-leave-at-fade)
+        return
+    fadein=float(p.get("pop_in_s",p.get("fade_in_s",0)) or 0)
+    fadeout=float(p.get("fade_out_s",p.get("leave_s",0)) or 0)
+    for name,idx,field,text in _texts(spec,p):
+        if tid in ("AN-04", "X-ANN-05") and name == "labels" and idx is not None:
+            points = p.get("places" if tid == "AN-04" else "points") or []
+            count = min(len(points), int(p["marker_count"])) if tid == "X-ANN-05" and p.get("marker_count") else len(points)
+            if idx >= count:
+                continue
+        if tid == "STATIC-04" and name == "attribution" and not str(p.get("quote") or "").strip():
+            continue
+        if tid == "NUM-01" and not p.get("rows"):
+            continue
+        start=fadein
+        end_fade=fadeout
+        if tid == "STATIC-04":
+            start += float(p.get("delay_s", 0))
+        elif tid == "AN-05":
+            start = float(p.get("pop_s", 0))
+        elif tid == "AN-04":
+            start = float(p.get("label_delay_s",0)) + (idx or 0)*float(p.get("label_stagger_s",0)) + float(p.get("label_fade_s",0))
+            end_fade = float(p.get("fade_s",0))
+        elif tid == "X-ANN-05":
+            start = float(p.get("start_delay_s",0)) + (idx or 0)*float(p.get("stagger_s",0)) + float(p.get("label_delay_s",0)) + float(p.get("label_fade_s",0))
+            end_fade = float(p.get("fade_s",0))
+        elif tid == "SHORT-04":
+            start = float(p.get("text_delay_s",0)) + float(p.get("pop_s",0))
+        elif tid == "TXT-02":
+            start = (idx or 0)*float(p.get("row_delay_s",0))
+        elif tid == "ID-LABEL-01":
+            scale=min(1.0,dur/float(p.get("nominal_s") or dur))
+            start *= scale
+            end_fade *= scale
+        elif tid == "ID-OPEN-02":
+            scale=min(1.0,dur/float(p.get("nominal_s") or dur))
+            start=max(0.0,float(p.get("ramp_in_s",0))-float(p.get("title_fade_in_s",0)))
+            start += (float(p.get("sub_delay_s",0))+float(p.get("sub_fade_in_s",0))) if name == "sub" else float(p.get("title_fade_in_s",0))
+            start *= scale
+            end_fade=float(p.get("ramp_out_s",0))*scale
+        elif tid == "NUM-01":
+            if name == "rows" and idx is not None:
+                item=p["rows"][idx]; at=_resolved_at(c,item.get("at"),t0)
+                from .registry import at_seconds
+                start=at_seconds(at,t0,0)+{"label":.35,"value":.60,"units":.75}.get(field,.35)
+            elif name in ("caption", "source"):
+                from .registry import at_seconds
+                rows = [r for r in p.get("rows", []) if isinstance(r,dict)]
+                ats = [at_seconds(_resolved_at(c,r.get("at"),t0),t0,0) for r in rows]
+                first = min(ats or [0.0])
+                if name == "source":
+                    start = first + .65
+                else:
+                    counted = [at for at,r in zip(ats,rows) if r.get("count")]
+                    start = (min(counted) + .6 if counted else first + .75) + .5
+        elif tid == "DOC-01":
+            from .registry import at_seconds
+            start=at_seconds(_resolved_at(c,p.get("reading_at"),t0),t0,2.4)+(.8 if name == "original" else .4)
+        yield text,max(0.0,dur-end_fade-start)
+
+
+def _label_chains(c):
+    """Contiguous seamless `ID-LABEL-01` chains crossing shot boundaries without a fade between pieces."""
+    rows=[]
+    for i, shot in enumerate(c.shots):
+        sp=c.spans[i]
+        if not sp: continue
+        for j,ov in enumerate(shot.get("overlays") or []):
+            if ov.get("technique") != "ID-LABEL-01": continue
+            span=_overlay_span(c,ov,sp)
+            if span:
+                p={**c.bundle.param_defaults("ID-LABEL-01"),**(ov.get("params") or {})}
+                rows.append((i,j,ov,p,span,sp))
+    chains=[]; cur=[]
+    for row in rows:
+        if cur:
+            pi,_,_,pp,pspan,psp=cur[-1]; ni,_,_,np_,nspan,nsp=row
+            same=(pp.get("title"),pp.get("artist_year")) == (np_.get("title"),np_.get("artist_year"))
+            abut=(ni > pi and abs(pspan[1]-psp[1]) <= 0.01 and abs(nspan[0]-nsp[0]) <= 0.01 and abs(nspan[0]-pspan[1]) <= 0.01)
+            no_blink=float(pp.get("fade_out_s",0.5) or 0) <= 1e-6 and float(np_.get("fade_in_s",0.5) or 0) <= 1e-6
+            if same and abut and no_blink:
+                cur.append(row)
+                continue
+        if len(cur) >= 2: chains.append(cur)
+        cur=[row]
+    if len(cur) >= 2: chains.append(cur)
+    return chains
+
+
+def _text_too_brief(c):
+    from .techniques.explain_over import min_read_seconds
+    out=[]
+    handled=set()
+    for ch in _label_chains(c):
+        handled.update((r[0],r[1]) for r in ch)
+        i0,j0,ov0,p0,sp0,_=ch[0]; _,_,_,pm,spm,_=ch[-1]
+        d0=sp0[1]-sp0[0]; dm=spm[1]-spm[0]
+        fi=float(p0.get("fade_in_s",0) or 0)*min(1.0,d0/float(p0.get("nominal_s") or d0))
+        fo=float(pm.get("fade_out_s",0) or 0)*min(1.0,dm/float(pm.get("nominal_s") or dm))
+        got=max(0.0,(spm[1]-sp0[0])-fi-fo)
+        for text in (str(p0.get("title") or ""), str(p0.get("artist_year") or "")):
+            if not text.strip(): continue
+            need=min_read_seconds(text)
+            if got+1e-6 < need:
+                out.append(_issue("text_too_brief", "shots[%d].overlays[%d]" % (i0,j0), "Text %r is fully visible for %.2f s but needs %.2f s." % (text,got,need), shot=c.sid(i0),overlay=ov0.get("id"),text=text,seconds=_r(got,2),needed=_r(need,2)))
+    for i, shot in enumerate(c.shots):
+        sp=c.spans[i]
+        if not sp: continue
+        for j,ov in enumerate(shot.get("overlays") or []):
+            if (i,j) in handled: continue
+            tid=ov.get("technique"); spec=c.bundle.spec(tid) if isinstance(tid,str) else None
+            span=_overlay_span(c,ov,sp)
+            if not spec or not span: continue
+            p={**c.bundle.param_defaults(tid),**(ov.get("params") or {})}
+            for text,got in _text_windows(c,tid,p,span,spec):
+                if not text.strip(): continue
+                need=min_read_seconds(text)
+                if got+1e-6 < need:
+                    out.append(_issue("text_too_brief", "shots[%d].overlays[%d]" % (i,j), "Text %r is fully visible for %.2f s but needs %.2f s." % (text,got,need), shot=c.sid(i),overlay=ov.get("id"),text=text,seconds=_r(got,2),needed=_r(need,2)))
+    return out
+
+
+def _name_not_shown(c):
+    """Check the explicitly curated cast, never guessing names from capital letters."""
+    picks = _picks_doc(c.project_dir)
+    cast = picks.get("names")
+    if not isinstance(cast, list):
+        return []
+    timing_beats = {b["id"] for b in (getattr(c.tm, "beats", None) or []) if isinstance(b, dict) and isinstance(b.get("id"), str)}
+    if timing_beats:
+        cast = [n for n in cast if not isinstance(n, dict) or not isinstance(n.get("line"), str) or n["line"] in timing_beats]
+    beats = {b.get("id"): b for b in (getattr(c.tm, "beats", None) or []) if isinstance(b, dict)}
+    items_by_shot = {}
+    for item in _items_of(c):
+        items_by_shot.setdefault(item[1], []).append(item)
+    out = []
+    for entry in cast:
+        if not isinstance(entry, dict):
+            continue
+        name, bid, where = entry.get("name"), entry.get("line"), entry.get("where")
+        beat = beats.get(bid)
+        if not (isinstance(name, str) and name.strip() and isinstance(where, dict) and isinstance(beat, dict)
+                and _num(beat.get("start")) and _num(beat.get("end")) and beat["end"] > beat["start"]):
+            continue
+        asset = where.get("asset") or (picks.get("main_asset") if where.get("region") else None)
+        if not isinstance(asset, str):
+            continue
+        overlapping = [i for i, sp in enumerate(c.spans) if sp and min(sp[1], beat["end"]) > max(sp[0], beat["start"])]
+        matching = [i for i in overlapping if any(isinstance(slot, dict) and slot.get("asset") == asset
+                    for slot in ((c.shots[i].get("slots") or {}).values() if isinstance(c.shots[i].get("slots"), dict) else []))]
+        shown = False
+        for i in matching:
+            sp = c.spans[i]
+            for path, si, oid, spec, params, shot in items_by_shot.get(i, []):
+                match = re.search(r"\.overlays\[(\d+)\]$", path)
+                if match:
+                    overlays = shot.get("overlays") or []
+                    j = int(match.group(1))
+                    overlay = overlays[j] if j < len(overlays) else None
+                    window = _overlay_span(c, overlay, sp) if isinstance(overlay, dict) else None
+                else:
+                    window = sp
+                if not window or min(window[1], beat["end"]) <= max(window[0], beat["start"]):
+                    continue
+                wanted = tokens(name)
+                for _, _, _, text in _texts(spec, params):
+                    words = tokens(text)
+                    if wanted and any(words[k:k + len(wanted)] == wanted for k in range(len(words) - len(wanted) + 1)):
+                        shown = True
+                        break
+                if shown:
+                    break
+            if shown:
+                break
+        if not shown and overlapping:
+            i = (matching or overlapping)[0]
+            out.append(_issue("name_not_shown", "shots[%d]" % i,
+                              "Line %s first presents %s without showing that name on its picture in shot %s." % (bid, name, c.sid(i)),
+                              beat=bid, name=name, shot=c.sid(i)))
+    return out
+
+def _primary_slot(shot: dict) -> tuple[str | None, str | None]:
+    """(slot name, asset key) of a shot's main slot: `image`, else the first slot with an asset."""
+    slots = shot.get("slots") or {}
+    if not isinstance(slots, dict):
+        return None, None
+    img = slots.get("image")
+    if isinstance(img, dict) and isinstance(img.get("asset"), str):
+        return "image", img["asset"]
+    for k, v in slots.items():
+        if isinstance(v, dict) and isinstance(v.get("asset"), str):
+            return k, v["asset"]
+    return None, None
+
+
+def _parse_holds(s) -> list[float] | None:
+    if not isinstance(s, str):
+        return None
+    try:
+        vals = [float(x) for x in s.replace("\n", " ").split(";") if x.strip()]
+    except ValueError:
+        return None
+    return vals or None
+
+
+def _state_weight_b(pp: dict, tau: float) -> float:
+    """Blend weight of slot `b` (0..1) in `STATE-01` at `tau = t - t0` seconds."""
+    holds = _parse_holds(pp.get("holds")) or [1.5, 2.5, 1.5]
+    d = max(0.001, float(pp.get("dissolve_s") or 1.0))
+    first_b = pp.get("first") == "b"
+    starts, acc = [], 0.0
+    for h in holds[:-1]:
+        acc += h
+        starts.append(acc)
+        acc += d
+    s0 = s1 = len(starts)
+    q = 0.0
+    for k, s in enumerate(starts):
+        if tau < s:
+            s0, s1, q = k, k, 0.0
+            break
+        if tau < s + d:
+            s0, s1, q = k, k + 1, (tau - s) / d
+            break
+    wb0 = 1.0 if ((s0 % 2 == 1) != first_b) else 0.0
+    wb1 = 1.0 if ((s1 % 2 == 1) != first_b) else 0.0
+    return wb0 + (wb1 - wb0) * q
+
+
+def _shot_visible_panels(shot: dict, t: float, span: tuple[float, float], wanted: str, bundle, *, primary_asset: str | None = None) -> list[tuple[str | None, float, float, float, float, str]]:
+    """Visible `(cam_param, panel_w, panel_h, vis_x0, vis_x1, default_kind)` tuples showing `wanted` at `t`."""
+    tid = shot.get("technique")
+    slots = shot.get("slots") or {}
+    t0 = span[0]
+    panels: list[tuple[str | None, float, float, float, float, str]] = []
+    if tid == "LAY-01":
+        pp = {**bundle.param_defaults("LAY-01"), **(shot.get("params") or {})}
+        pw = float(pp.get("panel_w_px") or 900)
+        ph = float(pp.get("panel_h_px") or 740)
+        if (slots.get("left") or {}).get("asset") == wanted:
+            panels.append(("camera_left", pw, ph, 0.0, pw, "lay_left"))
+        if (slots.get("right") or {}).get("asset") == wanted:
+            right_x = float(pp.get("right_x_px") or 970)
+            delay = float(pp.get("slide_delay_s") or 0)
+            duration = max(0.001, float(pp.get("slide_s") or 0.85))
+            progress = EASE["out_cubic"](min(1.0, max(0.0, (t - t0 - delay - 0.05) / duration)))
+            x = 1930.0 - (1930.0 - right_x) * progress
+            vis_x0 = max(0.0, -x)
+            vis_x1 = min(pw, 1920.0 - x)
+            if vis_x1 - vis_x0 >= 0.6 * pw:
+                panels.append(("camera_right", pw, ph, vis_x0, vis_x1, "lay_right"))
+        return panels
+    if tid == "X-CMP-01":
+        pp = {**bundle.param_defaults("X-CMP-01"), **(shot.get("params") or {})}
+        pw = float(pp.get("panel_w_px") or 900)
+        ph = float(pp.get("panel_h_px") or 740)
+        if (slots.get("anchor") or {}).get("asset") == wanted:
+            default_kind = "xcmp_matte" if pp.get("anchor_fit", "matte") == "matte" else "cover"
+            panels.append(("camera_anchor", pw, ph, 0.0, pw, default_kind))
+        swaps = [(slots.get("swap_%d" % k) or {}).get("asset") for k in range(1, 7)]
+        swaps = [a for a in swaps if a]
+        if swaps:
+            tt = max(0.0, t - t0)
+            sps = max(0.001, float(pp.get("seconds_per_swap") or 2.5))
+            idx = min(int(tt // sps), len(swaps) - 1)
+            u = tt - idx * sps
+            mode = pp.get("swap_transition") or "cut"
+            dur = max(0.001, float(pp.get("dissolve_s" if mode == "dissolve" else "slide_s") or 0.5))
+            if idx == 0 or mode == "cut" or u >= dur:
+                if swaps[idx] == wanted:
+                    panels.append((None, pw, ph, 0.0, pw, "cover"))
+            else:
+                env = EASE["inout_sine" if mode == "dissolve" else "out_cubic"](min(1.0, max(0.0, u / dur)))
+                if env >= 0.6 and swaps[idx] == wanted:
+                    panels.append((None, pw, ph, 0.0, pw, "cover"))
+                if 1.0 - env >= 0.6 and swaps[idx - 1] == wanted:
+                    panels.append((None, pw, ph, 0.0, pw, "cover"))
+        return panels
+    if tid == "LAY-04":
+        pp = {**bundle.param_defaults("LAY-04"), **(shot.get("params") or {})}
+        if (slots.get("image") or {}).get("asset") == wanted:
+            panels.append(("camera", 1920.0, 1080.0, 0.0, 1920.0, "main"))
+        if (slots.get("inset") or {}).get("asset") == wanted:
+            delay = float(pp.get("inset_delay_s") or 0)
+            fade = max(0.001, float(pp.get("inset_fade_s") or 0.4))
+            if (t - t0 - delay) / fade >= 0.6:
+                iw = float(pp.get("inset_w_px") or 560)
+                ih = float(pp.get("inset_h_px") or 315)
+                panels.append(("inset_camera", iw, ih, 0.0, iw, "cover"))
+        return panels
+    if tid == "STATE-01":
+        pp = {**bundle.param_defaults("STATE-01"), **(shot.get("params") or {})}
+        wb = _state_weight_b(pp, max(0.0, t - t0))
+        ka = (slots.get("a") or {}).get("asset")
+        kb = (slots.get("b") or {}).get("asset")
+        if (ka == wanted and 1.0 - wb >= 0.4) or (kb == wanted and wb >= 0.4):
+            panels.append(("camera", 1920.0, 1080.0, 0.0, 1920.0, "main"))
+        return panels
+    primary = primary_asset if primary_asset is not None else _primary_slot(shot)[1]
+    if primary == wanted:
+        panels.append(("camera", 1920.0, 1080.0, 0.0, 1920.0, "main"))
+    return panels
+
+
+def panel_has_asset(shot, asset, t, t0, bundle):
+    """Whether most of an asset's LAY-01 panel is on screen at the given time."""
+    if shot.get("technique") != "LAY-01":
+        return False
+    return bool(_shot_visible_panels(shot, t, (t0, t0 + 1.0), asset, bundle))
+
+
+def subject_visible_at(shot: dict, span: tuple[float, float], t: float, subject: dict, *, main: str | None, assets: dict,
+                       subjects: list, bundle, keys_fn, primary_asset: str | None = None, project_dir=None) -> bool | None:
+    """Whether `subject` is visible in `shot` at time `t`; None when geometry cannot be checked (missing size or region box)."""
+    if shot.get("technique") == "MAP-01" and subject.get("kind") == "place":
+        labels = [tokens(p.get("name")) for p in (shot.get("params") or {}).get("places", []) if isinstance(p, dict)]
+        names = [tokens(n) for n in [subject.get("name"), *(subject.get("also") or [])]]
+        if any(label and name and all(word in name for word in label) for label in labels for name in names):
+            return True
+    places = subject_places(subject)
+    if isinstance(subject.get("where"), list):
+        results = [subject_visible_at(shot, span, t, {**subject, "where": place}, main=main, assets=assets,
+                                      subjects=subjects, bundle=bundle, keys_fn=keys_fn,
+                                      primary_asset=primary_asset, project_dir=project_dir) for place in places]
+        return True if True in results else None if None in results else False
+    where = places[0] if places else {}
+    region = where.get("region")
+    wanted = where.get("asset") or (main if region else None)
+    if not wanted:
+        # Unknown location cannot establish absence. Recognize a named main work
+        # for labels when its title appears in the asset's catalogue title.
+        title = tokens((assets.get(main) or {}).get("title"))
+        name_tokens = tokens(subject.get("name"))
+        if name_tokens[:1] == ["the"]:
+            name_tokens = name_tokens[1:]
+        title_matches = name_tokens and any(title[i:i + len(name_tokens)] == name_tokens for i in range(len(title) - len(name_tokens) + 1))
+        if subject.get("kind") == "work" and title_matches:
+            wanted = main
+        else:
+            return None
+    panels = _shot_visible_panels(shot, t, span, wanted, bundle, primary_asset=primary_asset)
+    if not panels:
+        return False
+    if not region:
+        return True
+    main_doc = assets.get(main) or {}
+    w, h = main_doc.get("width"), main_doc.get("height")
+    size = (float(w), float(h)) if (_num(w) and _num(h) and float(w) > 0 and float(h) > 0) else None
+    regions = main_doc.get("regions") or {}
+    box = region_box(regions.get(region))
+    if not box:
+        return None
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    if area <= 0:
+        return None
+    checked_any = False
+    tid = shot.get("technique")
+    for cam_param, pw, ph, vis_x0, vis_x1, default_kind in panels:
+        keys = keys_fn(cam_param) if cam_param else None
+        if not keys and size:
+            if default_kind == "lay_left":
+                zoom = 0.94 * ph / size[1]
+            elif default_kind in ("lay_right", "cover"):
+                zoom = max(pw / size[0], ph / size[1])
+            elif default_kind == "xcmp_matte":
+                zoom = 0.94 * min(pw / size[0], ph / size[1])
+            elif default_kind == "main" and tid in ("STATIC-01", "CAM-01", "CAM-03", "CAM-04", "CAM-05", "X-LAY-01", "LAY-04", "STATE-01"):
+                zoom = 0.955 * 1080.0 / size[1]
+            else:
+                zoom = None
+            if zoom:
+                keys = [(span[0], size[0] / 2.0, size[1] / 2.0, zoom, "linear")]
+        if not keys:
+            continue
+        checked_any = True
+        cx, cy, z = camera_at(keys, t)
+        if z <= 0:
+            continue
+        fx0 = cx + (vis_x0 - pw / 2.0) / z
+        fx1 = cx + (vis_x1 - pw / 2.0) / z
+        fy0 = cy - ph / (2.0 * z)
+        fy1 = cy + ph / (2.0 * z)
+        def overlap(b):
+            return max(0.0, min(fx1, b[2]) - max(fx0, b[0])) * max(0.0, min(fy1, b[3]) - max(fy0, b[1]))
+        vis_frame_area = max(0.0, fx1 - fx0) * max(0.0, fy1 - fy0)
+        candidates = [box]
+        head_candidates = []
+        if subject.get("kind") == "person":
+            names = [tokens(n) for n in [subject.get("name"), *(subject.get("also") or [])]]
+            for candidate in regions.values():
+                if not isinstance(candidate, dict):
+                    continue
+                words = tokens(candidate.get("thing"))
+                if not set(words) & {"face", "head", "bust", "figure"}:
+                    continue
+                if any(name and any(words[i:i + len(name)] == name for i in range(len(words) - len(name) + 1)) for name in names):
+                    other_box = region_box(candidate)
+                    if other_box:
+                        candidates.append(other_box)
+                        if set(words) & {"face", "head", "bust"}:
+                            head_candidates.append(other_box)
+        # A wide view can show a substantial part of a large object while its
+        # full region extends beyond the frame; people still need their head.
+        area_share = 0.40 if subject.get("kind") == "thing" else 0.60
+        ok = any(overlap(b) >= area_share * ((b[2]-b[0]) * (b[3]-b[1])) or
+                 (vis_frame_area > 0 and overlap(b) >= 0.60 * vis_frame_area) for b in candidates)
+        own_region = any(isinstance(slot, dict) and slot.get("asset") == main and slot.get("region") == region
+                         for slot in (shot.get("slots") or {}).values())
+        # A named slot region in frame, or any complete region, is visible even
+        # when it occupies little of the frame.
+        if (own_region and overlap(box) > 0) or overlap(box) >= area * (1.0 - 1e-9):
+            return True
+        # For a tall figure, a crop inside its lower body is not an introduction.
+        # Prefer explicitly identified head regions; otherwise use the upper third.
+        if subject.get("kind") == "person":
+            tall = box[3] - box[1] > 1.5 * (box[2] - box[0])
+            heads = head_candidates or ([(box[0], box[1], box[2], box[1] + (box[3] - box[1]) / 3)] if tall else [])
+            if heads and overlap(box) < 0.60 * area:
+                ok = any(overlap(head) >= 0.35 * ((head[2]-head[0]) * (head[3]-head[1])) or overlap(head) >= 0.60 * vis_frame_area for head in heads)
+        if ok and subject.get("kind") == "person" and overlap(box) < 0.60 * area:
+            for slot in (shot.get("slots") or {}).values():
+                if not isinstance(slot, dict) or slot.get("asset") != main or slot.get("region") == region:
+                    continue
+                part_name = slot.get("region")
+                part = regions.get(part_name) or {}
+                words = set(tokens(part.get("thing"))) | set(tokens(str(part_name).replace("_", " ")))
+                part_box = region_box(part)
+                if words & {"hand", "hands", "foot", "feet"} and part_box and overlap(part_box) >= 0.60 * ((part_box[2]-part_box[0]) * (part_box[3]-part_box[1])):
+                    if not head_candidates or not any(overlap(head) >= 0.35 * ((head[2]-head[0]) * (head[3]-head[1])) for head in head_candidates):
+                        ok = False
+                        break
+        if ok and subject.get("kind") == "person" and vis_frame_area > 0 and max(overlap(b) for b in candidates) < 0.15 * vis_frame_area:
+            for other in subjects:
+                if not isinstance(other, dict) or other.get("id") == subject.get("id"):
+                    continue
+                for place in subject_places(other):
+                    other_box = region_box(regions.get(place.get("region")))
+                    if other_box and overlap(other_box) > 0.50 * vis_frame_area:
+                        ok = False
+                        break
+                if not ok:
+                    break
+        if ok:
+            return True
+    return False if checked_any else None
+
+
+HINTS["borrowed_without_caption"] = "Add a usable title to the picture record."
+
+
+HINTS["subject_not_on_screen"] = "Show the subject itself during the sentence that names it."
+
+
+def _subject_not_on_screen(c):
+    picks = _picks_doc(c.project_dir)
+    subjects = picks.get("subjects")
+    if not isinstance(subjects, list):
+        return []
+    by_id = {s.get("id"): s for s in subjects if isinstance(s, dict)}
+    main = picks.get("main_asset")
+    out = []
+    for beat in getattr(c.tm, "beats", []) or []:
+        entry = (picks.get("beats") or {}).get(beat.get("id")) or {}
+        if not isinstance(entry, dict):
+            continue
+        next_occurrence = {}
+        for item in entry.get("about") or []:
+            if not isinstance(item, dict):
+                continue
+            subject = by_id.get(item.get("id"))
+            phrase = tokens(item.get("words"))
+            if not subject or not subject.get("where") or subject.get("kind") in ("idea", "text") or not phrase:
+                continue
+            lo = beat.get("w0")
+            hi = beat.get("w1")
+            if not isinstance(lo, int) and _num(beat.get("start")):
+                lo = next((i for i, w in enumerate(c.tm.words) if w.get("s", -1) >= beat["start"]), len(c.tm.words))
+            if not isinstance(hi, int) and _num(beat.get("end")):
+                hi = next((i for i, w in enumerate(c.tm.words) if w.get("s", -1) >= beat["end"]), len(c.tm.words))
+            if not isinstance(lo, int) or not isinstance(hi, int):
+                continue
+            occurrence_key = (item.get("id"), tuple(phrase))
+            match = next((n for n in range(max(0, lo, next_occurrence.get(occurrence_key, lo)), min(hi, len(c.tm.words)) - len(phrase) + 1)
+                          if [norm(w.get("w", "")) for w in c.tm.words[n:n + len(phrase)]] == phrase), None)
+            if match is None:
+                continue
+            next_occurrence[occurrence_key] = match + len(phrase)
+            t = c.tm.word_start(match)
+            i = next((n for n, sp in enumerate(c.spans) if sp and sp[0] <= t < sp[1]), None)
+            if i is None:
+                continue
+            # The about entry applies to the sentence, not just the instant its
+            # matched word starts. Inspect every overlapping shot and camera key.
+            sentence_start = match
+            while sentence_start > lo and not re.search(r"[.!?][\"'”’)]*$", c.tm.words[sentence_start - 1].get("w", "")):
+                sentence_start -= 1
+            sentence_end = match + len(phrase) - 1
+            while sentence_end + 1 < hi and not re.search(r"[.!?][\"'”’)]*$", c.tm.words[sentence_end].get("w", "")):
+                sentence_end += 1
+            begin = c.tm.word_start(sentence_start)
+            last = c.tm.words[sentence_end]
+            end = float(last.get("e", beat.get("end", c.end_t)))
+            if end <= begin:
+                end = float(beat.get("end", c.end_t))
+            results = []
+            for j, sp in enumerate(c.spans):
+                if not sp:
+                    continue
+                a, b = max(begin, sp[0]), min(end, sp[1])
+                if b <= a:
+                    continue
+                count = max(1, int(math.ceil((b - a) / SAMPLE_S)))
+                sample = [a + (b - a) * n / count for n in range(count)] + [max(a, b - 1e-6)]
+                for camera in ("camera", "camera_left", "camera_right", "camera_anchor", "inset_camera"):
+                    sample.extend(k[0] for k in (c.keys_of(j, sp, camera) or []) if a <= k[0] < b)
+                for moment in sorted(set(sample)):
+                    results.append(subject_visible_at(
+                        c.shots[j], sp, moment, subject,
+                        main=main, assets=c.assets, subjects=subjects, bundle=c.bundle,
+                        keys_fn=lambda p, idx=j, span=sp: c.keys_of(idx, span, p),
+                        primary_asset=c.primary(j), project_dir=c.project_dir,
+                    ))
+                    if results[-1] is True:
+                        break
+                if results and results[-1] is True:
+                    break
+            visible = True if True in results else None if not results or None in results else False
+            if visible is False:
+                out.append(_issue("subject_not_on_screen", "shots[%d]" % i,
+                                  "Line %s names %s, but the subject is not visible during the sentence containing shot %s." % (beat.get("id"), subject.get("name"), c.sid(i)),
+                                  beat=beat.get("id"), subject=subject.get("id"), name=subject.get("name"), shot=c.sid(i)))
+    return out
+
+
 def check(sb: dict, tm, bundle, project_dir, starts: list, end_t, safe_rel) -> list[dict]:
     """The viewer checks of a storyboard whose shots start at `starts` (seconds, None when unresolvable) and end at `end_t`. Never raises."""
     try:
@@ -985,7 +1828,7 @@ def check(sb: dict, tm, bundle, project_dir, starts: list, end_t, safe_rel) -> l
         return []
     out: list[dict] = []
     for fn in (_short_shots, _small_painting, _highlights, _captions, _texts_not_in_narration, _unused_pictures, _early_explainer,
-               _device_kinds, _figure_on_wrong_picture, _outside_on_painting, _outside_small):         # the last four: catalogue pass, silent on beats without kinds
+               _subject_not_on_screen, _borrowed_without_caption, _device_kinds, _figure_on_wrong_picture, _outside_on_painting, _outside_small, _small_detail_not_lit, _highlight_nothing_to_dim, _text_too_brief, _name_not_shown, _year_already_on_screen):         # the last four: catalogue pass, silent on beats without kinds
         try:
             out.extend(fn(c))
         except Exception:       # noqa: BLE001 - a structure the structural checks already report: say nothing more
@@ -994,11 +1837,24 @@ def check(sb: dict, tm, bundle, project_dir, starts: list, end_t, safe_rel) -> l
         out.extend(_frame_off_painting(c))
     except Exception:       # noqa: BLE001
         pass
+    try:                                                          # boxcam: the camera holds the region the shot points at and arrives early
+        out.extend(_region_framing(c))
+    except Exception:       # noqa: BLE001
+        pass
+    try:                                                          # idfix: a non-cast X-ANN-01 strip on the main painting needs a light unless its region takes > 60%
+        out.extend(_strip_without_light(c))
+    except Exception:       # noqa: BLE001
+        pass
+    try:                                                          # pictime: borrowed pictures and MAP-01 stay >= 3.0 s; dropped multi-picture beat items warn
+        out.extend(_outside_picture_brief(c))
+        out.extend(_outside_picture_dropped(c))
+    except Exception:       # noqa: BLE001
+        pass
     return out
 
 
 CODES = {
-    "shot_short": "A shot lasts less than 1.5 s (warning): it flickers. args: shot, min, got.",
+    "shot_short": "A shot lasts less than %.1f s (warning): it flickers. args: shot, min, got." % MIN_SHOT_S,
     "upright_whole_share": "The main painting covers less than 60% of the screen (small between black bars) for more than 6% of the running time (warning). args: asset, share, seconds, count, limit, worst ([{shot, seconds}]).",
     "highlight_off_frame": "The lit spot of a spotlight (HI-01, X-HI-01) is at the edge of the frame or outside it during its window (warning). args: shot, overlay, technique, region, at (seconds), x_pct, y_pct.",
     "highlight_too_dark": "A spotlight leaves the frame at a mean luma under 32 on the 16..235 scale (warning). args: shot, overlay, technique, region, luma, luma_without, min, floor, floor_needed.",
@@ -1009,6 +1865,9 @@ CODES = {
     "explainer_early": "A base explanatory component (MAP-01, TIME-01, TREE-01, STATE-01) starts in the first 30 seconds (warning). args: shot, technique, start, end, limit.",
 }
 CODES.update(CATALOGUE_ISSUES)       # catalogue pass: the four checks of what the kinds of a beat call for (their sentences: `CATALOGUE_SENTENCES` of errmsg.js)
+CODES["borrowed_without_caption"] = "A borrowed picture has no usable caption record (warning). args: shot, asset."
+CODES["subject_not_on_screen"] = "The named subject is not visible during the sentence containing its spoken words (warning). args: beat, subject, name, shot."
+CODES.update({"name_not_shown": "A cast name is not shown on its picture during its first presentation (warning). args: beat, name, shot."})
 
 
 # ----------------------------------------------------------------------------------------------------------- panelbox: the camera stays on the painted surface
@@ -1062,3 +1921,698 @@ def _frame_off_painting(c: _Ctx) -> list[dict]:
 # panelbox (2026-11-20): the camera stays inside the painted area of the main painting (`_frame_off_painting`)
 CODES["frame_off_painting"] = ("A camera key of a shot on the main painting shows more than 1% of its frame outside the painted area of the main painting (`content_box` of the asset, "
                                "bti/media/contentbox.py), judged along the axes where the frame is not a pull-back round the painting, and does not hold the whole painting (warning). args: shot, asset, key (0-based), share, limit, box [x0, y0, x1, y1], cx, cy, zoom.")
+
+CODES.update({
+    "small_detail_not_lit": "A small named painting detail has no pointer (warning). args: beat, region, shot, width_share, height_share, limit.",
+    "highlight_nothing_to_dim": "A spotlight covers too much of the frame (warning). args: shot, overlay, share, limit.",
+    "text_too_brief": "A text is fully visible for too little time (warning). args: shot, overlay, text, seconds, needed.",
+})
+
+
+# ----------------------------------------------------------------------------------------------------------- boxcam: one frame rule + region framing checks
+HINTS.update({
+    "camera_off_region": "Name the region on the shot (or enlarge/re-measure the region in out/regions.json) so the compiler frames all of it inside the shot.",
+    "thing_arrives_late": "Start the move closer (`from`), make the shot longer, or move on a single region so the detail is wholly inside the frame early.",
+})
+
+
+def _valid_box(box, w: float, h: float) -> tuple[float, float, float, float]:
+    if isinstance(box, (list, tuple)) and len(box) == 4 and all(_num(v) for v in box) and float(box[2]) > float(box[0]) and float(box[3]) > float(box[1]):
+        return (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+    return (0.0, 0.0, float(w), float(h))
+
+
+def region_box(reg: dict | None) -> tuple[float, float, float, float] | None:
+    """Source-pixel bounding box `(x0, y0, x1, y1)` of a region with positive radii, else None."""
+    if not isinstance(reg, dict):
+        return None
+    if not (_num(reg.get("x")) and _num(reg.get("y")) and _num(reg.get("rx")) and _num(reg.get("ry"))):
+        return None
+    x, y, rx, ry = float(reg["x"]), float(reg["y"]), float(reg["rx"]), float(reg["ry"])
+    if rx <= 0 or ry <= 0:
+        return None
+    return (x - rx, y - ry, x + rx, y + ry)
+
+
+def region_point_box(reg: dict | None) -> tuple[float, float, float, float] | None:
+    """Bounding box of a region, falling back to its `(x, y)` point when radii are absent."""
+    b = region_box(reg)
+    if b is not None:
+        return b
+    if isinstance(reg, dict) and _num(reg.get("x")) and _num(reg.get("y")):
+        x, y = float(reg["x"]), float(reg["y"])
+        return (x, y, x, y)
+    return None
+
+
+def sharp_limit(w: float, h: float, sharp_zoom: float | None = None) -> float:
+    """Maximum zoom allowed for a w x h stored picture (`SHARP_ZOOM`, or `SMALL_PICTURE_MAX_ZOOM` when < 1000 px long side)."""
+    sharp = SHARP_ZOOM if sharp_zoom is None else float(sharp_zoom)
+    return min(sharp, SMALL_PICTURE_MAX_ZOOM) if is_small_picture(float(w), float(h)) else sharp
+
+
+def whole_painting_frame(w: float, h: float, box=None, *, fit_pct: float = WHOLE_FIT_PCT) -> tuple[float, float, float]:
+    """`(cx, cy, zoom)` fitting the whole painted area cleanly inside 1920x1080."""
+    wf, hf = float(w), float(h)
+    if wf <= 0 or hf <= 0:
+        return (0.0, 0.0, 1.0)
+    bx0, by0, bx1, by1 = _valid_box(box, wf, hf)
+    cx = (bx0 + bx1) / 2.0
+    cy = (by0 + by1) / 2.0
+    z = (float(fit_pct) / 100.0) * min(L.CANVAS_W / (bx1 - bx0), L.CANVAS_H / (by1 - by0))
+    if is_small_picture(wf, hf):
+        z = min(z, SMALL_PICTURE_MAX_ZOOM)
+    return (round(cx, 2), round(cy, 2), round(z, 5))
+
+
+def fit_frame_to_box(cx: float, cy: float, z: float, w: float, h: float, box=None, *,
+                     fit_pct: float = WHOLE_FIT_PCT, z_cap: float | None = None) -> tuple[float, float, float]:
+    """Keep `(cx, cy, z)` inside the painted surface (`contentbox.fit_frame`) while centring wide axes and never exceeding `z_cap`."""
+    from bti.media import contentbox as CB
+    wf, hf = float(w), float(h)
+    pbox = _valid_box(box, wf, hf)
+    bw, bh = pbox[2] - pbox[0], pbox[3] - pbox[1]
+    cx_w, cy_w, z_whole = whole_painting_frame(wf, hf, pbox, fit_pct=fit_pct)
+    cap = sharp_limit(wf, hf) if z_cap is None else float(z_cap)
+    z = max(z_whole, min(cap, float(z)))
+    cx = cx_w if (L.CANVAS_W / z >= bw - 1e-6) else float(cx)
+    cy = cy_w if (L.CANVAS_H / z >= bh - 1e-6) else float(cy)
+    fcx, fcy, fz = CB.fit_frame(pbox, cx, cy, z)
+    # Prevent contentbox.fit_frame's MATTE_RATIO tighten step from pushing zoom above `cap` on small/medium upright works: the frame stays in the matte
+    # band with `MATTE_HEADROOM` to spare, so that a later drift in (the beat's 3 % push) does not leave the band and get tightened past the cap.
+    if fz > cap + 1e-6:
+        z2 = z
+        if L.CANVAS_W / bw > cap and bw - 1e-6 < L.CANVAS_W / z2 < CB.MATTE_RATIO * bw:
+            z2 = min(z2, L.CANVAS_W / (CB.MATTE_RATIO * bw * MATTE_HEADROOM))
+        if L.CANVAS_H / bh > cap and bh - 1e-6 < L.CANVAS_H / z2 < CB.MATTE_RATIO * bh:
+            z2 = min(z2, L.CANVAS_H / (CB.MATTE_RATIO * bh * MATTE_HEADROOM))
+        z2 = max(z_whole, z2)
+        cx2 = cx_w if (L.CANVAS_W / z2 >= bw - 1e-6) else cx
+        cy2 = cy_w if (L.CANVAS_H / z2 >= bh - 1e-6) else cy
+        fcx, fcy, fz = CB.fit_frame(pbox, cx2, cy2, z2)
+    return (round(float(fcx), 2), round(float(fcy), 2), round(float(fz), 5))
+
+
+def cover_zoom(w: float, h: float, box=None) -> float:
+    """Minimum zoom at which a 1920x1080 frame fills the painted area `box` with zero black bars."""
+    wf, hf = float(w), float(h)
+    if wf <= 0 or hf <= 0:
+        return 1.0
+    pbox = _valid_box(box, wf, hf)
+    bw = max(pbox[2] - pbox[0], 1.0)
+    bh = max(pbox[3] - pbox[1], 1.0)
+    return math.ceil(max(L.CANVAS_W / bw, L.CANVAS_H / bh) * 1e5 - 1e-9) / 1e5
+
+
+def _clamp_rbox_to_pbox(rbox: tuple[float, float, float, float],
+                        pbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    x0 = max(rbox[0], pbox[0])
+    y0 = max(rbox[1], pbox[1])
+    x1 = min(rbox[2], pbox[2])
+    y1 = min(rbox[3], pbox[3])
+    return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else rbox
+
+
+def region_oversized_axis(region: dict | None, w: float, h: float, box=None, *,
+                          sharp_zoom: float | None = None) -> str | None:
+    """Return `'tall'` or `'wide'` when `region` exceeds a filling 16:9 frame on that axis, else None."""
+    wf, hf = float(w), float(h)
+    if wf <= 0 or hf <= 0:
+        return None
+    rbox = region_box(region)
+    if rbox is None:
+        return None
+    pbox = _valid_box(box, wf, hf)
+    z_cov = cover_zoom(wf, hf, pbox)
+    cap = sharp_limit(wf, hf, sharp_zoom=sharp_zoom)
+    if z_cov > cap + 1e-9:
+        return None
+    rbox_in = _clamp_rbox_to_pbox(rbox, pbox)
+    rw = rbox_in[2] - rbox_in[0]
+    rh = rbox_in[3] - rbox_in[1]
+    fw_cov = L.CANVAS_W / z_cov
+    fh_cov = L.CANVAS_H / z_cov
+    if rh > fh_cov + REGION_IN_TOL_PX and rh / fh_cov >= rw / fw_cov:
+        return "tall"
+    if rw > fw_cov + REGION_IN_TOL_PX:
+        return "wide"
+    return None
+
+
+def find_head_region(region_name: str | None, region: dict | None,
+                     regions: dict | None) -> tuple[str, tuple[float, float, float, float]] | None:
+    """Find a head/face region of the same person inside `region`, returning `(name, box)` or None."""
+    if not isinstance(regions, dict):
+        return None
+    rbox = region_box(region)
+    if rbox is None:
+        return None
+    reg_area = (rbox[2] - rbox[0]) * (rbox[3] - rbox[1])
+    if reg_area <= 0:
+        return None
+    reg_key_toks = set(tokens(str(region_name or "").replace("_", " ")))
+    if reg_key_toks & _NON_PERSON_REGION_TOKENS:
+        return None
+    reg_all_toks = reg_key_toks | set(tokens(region.get("label"))) | set(tokens(region.get("thing")))
+    is_person_reg = bool(reg_all_toks & _PERSON_REGION_TOKENS)
+    reg_specific_key = reg_key_toks - _GENERIC_PERSON_TOKENS
+    reg_id_toks = reg_all_toks - _GENERIC_PERSON_TOKENS
+    rw, rh = rbox[2] - rbox[0], rbox[3] - rbox[1]
+    pad = 0.05 * max(rw, rh)
+
+    buckets: dict[int, list[tuple[int, float, str, tuple[float, float, float, float]]]] = {0: [], 1: [], 2: []}
+    for cname, cand in sorted(regions.items()):
+        if cname == region_name:
+            continue
+        cbox = region_box(cand)
+        if cbox is None:
+            continue
+        carea = (cbox[2] - cbox[0]) * (cbox[3] - cbox[1])
+        if carea <= 0 or carea >= 0.60 * reg_area:
+            continue
+        ov = max(0.0, min(rbox[2], cbox[2]) - max(rbox[0], cbox[0])) * max(0.0, min(rbox[3], cbox[3]) - max(rbox[1], cbox[1]))
+        if ov < 0.70 * carea:
+            continue
+        ccx, ccy = 0.5 * (cbox[0] + cbox[2]), 0.5 * (cbox[1] + cbox[3])
+        if not (rbox[0] - pad <= ccx <= rbox[2] + pad and rbox[1] - pad <= ccy <= rbox[3] + pad):
+            continue
+        ckey = set(tokens(str(cname).replace("_", " ")))
+        if not (ckey & _HEAD_TOKENS) or (ckey & _EXCLUDED_HEAD_CAND_TOKENS):
+            continue
+        cid_all = ckey | set(tokens(cand.get("label"))) | set(tokens(cand.get("thing")))
+        cid_toks = cid_all - _GENERIC_PERSON_TOKENS
+        ckey_specific = ckey - _GENERIC_PERSON_TOKENS
+        if reg_specific_key and (reg_specific_key & ckey_specific):
+            prio = 0
+        elif is_person_reg and reg_id_toks and (reg_id_toks & cid_toks):
+            prio = 1
+        elif is_person_reg:
+            reg_male = bool(reg_all_toks & {"man", "husband"})
+            reg_fem = bool(reg_all_toks & {"woman", "wife"})
+            cid_male = bool(cid_all & {"man", "husband"})
+            cid_fem = bool(cid_all & {"woman", "wife"})
+            if (reg_male and cid_fem) or (reg_fem and cid_male):
+                continue
+            if ("saint" in ckey) and ("saint" not in reg_key_toks):
+                continue
+            prio = 2
+        else:
+            continue
+        buckets[prio].append((0 if "head" in ckey else 1, -carea, str(cname), cbox))
+
+    chosen = buckets[0] or buckets[1] or (buckets[2] if len(buckets[2]) == 1 else [])
+    if not chosen:
+        return None
+    chosen.sort()
+    return chosen[0][2], chosen[0][3]
+
+
+def region_travel_frames(region: dict | None, w: float, h: float, box=None, *,
+                         fit_pct: float = WHOLE_FIT_PCT, frame_fill: float | None = None,
+                         sharp_zoom: float | None = None, regions: dict | None = None,
+                         region_name: str | None = None, dur: float | None = None,
+                         max_speed: float | None = None) -> dict | None:
+    """Compute filling-zoom `(head, tail)` travel poses for a region taller/wider than a filling frame."""
+    axis = region_oversized_axis(region, w, h, box, sharp_zoom=sharp_zoom)
+    if axis is None:
+        return None
+    wf, hf = float(w), float(h)
+    pbox = _valid_box(box, wf, hf)
+    rbox = region_box(region)
+    assert rbox is not None
+    rbox_in = _clamp_rbox_to_pbox(rbox, pbox)
+    x0, y0, x1, y1 = rbox_in
+    rw, rh = x1 - x0, y1 - y0
+    rx, ry = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+    z_cov = cover_zoom(wf, hf, pbox)
+    cap = sharp_limit(wf, hf, sharp_zoom=sharp_zoom)
+    fill = FRAME_FILL if frame_fill is None else float(frame_fill)
+
+    head_match = find_head_region(region_name, region, regions)
+    head_name = head_match[0] if head_match else None
+    head_box = _clamp_rbox_to_pbox(head_match[1], pbox) if head_match else None
+
+    if axis == "tall":
+        z_cross = max(z_cov, min(cap, fill * L.CANVAS_W / max(1.0, rw)))
+    else:
+        z_cross = max(z_cov, min(cap, fill * L.CANVAS_H / max(1.0, rh)))
+
+    if head_box is not None:
+        hw_h, hh_h = head_box[2] - head_box[0], head_box[3] - head_box[1]
+        z_head_cap = min(HEAD_FIT_FILL * L.CANVAS_W / max(1.0, hw_h), HEAD_FIT_FILL * L.CANVAS_H / max(1.0, hh_h))
+        z_ideal = max(z_cov, min(z_cross, z_head_cap, cap))
+    else:
+        z_ideal = z_cross
+
+    if dur is not None and max_speed is not None and float(dur) > 0 and float(max_speed) > 0:
+        span_frac = 1.0 - 2.0 * TRAVEL_MARGIN
+        if axis == "tall":
+            z_speed = (span_frac * L.CANVAS_H + L.CANVAS_W * float(max_speed) * float(dur)) / max(1.0, rh)
+        else:
+            z_speed = L.CANVAS_W * (span_frac + float(max_speed) * float(dur)) / max(1.0, rw)
+        z_speed = math.floor(z_speed * 1e5) / 1e5
+        z_travel = max(z_cov, min(z_ideal, z_speed)) if z_speed >= z_cov else z_ideal
+    else:
+        z_travel = z_ideal
+
+    fw, fh = L.CANVAS_W / z_travel, L.CANVAS_H / z_travel
+    if axis == "tall":
+        cx_head = rx
+        cx_tail = rx
+        if head_box is not None and 0.5 * (head_box[1] + head_box[3]) > ry:
+            bot_anchor = max(y1, head_box[3])
+            cy_head = bot_anchor - fh * (0.5 - TRAVEL_MARGIN)
+            cy_tail = y0 + fh * (0.5 - TRAVEL_MARGIN)
+        else:
+            top_anchor = min(y0, head_box[1]) if head_box is not None else y0
+            cy_head = top_anchor + fh * (0.5 - TRAVEL_MARGIN)
+            cy_tail = y1 - fh * (0.5 - TRAVEL_MARGIN)
+    else:
+        cy_head = ry
+        cy_tail = ry
+        if head_box is not None and 0.5 * (head_box[0] + head_box[2]) > rx:
+            right_anchor = max(x1, head_box[2])
+            cx_head = right_anchor - fw * (0.5 - TRAVEL_MARGIN)
+            cx_tail = x0 + fw * (0.5 - TRAVEL_MARGIN)
+        else:
+            left_anchor = min(x0, head_box[0]) if head_box is not None else x0
+            cx_head = left_anchor + fw * (0.5 - TRAVEL_MARGIN)
+            cx_tail = x1 - fw * (0.5 - TRAVEL_MARGIN)
+
+    if head_box is not None:
+        if head_box[2] - head_box[0] <= fw:
+            cx_head = min(max(cx_head, head_box[2] - 0.5 * fw), head_box[0] + 0.5 * fw)
+        if head_box[3] - head_box[1] <= fh:
+            cy_head = min(max(cy_head, head_box[3] - 0.5 * fh), head_box[1] + 0.5 * fh)
+
+    head_pose = fit_frame_to_box(cx_head, cy_head, z_travel, wf, hf, pbox, fit_pct=fit_pct, z_cap=cap)
+    tail_pose = fit_frame_to_box(cx_tail, cy_tail, z_travel, wf, hf, pbox, fit_pct=fit_pct, z_cap=cap)
+    return {
+        "axis": axis,
+        "head": head_pose,
+        "tail": tail_pose,
+        "head_region": head_name,
+        "head_box": head_box,
+        "rbox": rbox_in,
+        "z_cover": z_cov,
+    }
+
+
+def region_frame(region: dict | None, w: float, h: float, box=None, *, fit_pct: float = WHOLE_FIT_PCT,
+                 frame_fill: float | None = None, sharp_zoom: float | None = None,
+                 regions: dict | None = None, region_name: str | None = None) -> tuple[float, float, float]:
+    """One frame rule `(cx, cy, zoom)` for a region on an image of size `w x h` with painted area `box`:
+    centred on the region centre (or at the head end of an oversized tall/wide region); zoom gives `FRAME_FILL`
+    of frame width or height (whichever reached first), capped at `SHARP_ZOOM` (`SMALL_PICTURE_MAX_ZOOM` for small
+    stored pictures), never below filling cover zoom when `cap` allows (whole-painting fit only when `region` is None),
+    and kept inside the painted surface."""
+    wf, hf = float(w), float(h)
+    if wf <= 0 or hf <= 0:
+        return (0.0, 0.0, 1.0)
+    pbox = _valid_box(box, wf, hf)
+    cx_w, cy_w, z_whole = whole_painting_frame(wf, hf, pbox, fit_pct=fit_pct)
+    if not isinstance(region, dict):
+        return (cx_w, cy_w, z_whole)
+    fill = FRAME_FILL if frame_fill is None else float(frame_fill)
+    cap = sharp_limit(wf, hf, sharp_zoom=sharp_zoom)
+    z_cov = cover_zoom(wf, hf, pbox)
+    z_min = max(z_whole, z_cov) if z_cov <= cap + 1e-9 else z_whole
+    rbox = region_box(region)
+    if rbox is not None:
+        travel = region_travel_frames(
+            region, wf, hf, pbox, fit_pct=fit_pct, frame_fill=frame_fill,
+            sharp_zoom=sharp_zoom, regions=regions, region_name=region_name,
+        )
+        if travel is not None:
+            return travel["head"]
+        rw, rh = rbox[2] - rbox[0], rbox[3] - rbox[1]
+        z_raw = min(fill * L.CANVAS_W / rw, fill * L.CANVAS_H / rh)
+        z = max(z_min, min(cap, z_raw))
+        cx, cy = float(region["x"]), float(region["y"])
+    elif _num(region.get("x")) and _num(region.get("y")):
+        cx, cy = float(region["x"]), float(region["y"])
+        z = max(z_whole, min(cap, z_cov))
+    else:
+        return (cx_w, cy_w, z_whole)
+    return fit_frame_to_box(cx, cy, z, wf, hf, pbox, fit_pct=fit_pct, z_cap=cap)
+
+
+def region_frame_info(region: dict | None, w: float, h: float, box=None, *, fit_pct: float = WHOLE_FIT_PCT,
+                      frame_fill: float | None = None, sharp_zoom: float | None = None,
+                      regions: dict | None = None, region_name: str | None = None) -> dict:
+    """Computed compiler end frame and screen fill metrics for a region (used by draft helpers)."""
+    cx, cy, z = region_frame(region, w, h, box, fit_pct=fit_pct, frame_fill=frame_fill, sharp_zoom=sharp_zoom,
+                             regions=regions, region_name=region_name)
+    hw, hh = L.CANVAS_W / (2.0 * z), L.CANVAS_H / (2.0 * z)
+    fx0, fy0, fx1, fy1 = cx - hw, cy - hh, cx + hw, cy + hh
+    info: dict = {"cx": cx, "cy": cy, "zoom": z, "rect": [round(fx0, 1), round(fy0, 1), round(fx1, 1), round(fy1, 1)]}
+    axis = region_oversized_axis(region, w, h, box, sharp_zoom=sharp_zoom) if isinstance(region, dict) else None
+    if axis is not None:
+        info["travel"] = axis
+    rbox = region_box(region)
+    if rbox is not None:
+        ws = (rbox[2] - rbox[0]) * z / L.CANVAS_W
+        hs = (rbox[3] - rbox[1]) * z / L.CANVAS_H
+        info["width_share"] = round(ws, 4)
+        info["height_share"] = round(hs, 4)
+        rx, ry = (rbox[2] - rbox[0]) / 2.0, (rbox[3] - rbox[1]) / 2.0
+        rx_c, ry_c = (rbox[0] + rbox[2]) / 2.0, (rbox[1] + rbox[3]) / 2.0
+        info["needs_spotlight"] = is_small_on_screen(rx_c, ry_c, rx, ry, cx, cy, z, w, h, box)
+    return info
+
+
+def box_inside_frame(box: tuple[float, float, float, float], cx: float, cy: float, zoom: float,
+                     tol: float = REGION_IN_TOL_PX) -> tuple[bool, float]:
+    """`(ok, miss_px)`: True when `box` (`x0, y0, x1, y1`) sits wholly inside the `(cx, cy, zoom)` frame (within `tol` source px)."""
+    if zoom <= 0:
+        return (False, float("inf"))
+    hw, hh = L.CANVAS_W / (2.0 * zoom), L.CANVAS_H / (2.0 * zoom)
+    miss = max(0.0, (cx - hw) - box[0], (cy - hh) - box[1], box[2] - (cx + hw), box[3] - (cy + hh))
+    return (miss <= tol, miss)
+
+
+def _shot_target(shot: dict, t0: float, t1: float, main: str, regs: dict, rows: list) -> tuple[str | None, dict | None]:
+    """`(region_name, dominant_beat)` for a main-painting shot from its `slots.image.region` or unique detail-beat pick."""
+    bovs = [(min(t1, r["t1"]) - max(t0, r["t0"]), r) for r in rows]
+    bovs = [x for x in bovs if x[0] > 0.05]
+    bovs.sort(key=lambda x: -x[0])
+    dom = bovs[0][1] if bovs else None
+    slot_reg = ((shot.get("slots") or {}).get("image") or {}).get("region") if isinstance(shot.get("slots"), dict) else None
+    if isinstance(slot_reg, str) and slot_reg in regs:
+        return slot_reg, dom
+    if dom and "detail" in (dom["kinds"] or []):
+        dregs = []
+        for it in dom["entry"].get("items") or []:
+            rn = it.get("region") if isinstance(it, dict) and it.get("asset") == main else None
+            if isinstance(rn, str) and rn in regs and rn not in dregs:
+                dregs.append(rn)
+        if len(dregs) == 1:
+            return dregs[0], dom
+    return None, dom
+
+
+def _oversized_box_in_frame(rbox: tuple[float, float, float, float], axis: str,
+                               cx: float, cy: float, zoom: float,
+                               tol: float = REGION_IN_TOL_PX) -> tuple[bool, float]:
+    """Check whether an oversized tall/wide region fills/sits cleanly in frame along its cross axis and overlaps along its travel axis."""
+    if zoom <= 0:
+        return (False, float("inf"))
+    hw, hh = L.CANVAS_W / (2.0 * zoom), L.CANVAS_H / (2.0 * zoom)
+    fx0, fy0, fx1, fy1 = cx - hw, cy - hh, cx + hw, cy + hh
+    if axis == "tall":
+        miss = max(0.0, fx0 - rbox[0], rbox[2] - fx1)
+        ov_y = max(0.0, min(fy1, rbox[3]) - max(fy0, rbox[1]))
+        need_y = 0.5 * min(2.0 * hh, rbox[3] - rbox[1])
+        if ov_y + tol < need_y:
+            miss = max(miss, need_y - ov_y)
+    else:
+        miss = max(0.0, fy0 - rbox[1], rbox[3] - fy1)
+        ov_x = max(0.0, min(fx1, rbox[2]) - max(fx0, rbox[0]))
+        need_x = 0.5 * min(2.0 * hw, rbox[2] - rbox[0])
+        if ov_x + tol < need_x:
+            miss = max(miss, need_x - ov_x)
+    return (miss <= tol, miss)
+
+
+def _region_framing(c: _Ctx) -> list[dict]:
+    """Viewer checks `camera_off_region` and `thing_arrives_late` on main-painting shots that point at a named region or a unique detail pick."""
+    from bti.media import contentbox as CB
+    main = _main_painting(c)
+    asset = c.assets.get(main) if main else None
+    regs = (asset.get("regions") if isinstance(asset, dict) else None) or {}
+    if not regs:
+        return []
+    size = c.size(main) if main else None
+    pbox = _valid_box(CB.box_of(asset, c.project_dir), size[0], size[1]) if (isinstance(asset, dict) and size) else None
+    rows = _beat_rows(c)
+    out: list[dict] = []
+    for i, shot in enumerate(c.shots):
+        sp = c.spans[i]
+        if sp is None or shot.get("intent") == "structure" or shot.get("id") == "s0000":
+            continue
+        if c.primary(i) != main or not c.has_camera(i):
+            continue
+        keys = c.keys_of(i, sp)
+        if not keys:
+            continue
+        t0, t1 = sp
+        dur = t1 - t0
+        if dur <= 0:
+            continue
+        rname, dom = _shot_target(shot, t0, t1, main, regs, rows)
+        bid = dom["id"] if dom else None
+        if rname is None:
+            continue
+        rbox = region_point_box(regs[rname])
+        if rbox is None:
+            continue
+        axis = region_oversized_axis(regs[rname], size[0], size[1], pbox) if size else None
+        check_box = _clamp_rbox_to_pbox(rbox, pbox) if pbox else rbox
+
+        def _in_frame(cx: float, cy: float, z: float) -> tuple[bool, float]:
+            if axis is not None:
+                return _oversized_box_in_frame(check_box, axis, cx, cy, z)
+            return box_inside_frame(check_box, cx, cy, z)
+
+        cx1, cy1, z1 = camera_at(keys, t1)
+        ok_end, miss_px = _in_frame(cx1, cy1, z1)
+        if not ok_end:
+            out.append(_issue("camera_off_region", "shots[%d]" % i,
+                              "At the end of shot %s (%.2f s), region %s extends %.0f px outside the frame (centre %.0f, %.0f at zoom %.3g)."
+                              % (c.sid(i), t1, rname, miss_px, cx1, cy1, z1),
+                              shot=c.sid(i), region=rname, beat=bid, miss_px=_r(miss_px, 1),
+                              cx=_r(cx1, 0), cy=_r(cy1, 0), zoom=round(float(z1), 4)))
+
+        n = max(20, int(math.ceil(dur / ARRIVE_STEP_S)))
+        dt = dur / n
+        in_s = 0.0
+        for k in range(n):
+            tk = t0 + (k + 0.5) * dt
+            cx, cy, z = camera_at(keys, tk)
+            if _in_frame(cx, cy, z)[0]:
+                in_s += dt
+        share = in_s / dur
+        if in_s < ARRIVE_MIN_S - 1e-6 and share < ARRIVE_MIN_SHARE - 1e-6:
+            out.append(_issue("thing_arrives_late", "shots[%d]" % i,
+                              "Region %s in shot %s is wholly inside the frame for only %.2f of %.2f s (%.0f%%; needs %.1f s or %.0f%%)."
+                              % (rname, c.sid(i), in_s, dur, 100.0 * share, ARRIVE_MIN_S, 100.0 * ARRIVE_MIN_SHARE),
+                              shot=c.sid(i), region=rname, beat=bid, seconds=_r(in_s, 2), shot_seconds=_r(dur, 2),
+                              share=_r(share, 3), min_seconds=ARRIVE_MIN_S, min_share=ARRIVE_MIN_SHARE))
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------- idfix: non-cast strip needs light
+STRIP_TECHNIQUE = "X-ANN-01"
+STRIP_LIGHTS = frozenset({"HI-01", "X-HI-01", "AN-01"})
+STRIP_FILL_SHARE = 0.60
+HINTS["strip_without_light"] = "Add HI-01 (or AN-01) on that detail during the strip."
+
+
+def _cast_aliases(cast: list) -> list[list[str]]:
+    out: list[list[str]] = []
+    for entry in cast:
+        if not isinstance(entry, dict):
+            continue
+        names = [entry.get("name")] + (entry.get("also") if isinstance(entry.get("also"), list) else [])
+        for raw in names:
+            if isinstance(raw, str) and raw.strip():
+                toks = tokens(raw)
+                if toks:
+                    out.append(toks)
+    return out
+
+
+def _is_cast_text(text: str, aliases: list[list[str]]) -> bool:
+    words = tokens(text)
+    if not words:
+        return False
+    return any(len(words) >= len(a) and any(words[k:k + len(a)] == a for k in range(len(words) - len(a) + 1)) for a in aliases)
+
+
+def _strip_fill_at(rbox: tuple[float, float, float, float], cx: float, cy: float, z: float,
+                   pbox: tuple[float, float, float, float] | None) -> tuple[float, float, float, float]:
+    """`(w_share, h_share, w_vis, h_vis)` of `rbox` clipped inside the `(cx, cy, z)` frame (so regions larger than the frame clamp to 1.0)."""
+    vw, vh = L.CANVAS_W / z, L.CANVAS_H / z
+    fx0, fy0, fx1, fy1 = cx - vw / 2.0, cy - vh / 2.0, cx + vw / 2.0, cy + vh / 2.0
+    iw = max(0.0, min(rbox[2], fx1) - max(rbox[0], fx0))
+    ih = max(0.0, min(rbox[3], fy1) - max(rbox[1], fy0))
+    ws, hs = iw / vw, ih / vh
+    if pbox is None:
+        return ws, hs, ws, hs
+    ow = max(0.0, min(pbox[2], fx1) - max(pbox[0], fx0))
+    oh = max(0.0, min(pbox[3], fy1) - max(pbox[1], fy0))
+    return ws, hs, (iw / ow) if ow > 1e-6 else ws, (ih / oh) if oh > 1e-6 else hs
+
+
+def _pointer_targets_region(regs, ref, name):
+    """A region pointer may name the target or an enclosing region."""
+    target = regs.get(name)
+    pointer = regs.get(ref) if isinstance(ref, str) else None
+    if not isinstance(target, dict):
+        return False
+    box = region_box(target)
+    if not box:
+        return False
+    if isinstance(pointer, dict):
+        pbox = region_box(pointer)
+        return bool(pbox and ((pbox[0] <= box[0] and pbox[1] <= box[1] and pbox[2] >= box[2] and pbox[3] >= box[3]) or (box[0] <= pbox[0] and box[1] <= pbox[1] and box[2] >= pbox[2] and box[3] >= pbox[3])))
+    return isinstance(ref, (tuple, list)) and len(ref) == 2 and box[0] <= ref[0] <= box[2] and box[1] <= ref[1] <= box[3]
+
+
+def _strip_without_light(c: _Ctx) -> list[dict]:
+    """Warn when a main-painting shot carries an `X-ANN-01` strip for a non-cast thing without an overlapping `HI-01`, `X-HI-01`, or `AN-01` in that shot.
+    Projects without a `names` list in `picks.json` are skipped so stored legacy storyboards with unlit person strips are not misjudged."""
+    picks = _picks_doc(c.project_dir)
+    cast = picks.get("names")
+    if not isinstance(cast, list):
+        return []
+    timing_beats = {b["id"] for b in (getattr(c.tm, "beats", None) or []) if isinstance(b, dict) and isinstance(b.get("id"), str)}
+    if timing_beats:
+        cast = [n for n in cast if not isinstance(n, dict) or not isinstance(n.get("line"), str) or n["line"] in timing_beats]
+    main = _main_painting(c)
+    asset = c.assets.get(main) if main else None
+    if not isinstance(asset, dict):
+        return []
+    from bti.media import contentbox as CB
+    aliases = _cast_aliases(cast)
+    regs = asset.get("regions") or {}
+    size = c.size(main)
+    pbox = _valid_box(CB.box_of(asset, c.project_dir), float(size[0]), float(size[1])) if size else None
+    rows = _beat_rows(c)
+    out: list[dict] = []
+    for i, shot in enumerate(c.shots):
+        sp = c.spans[i]
+        if sp is None or shot.get("intent") == "structure" or shot.get("id") == "s0000" or c.primary(i) != main:
+            continue
+        ovs = shot.get("overlays") or []
+        strips = [(j, ov) for j, ov in enumerate(ovs) if isinstance(ov, dict) and ov.get("technique") == STRIP_TECHNIQUE]
+        if not strips:
+            continue
+        lights = [(o, lsp) for o in ovs if isinstance(o, dict) and o.get("technique") in STRIP_LIGHTS for lsp in (_overlay_span(c, o, sp),) if lsp is not None]
+        rname, dom = _shot_target(shot, sp[0], sp[1], main, regs, rows)
+        bid = dom["id"] if dom else None
+        rbox = region_box(regs[rname]) if rname is not None else None
+        keys = c.keys_of(i, sp) if c.has_camera(i) else None
+        for j, ov in strips:
+            osp = _overlay_span(c, ov, sp)
+            if osp is None:
+                continue
+            text = str((ov.get("params") or {}).get("text") or "").strip()
+            if not tokens(text) or _is_cast_text(text, aliases):
+                continue
+            if any(min(osp[1], lsp[1]) > max(osp[0], lsp[0]) + 1e-6 and (rname is None or _pointer_targets_region(regs, (light.get("params") or {}).get("at"), rname)) for light, lsp in lights):
+                continue
+            ws = hs = None
+            if keys and rbox is not None:
+                cx, cy, z = camera_at(keys, 0.5 * (osp[0] + osp[1]))
+                if z > 0:
+                    ws, hs, w_vis, h_vis = _strip_fill_at(rbox, cx, cy, z, pbox)
+            detail = " (region %s takes %.0f%% x %.0f%% of the frame)" % (rname, 100.0 * ws, 100.0 * hs) if rname and ws is not None and hs is not None else ""
+            out.append(_issue("strip_without_light", "shots[%d].overlays[%d]" % (i, j),
+                              "Strip %r on shot %s names a non-cast thing on the main painting without HI-01, X-HI-01, or AN-01 on screen%s." % (text, c.sid(i), detail),
+                              shot=c.sid(i), overlay=ov.get("id") or "ov%d" % (j + 1), text=text, region=rname, beat=bid,
+                              width_share=_r(ws, 3) if ws is not None else None, height_share=_r(hs, 3) if hs is not None else None, min_share=STRIP_FILL_SHARE))
+    return out
+
+
+CODES.update({
+    "camera_off_region": "At the end of a main-painting shot that points at a region, the region box is not wholly inside the frame (warning). args: shot, region, beat, miss_px, cx, cy, zoom.",
+    "thing_arrives_late": "A named region is wholly inside the frame for less than 2.0 s and less than 55% of the shot (warning). args: shot, region, beat, seconds, shot_seconds, share, min_seconds, min_share.",
+    "strip_without_light": "An X-ANN-01 strip naming a non-cast thing on the main painting has no HI-01, X-HI-01, or AN-01 on screen during the strip (warning). args: shot, overlay, text, region, beat, width_share, height_share, min_share.",
+})
+
+
+# listmark: detect a duplicated year while both overlays are visible.
+HINTS["year_already_on_screen"] = "Remove the large year while the same year appears in a label or caption."
+CODES["year_already_on_screen"] = "A large year duplicates a simultaneously visible label or caption (warning). args: shot, year."
+
+def _year_already_on_screen(c):
+    out = []
+    for i, shot in enumerate(c.shots):
+        sp = c.spans[i]
+        if not sp:
+            continue
+        ovs = shot.get("overlays") or []
+        labels = [o for o in ovs if o.get("technique") in ("ID-LABEL-01", "X-ANN-01", "X-ANN-02")]
+        for o in ovs:
+            if o.get("technique") != "STATIC-09":
+                continue
+            year = str((o.get("params") or {}).get("year") or "").strip()
+            window = _overlay_span(c, o, sp)
+            if not year or not window:
+                continue
+            for label in labels:
+                other = _overlay_span(c, label, sp)
+                params = label.get("params") or {}
+                texts = (params.get(key) for key in ("text", "title", "sub", "artist_year"))
+                if other and min(window[1], other[1]) > max(window[0], other[0]) and any(re.search(r"(?<!\d)" + re.escape(year) + r"(?!\d)", str(t)) for t in texts):
+                    out.append(_issue("year_already_on_screen", "shots[%d]" % i, "Year %s is already in a visible label on shot %s." % (year, c.sid(i)), shot=c.sid(i), year=year))
+                    break
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------- pictime: borrowed pictures stay >= 3.0 s
+HINTS.update({
+    "outside_picture_brief": ("Start this borrowed picture or map at the first word of the sentence that names it, "
+                              "or extend it so it stays on screen for at least %.1f seconds." % OUTSIDE_MIN_SHOT_S),
+    "outside_picture_dropped": ("Give each outside picture at least %.1f seconds (start from the first word of its sentence, "
+                                "or trim another shot in the line) so no chosen picture has to be dropped." % OUTSIDE_MIN_SHOT_S),
+})
+CODES.update({
+    "outside_picture_brief": "A borrowed picture or MAP-01 shot lasts less than %.1f s (warning). args: shot, asset, technique, min, got." % OUTSIDE_MIN_SHOT_S,
+    "outside_picture_dropped": "A line with multiple outside pictures dropped one because it could not hold all of them at %.1f s each (warning). args: beat, shot, assets, shown." % OUTSIDE_MIN_SHOT_S,
+})
+
+
+def _outside_picture_brief(c: _Ctx) -> list[dict]:
+    out: list[dict] = []
+    main = _main_painting(c)
+    for i, sp in enumerate(c.spans):
+        if sp is None or not is_borrowed_shot(c.shots[i], main, c.specs[i], c.bundle.style):
+            continue
+        d = sp[1] - sp[0]
+        if 0.2 <= d < OUTSIDE_MIN_SHOT_S - 1e-6:
+            key = c.primary(i)
+            tid = c.shots[i].get("technique")
+            what = key or tid or "an outside picture"
+            out.append(_issue("outside_picture_brief", "shots[%d]" % i,
+                              "Shot %s shows %s for only %.2f seconds: a borrowed picture or map needs at least %.1f seconds."
+                              % (c.sid(i), what, d, OUTSIDE_MIN_SHOT_S),
+                              shot=c.sid(i), asset=key, technique=tid, min=OUTSIDE_MIN_SHOT_S, got=_r(d, 2)))
+    return out
+
+
+def _outside_picture_dropped(c: _Ctx) -> list[dict]:
+    out: list[dict] = []
+    for r in _beat_rows(c):
+        if not r["kinds"] or r["entry"].get("status") == "skip":
+            continue
+        want_items: list[tuple[str, str]] = []
+        seen_assets: set[str] = set()
+        for it in r["entry"].get("items") or []:
+            if isinstance(it, dict) and it.get("role") in OUTSIDE_ROLES + ("map",) and isinstance(it.get("asset"), str):
+                if it["asset"] not in seen_assets:
+                    seen_assets.add(it["asset"])
+                    want_items.append((it["asset"], it.get("role")))
+        if len(want_items) < 2:
+            continue
+        first = None
+        shown: set[str] = set()
+        for i, shot in enumerate(c.shots):
+            sp = c.spans[i]
+            if sp is None or max(0.0, min(sp[1], r["t1"]) - max(sp[0], r["t0"])) <= 0:
+                continue
+            if first is None or sp[0] <= r["t0"] + 1e-6:
+                first = i
+            slots = shot.get("slots") if isinstance(shot.get("slots"), dict) else {}
+            shot_assets = {v.get("asset") for v in slots.values() if isinstance(v, dict) and isinstance(v.get("asset"), str)}
+            for asset, role in want_items:
+                if asset in shot_assets or (role == "map" and shot.get("technique") == "MAP-01"):
+                    shown.add(asset)
+        missing = [asset for asset, _ in want_items if asset not in shown]
+        if first is not None and shown and missing:
+            out.append(_issue("outside_picture_dropped", "shots[%d]" % first,
+                              "Line %s has %d outside pictures in its picks, but %s is not shown during the line."
+                              % (r["id"], len(want_items), ", ".join(missing)),
+                              beat=r["id"], shot=c.sid(first), assets=missing, shown=sorted(shown)))
+    return out

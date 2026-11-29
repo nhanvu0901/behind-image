@@ -43,14 +43,17 @@ def test_the_whole_job_fills_every_line_from_an_empty_picks_document(env):
     r = result(job)
     assert (r["lines_total"], r["lines_done"], r["lines_with_pictures"], r["lines_kept"]) == (6, 6, 5, 1)
     assert r["lines_without"] == [] and r["missing"] == []
-    assert (r["pictures_imported"], r["regions_made"], r["clips"]) == (3, 2, 1)
+    assert (r["pictures_imported"], r["regions_made"], r["regions_tight"], r["clips"]) == (3, 2, 2, 1)
     assert r["sentence"] == "Agent đã chọn hình cho 6/6 đoạn." and r["stopped"] is None
     assert part_states(job) == [("plan", "done"), ("search", "done"), ("choose", "done"), ("write", "done")]
     assert job["parts"][0]["title"] == "Lập danh sách hình cần tìm (1/4)"
     d = env.picks()
     a = d["assets"]["A"]
-    assert set(a["regions"]) == {"MIRROR", "HEAD"} and a["regions"]["HEAD"]["rx"] == 156 and a["regions"]["HEAD"]["ry"] == 150      # the agent's adjusted box
-    assert a["regions"]["HEAD"]["label"] == "Khuôn mặt" and a["regions"]["MIRROR"]["x"] == 650 and a["regions"]["MIRROR"]["rx"] == 130
+    assert set(a["regions"]) == {"MIRROR", "HEAD"}
+    assert a["regions"]["HEAD"]["tight"] is True and a["regions"]["HEAD"]["thing"] == "man's face" and a["regions"]["HEAD"]["rough"] == [130, 62, 390, 313]
+    assert a["regions"]["HEAD"]["label"] == "Khuôn mặt" and a["regions"]["HEAD"]["rx"] < 156
+    assert a["regions"]["MIRROR"]["tight"] is True and a["regions"]["MIRROR"]["thing"] == "convex mirror on back wall" and a["regions"]["MIRROR"]["rough"] == [520, 375, 780, 688]
+    assert a["regions"]["MIRROR"]["x"] == 650 and a["regions"]["MIRROR"]["rx"] == 122
     b = d["beats"]
     assert b["b0001"]["items"] == [{"asset": "A", "region": None, "role": "main", "note": ""}] and b["b0001"]["status"] == "picked"
     assert b["b0002"]["items"] == [{"asset": "A", "region": "MIRROR", "role": "detail", "note": ""}]
@@ -77,8 +80,8 @@ def test_what_the_agent_is_given_and_the_limits_that_are_in_the_job(env):
     assert {"TASK.md", "check" + ext, "crop" + ext, "inputs/painting.json", "inputs/narration.json", "images/main.jpg", "inputs/main_large.jpg"} <= set(plan_call["files"])
     assert {"inputs/wants.json", "images/w_b0003_1.jpg", "images/w_b0004_2.jpg", "images/d_MIRROR.jpg", "images/d_HEAD.jpg"} <= set(choose_call["files"])
     assert "images/w_b0004_1.jpg" not in choose_call["files"]                                  # a map has no sheet: its candidate is a place
-    assert job["meta"]["limits"] == {"plan": {"minutes": 30, "steps": 120, "repairs": 1}, "choose": {"minutes": 40, "steps": 220, "repairs": 1}}      # they grew with the cap of 60 wants
-    assert result(job)["limits"]["plan"]["steps"] == 120 and result(job)["limits"]["choose"]["steps"] == 220
+    assert job["meta"]["limits"] == {"plan": {"minutes": 30, "steps": 140, "repairs": 1}, "choose": {"minutes": 45, "steps": 280, "repairs": 2}}
+    assert result(job)["limits"]["plan"]["steps"] == 140 and result(job)["limits"]["choose"]["steps"] == 280
     assert job["meta"]["action"] == "auto" and job["kind"] == "picks" and job["meta"]["agent"]["id"] in ("gemini", "opus")
     assert job["meta"]["beats"] == ["b0001", "b0002", "b0003", "b0004", "b0005", "b0006"]
 
@@ -283,7 +286,8 @@ def test_a_want_with_no_candidates_is_written_with_the_fallback_and_listed_as_mi
     assert r["sentence"] == "Agent đã chọn hình cho 6/6 đoạn." and r["outside_without"] == ["b0003"]
     b = env.picks()["beats"]["b0003"]
     assert b["items"] == [{"asset": "A", "region": None, "role": "main", "note": ""}] and b["status"] == "picked"            # its fallback: the whole painting
-    assert b["kinds"] == ["outside"] and b["missing"] == [{"what": "Chân dung họa sĩ", "code": "no_candidates"}]
+    assert b["kinds"] == ["outside"] and b["missing"] == [{"what": "Chân dung họa sĩ", "code": "no_candidates",
+                                                            "queries": ["Jan van Eyck portrait", "Jan van Eyck portrait engraving"]}]
     assert "Chưa tìm được: Chân dung họa sĩ." in b["note"]
     assert "images/w_b0003_1.jpg" not in env.agent.calls[1]["files"]                                                         # the agent was not shown an empty sheet
     assert store.read(env.pdir, "search.json")["wants"]["b0003.1"]["status"] == "none"
@@ -303,7 +307,29 @@ def test_a_picture_the_agent_answered_null_for_is_written_with_the_fallback_the_
     assert r["lines_done"] == 6 and r["lines_without"] == [] and [(m["beat"], m["code"]) for m in r["missing"]] == [("b0003", "agent_none")]
     b = env.picks()["beats"]["b0003"]
     assert [(i["asset"], i["region"], i["role"]) for i in b["items"]] == [("A", "HEAD", "detail")]
-    assert b["kinds"] == ["outside"] and b["missing"] == [{"what": "Chân dung họa sĩ", "code": "agent_none"}] and "Chưa tìm được" in b["note"]
+    assert b["kinds"] == ["outside"] and b["missing"] == [{"what": "Chân dung họa sĩ", "code": "agent_none",
+                                                            "queries": ["Jan van Eyck portrait", "Jan van Eyck portrait engraving"]}] and "Chưa tìm được" in b["note"]
+
+
+def test_agent_none_retries_once_and_picks_new_candidate_or_records_both_wordings(env):
+    from auto_helpers import meta
+    env.sources["commons"].items.append(meta("commons", "File:Engraving.jpg", "Engraving", "engraving"))
+    seen_roots = []
+
+    def select(ws_root, turn):
+        if ws_root not in seen_roots:
+            seen_roots.append(ws_root)
+        if len(seen_roots) == 1:
+            return choice(wants=[{"id": "b0003.1", "pick": None, "reason": "Không hình nào đúng người."}, *CHOICE["wants"][1:]])
+        return {"schema": "bti.picks.choice/1", "wants": [{"id": "b0003.1", "pick": 1, "reason": "Bản khắc chân dung đúng."}], "regions": []}
+
+    env.agent.choice = select
+    job = env.run()
+    assert job["state"] == "done", job.get("error")
+    assert len(env.agent.calls) == 3
+    b = env.picks()["beats"]["b0003"]
+    assert b["items"][0]["role"] == "context" and b["items"][0]["asset"] != "A"
+    assert "missing" not in b
 
 
 def test_a_fallback_box_the_choosing_session_drops_shows_the_whole_painting(env):
@@ -386,7 +412,7 @@ def test_a_candidate_with_no_thumbnail_cannot_be_chosen_and_the_main_painting_is
     job = env.run()
     r = result(job)
     assert r["lines_without"] == [] and [(m["beat"], m["code"]) for m in r["missing"]] == [("b0003", "no_thumbs")]
-    assert env.picks()["beats"]["b0003"]["missing"] == [{"what": "Chân dung họa sĩ", "code": "no_thumbs"}]
+    assert env.picks()["beats"]["b0003"]["missing"] == [{"what": "Chân dung họa sĩ", "code": "no_thumbs", "queries": ["Jan van Eyck portrait", "Jan van Eyck portrait engraving"]}]
     # the main painting itself, found by the search, is dropped from the candidates
     from bti.media import assets as massets
     src = env.sources["commons"]
@@ -402,7 +428,7 @@ def test_a_candidate_with_no_thumbnail_cannot_be_chosen_and_the_main_painting_is
 
 # ---------------------------------------------------------------------------------------------------------------- the agent's files
 def test_an_output_that_fails_the_check_is_repaired_once(env):
-    bad = plan(regions=[{"name": "MIRROR", "box": [0.4, 0.3, 1.5, 0.6], "what": "Gương"}, PLAN["regions"][1]])
+    bad = plan(regions=[{"name": "MIRROR", "box": [0.4, 0.3, 1.5, 0.6], "what": "Gương", "thing": "convex mirror"}, PLAN["regions"][1]])
     env.agent.plan = [bad, PLAN]
     job = env.run()
     assert job["state"] == "done"
@@ -412,7 +438,7 @@ def test_an_output_that_fails_the_check_is_repaired_once(env):
 
 
 def test_an_output_that_fails_the_check_twice_fails_the_part_with_its_sentence_and_writes_nothing(env):
-    bad = plan(regions=[{"name": "MIRROR", "box": [0.4, 0.3, 1.5, 0.6], "what": "Gương"}, PLAN["regions"][1]])
+    bad = plan(regions=[{"name": "MIRROR", "box": [0.4, 0.3, 1.5, 0.6], "what": "Gương", "thing": "convex mirror"}, PLAN["regions"][1]])
     env.agent.plan = bad
     job = env.run()
     assert job["state"] == "error" and job["error_code"] == "picks_auto_no_output"
@@ -631,3 +657,115 @@ def test_the_write_part_has_the_limit_and_the_estimate_that_the_paced_downloads_
     assert awrite.WRITE_SECONDS == 25 * 60 and ajob.EST_SECONDS["write"] == 300
     patience = len(mhttp.PATIENT_WAITS) * mhttp.PATIENT_MAX_WAIT                                  # the longest wait of the one download that is under way at the deadline
     assert awrite.WRITE_SECONDS + patience + 120 < part_limit                                     # the manager stops a part at 35 minutes: the deadline is inside it
+
+
+def test_cast_is_written_with_pictures_and_partial_redo_preserves_other_lines(env):
+    import re
+    from bti.picks.auto import inputs
+    inp = inputs.load(env.pdir)
+    def spoken(bid):
+        return re.search(r'[A-Za-z]+', inp.beat(bid)['text']).group()
+    first = spoken('b0002')
+    second = next((w for w in re.findall(r'[A-Za-z]+', inp.beat('b0003')['text']) if w.casefold() != first.casefold()), None)
+    assert second
+    env.agent.plan = plan(names=[{'name': first, 'also': [], 'line': 'b0002', 'where': {'region': 'MIRROR'}, 'sure': True, 'words': ''}])
+    job = env.run(beats=['b0002'])
+    assert job['state'] == 'done', job
+    one = env.picks()['names']
+    assert len(one) == 1 and one[0]['line'] == 'b0002' and one[0]['where'] == {'region': 'MIRROR'}
+    env.agent.plan = plan(names=[{'name': second, 'also': [], 'line': 'b0003', 'where': {'want': 'b0003.1'}, 'sure': True, 'words': ''}])
+    job = env.run(beats=['b0003'])
+    assert job['state'] == 'done', job
+    names = env.picks()['names']
+    assert names[0] == one[0] and names[1]['line'] == 'b0003'
+    assert names[1]['where']['asset'] in env.picks()['assets']
+
+
+def test_subject_plan_search_choice_and_write_end_to_end(env):
+    import re
+    from bti.picks.auto import inputs
+    inp = inputs.load(env.pdir)
+    word = re.search(r'[A-Za-z]+', inp.beat('b0003')['text']).group()
+    data = plan()
+    data['subjects'] = [{'id': 'painter', 'kind': 'person', 'name': word, 'strip': True, 'where': {'want': 'b0003.1'}}]
+    for row in data['lines']:
+        row['about'] = []
+    row = next(row for row in data['lines'] if row['beat'] == 'b0003')
+    row['about'] = [{'id': 'painter', 'words': word}]
+    row['show'][0]['entity'] = 'painter'
+    env.agent.plan = data
+    picked = choice()
+    for entry in picked['wants']:
+        entry['shows_subject'] = True
+        entry['period_picture'] = True
+    env.agent.choice = picked
+    job = env.run(beats=['b0003'])
+    assert job['state'] == 'done', job
+    picks = env.picks()
+    assert picks['subjects'][0]['where']['asset'] in picks['assets']
+    assert picks['beats']['b0003']['about'] == [{'id': 'painter', 'words': word}]
+
+
+def test_subject_job_retries_modern_photo_after_period_candidates_rejected(env, monkeypatch):
+    import re
+    from auto_helpers import FakeSource, install_sources, meta
+    from bti.picks.auto import inputs
+    sources = dict(env.sources)
+    sources['pexels'] = FakeSource('pexels', [meta('pexels', 'p1', 'Modern portrait', 'portrait')])
+    install_sources(monkeypatch, sources, keys=('pexels',))
+    word = re.search(r'[A-Za-z]+', inputs.load(env.pdir).beat('b0003')['text']).group()
+    data = plan()
+    data['subjects'] = [{'id': 'painter', 'kind': 'person', 'name': word, 'strip': True, 'where': {'want': 'b0003.1'}}]
+    for row in data['lines']:
+        row['about'] = []
+    row = next(row for row in data['lines'] if row['beat'] == 'b0003')
+    row['about'] = [{'id': 'painter', 'words': word}]
+    row['show'][0]['entity'] = 'painter'
+    env.agent.plan = data
+    calls = []
+    def select(root, turn):
+        calls.append(root)
+        return {'wants': [{'id': 'b0003.1', 'pick': None if len(calls) == 1 else 1,
+                           'shows_subject': True, 'period_picture': len(calls) == 1, 'no_period_picture': len(calls) > 1,
+                           'reason': 'Chân dung phù hợp.'}], 'regions': []}
+    env.agent.choice = select
+    job = env.run(beats=['b0003'])
+    assert job['state'] == 'done', job
+    assert len(calls) == 2
+    d = env.picks()
+    assert d['subjects'][0]['where']['asset'] in d['assets']
+    assert sources['pexels'].searches
+
+
+def test_subject_job_reuses_one_picture_for_two_lines(env):
+    import re
+    from bti.picks.auto import inputs
+    inp = inputs.load(env.pdir)
+    names = {bid: re.search(r'[A-Za-z]+', inp.beat(bid)['text']).group() for bid in ('b0003', 'b0004')}
+    data = plan()
+    data['subjects'] = [{'id': 'painter', 'kind': 'person', 'name': names['b0003'], 'strip': True, 'where': {'want': 'b0003.1'}}]
+    for row in data['lines']:
+        row['about'] = []
+    first, second = data['lines'][2:4]
+    first['show'][0]['entity'] = 'painter'
+    first['about'] = [{'id': 'painter', 'words': names['b0003']}]
+    second.update(show=[], kinds=['outside'], about=[{'id': 'painter', 'words': names['b0004']}])
+    env.agent.plan = data
+    picked = choice()
+    for item in picked['wants']:
+        item.update(shows_subject=True, period_picture=True)
+    env.agent.choice = picked
+    job = env.run(beats=['b0003', 'b0004'])
+    assert job['state'] == 'done', job
+    picks = env.picks()
+    assert picks['beats']['b0003']['items'][0]['asset'] == picks['beats']['b0004']['items'][0]['asset']
+    assert picks['beats']['b0004']['about'][0]['id'] == 'painter'
+
+
+def test_choice_caption_is_written_to_the_picture():
+    # The operation builder carries the picture label with the import reference.
+    src = ('commons', 'example')
+    rows = [{'items': [{'src': src, 'asset': None, 'region': None, 'role': 'context', 'note': '', 'caption': 'A painted portrait'}],
+             'show': [{'type': 'context'}], 'beat': 'b0003', 'reason': 'Lý do.', 'missing': []}]
+    ops = awrite._ops_for(rows, 'A')
+    assert ops[1] == {'op': 'set_caption', 'asset': '$p1', 'caption': 'A painted portrait'}

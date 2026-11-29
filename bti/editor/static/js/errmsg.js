@@ -804,3 +804,219 @@ export const PANELBOX_SENTENCES = {
 };
 export const PANELBOX_CODES = Object.keys(PANELBOX_SENTENCES);
 Object.assign(BUILD, PANELBOX_SENTENCES);
+
+// ---- worker pointfix: viewer warnings for pointing and reading.
+export const POINTFIX_SENTENCES = {
+  small_detail_not_lit: (i) => { const a = i.args || {}; return `Dòng ${a.beat ?? '?'} nói đến chi tiết nhỏ ở cảnh ${a.shot ?? '?'} nhưng chưa chỉ rõ vị trí. Hãy rọi sáng chi tiết đó.`; },
+  highlight_nothing_to_dim: (i) => { const a = i.args || {}; return `${fdShot(a)}: vùng sáng chiếm quá nhiều khung hình. Hãy cho máy quay lùi rộng hơn hoặc chọn vùng nhỏ hơn.`; },
+  text_too_brief: (i) => { const a = i.args || {}; return `${fdShot(a)}: chữ “${a.text ?? ''}” chỉ hiện rõ ${fdVn(a.seconds)} giây, cần ${fdVn(a.needed)} giây. Hãy cho cảnh hoặc chữ bắt đầu sớm hơn, hoặc bỏ chữ.`; },
+};
+export const POINTFIX_CODES = Object.keys(POINTFIX_SENTENCES);
+Object.assign(BUILD, POINTFIX_SENTENCES);
+
+// ---- worker pointfix: keep a named detail lit while brightening its surroundings.
+FIXDRAFT_SENTENCES.highlight_too_dark = (i) => { const a = i.args || {}; return `${fdShot(a)}: lớp rọi sáng vùng "${a.region ?? ''}" làm cả khung hình gần như đen (độ sáng ${fdVn(a.luma, 0)}, dưới mức ${fdVn(a.min, 0)}). Nâng độ sáng phần còn lại lên khoảng ${a.floor_needed != null ? fdVn(a.floor_needed, 2) : '0,6'}; nếu cần, cho máy quay lùi rộng hơn hoặc chọn vùng nhỏ hơn.`; };
+Object.assign(BUILD, FIXDRAFT_SENTENCES);
+
+// ---- worker pointfix: keep the pointer visible for the whole highlight.
+FIXDRAFT_SENTENCES.highlight_off_frame = (i) => { const a = i.args || {}; return `${fdShot(a)}: vùng sáng "${a.region ?? ''}" nằm sát mép hoặc ngoài khung hình lúc giây ${fdVn(a.at)}. Chỉnh máy quay để chi tiết nằm trong khung suốt lúc rọi sáng, hoặc chọn vùng nhỏ hơn.`; };
+Object.assign(BUILD, FIXDRAFT_SENTENCES);
+
+// ---- worker pointfix: a draft shot cannot fit the minimum spotlight window.
+BUILD.highlight_short_shot = () => 'Cảnh quá ngắn để rọi sáng ít nhất 2,5 giây rồi tắt dần. Hãy bắt đầu cảnh sớm hơn hoặc gộp với cảnh khác.';
+
+// ---- worker tightbox (2026-11-21): `picks.tighten` (bti/picks/auto/tighten_job.py) refusal sentence matching texts.VI & PartError codes
+Object.assign(STAGE_CODES.picks, {
+  tighten_nothing_to_do: 'Mọi vùng chi tiết trên tranh chính đều đã được đo khung khít (hoặc tranh chính chưa có vùng nào).',
+  write_refused: 'Tài liệu chọn hình không chấp nhận thay đổi vừa ghi. Hãy tải lại dự án rồi thử lại.',
+});
+BY_CODE_HTTP.tighten_nothing_to_do = () => STAGE_CODES.picks.tighten_nothing_to_do;
+
+// ---- worker boxcam (2026-11-21): viewer checks for region framing and arrival timing.
+export const BOXCAM_SENTENCES = {
+  camera_off_region: (i) => { const a = i.args || {}; return `${fdShot(a)}: đến cuối cảnh, vùng "${a.region ?? ''}" vẫn bị cắt mép ngoài khung hình. Hãy gắn đúng tên vùng cho cảnh hoặc đo lại vùng cho sát vật thể.`; },
+  thing_arrives_late: (i) => { const a = i.args || {}; return `${fdShot(a)}: vùng "${a.region ?? ''}" chỉ nằm trọn trong khung ${fdVn(a.seconds, 1)} giây trong ${fdVn(a.shot_seconds, 1)} giây. Hãy xuất phát từ điểm gần hơn, kéo dài cảnh, hoặc tách bớt chuyển động.`; },
+};
+export const BOXCAM_CODES = Object.keys(BOXCAM_SENTENCES);
+Object.assign(BUILD, BOXCAM_SENTENCES);
+
+// ---- worker partexport (2026-11-21): incremental ~60 s export parts are reused after small storyboard edits
+STAGE_CODES.export.approval_stale = 'Storyboard đã đổi sau khi duyệt. Mở bước "Dựng hình" và duyệt lại; khi xuất lại, chỉ các đoạn bị đổi mới phải dựng lại.';
+
+// ---- worker namefirst: first presentation of a named figure.
+export const NAMEFIRST_SENTENCES = {
+  name_not_shown: (i) => { const a = i.args || {}; return `Đoạn ${a.beat ?? "?"}, cảnh ${a.shot ?? "?"}: chưa hiện tên “${a.name ?? ""}” khi giới thiệu người này.`; },
+};
+export const NAMEFIRST_CODES = Object.keys(NAMEFIRST_SENTENCES);
+Object.assign(BUILD, NAMEFIRST_SENTENCES);
+
+// ---- worker introrules (2026-11-21): cold-open script checks (bti/script/cold_open.py, bti/script/validate.py).
+export const INTRORULES_ISSUES = {
+  cold_open_missing_name: (i) => {
+    const a = i.args || {};
+    const m = Array.isArray(a.missing) ? a.missing : [];
+    const miss = m.map((k) => (k === 'title' ? 'tên bức tranh' : 'tên họa sĩ')).join(' và ') || 'tên tranh hoặc tên họa sĩ';
+    return `Phần mở đầu (${a.chapter ?? i.chapter ?? 'c01'}) chưa đọc ${miss} trong lời dẫn bình thường (không tính trong ngoặc kép hay câu dịch chữ khắc).`;
+  },
+  cold_open_late_name: (i) => {
+    const a = i.args || {};
+    const late = Array.isArray(a.late) ? a.late.map((k) => (k === 'title' ? 'tên bức tranh' : 'tên họa sĩ')).join(' và ') : 'tên tranh và họa sĩ';
+    return `Phần mở đầu đọc ${late} sau ${a.max_words ?? 72} từ đầu tiên. Hãy đưa cả hai vào khoảng 60 từ đầu.`;
+  },
+  cold_open_first_line_long: (i) => {
+    const a = i.args || {};
+    return `Câu mở đầu (${w(a.beat ?? i.beat)}) dài ${a.words ?? '?'} từ (nên tối đa ${a.max ?? 25} từ) và cần nêu tên tranh cùng họa sĩ.`;
+  },
+  cold_open_no_early_turn: (i) => {
+    const a = i.args || {};
+    return `Phần mở đầu (${a.chapter ?? i.chapter ?? 'c01'}) chưa có bước ngoặt mâu thuẫn ("but" hoặc "yet") trong ${a.max_words ?? 72} từ đầu tiên.`;
+  },
+  cold_open_no_closing_question: (i) => {
+    const a = i.args || {};
+    return `Phần mở đầu chưa kết thúc bằng một câu hỏi mở (thiếu dấu ? ở ${w(a.beat ?? i.beat)}).`;
+  },
+  cold_open_roadmap: (i) => {
+    const a = i.args || {};
+    const found = Array.isArray(a.found) && a.found.length ? ` ("${a.found.join('", "')}")` : '';
+    return `Dòng ${w(a.beat ?? i.beat)} có cụm từ sáo hoặc câu giới thiệu kế hoạch video${found}. Hãy đi thẳng vào bức tranh và câu hỏi mở.`;
+  },
+  cold_open_word_count: (i) => {
+    const a = i.args || {};
+    return `Phần mở đầu dài ${a.words ?? '?'} từ (nên giữ trong khoảng ${a.min ?? 60} đến ${a.max ?? 145} từ).`;
+  },
+};
+Object.assign(BUILD, INTRORULES_ISSUES);
+
+// ---- worker idfix (2026-11-21): strip naming a non-cast thing on the main painting needs a light unless its region covers > 60% of the frame.
+export const IDFIX_SENTENCES = {
+  strip_without_light: (i) => {
+    const a = i.args || {};
+    const what = a.text ? ` “${a.text}”` : '';
+    return `${fdShot(a)}: nhãn${what} gọi tên một vật (không phải nhân vật) trên tranh chính nhưng lúc nhãn hiện chưa có đèn rọi (HI-01/X-HI-01) hay vòng tròn (AN-01) cùng xuất hiện. Hãy thêm HI-01 vào vật đó (trừ khi vùng vật chiếm hơn 60% khung hình).`;
+  },
+};
+export const IDFIX_CODES = Object.keys(IDFIX_SENTENCES);
+Object.assign(BUILD, IDFIX_SENTENCES);
+
+// worker introopen: first sentence identifies the painting and painter.
+export const INTROOPEN_ISSUES = {
+  cold_open_first_sentence_names: () => "Câu đầu cần nêu tên tranh và họa sĩ bằng lời dẫn, ngoài câu trích.",
+};
+Object.assign(BUILD, INTROOPEN_ISSUES);
+
+// worker listmark
+Object.assign(BUILD, { year_already_on_screen: (i) => `Năm ${i.args?.year ?? ""} đã hiện trong nhãn. Hãy bỏ năm lớn.` , strip_without_light: (i) => `${fdShot(i.args || {})}: Nhãn gọi tên vật chưa được rọi sáng. Hãy thêm đèn rọi hoặc vòng khoanh.` });
+
+// ---- worker voiceplain (2026-11-22): attribution phrases in narration (bti/script/sourcenames.py, validate.py)
+export const VOICEPLAIN_ISSUES = {
+  attribution_phrase: (i) => `Dòng ${w(i.beat)} dùng cụm từ quy cho học giả hoặc cách đọc${Array.isArray(i.found) && i.found.length ? ' ("' + i.found.join('", "') + '")' : ''}. Hãy kể bằng giọng của kênh và nói rõ điều chưa chắc bằng từ giản dị.`,
+};
+Object.assign(BUILD, VOICEPLAIN_ISSUES);
+// worker viewreview: remaining findings after the viewer review.
+Object.assign(BUILD, {
+  review_picture_mismatch: (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy điều lời dẫn đang nói.`,
+  review_text_wrong: (i) => `${fdShot(i.args || {})}: Chữ trên hình chưa đúng hoặc bị lặp.`,
+  review_context_missing: (i) => `${fdShot(i.args || {})}: Tên hoặc chi tiết chưa được giới thiệu rõ.`,
+  review_picture_repeated: (i) => `${fdShot(i.args || {})}: Hình bị lặp ở những câu không liên quan.`,
+});
+Object.assign(STAGE_CODES.draft, {
+  review_failed: 'Không xem lại được storyboard. Hãy thử lại sau khi kiểm tra cảnh và kết nối agent.',
+});
+// worker subjdraft: subject visibility, year_already_on_screen, and strip_without_light (no 60% size exemption).
+export const SUBJDRAFT_SENTENCES = {
+  subject_not_on_screen: (i) => {
+    const a = i.args || {};
+    const what = a.name ? ` “${a.name}”` : '';
+    return `${fdShot(a)}: chưa thấy chủ thể${what} khi lời dẫn nhắc đến. Hãy chọn khung hình có chủ thể.`;
+  },
+  year_already_on_screen: (i) => {
+    const a = i.args || {};
+    const y = a.year ? ` ${a.year}` : '';
+    return `${fdShot(a)}: năm${y} đã hiện trong nhãn đang mở. Hãy bỏ con số năm lớn.`;
+  },
+};
+export const SUBJDRAFT_CODES = Object.keys(SUBJDRAFT_SENTENCES);
+Object.assign(BUILD, SUBJDRAFT_SENTENCES, {
+  strip_without_light: (i) => {
+    const a = i.args || {};
+    const what = a.text ? ` “${a.text}”` : '';
+    return `${fdShot(a)}: nhãn${what} gọi tên một vật (không phải nhân vật) trên tranh chính nhưng lúc nhãn hiện chưa có đèn rọi (HI-01/X-HI-01) hay vòng tròn (AN-01) cùng xuất hiện. Hãy thêm HI-01 hoặc AN-01 vào vật đó.`;
+  },
+});
+
+// ---- worker pictime (2026-11-26): borrowed pictures and maps must stay on screen at least 3.0 s.
+export const PICTIME_SENTENCES = {
+  outside_picture_brief: (i) => {
+    const a = i.args || {};
+    return `${fdShot(a)}: hình ngoài tranh chỉ hiện ${fdVn(a.got, 1)} giây, quá ngắn (cần ít nhất ${fdVn(a.min || 3, 1)} giây). Hãy cho cảnh bắt đầu từ đầu câu nhắc đến nó.`;
+  },
+  outside_picture_dropped: (i) => {
+    const a = i.args || {};
+    return `Dòng ${a.beat ?? '?'} có nhiều hình ngoài tranh nhưng không đủ chỗ cho mỗi hình ${fdVn(a.min || 3, 1)} giây nên phải bỏ bớt một hình.`;
+  },
+};
+export const PICTIME_CODES = Object.keys(PICTIME_SENTENCES);
+Object.assign(BUILD, PICTIME_SENTENCES);
+// worker musicstep: errors from the optional music document and its job.
+Object.assign(STAGE_CODES.export, {
+  music_invalid: 'Nhạc không còn khớp video hoặc thư viện. Hãy chọn nhạc lại.',
+  music_no_output: 'Chưa chọn được nhạc. Hãy thử lại.',
+  agent_job_running: 'Agent đang làm việc khác trong dự án. Hãy chờ xong.',
+});
+// worker subjvis: a borrowed picture has no usable caption record.
+export const SUBJVIS_SENTENCES = {
+  borrowed_without_caption: (i) => `Hình mượn${i.args?.asset ? ` “${i.args.asset}”` : ''} chưa có thông tin phù hợp để ghi chú.`,
+};
+export const SUBJVIS_CODES = Object.keys(SUBJVIS_SENTENCES);
+Object.assign(BUILD, SUBJVIS_SENTENCES);
+
+// worker reviewfix: incomplete viewer review.
+export const REVIEWFIX_SENTENCES = { review_incomplete: (i) => `Chưa xem được ${i.args?.count ?? "?"} cảnh.` };
+export const REVIEWFIX_CODES = Object.keys(REVIEWFIX_SENTENCES);
+Object.assign(BUILD, REVIEWFIX_SENTENCES);
+
+// ---- worker scorecard: quality scorecard and contact sheets
+STAGE_CODES.scorecard = {
+  scorecard_not_ready: 'Cần có storyboard và tệp thời gian giọng đọc trước khi chấm điểm.',
+  scorecard_failed: 'Chưa chấm điểm chất lượng được. Hãy kiểm tra storyboard và thử lại.',
+  sheet_not_found: 'Không tìm thấy tờ ảnh này.',
+};
+for (const [k, v] of Object.entries(STAGE_CODES.scorecard)) BY_CODE_HTTP[k] = () => v;
+
+// worker saytwice: repetition checks of outline and narration.
+const SAYTWICE_SENTENCES = {
+  fact_in_too_many_chapters: (i) => `Dữ kiện ${w(i.fact)} có trong các chương ${(i.chapters || []).join(', ')}. Chỉ giữ một chỗ chính và tối đa một lần nhắc lại.`,
+  fact_said_too_often: (i) => `Dữ kiện ${w(i.fact)} được nhắc quá hai lần: ${(i.places || []).join('; ')}. Hãy cắt hoặc gộp để còn tối đa hai lần.`,
+  return_same_words: (i) => `Các dòng ${(i.beats || []).join(', ')} lặp cụm “${i.words || ''}” khi nói cùng dữ kiện. Hãy viết lần sau bằng lời mới và cho một lý do mới.`,
+  sentence_repeated: (i) => `Các dòng ${(i.beats || []).join(', ')} lặp cụm “${i.words || ''}”. Hãy viết lại câu sau.`,
+};
+export const SAYTWICE_CODES = Object.keys(SAYTWICE_SENTENCES);
+Object.assign(BUILD, SAYTWICE_SENTENCES);
+// worker apikey
+export const APIKEY_CODES = ['claude_api_key_missing'];
+const APIKEY_SENTENCE = 'Chưa có khóa Anthropic API. Hãy đặt ANTHROPIC_API_KEY vào tệp .env trên máy chủ rồi thử lại.';
+for (const stage of ['draft', 'picks', 'title', 'script', 'settings']) {
+  if (STAGE_CODES[stage]) STAGE_CODES[stage].claude_api_key_missing = APIKEY_SENTENCE;
+}
+BY_CODE_HTTP.claude_api_key_missing = () => APIKEY_SENTENCE;
+
+// worker stalechap: chapter in narration that is not in the approved outline.
+export const STALECHAP_SENTENCES = {
+  chapter_not_in_outline: (i) => `Chương ${w(i.chapter)} có trong lời dẫn nhưng không có trong dàn ý. Hãy xóa chương này hoặc viết lại lời dẫn theo dàn ý đã duyệt.`,
+};
+export const STALECHAP_CODES = Object.keys(STALECHAP_SENTENCES);
+Object.assign(BUILD, STALECHAP_SENTENCES);
+
+// mapnames: scorecard gate.
+export const MAPNAMES_CODES = ['vietnamese_on_screen'];
+BY_CODE_HTTP.vietnamese_on_screen = () => 'Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra.';
+BUILD.vietnamese_on_screen = () => 'Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra.';
+// worker ground: outline structure and narration returns.
+export const GROUND_SENTENCES = {
+  ground_missing: () => 'Chương thứ hai cần là phần Nền. Hãy thêm hoặc đổi vai trò của chương.',
+  ground_budget: (i) => `Độ dài phần Nền ${w(i.chapter)} ngoài khoảng 8–18% mục tiêu. Hãy điều chỉnh số từ.`,
+  ground_fact_late: (i) => `Dữ kiện ${w(i.fact)} xuất hiện ở mở đầu rồi mãi đến ${w(i.chapter)} mới trở lại. Hãy kể trong phần Nền.`,
+  ground_told_again: (i) => `Dòng ${w(i.beat)} kể lại dữ kiện của phần Nền. Hãy chỉ nhắc ngắn để phục vụ ý mới.`,
+};
+export const GROUND_CODES = Object.keys(GROUND_SENTENCES);
+Object.assign(BUILD, GROUND_SENTENCES);

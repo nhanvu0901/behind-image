@@ -244,16 +244,21 @@ Lỗi thường gặp (hiện tiếng Việt): chưa đăng nhập (`claude auth
 | Chưa có dàn ý, chưa duyệt, đã đổi sau khi duyệt (`outline_missing`, `outline_not_approved`, `outline_stale`) | Lời dẫn đi theo dàn ý đã duyệt. Duyệt lại dàn ý trước, rồi duyệt lời dẫn. |
 | Dàn ý: Chưa có câu hỏi chính, chưa có chương, trùng mã chương, chương chưa có tên, chưa có số từ, trùng mã dữ kiện | Điền cho đủ trước khi duyệt dàn ý. |
 
+Dàn ý có lỗi `fact_in_too_many_chapters` khi một dữ kiện nằm trong ba chương trở lên: giữ một chương chính và tối đa một chương nhắc lại.
+
 **Cảnh báo (không chặn)**
 
 | Thông báo | Nghĩa là gì |
 |---|---|
+| Dữ kiện được nói quá hai lần (`fact_said_too_often`) | Các dòng dẫn cùng dữ kiện quá hai lần; gộp hoặc cắt bớt. |
+| Lần nhắc lại dùng cùng lời (`return_same_words`) | Hai dòng dẫn cùng dữ kiện và lặp từ; viết lần sau bằng lời mới cho một lý do mới. |
+| Câu chữ bị lặp (`sentence_repeated`) | Hai dòng lặp ít nhất sáu từ liên tiếp; viết lại dòng sau. |
 | Lệch mục tiêu quá 15% (`words_off_target`) | Tổng số từ cách mục tiêu hơn 15%. |
 | Chương lệch ngân sách quá 30% (`chapter_off_budget`) | Một chương dài hoặc ngắn hơn ngân sách hơn 30%. Thanh ngân sách ở dưới cùng đổi sang vàng (lệch trên 15%) hoặc đỏ (trên 30%). |
 | Dòng quá dài (`beat_too_long`) | Một dòng hơn 90 từ. Nên Tách. |
 | Mã dữ kiện không có trong dàn ý (`unknown_fact`) | Dòng hoặc chương nhắc tới một mã không có ở bảng dữ kiện. |
 | Dòng chưa có gợi ý hình (`no_show`) | Ô "cho xem" trống. Cần cho bước chọn hình sau này. |
-| Chương không có trong dàn ý (`unknown_chapter`) | Lời dẫn có chương mà dàn ý không có. |
+| Chương không có trong dàn ý (`chapter_not_in_outline`) | Lời dẫn có chương mà dàn ý không có. |
 | Dấu câu giọng đọc không ngắt được (`spoken_chars`) | Có `; : ( )` hoặc gạch ngang. Giọng đọc chỉ ngắt ở dấu phẩy và dấu chấm. |
 | Câu quá dài (`long_sentence`) | Một dòng có câu dài hơn **25 từ**: đó là giới hạn duy nhất (prompt, bộ kiểm tra và tài liệu cùng một số). Tách câu. |
 | Lời dẫn nêu tên tác giả sách nguồn (`source_author_named`) | Một dòng có họ của người viết một trong các sách của dự án ("Payne nói", "Hodge đọc là ..."). Người xem chưa từng nghe tên họ: viết lại dòng bằng giọng người kể, hoặc bấm "Viết lại chương" với ghi chú. Chỉ tính họ viết hoa nguyên từ (không tính "hitching a ride", "Hodges"), và không tính người khác trùng họ khi trước họ có một tên khác trong câu ("Sir Thomas Hodge"). Tên đầu sách không được tìm. |
@@ -361,6 +366,7 @@ Theo thứ tự bạn gặp từ trên xuống:
 **Làm thay phần tự chọn tay ở dưới, bạn chỉ sửa.** Sau khi đã chọn tranh chính, dải "Agent chọn hình" ở phía trên trang có ô chọn agent (cùng ô như các bước khác, xem mục 2) và nút **Để agent chọn hình**. Bấm một lần, agent làm bốn phần liền nhau, trang hiện từng phần và việc đang làm: (1) **lập danh sách**: agent đọc lời dẫn và các dữ kiện, nhìn tranh chính rồi ghi mỗi dòng cần gì (một chi tiết của tranh kèm khung, cả bức tranh, một hình bối cảnh như chân dung họa sĩ hay một tác phẩm khác, một bản đồ khi dòng nói về *nơi chốn*, hoặc không cần hình mới) và đề xuất các khung chi tiết trên tranh chính; mỗi chương xin được tối đa một clip dài 4 đến 10 giây, và chỉ trên dòng bối cảnh (không phải dòng nói về tranh); (2) **tìm**: máy tìm ứng viên ở các nguồn miễn phí (trước tiên là Wikipedia: tra tên người, nơi chốn, đồ vật rồi lấy hình trong bài; sau đó Wikimedia Commons, The Met, ảnh trong sách của bạn, ảnh kho Pexels và Pixabay nếu máy có khóa, OpenStreetMap cho bản đồ). Bước này không gọi mô hình và **mặc định không gọi dịch vụ trả tiền (You.com)**, trừ khi bạn bật công tắc "Tìm hình trên web khi chọn hình tự động" (xem "Tìm hình trên web" ngay dưới); nguồn nào báo "quá nhiều yêu cầu" thì để yên đúng số phút nguồn ấy nêu và chỉ ghi các hình đó là chưa tìm được lúc này; (3) **chọn**: agent nhìn các tờ hình ứng viên có đánh số và nhìn từng khung chi tiết đã đề xuất, rồi chọn hình đúng hoặc nói "không hình nào chắc chắn đúng", sửa hoặc bỏ khung chưa trúng; (4) **ghi**: máy tải các hình đã chọn, tạo các vùng và ghi từng dòng bằng các thao tác có nhật ký (tên người làm là `agent:<mô hình>`), nên hoàn tác được từng lô ở nhật ký thay đổi. Agent **không bao giờ duyệt**: bạn vẫn là người bấm "Duyệt chọn hình".
 
 - **Lời của agent dưới hình.** Mỗi dòng agent ghi có một câu lý do ngay dưới các hình của dòng ("Agent: mở bằng cả bức tranh rồi vào khuôn mặt."). Bạn sửa ghi chú của dòng thì dòng đó không còn hiện là của agent.
+- **Khung chi tiết khít ("nhìn lần hai").** Khi lập kế hoạch, mỗi vùng chi tiết trên tranh chính chỉ tương ứng đúng **một** sự vật (đặt khung thô có chừa viền) và chỉ dùng bản xem thu nhỏ 1.568 px. Sau đó, ở lượt chọn hình, chương trình tự cắt từng vùng trực tiếp từ **bức ảnh gốc độ phân giải đầy đủ** (nới rộng 15% mỗi chiều, giữ trong phần mặt tranh), phóng về cạnh dài 1.024 px kèm lưới tọa độ 100 px để agent đo sát mép sự vật (không chừa viền thừa), rồi vẽ khung xanh lên tờ kiểm tra (tối đa 6 vùng một tờ) cho agent duyệt lại một lần trước khi đánh dấu `khít`. Với các dự án đã tạo từ trước khi có bước này, lệnh **`Đo lại khung chi tiết`** (`picks.tighten`) chạy riêng phần nhìn lần hai cho các vùng chưa khít trên tranh chính mà không đụng vào các hình đã chọn của từng câu; khi khung thay đổi, duyệt chọn hình tự động bỏ hiệu lực để bạn duyệt lại.
 - **Kết quả** là một câu, ví dụ "Agent đã chọn hình cho 25/28 đoạn. 3 đoạn chưa có hình phù hợp.", kèm danh sách các đoạn chưa có hình và lý do bằng lời thường (không tìm thấy, nguồn đang giới hạn lượt tải, agent không chắc hình nào đúng...). Đoạn nào không tìm được hình thì **để nguyên như cũ**, không ghi gì. Nút **Chọn lại phần còn thiếu** chạy lại cho đúng các đoạn chưa có hình.
 - **Chỉ làm các dòng chưa có hình.** Dòng bạn đã chọn (hoặc đã bỏ qua) không bị đụng tới; dòng bạn chọn trong lúc agent đang chạy cũng được giữ. Khi mọi dòng đã có hình, hoặc chọn hình đã được duyệt, bấm nút sẽ hỏi trước: agent chọn lại tất cả sẽ thay hình hiện có (hoàn tác được) và chọn hình phải duyệt lại.
 - **Không chạy mãi.** Mỗi lần agent làm việc có giới hạn 20 phút và 80 bước (hiện cả hai trong dòng tiến độ), và chỉ được nhắc sửa một lần nếu tệp kết quả chưa đạt; quá giới hạn mà chưa có kết quả dùng được thì việc dừng kèm một câu nói rõ. Nút **Dừng** dừng ngay; bấm bắt đầu lần nữa thì làm tiếp từ phần đã xong (không hỏi lại agent phần đã có, không ghi lại dòng đã ghi).
@@ -511,11 +517,11 @@ The style is applied to the saved storyboard under the same lock, revision rule 
 
 ### Mở đầu bằng cả bức tranh, tựa video dưới tên kênh, và nút "Khớp lại với giọng đọc"
 
-**Cảnh mở đầu.** Video làm mới bắt đầu bằng khoảng lặng 5 giây trước lời đầu tiên. Khi lời đầu tiên bắt đầu từ giây 3,3 trở đi, máy tự viết cảnh đầu tiên của video: **cả bức tranh, đủ 100 %**, từ giây 0 đến 0,35 giây trước lời đầu, hơi tiến vào chậm (không quá 3 %, mép tranh không bao giờ ra ngoài khung). Phần mở đầu vệt sáng và nhãn tên tác phẩm nằm trên cảnh này; sau đó lời dẫn mới nói tranh có gì đặc biệt hoặc lạ. Cảnh này do máy viết (trong danh sách cảnh nó đọc là "Mở đầu: cả bức tranh", mã `s0000`), mô hình không viết lại và cảnh đầu tiên của mô hình bắt đầu đúng ở từ đầu tiên. Khi lời đầu tiên bắt đầu sớm hơn giây 3,3 (video cũ) thì không có cảnh này và mọi thứ như trước.
+**Cảnh mở đầu.** Video làm mới bắt đầu bằng khoảng lặng 2 giây trước lời đầu tiên (`lead` 2,0 giây; dự án tạo mới nhận sẵn mức này). Khi lời đầu tiên bắt đầu từ giây 1,2 trở đi, máy tự viết cảnh đầu tiên của video: **cả bức tranh, đủ 100 %**, từ giây 0 đến 0,35 giây trước lời đầu, hơi tiến vào chậm; vệt sáng mở đầu quét xong trước khi vào giọng để bức tranh sáng đủ ít nhất 0,6 giây. Nhãn tên tác phẩm và tên họa sĩ nay lớn hơn, rõ hơn, hiện từ giây 0,3 và giữ xuyên qua điểm cắt sang cảnh đầu tiên có lời nói đến khoảng giây 8 (không nhấp nháy ở chỗ chuyển cảnh, và tự tắt sớm nếu có dải tên riêng xuất hiện). Phần kiểm tra lời dẫn cũng nhắc ngay nếu đoạn mở đầu (60–145 từ) chưa nói rõ tên tranh và tên họa sĩ, câu mở đầu quá 25 từ, thiếu bước ngoặt mâu thuẫn sớm hoặc chưa kết bằng một câu hỏi mở.
 
 **Tên kênh giữ lâu hơn và có tựa video.** Đoạn hiện tên kênh nay dài khoảng 9 giây: vệt sáng quét một lần hiện tên kênh, giữ một lúc, quét lần nữa hiện **tựa video** ở dòng dưới, rồi giữ thêm. Dưới tựa có một dòng nhỏ chữ hoa: tên bức tranh và tên họa sĩ, năm. Chưa đặt tựa video thì dòng tựa là tên bức tranh. Tựa video là một dòng, tối đa 60 ký tự khi gõ ở khung **Tựa video** (có ở trang Kịch bản và trang Dựng hình, xem mục 5.9); một agent có thể đặt bằng lệnh `title.set` hoặc `PUT /api/projects/{pid}/identity` với `video_title` (tối đa 90 ký tự, gõ `""` để bỏ). Đổi tựa thì chữ ở đoạn tên kênh đổi theo; việc đổi là một lần lưu (bản trước nằm trong `history/`).
 
-**Hai khoảng lặng của giọng đọc.** Khoảng lặng trước lời đầu tiên (`lead`, 0,2 đến 15 giây) và khoảng lặng dành cho đoạn tên kênh (`title`, 3 đến 30 giây) là của từng dự án (`PUT /api/projects/{pid}/voice/settings`). Dự án tạo mới có 5 giây và 10,2 giây; dự án cũ giữ 0,35 và 6,2 giây cho tới khi bạn đổi. Đổi một trong hai thì trang Giọng đọc báo "Tốc độ hoặc nhạc nền đã đổi: cần ghép lại": máy chỉ ghép lại và đo lại thời điểm từng từ (vài phút), không đọc lại câu nào.
+**Hai khoảng lặng của giọng đọc.** Khoảng lặng trước lời đầu tiên (`lead`, 0,2 đến 15 giây) và khoảng lặng dành cho đoạn tên kênh (`title`, 3 đến 30 giây) là của từng dự án (`PUT /api/projects/{pid}/voice/settings`). Dự án tạo mới có 2 giây và 10,2 giây; dự án cũ giữ 0,35 và 6,2 giây cho tới khi bạn đổi. Đổi một trong hai thì trang Giọng đọc báo "Tốc độ hoặc nhạc nền đã đổi: cần ghép lại": máy chỉ ghép lại và đo lại thời điểm từng từ (vài phút), không đọc lại câu nào.
 
 **Nút "Khớp lại với giọng đọc".** Thẻ chương, đoạn tên kênh và điểm cuối của video nằm ở một giây cụ thể, còn các cảnh của agent neo vào từ nào đó. Khi giọng đọc được làm lại (đổi hai khoảng lặng trên, hoặc đọc lại một câu), các từ dời đi nhưng thẻ chương và điểm cuối thì ở nguyên chỗ cũ, nên bị lệch. Khi đó trang Dựng hình hiện một dòng "Giọng đọc đã được làm lại nên thẻ chương, tên kênh hoặc điểm cuối của video đang lệch" và nút **Khớp lại với giọng đọc**. Bấm nút: máy dời thẻ chương và đoạn tên kênh về đúng chỗ giọng đọc để lại, đặt điểm cuối, thêm cảnh mở đầu cả bức tranh (hoặc bỏ nó nếu lời đầu bắt đầu sớm) và áp lại kiểu mở đầu hiện tại. Không cảnh nào do agent hoặc bạn dựng bị đổi (trừ chỗ bắt đầu của cảnh ngay sau cảnh mở đầu), cảnh đang khóa được giữ nguyên và được báo. Việc này không tốn tiền, không gọi mô hình, nằm trong *Lịch sử thay đổi* và hoàn tác được. Chưa khớp thì **Duyệt storyboard** và **Xuất video** bị từ chối ("Giọng đọc đã được làm lại nên thẻ chương..."), và duyệt cũ không còn hiệu lực vì storyboard đã đổi: duyệt lại rồi xuất.
 
@@ -644,7 +650,7 @@ Tab *Hình*: tìm trên Wikimedia Commons hoặc The Met. Nguồn và giấy ph�
 6. Bản xuất mới không tạo phụ đề lời đọc; nhãn và chú thích nghệ thuật trong storyboard vẫn được giữ. Bản xuất cũ không bị thay đổi.
 7. Nếu bạn sửa storyboard hoặc giọng đọc sau khi xuất, trang báo "Cần xuất lại". Bản cũ vẫn xem được cho đến khi xuất bản mới.
 8. Hình nào chưa rõ giấy phép sẽ có ghi chú trong mô tả để bạn kiểm tra trước khi đăng; việc xuất không bị chặn.
-9. Xuất xong, ứng dụng cũng chép video vào thư mục `output/<mã tác phẩm>/` và dọn các tệp tạm của dự án để nhẹ máy (mục 15). Nghĩa là xuất **lại cùng một storyboard** sẽ dựng lại từ đầu; sửa storyboard rồi xuất thì vốn đã dựng lại từ đầu.
+9. Xuất xong, ứng dụng cũng chép video vào thư mục `output/<mã tác phẩm>/` và dọn các tệp tạm không còn dùng của dự án (mục 15). Các đoạn dựng (~60 giây mỗi đoạn) của lần xuất hiện tại trong `cache/export/parts/` được **giữ lại** (khoảng 840 MB cho một video 11 phút) và đánh dấu theo đúng hình ảnh của từng đoạn: nếu bạn sửa nhỏ storyboard rồi xuất lại, máy chỉ dựng lại các đoạn có hình ảnh thay đổi và ghép lại âm thanh.
 
 ## 9. Dự án nhập từ bản dựng trước
 
@@ -731,7 +737,23 @@ output/<mã tác phẩm>/
 - **Phần cũ.** Nếu sau khi ghi bạn sửa tài liệu (sửa lời dẫn, rút lại một lần duyệt, sửa storyboard), phần ấy trong thư mục được **đánh dấu "bản cũ"** trong `README.md` và `state.json`, cho tới khi bạn duyệt lại hoặc xuất lại. Nó không bao giờ nằm đó trông như còn mới.
 - **Làm lại cùng một tác phẩm.** Dự án mới của cùng tác phẩm ghi đè thư mục này; mọi lần làm được giữ lại trong `state.json` (mục `runs`). Dự án cũ hơn không tự ghi đè lại.
 - **Không có trong thư mục:** tệp tạm, bản sao lịch sử, hình không dùng, đề xuất cũ, mọi cấu hình của máy.
-- **Dọn thư mục làm việc.** Sau khi xuất video **thành công**, ứng dụng xóa các tệp tạm của dự án: bản dựng từng đoạn (thường là phần nặng nhất, hơn một gigabyte), ảnh và đoạn xem thử, bản ghi từng lượt chạy của agent chọn hình, nhật ký dài của các việc. Tài liệu, lịch sử sửa, bản lưu cũ, hình, giọng đọc và video **không** bị xóa; dự án vẫn mở, xem thử, sửa và xuất lại được. Cái giá duy nhất: xuất lại **cùng một** storyboard sẽ dựng lại từ đầu. `README.md` ghi đã giải phóng bao nhiêu. Không dọn nếu lần xuất lỗi hay phiếu kiểm tra báo lỗi. Muốn tắt: **Cài đặt**, ô "Dọn thư mục làm việc sau khi xuất video".
+- **Dọn thư mục làm việc.** Sau khi xuất video **thành công**, ứng dụng xóa các tệp tạm của dự án: tệp ghép tạm `video_all.mp4`, các đoạn dựng cũ không còn khớp, ảnh và đoạn xem thử, bản ghi từng lượt chạy của agent chọn hình, nhật ký dài của các việc; đồng thời **giữ lại** các đoạn dựng (~60 giây/đoạn) của lần xuất này (khoảng 840 MB cho video 11 phút) để khi sửa nhỏ storyboard chỉ dựng lại các đoạn đã đổi. Tài liệu, lịch sử sửa, bản lưu cũ, hình, giọng đọc và video **không** bị xóa; dự án vẫn mở, xem thử, sửa và xuất lại được. `README.md` ghi đã giải phóng bao nhiêu và giữ lại bao nhiêu đoạn dựng. Không dọn nếu lần xuất lỗi hay phiếu kiểm tra báo lỗi. Muốn tắt: **Cài đặt**, ô "Dọn thư mục làm việc sau khi xuất video".
 - **Ghi lại từ một dự án có sẵn** (hoặc khi README báo không ghi được): `bti output <mã dự án>`; thêm `--clean` để dọn luôn các tệp tạm của dự án đã xuất xong.
 - **Chép video về máy Mac:** trên Mac chạy `tools/deploy/fetch_video.sh <mã tác phẩm>`; nó chỉ chép đúng `final.mp4` về `~/Desktop/Claude Render/<mã tác phẩm>.mp4`, không chép gì khác.
 - Đừng sửa tay trong thư mục `output/`: lần ghi sau sẽ ghi đè. Ứng dụng không bao giờ đọc ngược từ đó.
+
+Khi xem storyboard, cảnh báo có thể báo chi tiết nhỏ chưa được rọi sáng,
+vùng sáng chiếm quá nhiều khung hình hoặc chữ hiện quá nhanh. Hãy chỉnh cảnh
+hay chữ theo gợi ý trước khi duyệt. Với dự án mới, giọng đọc mặc định ở tốc
+độ 1,1; dự án cũ giữ cài đặt riêng hoặc tốc độ cũ.
+
+Với các cảnh trên bức tranh chính do agent dựng bản nháp, chương trình tự tính
+khung hình và chuyển động máy quay từ tên vùng của chi tiết (tới sớm trước lúc
+gọi tên, không phóng quá giới hạn độ nét của ảnh gốc và không chạy quá nhanh);
+tab kiểm tra cũng cảnh báo nếu đến cuối cảnh vùng được nhắc vẫn bị cắt mép
+(`camera_off_region`) hoặc máy quay tới chi tiết quá muộn (`thing_arrives_late`).
+
+Khi một người, vị thánh hoặc đồ vật được gọi tên lần đầu và đang hiện trên hình, bản dựng cần hiện tên ở dải dưới. Nếu danh tính còn chưa chắc, dòng nhỏ giữ cách nói thận trọng của lời dẫn; với hình mượn, dòng nhỏ có thể ghi thông tin tác phẩm có trong hồ sơ.
+
+<!-- worker ground -->
+Phần Nền là chương thứ hai, kể đầy đủ các dữ kiện làm nền cho câu hỏi. Kiểm tra báo thiếu phần Nền (`ground_missing`), ngân sách ngoài 8–18% (`ground_budget`), hoặc dữ kiện mở đầu chỉ được kể lại ở 40% cuối (`ground_fact_late`). Một dòng sau phần Nền chỉ dẫn dữ kiện của phần này, hoặc dài hơn 30 từ khi dẫn lại, được báo `ground_told_again`; hãy giữ lần nhắc ngắn và thêm ý mới.

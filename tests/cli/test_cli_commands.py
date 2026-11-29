@@ -63,6 +63,7 @@ def test_status_says_where_the_project_stands_and_the_next_command(bti, at):
     lines = r.out.splitlines()
     assert lines[0] == "project: arn   stage: picked   current step: edit (Dựng hình)"
     assert lines[1].startswith("automatic running: off") and lines[2].startswith("approvals: outline human; narration human; picks human; storyboard -")
+    assert "pipeline: legacy" in lines
     assert "steps:" in lines and any(l.split()[:2] == ["done", "artwork"] for l in lines) and any(l.split()[:2] == ["current", "edit"] for l in lines)
     assert "jobs running: none" in lines and "can do now:" in lines
     assert any(l.strip().startswith("draft.start") and "advances" in l and "costs model (about 20 minutes); needs --yes-cost" in l for l in lines)
@@ -574,3 +575,32 @@ def test_an_answer_that_is_not_the_apps_is_exit_6(tmp_path):
     assert run_bti(t, "status").code == 6
     odd = Scripted({("GET", "/api/projects/arn/state"): Reply(200, {"hello": 1})})
     assert run_bti(odd, "status", "arn").code == 6
+
+
+def test_finished_voice_assembly_job_shows_detail_and_specific_fix(bti, at, monkeypatch):
+    import bti.voice.run as voice_run
+    at('narration_approved')
+    reason='true peak measurements -1.26, -1.24 dBTP exceed limit -1.50'
+    monkeypatch.setattr(voice_run, 'start', real_job(('voice_assemble_failed', reason)))
+    jid=bti('do','arn','voice.generate','--yes-cost','--json').json['job_id']
+    bti('job',jid,'--wait','--interval','0')
+    plain=bti('job',jid)
+    assert reason in plain.out and 'limiter' in plain.out
+    js=bti('job',jid,'--json').json
+    assert reason in js['error'] and 'limiter' in js['fix']
+
+
+def test_visual_status_retries_plan_after_failed_job(bti, at, client):
+    from bti.longjob import Part, PartError, manager
+    from state_helpers import DEMO_SRC
+    import shutil
+    at('picks_approved')
+    shutil.copy(DEMO_SRC / 'timing.json', client.root / 'arn' / 'timing.json')
+    state = client.get(P + '/state').json()
+    assert client.put(P + '/pipeline-setting', json={'pipeline': 'visual', 'base_rev': state['pipeline']['rev']}).status_code == 200
+    def fail(ctx):
+        raise PartError('validation_failed', 'failure')
+    job = manager.start('picks', 'arn', client.root / 'arn', [Part('plan', 'Plan', fail)], meta={'action': 'auto', 'visual_action': 'plan'})
+    assert manager.wait(job)['state'] == 'error'
+    result = bti('status', 'arn').out
+    assert 'visual.plan' in result.splitlines()[-1], result

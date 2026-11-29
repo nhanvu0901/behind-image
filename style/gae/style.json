@@ -1,4 +1,27 @@
 {
+ "compose": {
+  "shot_min_s": 2.5,
+  "borrowed_min_s": 3.0,
+  "device_min_s": 3.0,
+  "strip_line_min_s": 1.5,
+  "strip_extra_word_s": 0.3,
+  "strip_base_words": 3,
+  "strip_max_s": 4.0,
+  "strip_main_s": 3.0,
+  "strip_fade_s": 0.0,
+  "pointer_fills": 0.45,
+  "pointer_ring": 0.20,
+  "pointer_dim_aspect": 2.0,
+  "pointer_min_s": 1.5,
+  "pointer_early_s": 0.7,
+  "pointer_max_s": 6.0,
+  "pointer_word_tolerance_s": 0.8,
+  "pointer_ring_margin": 1.05,
+  "pointer_dim_margin": 1.15,
+  "ring_region_max": 2,
+  "marks_per_min_max": 3.0,
+  "ring_min_frame_width": 0.012
+ },
  "canvas": {
   "width": {
    "value": 1920,
@@ -251,6 +274,10 @@
   }
  },
  "pacing": {
+  "min_shot_s": {
+   "value": 2.5,
+   "source": "owner decision 2026-11-26 (minimum shot duration; shots under 2.5 s flicker)"
+  },
   "median_shot_s": {
    "value": 7.0,
    "source": "demo_runs/claude_code/measurements.md (59 shots, thr 0.15)"
@@ -461,22 +488,27 @@
     "label_vi": "Vệt sáng quét",
     "open": "ID-OPEN-01",
     "label": "ID-LABEL-01",
-    "brand": "ID-BRAND-03",
+    "brand": "ID-BRAND-04",
+    "brand_params": {
+     "variant": "B"
+    },
     "mark": "ID-MARK-01",
     "mark_transition": null,
     "earlier": {
      "brand": [
-      "ID-BRAND-01"
+      "ID-BRAND-01",
+      "ID-BRAND-03"
      ]
     },
     "nominal": {
      "open": {
       "start_s": 0.0,
-      "dur_s": 3.6
+      "dur_s": 1.35
      },
      "label": {
-      "start_s": 1.2,
-      "dur_s": 3.8
+      "start_s": 0.3,
+      "dur_s": 7.7,
+      "cross_cut": true
      },
      "brand": {
       "dur_s": 9.1
@@ -511,6 +543,28 @@
    }
   },
   "min_element_s": 1.5,
-  "source": "docs/design/2026-11-18-identity-raking-light.md sections 3 to 5. nominal.<role>.start_s = seconds from the start of the VIDEO at which the element starts (the opening overlays go on the shot on screen then); dur_s = nominal length, the engine scales the times of a shorter element; a role with null is not used by that style; mark_transition is the entry transition of the mark shot (null = hard cut); earlier.<role> lists the techniques of an earlier form of the same style that a stored storyboard may still hold (raking: its title slot was ID-BRAND-01 before ID-BRAND-03): they are not reported as another style's, and they are replaced by the style's own technique when the identity is applied again."
+  "source": "docs/design/2026-11-18-identity-raking-light.md sections 3 to 5 and section 11. nominal.<role>.start_s = seconds from the start of the VIDEO at which the element starts (the opening overlays go on the shot on screen then); dur_s = nominal length, the engine scales the times of a shorter element; a role with null is not used by that style; mark_transition is the entry transition of the mark shot (null = hard cut); brand_params holds default parameters written when applying that brand technique (`variant: B` for ID-BRAND-04); earlier.<role> lists the techniques of an earlier form of the same style that a stored storyboard may still hold (raking: ID-BRAND-01 and ID-BRAND-03 before ID-BRAND-04): they are not reported as another style's, and they are replaced by the style's own technique when the identity is applied again."
+ },
+ "quality": {
+  "small_painting_max_share": 0.06,
+  "small_painting_cover_threshold": 0.70,
+  "marks_per_min_max": 3.0,
+  "mark_max_height_pct": 0.30,
+  "marks_on_person_max": 0,
+  "strip_sub_repeats_max": 0,
+  "strip_on_thing_max": 0,
+  "borrowed_min_s": 3.0,
+  "borrowed_max_gap_s": 120.0,
+  "short_shot_min_s": 2.5,
+  "short_shots_max": 0,
+  "region_repeat_max": 4,
+  "subject_not_shown_max": 0,
+  "unfilled_identity_max": 0,
+  "identity_fill_min_cover": 0.95,
+  "loudness_target_lufs": -15.0,
+  "loudness_tolerance_lu": 1.5,
+  "pause_under_speech_min_db": 6.0,
+  "pause_under_speech_max_db": 22.0,
+  "source": "docs/design/2026-11-27-unified-pipeline.md section 6 (phase 0 yardstick; open to tuning)"
  }
 }

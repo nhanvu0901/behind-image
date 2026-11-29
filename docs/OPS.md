@@ -141,6 +141,56 @@ Every error body has `code`, `detail` (one English sentence), `fix` (one English
 
 The document is `picks.json` (schema `bti.picks/1`): `main_asset`, `assets` (with `regions`), and per narration line `beats` with `items` (`asset`, `region`, `role`, `note`), `status` and `note`. A line with no pictures shows the main picture again.
 
+### `set_subjects`
+
+Replace the project's subject table.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `op` | `set_subjects` | yes | The operation name. |
+| `subjects` | list of a subject | yes |  |
+
+Example:
+
+```json
+{
+  "op": "set_subjects",
+  "subjects": [
+    {
+      "id": "memory",
+      "kind": "idea",
+      "name": "memory",
+      "strip": false,
+      "where": null
+    }
+  ]
+}
+```
+
+Sentence in `changes`: `Đã đổi danh sách đối tượng`
+
+### `set_about`
+
+Set the subjects of a narration line in spoken order.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `op` | `set_about` | yes | The operation name. |
+| `beat` | text | yes | A narration line (beat) id, such as b0003. |
+| `about` | list of a subject and its spoken words | yes | Subjects in spoken order. |
+
+Example:
+
+```json
+{
+  "op": "set_about",
+  "beat": "b0001",
+  "about": []
+}
+```
+
+Sentence in `changes`: `Đoạn {n}: đã đổi đối tượng`
+
 ### `set_main`
 
 Choose the main picture (the whole painting) of the video.
@@ -175,6 +225,9 @@ Set (add or replace) a named region of an asset: a point, with an optional radiu
 | `rx` | number | no | Horizontal radius in pixels; leave out for a point. |
 | `ry` | number | no | Vertical radius in pixels; leave out for a point. |
 | `label` | text | no | What the region shows, up to 80 characters. |
+| `tight` | true or false | no | True when the region box was tightened by the second look and confirmed on a check picture. |
+| `thing` | text | no | What the region shows, 2 to 8 English words (up to 120 characters). |
+| `rough` | list of whole number | no | The rough box [x0, y0, x1, y1] in pixels of the stored picture before tightening (kept for the record). |
 
 Example:
 
@@ -187,7 +240,15 @@ Example:
   "y": 420,
   "rx": 120,
   "ry": 120,
-  "label": "The mirror"
+  "label": "The mirror",
+  "tight": true,
+  "thing": "convex mirror on back wall",
+  "rough": [
+    540,
+    260,
+    860,
+    580
+  ]
 }
 ```
 
@@ -227,6 +288,7 @@ Replace all the pictures of one narration line (use skip_beat to show the main p
 | `reason` | text | no | Why these pictures; kept as the note of the line (up to 400 characters). |
 | `kinds` | list of one of `detail`, `whole`, `outside`, `compare`, `journey`, `dates`, `figure`, `inscription`, `construction`, `relations`, `idea` | no | What the line does: one or two of detail, whole, outside, compare, journey, dates, figure, inscription, construction, relations, idea, in the order the line speaks (the automatic choice of pictures writes them). Leave it out to keep what the line has; send [] to remove it. |
 | `missing` | list of a missing picture {what, code} | no | The pictures that were asked for the line and not found (at most 10). Leave it out to keep what the line has; send [] to remove it. |
+| `names` | list of one named figure | no | Replace the cast entries for this line; other lines are kept. |
 
 Example:
 
@@ -277,6 +339,24 @@ Example:
 
 Sentence in `changes`: `Đoạn {n}: thêm {pic}`
 
+### `remove_stale_beats`
+
+Remove picks for lines no longer in the current narration, including their names.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `op` | `remove_stale_beats` | yes | The operation name. |
+
+Example:
+
+```json
+{
+  "op": "remove_stale_beats"
+}
+```
+
+Sentence in `changes`: `Bỏ đoạn {beat} không còn trong lời dẫn`
+
 ### `remove_pick`
 
 Remove one picture of a narration line, by its position among the pictures of the line (counting from 0, as the earlier operations of the batch left them).
@@ -310,6 +390,7 @@ Make a narration line show the main picture again (it keeps no pictures of its o
 | `reason` | text | no | Why; kept as the note of the line (up to 400 characters). |
 | `kinds` | list of one of `detail`, `whole`, `outside`, `compare`, `journey`, `dates`, `figure`, `inscription`, `construction`, `relations`, `idea` | no | What the line does: one or two of detail, whole, outside, compare, journey, dates, figure, inscription, construction, relations, idea, in the order the line speaks (the automatic choice of pictures writes them). Leave it out to keep what the line has; send [] to remove it. |
 | `missing` | list of a missing picture {what, code} | no | The pictures that were asked for the line and not found (at most 10). Leave it out to keep what the line has; send [] to remove it. |
+| `names` | list of one named figure | no | Replace the cast entries for this line; other lines are kept. |
 
 Example:
 
@@ -347,6 +428,52 @@ Example:
 ```
 
 Sentences in `changes`: `default` = `Nhập hình từ {source}`; `main` = `Nhập hình từ {source} và đặt làm tranh chính`
+
+### `set_caption`
+
+Set or clear the short caption shown under a borrowed picture.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `op` | `set_caption` | yes | The operation name. |
+| `asset` | text | yes | An asset key of the picks document (such as A12), or a $ref made by an import earlier in the batch. |
+| `caption` | text | yes | A clean English picture label, or empty to clear. |
+
+Example:
+
+```json
+{
+  "op": "set_caption",
+  "asset": "B",
+  "caption": "Silk damask, Italy, about 1500"
+}
+```
+
+Sentence in `changes`: `Chú thích của {pic}: đã lưu`
+
+### `set_picture_info`
+
+Set the cast shown by a picture and its period.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `op` | `set_picture_info` | yes | The operation name. |
+| `asset` | text | yes | An asset key of the picks document (such as A12), or a $ref made by an import earlier in the batch. |
+| `shows` | list of text | yes | Cast ids shown by this picture. |
+| `period` | one of `then`, `later`, `today`, `None` | yes | When the picture depicts its subject, or null if unknown. |
+
+Example:
+
+```json
+{
+  "op": "set_picture_info",
+  "asset": "B",
+  "shows": [],
+  "period": null
+}
+```
+
+Sentence in `changes`: `Thông tin của {pic}: đã lưu`
 
 ### `set_content_box`
 
@@ -395,6 +522,49 @@ Example:
 ```
 
 Sentence in `changes`: `Vùng tranh của {pic}: để chương trình tự tìm lại`
+
+### `set_map_places`
+
+Create a map record with ordered geocoded places.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `op` | `set_map_places` | yes | The operation name. |
+| `asset` | text | yes | An asset key of the picks document (such as A12), or a $ref made by an import earlier in the batch. |
+| `places` | list of object | yes |  |
+| `missing` | list of text | yes |  |
+| `ref` | text | no | A name for the asset this operation brings in; later operations of the batch write it as $name. |
+
+Example:
+
+```json
+{
+  "op": "set_map_places",
+  "asset": "B",
+  "places": [
+    {
+      "id": "p1",
+      "name": "Lucca",
+      "lonlat": [
+        10.5,
+        43.8
+      ]
+    },
+    {
+      "id": "p2",
+      "name": "Bruges",
+      "lonlat": [
+        3.2,
+        51.2
+      ]
+    }
+  ],
+  "missing": [],
+  "ref": "journey"
+}
+```
+
+Sentence in `changes`: `Đã lưu các địa điểm trên bản đồ`
 
 
 ## Storyboard operations
@@ -479,7 +649,7 @@ Sentences in `changes`: `default` = `Cảnh {n}: đổi ô {slot} sang {pic}`; `
 
 ### `add_overlay`
 
-Add an overlay (a ring of light, a label, an arrow...) to a shot. Parameters not given take the defaults of the technique; it starts at the start of the shot and lasts 3 s unless said otherwise.
+Add an overlay (a ring of light, a label, an arrow...) to a shot. Parameters not given take the defaults of the technique; it starts at the start of the shot and, when dur and end are left out, HI-01 runs to the end of its shot while others last 3 s. A length past the end of the shot is cut to the shot.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -488,8 +658,8 @@ Add an overlay (a ring of light, a label, an arrow...) to a shot. Parameters not
 | `ref` | text | no | A name for what this operation creates; later operations of the batch write it as $name. |
 | `technique` | text | yes | A technique id of the style registry, such as CAM-01 or HI-01. |
 | `start` | None or None | no | When the overlay starts; default: the start of the shot. |
-| `dur` | number | no | How long it lasts, in seconds; default: 3 s or what is left of the shot. |
-| `end` | None or None | no | When it ends (instead of dur). |
+| `dur` | number | no | How long it lasts, in seconds; cut to the end of the shot if longer. Leave out for HI-01 to run to the end of its shot (others default to 3 s). |
+| `end` | None or None | no | When it ends (instead of dur); cut to the end of the shot if later. |
 | `params` | object | no | Parameters by name; those not given take the defaults of the technique. |
 | `slots` | object | no | Slots by name, `{slot: {"asset": key}}` (a text slot takes `{"text": ...}`). |
 | `intent` | one of `establish`, `explore`, `point_at`, `isolate`, `reveal`, `compare`, `context`, `quantify`, `explain_mechanism`, `quote`, `structure`, `transition` | no | What the shot or overlay is for. |
@@ -515,11 +685,11 @@ Example:
 }
 ```
 
-Sentences in `changes`: `default` = `Cảnh {n}: thêm lớp phủ {technique}`; `region` = `Cảnh {n}: thêm lớp phủ {technique} ở vùng {region}`
+Sentences in `changes`: `default` = `Cảnh {n}: thêm lớp phủ {technique}`; `region` = `Cảnh {n}: thêm lớp phủ {technique} ở vùng {region}`; `default_cut` = `Cảnh {n}: thêm lớp phủ {technique} (cắt đến hết cảnh)`; `region_cut` = `Cảnh {n}: thêm lớp phủ {technique} ở vùng {region} (cắt đến hết cảnh)`
 
 ### `set_overlay`
 
-Change an overlay of a shot: its technique (parameters then take the new defaults), start, duration or end, intent or note. Use set_params for its parameters.
+Change an overlay of a shot: its technique (parameters then take the new defaults), start, duration or end (cut to the shot if past its end), intent or note. Use set_params for its parameters.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -528,7 +698,7 @@ Change an overlay of a shot: its technique (parameters then take the new default
 | `overlay` | text | yes | An overlay id of that shot (such as o2), or a $ref made by an earlier add_overlay. |
 | `technique` | text | no | A technique id of the style registry, such as CAM-01 or HI-01. |
 | `start` | None or None | no | When the overlay starts; default: the start of the shot. |
-| `dur` | number or null | no | Duration in seconds, or null to run to the end of the shot. |
+| `dur` | number or null | no | Duration in seconds (cut to the shot if longer), or null to run to the end of the shot. |
 | `end` | None or None or null | no | When it ends (instead of dur); null removes it. |
 | `intent` | one of `establish`, `explore`, `point_at`, `isolate`, `reveal`, `compare`, `context`, `quantify`, `explain_mechanism`, `quote`, `structure`, `transition` | no | What the shot or overlay is for. |
 | `note` | text | no | A short note (up to 400 characters). |
@@ -544,7 +714,7 @@ Example:
 }
 ```
 
-Sentence in `changes`: `Cảnh {n}: sửa lớp phủ {technique}`
+Sentences in `changes`: `default` = `Cảnh {n}: sửa lớp phủ {technique}`; `cut` = `Cảnh {n}: sửa lớp phủ {technique} (cắt đến hết cảnh)`
 
 ### `remove_overlay`
 
@@ -683,7 +853,7 @@ Example:
 }
 ```
 
-Sentence in `changes`: `Cảnh {rng}: thay bằng {k} cảnh mới`
+Sentences in `changes`: `default` = `Cảnh {rng}: thay bằng {k} cảnh mới`; `cut` = `Cảnh {rng}: thay bằng {k} cảnh mới (lớp phủ cắt đến hết cảnh)`
 
 ### `lock`
 

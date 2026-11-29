@@ -22,6 +22,7 @@ Shot numbers count from 1 within a chapter's file. Nothing here calls a model.
 from __future__ import annotations
 
 import copy
+import math
 import re
 import statistics
 from dataclasses import dataclass, field
@@ -32,9 +33,11 @@ from bti.engine import registry as R
 from bti.engine import storyboard as SB
 from bti.engine import viewchecks as VC
 from bti.engine.timing import AnchorError, Timing, norm
-from bti.media.assets import scale_regions
+from bti.picks.doc import subject_places
 from bti.media import contentbox as CB          # panelbox: the painted area of the main painting
 
+from . import assetmerge as AM
+from . import camera as CAM
 from . import spec as S
 from . import decompile as D
 from . import zones as Z
@@ -44,12 +47,20 @@ from .inputs import DraftError, DraftInputs, beat_picks
 CARD_S = Z.CARD_S
 TITLE_CARD_S = Z.TITLE_CARD_S
 MIN_CARD_S = Z.MIN_CARD_S
-PACE_SHORT_S, PACE_LONG_S = 1.5, 30.0
+PACE_SHORT_S, PACE_LONG_S = VC.MIN_SHOT_S, 30.0
 REPEAT_RUN = 4
 NARRATION_GRAM = 5
 EPS = 1e-6
 REGION_CAMERAS = ("CAM-01", "CAM-03", "CAM-05")
 CARD_KIND = "card"
+
+
+def _bounded_duration(start, end):
+    """A millisecond duration whose floating-point end cannot exceed the bound."""
+    duration = math.floor(max(0.0, end - start) * 1000) / 1000
+    while duration > 0 and start + duration > end:
+        duration = max(0.0, duration - 0.001)
+    return duration
 
 
 @dataclass
@@ -132,8 +143,11 @@ class _Compiler:
         self.stamp_box()          # panelbox: the painted area of the main painting (kept in the storyboard's asset; every frame on it stays inside)
         self.eng.set_saved({"schema": SB.SCHEMA, "style": inp.style, "assets": self.assets, "shots": [], "end": {"t": max(1.0, self.t["duration"])}})
         self.beats_by_chapter: dict = {}
+        self.beats_by_id: dict = {}
         for b in self.t["beats"]:
             self.beats_by_chapter.setdefault(b["chapter"], []).append(b)
+            self.beats_by_id[b["id"]] = b
+        self._dropped_beats: set = set()
         self.in_scope = set(inp.in_scope())
         self.grams = None
         self.cur = self._resolve_current()
@@ -150,10 +164,9 @@ class _Compiler:
 
     # ---------------------------------------------------------------- assets
     def _merge_assets(self, regions) -> dict:
-        assets = copy.deepcopy(self.inp.picks["assets"])
-        for k, a in ((self.inp.current or {}).get("assets") or {}).items():
-            if isinstance(a, dict):
-                assets[k] = self._saved_asset(a, assets.get(k))
+        # the pictures step is where regions are made: a full draft takes the picks' regions (each whole, replacing the saved one of the same name) and keeps the
+        # regions only the saved storyboard has; an edit keeps the saved asset as it is (`bti.draft.assetmerge`: one rule for the compiler, the work folder and the helpers)
+        assets = AM.merged_assets(self.inp.picks["assets"], (self.inp.current or {}).get("assets"), edit=self.inp.edit_shots is not None)
         for key, regs in (regions or {}).items():
             a = assets.get(key)
             if not isinstance(a, dict):
@@ -166,28 +179,7 @@ class _Compiler:
                     have[name] = dict(r)
         return assets
 
-    # What describes the STORED FILE of a picture: its path, kind, pixel size, the source's own size kept beside it, a video's length. These are
-    # facts of the file and always come from the picks (their sizes were corrected to the file by `reconcile_sizes`); a storyboard saved before
-    # a correction must not keep the old ones (the warning `asset_size_mismatch` would never clear). Everything else on the saved copy (regions,
-    # title, artist, year, credit, anything a person or an agent added there) is kept, as before.
-    FILE_FACTS = ("file", "kind", "width", "height", "original_width", "original_height", "duration")
-
-    def _saved_asset(self, saved: dict, pick) -> dict:
-        out = copy.deepcopy(saved)
-        if not isinstance(pick, dict):
-            return out                                   # a picture only the storyboard has: its own record
-        old_w, old_h = out.get("width"), out.get("height")
-        for k in self.FILE_FACTS:
-            if k in pick:
-                out[k] = copy.deepcopy(pick[k])
-            else:
-                out.pop(k, None)                         # a fact the picks do not state is not kept from another file
-        if "content_box" in pick and self.inp.edit_shots is None:       # panelbox: the painted area is a fact of the picture too: a draft takes the picks' (a person may have set it); an edit keeps the saved asset as it is
-            out["content_box"] = copy.deepcopy(pick["content_box"])
-        new_w, new_h = out.get("width"), out.get("height")
-        if all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in (old_w, old_h, new_w, new_h)) and (old_w, old_h) != (new_w, new_h):
-            scale_regions(out.get("regions"), new_w / old_w, new_h / old_h)     # the regions were drawn in the old size: the same scaling as `reconcile_sizes`
-        return out
+    FILE_FACTS = AM.FILE_FACTS            # what describes the stored file: always from the picks (see `bti.draft.assetmerge`)
 
     def info(self, key):
         a = self.assets.get(key)
@@ -349,24 +341,21 @@ class _Compiler:
 
     def region_camera(self, tid, info, region_name) -> list | None:
         r = (info.get("regions") or {}).get(region_name) if info else None
-        z_fit = self.fit_zoom(info)
-        if not (r and z_fit and info.get("w") and info.get("h")):
+        if not (info and info.get("w") and info.get("h")):
             return None
         w, h = float(info["w"]), float(info["h"])
-        box = self.box_for(info)            # panelbox: the whole-painting end of the move is the painted area, centred and fitted
-        wcx, wcy = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2) if box is not None else (w / 2, h / 2)
-        rx = float(r.get("rx") or 0.08 * w)
-        ry = float(r.get("ry") or rx)
-        z_det = min(1920 * 0.5 / (2 * rx), 1080 * 0.5 / (2 * ry))
-        z_det = max(z_fit * 1.3, min(z_det, 6.0))
-        cx, cy = float(r["x"]), float(r["y"])
+        box = self.box_for(info)
+        end = VC.region_frame(r, w, h, box, fit_pct=self.fit_pct())
+        whole = VC.whole_painting_frame(w, h, box, fit_pct=self.fit_pct())
         if tid == "CAM-05":
-            return [_key(0.0, wcx, wcy, z_fit, "inout_cubic"), _key(1.0, cx, cy, z_det)]
+            return [_key(0.0, *whole, "inout_cubic"), _key(1.0, *end)]
         if tid == "CAM-01":
-            z1 = z_det * 0.85
-            return [_key(0.0, cx, cy, z1), _key(1.0, cx, cy, z1 * 1.142)]
+            z0 = max(whole[2], end[2] / 1.08)
+            start = VC.fit_frame_to_box(end[0], end[1], z0, w, h, box, fit_pct=self.fit_pct())
+            return [_key(0.0, *start, "inout_sine"), _key(1.0, *end)]
         if tid == "CAM-03":
-            return [_key(0.0, cx, cy, z_det, "in_quad"), _key(1.0, wcx, wcy, z_fit)]
+            start = VC.fit_frame_to_box(end[0], end[1], min(VC.sharp_limit(w, h), end[2] * 1.18), w, h, box, fit_pct=self.fit_pct())
+            return [_key(0.0, *start, "inout_cubic"), _key(1.0, *whole)]
         return None
 
     # ---------------------------------------------------------------- narration on screen
@@ -450,8 +439,10 @@ class _Compiler:
         n, tid = ss["_n"], ss["technique"]
         where = {"chapter": zone["id"], "n": n}
         spec = self.bundle.spec(tid)
-        slots = {k: {"asset": v["asset"]} for k, v in (ss.get("slots") or {}).items()}
-        regs = {k: v.get("region") for k, v in (ss.get("slots") or {}).items()}
+        in_slots = ss.get("slots") or {}
+        slots = {k: {"asset": v["asset"]} for k, v in in_slots.items()}
+        regs = {k: v.get("region") for k, v in in_slots.items()}
+        auto_filled_image = False
         pick0 = beat_picks_[0] if beat_picks_ else None
         if spec is not None and "footage" not in slots and any(sd["name"] == "footage" for sd in spec["slots"]):
             vpick = next((p for p in beat_picks_ if (self.assets.get(p.get("asset")) or {}).get("kind") == "video"), pick0)
@@ -460,16 +451,26 @@ class _Compiler:
         if spec is not None and "image" not in slots and any(sd["name"] == "image" and sd.get("type") == "image" for sd in spec["slots"]):
             ipick = next((p for p in beat_picks_ if self.is_image(p.get("asset"))), None)
             slots["image"] = {"asset": ipick["asset"] if ipick else self.main}
+            auto_filled_image = True
             if ipick and ipick.get("region"):
                 regs.setdefault("image", ipick["region"])
         pslot, akey = SB.primary_slot({"slots": slots})
         region = regs.get(pslot) if pslot else None
-        if region is None and akey and pick0 and pick0["asset"] == akey:
+        if region is None and akey and akey != self.main and pick0 and pick0["asset"] == akey:
             region = pick0.get("region")
         info = self.info(akey) if akey else None
         if region and info and region not in info["regions"]:
             self.base_issues.append(S.problem("region_unknown", zone["id"], n, "region %r does not exist on asset %r (regions: %s). Use one of them, or add it to out/regions.json" % (region, akey, ", ".join(sorted(info["regions"])) or "none"), field="slots.%s.region" % pslot))
             region = None
+        if pslot and pslot in slots and region:
+            if (pslot in in_slots and in_slots[pslot].get("region")) or (not self.edit and auto_filled_image):
+                slots[pslot]["region"] = region
+        from_ref = ss.get("from")
+        if akey == self.main and isinstance(from_ref, str) and from_ref not in ("previous", "whole") and info and from_ref not in info["regions"]:
+            self.base_issues.append(S.problem("from_unknown_region", zone["id"], n,
+                                              '"from" region %r does not exist on asset %r (regions: %s, or "previous"/"whole"). Add it to out/regions.json or use another name'
+                                              % (from_ref, akey, ", ".join(sorted(info["regions"])) or "none"), field="from"))
+            from_ref = None
         label = ((info or {}).get("regions", {}).get(region) or {}).get("label") if region else None
         params: dict = {}
         if spec is not None:
@@ -494,6 +495,16 @@ class _Compiler:
         for p in self.screen_text_check(tid, mine, zone["id"], n):
             self.base_issues.append(p)
         self._fill_anchors(mine)
+        camera_refused = False
+        carried_camera = False
+        if akey == self.main and "camera" in mine:
+            old_rec = self.cur_by_id.get(ss.get("id")) if ss.get("id") else None
+            old_cam = (((old_rec or {}).get("shot") or {}).get("params") or {}).get("camera")
+            old_reg = ((((old_rec or {}).get("shot") or {}).get("slots") or {}).get("image") or {}).get("region")
+            if old_rec is not None and old_cam is not None and D.clean(mine.get("camera")) == D.clean(old_cam) and regs.get(pslot) == old_reg and from_ref is None:
+                carried_camera = True
+            else:
+                camera_refused = True
         default_cam = copy.deepcopy(params.get("camera"))
         params.update(mine)
         if spec is not None:
@@ -502,6 +513,12 @@ class _Compiler:
                 "intent": ss.get("intent") or (spec["intents"][0] if spec and spec.get("intents") else None),
                 "transition_in": copy.deepcopy(ss.get("transition_in")), "overlays": [], "locked": False, "source": "agent",
                 "note": ss.get("note") or ""}
+        if camera_refused:
+            shot["_camera_refused"] = True
+        elif akey == self.main and tid in CAM.OFFERED_CAMERA_TECHNIQUES and not carried_camera:
+            shot["_boxcam"] = True
+            shot["_boxcam_region"] = region
+            shot["_boxcam_from"] = from_ref
         if spec is not None and (spec.get("channel_usage") == "shorts_only"):
             self.base_issues.append(S.problem("shorts_only_technique", zone["id"], n, "%s is reserved for Shorts; choose another technique" % tid, field="technique"))
             shot["_banned"] = True
@@ -516,7 +533,7 @@ class _Compiler:
             shot["_banned"], shot["_ban"] = True, ("technique_not_offered", ban)
         return shot
 
-    def build_overlay(self, zone, n, j, os_, shot, carried: bool = False) -> dict | None:
+    def build_overlay(self, zone, n, j, os_, shot, carried: bool = False, check_narration: bool = True) -> dict | None:
         tid = os_["technique"]
         spec = self.bundle.spec(tid)
         if spec is not None and not self.bundle.offered(tid) and not carried:
@@ -525,9 +542,10 @@ class _Compiler:
         pslot, akey = SB.primary_slot(shot)
         info = self.info(akey) if akey else None
         mine = copy.deepcopy(os_.get("params") or {})
-        for p in self.screen_text_check(tid, mine, zone["id"], n, overlay=j):
-            self.base_issues.append(p)
-            return None
+        if check_narration:
+            for p in self.screen_text_check(tid, mine, zone["id"], n, overlay=j):
+                self.base_issues.append(p)
+                return None
         at = mine.get("at")
         region = at if isinstance(at, (str, list)) else None
         slots = {k: {"asset": v["asset"]} for k, v in (os_.get("slots") or {}).items()}
@@ -537,6 +555,8 @@ class _Compiler:
             if region is not None:
                 ctx["region"] = region
             params = self.defaults(tid, ctx, {"chapter": zone["id"], "n": n})
+        if tid == "HI-01" and "floor" not in mine:
+            params["floor"] = max(0.6, float(params.get("floor") or 0))
         self._fill_anchors(mine)
         params.update(mine)
         return {"technique": tid, "intent": os_.get("intent") or (spec["intents"][0] if spec and spec.get("intents") else None),
@@ -727,6 +747,227 @@ class _Compiler:
                              "t0": le, "anchor": anchor, "ov_specs": [], "zone": active["zone"]})
         return recs
 
+    def _is_editable_rec(self, r: dict) -> bool:
+        if r["kind"] not in ("agent", "filler") or r.get("verbatim"):
+            return False
+        if self.edit and self.inp.edit_shots is not None:
+            return r.get("old_id") is None or r.get("old_id") in self.inp.edit_shots
+        return True
+
+    def _is_borrowed_rec(self, r: dict) -> bool:
+        shot = r.get("shot") or {}
+        return VC.is_borrowed_shot(shot, self.main, self.bundle.spec(shot.get("technique")), self.bundle.style)
+
+    def _set_rec_t0(self, r: dict, new_t0: float) -> None:
+        old_t0 = r["t0"]
+        if not self.words:
+            r["t0"] = round(new_t0, 4)
+            r["anchor"] = {"t": round(new_t0, 4)}
+            return
+        exact = next((i for i, w in enumerate(self.words) if abs(w["s"] - new_t0) < 1e-4), None)
+        if exact is not None:
+            wi, off = exact, 0.0
+        else:
+            wi = self.tm.nearest_word(new_t0)
+            off = round(new_t0 - self.words[wi]["s"], 4)
+        r["t0"] = round(self.words[wi]["s"] + off, 4)
+        r["sw"] = wi
+        r["anchor"] = {"w": wi, "off": off, "text": self.words[wi]["w"]}
+        if r["t0"] > old_t0 + EPS:
+            for os_ in r.get("ov_specs") or []:
+                sw = os_.get("start_word")
+                if isinstance(sw, int) and 0 <= sw < len(self.words):
+                    ts = self.words[sw]["s"] + float(os_.get("off") or 0.0)
+                    if old_t0 - 0.05 <= ts < r["t0"] - EPS:
+                        os_["start_word"] = wi
+                        os_["off"] = off
+
+    def _beat_sentences(self, beat: dict) -> list[tuple[int, int]]:
+        w0, w1 = beat["w0"], beat["w1"]
+        if w0 >= w1 or not self.words:
+            return []
+        sents: list[tuple[int, int]] = []
+        s0 = w0
+        for n in range(w0, w1):
+            if re.search(r'[.!?][\"\'”’)]*$', self.words[n]["w"]):
+                sents.append((s0, n + 1))
+                s0 = n + 1
+        if s0 < w1:
+            sents.append((s0, w1))
+        return sents
+
+    def _match_subjects(self, rec: dict, beat: dict) -> list[dict]:
+        subjects = self.inp.picks.get("subjects")
+        if not isinstance(subjects, list):
+            return []
+        by_id = {s.get("id"): s for s in subjects if isinstance(s, dict) and s.get("id")}
+        entry = (self.inp.picks.get("beats") or {}).get(beat["id"]) or {}
+        about = entry.get("about") if isinstance(entry, dict) and isinstance(entry.get("about"), list) else []
+        shot = rec.get("shot") or {}
+        _, akey = SB.primary_slot(shot)
+        tid = shot.get("technique")
+        matched = []
+        for item in about:
+            if not isinstance(item, dict):
+                continue
+            sub = by_id.get(item.get("id"))
+            if not sub:
+                continue
+            where = sub.get("where") or {}
+            if akey and akey != self.main and where.get("asset") == akey:
+                matched.append((sub, item))
+            elif tid == "MAP-01":
+                places = " ".join(str(p) for p in ((shot.get("params") or {}).get("places") or [])).lower()
+                names = [sub.get("name") or "", item.get("words") or "", *(sub.get("also") or [])]
+                if sub.get("kind") == "place" or any(n and n.lower() in places for n in names if isinstance(n, str)):
+                    matched.append((sub, item))
+        return matched
+
+    def _mention_word_idx(self, beat: dict, phrase_str: str) -> int | None:
+        phrase = VC.tokens(phrase_str)
+        if not phrase or not self.words:
+            return None
+        return next((n for n in range(beat["w0"], beat["w1"] - len(phrase) + 1)
+                     if [norm(w["w"]) for w in self.words[n:n + len(phrase)]] == phrase), None)
+
+    def _shot_sentence_start(self, rec: dict) -> float:
+        beat = self.beats_by_id.get(rec.get("beat"))
+        if not beat or not self.words:
+            return rec["t0"]
+        sents = self._beat_sentences(beat)
+        if not sents:
+            return rec["t0"]
+        for _sub, item in self._match_subjects(rec, beat):
+            wi = self._mention_word_idx(beat, item.get("words") or "")
+            if wi is not None:
+                for sw0, sw1 in sents:
+                    if sw0 <= wi < sw1:
+                        return self.words[sw0]["s"]
+        sw = rec.get("sw", beat["w0"])
+        for sw0, sw1 in sents:
+            if sw0 <= sw < sw1:
+                return self.words[sw0]["s"]
+        return rec["t0"]
+
+    def _spoken_word_count(self, rec: dict, beat: dict, t0: float, t1: float) -> int:
+        sents = self._beat_sentences(beat)
+        matched = self._match_subjects(rec, beat)
+        if matched and sents:
+            matched_ids = {sub.get("id") for sub, _ in matched}
+            entry = (self.inp.picks.get("beats") or {}).get(beat["id"]) or {}
+            about = entry.get("about") if isinstance(entry, dict) and isinstance(entry.get("about"), list) else []
+            sent_subs: dict[tuple[int, int], set[str]] = {}
+            for item in about:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                wi = self._mention_word_idx(beat, item.get("words") or "")
+                if wi is None:
+                    continue
+                for s in sents:
+                    if s[0] <= wi < s[1]:
+                        sent_subs.setdefault(s, set()).add(item["id"])
+                        break
+            exclusive_sents = [s for s, ids in sent_subs.items() if ids & matched_ids and ids <= matched_ids]
+            if exclusive_sents and len(exclusive_sents) == sum(1 for _s, ids in sent_subs.items() if ids & matched_ids):
+                return sum(s[1] - s[0] for s in exclusive_sents)
+            return sum(len(VC.tokens(item.get("words") or "")) for _sub, item in matched)
+        return sum(1 for w in self.words[beat["w0"]:beat["w1"]] if t0 - 1e-4 <= w["s"] < t1 - 1e-4)
+
+    def ensure_borrowed_duration(self, recs: list) -> list:
+        """Keep borrowed pictures and MAP-01 on screen >= 3.0 s by expanding back to their sentence start, then after;
+        only drop the picture with the fewest spoken words if a line cannot hold all of them at 3.0 s each."""
+        recs = list(recs)
+        end_t_total = self.t["duration"]
+
+        def _end_of(idx: int) -> float:
+            return recs[idx + 1]["t0"] if idx + 1 < len(recs) else end_t_total
+
+        # Phase 1: drop excess borrowed shots only when the line itself is shorter than n * 3.0 s
+        by_beat: dict[str, list[dict]] = {}
+        for r in recs:
+            if r.get("beat") and self._is_editable_rec(r) and self._is_borrowed_rec(r):
+                by_beat.setdefault(r["beat"], []).append(r)
+        for bid, group in by_beat.items():
+            beat = self.beats_by_id.get(bid)
+            if len(group) < 2 or not beat:
+                continue
+            beat_dur = beat["end"] - beat["start"]
+            while len(group) > 1 and beat_dur < len(group) * VC.OUTSIDE_MIN_SHOT_S - EPS:
+                victim = min(
+                    group,
+                    key=lambda r: (
+                        self._spoken_word_count(r, beat, r["t0"], _end_of(recs.index(r))),
+                        round(_end_of(recs.index(r)) - r["t0"], 4),
+                        -group.index(r),
+                    ),
+                )
+                v_idx = recs.index(victim)
+                v_t0 = victim["t0"]
+                recs.pop(v_idx)
+                group.remove(victim)
+                if v_idx < len(recs) and self._is_editable_rec(recs[v_idx]):
+                    same_chap_prev = v_idx > 0 and recs[v_idx - 1]["chapter"] == victim["chapter"]
+                    needs_beat_start = recs[v_idx].get("beat") == bid and (v_idx == 0 or recs[v_idx - 1].get("beat") != bid)
+                    if not same_chap_prev or needs_beat_start or recs[v_idx]["t0"] > v_t0 + EPS:
+                        if not same_chap_prev or needs_beat_start:
+                            self._set_rec_t0(recs[v_idx], v_t0)
+                _, akey = SB.primary_slot(victim.get("shot") or {})
+                tid = (victim.get("shot") or {}).get("technique")
+                prob = S.problem(
+                    "outside_picture_dropped", victim["chapter"], victim["n"],
+                    "line %s cannot hold %d outside pictures for %.1f s each (%.1f s total); %s was dropped"
+                    % (bid, len(group) + 1, VC.OUTSIDE_MIN_SHOT_S, beat_dur, akey or tid or "one picture"),
+                    level="warn",
+                )
+                prob["beat"] = bid
+                prob["args"] = {"beat": bid, "shot": victim["n"], "assets": [akey] if akey else [],
+                                "technique": tid, "min": VC.OUTSIDE_MIN_SHOT_S, "beat_seconds": round(beat_dur, 1)}
+                self.base_issues.append(prob)
+                self._dropped_beats.add(bid)
+
+        # Phase 2: expand any remaining borrowed shot under 3.0 s (sentence start from before, then after, then remaining before)
+        for _pass in range(2):
+            changed = False
+            for i in range(len(recs)):
+                r = recs[i]
+                if not self._is_editable_rec(r) or not self._is_borrowed_rec(r):
+                    continue
+                end_t = _end_of(i)
+                if end_t - r["t0"] >= VC.OUTSIDE_MIN_SHOT_S - EPS:
+                    continue
+                prev_min_end = r["t0"]
+                if i > 0 and recs[i - 1]["chapter"] == r["chapter"] and self._is_editable_rec(recs[i - 1]):
+                    prev = recs[i - 1]
+                    prev_floor = VC.OUTSIDE_MIN_SHOT_S if self._is_borrowed_rec(prev) else VC.MIN_SHOT_S
+                    prev_min_end = prev["t0"] + prev_floor
+                    sent_t0 = self._shot_sentence_start(r)
+                    if sent_t0 < r["t0"] - EPS:
+                        new_t0 = max(prev_min_end, sent_t0)
+                        if new_t0 < r["t0"] - EPS:
+                            self._set_rec_t0(r, new_t0)
+                            changed = True
+                end_t = _end_of(i)
+                need = VC.OUTSIDE_MIN_SHOT_S - (end_t - r["t0"])
+                if need > EPS and i + 1 < len(recs) and recs[i + 1]["chapter"] == r["chapter"] and self._is_editable_rec(recs[i + 1]):
+                    nxt = recs[i + 1]
+                    nxt_end = _end_of(i + 1)
+                    nxt_floor = VC.OUTSIDE_MIN_SHOT_S if self._is_borrowed_rec(nxt) else VC.MIN_SHOT_S
+                    slack_after = max(0.0, (nxt_end - nxt["t0"]) - nxt_floor)
+                    take = min(need, slack_after)
+                    if take > EPS:
+                        self._set_rec_t0(nxt, nxt["t0"] + take)
+                        changed = True
+                end_t = _end_of(i)
+                need = VC.OUTSIDE_MIN_SHOT_S - (end_t - r["t0"])
+                if need > EPS and prev_min_end < r["t0"] - EPS:
+                    new_t0 = max(prev_min_end, r["t0"] - need)
+                    if new_t0 < r["t0"] - EPS:
+                        self._set_rec_t0(r, new_t0)
+                        changed = True
+            if not changed:
+                break
+        return recs
+
     def assign_ids(self, recs: list) -> None:
         used = {r["old_id"] for r in recs if (r["kind"] in ("locked", "kept") or r.get("verbatim")) and r.get("old_id")}
         # the id of the opening shot belongs to that shot alone: no other shot takes it over, and it takes nobody's
@@ -768,11 +1009,19 @@ class _Compiler:
         issues: list = []
         shots, origin = [], []
         end_t = self.t["duration"]
+        main_asset_doc = self.assets.get(self.main) or {}
+        main_box = CB.box_of(main_asset_doc, self.inp.project_dir) if isinstance(main_asset_doc, dict) else None
+        prev_main_frame: tuple[float, float, float] | None = None
+        prev_main_region = None
         for i, r in enumerate(recs):
             t1 = recs[i + 1]["t0"] if i + 1 < len(recs) else end_t
             shot = copy.deepcopy(r["shot"])
             shot.pop("_banned", None)
             shot.pop("_ban", None)
+            cam_refused = shot.pop("_camera_refused", False)
+            boxcam = shot.pop("_boxcam", False)
+            boxcam_region = shot.pop("_boxcam_region", None)
+            boxcam_from = shot.pop("_boxcam_from", None)
             shot.pop("overlays", None)
             ovs, omap = [], []
             used_o = {o.get("id") for o in (r.get("old_shot") or {}).get("overlays") or []}
@@ -793,6 +1042,18 @@ class _Compiler:
                     issues.append(S.problem("overlay_start_word", r["chapter"], r["n"], "start_word %d does not exist" % sw, overlay=j, field="start_word"))
                     continue
                 ts = self.words[sw]["s"] + float(os_.get("off") or 0.0)
+                if ts < r["t0"] - 0.05 or ts >= t1:
+                    issues.append(S.problem("overlay_outside_shot", r["chapter"], r["n"], "the overlay's start word is outside its shot", overlay=j, field="start_word"))
+                    continue
+                default_window = None
+                if os_.get("end_word") is None and os_.get("dur") is None:
+                    from .defaults import overlay_default_window
+                    from bti.engine.viewchecks import _texts
+                    ospec = self.bundle.spec(os_["technique"])
+                    texts = [t for _, _, _, t in _texts(ospec, o["params"])] if ospec else []
+                    duration = ((ospec or {}).get("timing") or {}).get("default_s")
+                    default_window = overlay_default_window(os_["technique"], ts, r["t0"], t1, o["params"], texts, duration)
+                    ts = default_window[0]
                 if ts < r["t0"] - 0.05 or ts >= t1 - 0.3:
                     issues.append(S.problem("overlay_outside_shot", r["chapter"], r["n"], "the overlay starts at %.2f s (word %d) but the shot lasts from %.2f s to %.2f s; start the overlay on a word inside the shot (and at least 0.3 s before it ends)" % (ts, sw, r["t0"], t1), overlay=j, field="start_word"))
                     continue
@@ -806,20 +1067,22 @@ class _Compiler:
                         issues.append(S.problem("overlay_end_word", r["chapter"], r["n"], "end_word %d does not exist" % ew, overlay=j, field="end_word", level="warn"))
                 elif os_.get("dur") is not None:
                     te = ts + float(os_["dur"])
-                else:
-                    ospec = self.bundle.spec(os_["technique"])
-                    d = ((ospec or {}).get("timing") or {}).get("default_s")
-                    if d:
-                        te = ts + float(d)
+                elif default_window is not None:
+                    borrowed = SB.primary_slot(shot)[1] != self.main
+                    te = t1 if os_["technique"] == "X-ANN-02" or (os_["technique"] == "X-ANN-01" and borrowed) else default_window[1]
                 if te is not None:
                     if te > t1:
                         te = t1
                     if te - ts < 0.3:
                         te = min(t1, ts + 0.3)
+                if os_["technique"] == "HI-01" and default_window is not None and te is not None and te - ts < 2.5 - 1e-6:
+                    issues.append(S.problem("highlight_short_shot", r["chapter"], r["n"], "the shot is too short for a 2.5 second spotlight and its fade; start the shot earlier or merge it with another shot", overlay=j, field="start_word"))
                 a = self.words[sw]
                 o["start"] = {"w": sw, "off": round(ts - a["s"], 4), "text": a["w"]}
                 if te is not None:
                     o["dur"] = round(te - ts, 3)
+                if os_["technique"] == "AN-01" and te is not None and "hold_s" not in (os_.get("params") or {}):
+                    o["params"]["hold_s"] = max(0.0, te - ts - float(o["params"].get("draw_s") or 0) - float(o["params"].get("fade_s") or 0))
                 old_match = next((x for x in (r.get("old_shot") or {}).get("overlays") or []
                                   if x.get("technique") == o["technique"] and (x.get("start") or {}).get("w") == sw), None)
                 if old_match and old_match.get("id"):
@@ -833,9 +1096,58 @@ class _Compiler:
                 used_o.add(o["id"])
                 ovs.append(o)
                 omap.append(j - 1)
+            # Add a light for a named non-cast object on the main painting (legacy `names`-only projects).
+            if r["kind"] == "agent" and not r.get("verbatim") and SB.primary_slot(shot)[1] == self.main and isinstance(self.inp.picks.get("names"), list) and not isinstance(self.inp.picks.get("subjects"), list):
+                region = ((shot.get("slots") or {}).get("image") or {}).get("region")
+                aliases = VC._cast_aliases(self.inp.picks["names"])
+                if region and region in (main_asset_doc.get("regions") or {}):
+                    for strip in list(ovs):
+                        text = str((strip.get("params") or {}).get("text") or "")
+                        if strip.get("technique") != "X-ANN-01" or not VC.tokens(text) or VC._is_cast_text(text, aliases):
+                            continue
+                        if any(o.get("technique") in VC.STRIP_LIGHTS and VC._pointer_targets_region(main_asset_doc.get("regions") or {}, (o.get("params") or {}).get("at"), region) and min(self.tm.resolve(o["start"]) + (o.get("dur") or 0), self.tm.resolve(strip["start"]) + (strip.get("dur") or 0)) > max(self.tm.resolve(o["start"]), self.tm.resolve(strip["start"])) for o in ovs):
+                            continue
+                        light = self.build_overlay(r["zone"], r["n"], 0, {"technique": "HI-01", "params": {"at": region}}, shot)
+                        if light:
+                            counter += 1
+                            while "o%d" % counter in used_o:
+                                counter += 1
+                            light.update(id="o%d" % counter, start=copy.deepcopy(strip["start"]), dur=strip.get("dur"))
+                            used_o.add(light["id"])
+                            ovs.append(light)
+                            omap.append(None)
             shot["overlays"] = ovs
             shot["id"] = r["id"]
             shot["start"] = copy.deepcopy(r["anchor"])
+            if cam_refused:
+                err = S.problem("camera_not_allowed", r["chapter"], r["n"],
+                                'do not write params.camera for the main painting: name slots.image.region (and optional "from": "previous"|"whole"|"<REGION>") '
+                                'so the compiler computes the camera, or add a tight region measured with ./crop to out/regions.json',
+                                field="params.camera")
+                err["rec"] = len(shots)
+                issues.append(err)
+            elif boxcam:
+                shot.setdefault("params", {})["camera"] = CAM.build_main_camera(
+                    shot.get("technique"), boxcam_region, boxcam_from, main_asset_doc, main_box,
+                    prev_main_frame, r["t0"], t1, ovs, self.tm, fit_pct=self.fit_pct(), prev_region=prev_main_region,
+                )
+                camera = shot["params"]["camera"]
+                if shots and Z.is_opening(shots[-1]) and len(camera) > 1:
+                    first_frame = tuple(camera[0][k] for k in ("cx", "cy", "zoom"))
+                    next_frame = tuple(camera[1][k] for k in ("cx", "cy", "zoom"))
+                    if first_frame != next_frame:
+                        camera[0]["ease"] = "out_quad"
+            if r["kind"] not in ("card", "title") and SB.primary_slot(shot)[1] == self.main:
+                cam_list = (shot.get("params") or {}).get("camera") if isinstance(shot.get("params"), dict) else None
+                last_k = cam_list[-1] if isinstance(cam_list, list) and cam_list else None
+                if isinstance(last_k, dict) and all(isinstance(last_k.get(f), (int, float)) and not isinstance(last_k.get(f), bool) for f in ("cx", "cy", "zoom")):
+                    prev_main_frame = (float(last_k["cx"]), float(last_k["cy"]), float(last_k["zoom"]))
+                    image_slot = (shot.get("slots") or {}).get("image") or {}
+                    prev_main_region = image_slot.get("region") if isinstance(image_slot, dict) else None
+                else:
+                    prev_main_frame = None
+            else:
+                prev_main_frame = None
             ordered = {"id": shot["id"], "start": shot["start"]}
             for k in ("technique", "slots", "params", "intent", "transition_in", "overlays", "locked", "source", "note"):
                 if k in shot:
@@ -871,6 +1183,247 @@ class _Compiler:
                 doc = ID.with_video_title(doc, vt)
         return doc, origin, issues
 
+    def _borrowed_caption(self, shot, rec, t1):
+        """Caption an outside picture when the shot has no name or artwork strip."""
+        if shot.get("technique") not in ("X-LAY-01", "LAY-01", "X-CMP-01"):
+            return
+        overlays = shot.get("overlays") or []
+        if any(o.get("technique") in ("X-ANN-01", "X-ANN-02") for o in overlays):
+            return
+        slots = shot.get("slots") or {}
+        timeline = []
+        if shot.get("technique") == "X-CMP-01" and (slots.get("anchor") or {}).get("asset") == self.main:
+            swaps = [(slots.get("swap_%d" % i) or {}).get("asset") for i in range(1, 7)]
+            swaps = [key for key in swaps if key]
+            seconds = max(0.001, float((shot.get("params") or {}).get("seconds_per_swap") or 2.5))
+            for i, key in enumerate(swaps):
+                start = rec["t0"] + i * seconds
+                end = min(t1, start + seconds) if i < len(swaps) - 1 else t1
+                if key != self.main and start < end:
+                    timeline.append((key, start, end))
+        else:
+            keys = [slot.get("asset") for slot in slots.values() if isinstance(slot, dict)]
+            asset = next((k for k in keys if k and k != self.main), None)
+            if asset:
+                timeline.append((asset, rec["t0"], t1))
+        for asset, start, end in timeline:
+            record = self.inp.picks["assets"].get(asset) or {}
+            title = record.get("caption") or record.get("title") or ""
+            if not VC.usable_picture_title({"title": title}, asset):
+                continue
+            title = title.strip()
+            artist, year = "", ""
+            obj = self.build_overlay(rec["zone"], rec["n"], 0, {"technique": "X-ANN-02", "params": {
+                "title": title, "artist_year": ", ".join(x for x in (artist, year) if x)}}, shot)
+            if obj:
+                used = {o.get("id") for o in overlays}
+                num = 1
+                while "o%d" % num in used:
+                    num += 1
+                anchor = copy.deepcopy(shot["start"])
+                delta = start - rec["t0"]
+                if "w" in anchor:
+                    anchor["off"] = round(float(anchor.get("off") or 0) + delta, 4)
+                elif "t" in anchor:
+                    anchor["t"] = round(float(anchor["t"]) + delta, 4)
+                obj.update(id="o%d" % num, start=anchor)
+                # An omitted end follows the shot boundary when word timings or
+                # adjacent cards move; a fixed duration would overrun the shot.
+                if end < t1 - EPS:
+                    obj["dur"] = _bounded_duration(start, end)
+                overlays.append(obj)
+                shot["overlays"] = overlays
+
+    def _subject_overlays(self, shot, rec, t1, names_seen):
+        """Generate subject labels and pointers at their spoken words, when visible."""
+        subjects = self.inp.picks.get("subjects")
+        if not isinstance(subjects, list):
+            return
+        def _aliases(s):
+            also = s.get("also")
+            return also if isinstance(also, list) else []
+
+        by_id = {x.get("id"): x for x in subjects if isinstance(x, dict)}
+        beats_overlapping = [
+            b for b in self.t["beats"]
+            if b["id"] == rec.get("beat") or (b["end"] > rec["t0"] + EPS and b["start"] < t1 - EPS)
+        ]
+        all_names = {tuple(VC.tokens(name)) for x in subjects if isinstance(x, dict)
+                     for name in [x.get("name"), *_aliases(x)] if VC.tokens(name)}
+        for b in beats_overlapping:
+            entry = (self.inp.picks.get("beats") or {}).get(b["id"]) or {}
+            if not isinstance(entry, dict):
+                continue
+            for item in entry.get("about") or []:
+                if not isinstance(item, dict):
+                    continue
+                sub = by_id.get(item.get("id"))
+                if sub and sub.get("kind") in ("idea", "text"):
+                    toks = tuple(VC.tokens(item.get("words", "")))
+                    if toks:
+                        all_names.add(toks)
+        all_regions = {p.get("region") for x in subjects if isinstance(x, dict) for p in subject_places(x)} - {None}
+        shot["overlays"] = [o for o in (shot.get("overlays") or []) if not (
+            (o.get("technique") == "X-ANN-01" and tuple(VC.tokens((o.get("params") or {}).get("text"))) in all_names) or
+            (o.get("technique") in ("HI-01", "X-HI-01", "AN-01") and any((o.get("params") or {}).get("at") == target for target in all_regions)))]
+        if not beats_overlapping:
+            return
+
+        found = []
+        occurrences = {}
+        sentence_subjects = {}
+        name_events = []
+        for beat in beats_overlapping:
+            entry = (self.inp.picks.get("beats") or {}).get(beat["id"]) or {}
+            if not isinstance(entry, dict):
+                continue
+            mentioned = [by_id.get(item.get("id")) for item in entry.get("about") or [] if isinstance(item, dict)]
+            mentioned = [sub for sub in mentioned if isinstance(sub, dict)]
+            for item in entry.get("about") or []:
+                sub = by_id.get(item.get("id")) if isinstance(item, dict) else None
+                phrase = VC.tokens(item.get("words", "")) if isinstance(item, dict) else []
+                if not sub or not phrase or sub.get("kind") in ("idea", "text"):
+                    continue
+                occurrence_key = (beat["id"], sub.get("id"), tuple(phrase))
+                wi = next((n for n in range(occurrences.get(occurrence_key, beat["w0"]), beat["w1"] - len(phrase) + 1)
+                           if [norm(w["w"]) for w in self.words[n:n + len(phrase)]] == phrase), None)
+                if wi is None:
+                    continue
+                occurrences[occurrence_key] = wi + len(phrase)
+                t = self.words[wi]["s"]
+                end_word = next((n for n in range(wi, beat["w1"]) if re.search(r'[.!?][\"\'”’)]*$', self.words[n]["w"])), beat["w1"] - 1)
+                sentence_end = min(beat["end"], self.words[end_word]["e"])
+                sent_key = (beat["id"], sentence_end)
+                if any(p.get("region") for p in subject_places(sub)):
+                    sentence_subjects.setdefault(sent_key, set()).add(sub.get("id"))
+                if rec["t0"] <= t < t1:
+                    found.append((sub, wi, t, sent_key, sentence_end))
+                elif beat["id"] == rec.get("beat") and t < rec["t0"] < sentence_end:
+                    next_wi = next((n for n in range(wi + 1, beat["w1"]) if self.words[n]["s"] >= rec["t0"]), wi)
+                    found.append((sub, next_wi, rec["t0"], sent_key, sentence_end))
+            unique_subjects = {sub.get("id"): sub for sub in mentioned}.values()
+            for sub in unique_subjects:
+                if not sub.get("strip") or sub.get("kind") in ("idea", "text"):
+                    continue
+                for name in [sub.get("name"), *_aliases(sub)]:
+                    name_words = VC.tokens(name)
+                    if not name_words:
+                        continue
+                    for name_wi in range(beat["w0"], beat["w1"] - len(name_words) + 1):
+                        if [norm(w["w"]) for w in self.words[name_wi:name_wi + len(name_words)]] == name_words:
+                            name_t = self.words[name_wi]["s"]
+                            if rec["t0"] <= name_t < t1:
+                                name_events.append((sub, name, name_wi, name_t, beat["end"]))
+
+        # A shorter alias inside a longer spoken name is not a second introduction.
+        name_events = [event for event in name_events if not any(
+            other[0].get("id") == event[0].get("id") and other[2] <= event[2]
+            and other[2] + len(VC.tokens(other[1])) >= event[2] + len(VC.tokens(event[1]))
+            and len(VC.tokens(other[1])) > len(VC.tokens(event[1])) for other in name_events)]
+        name_events.sort(key=lambda event: (event[2], -len(VC.tokens(event[1]))))
+        if not found and not name_events:
+            return
+
+        asset = SB.primary_slot(shot)[1]
+        info = self.info(self.main) or {}
+        regions = info.get("regions") or {}
+
+        def keys_of_param(cam_param):
+            raw = (shot.get("params") or {}).get(cam_param) if isinstance(shot.get("params"), dict) else None
+            if not isinstance(raw, list) or not raw:
+                return None
+            out = []
+            try:
+                for k in raw:
+                    out.append((self.tm.resolve(k["at"], rec["t0"], t1), float(k["cx"]), float(k["cy"]), float(k["zoom"]), k.get("ease") or "linear"))
+            except (KeyError, ValueError, TypeError, AnchorError):
+                return None
+            return out if all(b[0] > a[0] for a, b in zip(out, out[1:])) else None
+
+        def subject_visible(sub, t):
+            return VC.subject_visible_at(
+                shot, (rec["t0"], t1), t, sub,
+                main=self.main, assets=self.assets, subjects=subjects,
+                bundle=self.bundle, keys_fn=keys_of_param,
+                primary_asset=asset, project_dir=self.inp.project_dir,
+            ) is True
+
+        visible = [row for row in found if subject_visible(row[0], row[2])]
+        overlays = shot.get("overlays") or []
+
+        to_emit = []
+        planned_keys = set()
+        for sub, name, name_wi, name_t, beat_end in name_events:
+            sub_key = sub.get("id") or tuple(VC.tokens(sub.get("name")))
+            if sub_key in names_seen or sub_key in planned_keys or not subject_visible(sub, name_t):
+                continue
+            planned_keys.add(sub_key)
+            to_emit.append((sub, name, name_wi, name_t, beat_end, sub_key))
+
+        borrowed_single = asset != self.main and shot.get("technique") not in ("LAY-01", "X-CMP-01")
+        for idx, (sub, name, name_wi, name_t, beat_end, sub_key) in enumerate(to_emit):
+            next_name = next((ev[3] for ev in to_emit[idx + 1:] if ev[3] > name_t), t1)
+            end_t = min(t1, next_name) if borrowed_single else min(t1, next_name, max(beat_end, name_t + 3.2))
+            dur = _bounded_duration(name_t, end_t)
+            if dur < 0.05:
+                continue
+            obj = self.build_overlay(rec["zone"], rec["n"], 0,
+                                     {"technique": "X-ANN-01", "params": {"text": name, "sub": sub.get("sub") or ""}}, shot,
+                                     check_narration=False)
+            if obj:
+                used = {o.get("id") for o in overlays}
+                num = 1
+                while "o%d" % num in used:
+                    num += 1
+                obj.update(id="o%d" % num, start={"w": name_wi, "off": 0.0, "text": self.words[name_wi]["w"]}, dur=dur)
+                overlays.append(obj)
+                names_seen.add(sub_key)
+
+        can_point = (asset == self.main and shot.get("technique") not in ("LAY-01", "X-CMP-01"))
+        cam_keys = keys_of_param("camera") if can_point else None
+        if can_point and not cam_keys and info.get("w") and info.get("h"):
+            cam_keys = [(rec["t0"], float(info["w"]) / 2.0, float(info["h"]) / 2.0, 0.955 * 1080.0 / float(info["h"]), "linear")]
+        pointer_seen = set()
+        for sub, wi, t, sent_key, sentence_end in visible:
+            shot_region = next((v.get("region") for v in (shot.get("slots") or {}).values()
+                                if isinstance(v, dict) and v.get("asset") == self.main and v.get("region")), None)
+            places = sorted(subject_places(sub), key=lambda p: p.get("region") != shot_region)
+            region = next((p["region"] for p in places if p.get("region") and
+                           VC.subject_visible_at(shot, (rec["t0"], t1), t, {**sub, "where": p},
+                               main=self.main, assets=self.assets, subjects=subjects, bundle=self.bundle,
+                               keys_fn=keys_of_param, primary_asset=asset, project_dir=self.inp.project_dir) is True), None)
+            pointer_key = (sub.get("id"), sent_key)
+            if pointer_key in pointer_seen:
+                continue
+            pointer_seen.add(pointer_key)
+            defs = []
+            if region and can_point and cam_keys:
+                reg = regions.get(region) or {}
+                cx, cy, z = VC.camera_at(cam_keys, t)
+                multiple = len(sentence_subjects.get(sent_key, set())) > 1
+                small = all(k in reg for k in ("x", "y", "rx", "ry")) and VC.is_small_on_screen(
+                    reg["x"], reg["y"], reg["rx"], reg["ry"], cx, cy, z, info.get("w"), info.get("h"), self.box_for(info))
+                if multiple:
+                    defs.append(("AN-01", {"at": region}))
+                elif sub.get("kind") != "person" and small:
+                    defs.append(("HI-01", {"at": region}))
+            for tid, params in defs:
+                dur = _bounded_duration(self.words[wi]["s"] + round(t - self.words[wi]["s"], 4), min(t1, sentence_end))
+                if dur < 0.05:
+                    continue
+                obj = self.build_overlay(rec["zone"], rec["n"], 0, {"technique": tid, "params": params}, shot)
+                if obj:
+                    used = {o.get("id") for o in overlays}
+                    num = 1
+                    while "o%d" % num in used:
+                        num += 1
+                    start_anchor = {"w": wi, "off": round(t - self.words[wi]["s"], 4), "text": self.words[wi]["w"]}
+                    obj.update(id="o%d" % num, start=start_anchor, dur=dur)
+                    if tid == "AN-01":
+                        obj["params"]["hold_s"] = max(0.0, obj["dur"] - float(obj["params"].get("draw_s") or 0) - float(obj["params"].get("fade_s") or 0))
+                    overlays.append(obj)
+        shot["overlays"] = overlays
+
     # ---------------------------------------------------------------- the channel identity
     def apply_identity(self, doc: dict, origin: list) -> tuple[dict, dict | None]:
         """The document in the identity style of the project (the saved storyboard's choice, else the style's default).
@@ -879,8 +1432,9 @@ class _Compiler:
         if self.edit or cfg is None:
             return doc, None
         style_id = ID.chosen_style(self.inp.current, self.bundle.style) or cfg.default_style
-        new, report = ID.apply_identity(doc, style_id, self.bundle.style, self.tm, {"title": self.inp.title, "main_asset": self.main},
-                                        defaults=self.bundle.param_defaults)
+        new, report = ID.apply_identity(doc, style_id, self.bundle.style, self.tm,
+                                        {"title": self.inp.title, "main_asset": self.main, "picks": self.inp.picks},
+                                        defaults=self.bundle.param_defaults, project_dir=self.inp.project_dir)
         for o, a, b in zip(origin, doc["shots"], new["shots"]):
             o["technique"] = b.get("technique")
             before = {ov.get("id"): m for ov, m in zip(a.get("overlays") or [], o["ov_map"])}
@@ -890,7 +1444,7 @@ class _Compiler:
     # ---------------------------------------------------------------- panelbox: the camera stays on the painted surface
     def fit_to_box(self, doc: dict, origin: list) -> list:
         """Move or tighten, IN PLACE, every camera key of a shot on the main painting that would show more than 1% of its frame outside the painted area of the
-        picture (`bti.media.contentbox.fit_frame`: the zoom is raised only as far as the frame needs to fit the box, the centre moved to the nearest point inside it;
+        picture (`bti.identity.fit_camera_to_box`: the zoom is raised only as far as the frame needs to fit the box, the centre moved to the nearest point inside it;
         a key that holds the whole painting is the pull-back and stays). A locked shot and a shot the compiler keeps (outside the scope of an edit) are never touched.
         -> one warning per shot that was changed, which says what the model wrote and what the compiler made of it."""
         a = (doc.get("assets") or {}).get(self.main)
@@ -905,19 +1459,14 @@ class _Compiler:
             cam = (s.get("params") or {}).get("camera") if isinstance(s.get("params"), dict) else None
             if not isinstance(cam, list) or SB.primary_slot(s)[1] != self.main:
                 continue
-            moved = []
-            for n, k in enumerate(cam):
-                if not (isinstance(k, dict) and all(isinstance(k.get(f), (int, float)) and not isinstance(k.get(f), bool) for f in ("cx", "cy", "zoom")) and k["zoom"] > 0):
-                    continue
-                share = CB.outside_share(box, k["cx"], k["cy"], k["zoom"])
-                cx, cy, z = CB.fit_frame(box, k["cx"], k["cy"], k["zoom"])
-                if (cx, cy, z) != (k["cx"], k["cy"], k["zoom"]):
-                    moved.append("key %d showed %.0f%% outside (centre %.0f, %.0f, zoom %.3g) and is now centre %.0f, %.0f, zoom %.3g" % (n + 1, share * 100, k["cx"], k["cy"], k["zoom"], cx, cy, z))
-                    k["cx"], k["cy"], k["zoom"] = cx, cy, z
+            fitted, moved = ID.fit_camera_to_box(a, cam, self.inp.project_dir, box=box)
             if moved:
+                s["params"]["camera"] = fitted
+                desc = ["key %d showed %.0f%% outside (centre %.0f, %.0f, zoom %.3g) and is now centre %.0f, %.0f, zoom %.3g"
+                        % (m["index"] + 1, m["share"] * 100, *m["from"], *m["to"]) for m in moved]
                 out.append(S.problem("frame_moved_into_painting", o["chapter"], o["n"],
                                      "the camera of this shot (%s) went past the painted area of the main painting (x %d to %d, y %d to %d of the picture; what is outside it is the black ground of the "
-                                     "photograph, or the matte past the picture's edge) and the compiler moved it back: %s. Aim the camera inside the painted area, or zoom in." % (s.get("id"), box[0], box[2], box[1], box[3], "; ".join(moved)),
+                                     "photograph, or the matte past the picture's edge) and the compiler moved it back: %s. Aim the camera inside the painted area, or zoom in." % (s.get("id"), box[0], box[2], box[1], box[3], "; ".join(desc)),
                                      field="params.camera", level="warn"))
         return out
 
@@ -996,6 +1545,7 @@ def _run(c: _Compiler, degrade: bool, draw: bool, max_passes: int) -> CompileRes
     recs, zones = c.plan(degrade)
     recs = c.apply_locked(recs, zones)
     recs.sort(key=lambda r: r["t0"])
+    recs = c.ensure_borrowed_duration(recs)
     # shots closer than the minimum length are not allowed: the later one is dropped, and the agent is told
     keep = []
     for i, r in enumerate(recs):
@@ -1021,9 +1571,21 @@ def _run(c: _Compiler, degrade: bool, draw: bool, max_passes: int) -> CompileRes
         doc, origin, build_issues = c.build_doc(recs)
         doc, identity_report = c.apply_identity(doc, origin)
         c.base_issues += c.fit_to_box(doc, origin)                  # panelbox: no camera key of a shot on the main painting stays outside its painted area
+        if not c.edit:
+            by_id = {r["id"]: r for r in recs}
+            names_seen = set()
+            for shot, source in zip(doc.get("shots") or [], origin):
+                rec = by_id.get(source["id"])
+                if not rec or rec["kind"] != "agent" or rec.get("verbatim"):
+                    continue
+                before = {id(ov): m for ov, m in zip(shot.get("overlays") or [], source["ov_map"])}
+                c._subject_overlays(shot, rec, source["t1"], names_seen)
+                c._borrowed_caption(shot, rec, source["t1"])
+                source["ov_map"] = [before.get(id(ov)) for ov in shot.get("overlays") or []]
         mapped: list = []
         errs_engine = c.eng.validate(doc)
-        mapped += [c.map_issue(i, origin) for i in errs_engine]
+        mapped += [c.map_issue(i, origin) for i in errs_engine
+                   if not (i.get("code") == "outside_picture_dropped" and (i.get("args") or {}).get("beat") in c._dropped_beats)]
         drawn = False
         if draw and not any(i["level"] == "error" for i in errs_engine):
             mapped += [c.map_issue(i, origin) for i in c.eng.draw_check(doc)]
@@ -1097,11 +1659,14 @@ def summary_text(result: CompileResult, limit: int = 40) -> str:
     """The issues as lines for the agent (`check`) and for repair turns: errors first, then warnings."""
     errs, warns = result.errors, result.warnings
     lines = []
+    pointfix = {"subject_not_on_screen", "name_not_shown", "small_detail_not_lit", "highlight_nothing_to_dim", "text_too_brief", "camera_off_region", "thing_arrives_late", "strip_without_light", "year_already_on_screen", "outside_on_painting", "outside_picture_brief", "outside_picture_dropped"}
     for tag, items in (("ERROR", errs), ("warning", warns)):
-        for i in items[:limit]:
+        required = [i for i in items if i["code"] in pointfix] if tag == "warning" else []
+        rest = [i for i in items if i["code"] not in pointfix] if tag == "warning" else items
+        for i in required + rest[:limit]:
             lines.append("%s %s: %s" % (tag, i["code"], i["message"]))
-        if len(items) > limit:
-            lines.append("... and %d more %s" % (len(items) - limit, tag.lower() + "s"))
+        if len(rest) > limit:
+            lines.append("... and %d more %s" % (len(rest) - limit, tag.lower() + "s"))
     head = "%d error(s), %d warning(s)." % (len(errs), len(warns))
     if not result.drawn and errs:
         head += " The draw check was skipped until the errors are fixed."

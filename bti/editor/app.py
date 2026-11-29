@@ -113,6 +113,12 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
     async def _api_error(request: Request, e: ApiError):
         return reply(request, {"detail": e.detail, **e.extra}, e.status)
 
+    from bti.deploy_guard import DeployBusy
+
+    @app.exception_handler(DeployBusy)
+    async def _deploy_busy(request: Request, e: DeployBusy):
+        return reply(request, {"detail": "A deploy is in progress; wait for it to finish.", "code": "project_busy"}, 409)
+
     @app.exception_handler(DataError)
     async def _data_error(request: Request, e: DataError):
         # the project's own data is unusable (missing or corrupt timing, unknown style...): the page can show the message
@@ -295,7 +301,10 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
             resolved = p.resolve()
             issues = p.validate()
             timing = p.timing()
-        return {"storyboard": resolved, "timing": timing, "issues": issues, "rev": compute_rev(sb),
+        from bti.draft.review import issues_for
+        rev = compute_rev(sb)
+        issues += issues_for(pdir(pid), rev)
+        return {"storyboard": resolved, "timing": timing, "issues": issues, "rev": rev,
                 "render_key": render_key(pid)}
 
     def save_result(pid: str, p) -> dict:
@@ -522,6 +531,10 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
         actor = gate_actor(pdir(pid), "storyboard", body)
         p = project(pid)
         with slock(pid):
+            from .pipeline_api import project_meta
+            from .state_api import visual_composition_needs
+            if project_meta(pdir(pid), strict=True).get("pipeline", "legacy") == "visual" and visual_composition_needs(pdir(pid)):
+                raise ApiError(422, "Hãy sửa kịch bản hình và tạo lại storyboard trước khi duyệt.", code="validation_failed")
             saved = saved_storyboard(pid)
             cur = compute_rev(saved)
             if rev != cur:
@@ -934,6 +947,21 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
                         raise ApiError(409, "timing has changed or is unavailable; re-run edit", code="stale", current_rev=cur_rev)
             elif body.get("base_rev") is not None and body["base_rev"] != cur_rev:
                 raise ApiError(409, "a storyboard was saved in the meantime; open the proposal again", code="stale", current_rev=cur_rev)
+            from bti.editor.state_api import _try, storyboard_old_narration
+            old_narration = prop_id.startswith("draft_") and body.get("accept") == "all" and body.get("base_rev") == cur_rev and _try(lambda: storyboard_old_narration(pdir(pid), saved), False)
+            if old_narration:
+                # Only a fresh draft made after this storyboard may replace it.
+                from bti.draft import run as draft_run
+                draft = draft_run.state(pdir(pid))
+                prop_path = pdir(pid) / "proposals" / (prop_id + ".json")
+                if (draft.get("state") != "done" or draft.get("proposal") != prop_id
+                        or prop_path.stat().st_mtime_ns <= (pdir(pid) / "storyboard.json").stat().st_mtime_ns):
+                    raise ApiError(409, "a fresh draft is required", code="stale")
+                new = prop_mod.adopt(doc["storyboard"])
+                out = commit(pid, p, new)
+                from bti.draft.thread import record_acceptance
+                record_acceptance(pdir(pid), prop_id, "applied")
+                return {**out, "applied": ["first_draft"], "skipped_locked": []}
             new, applied, skipped = prop_mod.apply(saved, doc["storyboard"], body.get("accept"))
             if not applied:
                 out = save_result(pid, p)
@@ -957,11 +985,24 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
     app.include_router(longjob_router)
     app.include_router(voice_router)
     app.include_router(picks_router)
+    from bti.visual.api import router as visual_router; app.include_router(visual_router)  # visualdoc
+    # pipewire: review2 provides these routers when its modules are integrated.
+    import importlib.util
+    if importlib.util.find_spec("bti.visual.edit") is not None:
+        from bti.visual.edit import router as visual_edit_router
+        app.include_router(visual_edit_router)
+    if importlib.util.find_spec("bti.visual.review") is not None:
+        from bti.visual.review import router as visual_review_router
+        app.include_router(visual_review_router)
+    from bti.compose.api import router as compose_router; app.include_router(compose_router)  # composer
+    from .tighten_api import router as tighten_router; app.include_router(tighten_router)
     app.include_router(draft_router)
     app.include_router(export_router)
     app.include_router(settings_router)
     from bti.output.api import router as _output_router              # outfolder: POST .../output/build, GET .../output
     app.include_router(_output_router)
+    from bti.scorecard.api import router as _scorecard_router        # scorecard: GET .../scorecard, POST .../scorecard/make
+    app.include_router(_scorecard_router)
     from .agent_api import make_router as _agent_router              # which agent works on a project (step select)
     app.include_router(_agent_router(pdir=pdir))
     from .identity_api import make_router as _identity_router        # opening, channel-name beat and chapter marks (needs this app's save path)
@@ -972,6 +1013,9 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
     app.include_router(_retime_router(root, pdir=pdir, project=project, saved_storyboard=saved_storyboard, commit=commit, slock=slock,
                                       load_style=lambda sid: engine.load_style(sid).get("style") or {}))
     # titlestep: the video's title (GET/PUT .../title, POST .../title/generate; the package is bti/title/); it also registers how a new title reaches an existing storyboard
+    from .music_api import make_router as _music_router
+    app.include_router(_music_router(pdir=pdir))
+
     from .title_api import make_router as _title_router
     app.include_router(_title_router(root, pdir=pdir, project=project, saved_storyboard=saved_storyboard, commit=commit, slock=slock,
                                      load_style=lambda sid: engine.load_style(sid).get("style") or {}))

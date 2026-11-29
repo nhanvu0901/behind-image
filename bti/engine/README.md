@@ -198,8 +198,9 @@ Contract and numbers: `docs/design/2026-11-18-identity-raking-light.md` (section
 |---|---|---|---|
 | `ID-OPEN-01` | overlay | raking | the opening: black, the picture rises to `floor`, a band of light sweeps across and leaves it at `wake`, then 100 % (nominal 9.0 s) |
 | `ID-LABEL-01` | overlay | raking | two-line artwork label bottom left, no strip, soft shadow (4.5 s) |
-| `ID-BRAND-01` | base | raking | the channel name written by a band over the dimmed picture (5.0 s) |
-| `ID-BRAND-03` | base | raking | the channel name written by a band, then a second sweep writes the video's title (italic) and a small line under it; the name stays (9.1 s, 4.5 s with no lines) |
+| `ID-BRAND-01` | base | raking (earlier) | the channel name written by a band over the dimmed picture (5.0 s) |
+| `ID-BRAND-03` | base | raking (earlier) | the channel name written by a band, then a second sweep writes the video's title (italic) and a small line under it; the name stays (9.1 s, 4.5 s with no lines) |
+| `ID-BRAND-04` | base | raking | raking light sweep revealing surface relief and cut-letter bevels on the channel name, resting on a target region (`variant="B"` two-move handheld lamp path default, 9.1 s; `A` and `C` selectable) |
 | `ID-MARK-01` | base | raking | one chapter-mark line written by a band, then the picture is released (3.2 s) |
 | `ID-OPEN-02` | overlay | dim | the frame dims, the title (italic) and a small "ARTIST · YEAR" line fade in, then out (5.0 s) |
 | `ID-BRAND-02` | base | dim | the channel name fades in over the dimmed picture, then out (4.0 s) |
@@ -307,6 +308,12 @@ Three base techniques, each the approved moving mock-up (`docs/design/mock/2026-
 `docs/design/2026-11-18-explainer-components.md` sections 2 to 5. Dark ground `#131519`, text `#E9E2D0`, hairlines `#8D877A` (2 px for the axis and stalks, 3.2 px for the connectors),
 second lines and edge labels at 72 percent, sizes as cap heights of the bundled EB Garamond. The agent gives data only; the technique solves the layout. Report with the numbers:
 `docs/qa/FIX_comp_base.md`. Stills, timings and the preview clips: `python tools/explain_base/render_examples.py stills OUTDIR | timing | preview`.
+
+## Main-painting frame rule and framing viewer checks (`bti/engine/viewchecks.py`)
+
+- `region_frame(region, w, h, box)` computes `(cx, cy, zoom)` for a named region on the main painting: centred on the region centre, making the region take `FRAME_FILL` (`0.62`) of the frame's width or height (whichever is reached first), capped at `SHARP_ZOOM` (`2.0`, or `SMALL_PICTURE_MAX_ZOOM` for images with long side `< 1000 px`), never below whole-painting fit, and clamped inside `content_box` (on a small stored picture whose tight fit would pass the sharp limit the frame stays in the matte band with `MATTE_HEADROOM` = 1.04 to spare, so a later 3 % drift does not leave the band).
+- `camera_off_region` warns when at shot end a main-painting shot pointing at a named region (`slots.image.region` or unique beat detail pick) leaves the region box outside the frame (tolerance `REGION_IN_TOL_PX = 1.0`).
+- `thing_arrives_late` warns when that region stays wholly inside the frame for less than `2.0 s` and less than `55%` of the shot duration.
 
 * **`TIME-01`** (`items`: `date` a whole year, negative for BC, `label`, `side` auto|up|down, `at`, `accent`; `from`, `to` as text, empty = the items' range with one year of margin; `tick_every`
   0 = automatic; `focus_s`, `dim_to`, `cap_pct`). The axis grows from the left over 0.8 s (ease in and out), ticks fade in (staggered), a stalk grows over 0.35 s from its `at` (ease out), the year fades in from
@@ -484,3 +491,19 @@ ffmpeg -f concat -safe 0 -i list.txt -c copy full.mp4                           
 `--quality preview` (default; 640 px, 15 fps) uses `-preset veryfast -crf 27`; `final` uses `-preset medium -crf 15 -pix_fmt yuv420p -g 60`. Frame i is drawn at `t = i/fps` for
 `i in range(round(t0*fps), round(t1*fps))` (half-open), so parts that share a boundary are frame-exact and gap-free. `--threads N` sets ffmpeg and OpenCV threads. Progress lines (`progress 35%`)
 go to stdout every 5 %. Only `ffmpeg` on PATH is needed; no platform-specific paths. Python: `Project.render_range(t0, t1, out, width, fps, on_progress, quality="preview", threads=None)`.
+
+The viewer checks `small_detail_not_lit`, `highlight_nothing_to_dim` and
+`text_too_brief` warn when a small named region has no pointer, a spotlight
+leaves too little of the frame outside its ellipse, or text cannot be read in
+its fully visible window. The detail check uses the picks' `kinds`; older
+projects without kinds are not judged for this check. `KEY-01` plans its
+label times at draw time so saved and retimed storyboards receive the same
+reading-time treatment.
+
+A text needs 1.5 s fully visible for up to three words, plus 0.3 s per
+additional word, capped at 4.0 s. A `KEY-01` label that would miss that window
+is planned earlier, with its earlier neighbours moved only as needed to keep
+0.25 s between labels and none moved before the overlay starts. If the overlay
+itself is too short, `text_too_brief` reports the remaining deficit.
+
+`X-ANN-01` accepts an optional `sub` string. It draws the same smaller second line as `X-ANN-02`; an absent or empty `sub` preserves the original one-line rendering.

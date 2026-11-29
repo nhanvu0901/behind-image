@@ -22,13 +22,13 @@ CHAPTERS
 ## c01 COLD OPEN
 ROLE: cold_open
 CARD: no
-BUDGET: 190
+BUDGET: 120
 PURPOSE: what this chapter does for the argument
 FACTS: f01, f03
-SHOW: D2; the inscription above the mirror
+SHOW: D2; the distant mountain peaks
 
-## c02 THE MERCHANT CITY
-ROLE: chapter
+## c02 WHO THEY ARE
+ROLE: ground
 CARD: yes
 BUDGET: 260
 PURPOSE: ...
@@ -41,25 +41,25 @@ TARGET WORDS: 2000
 
 Rules:
 - A fact line has four parts separated by |, in this order: id, certainty (established, likely or disputed), the source paragraph ids separated by commas, the claim. A fifth part starting with "conflict:" is added only when sources disagree.
-- Chapter ids are c01, c02, ... in order. ROLE is cold_open, chapter or closing. CARD is yes or no (yes means the video shows a chapter card). The first chapter is the cold open and the last is the closing.
+- Chapter ids are c01, c02, ... in order. ROLE is cold_open, ground, chapter or closing. CARD is yes or no (yes means the video shows a chapter card). The first chapter is the cold open, the second is the ground and the last is the closing.
 - SHOW lists what the camera can point at: named details (D1, D2, ...) from the brief, or plain words.
 - Budgets are words of narration and must add up to about TARGET WORDS. A budget is a ceiling: the narration may not pass it.
 - NOTE lines (none, or at most three, each one sentence, written after the last chapter) are for the owner and nobody else: the owner reads them with the checks of the outline, and the narrator never sees them. A fact, a conflict and a purpose hold no remark to the owner and no instruction.
 <!-- section:script -->
 OUTPUT LAYOUT FOR THE NARRATION
 
-Write plain text, not JSON, no tables, no code fences, no preface. Put a line that says exactly FINAL SCRIPT first, then the chapters.
+Write plain text, not JSON, not a table, no code fences, no preface. Put a line that says exactly FINAL SCRIPT first, then the chapters.
 
 FINAL SCRIPT
 
 ## c01 COLD OPEN
 Paragraph of narration, one to three sentences, exactly as it will be spoken.
->> facts: f03, f07 | show: the convex mirror; the inscription above it
+>> facts: f03, f07 | show: the open window; the signature on the table
 
 Next paragraph.
 >> facts: f02 | show: the whole painting
 
-## c02 THE MERCHANT CITY
+## c02 THE SETTING
 ...
 
 Rules:

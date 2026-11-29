@@ -87,7 +87,10 @@ test('validation issues are Vietnamese sentences (the dialog of U1-002)', () => 
 });
 test('every code the server can raise has a Vietnamese sentence', () => {
   const codes = ['no_thesis', 'no_chapters', 'duplicate_chapter', 'chapter_no_title', 'chapter_no_budget', 'duplicate_fact', 'fact_no_source', 'unknown_source_id', 'disputed_no_conflict', 'unknown_fact', 'fact_unused', 'no_hook_choice', 'budget_sum', 'outline_missing', 'outline_not_approved', 'outline_stale', 'chapter_missing', 'empty_chapter', 'chapter_order', 'unknown_chapter', 'empty_beat', 'markup_in_text', 'spoken_chars', 'beat_too_long', 'no_show', 'words_under', 'words_off_target', 'chapter_off_budget', 'length', 'source_share', 'overlap', 'chapter_by_position', 'chapter_twice', 'meta_orphan', 'no_chapter_lines', 'preamble_dropped', 'chapter_empty', 'budget_defaulted', 'no_facts', 'hook_defaulted', 'long_sentence', 'sentence_median',
-    /* worker fixscript */ 'source_author_named', 'source_talk', 'fact_for_owner', 'outline_note'];
+    /* worker fixscript */ 'source_author_named', 'source_talk', 'fact_for_owner', 'outline_note',
+    /* worker saytwice */ 'fact_in_too_many_chapters', 'fact_said_too_often', 'return_same_words', 'sentence_repeated',
+    /* worker voiceplain */ 'attribution_phrase',
+    /* worker stalechap */ 'chapter_not_in_outline'];
   for (const code of codes) { const t = issueText({ code, message: 'x', chapter: 'c01', fact: 'f01', beat: 'b1' }); assert.ok(!t.generic, code); assert.ok(isVietnamese(t.text) || /\d|c01|f01|b1/.test(t.text), code); }
 });
 test('failed model jobs', () => {
@@ -177,4 +180,41 @@ test('the new script checks: a sentence in Vietnamese that carries what was foun
   const n = issueText({ level: 'warning', code: 'outline_note', note: 1, message: 'Note for the owner: The paragraph HOD-04 seems to describe another painting.' });
   assert.ok(isVietnamese(n.text) && /HOD-04 seems to describe another painting/.test(n.text) && !/Note for the owner/.test(n.text));
   assert.match(issueText({ code: 'long_sentence', beat: 'b0147', message: 'Beat b0147 in c07 has a sentence with 26 words (more than 25); split it.' }).text, /26 từ.*trên 25 từ/);
+});
+
+test('cold-open check issues format clean Vietnamese sentences', () => {
+  const cases = [
+    ['cold_open_missing_name', { chapter: 'c01', missing: ['title', 'artist'] }],
+    ['cold_open_late_name', { chapter: 'c01', late: ['artist'], max_words: 72 }],
+    ['cold_open_first_line_long', { chapter: 'c01', beat: 'b0001', words: 36, max: 25 }],
+    ['cold_open_no_early_turn', { chapter: 'c01', max_words: 72 }],
+    ['cold_open_no_closing_question', { chapter: 'c01', beat: 'b0005' }],
+    ['cold_open_roadmap', { chapter: 'c01', beat: 'b0001', found: ['in this video'] }],
+    ['cold_open_word_count', { chapter: 'c01', words: 149, min: 60, max: 145 }],
+  ];
+  for (const [code, args] of cases) {
+    const res = issueText({ level: 'warning', code, chapter: args.chapter, beat: args.beat, args });
+    assert.ok(isVietnamese(res.text) && !res.generic, `${code} -> ${res.text}`);
+  }
+});
+
+test('attribution_phrase formats clean Vietnamese sentence with beat id and found phrases', () => {
+  const res = issueText({
+    level: 'warning',
+    code: 'attribution_phrase',
+    chapter: 'c02',
+    beat: 'b0012',
+    found: ['one reading', 'historians'],
+    message: 'Beat b0012 in c02 attributes a claim.',
+  });
+  assert.ok(isVietnamese(res.text) && !res.generic);
+  assert.match(res.text, /b0012/);
+  assert.match(res.text, /"one reading", "historians"/);
+});
+
+// worker stalechap
+test('chapter_not_in_outline formats clean Vietnamese sentence with chapter id', () => {
+  const res = issueText({ level: 'error', code: 'chapter_not_in_outline', chapter: 'c09', args: { chapter: 'c09' }, message: 'Chapter c09 CLOSING is not in the outline.' });
+  assert.ok(isVietnamese(res.text) && !res.generic);
+  assert.match(res.text, /c09/);
 });

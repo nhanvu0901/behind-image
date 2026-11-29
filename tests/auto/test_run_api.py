@@ -14,9 +14,9 @@ EXPECTED = {
     "outline_waiting": (["outline.approve", "narration.generate", "narration.approve", "voice.generate"], "nothing_to_do"),
     "narration_approved": (["voice.generate"], "nothing_to_do"),
     "voiced": ([], "nothing_to_do"),
-    "picks_approved": (["draft.start", "proposal.apply", "storyboard.approve", "export.start"], "exported"),
-    "proposal_waiting": (["proposal.apply", "storyboard.approve", "export.start"], "exported"),
-    "drafted": (["storyboard.approve", "export.start"], "exported"),
+    "picks_approved": (["draft.start", "proposal.apply", "storyboard.review", "storyboard.approve", "export.start"], "exported"),
+    "proposal_waiting": (["proposal.apply", "storyboard.review", "storyboard.approve", "export.start"], "exported"),
+    "drafted": (["storyboard.review", "storyboard.approve", "export.start"], "exported"),
     "storyboard_approved": (["export.start"], "exported"),
     "exported": ([], "exported"),
 }
@@ -42,7 +42,7 @@ def test_the_stages_are_the_ones_expected_here():
 
 
 @pytest.mark.parametrize("stage", STAGES)
-def test_from_every_stage_it_takes_the_expected_actions_in_order_and_ends_as_expected(client, world, stage):
+def test_from_every_stage_it_takes_the_expected_actions_in_order_and_ends_as_expected(client, world, stage, saytwice_fake_writer):
     world.build(stage)
     set_auto(client, enabled=True)
     job, run = run_to_end(client)
@@ -56,7 +56,18 @@ def test_from_every_stage_it_takes_the_expected_actions_in_order_and_ends_as_exp
         assert run["outcome"] == "done" and state(client)["steps"][-1]["state"] == "done"
 
 
-def test_a_whole_project_from_the_first_step_to_the_export_once_the_pictures_are_there(client, world):
+@pytest.fixture
+def saytwice_fake_writer(monkeypatch):
+    # worker saytwice: the synthetic writer repeats filler; these tests exercise later pipeline stages.
+    # The three real gate decisions are covered in test_script_checks.py.
+    from bti.script import validate, generate
+    monkeypatch.setattr(validate, "repetition_issues", lambda *args: [])
+    # worker ground: this synthetic writer repeats ground facts too; gate behavior has its own test.
+    monkeypatch.setattr(validate, "ground_repetition_issues", lambda *args: [])
+    monkeypatch.setattr(generate, "repetition_repairs", lambda *args: {})
+
+
+def test_a_whole_project_from_the_first_step_to_the_export_once_the_pictures_are_there(client, world, saytwice_fake_writer):
     """A project at the start: the run stops where the pictures are needed; the owner picks; the next run goes on to the end."""
     world.build("new")
     set_auto(client, enabled=True)
@@ -67,7 +78,7 @@ def test_a_whole_project_from_the_first_step_to_the_export_once_the_pictures_are
     make_picks(client)
     world.flags["picks_ok"] = True
     _, second = run_to_end(client)
-    assert actions_of(second) == ["draft.start", "proposal.apply", "storyboard.approve", "export.start"] and second["reason"] == "exported"
+    assert actions_of(second) == ["draft.start", "proposal.apply", "storyboard.review", "storyboard.approve", "export.start"] and second["reason"] == "exported"
     assert second["id"] != first["id"]
 
 
@@ -190,8 +201,8 @@ def test_the_step_limit(client, world):
     job, run = run_to_end(client, max_steps=2)
     assert actions_of(run) == ["draft.start", "proposal.apply"] and run["outcome"] == "limit" and run["reason"] == "step_limit"
     assert result_of(job)["steps_taken"] == 2 and job["state"] == "done"
-    _, more = run_to_end(client, max_steps=2)                                                      # and it goes on from there
-    assert actions_of(more) == ["storyboard.approve", "export.start"] and more["reason"] == "exported"
+    _, more = run_to_end(client, max_steps=3)                                                      # and it goes on from there
+    assert actions_of(more) == ["storyboard.review", "storyboard.approve", "export.start"] and more["reason"] == "exported"
 
 
 def test_until_a_step(client, world):
@@ -292,7 +303,7 @@ def test_the_run_log_is_a_file_of_the_project_and_the_list_says_the_same(client,
     assert on_disk["schema"] == "bti.autorun/1" and on_disk["steps"][0]["action"] == "export.start" and on_disk["ended"] and on_disk["outcome"] == "done"
     items = client.get(P + "/auto/runs").json()["items"]
     assert len(items) == 1 and items[0]["id"] == started["run_id"] and items[0]["state"] == "finished" and items[0]["steps_taken"] == 1
-    assert items[0]["outcome"] == "done" and items[0]["sentence"] == "Xong: video đã được xuất." and "steps" not in items[0]
+    assert items[0]["outcome"] == "done" and items[0]["sentence"] == "Xong: video đã được xuất. Không có nhạc; video dùng giọng đọc." and "steps" not in items[0]
     assert items[0]["link"] == "#/project/arn/export"
     assert client.get(P + "/auto/runs/20200101-000000-0000").status_code == 404
     assert client.get(P + "/auto/runs/..%2F..%2Fproject").status_code in (404, 422)

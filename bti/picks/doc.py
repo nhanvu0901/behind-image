@@ -59,6 +59,7 @@ OUTSIDE_KINDS = ("outside", "compare")       # the kinds whose line needs a pict
 MAX_KINDS = 2
 MAX_MISSING = 10
 MISSING_WHAT_MAX = 160
+THING_MAX = 120
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
 
@@ -109,15 +110,38 @@ def _approval(a: Any) -> dict:
     return out
 
 
+def _rough(v: Any) -> list[int] | None:
+    """Four finite integers `[x0, y0, x1, y1]` (rough box in stored pixels, `x0 < x1` and `y0 < y1`), or None."""
+    if not isinstance(v, (list, tuple)) or len(v) != 4:
+        return None
+    if not all(isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) and n >= 0 for n in v):
+        return None
+    x0, y0, x1, y1 = (int(round(float(n))) for n in v)
+    return [x0, y0, x1, y1] if x1 > x0 and y1 > y0 else None
+
+
+MAX_REGIONS = 80  # Per asset, shared by typed operations and visual planning.
+
+
 def _region(r: Any) -> dict | None:
     if not isinstance(r, dict) or not all(isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool)
                                           and math.isfinite(r[k]) for k in ("x", "y")):
         return None
-    out = {"x": r["x"], "y": r["y"]}
+    out: dict[str, Any] = {"x": r["x"], "y": r["y"]}
     for k in ("rx", "ry"):
         if isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool) and math.isfinite(r[k]) and r[k] > 0:
             out[k] = r[k]
     out["label"] = _s(r.get("label"))
+    if r.get("tight") is True:
+        out["tight"] = True
+    if isinstance(r.get("thing"), str):
+        thing = " ".join(r["thing"].split())[:THING_MAX]
+        if thing:
+            out["thing"] = thing
+    if r.get("rough") is not None:
+        rb = _rough(r.get("rough"))
+        if rb is not None:
+            out["rough"] = rb
     return out
 
 
@@ -129,6 +153,22 @@ def _content_box(v: Any) -> dict | None:
         return None
     note = v.get("note") if isinstance(v.get("note"), str) and v["note"].strip() else None
     return _contentbox.record(box, v.get("how") if v.get("how") in _contentbox.HOW else "set", note)
+
+
+def caption_valid(value: Any, asset_id: str = "") -> bool:
+    """Whether a short picture label is safe to show on screen."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 60 or "\n" in value or "\r" in value:
+        return False
+    text = value.strip()
+    if text.casefold() == asset_id.strip().casefold() and asset_id.strip():
+        return False
+    if re.search(r"\.[a-z0-9]{2,5}(?:\b|$)", text, re.I):
+        return False
+    if re.search(r"\b(?:DSC|IMG)[_-]?\d+\b|\b(?:image|view)\s*#?\s*\d+\b", text, re.I):
+        return False
+    if re.fullmatch(r"(?:https?://)?(?:www\.)?[\w-]+(?:\.[\w-]+)+/?", text, re.I):
+        return False
+    return True
 
 
 def _asset(a: Any) -> dict | None:
@@ -147,6 +187,17 @@ def _asset(a: Any) -> dict | None:
     out = {"file": _s(a["file"]), "kind": "video" if a.get("kind") == "video" else "image", "title": _s(a.get("title")),
            "artist": _s(a.get("artist")), "year": _s(a.get("year")), "width": _int(a.get("width")),
            "height": _int(a.get("height")), "credit": credit, "regions": regions}
+    if isinstance(a.get("caption"), str) and a["caption"]:
+        out["caption"] = a["caption"]
+    # mapnames: map coordinates and failed lookups belong to this pool record.
+    for field in ("places", "map_missing"):
+        if isinstance(a.get(field), list):
+            out[field] = copy.deepcopy(a[field])
+    # visualdoc: preserve picture-pool metadata exactly, including an explicit null period.
+    if "shows" in a and isinstance(a["shows"], list):
+        out["shows"] = copy.deepcopy(a["shows"])
+    if "period" in a:
+        out["period"] = a["period"]
     for k in ("original_width", "original_height"):          # the source's own size, kept apart from the stored one
         if _int(a.get(k)) > 0:
             out[k] = _int(a.get(k))
@@ -180,11 +231,16 @@ def _kinds(v: Any) -> list[str]:
 
 
 def _missing(v: Any) -> list[dict]:
-    """The well-formed entries `{what, code}` of a `missing` list (at most `MAX_MISSING`)."""
+    """The well-formed entries `{what, code}` (plus optional `queries`) of a `missing` list (at most `MAX_MISSING`)."""
     out: list[dict] = []
     for m in v if isinstance(v, list) else []:
         if isinstance(m, dict) and isinstance(m.get("what"), str) and m["what"].strip() and isinstance(m.get("code"), str) and CODE_RE.fullmatch(m["code"]):
-            out.append({"what": " ".join(m["what"].split())[:MISSING_WHAT_MAX], "code": m["code"]})
+            row = {"what": " ".join(m["what"].split())[:MISSING_WHAT_MAX], "code": m["code"]}
+            qs = [" ".join(q.split())[:MISSING_WHAT_MAX] for q in (m.get("queries") if isinstance(m.get("queries"), list) else [])
+                  if isinstance(q, str) and q.strip()]
+            if qs:
+                row["queries"] = qs[:4]
+            out.append(row)
     return out[:MAX_MISSING]
 
 
@@ -204,12 +260,44 @@ def normalize(d: Any) -> dict:
         items = [x for x in (_item(i) for i in raw_items) if x is not None]
         status = b.get("status") if b.get("status") in STATUSES else ("picked" if items else "todo")
         beats[bid] = {"items": items, "status": status, "note": _s(b.get("note"))}
+        if isinstance(b.get("about"), list):
+            beats[bid]["about"] = copy.deepcopy(b["about"])
         for key, val in (("kinds", _kinds(b.get("kinds"))), ("missing", _missing(b.get("missing")))):
             if val:                                          # absent when empty: a document made before these existed keeps its revision
                 beats[bid][key] = val
     main = d.get("main_asset")
-    return {"schema": SCHEMA, "main_asset": main if isinstance(main, str) and main in assets else None,
-            "assets": assets, "beats": beats, "approval": _approval(d.get("approval"))}
+    result = {"schema": SCHEMA, "main_asset": main if isinstance(main, str) and main in assets else None,
+              "assets": assets, "beats": beats, "approval": _approval(d.get("approval"))}
+    if isinstance(d.get("subjects"), list):
+        result["subjects"] = copy.deepcopy(d["subjects"])
+    if isinstance(d.get("names"), list):
+        result["names"] = copy.deepcopy(d["names"])
+    return result
+
+
+def subject_view(d: dict) -> tuple[list[dict], dict[str, list[dict]]]:
+    """Read modern subjects or adapt an old first-presentation cast without rewriting it."""
+    if isinstance(d.get("subjects"), list):
+        return ([{**copy.deepcopy(subject), "also": copy.deepcopy(subject.get("also") or [])} for subject in d["subjects"] if isinstance(subject, dict)], {bid: copy.deepcopy(beat["about"])
+                for bid, beat in (d.get("beats") or {}).items()
+                if isinstance(beat, dict) and isinstance(beat.get("about"), list)})
+    subjects, about = [], {}
+    for i, row in enumerate(d.get("names") or [], 1):
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not isinstance(row.get("line"), str):
+            continue
+        sid = "legacy_%d" % i
+        subject = {"id": sid, "kind": "person", "name": row["name"], "also": copy.deepcopy(row.get("also") or []), "strip": True, "where": copy.deepcopy(row.get("where"))}
+        if not row.get("sure") and row.get("words"):
+            subject["sub"] = row["words"]
+        subjects.append(subject)
+        about.setdefault(row["line"], []).append({"id": sid, "words": row["name"]})
+    return subjects, about
+
+
+def subject_places(subject: dict) -> list[dict]:
+    """Normalize legacy single places and lists without changing the document."""
+    where = subject.get("where")
+    return where if isinstance(where, list) else [where] if isinstance(where, dict) else []
 
 
 def doc_problem(d: Any) -> str | None:
@@ -218,6 +306,45 @@ def doc_problem(d: Any) -> str | None:
         return "picks (object) is required"
     if "main_asset" in d and d["main_asset"] is not None and not isinstance(d["main_asset"], str):
         return "picks.main_asset must be a string or null"
+    if "names" in d:
+        if not isinstance(d["names"], list):
+            return "picks.names must be a list"
+        cast_seen = set()
+        for i, n in enumerate(d["names"]):
+            if not (isinstance(n, dict) and isinstance(n.get("name"), str) and n["name"].strip()
+                    and isinstance(n.get("also"), list) and all(isinstance(a, str) and a.strip() for a in n["also"])
+                    and isinstance(n.get("line"), str) and BEAT_ID_RE.fullmatch(n["line"])
+                    and isinstance(n.get("sure"), bool) and isinstance(n.get("words"), str)
+                    and isinstance(n.get("where"), dict) and len(n["where"]) == 1
+                    and next(iter(n["where"]), None) in ("region", "asset")
+                    and isinstance(next(iter(n["where"].values()), None), str)
+                    and next(iter(n["where"].values())).strip()):
+                return f"picks.names[{i}] must name a person, line, region or asset, certainty and words"
+            aliases = {a.strip().casefold() for a in [n["name"]] + n["also"]}
+            if cast_seen & aliases:
+                return f"picks.names[{i}] repeats a person or alias"
+            cast_seen.update(aliases)
+    subject_ids = set()
+    if "subjects" in d:
+        if not isinstance(d["subjects"], list):
+            return "picks.subjects must be a list"
+        for i, subject in enumerate(d["subjects"]):
+            if not isinstance(subject, dict):
+                return f"picks.subjects[{i}] must be an object"
+            sid, kind, name, where = (subject.get(k) for k in ("id", "kind", "name", "where"))
+            if not (isinstance(sid, str) and sid.strip() and sid not in subject_ids
+                    and kind in ("person", "thing", "place", "work", "idea", "text")
+                    and isinstance(name, str) and name.strip() and isinstance(subject.get("strip"), bool)
+                    and ("sub" not in subject or isinstance(subject["sub"], str))
+                    and ("also" not in subject or (isinstance(subject["also"], list) and all(isinstance(a, str) and a.strip() for a in subject["also"])))
+                    and (kind not in ("idea", "text") or not subject["strip"])):
+                return f"picks.subjects[{i}] needs a unique id, kind, name and strip"
+            places = subject_places(subject)
+            if where is not None and (not places or any(not (isinstance(place, dict) and len(place) == 1
+                    and next(iter(place), None) in ("region", "asset")
+                    and isinstance(next(iter(place.values()), None), str) and next(iter(place.values())).strip()) for place in places)):
+                return f"picks.subjects[{i}].where must name one or more regions or assets"
+            subject_ids.add(sid)
     assets = d.get("assets", {})
     if not isinstance(assets, dict) or len(assets) > MAX_ASSETS:
         return "picks.assets must be an object"
@@ -229,6 +356,13 @@ def doc_problem(d: Any) -> str | None:
         for f in ("title", "artist", "year"):
             if f in a and a[f] is not None and not isinstance(a[f], str):
                 return f"picks.assets.{k}.{f} must be a string"
+        if a.get("caption") not in (None, "") and not caption_valid(a["caption"], k):
+            return f"picks.assets.{k}.caption must be a short, clean picture label (at most 60 characters)"
+        # visualdoc: pool information is optional for legacy pictures.
+        if "shows" in a and (not isinstance(a["shows"], list) or any(not isinstance(v, str) or not v.strip() for v in a["shows"])):
+            return f"picks.assets.{k}.shows must be a list of nonempty cast ids"
+        if "period" in a and a["period"] not in ("then", "later", "today", None):
+            return f"picks.assets.{k}.period must be then, later, today or null"
         if a.get("content_box") is not None and _content_box(a["content_box"]) is None:
             return f"picks.assets.{k}.content_box must be an object with numbers x0 < x1 and y0 < y1"
         regions = a.get("regions", {})
@@ -239,6 +373,12 @@ def doc_problem(d: Any) -> str | None:
                 return f"region name {str(name)[:40]!r} is not valid"
             if _region(r) is None:
                 return f"region {name!r} needs numeric x and y"
+            if "tight" in r and not isinstance(r["tight"], bool):
+                return f"picks.assets.{k}.regions.{name}.tight must be true or false"
+            if "thing" in r and r["thing"] is not None and not isinstance(r["thing"], str):
+                return f"picks.assets.{k}.regions.{name}.thing must be a string"
+            if "rough" in r and r["rough"] is not None and _rough(r["rough"]) is None:
+                return f"picks.assets.{k}.regions.{name}.rough must be four numbers [x0, y0, x1, y1] with x0 < x1 and y0 < y1"
     beats = d.get("beats", {})
     if not isinstance(beats, dict):
         return "picks.beats must be an object"
@@ -251,12 +391,20 @@ def doc_problem(d: Any) -> str | None:
             return f"picks.beats.{bid}.status must be one of {', '.join(STATUSES)}"
         if "note" in b and b["note"] is not None and not isinstance(b["note"], str):
             return f"picks.beats.{bid}.note must be a string"
+        if "about" in b:
+            about = b["about"]
+            if not isinstance(about, list) or any(not isinstance(a, dict) or not isinstance(a.get("id"), str) or a.get("id") not in subject_ids
+                    or not isinstance(a.get("words"), str) or not a["words"].strip() for a in about):
+                return f"picks.beats.{bid}.about must list known subjects and their spoken words"
         kinds = b.get("kinds")
         if kinds is not None and not (isinstance(kinds, list) and len(kinds) <= MAX_KINDS and all(k in LINE_KINDS for k in kinds)):
             return f"picks.beats.{bid}.kinds must be a list of at most {MAX_KINDS} of: {', '.join(LINE_KINDS)}"
         missing = b.get("missing")
         if missing is not None and not (isinstance(missing, list) and len(missing) <= MAX_MISSING and all(
-                isinstance(m, dict) and isinstance(m.get("what"), str) and isinstance(m.get("code"), str) for m in missing)):
+                isinstance(m, dict) and isinstance(m.get("what"), str) and isinstance(m.get("code"), str)
+                and ("queries" not in m or (isinstance(m["queries"], list) and len(m["queries"]) <= 4
+                                            and all(isinstance(q, str) and bool(q.strip()) for q in m["queries"])))
+                for m in missing)):
             return f"picks.beats.{bid}.missing must be a list of at most {MAX_MISSING} objects like {{\"what\": \"...\", \"code\": \"agent_none\"}}"
         items = b.get("items", [])
         if not isinstance(items, list) or len(items) > MAX_ITEMS:
@@ -283,6 +431,37 @@ def path(pdir: Path) -> Path:
     return Path(pdir) / FILE
 
 
+def _scale_rough_boxes(assets: dict, before: dict[str, tuple[int, int]]) -> None:
+    """Scale each region's recorded `rough` pixel box alongside `_mediaassets.reconcile_sizes` when a stored image size is repaired."""
+    for key, (ow, oh) in before.items():
+        a = assets.get(key)
+        if not isinstance(a, dict) or ow <= 0 or oh <= 0:
+            continue
+        nw, nh = int(a.get("width") or 0), int(a.get("height") or 0)
+        if nw <= 0 or nh <= 0 or (nw, nh) == (ow, oh):
+            continue
+        kx, ky = nw / float(ow), nh / float(oh)
+        for r in (a.get("regions") or {}).values():
+            if isinstance(r, dict) and isinstance(r.get("rough"), list) and len(r["rough"]) == 4:
+                x0, y0, x1, y1 = r["rough"]
+                nx0 = max(0, min(nw - 1, int(round(x0 * kx))))
+                ny0 = max(0, min(nh - 1, int(round(y0 * ky))))
+                nx1 = max(nx0 + 1, min(nw, int(round(x1 * kx))))
+                ny1 = max(ny0 + 1, min(nh, int(round(y1 * ky))))
+                r["rough"] = [nx0, ny0, nx1, ny1]
+
+
+def non_tight_regions(d: dict | None) -> list[str]:
+    """Names of the main painting's regions that do not have `tight: true` yet (in document order)."""
+    if not isinstance(d, dict):
+        return []
+    main = d.get("main_asset")
+    a = (d.get("assets") or {}).get(main) if isinstance(main, str) else None
+    if not isinstance(a, dict) or a.get("kind") == "video":
+        return []
+    return [name for name, r in (a.get("regions") or {}).items() if isinstance(r, dict) and r.get("tight") is not True]
+
+
 def load(pdir: Path) -> dict | None:
     """The saved document (normalised), None when there is none. DocumentCorrupt (409 `data_error: "picks"`) when the file
     is there but unreadable. An image asset whose declared size differs from its stored file comes back corrected (size and
@@ -291,7 +470,10 @@ def load(pdir: Path) -> dict | None:
     if raw is None:
         return None
     d = normalize(raw)
+    before = {k: (int(a.get("width") or 0), int(a.get("height") or 0))
+              for k, a in d["assets"].items() if isinstance(a, dict) and a.get("kind") != "video"}
     _mediaassets.reconcile_sizes(d["assets"], pdir)          # in memory only: the disk is rewritten by the next save
+    _scale_rough_boxes(d["assets"], before)
     return d
 
 
@@ -449,7 +631,9 @@ def outside_without_picture(d: dict, bid: str) -> bool:
     if not b or b.get("status") == "skip" or not set(b.get("kinds") or ()) & set(OUTSIDE_KINDS):
         return False
     main = d.get("main_asset")
-    return all(i["asset"] == main for i in b["items"])
+    if all(i["asset"] == main for i in b["items"]):
+        return True
+    return isinstance(d.get("subjects"), list) and bool(b.get("missing"))
 
 
 def outside_summary(d: dict | None, beat_ids: list[str] | None = None) -> dict:

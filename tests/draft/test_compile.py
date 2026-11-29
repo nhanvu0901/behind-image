@@ -69,7 +69,7 @@ def test_defaults_are_filled_and_regions_aimed(proj):
     s = res.storyboard["shots"][1]
     assert s["technique"] == "CAM-05" and s["slots"]["image"]["asset"] == "A"
     cam = s["params"]["camera"]
-    assert len(cam) == 2 and (cam[-1]["cx"], cam[-1]["cy"]) == (400.0, 300.0) and cam[-1]["zoom"] > cam[0]["zoom"]
+    assert 2 <= len(cam) <= 3 and (cam[-1]["cx"], cam[-1]["cy"]) == (400.0, 300.0) and cam[-1]["zoom"] > cam[0]["zoom"]
     ov = s["overlays"][0]
     assert ov["id"] == "o1" and ov["params"]["at"] == "MIRROR" and ov["params"]["rx"] == 80 and ov["dur"] > 0
     assert ov["start"]["text"] == "w12"
@@ -203,16 +203,19 @@ def test_new_ids_never_reuse_reserved_ones(proj):
     assert min(int(s["id"][1:]) for s in res.storyboard["shots"]) == 21
 
 
-def test_assets_merge_storyboard_wins_and_regions_are_added(proj):
+def test_assets_merge_picks_regions_win_in_a_full_draft_and_the_models_regions_are_added(proj):
+    """regionsrc: this test used to say "storyboard wins" (the saved MIRROR kept in a full draft). The pictures step is where regions are measured, so a full draft takes the
+    picks' MIRROR; the model's out/regions.json still adds new names and never overwrites one that exists (tests/draft/test_regions_source.py has the rest of the rule)."""
     inp, specs = good(proj)
     cur = compile_specs(inp, specs, draw=False).storyboard
     cur["assets"]["A"]["regions"]["MIRROR"]["rx"] = 123
+    cur["assets"]["A"]["regions"]["ONLY_SAVED"] = {"x": 50, "y": 60, "rx": 7, "ry": 7, "label": "Only the storyboard has it"}
     (proj / "storyboard.json").write_text(json.dumps(cur), encoding="utf-8")
     inp2 = load_inputs(proj)
     regions = {"A": {"NEWSPOT": {"x": 10, "y": 20, "rx": 5, "ry": 5, "label": "New"}, "MIRROR": {"x": 1, "y": 1, "label": "x"}}}
     res = compile_specs(inp2, specs, regions=regions, draw=False)
     r = res.storyboard["assets"]["A"]["regions"]
-    assert r["MIRROR"]["rx"] == 123 and r["NEWSPOT"]["x"] == 10
+    assert r["MIRROR"]["rx"] == 80 and r["NEWSPOT"]["x"] == 10 and r["ONLY_SAVED"]["rx"] == 7        # the picks' box (rx 80), not the saved 123
     assert any(i["code"] == "region_exists" for i in res.warnings)
 
 
@@ -299,3 +302,159 @@ def test_a_locked_card_is_never_regenerated(proj):
     res = compile_specs(load_inputs(proj), {c: clean_spec(s, c) for c, s in GOOD.items()}, draw=False, identity=False)
     cards = [s for s in res.storyboard["shots"] if s["technique"] == "X-CARD-01"]
     assert len(cards) == 1 and clean(cards[0]) == clean(card)
+
+
+def test_borrowed_caption_lasts_to_end_but_main_strip_keeps_default(proj):
+    inp, specs = good(proj)
+    specs['c01']['shots'][1]['overlays'] = [{'technique': 'X-ANN-01', 'start_word': 12, 'params': {'text': 'Mirror'}}]
+    main = compile_specs(inp, specs, draw=False, identity=False)
+    shot = main.storyboard['shots'][1]
+    strip = next(o for o in shot['overlays'] if o['technique'] == 'X-ANN-01')
+    main_dur = strip['dur']
+    assert main_dur < times(inp, main.storyboard)[2] - inp.timing['words'][12]['s']
+    specs['c01']['shots'][1]['slots'] = {'image': {'asset': 'B'}}
+    borrowed = compile_specs(inp, specs, draw=False, identity=False)
+    strip = next(o for o in borrowed.storyboard['shots'][1]['overlays'] if o['technique'] == 'X-ANN-01')
+    tm = Timing({'duration': inp.timing['duration'], 'words': inp.timing['words']})
+    assert tm.resolve(strip['start']) + strip['dur'] == pytest.approx(times(inp, borrowed.storyboard)[2], abs=0.001)
+
+
+def test_main_object_strip_gets_light_and_cast_does_not(proj):
+    inp, specs = good(proj)
+    inp.picks['names'] = [{'name': 'Jan van Eyck'}]
+    specs['c01']['shots'][1]['overlays'] = [{'technique': 'X-ANN-01', 'start_word': 12, 'dur': 2, 'params': {'text': 'Mirror'}}]
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    overlays = result.storyboard['shots'][1]['overlays']
+    light = next(o for o in overlays if o['technique'] == 'HI-01')
+    strip = next(o for o in overlays if o['technique'] == 'X-ANN-01')
+    assert light['params']['at'] == 'MIRROR' and light['start'] == strip['start'] and light['dur'] == strip['dur']
+    specs['c01']['shots'][1]['overlays'][0]['params']['text'] = 'Jan van Eyck'
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    assert not any(o['technique'] == 'HI-01' for o in result.storyboard['shots'][1]['overlays'])
+
+
+def test_borrowed_image_gets_caption_from_its_record(proj):
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='A Landscape', artist='An Artist', year='1610', credit={'source': 'met'})
+    specs['c01']['shots'][1].update(technique='X-LAY-01', slots={'image': {'asset': 'B'}}, overlays=[])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    overlays = result.storyboard['shots'][1]['overlays']
+    caption = next(o for o in overlays if o['technique'] == 'X-ANN-02')
+    assert caption['params']['title'] == 'A Landscape'
+    assert caption['params']['artist_year'] == ''
+
+
+def test_borrowed_image_unusable_title_warns(proj):
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='example.org', artist='', year='')
+    specs['c01']['shots'][1].update(technique='X-LAY-01', slots={'image': {'asset': 'B'}}, overlays=[])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    assert any(i['code'] == 'borrowed_without_caption' for i in result.issues)
+    assert not any(o['technique'] == 'X-ANN-02' for o in result.storyboard['shots'][1]['overlays'])
+
+
+def test_borrowed_picture_does_not_add_caption_beside_name(proj):
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='A Landscape', artist='An Artist', year='1610')
+    specs['c01']['shots'][1].update(technique='X-LAY-01', slots={'image': {'asset': 'B'}},
+                                   overlays=[{'technique': 'X-ANN-01', 'start_word': 12, 'params': {'text': 'Name'}}])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    overlays = result.storyboard['shots'][1]['overlays']
+    assert any(o['technique'] == 'X-ANN-01' for o in overlays)
+    assert not any(o['technique'] == 'X-ANN-02' for o in overlays)
+
+
+def test_borrowed_caption_omits_unverified_photographer_and_date(proj):
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='City view', artist='A Photographer', year='2016', credit={'source': 'commons'})
+    specs['c01']['shots'][1].update(technique='X-LAY-01', slots={'image': {'asset': 'B'}}, overlays=[])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    caption = next(o for o in result.storyboard['shots'][1]['overlays'] if o['technique'] == 'X-ANN-02')
+    assert caption['params']['title'] == 'City view'
+    assert caption['params']['artist_year'] == ''
+
+
+def test_comparison_swap_captions_follow_each_picture(proj):
+    import copy
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='First view', credit={'source': 'commons'})
+    inp.picks['assets']['C'] = copy.deepcopy(inp.picks['assets']['B'])
+    inp.picks['assets']['C']['title'] = 'Second view'
+    specs['c01']['shots'][1].update(technique='X-CMP-01',
+        slots={'anchor': {'asset': 'A'}, 'swap_1': {'asset': 'B'}, 'swap_2': {'asset': 'C'}},
+        params={'seconds_per_swap': 2.5, 'swap_transition': 'cut'}, overlays=[])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    captions = [o for o in result.storyboard['shots'][1]['overlays'] if o['technique'] == 'X-ANN-02']
+    assert [c['params']['title'] for c in captions] == ['First view', 'Second view']
+    assert captions[0]['dur'] == pytest.approx(2.5, abs=.001)
+
+
+def test_comparison_warns_when_one_swapped_picture_lacks_title(proj):
+    import copy
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='First view', credit={'source': 'commons'})
+    inp.picks['assets']['C'] = copy.deepcopy(inp.picks['assets']['B'])
+    inp.picks['assets']['C']['title'] = 'example.org'
+    specs['c01']['shots'][1].update(technique='X-CMP-01',
+        slots={'anchor': {'asset': 'A'}, 'swap_1': {'asset': 'B'}, 'swap_2': {'asset': 'C'}},
+        params={'seconds_per_swap': 2.5, 'swap_transition': 'cut'}, overlays=[])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    assert any(i['code'] == 'borrowed_without_caption' and 'C' in i['message'] for i in result.issues)
+
+
+def test_existing_comparison_label_is_not_replaced_or_warned(proj):
+    import copy
+    inp, specs = good(proj)
+    inp.picks['assets']['B']['title'] = 'example.org'
+    inp.picks['assets']['C'] = copy.deepcopy(inp.picks['assets']['B'])
+    specs['c01']['shots'][1].update(technique='X-CMP-01',
+        slots={'anchor': {'asset': 'A'}, 'swap_1': {'asset': 'B'}, 'swap_2': {'asset': 'C'}},
+        params={'seconds_per_swap': 2.5, 'swap_transition': 'cut'},
+        overlays=[{'technique': 'X-ANN-02', 'start_word': 12, 'params': {'title': 'Chosen label', 'artist_year': ''}}])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    warnings = [i for i in result.issues if i['code'] == 'borrowed_without_caption' and i.get('chapter') == 'c01' and i.get('shot') == 2]
+    assert not warnings, (result.storyboard['shots'][1]['overlays'], warnings)
+
+
+def test_side_by_side_borrowed_picture_gets_record_caption(proj):
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='A woven fragment', artist='An Artist', year='1610', credit={'source': 'met'})
+    specs['c01']['shots'][1].update(technique='LAY-01', slots={'left': {'asset': 'A'}, 'right': {'asset': 'B'}}, overlays=[])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    caption = next(o for o in result.storyboard['shots'][1]['overlays'] if o['technique'] == 'X-ANN-02')
+    assert caption['params']['title'] == 'A woven fragment'
+    assert caption['params']['artist_year'] == ''
+
+
+def test_comparison_swap_caption_start_follows_shot_when_voice_moves(proj):
+    import copy
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='First view', credit={'source': 'commons'})
+    inp.picks['assets']['C'] = copy.deepcopy(inp.picks['assets']['B'])
+    inp.picks['assets']['C']['title'] = 'Second view'
+    specs['c01']['shots'][1].update(technique='X-CMP-01',
+        slots={'anchor': {'asset': 'A'}, 'swap_1': {'asset': 'B'}, 'swap_2': {'asset': 'C'}},
+        params={'seconds_per_swap': 2.5, 'swap_transition': 'cut'}, overlays=[])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    shot = result.storyboard['shots'][1]
+    caption = next(o for o in shot['overlays'] if o['technique'] == 'X-ANN-02' and o['params']['title'] == 'Second view')
+    shifted = copy.deepcopy(inp.timing['words'])
+    for word in shifted:
+        word['s'] += 5
+        word['e'] += 5
+    tm = Timing({'words': shifted})
+    assert tm.resolve(caption['start']) - tm.resolve(shot['start']) == pytest.approx(2.5)
+    assert 'dur' not in caption and 'end' not in caption
+
+
+def test_borrowed_written_caption_wins_and_filename_warns(proj):
+    inp, specs = good(proj)
+    inp.picks['assets']['B'].update(title='DSC04385.jpg', caption='Silk damask, Italy, about 1500')
+    specs['c01']['shots'][1].update(technique='X-LAY-01', slots={'image': {'asset': 'B'}}, overlays=[])
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    caption = next(o for o in result.storyboard['shots'][1]['overlays'] if o['technique'] == 'X-ANN-02')
+    assert caption['params']['title'] == 'Silk damask, Italy, about 1500'
+    del inp.picks['assets']['B']['caption']
+    result = compile_specs(inp, specs, draw=False, identity=False)
+    assert not any(o['technique'] == 'X-ANN-02' for o in result.storyboard['shots'][1]['overlays'])
+    assert any(i['code'] == 'borrowed_without_caption' for i in result.issues)

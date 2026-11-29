@@ -72,7 +72,7 @@ def _mock_outline(user: str, retry: bool) -> str:
         paras = [("PAY-01", "The picture rewards a long look.")]
     title = (re.search(r"^Title: (.+)$", user, re.M) or [0, "the painting"])[1]
     details = re.findall(r"^(D\d+) (.+?)  \[", user, re.M)
-    chap_titles = ["COLD OPEN", "THE MERCHANT CITY", "THE ROOM", "THE MIRROR", "TWO READINGS", "CLOSING"]
+    chap_titles = ["COLD OPEN", "THE GROUND", "THE ROOM", "THE MIRROR", "TWO READINGS", "CLOSING"]
     n = len(chap_titles)
     chunk = max(1, len(paras) // 8)
     facts, certs = [], ["established", "likely", "disputed", "established"]
@@ -84,13 +84,16 @@ def _mock_outline(user: str, retry: bool) -> str:
         if cert == "disputed":
             line += f" | conflict: the sources frame this differently ({sel[0][0]} against {sel[-1][0]})"
         facts.append(line)
-    budgets = [round(target * x) for x in (0.10, 0.17, 0.18, 0.20, 0.20, 0.15)]
+    b0 = min(130, max(70, round(target * 0.06))) if target >= 700 else round(target * 0.10)
+    rem = max(target - b0, 1)
+    weights = (0.13, 0.21, 0.22, 0.23, 0.21)
+    budgets = [b0] + [round(rem * w) for w in weights]
     L = ["Here is the outline.", "", "```", "OUTLINE", "", f"THESIS: What is {title} really showing, and how much of it can the sources prove?", "",
          "HOOKS", f"h1: Look at the mirror on the back wall of {title}, and ask who is standing in it.",
          "h2: Most people call this a wedding portrait, but almost nothing in the room says so.",
          "h3: A painter signed his name above a mirror as if he were a witness.", "HOOK CHOICE: h1", "", "FACTS"] + facts + ["", "CHAPTERS"]
     for i, t in enumerate(chap_titles):
-        role = "cold_open" if i == 0 else "closing" if i == n - 1 else "chapter"
+        role = "cold_open" if i == 0 else "ground" if i == 1 else "closing" if i == n - 1 else "chapter"
         fs = ", ".join(f"f{(i + k) % 8 + 1:02d}" for k in range(2))
         show = "; ".join(filter(None, [details[i][0] if i < len(details) else "", "the whole painting" if i in (0, n - 1) else "a detail of the room"]))
         L += [f"## c{i + 1:02d} {t}", f"ROLE: {role}", f"CARD: {'no' if i == 0 else 'yes'}", f"BUDGET: {budgets[i]}",
@@ -98,6 +101,39 @@ def _mock_outline(user: str, retry: bool) -> str:
               f"FACTS: {fs}", f"SHOW: {show}", ""]
     L += [f"TARGET WORDS: {target}", "```", "", "Word count: n/a"]
     return "\n".join(L)
+
+
+def _cold_open_beats(budget: int, claims: list[str], bad: bool, factor: float, title: str, artist: str) -> list[str]:
+    """Cold-open beats satisfying cold_open checks when not `bad`/`long`, respecting `budget * factor`."""
+    ceiling = budget * factor
+    b1 = "Look closely at the mirror hanging on the back wall of this quiet painted room."
+    b2 = f"In {title}, {artist} places every figure carefully, but one detail refuses to fit the record."
+    close = "Wait until you compare these objects side by side. What does this painting actually show?"
+    out = [b1, b2]
+    words = len(b1.split()) + len(b2.split()) + len(close.split())
+    pool = [
+        " ".join(p.split()[:22]).rstrip(" ,.") + "." if len(p.split()) > 22 else p
+        for p in (claims or ["Look closely at the surface of the painted wood."])
+    ]
+    i = 0
+    while (words < max(65, budget * 0.85) or factor > 1.0) and i < 20:
+        cand = f"Notice how the light falls across the panel. {pool[i % len(pool)]}"
+        cw = len(cand.split())
+        if words + cw > ceiling:
+            filler = "Look at that surface detail again before you decide what it means."
+            if words + len(filler.split()) <= ceiling and words < max(62, budget * 0.82):
+                out.append(filler)
+                words += len(filler.split())
+                i += 1
+                continue
+            break
+        out.append(cand)
+        words += cw
+        i += 1
+    out.append(close)
+    if bad and out:
+        out[0] = "[PAUSE] **" + out[0] + "** <b>"
+    return out
 
 
 def _chapter_beats(cid: str, title: str, budget: int, claims: list[str], bad: bool, factor: float = 1.0) -> list[str]:
@@ -124,12 +160,44 @@ def _chapter_beats(cid: str, title: str, budget: int, claims: list[str], bad: bo
     return out
 
 
+_ATTRIBUTION_REWRITES: tuple[tuple[str, str], ...] = (
+    ("one reading", "one view"),
+    ("another reading", "another view"),
+    ("a reading", "a view"),
+    ("has been read as", "looks like"),
+    ("is read as", "looks like"),
+    ("some see", "look closely at"),
+    ("others see", "others notice"),
+    ("historians", "observers"),
+    ("scholars", "observers"),
+    ("critics", "observers"),
+    ("has been described as", "looks like"),
+    ("according to", "from"),
+    ("it has been suggested", "perhaps"),
+    ("is thought to", "may"),
+    ("is believed", "may be"),
+)
+
+
+def _deattribute(text: str) -> str:
+    """Rewrite attribution phrases in echoed source claims so mock narration satisfies `attribution_phrase`."""
+    from .. import sourcenames
+    s = text
+    for phrase, repl in _ATTRIBUTION_REWRITES:
+        s = re.sub(r"\b" + re.escape(phrase).replace(r"\ ", r"\s+") + r"\b", repl, s, flags=re.I)
+    for rx in sourcenames._ATTRIBUTION:
+        s = rx.sub("", s)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
 def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
     sec = user.split("THE APPROVED OUTLINE", 1)[-1].split("YOUR TASK", 1)[0]
     from ..parse import parse_outline
     o = parse_outline(sec).outline
     m = re.search(r"Chapters to write now: ([\w, ]+)", user)
     want = [x.strip() for x in m.group(1).split(",")] if m else [c.id for c in (o.chapters if o else [])]
+    title = (re.search(r"^Title:\s*(.+)$", user, re.M) or [0, "The Test Painting"])[1].strip()
+    artist = (re.search(r"^Artist:\s*(.+)$", user, re.M) or [0, "A. Painter"])[1].strip()
     facts = {f.id: f for f in (o.facts if o else [])}
     out = ["Sure, here is the narration.", "", "HOOK OPTIONS", "1. Look at the mirror.", "2. A wedding?", "", "FINAL SCRIPT", ""]
     for c in (o.chapters if o else []):
@@ -137,9 +205,12 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
             continue
         bad = (f"[mock:alwaysbad {c.id}]" in user) or (f"[mock:bad {c.id}]" in user and not retry) or (f"[mock:cutbad {c.id}]" in user and cut)
         long_ = (f"[mock:alwayslong {c.id}]" in user) or (not cut and any(f"[mock:{k} {c.id}]" in user for k in ("long", "cutbad", "cutfail")))
-        claims = [facts[f].claim for f in c.facts if f in facts]
+        claims = [_deattribute(facts[f].claim) for f in c.facts if f in facts]
         out.append(f"## {c.id} {c.title}")
-        for k, t in enumerate(_chapter_beats(c.id, c.title, c.word_budget, claims, bad, 1.5 if long_ else 1.0)):
+        beats = (_cold_open_beats(c.word_budget, claims, bad, 1.5 if long_ else 1.0, title, artist)
+                 if c.role == "cold_open"
+                 else _chapter_beats(c.id, c.title, c.word_budget, claims, bad, 1.5 if long_ else 1.0))
+        for k, t in enumerate(beats):
             fs = ", ".join(c.facts[k % max(1, len(c.facts)):][:2]) if c.facts else ""
             show = (c.show[k % len(c.show)] if c.show else "the whole painting")
             out += [t, f">> facts: {fs} | show: {show}", ""]

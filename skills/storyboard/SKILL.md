@@ -21,13 +21,17 @@ The engine draws exactly what the storyboard says; it never decides.
 ## The actions and operations it uses
 
 <!-- BEGIN GENERATED: actions -->
+The visual path composes the approved visual script and reviews its moments; the legacy path uses a model draft and proposal. Both paths keep hand operations and the storyboard gate.
+
 | id | step | page button | gate | cost | long job |
 |---|---|---|---|---|---|
+| `storyboard.compose` | edit | Dựng storyboard |  |  |  |
 | `draft.start` | edit | Dựng bản nháp |  | model: about 20 minutes | yes |
 | `proposal.apply` | edit | Áp dụng |  |  |  |
 | `storyboard.restore` | edit | Khôi phục bản gần nhất |  |  |  |
 | `storyboard.validate` | edit | Kiểm tra |  |  |  |
 | `storyboard.retime` | edit | Khớp lại với giọng đọc |  |  |  |
+| `storyboard.review` | edit | Xem lại storyboard |  | model: about 10 to 15 minutes plus any repairs | yes |
 | `storyboard.approve` | edit | Duyệt storyboard | yes |  |  |
 | `storyboard.preview` | edit | Xem thử |  |  | yes |
 | `storyboard.put` | edit | Lưu storyboard |  |  |  |
@@ -37,6 +41,7 @@ The engine draws exactly what the storyboard says; it never decides.
 | `draft.edit` | edit | Nhờ agent sửa |  | model: from about 30 seconds to about 20 minutes | yes |
 | `identity.set` | edit | Chọn kiểu mở đầu |  |  |  |
 | `draft.cancel` | edit | Dừng |  |  |  |
+| `visual.edit` | edit | Sửa kịch bản hình |  | model: several minutes and picture search | yes |
 <!-- END GENERATED: actions -->
 
 The first storyboard: `draft.start` (a model works in a scratch folder for about 20 minutes and writes a **proposal**; the app compares the project before and after and drops the result if anything else changed; `--set note="..."` gives the model the owner's wish for this draft, up to 600 characters, for example "fewer close-ups": add it only when the owner said something, and never put a rule of this document in it),
@@ -49,8 +54,8 @@ then `proposal.apply` (`{"accept": "all"}` for the first draft; the proposal id 
 | `set_technique` | Change the technique of a shot. Parameters not given take the defaults of the new technique (the same as POST .../defaults); slots that still fit are kept; the shot's note (the reason written for the old treatment) is cleared. |
 | `set_params` | Change some parameters of a shot or of one of its overlays. A value of null returns that parameter to its default. |
 | `set_slot` | Put an asset into a slot of a shot or overlay (or empty the slot with asset null). When the main picture of a shot changes, its camera keys are fitted to the new picture the way the page does and its note (the reason written for the old picture) is cleared. |
-| `add_overlay` | Add an overlay (a ring of light, a label, an arrow...) to a shot. Parameters not given take the defaults of the technique; it starts at the start of the shot and lasts 3 s unless said otherwise. |
-| `set_overlay` | Change an overlay of a shot: its technique (parameters then take the new defaults), start, duration or end, intent or note. Use set_params for its parameters. |
+| `add_overlay` | Add an overlay (a ring of light, a label, an arrow...) to a shot. Parameters not given take the defaults of the technique; it starts at the start of the shot and, when dur and end are left out, HI-01 runs to the end of its shot while others last 3 s. A length past the end of the shot is cut to the shot. |
+| `set_overlay` | Change an overlay of a shot: its technique (parameters then take the new defaults), start, duration or end (cut to the shot if past its end), intent or note. Use set_params for its parameters. |
 | `remove_overlay` | Remove an overlay from a shot. |
 | `split_shot` | Cut a shot in two at a time. Each half keeps the camera pose it had at that time and the overlays go to the half they start in (an overlay that crosses the cut is shortened), as when the page cuts. |
 | `merge_shots` | Merge shots that follow each other into the first of them: it keeps its camera poses over the time it had, takes the overlays of the others and lasts until the end of the last. |
@@ -68,9 +73,9 @@ The catalogue of techniques, under its headings (a shot takes a `base` or `card`
 <!-- BEGIN GENERATED: techniques -->
 | heading | techniques (id, name) |
 |---|---|
-| annotation | `AN-01` Circle draw; `AN-02` Object outline; `AN-03` Perspective rays; `AN-04` Map circle and arrow; `AN-05` Dimension ruler; `AN-06` Grid and geometric regions; `AN-07` Dot field densifying; `KEY-01` Labels as a key to parts of a picture; `NUM-01` Big number with a comparison; `X-ANN-01` Detail label strip (one line); `X-ANN-02` Artwork label (two lines); `X-ANN-03` Recap labels at closing; `X-ANN-04` Sequential group outlines; `X-ANN-05` Map point markers one by one |
+| annotation | `AN-01` Circle draw; `AN-02` Object outline; `AN-03` Perspective rays; `AN-04` Map circle and arrow; `AN-05` Dimension ruler; `AN-06` Grid and geometric regions; `AN-07` Dot field densifying; `KEY-01` Labels as a key to parts of a picture; `NUM-01` Big number with a comparison; `X-ANN-01` Name label strip; `X-ANN-02` Artwork label (two lines); `X-ANN-03` Recap labels at closing; `X-ANN-04` Sequential group outlines; `X-ANN-05` Map point markers one by one |
 | camera | `CAM-01` Push-in; `CAM-02` Layered relative motion; `CAM-03` Pull-back; `CAM-04` Pan up; `CAM-05` Zoom and shift; `CAM-06` Hold and label reveal |
-| card | `ID-BRAND-01` Channel name written by light; `ID-BRAND-02` Channel name on a dimmed picture; `ID-BRAND-03` Channel name and video title written by light; `ID-MARK-01` Chapter mark written by light; `ID-MARK-02` Chapter mark on a dimmed picture; `X-CARD-01` Chapter card on black; `X-CARD-02` Main title card; `X-CARD-03` End credit; `X-CARD-04` Question card on white |
+| card | `ID-BRAND-01` Channel name written by light; `ID-BRAND-02` Channel name on a dimmed picture; `ID-BRAND-03` Channel name and video title written by light; `ID-BRAND-04` Raking light sweep over relief onto detail; `ID-MARK-01` Chapter mark written by light; `ID-MARK-02` Chapter mark on a dimmed picture; `X-CARD-01` Chapter card on black; `X-CARD-02` Main title card; `X-CARD-03` End credit; `X-CARD-04` Question card on white |
 | compare | `CMP-01` Grey and colour scan side by side; `CMP-02` Stages versus finished; `CMP-03` White and colour versions; `CMP-04` Colour blocks beside detail; `CMP-05` Two colour states; `STATE-01` The same picture in two states; `X-CMP-01` Swap one side of a split; `X-CMP-02` Wipe compare |
 | diagram | `DIA-01` Grid and projection rays; `DIA-02` Two views of one object; `DIA-03` Cross-section and light rays; `DIA-04` Figure and separated pieces; `DIA-05` Process silhouette; `DIA-06` Room model and UV image; `DIA-07` Eye and vision diagram; `TIME-01` Time axis with dates; `TREE-01` Relations: family and patrons |
 | footage | `FOOT-01` Material footage and palette |
@@ -81,7 +86,7 @@ The catalogue of techniques, under its headings (a shot takes a `base` or `card`
 | text | `ID-LABEL-01` Artwork label without a strip; `ID-OPEN-02` Opening: dim and name; `TXT-01` Chapter title on blurred image; `TXT-02` Sliding italic text |
 | transition | `TR-01` Dissolve; `TR-02` Image slide in/out; `TR-03` Panel opening; `TR-04` Full-to-crop hard cut; `X-TR-01` Hard cut; `X-TR-02` Strip slides in, then splits |
 
-86 techniques in 12 headings; `bti` does not list their parameters: GET /api/styles/{style} does, and `bti schema ops storyboard` shows how `set_technique` and `set_params` take them.
+87 techniques in 12 headings; `bti` does not list their parameters: GET /api/styles/{style} does, and `bti schema ops storyboard` shows how `set_technique` and `set_params` take them.
 <!-- END GENERATED: techniques -->
 
 ## A worked session
@@ -126,9 +131,10 @@ Any later change drops the approval: approve again and export again.
 
 Take these from `skills/storyboard_draft/TASK.template.md` and `skills/storyboard_edit/FAST.template.md` (what the draft and edit models are told), and from `docs/APP_GUIDE.md` (section 7).
 
-- **Pacing.** The reference channel's median shot is about 7 seconds, one in ten is under 4 seconds, none is under 1.5 seconds, and a shot over 30 seconds is split with a move or a detail. A beat is usually one to three shots. A camera move under 3 seconds is a cut in disguise; over 20 seconds it needs a second event to stay alive.
+- **Pacing.** The reference channel's median shot is about 7 seconds, one in ten is under 4 seconds, none is under 2.5 seconds, and a shot over 30 seconds is split with a move or a detail. A beat is usually one to three shots. A camera move under 3 seconds is a cut in disguise; over 20 seconds it needs a second event to stay alive.
 - **The frame is full.** An upright painting shown whole is a small picture between two black bars (the main painting of 3840 px width fills the screen at `zoom` 0.5; under 0.3 it is that small picture). Show it whole for at most 5% of the video (30 seconds in ten minutes): the pull back that ends the cold open, one chapter opening and the last shot. Every other shot fills the screen: the painting at full width with a slow travel up or down, a wide band of it, or a detail. The first real draft had 41 of its 109 shots on the small picture and needed a request for each. Neighbouring shots never end and start on the same frame; the chapter marks and the channel-name beat take the pose of the shots beside them.
-- **Highlights are rare and stay lit.** `HI-01` and `X-HI-01`: at most one in two minutes, none in the first minute, only on a wide frame to point at an object, never when the camera already frames it closely. The region stays inside the frame (5% in from every edge) from the start to the end of the layer, so look at the camera after any change of it, and the rest of the picture keeps at least 0.6 of its light (`floor`, `surround_floor`): the default 0.2 left the first export with three stretches of five seconds at a mean luma under 26 (the video's median is 55; 16 is black, 235 white).
+- **Introduce a visible name once.** At the first spoken introduction of an on-screen person, saint or thing, use `X-ANN-01` on the naming word and leave each line readable: 1.5 seconds for up to three words, 0.3 seconds per extra word, at most 4 seconds. A person’s strip stands alone; never spotlight a face or figure. A small thing also gets `HI-01`. Put the narration’s own shortened caution in `sub` for an uncertain identity, or leave it empty for a certain one (a plain fact from that sentence is also fine). On a borrowed picture the first line names the subject the narration names; the small line may add the work’s title, maker and date from its record, never the photographer or the year of the photograph. Do not add `X-ANN-02` on the same shot. For example, "The woman most often named as the wife in green is Costanza Trenta" gives COSTANZA TRENTA / most often named as the wife; "Some historians see Saint Martha" gives SAINT MARTHA / some historians see Saint Martha, with usable work metadata when available.
+- **Light every small named detail.** Use `HI-01` on the thing itself even in consecutive or near shots. Measure a tight region with `./crop` if needed. Begin on its word and continue to the shot end, at least 2.5 seconds; leave the thing below about 40% of the frame width and height. A strip naming it accompanies the light. Keep its centre 5% inside the frame and `floor` / `surround_floor` at least 0.6. Use a ring instead only for one of several similar objects so close that one pool of light would cover them all. Do not light the opening or channel-name beat, the whole picture, a face or figure, or something outside the painting; do not use two spotlights at the same moment or a ring on the same thing.
 - **Text on the screen is true and tidy.** A date, figure, place, name or map label comes from the narration (a spelled number counts); a caption is the narration's word, the picture's own title or nothing, never a placeholder ("UNKNOWN AUTHOR UNKNOWN AUTHOR, 1950"), a note to the reader ("Source: an estimate cited in the narration") or the same words twice. A `MAP-01` carries no `region_label`, `region_iso` or `sea_names` that the narration does not name. No map, time axis, tree or two-state picture in the first 30 seconds: the painting is on screen as the viewer arrives.
 - **Only pictures that a line has.** A picture the owner took out of every line stays in the project but must not be used again (the draft is not offered it); a small one (long side under 1000 px) is shown no larger than its pixels allow.
 - **The owner's picks first.** The pictures the owner chose for a line are what its shots show. A line with none stays on the main painting and moves (zoom in, go to a detail, pull back); never hold a still for more than one shot in a row.
@@ -148,8 +154,11 @@ None of these blocks a save or the approval, but an automatic run stops at them 
 | code | what it means | what to do |
 |---|---|---|
 | `upright_whole_share` | The main painting covers under 60% of the screen for more than 6% of the running time (a clip under a minute is never judged). `args`: `share`, `seconds`, `count`, `worst` (the shots). | Give those shots a framing that fills the screen (`set_params` with a `camera` at `zoom >= 0.6 x 1920 / width`, the painting at full width travelling up or down); keep the whole painting for the cold open's pull back, one chapter opening and the last shot. |
-| `highlight_off_frame` | The lit spot of an `HI-01` or `X-HI-01` is at the edge of the frame (nearer than 5%) or outside it at some moment of its window. | Move the camera so that the region stays inside (`set_params` `camera`), or `remove_overlay`. |
-| `highlight_too_dark` | The frame under a highlight has a mean luma under 32 (16 to 235) and the highlight takes away a quarter of it. The issue's `args` give the `floor` that would do (empty: none would). | `remove_overlay` when the camera already frames the object closely; else `set_params` `floor` (`surround_floor` for `X-HI-01`) to that value or about 0.6. |
+| `highlight_off_frame` | The lit spot of an `HI-01` or `X-HI-01` is at the edge of the frame (nearer than 5%) or outside it at some moment of its window. | Move the camera so that the region stays inside (`set_params` `camera`), or use a tighter region. |
+| `small_detail_not_lit` | A small named detail has no pointer. | Add a spotlight on a tight region of the detail. |
+| `highlight_nothing_to_dim` | The lit ellipse covers too much of the frame. | End the camera wider or use a tighter region. |
+| `text_too_brief` | Text is not fully visible long enough to read. | Start the shot or overlay earlier, or drop the text. |
+| `highlight_too_dark` | A highlight leaves the frame nearly black. | Raise `floor` (`surround_floor` for `X-HI-01`) to about 0.6. |
 | `caption_placeholder`, `caption_repeats` | On-screen text that is a placeholder, says `narration`, is only the picture file's artist and year under a caption of its own, or repeats words. `args.param` names it. | `set_params` the text to words from the narration, to the picture's own title, or to `""`. |
 | `text_not_in_narration` | A figure, date, place, name or map label (`MAP-01` `region_label`, places, `sea_names`; `NUM-01` `value`; `TIME-01` dates; `STATIC-09` `year`; `DOC-01` `reading`; `TREE-01` names) that the narration never says; a year, title or artist of the shot's own picture is allowed. `args.missing` lists the words. | Use what the narration says, or `""` (for `sea_names` and `region_label`: off and empty). It does not see text inside a picture, the names a map draws from its own data, or free labels such as `X-ANN-01`. |
 | `asset_not_in_lines` | A shot shows a picture that no line of the narration has (`picks.json`) and that is not the main painting. | `set_slot` the picture of a line of that part, or the main painting; do not add it to the lines again unless the owner asks (step 4). |
@@ -160,7 +169,9 @@ None of these blocks a save or the approval, but an automatic run stops at them 
 | `outside_on_painting` | A line of kind `outside` has its outside picture in the picks (a `context`, `document` or `video` item) but the picture is on screen for less than 45% of the line (25% when the line has two kinds, because the picture then comes when the sentence reaches the thing) or for less than 3.5 seconds. `args`: `beat`, `seconds`, `share`, `limit`. | Put a shot of that picture (`X-LAY-01`; `FOOT-01` for a clip) at the start of the line; a line whose picture was not found (`missing`) is never flagged. |
 | `outside_picture_small` | A picture that is not the painting is drawn under 80% of its default fit (the frame's height or width; a picture whose long side is under 1000 px is held to twice its size). `args`: `asset`, `zoom`, `fit`. | `set_params` the shot's `camera` to the default fit, or leave the camera out. |
 | `frame_off_painting` | A camera key of a shot on the main painting shows more than 1% of its frame outside the painted area of the picture (`content_box` of the asset: a museum photograph of a panel has a black ground round the painting), and the frame does not hold the whole painting. `args`: `shot`, `key` (the camera key, from 0), `share`, `box` (`[x0, y0, x1, y1]` in pixels of the picture), `cx`, `cy`, `zoom`. The compiler moves or tightens such a key by itself when it compiles (and says so: the warning `frame_moved_into_painting`); a shot you changed with an operation, or a locked shot, is yours. | `set_params` the shot's `camera`: move the centre of that key away from the edge of the box, or zoom in; a frame that is a pull back on the whole painting (the box inside the frame) may show the ground. |
-| `shot_short` | A shot lasts under 1.5 seconds (tolerated by an automatic run: it is a flash, not a defect). | `merge_shots` it into the one before, or `move_boundary` its cut. |
+| `camera_off_region` | At the end of a main-painting shot pointing at a region, the region box extends outside the frame. | Name the right `region` on the shot (or enlarge/re-measure the region) so the compiler frames all of it. |
+| `thing_arrives_late` | A named region is wholly inside the frame for less than 2 s and less than 55% of the shot. | Start closer (`from`), lengthen the shot, or keep the move on one region. |
+| `shot_short` | A shot lasts under 2.5 seconds (tolerated by an automatic run: it is a flash, not a defect). | `merge_shots` it into the one before, or `move_boundary` its cut. |
 
 ## What a model is offered (the catalogue)
 

@@ -6,7 +6,7 @@ moves and the word anchors follow by themselves; the absolute times do not. This
 parts belong, from the same computation the compiler uses (`bti.draft.zones.place`), so that a full compile and a retime agree.
 
     off_voice(storyboard, timing, style) -> [problem]                     (tolerance 0.05 s; empty = the storyboard fits the voice)
-    retime(storyboard, timing, style, meta=None, defaults=None, video_title=None) -> (storyboard, report)
+    retime(storyboard, timing, style, meta=None, defaults=None, video_title=None, project_dir=None) -> (storyboard, report)
 
 Pure: no model, no clock, no file. `timing` is `timing.json` (or its normalized form), `style` the style.json document (its `identity` block is
 read), `meta` the project's facts for the opening shot (`main_asset`), `defaults(id)` the registry defaults of a technique
@@ -15,8 +15,8 @@ read), `meta` the project's facts for the opening shot (`main_asset`), `defaults
 A problem is `{code, shot, chapter, message, repair}`: `repair` says whether `retime` can put it right. What is listed:
 
     first_shot_late   the first shot does not start at 0
-    opening_missing   the first word starts at 3.3 s or later and the video has no opening shot (the first shot does not start at 0 either)
-    opening_extra     the video has the opening shot although the first word starts earlier than 3.3 s (or the video starts with a card)
+    opening_missing   the first word starts at 1.2 s or later and the video has no opening shot (the first shot does not start at 0 either)
+    opening_extra     the video has the opening shot although the first word starts earlier than 1.2 s (or the video starts with a card)
     title_off         the channel-name beat does not end where the chapter card starts (or the silence ends) or starts before its silence
     card_off          a chapter card does not end where its chapter's silence ends, or does not start where the compiler puts it
     card_count        the number of chapter cards is not the number of chapters that have one (reported, never repaired)
@@ -199,7 +199,7 @@ def _check(f: _Fit) -> list:
                                     "overlay %s ends outside its shot" % overlay.get("id"), locked=bool(shot.get("locked"))))
     if not f.judges:
         return out
-    # the first shot starts at 0; the opening shot is there exactly when the first word starts at 3.3 s or later
+    # the first shot starts at 0; the opening shot is there exactly when the first word starts at 1.2 s or later
     first_ok = f.t0[0] is not None and abs(f.t0[0]) <= TOL
     if not first_ok and f.t0[0] is not None:
         out.append(_problem("first_shot_late", sid(0), None, "the first shot starts at %s, not at 0" % _fmt(f.t0[0]), locked=bool(shots[0].get("locked"))))
@@ -257,7 +257,7 @@ def _anchor_at(f: _Fit, shot: dict, t: float) -> dict:
     return {"t": round(t, 3)}
 
 
-def retime(storyboard: dict, timing: dict, style, meta: dict | None = None, defaults=None, video_title: str | None = None) -> tuple[dict, dict]:
+def retime(storyboard: dict, timing: dict, style, meta: dict | None = None, defaults=None, video_title: str | None = None, *, project_dir=None) -> tuple[dict, dict]:
     """See the module docstring. The input is never changed. `report` is `{"inserted": [ids], "removed": [ids], "moved": [{"shot", "what", "from", "to"}],
     "end": {"from", "to"} | None, "left": [problems that are still there], "identity": {"style", "changed", "skipped"} | None, "before": [codes],
     "video_title": {"from", "to"} | None}` (`video_title`: the title the beat now shows when this call wrote another one, else None). `video_title` None or ""
@@ -348,7 +348,7 @@ def retime(storyboard: dict, timing: dict, style, meta: dict | None = None, defa
         meta2 = dict(meta or {})
         if f.main and not meta2.get("main_asset"):
             meta2["main_asset"] = f.main
-        sb, rep = ID.apply_identity(sb, f.style_id, style, normalized(timing), meta2, defaults=defaults)
+        sb, rep = ID.apply_identity(sb, f.style_id, style, normalized(timing), meta2, defaults=defaults, project_dir=project_dir)
         report["identity"] = rep
     # Fit timed overlays only after all structural and identity changes have settled.
     f = _Fit(sb, timing, style, meta)

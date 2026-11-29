@@ -28,7 +28,9 @@ def narrate(jobs, d, notes="", chapters=None):
 
 
 @pytest.fixture()
-def approved(tproj):
+def approved(tproj, monkeypatch):
+    # These tests isolate the budget retry; repetition has its own tests.
+    monkeypatch.setattr(generate, "repetition_repairs", lambda *args: {})
     jobs = ScriptJobs()
     assert wait(jobs.start("outline", tproj.name, "mock", lambda j: generate.run_outline(j, tproj, MOCK, ""))).state == "done"
     o = store.load_outline(tproj)
@@ -86,7 +88,7 @@ def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_h
     assert "Chapters to write now: c02" in u and CUT_MARK in u and RETRY_MARK not in u
     assert f"It has {rec[0]['words']} words and the budget of this chapter is {b}" in u and f"at most {b} words" in u
     assert f"{rec[0]['words'] - round(b * 0.95)} words fewer" in u                           # how many words to cut
-    assert "## c02 THE MERCHANT CITY" in u.split("Here is your previous answer:")[1] and ">> facts:" in u.split("Here is your previous answer:")[1]   # its own text, to be cut
+    assert "## c02 THE GROUND" in u.split("Here is your previous answer:")[1] and ">> facts:" in u.split("Here is your previous answer:")[1]   # its own text, to be cut
     assert words_of(d)["c02"] == rec[0]["after"]                                             # the rewrite is what was saved
     c02 = next(c for c in j.chapters if c["id"] == "c02")
     assert c02["attempts"] == 2 and c02["state"] == "done" and c02["message"] == f"đã cắt từ {rec[0]['words']} xuống {rec[0]['after']} từ (ngân sách {b})"

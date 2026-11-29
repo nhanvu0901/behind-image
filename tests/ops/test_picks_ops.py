@@ -512,3 +512,125 @@ def test_a_save_of_the_page_keeps_what_the_agent_knows_of_a_line_unless_it_sends
     page["picks"]["beats"]["b0004"]["kinds"] = ["nonsense"]
     r = client.put("/api/projects/%s/picks" % PID, json={"picks": page["picks"], "base_rev": page["rev"]})
     assert r.status_code == 422 and "kinds" in r.text
+
+
+def test_set_region_with_tight_thing_and_rough_roundtrips_and_undoes(client):
+    r = pk(client, [{
+        "op": "set_region", "asset": "A", "region": "MIRROR",
+        "x": 700, "y": 420, "rx": 90, "ry": 110, "label": "Tấm gương",
+        "tight": True, "thing": "convex mirror on back wall", "rough": [540, 260, 860, 580],
+    }])
+    assert r.status_code == 200, r.text
+    reg = picks(client)["assets"]["A"]["regions"]["MIRROR"]
+    assert reg == {
+        "x": 700, "y": 420, "rx": 90, "ry": 110, "label": "Tấm gương",
+        "tight": True, "thing": "convex mirror on back wall", "rough": [540, 260, 860, 580],
+    }
+    undo = client.post("/api/projects/%s/changes/%s/undo" % (PID, r.json()["batch"]), json={"base_rev": pk_rev(client), "actor": "human"})
+    assert undo.status_code == 200 and "MIRROR" not in picks(client)["assets"]["A"]["regions"]
+    # Without the new fields: unchanged legacy shape
+    r2 = pk(client, [{"op": "set_region", "asset": "A", "region": "LEGACY", "x": 200, "y": 200, "rx": 50, "ry": 50, "label": "Cũ"}])
+    assert r2.status_code == 200 and picks(client)["assets"]["A"]["regions"]["LEGACY"] == {"x": 200, "y": 200, "rx": 50, "ry": 50, "label": "Cũ"}
+
+
+@pytest.mark.parametrize("extra,where", [
+    ({"tight": "yes"}, ["ops[0].tight"]),
+    ({"thing": 123}, ["ops[0].thing"]),
+    ({"rough": [10, 20, 30]}, ["ops[0].rough"]),
+    ({"rough": [100, 100, 50, 200]}, ["ops[0].rough"]),
+    ({"rough": [0, 0, 5000, 200]}, ["ops[0].rough"]),
+])
+def test_set_region_rejects_bad_tight_thing_and_rough(client, extra, where):
+    before = snapshot(client.pdir)
+    r = pk(client, [{"op": "set_region", "asset": "A", "region": "BAD", "x": 200, "y": 200, "rx": 40, "ry": 40, **extra}])
+    assert r.status_code == 422 and paths(r) == where
+    untouched(client, r, before)
+
+
+def test_subject_table_and_line_about_are_logged_and_undoable(client):
+    subjects = [
+        {"id": "sitter", "kind": "person", "name": "Sitter", "also": ["the merchant"], "strip": True, "where": {"region": "HEAD"}},
+        {"id": "scroll", "kind": "text", "name": "The Charter", "strip": False, "where": None},
+        {"id": "patron", "kind": "person", "name": "Patron", "strip": True, "where": {"asset": "B"}},
+    ]
+    response = pk(client, [{"op": "set_subjects", "subjects": subjects},
+                           {"op": "set_about", "beat": "b0001", "about": [{"id": "sitter", "words": "the sitter"}]}])
+    assert response.status_code == 200, response.text
+    assert picks(client)["subjects"] == subjects
+    assert picks(client)["beats"]["b0001"]["about"] == [{"id": "sitter", "words": "the sitter"}]
+    undo = client.post("/api/projects/%s/changes/%s/undo" % (PID, response.json()["batch"]),
+                       json={"base_rev": pk_rev(client), "actor": "human"})
+    assert undo.status_code == 200, undo.text
+    after_undo = picks(client)
+    assert "subjects" not in after_undo
+    assert "about" not in after_undo["beats"]["b0001"]
+
+
+def test_set_subjects_and_set_about_reject_invalid_strips_and_blank_fields(client):
+    assert pk(client, [{"op": "set_subjects", "subjects": [
+        {"id": "s1", "kind": "person", "name": "Ada", "strip": True, "where": {"region": "HEAD"}},
+    ]}]).status_code == 200
+    before = snapshot(client.pdir)
+    for bad_op in (
+        {"op": "set_subjects", "subjects": [{"id": "i1", "kind": "idea", "name": "faith", "strip": True, "where": None}]},
+        {"op": "set_subjects", "subjects": [{"id": "t1", "kind": "text", "name": "Bible", "strip": True, "where": None}]},
+        {"op": "set_subjects", "subjects": [{"id": "p1", "kind": "person", "name": "   ", "strip": False, "where": None}]},
+        {"op": "set_subjects", "subjects": [{"id": "p2", "kind": "person", "name": "Ada", "also": ["   "], "strip": True, "where": None}]},
+        {"op": "set_about", "beat": "b0001", "about": [{"id": "s1", "words": "   "}]},
+    ):
+        r = pk(client, [bad_op])
+        assert r.status_code == 422, (bad_op, r.text)
+        untouched(client, r, before)
+
+
+def test_set_and_clear_picture_caption(client):
+    r = pk(client, [{'op': 'set_caption', 'asset': 'B', 'caption': 'Silk damask, Italy, about 1500'}])
+    assert r.status_code == 200, r.text
+    assert picks(client)['assets']['B']['caption'] == 'Silk damask, Italy, about 1500'
+    r = pk(client, [{'op': 'set_caption', 'asset': 'B', 'caption': ''}])
+    assert r.status_code == 200, r.text
+    assert 'caption' not in picks(client)['assets']['B']
+
+
+def test_region_limit_is_eighty(client):
+    ops = [{"op": "set_region", "asset": "A", "region": f"EXTRA_{i}", "x": 10, "y": 10} for i in range(78)]
+    result = pk(client, ops)
+    assert result.status_code == 200, result.text
+    result = pk(client, [{"op": "set_region", "asset": "A", "region": "TOO_MANY", "x": 10, "y": 10}])
+    assert result.status_code == 422
+    assert '80 regions' in result.text
+
+
+def test_region_replacement_batch_restores_old_and_removes_new_on_undo(client):
+    from bti.ops.log import ChangeLog
+    from bti.visual.regions import agent_regions, replacement_batch
+    created = pk(client, [{'op': 'set_region', 'asset': 'A', 'region': 'OLD_AGENT', 'x': 10, 'y': 10}])
+    assert created.status_code == 200
+    selected = pk(client, [{'op': 'set_picks', 'beat': 'b0001', 'items': [{'asset': 'A', 'region': 'OLD_AGENT', 'role': 'detail'}]}])
+    assert selected.status_code == 200, selected.text
+    old = picks(client)
+    assert 'OLD_AGENT' in agent_regions(ChangeLog(client.pdir), 'A', old['assets']['A']['regions'])
+    ops, _ = replacement_batch(old, 'A', {'OLD_AGENT'}, [{'op': 'set_region', 'asset': 'A', 'region': 'NEW_AGENT', 'x': 20, 'y': 20}], [{'op': 'set_subjects', 'subjects': []}, {'op': 'set_picks', 'beat': 'b0001', 'items': [{'asset': 'A', 'region': 'NEW_AGENT', 'role': 'detail'}]}])
+    response = pk(client, ops)
+    assert response.status_code == 200, response.text
+    now = picks(client)['assets']['A']['regions']
+    assert 'NEW_AGENT' in now and 'OLD_AGENT' not in now
+    undone = client.post('/api/projects/%s/changes/%s/undo' % (PID, response.json()['batch']), json={'base_rev': pk_rev(client), 'actor': 'human'})
+    assert undone.status_code == 200, undone.text
+    now = picks(client)['assets']['A']['regions']
+    assert 'OLD_AGENT' in now and 'NEW_AGENT' not in now
+    assert picks(client)['beats']['b0001']['items'][0]['region'] == 'OLD_AGENT'
+    pk(client, [{'op': 'set_region', 'asset': 'A', 'region': 'OLD_AGENT', 'x': 30, 'y': 30}], actor='human')
+    assert 'OLD_AGENT' not in agent_regions(ChangeLog(client.pdir), 'A', picks(client)['assets']['A']['regions'])
+
+
+def test_region_replacement_does_not_retry_after_revision_changes(client):
+    from bti.ops import OpError
+    from bti.picks.auto.write import Writer
+    writer = Writer(client.pdir, 'agent:test', redo=True)
+    old_rev = pk_rev(client)
+    assert pk(client, [{'op': 'set_region', 'asset': 'A', 'region': 'NEWER', 'x': 5, 'y': 5}], actor='human').status_code == 200
+    with pytest.raises(OpError) as error:
+        writer.send([{'op': 'remove_region', 'asset': 'A', 'region': 'HEAD'}], 'replacement', expected_rev=old_rev)
+    assert error.value.code == 'stale_revision'
+    assert 'HEAD' in picks(client)['assets']['A']['regions']

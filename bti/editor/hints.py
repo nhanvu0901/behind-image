@@ -122,6 +122,8 @@ HINTS: dict[str, dict] = {
     "document_invalid": _t("after_fix", "The document has the wrong shape (see `detail`): send a document as GET returns it."),
     "locked_beats": _t("after_fix", "Unlock the beats named in `locked`, or send {\"force\": true} to replace them."),
     "unknown_chapter": _t("after_fix", "Use chapter ids that exist in the outline (GET /api/projects/{pid}/outline)."),
+    # worker stalechap: narration validation error when a chapter id is not in the approved outline.
+    "chapter_not_in_outline": _t("after_fix", "Drop the chapter that is not in the outline (POST /api/projects/{pid}/narration/ops with drop_chapter) or regenerate the narration for the approved outline."),
     "op_invalid": _t("after_fix", "Correct the operation named in `detail` (GET the narration for the current beat and chapter ids), then send the ops again."),
     "prompt_error": _t("after_fix", "The prompt cannot be built from the current documents: read `detail`."),
     "model_required": _t("after_fix", "Name a model in `model` (GET /api/models lists them), or leave `model` out to use the project's agent."),
@@ -192,11 +194,15 @@ HINTS: dict[str, dict] = {
     # --- fixes4: picks.retry_missing (POST /api/projects/{pid}/picks/retry-missing, bti/picks/auto/retry.py)
     "retry_nothing_to_do": _t("no", "No line of the picks says that a chosen picture could not be downloaded (`missing` with the code import_limited): there is nothing to retry."),
     "retry_no_files": _t("after_fix", "The saved files of the last run (cache/picks_auto: plan, search, choice) are not in the project: call POST /api/projects/{pid}/picks/auto with these lines and redo true; it chooses again."),
+    # --- tightbox (2026-11-21): picks.tighten (POST /api/projects/{pid}/picks/tighten, bti/picks/auto/tighten_job.py)
+    "tighten_nothing_to_do": _t("no", "Every region on the main painting is already tight (or there are no regions to tighten)."),
     # --- join2: the one agent run of a project (the pictures agent, a prompt-box turn and a draft run one at a time)
     "agent_job_running": _t("later", "Another agent job of this project is running (the agent's choice of pictures, a prompt-box turn or a draft): wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again."),
     "turn_not_escalated": _t("after_fix", "That turn did not end as `escalate` (or an agent run of it that failed): only such a turn can be handed to the pictures agent; send POST /api/projects/{pid}/picks/auto with the lines instead."),
 
     # --- draft (storyboard) step
+    # worker viewreview
+    "review_failed": _t("after_fix", "Read the job detail, fix the reported review or edit problem, then call storyboard.review again."),
     "draft_not_ready": _t("after_fix", "Make the voice (timing.json) and approve the picks first: GET /api/projects/{pid}/state shows which is missing."),
     "timing_missing": _t("after_fix", "Make the voice first (POST /api/projects/{pid}/voice/generate): timing.json is missing."),
     "timing_corrupt": _t("after_fix", "Make the voice again (POST /api/projects/{pid}/voice/generate): timing.json cannot be read."),
@@ -223,6 +229,8 @@ HINTS: dict[str, dict] = {
     "agy_error": _t("later", "Call again, and if it repeats choose the other agent: agy reported an error."),
     "agy_no_result": _t("later", "Call again: agy stopped without an answer."),
     "agy_timeout": _t("later", "The agent ran past its time limit and was stopped: call again, or work on fewer chapters."),
+    # worker apikey
+    "claude_api_key_missing": _t("after_fix", "Ask the owner to put ANTHROPIC_API_KEY in the server .env file, then call again."),
     "claude_missing": _t("no", "Claude Code (the claude command) is not installed on the server: choose the other agent (PUT /api/projects/{pid}/agent)."),
     "claude_auth": _t("after_fix", "Claude Code is not signed in on the server: the owner must run `claude auth login` there, then call again."),
     "claude_config": _t("no", "Claude Code on this machine cannot be used (too old or not running): choose the other agent."),
@@ -281,10 +289,10 @@ HINTS: dict[str, dict] = {
     "no_storyboard": _t("after_fix", "There is no storyboard yet: run the draft and apply its proposal first."),
     "storyboard_unreadable": _t("after_fix", "Call POST /api/projects/{pid}/storyboard/restore to bring back the newest good copy: storyboard.json cannot be read."),
     "not_approved": _t("after_fix", "Approve the storyboard first: POST /api/projects/{pid}/approve with {\"rev\": <storyboard rev>}."),
-    "approval_stale": _t("after_fix", "The storyboard changed after it was approved: approve it again (POST /api/projects/{pid}/approve), then export."),
+    "approval_stale": _t("after_fix", "The storyboard changed after it was approved: approve it again (POST /api/projects/{pid}/approve), then export (unchanged ~60 s parts are reused; a small edit only re-renders its changed parts)."),
     "no_audio": _t("after_fix", "The audio mix is missing: make the voice again (POST /api/projects/{pid}/voice/generate)."),
     "no_timing": _t("after_fix", "Make the voice again (POST /api/projects/{pid}/voice/generate): timing.json is missing or empty."),
-    "part_missing": _t("later", "A rendered part is missing: call POST /api/projects/{pid}/export/start again; finished parts are kept."),
+    "part_missing": _t("later", "A rendered part is missing: call POST /api/projects/{pid}/export/start again; unchanged ~60 s parts are kept."),
     "frames_mismatch": _t("after_fix", "The video has the wrong number of frames: call POST /api/projects/{pid}/export/start again; if it repeats, validate the storyboard."),
     "join_failed": _t("later", "The parts could not be joined: call POST /api/projects/{pid}/export/start again."),
     "mux_failed": _t("later", "Sound and chapters could not be added: call POST /api/projects/{pid}/export/start again."),
@@ -344,7 +352,22 @@ HINTS: dict[str, dict] = {
     "output_disabled": _t("no", "This app was started without an output folder: ask the owner to set BTI_OUTPUT_ROOT or to start the app the usual way, then call again."),
     "output_not_applicable": _t("no", "A reference or imported project has no output folder: use a project made from the library."),
     "output_failed": _t("later", "The output folder could not be written (see `detail`): check that the disk has room and the folder is not open elsewhere, then call POST /api/projects/{pid}/output/build again."),
+    # scorecard: quality scorecard and contact sheets (bti/scorecard/)
+    "scorecard_not_ready": _t("after_fix", "Make the voice timing and storyboard first (GET /api/projects/{pid}/state shows what is missing), then call scorecard.make again."),
+    "scorecard_failed": _t("later", "The scorecard could not be built (see `detail`): check the storyboard and timing, then call POST /api/projects/{pid}/scorecard/make again."),
+    "sheet_not_found": _t("no", "Use a sheet name listed by GET /api/projects/{pid}/scorecard (`sheets`)."),
+    # pipewire: export can reject music that no longer matches the project.
+    "music_invalid": _t("after_fix", "Correct the music issues listed in the response, then start the export again."),
 }
+
+
+# worker ground: actionable guidance for the ground chapter checks.
+HINTS.update({
+    "ground_missing": _t("after_fix", "Make the second outline chapter the ground, then approve the outline again."),
+    "ground_budget": _t("after_fix", "Set the ground budget to 8–18% of the target words."),
+    "ground_fact_late": _t("after_fix", "Move the late fact into the ground chapter, then approve the outline again."),
+    "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
+})
 
 
 # One source for the codes the operations routes share with the rest of the API: their table (bti/ops/errors.py) wins, and an
@@ -517,6 +540,7 @@ def autorun_tables() -> str:
                                                                                    if checks.SHARE_OF.get(c) == "outside" else "lines ")) if c in share else "") for c in stops]
         rows.append("| `%s` | %s | %s | %s |" % (gate, ", ".join(names), "; ".join("%s: %s" % (c, w[0]) for c, w in stops.items()).replace("|", "\\|"),
                                               ", ".join("`%s`" % c for c in sorted(checks.TOLERATED[gate])) or "none"))
+    rows += ["", "For `visual` projects the storyboard gate uses the scorecard's hard lines: marks on people, oversized marks, short shots, borrowed pictures under three seconds and repeated names in strip subtitles. Other scorecard results are logged. Missing wanted pictures do not stop the picks gate and are counted in the log. The table above describes the legacy path."]
     return "\n".join(rows)
 
 
@@ -528,6 +552,9 @@ def generated_parts() -> dict[str, str]:
 
 def render_doc(text: str, parts: dict[str, str] | None = None) -> str:
     """`text` with the generated parts replaced between their markers (a marker that is missing is an error)."""
+    # pipewire: keep the illustrative state answer in step with the new setting.
+    text = text.replace('  "project": "arn",\n  "stage":',
+                        '  "project": "arn",\n  "pipeline": {"value": "legacy", "rev": "example-revision"},\n  "stage":', 1)
     parts = parts or generated_parts()
     for name, body in parts.items():
         b, e = BEGIN.format(name=name), END.format(name=name)

@@ -28,14 +28,14 @@ ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 ACTOR_RE = re.compile(r"^(agent:[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,79}|cli:[A-Za-z0-9][A-Za-z0-9._-]{0,39})$")     # the forms `bti.ops` and `bti.auto` take, minus `human`
 DEFAULT_ACTOR = "cli:bti"
 GATES = R.GATES
-DOC_STEPS = ("script", "title", "voice", "picks", "storyboard", "export")      # titlestep: `bti doc title`
+DOC_STEPS = ("script", "title", "voice", "picks", "storyboard", "music", "export")      # titlestep: `bti doc title`
 DOC_ALIAS = {"edit": "storyboard"}
 OPS_DOCS = ("picks", "storyboard")
 FINAL_STATES = ("done", "error", "cancelled", "interrupted")
 
 # (name, usage, one line): the sub-commands, in the order the help and the documents list them
 COMMANDS: list[tuple[str, str, str]] = [
-    ("status", "bti status [project]", "Where a project stands, what blocks it, what can be done now and the next command (no project: the list of projects)."),
+    ("status", "bti status [project]", "Where a project stands, its visual or legacy pipeline, what blocks it, what can be done now and the next command (no project: the list of projects)."),
     ("do", "bti do <project> <action id> [--body FILE | --set key=value ...] [--wait] [--yes-cost]",
      "Call one action of the state answer. An action that is not ready is refused with its needs; one that costs runs only with --yes-cost."),
     ("approve", "bti approve <project> <gate>", "Approve outline, narration, picks or storyboard; refused (exit 3) when the owner did not allow an agent to approve it."),
@@ -43,14 +43,14 @@ COMMANDS: list[tuple[str, str, str]] = [
      "Send a batch of typed operations (the command reads the current revision itself) and print the changes."),
     ("run", "bti run <project> [--until STEP] [--max-steps N] [--wait] [--yes-cost]",
      "Run the project by itself (automatic running, a long job): take the first allowed action that moves it forward, over and over, until it is exported or "
-     "a reason stops it (a gate or a cost the owner did not allow, a warning, a failure, nothing left to do); every step is in the run log."),
+     "a reason stops it (a gate or a cost the owner did not allow, a warning, a failure, nothing left to do); it follows the project's visual or legacy pipeline and writes every step in the run log."),
     ("output", "bti output <project> [--clean]",
      "Fill (or refill) the project's folder output/<artwork key>/ (the video, the readable documents, the log) from the project as it stands; --clean also removes the working folder's caches when the export stands."),
     ("job", "bti job <id> [--wait] [--cancel]", "Look at a long job, follow it to its end, or stop it."),
     ("undo", "bti undo <project> <batch>", "Undo one batch of operations."),
     ("changes", "bti changes <project> [picks|storyboard]", "The change log of the project, newest batch first."),
     ("schema", "bti schema ops picks|storyboard", "The operations of a document with their schemas and examples."),
-    ("doc", "bti doc [step]", "Print the skill document of a step (script, title, voice, picks, storyboard, export); without a step, AGENTS.md."),
+    ("doc", "bti doc [step]", "Print the skill document of a step (script, title, voice, picks, storyboard, music, export); without a step, AGENTS.md."),
 ]
 COMMON_OPTIONS = [("--json", "Print the server's JSON (or one JSON object of the command's own on an error) instead of text; the progress lines of `--wait` then go to stderr."),
                   ("--actor NAME", "Who is calling, sent wherever the API takes an actor: `cli:NAME` (default `cli:bti`, or `BTI_ACTOR`); `agent:<model id>` is kept as it is; `human` is refused."),
@@ -353,6 +353,19 @@ def finish_job(ctx: Ctx, jid: str, job: dict) -> int:
 
 
 def _job_fix(job: dict) -> str:
+    if job.get("error_code") == "voice_assemble_failed":
+        detail = str(job.get("error") or "")
+        if "true peak" in detail:
+            return "Inspect the measured peaks and limiter settings before trying the mix again."
+        if "could not be finished" in detail:
+            return "Check the output folder, available space and file permissions before retrying."
+        if "could not read" in detail:
+            return "Check that the audio input exists and is readable by ffmpeg."
+        if "did not run" in detail and "TimeoutExpired" in detail:
+            return "Inspect the server load and why ffmpeg timed out before retrying."
+        if "did not run" in detail:
+            return "Check that ffmpeg is installed and can be started on the server."
+        return "Inspect the ffmpeg error and output path, then correct the cause before retrying."
     code = job.get("error_code")
     try:
         from bti.editor.hints import hint
@@ -573,7 +586,11 @@ def cmd_job(ctx: Ctx, a) -> int:
     if a.wait:
         return follow_job(ctx, jid, None, a.interval, a.max_wait)
     job, _ = fetch_job(ctx, jid)
-    return ctx.success(job, [R.job_line({"id": jid, **job})] + (R.job_end_lines(job) if job.get("state") in FINAL_STATES else []))
+    lines = [R.job_line({"id": jid, **job})] + (R.job_end_lines(job) if job.get("state") in FINAL_STATES else [])
+    if job.get("state") == "error" and job.get("error_code") == "voice_assemble_failed":
+        job = {**job, "fix": _job_fix(job)}
+        lines.append("  fix: " + job["fix"])
+    return ctx.success(job, lines)
 
 
 def cmd_changes(ctx: Ctx, a) -> int:

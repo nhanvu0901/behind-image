@@ -15,7 +15,9 @@ from bti.engine import viewchecks as VC               # noqa: E402
 VI = re.compile(r"[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]", re.I)
 CATALOGUE = {"device_wrong_kind", "device_too_little", "figure_on_wrong_picture", "outside_on_painting", "outside_picture_small"}       # worker catalogue: what the kinds of a line call for
 STOPPING = {"upright_whole_share", "highlight_off_frame", "highlight_too_dark", "caption_placeholder", "caption_repeats", "text_not_in_narration",
-            "asset_not_in_lines", "explainer_early"} | CATALOGUE | {"frame_off_painting"}            # panelbox: the camera stays on the painted surface
+            "asset_not_in_lines", "explainer_early"} | CATALOGUE | {"frame_off_painting", "small_detail_not_lit", "highlight_nothing_to_dim", "text_too_brief",
+                                                                    "subject_not_on_screen", "borrowed_without_caption", "camera_off_region", "thing_arrives_late", "name_not_shown", "strip_without_light", "year_already_on_screen",
+                                                                    "outside_picture_brief", "outside_picture_dropped"}            # panelbox + boxcam + namefirst + idfix + pictime + subjvis
 
 
 def issue(code, **kw):
@@ -48,3 +50,75 @@ def test_a_stopping_warning_stops_the_run_with_its_sentence_and_the_flicker_does
 def test_the_codes_are_warnings_in_the_engines_list_so_the_sorting_test_of_the_run_finds_them():
     for code in VC.CODES:
         assert "(warning)" in SB.ISSUE_CODES[code], code
+
+
+def test_model_viewer_findings_stop_storyboard_approval():
+    from bti.draft.review import ISSUE_CODES
+    for code in ISSUE_CODES.values():
+        verdict, stopping, _ = checks.vet("storyboard", [issue(code)])
+        assert verdict == "warning" and stopping[0]["code"] == code
+        assert VI.search(stopping[0]["why_vi"])
+
+
+def test_visual_scorecard_hard_lines_ignore_other_quality_targets():
+    from bti.auto_run.checks import visual_scorecard
+    metrics = [
+        {"key": "vietnamese_on_screen", "value": 0, "ok": True, "items": []},
+        {"key": "marks_on_person", "value": 1, "items": [{"shot": "s1"}]},
+        {"key": "biggest_mark", "over_30_count": 1, "items": [{"shot": "s2"}]},
+        {"key": "short_shots", "value": 1, "items": [{"shot": "s3"}]},
+        {"key": "borrowed_pictures", "value": {"under_3s_count": 1}, "items": [{"shot": "s4", "under_3s": True}]},
+        {"key": "name_strips", "value": {"sub_repeats": 1, "on_thing": 0}, "items": [{"shot": "s5", "sub_repeats": True}]},
+        {"key": "small_painting_share", "ok": False, "items": [{"shot": "s6"}]},
+    ]
+    metrics += [{"key": key, "ok": True, "value": 0} for key in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")]
+    hard, other = visual_scorecard({"metrics": metrics})
+    assert {x["metric"] for x in hard} == {"marks_on_person", "biggest_mark", "short_shots", "borrowed_pictures", "name_strips"}
+    assert all(x["code"] == "validation_failed" and VI.search(x["why_vi"]) for x in hard)
+    assert any(x["code"] == "small_painting_share" for x in other)
+
+
+def test_visual_scorecard_cannot_pass_when_hard_metrics_are_missing():
+    hard, _ = checks.visual_scorecard({"metrics": []})
+    assert hard and hard[0]["code"] == "validation_failed"
+    assert VI.search(hard[0]["why_vi"])
+
+
+def test_visual_scorecard_hard_count_without_details_still_stops():
+    metrics = [
+        {"key": "vietnamese_on_screen", "value": 0, "ok": True, "items": []},
+        {"key": "marks_on_person", "value": 1, "items": []},
+        {"key": "biggest_mark", "over_30_count": 0, "items": []},
+        {"key": "short_shots", "value": 0, "items": []},
+        {"key": "borrowed_pictures", "value": {"under_3s_count": 0}, "items": []},
+        {"key": "name_strips", "value": {"sub_repeats": 0}, "items": []},
+    ]
+    hard, _ = checks.visual_scorecard({"metrics": metrics})
+    assert any(i["metric"] == "marks_on_person" for i in hard)
+
+
+def test_vietnamese_on_screen_stops_storyboard_gate():
+    metrics = [{"key": "vietnamese_on_screen", "value": 1, "ok": False, "items": [{"shot": "s1"}]}]
+    hard, _ = checks.visual_scorecard({"metrics": metrics})
+    assert any(i["code"] == "vietnamese_on_screen" and VI.search(i["why_vi"]) for i in hard)
+
+
+def test_pointer_scorecard_failure_blocks_storyboard():
+    from bti.auto_run.checks import visual_scorecard
+    keys = ["pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn"]
+    for key in keys:
+        metrics = [{"key": k, "ok": k != key, "value": int(k == key), "items": []} for k in keys]
+        hard, _ = visual_scorecard({"source": "visual", "metrics": metrics})
+        assert any(x.get("metric") == key for x in hard)
+
+
+def test_visual_gate_rejects_missing_pointer_checks_even_without_source_field():
+    hard, _ = checks.visual_scorecard({"metrics": []})
+    assert {x.get("metric") for x in hard} >= {"pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn"}
+
+
+def test_c6_large_dim_is_not_rejected_as_oversized_ring():
+    metrics = [{"key": k, "ok": True, "value": 0, "items": []} for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")]
+    metrics.append({"key": "biggest_mark", "ok": False, "over_30_count": 1, "items": [{"shot": "s1", "technique": "X-HI-01", "height_share": 0.4}]})
+    hard, _ = checks.visual_scorecard({"source": "visual", "metrics": metrics})
+    assert not any(x.get("metric") == "biggest_mark" for x in hard)

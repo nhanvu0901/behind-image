@@ -141,7 +141,7 @@ def test_approval_is_refused_for_chapters_that_differ_and_lists_them(client):
     assert n["chapter_diff"]["not_in_outline"] == [gone]
     r = client.post(f"{B}/narration/approve", json={"rev": n["rev"]})
     assert r.status_code == 422 and r.json()["chapter_diff"]["not_in_outline"] == [gone]
-    assert any(i["code"] == "unknown_chapter" and i["level"] == "error" for i in r.json()["issues"])
+    assert any(i["code"] == "chapter_not_in_outline" and i["level"] == "error" for i in r.json()["issues"])
     # saving stays allowed ("incomplete is not invalid")
     assert client.put(f"{B}/narration", json={"narration": n["narration"], "base_rev": n["rev"]}).status_code == 200
     # an outline chapter with no narration is refused too
@@ -721,7 +721,7 @@ def test_chapter_order_is_an_error_and_order_like_outline_fixes_it(client):
     make_narration(client)
     o = client.get(f"{B}/outline").json()
     od = copy.deepcopy(o["outline"])
-    od["chapters"][1], od["chapters"][2] = od["chapters"][2], od["chapters"][1]
+    od["chapters"][2], od["chapters"][3] = od["chapters"][3], od["chapters"][2]
     assert client.put(f"{B}/outline", json={"outline": od, "base_rev": o["rev"]}).status_code == 200
     o = client.get(f"{B}/outline").json()
     assert client.post(f"{B}/outline/approve", json={"rev": o["rev"]}).status_code == 200

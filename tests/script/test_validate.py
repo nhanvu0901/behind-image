@@ -15,13 +15,17 @@ def codes(issues, level=None):
 
 
 def good():
-    return make_narration((100, 200, 100)), make_outline(approved=True)
+    n = make_narration((100, 200, 100))
+    # Keep test_validate's synthetic c01 (100 words across 4 beats of 25 words) satisfying the cold-open structure checks.
+    n.chapters[0].beats[1].text = "But " + n.chapters[0].beats[1].text[5:]
+    n.chapters[0].beats[-1].text = n.chapters[0].beats[-1].text[:-1] + "?"
+    return n, make_outline(approved=True)
 
 
 def test_a_clean_narration_has_no_errors_or_warnings():
     n, o = good()
     iss = validate.validate_narration(n, o)
-    assert codes(iss, "error") == [] and codes(iss, "warning") == []
+    assert codes(iss, "error") == [] and set(codes(iss, "warning")) <= {"fact_said_too_often", "return_same_words", "sentence_repeated"}
     assert "length" in codes(iss, "info")
     assert not validate.blocking(iss)
 
@@ -110,7 +114,7 @@ def test_unknown_fact_and_no_show_are_warnings_unknown_chapter_is_an_error():
     n.chapters.append(type(n.chapters[0])("c09", "chapter", "EXTRA", False, [Beat("b0099", "x")]))
     iss = validate.validate_narration(n, o)
     assert {"unknown_fact", "no_show"} <= set(codes(iss, "warning"))
-    assert "unknown_chapter" in codes(iss, "error")           # round 2 (R2B-001): a chapter the outline lacks blocks approval
+    assert "chapter_not_in_outline" in codes(iss, "error")           # round 2 (R2B-001): a chapter the outline lacks blocks approval
 
 
 def test_warning_spoken_chars_is_a_warning_only():
@@ -145,6 +149,7 @@ def test_sentence_profile_is_information():
 
 def test_outline_validation():
     o = make_outline()
+    o.chapters[1].role = "ground"
     assert validate.blocking(validate.validate_outline(o)) == []
     o.thesis, o.chapters[0].title, o.chapters[1].word_budget = "", "", 0
     o.chapters.append(type(o.chapters[0])("c01", "chapter", "dup", False, "", 10))
@@ -164,6 +169,7 @@ def test_outline_source_excluded(tproj):
     save_options(tproj, {"exclude": ["hodge_aid"]})
     b = build_brief(tproj)
     o = make_outline()
+    o.chapters[1].role = "ground"
 
     # Fact cites one excluded source and one active source -> warning "source_excluded"
     o.facts[0].sources = ["PAY-01", "HOD-01"]

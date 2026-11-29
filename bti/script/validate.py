@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from . import sourcenames
+from . import cold_open, sourcenames
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
 from .store import Narration, Outline, chapter_order_differs
 from .. import textfold
@@ -47,6 +47,19 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
         out.append(issue("error", "no_thesis", "The thesis is empty: write the one question this video answers."))
     if not o.chapters:
         out.append(issue("error", "no_chapters", "The outline has no chapters."))
+    # ground: a cold-open fact whose sole return is in the last 40% is late.
+    ground = o.chapters[1] if len(o.chapters) > 1 and o.chapters[1].role == "ground" else None
+    if ground is None:
+        level = "warning" if o.approved_fresh() else "error"
+        out.append(issue(level, "ground_missing", "The second chapter must be the ground chapter."))
+    elif o.target_words > 0 and not 0.08 <= ground.word_budget / o.target_words <= 0.18:
+        out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} words of the {o.target_words} target; use 8–18%.", chapter=ground.id))
+    cold = next((c for c in o.chapters if c.role == "cold_open"), None)
+    for fid in sorted(set(cold.facts) if cold else set()):
+        other = [(i, c) for i, c in enumerate(o.chapters) if c is not cold and fid in c.facts]
+        if len(other) == 1 and other[0][0] >= 0.6 * len(o.chapters) and (ground is None or fid not in ground.facts):
+            c = other[0][1]
+            out.append(issue("error", "ground_fact_late", f"Fact {fid} appears in the cold open and only returns late in {c.id}; tell it in the ground.", fact=fid, chapter=c.id))
     seen = set()
     for c in o.chapters:
         if not c.id or c.id in seen:
@@ -102,6 +115,10 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
         for fid in c.facts:
             if fid not in known_f:
                 out.append(issue("warning", "unknown_fact", f"Chapter {c.id} uses fact {fid}, which is not in the fact table.", chapter=c.id))
+    for fid in sorted(known_f):
+        chapters = [c.id for c in o.chapters if fid in c.facts]
+        if len(chapters) > 2:
+            out.append(issue("error", "fact_in_too_many_chapters", f"Fact {fid} is in chapters {', '.join(chapters)}; give it one home and at most one return.", fact=fid, chapters=chapters))
     used = {fid for c in o.chapters for fid in c.facts}
     for f in o.facts:
         if f.id not in used:
@@ -152,6 +169,79 @@ def source_overlap(n: Narration, brief: dict, size: int = 8) -> float:
     return round(covered / total, 3) if total else 0.0
 
 
+def repetition_issues(n: Narration, brief: dict | None = None) -> list[dict]:
+    """Compare distinct beats in order; only names supplied in the brief are exempt."""
+    beats = [(c.id, b) for c in n.chapters for b in c.beats]
+    tokens = textfold.tokens
+    painting = (brief or {}).get("painting", {})
+    names = [painting.get("title", "") or n.title, painting.get("artist", "")]
+    for person in (brief or {}).get("cast", []):
+        if isinstance(person, dict):
+            aliases = person.get("also")
+            names.extend([person.get("name", ""), *(aliases if isinstance(aliases, list) else [])])
+    exempt = {tuple(tokens(name)) for name in names if name and tokens(name)}
+    def only_names(run):
+        reachable = {0}
+        for i in range(len(run)):
+            if i in reachable:
+                reachable.update(i + len(name) for name in exempt if run[i:i + len(name)] == name)
+        return len(run) in reachable
+
+    words = [tokens(b.text) for _, b in beats]
+    out = []
+    facts = sorted({f for _, b in beats for f in b.facts})
+    for fact in facts:
+        matches = [(c, b) for c, b in beats if fact in b.facts]
+        if len(matches) > 2:
+            places = [f"{c}/{b.id}: {' '.join(b.text.split()[:8])}" for c, b in matches]
+            out.append(issue("warning", "fact_said_too_often", f"Fact {fact} is cited in {', '.join(places)}; keep at most two mentions.", fact=fact, beats=[b.id for _, b in matches], chapters=[c for c, _ in matches], places=places, chapter=matches[-1][0], beat=matches[-1][1].id))
+    for i, (c1, b1) in enumerate(beats):
+        for j in range(i + 1, len(beats)):
+            c2, b2 = beats[j]
+            runs = []
+            for a in range(len(words[i])):
+                for b in range(len(words[j])):
+                    if words[i][a] != words[j][b] or (a and b and words[i][a-1] == words[j][b-1]):
+                        continue
+                    k = 0
+                    while a+k < len(words[i]) and b+k < len(words[j]) and words[i][a+k] == words[j][b+k]:
+                        k += 1
+                    if k >= 4:
+                        runs.append(tuple(words[i][a:a+k]))
+            common = sorted(set(b1.facts) & set(b2.facts))
+            for run in sorted(set(runs), key=lambda x: (-len(x), x)):
+                phrase = ' '.join(run)
+                details = dict(chapter=c2, beat=b2.id, chapters=[c1, c2], beats=[b1.id, b2.id], words=phrase, facts=common)
+                if len(run) >= 6:
+                    out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.", **details))
+                if common and not only_names(run):
+                    out.append(issue("warning", "return_same_words", f"Beats {b1.id} and {b2.id} cite {', '.join(common)} and repeat '{phrase}'; paraphrase the return for a new reason.", **details))
+    return out
+
+
+def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict]:
+    """Flag later beats citing ground facts alone, or with over 30 words."""
+    chapters = outline.chapters if outline else n.chapters
+    if len(chapters) < 2 or chapters[1].role != "ground":
+        return []
+    ground = n.chapter(chapters[1].id)
+    if ground is None:
+        return []
+    facts = {f for b in ground.beats for f in b.facts}
+    if outline:
+        facts.update(chapters[1].facts)
+    later = {c.id for c in chapters[2:]}
+    out = []
+    for c in n.chapters:
+        if c.id not in later:
+            continue
+        for b in c.beats:
+            shared = facts.intersection(b.facts)
+            if shared and (set(b.facts) <= facts or count_words(b.text) > 30):
+                out.append(issue("warning", "ground_told_again", f"Beat {b.id} in {c.id} retells ground facts {', '.join(sorted(shared))}; keep only a short return serving a new point.", chapter=c.id, beat=b.id, facts=sorted(shared), chapters=[ground.id, c.id]))
+    return out
+
+
 def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None) -> list[dict]:
     out: list[dict] = []
     gate = outline_gate(outline)
@@ -175,7 +265,8 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
             if outline.chapter(c.id) is None:
                 # an error for approval (saving stays allowed): a narration approval belongs to one outline, and a chapter the
                 # outline does not have means the narration was written for another one
-                out.append(issue("error", "unknown_chapter", f"Chapter {c.id} {c.title} is not in the outline.", chapter=c.id))
+                out.append(issue("error", "chapter_not_in_outline", f"Chapter {c.id} {c.title} is not in the outline.",
+                                 chapter=c.id, args={"chapter": c.id}))
     known = outline.fact_ids() if outline else None
     authors = sourcenames.author_names(brief)           # without the brief (an approval, a test) the names of the books are not known: only the phrases are checked
     for c in n.chapters:
@@ -199,7 +290,12 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
             if talk:
                 out.append(issue("warning", "source_talk",
                                  f"Beat {b.id} in {c.id} speaks about the sources themselves ({'; '.join(repr(x) for _, x in talk[:3])}), or carries a remark "
-                                 "meant for the owner; tell it as two readings of the picture instead.", **where, found=[x for _, x in talk[:3]]))
+                                 "meant for the owner; tell it in the narrator's own voice instead.", **where, found=[x for _, x in talk[:3]]))
+            attr = sourcenames.find_attribution(b.text)
+            if attr:
+                out.append(issue("warning", "attribution_phrase",
+                                 f"Beat {b.id} in {c.id} attributes a claim instead of speaking in the narrator's own voice ({'; '.join(repr(x) for x in attr[:3])}); "
+                                 "say what is uncertain plainly in your own words.", **where, found=attr[:3]))
             if w > 90:
                 out.append(issue("warning", "beat_too_long", f"Beat {b.id} in {c.id} has {w} words (more than 90); split it.", **where))
             b_sentences = sentences(b.text)
@@ -215,6 +311,8 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                 for f in b.facts:
                     if f not in known:
                         out.append(issue("warning", "unknown_fact", f"Beat {b.id} cites fact {f}, which is not in the outline.", **where))
+    out.extend(repetition_issues(n, brief))
+    out.extend(ground_repetition_issues(n, outline))
     target = outline.target_words if outline else 0
     if target:
         ratio = st["words"] / target
@@ -225,6 +323,44 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     for ch in st["chapters"]:
         if ch["budget"] and ch["id"] in have and ch["words"] and abs(ch["words"] / ch["budget"] - 1) > 0.30:
             out.append(issue("warning", "chapter_off_budget", f"Chapter {ch['id']} {ch['title']} has {ch['words']} words; its budget is {ch['budget']} (more than 30% away).", chapter=ch["id"]))
+    co = cold_open.inspect(cold_open.find_cold_open(n, outline), brief)
+    if co["present"]:
+        cid = co["chapter"]
+        if co["missing_names"]:
+            what = " and ".join({"title": "the painting's name", "artist": "the painter's name"}[k] for k in co["missing_names"])
+            out.append(issue("warning", "cold_open_missing_name",
+                             f"Cold open {cid} does not speak {what} in ordinary speech outside quotations.",
+                             chapter=cid, args={"chapter": cid, "missing": co["missing_names"], "title": co["title"], "artist": co["artist"]}))
+        elif co["late_names"]:
+            what = " and ".join({"title": "the painting's name", "artist": "the painter's name"}[k] for k in co["late_names"])
+            out.append(issue("warning", "cold_open_late_name",
+                             f"Cold open {cid} speaks {what} after the first {cold_open.EARLY_WINDOW_WORDS} words; speak both within the first {cold_open.EARLY_WINDOW_WORDS} words.",
+                             chapter=cid, args={"chapter": cid, "late": co["late_names"], "title": co["title"], "artist": co["artist"], "max_words": cold_open.EARLY_WINDOW_WORDS}))
+        if co["first_sentence_missing"]:
+            out.append(issue("warning", "cold_open_first_sentence_names",
+                             f"The first sentence of cold open {cid} must name the painting and painter outside quotations.",
+                             chapter=cid, beat=co["first_beat_id"], args={"chapter": cid, "beat": co["first_beat_id"], "missing": co["first_sentence_missing"]}))
+        if co["first_beat_words"] > cold_open.MAX_FIRST_LINE_WORDS:
+            out.append(issue("warning", "cold_open_first_line_long",
+                             f"First line {co['first_beat_id']} in {cid} has {co['first_beat_words']} words (more than {cold_open.MAX_FIRST_LINE_WORDS}); keep the opening sentence brief.",
+                             chapter=cid, beat=co["first_beat_id"],
+                             args={"chapter": cid, "beat": co["first_beat_id"], "words": co["first_beat_words"], "max": cold_open.MAX_FIRST_LINE_WORDS}))
+        if not co["has_early_turn"]:
+            out.append(issue("warning", "cold_open_no_early_turn",
+                             f"Cold open {cid} has no 'but' or 'yet' contradiction turn in its first {cold_open.EARLY_WINDOW_WORDS} words.",
+                             chapter=cid, args={"chapter": cid, "max_words": cold_open.EARLY_WINDOW_WORDS}))
+        if not co["has_closing_question"]:
+            out.append(issue("warning", "cold_open_no_closing_question",
+                             f"Cold open {cid} does not end on an open question (? in {co['last_beat_id']}).",
+                             chapter=cid, beat=co["last_beat_id"], args={"chapter": cid, "beat": co["last_beat_id"]}))
+        for bid, found in co["roadmap"]:
+            out.append(issue("warning", "cold_open_roadmap",
+                             f"Beat {bid} in {cid} uses a stock or plan-of-the-video phrase ({'; '.join(repr(x) for x in found[:3])}); open on the painting and question instead.",
+                             chapter=cid, beat=bid, args={"chapter": cid, "beat": bid, "found": found[:3]}))
+        if co["total_words"] < cold_open.MIN_WORDS or co["total_words"] > cold_open.MAX_WORDS:
+            out.append(issue("warning", "cold_open_word_count",
+                             f"Cold open {cid} has {co['total_words']} words (keep it between {cold_open.MIN_WORDS} and {cold_open.MAX_WORDS}).",
+                             chapter=cid, args={"chapter": cid, "words": co["total_words"], "min": cold_open.MIN_WORDS, "max": cold_open.MAX_WORDS}))
     out.append(issue("info", "length", f"{st['words']} words, about {st['minutes']:.1f} minutes at {wps} words per second."))
     med = st["sentence_profile"]["median"]
     med_str = f"{med:.1f}".rstrip("0").rstrip(".") if isinstance(med, float) else f"{med}"

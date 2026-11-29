@@ -33,10 +33,30 @@ KINDS = S.array(S.string("What the line does.", enum=list(pdoc.LINE_KINDS)),
                 "the line has; send [] to remove it." % ", ".join(pdoc.LINE_KINDS), max_items=pdoc.MAX_KINDS)
 MISSING = S.array(S.plain_object({
     "what": S.string("The picture that was asked for and not found.", min_length=1, max_length=pdoc.MISSING_WHAT_MAX),
-    "code": S.string("Why it was not found (for example agent_none, no_candidates).", pattern="^" + pdoc.CODE_RE.pattern + "$", hint="lower-case words joined by _")},
+    "code": S.string("Why it was not found (for example agent_none, no_candidates).", pattern="^" + pdoc.CODE_RE.pattern + "$", hint="lower-case words joined by _"),
+    "queries": S.array(S.string("A search wording tried for this picture.", min_length=1, max_length=pdoc.MISSING_WHAT_MAX),
+                       "The search wordings tried (first and retry) before giving up.", max_items=4)},
     required=["what", "code"], title="a missing picture {what, code}"),
     "The pictures that were asked for the line and not found (at most %d). Leave it out to keep what the line has; send [] to remove it." % pdoc.MAX_MISSING,
     max_items=pdoc.MAX_MISSING)
+CAST_WHERE = S.plain_object({"region": REGION, "asset": ASSET}, title="the main painting region or chosen asset")
+CAST_ENTRY = S.plain_object({
+    "name": S.string("The figure's name.", min_length=1, max_length=160),
+    "also": S.array(S.string("An alias.", min_length=1, max_length=160), max_items=30),
+    "line": BEAT, "where": CAST_WHERE, "sure": S.boolean("Whether the identity is certain."),
+    "words": S.string("The narration's exact cautious words, or empty.", max_length=400)},
+    required=["name", "also", "line", "where", "sure", "words"], title="one named figure")
+CAST = S.array(CAST_ENTRY, "Replace the cast entries for this line; other lines are kept.", max_items=100)
+
+
+SUBJECT_ID = S.string("A stable subject id.", pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+SUBJECT = S.plain_object({"id": SUBJECT_ID, "kind": S.string(enum=["person", "thing", "place", "work", "idea", "text"]),
+    "name": S.string(min_length=1, max_length=160), "also": S.array(S.string(min_length=1, max_length=160), max_items=30), "sub": S.string(max_length=400), "strip": S.boolean(),
+    "where": S.any_of(CAST_WHERE, S.array(CAST_WHERE, min_items=1), {"type": "null"})},
+    required=["id", "kind", "name", "strip", "where"], title="a subject")
+ABOUT = S.array(S.plain_object({"id": SUBJECT_ID, "words": S.string(min_length=1, max_length=400)},
+    required=["id", "words"], title="a subject and its spoken words"), "Subjects in spoken order.", max_items=100)
+
 ITEM = S.plain_object({
     "asset": ASSET,
     "region": S.string("A region of that asset to show, or null for the whole picture.", pattern=REGION["pattern"], nullable=True,
@@ -86,6 +106,36 @@ def _item(ctx, it: dict, base: str) -> dict:
     return out
 
 
+
+def _set_names(ctx, bid: str, o: dict, items: list[dict]) -> None:
+    if "names" not in o:
+        return
+    current = ctx.doc.get("names") or []
+    untouched = [n for n in current if n.get("line") != bid]
+    seen = {v.casefold() for n in untouched for v in [n.get("name", "")] + n.get("also", []) if isinstance(v, str)}
+    rows = []
+    for i, n in enumerate(o["names"]):
+        if n["line"] != bid:
+            ctx.bad("names[%d].line" % i, "the cast entry must belong to this line")
+        where = n["where"]
+        if set(where) == {"region"}:
+            if not any(it["asset"] == ctx.doc.get("main_asset") and it.get("region") == where["region"] for it in items):
+                ctx.bad("names[%d].where" % i, "the main painting region must be one of this line's pictures")
+        elif set(where) == {"asset"}:
+            key = _asset(ctx, where["asset"], "names[%d].where.asset" % i)
+            if not any(it["asset"] == key for it in items):
+                ctx.bad("names[%d].where" % i, "the asset must be one of this line's pictures")
+            where = {"asset": key}
+        else:
+            ctx.bad("names[%d].where" % i, "give exactly one region or asset")
+        aliases = {v.casefold() for v in [n["name"]] + n["also"]}
+        if seen & aliases:
+            ctx.bad("names[%d]" % i, "this figure or alias is already in the cast")
+        seen.update(aliases)
+        rows.append({**n, "where": dict(where)})
+    ctx.touch("names")
+    ctx.doc["names"] = untouched + rows
+
 def _keep_what_is_known(ctx, b: dict, o: dict) -> None:
     """`kinds` and `missing` of a line stay as they are unless the operation sends new ones (an empty list takes them away)."""
     if "kinds" in o and len(set(o["kinds"])) != len(o["kinds"]):
@@ -103,6 +153,63 @@ def _say_beat(ctx, bid: str, variant: str = "default", **vars) -> None:
 
 
 # ---------------------------------------------------------------- operations
+@op("picks", "set_subjects", summary="Replace the project's subject table.",
+    schema=S.obj("set_subjects", ["subjects"], {"subjects": S.array(SUBJECT, max_items=1000)}),
+    example={"op": "set_subjects", "subjects": [{"id": "memory", "kind": "idea", "name": "memory", "strip": False, "where": None}]},
+    sentences="Đã đổi danh sách đối tượng")
+def set_subjects(ctx, o):
+    ctx.whole_document("set_subjects")
+    rows = []
+    seen = set()
+    for i, subject in enumerate(o["subjects"]):
+        row = dict(subject)
+        if row["id"] in seen:
+            ctx.bad("subjects[%d].id" % i, "the id is repeated")
+        seen.add(row["id"])
+        if row["kind"] in ("idea", "text") and row["strip"]:
+            ctx.bad("subjects[%d].strip" % i, "ideas and texts do not have a strip")
+        if not row["name"].strip():
+            ctx.bad("subjects[%d].name" % i, "the name cannot be blank")
+        if "also" in row:
+            if any(not a.strip() for a in row["also"]):
+                ctx.bad("subjects[%d].also" % i, "each alternate name must be non-empty")
+            row["also"] = list(row["also"])
+        where = row["where"]
+        resolved = []
+        for place in pdoc.subject_places(row):
+            if set(place) == {"region"}:
+                main = ctx.doc.get("main_asset")
+                if place["region"] not in ((ctx.doc.get("assets", {}).get(main) or {}).get("regions") or {}):
+                    ctx.bad("subjects[%d].where.region" % i, "no such region on the main painting")
+                resolved.append(place)
+            elif set(place) == {"asset"}:
+                resolved.append({"asset": _asset(ctx, place["asset"], "subjects[%d].where.asset" % i)})
+            else:
+                ctx.bad("subjects[%d].where" % i, "give a region or asset")
+        if where is not None:
+            row["where"] = resolved if isinstance(where, list) else resolved[0]
+        rows.append(row)
+    ctx.touch("subjects")
+    ctx.doc["subjects"] = rows
+    ctx.say({"part": "subjects"})
+
+
+@op("picks", "set_about", summary="Set the subjects of a narration line in spoken order.",
+    schema=S.obj("set_about", ["beat", "about"], {"beat": BEAT, "about": ABOUT}),
+    example={"op": "set_about", "beat": "b0001", "about": []},
+    sentences="Đoạn {n}: đã đổi đối tượng")
+def set_about(ctx, o):
+    bid = _beat(ctx, o["beat"])
+    known = {s["id"] for s in ctx.doc.get("subjects") or []}
+    for i, row in enumerate(o["about"]):
+        if row["id"] not in known:
+            ctx.bad("about[%d].id" % i, "no such subject")
+        if not row["words"].strip():
+            ctx.bad("about[%d].words" % i, "words cannot be blank")
+    ctx.touch("beat:" + bid)
+    _entry(ctx, bid)["about"] = [dict(row) for row in o["about"]]
+    _say_beat(ctx, bid)
+
 @op("picks", "set_main",
     summary="Choose the main picture (the whole painting) of the video.",
     schema=S.obj("set_main", ["asset"], {"asset": ASSET}),
@@ -126,8 +233,13 @@ def set_main(ctx, o):
         "y": S.number("Centre, pixels from the top edge of the picture."),
         "rx": S.number("Horizontal radius in pixels; leave out for a point.", exclusive_minimum=0),
         "ry": S.number("Vertical radius in pixels; leave out for a point.", exclusive_minimum=0),
-        "label": S.string("What the region shows, up to 80 characters.", max_length=80)}),
-    example={"op": "set_region", "asset": "A", "region": "MIRROR", "x": 700, "y": 420, "rx": 120, "ry": 120, "label": "The mirror"},
+        "label": S.string("What the region shows, up to 80 characters.", max_length=80),
+        "tight": S.boolean("True when the region box was tightened by the second look and confirmed on a check picture."),
+        "thing": S.string("What the region shows, 2 to 8 English words (up to %d characters)." % pdoc.THING_MAX, min_length=1, max_length=pdoc.THING_MAX),
+        "rough": S.array(S.integer("Pixel coordinate of the rough box on the stored picture.", minimum=0),
+                         "The rough box [x0, y0, x1, y1] in pixels of the stored picture before tightening (kept for the record).", min_items=4, max_items=4)}),
+    example={"op": "set_region", "asset": "A", "region": "MIRROR", "x": 700, "y": 420, "rx": 120, "ry": 120, "label": "The mirror",
+             "tight": True, "thing": "convex mirror on back wall", "rough": [540, 260, 860, 580]},
     sentences="Vùng {region} của {pic}: đã đặt")
 def set_region(ctx, o):
     ctx.whole_document("set_region")
@@ -138,10 +250,16 @@ def set_region(ctx, o):
         ctx.bad("x", "must be between 0 and %d (the width of the stored picture)" % w)
     if h and not 0 <= o["y"] <= h:
         ctx.bad("y", "must be between 0 and %d (the height of the stored picture)" % h)
+    if "rough" in o:
+        rb = pdoc._rough(o["rough"])
+        if rb is None:
+            ctx.bad("rough", "must be four integers [x0, y0, x1, y1] with x0 < x1 and y0 < y1")
+        elif key not in ctx.placeholders and ((w and rb[2] > w) or (h and rb[3] > h)):
+            ctx.bad("rough", "must lie inside %d x %d (the size of the stored picture)" % (w, h))
     regions = a.get("regions") or {}
-    if o["region"] not in regions and len(regions) >= 60:
-        ctx.bad("region", "an asset has at most 60 regions")
-    rr = pdoc._region({k: o[k] for k in ("x", "y", "rx", "ry", "label") if k in o})
+    if o["region"] not in regions and len(regions) >= pdoc.MAX_REGIONS:
+        ctx.bad("region", "an asset has at most %d regions" % pdoc.MAX_REGIONS)
+    rr = pdoc._region({k: o[k] for k in ("x", "y", "rx", "ry", "label", "tight", "thing", "rough") if k in o})
     ctx.touch("regions:" + key)
     a.setdefault("regions", {})[o["region"]] = rr
     ctx.say({"asset": key}, region=o["region"], pic=_pic(ctx, key))
@@ -170,7 +288,7 @@ def remove_region(ctx, o):
         "items": S.array(ITEM, "The pictures of the line, in the order they are shown (1 to %d)." % pdoc.MAX_ITEMS, min_items=1,
                          max_items=pdoc.MAX_ITEMS),
         "reason": S.string("Why these pictures; kept as the note of the line (up to 400 characters).", max_length=400),
-        "kinds": KINDS, "missing": MISSING}),
+        "kinds": KINDS, "missing": MISSING, "names": CAST}),
     example={"op": "set_picks", "beat": "b0003", "items": [{"asset": "B"}, {"asset": "A", "region": "HEAD", "role": "detail"}],
              "reason": "Both pictures show the room."},
     sentences="Đoạn {n}: thay {k} hình")
@@ -183,6 +301,7 @@ def set_picks(ctx, o):
     if "reason" in o:
         b["note"] = o["reason"]
     _keep_what_is_known(ctx, b, o)
+    _set_names(ctx, bid, o, items)
     _say_beat(ctx, bid, k=len(items))
 
 
@@ -210,6 +329,27 @@ def add_pick(ctx, o):
     _say_beat(ctx, bid, pic=_pic(ctx, item["asset"]))
 
 
+@op("picks", "remove_stale_beats",
+    summary="Remove picks for lines no longer in the current narration, including their names.",
+    schema=S.obj("remove_stale_beats", [], {}),
+    example={"op": "remove_stale_beats"},
+    sentences="Bỏ đoạn {beat} không còn trong lời dẫn")
+def remove_stale_beats(ctx, o):
+    ctx.whole_document("remove_stale_beats")
+    if not ctx.facts.present:
+        ctx.bad("", "the current narration is required")
+    stale = set(ctx.doc["beats"]) - ctx.facts.beat_set
+    for bid in sorted(stale):
+        ctx.touch("beat:" + bid)
+        del ctx.doc["beats"][bid]
+        ctx.say({"beat": bid}, beat=bid)
+    if "names" in ctx.doc:
+        kept = [n for n in ctx.doc["names"] if n.get("line") in ctx.facts.beat_set]
+        if len(kept) != len(ctx.doc["names"]):
+            ctx.touch("names")
+            ctx.doc["names"] = kept
+
+
 @op("picks", "remove_pick",
     summary="Remove one picture of a narration line, by its position among the pictures of the line (counting from 0, as the earlier operations of the batch left them).",
     schema=S.obj("remove_pick", ["beat", "index"], {
@@ -235,7 +375,7 @@ def remove_pick(ctx, o):
     summary="Make a narration line show the main picture again (it keeps no pictures of its own).",
     schema=S.obj("skip_beat", ["beat"], {
         "beat": BEAT, "reason": S.string("Why; kept as the note of the line (up to 400 characters).", max_length=400),
-        "kinds": KINDS, "missing": MISSING}),
+        "kinds": KINDS, "missing": MISSING, "names": CAST}),
     example={"op": "skip_beat", "beat": "b0003", "reason": "The main picture says it all."},
     sentences="Đoạn {n}: dùng lại tranh chính")
 def skip_beat(ctx, o):
@@ -246,6 +386,7 @@ def skip_beat(ctx, o):
     if "reason" in o:
         b["note"] = o["reason"]
     _keep_what_is_known(ctx, b, o)
+    _set_names(ctx, bid, o, [])
     _say_beat(ctx, bid)
 
 
@@ -293,6 +434,48 @@ def import_(ctx, o):
     ctx.say({"asset": None if ctx.dry_run else key}, variant="main" if as_main else "default", source=SOURCE_VI[o["source"]])
 
 
+# capwrite: one caption per picture, shared by all its uses.
+@op("picks", "set_caption",
+    summary="Set or clear the short caption shown under a borrowed picture.",
+    schema=S.obj("set_caption", ["asset", "caption"], {"asset": ASSET,
+        "caption": S.string("A clean English picture label, or empty to clear.", max_length=60)}),
+    example={"op": "set_caption", "asset": "B", "caption": "Silk damask, Italy, about 1500"},
+    sentences="Chú thích của {pic}: đã lưu")
+def set_caption(ctx, o):
+    ctx.whole_document("set_caption")
+    key = _asset(ctx, o["asset"], "asset")
+    value = o["caption"].strip()
+    if o["caption"] and not pdoc.caption_valid(o["caption"], key):
+        ctx.bad("caption", "must be a short, clean picture label")
+    ctx.touch("asset:" + key)
+    if value:
+        ctx.doc["assets"][key]["caption"] = value
+    else:
+        ctx.doc["assets"][key].pop("caption", None)
+    ctx.say({"asset": key}, pic=_pic(ctx, key))
+
+
+# visualdoc: the cast ids and period belong to the picture, shared by all uses.
+@op("picks", "set_picture_info",
+    summary="Set the cast shown by a picture and its period.",
+    schema=S.obj("set_picture_info", ["asset", "shows", "period"], {
+        "asset": ASSET, "shows": S.array(SUBJECT_ID, "Cast ids shown by this picture.", max_items=1000),
+        "period": S.string("When the picture depicts its subject, or null if unknown.", enum=["then", "later", "today", None], nullable=True)}),
+    example={"op": "set_picture_info", "asset": "B", "shows": [], "period": None},
+    sentences="Thông tin của {pic}: đã lưu")
+def set_picture_info(ctx, o):
+    ctx.whole_document("set_picture_info")
+    key = _asset(ctx, o["asset"], "asset")
+    if key == ctx.doc.get("main_asset"):
+        ctx.bad("asset", "picture pool fields belong to a borrowed picture")
+    if len(set(o["shows"])) != len(o["shows"]):
+        ctx.bad("shows", "list each cast id once")
+    ctx.touch("asset:" + key)
+    ctx.doc["assets"][key]["shows"] = list(o["shows"])
+    ctx.doc["assets"][key]["period"] = o["period"]
+    ctx.say({"asset": key}, pic=_pic(ctx, key))
+
+
 # ---------------------------------------------------------------- panelbox (2026-11-20): the painted area of a picture
 @op("picks", "set_content_box",
     summary="Set the painted area of a picture: the box (pixels of the stored picture) that is the painting itself, without the black or grey ground of a museum photograph "
@@ -333,3 +516,38 @@ def clear_content_box(ctx, o):
     ctx.touch("asset:" + key)
     ctx.doc["assets"][key].pop("content_box", None)
     ctx.say({"asset": key}, pic=_pic(ctx, key))
+
+
+# mapnames: keep a distinct pool record for each resolved journey.
+@op("picks", "set_map_places",
+    summary="Create a map record with ordered geocoded places.",
+    schema=S.obj("set_map_places", ["asset", "places", "missing"], {
+        "asset": ASSET, "places": S.array(S.plain_object({
+            "id": S.string(pattern=r"^[A-Za-z0-9_-]{1,24}$"),
+            "name": S.string(min_length=1, max_length=120),
+            "lonlat": S.array(S.number(), min_items=2, max_items=2)},
+            required=["id", "name", "lonlat"]), min_items=2, max_items=12),
+        "missing": S.array(S.string(max_length=200), max_items=12), "ref": REF}),
+    example={"op": "set_map_places", "asset": "B", "places": [
+        {"id": "p1", "name": "Lucca", "lonlat": [10.5, 43.8]},
+        {"id": "p2", "name": "Bruges", "lonlat": [3.2, 51.2]}], "missing": [], "ref": "journey"},
+    sentences="Đã lưu các địa điểm trên bản đồ")
+def set_map_places(ctx, o):
+    import copy, hashlib, json
+    source = _asset(ctx, o["asset"], "asset")
+    if source == ctx.doc.get("main_asset"):
+        ctx.bad("asset", "a map must use a borrowed asset")
+    ids = [p["id"] for p in o["places"]]
+    if len(set(ids)) != len(ids) or any(not (-180 <= p["lonlat"][0] <= 180 and -85 <= p["lonlat"][1] <= 85) for p in o["places"]):
+        ctx.bad("places", "invalid or duplicate map coordinates")
+    digest = hashlib.sha256(json.dumps([source, o["places"]], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
+    key = "map_" + digest
+    existed = key in ctx.doc["assets"]
+    ctx.touch("asset:" + key)
+    asset = copy.deepcopy(ctx.doc["assets"][source])
+    asset["places"], asset["map_missing"] = copy.deepcopy(o["places"]), list(o["missing"])
+    ctx.doc["assets"][key] = asset
+    if not existed:
+        ctx.created["assets"].append(key)
+    ctx.define_ref(o.get("ref"), "asset", key)
+    ctx.say({"asset": key})

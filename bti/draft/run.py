@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from . import spec as S
+from .assetmerge import merged_assets
 from .inputs import (NOTE_MAX, DraftError, DraftInputs, canon_hash, clone_inputs, load_inputs,
                      normalize_timing, read_json_file, resolve_edit_scope)
 from bti import agents as AG
@@ -46,6 +47,8 @@ VI = {
     "agy_no_result": "agy dừng mà không trả kết quả.",
     "agy_timeout": "Agent chạy quá thời gian cho phép nên đã bị dừng.",
     # worker claudeprov: the second runner, Claude Code (`claude`)
+    # worker apikey
+    "claude_api_key_missing": "Chưa có khóa Anthropic API. Hãy đặt ANTHROPIC_API_KEY vào tệp .env trên máy chủ rồi thử lại.",
     "claude_missing": "Chưa cài Claude Code (lệnh `claude`) trên máy chủ. Cài Claude Code, đăng nhập một lần bằng lệnh `claude auth login`, rồi thử lại.",
     "claude_auth": "Claude Code trên máy chủ chưa đăng nhập. Hãy đăng nhập một lần trên máy chủ bằng lệnh `claude auth login`, rồi thử lại.",
     "claude_rate_limit": "Hạn mức của gói Claude Code đã dùng hết hoặc bị giới hạn. Đợi hết chu kỳ hoặc chọn agent khác.",
@@ -95,7 +98,7 @@ def provider_code(e, model_id: str | None) -> str:
 
 def _bad_model_name(model: str | None) -> bool:
     """A model name the request may not carry: not a plain id, or an id of the `claude:` family that is not `claude:<model>@<effort>`."""
-    return model is not None and (not MODEL_RE.fullmatch(model) or (model.startswith("claude:") and not _is_claude(model)))
+    return model is not None and (not MODEL_RE.fullmatch(model) or (model.startswith(("claude:", "claudeapi:")) and not _is_claude(model)))
 
 
 def _is_claude(model_id: str | None) -> bool:
@@ -121,6 +124,15 @@ def _check_agent_installed(model_id: str | None) -> None:
     """Before a job starts: the runner of this model must be installed, and Claude Code must not be known to be signed out."""
     if _is_claude(model_id):
         from .providers import claudecode
+        from bti.script.providers import ProviderError, claudecode as cc
+        if cc.is_api_id(model_id):
+            try:
+                cc.session_env(model_id)
+            except ProviderError as e:
+                raise DraftError(e.code, e.message) from e
+            if not claudecode.find_claude():
+                raise DraftError("claude_missing", "Claude Code is not installed on this machine")
+            return
         if not claudecode.find_claude():
             raise DraftError("claude_missing", "Claude Code (the `claude` command) is not installed on this machine")
         from bti.script import models as models_mod
@@ -263,21 +275,21 @@ def _manager():
 
 def other_agent_job(pid: str, own_kind: str, manager=None, *, run_ok: bool = False) -> dict | None:
     """join2: the long job of another kind that holds the one agent run of this project, else None. The jobs that run an agent are the `draft`
-    jobs (the storyboard draft and the prompt-box turns of both steps), the pictures agent (a `picks` job whose `meta.action` is `auto`) and an
-    automatic run (kind `auto`: it takes the other three over by itself, step by step): they run one at a time, so a job of one of those kinds does
-    not start while one of another kind runs (a job of its own kind is the long-job manager's `Busy`). `run_ok`: the caller IS the automatic run
-    (it starts the work of its own job), so its own job is not a reason to refuse."""
+    jobs (the storyboard draft and the prompt-box turns of both steps), the pictures agent (a `picks` job whose `meta.action` is `auto` or `tighten`)
+    and an automatic run (kind `auto`: it takes the other three over by itself, step by step): they run one at a time, so a job of one of those
+    kinds does not start while one of another kind runs (a job of its own kind is the long-job manager's `Busy`). `run_ok`: the caller IS the
+    automatic run (it starts the work of its own job), so its own job is not a reason to refuse."""
     m = manager or _manager()
     if m is None:
         return None
-    for kind in (KIND, "picks", "auto", "title"):          # titlestep: the title writer (kind `title`) is an agent run too
+    for kind in (KIND, "picks", "auto", "title", "compose"):          # titlestep: the title writer (kind `title`) is an agent run too
         if kind == own_kind or (kind == "auto" and run_ok):
             continue
         try:
             rec = m.active(pid, kind)
         except Exception:       # noqa: BLE001 - a registry that cannot answer never blocks a start
             continue
-        if rec and (kind != "picks" or (rec.get("meta") or {}).get("action") == "auto"):
+        if rec and (kind != "picks" or ((rec.get("meta") or {}).get("action") in ("auto", "tighten") or (rec.get("meta") or {}).get("visual_action") == "edit")):
             return rec
     return None
 
@@ -538,7 +550,7 @@ def make_parts(project_dir: Path, provider: str, model: str | None, chapters: li
             regions = None
             problems: list = []
             if provider == "agy":
-                r.out = read_out(r.ws.root, inp.in_scope(), {**inp.picks["assets"], **((inp.current or {}).get("assets") or {})})
+                r.out = read_out(r.ws.root, inp.in_scope(), merged_assets(inp.picks["assets"], (inp.current or {}).get("assets"), edit=inp.edit_shots is not None))
                 r.specs, regions, problems, r.notes = r.out.specs, r.out.regions, r.out.problems, r.out.notes
                 if not r.specs:
                     if problems:
@@ -931,7 +943,7 @@ def make_edit_parts(project_dir: Path, *, model: str | None = None, instruction:
                 return
 
             preserve_out()
-            out_data = read_out(ws.root, deep_inputs.in_scope(), {**deep_inputs.picks["assets"], **((deep_inputs.current or {}).get("assets") or {})})
+            out_data = read_out(ws.root, deep_inputs.in_scope(), merged_assets(deep_inputs.picks["assets"], (deep_inputs.current or {}).get("assets"), edit=deep_inputs.edit_shots is not None))
             st.notes = out_data.notes
 
             if not out_data.specs:
@@ -1229,6 +1241,12 @@ def start(pid: str, project_dir: Path, *, provider: str = "agy", model: str | No
         parts = make_edit_parts(project_dir, model=model, instruction=instruction,
                                 edit_scope=edit_scope, followup=followup, turn_id=turn_id,
                                 base_rev=effective_base_rev, mode=mode, **kw)
+        if scope_kind == "all":
+            # A whole-video request is followed by viewer review in this same
+            # draft job, so no second agent job can enter between the rounds.
+            from .review import after_full_edit_parts
+            review_model = _resolve(project_dir, "draft", None).model
+            parts.extend(after_full_edit_parts(project_dir, review_model, turn_id))
         try:
             rec = m.start(kind=KIND, pid=pid, project_dir=project_dir, parts=parts,
                           meta={"provider": provider, "model": res_edit.model, "agent": res_edit.public(), "mode": "edit", "turn_id": turn_id,
