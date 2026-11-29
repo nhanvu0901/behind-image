@@ -159,6 +159,9 @@ def status_text(st: dict) -> list[str]:
     tl = title_line(st)
     if tl:
         out.append(tl)
+    audit = st.get("screen_audit")
+    if isinstance(audit, dict):
+        out.append("Chưa đối chiếu được màn hình" if audit.get("error") else "Lời đối chiếu màn hình: %d chỗ cần xem" % len(audit.get("items") or []))
     out.append("steps:")
     for s in st.get("steps") or []:
         extra = " (blocked by %s)" % s["blocked_by"] if s.get("blocked_by") else ""

@@ -728,7 +728,19 @@ def compute_metrics(
         from bti.editor.common import compute_rev
         storyboard_rev = compute_rev(sb)
 
+    from .audit import screen_audit
+    audit_picks = dict(picks or {})
+    if not audit_picks.get("main_asset"):
+        audit_picks["main_asset"] = main
+    try:
+        audit = screen_audit(sb, timing or {}, audit_picks, visual)
+    except Exception:  # The informational audit must never prevent a scorecard.
+        import logging
+        logging.getLogger(__name__).exception("screen audit could not be computed")
+        audit = {"error": "unavailable", "items": [], "sizes": [], "counts": {}}
+
     return {
+        "screen_audit": audit,
         "schema": SCHEMA,
         "project": pdir.name,
         "storyboard_rev": storyboard_rev,

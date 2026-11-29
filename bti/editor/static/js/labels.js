@@ -1105,6 +1105,10 @@ Object.assign(CODE, { review_incomplete: "Chưa xem hết các cảnh" });
 export const CAPWRITE_LABEL = "Chú thích trên video";
 // ---- worker scorecard: quality scorecard and contact sheets on the export page
 export const SCORECARD_LABELS = {
+  // screenaudit: information only.
+  screenAuditUnavailable: 'Chưa đối chiếu được màn hình',
+  screenAudit: (n) => `Lời đối chiếu màn hình: ${n} chỗ cần xem`,
+  screenAuditKind: { off_screen: 'Ngoài khung', borrowed: 'Hình mượn', darkened: 'Bị làm tối', pointer_elsewhere: 'Dấu chỉ nơi khác', late: 'Vào khung muộn' },
   title: 'Bảng chấm chất lượng',
   make: 'Chấm điểm',
   remake: 'Chấm lại',
