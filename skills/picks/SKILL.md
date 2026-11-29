@@ -35,6 +35,7 @@ The visual path uses `visual.plan` and the picks gate; `picks.auto` and `picks.e
 | `picks.suggest` | picks | Gợi ý hình (tốn tiền) |  | paid: You.com calls, charged per beat | yes |
 | `picks.put` | picks | Lưu chọn hình |  |  |  |
 | `picks.auto` | picks | Để agent chọn hình |  | model: about 20 minutes | yes |
+| `visual.resolve_maps` | picks | Tìm lại địa điểm bản đồ |  |  |  |
 | `visual.plan` | picks | Viết kịch bản hình |  | model: about 30 minutes | yes |
 | `picks.retry_missing` | picks | Tải lại hình đã chọn |  |  | yes |
 | `picks.tighten` | picks | Đo lại khung chi tiết |  | model: about 5 minutes | yes |
@@ -65,6 +66,7 @@ revision itself, a refused batch writes nothing, and every batch can be undone (
 | `set_picture_info` | Set the cast shown by a picture and its period. |
 | `set_content_box` | Set the painted area of a picture: the box (pixels of the stored picture) that is the painting itself, without the black or grey ground of a museum photograph round a panel. The camera of the video never leaves the box of the main painting; the program finds one by itself when a picture is imported or made the main one, and this replaces what it found. |
 | `clear_content_box` | Take away the painted area of a picture, so that the program finds it again from the picture (the main painting gets the new finding when the picks are saved). |
+| `set_map_places` | Create a map record with ordered geocoded places. |
 <!-- END GENERATED: ops -->
 
 Pictures come from `picks.search` (the answer lists the `source` and `source_id` of each candidate) and are brought in with `picks.import`
