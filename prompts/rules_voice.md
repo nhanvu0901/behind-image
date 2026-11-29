@@ -45,25 +45,18 @@ Bad -> Good (one thing per sentence — *Hunters in the Snow*):
 - Bad (three things, two seconds each, and the picture cannot keep up): "A broken inn sign hangs loose, dark crows watch from bare branches, and the hunters bring home only one fox."
 - Good: "The inn sign above the fire hangs by a single hook, and nobody has mended it. After a whole day out, three men and a pack of dogs carry home one fox."
 
-Two Bad -> Good pairs (splitting a long sentence; portrait and altarpiece):
-- Portrait (*The Ambassadors*, Hans Holbein the Younger, 1533):
-  - Bad (36 words): "Painted in London in 1533 by Hans Holbein the Younger, this double portrait shows two French diplomats leaning beside shelves crowded with astronomical instruments and a broken lute string whose oblique foreground smudge resolves into a skull."
-  - Good (split into 15 and 14 words): "Hans Holbein painted these two French diplomats in London in 1533 beside shelves of instruments. Across the floor at their feet stretches a grey smear that is a skull."
-- Altarpiece (*The Isenheim Altarpiece*, Matthias Grünewald, 1515):
-  - Bad (35 words): "Designed with hinged wooden panels that opened on feast days for the monastery hospital in Isenheim, the altarpiece confronted suffering patients with a scarred Christ whose twisted fingers mirrored the pain of their own disease."
-  - Good (split into 16 and 16 words): "This hinged altarpiece stood in a monastery hospital in Isenheim, opening its wings on feast days. Its scarred Christ has twisted fingers that mirror the pain of the patients looking up."
+Bad -> Good (splitting a long sentence — *The Ambassadors*, Hans Holbein the Younger, 1533):
+- Bad (36 words): "Painted in London in 1533 by Hans Holbein the Younger, this double portrait shows two French diplomats leaning beside shelves crowded with astronomical instruments and a broken lute string whose oblique foreground smudge resolves into a skull."
+- Good (split into 15 and 14 words): "Hans Holbein painted these two French diplomats in London in 1533 beside shelves of instruments. Across the floor at their feet stretches a grey smear that is a skull."
 
 5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON.
 A point is one thing on the painting together with what you say about it (a skull and what it stands for), or one fact of the story (a date of death, a missing document, who paid). The viewer remembers it after one hearing. A point that comes back a third time, or comes back in the same words, is what makes a script sound machine-made.
 - THE TELLING. Each point is told in full exactly once, in the chapter the outline gives it. That is the only place its meaning is explained.
 - THE RETURN. A point may come back one more time in the whole script, and only where it serves a new purpose (the chapter that sets the two possibilities side by side). The return is shorter than the telling, never explains the point again, and is written in new words: it shares no run of four words with the telling.
 - NEVER A THIRD TIME. When you need something already told twice, speak of it as a group in a few words ("everything on her side of the room", "all that cost money") without naming or explaining any one of them again.
-- The cold open counts. What the cold open says about a point is its first mention, so that point has one mention left.
-- GROUND IS NOT A DETAIL. What the video's question stands on (who is shown and how we know, the dates, what is missing from the record) is told in full in THE GROUND, the chapter straight after the cold open, never saved for a late chapter. After the ground the viewer knows it: later chapters use it in a clause and never tell it again.
-- Never ask a question the video has already answered ("So who are these two?" after the opening named them).
-- A fact counts like an object. A date, a number or "no record survives" is said once and may return once in other words ("a year before the date on the wall").
-- No refrain. Never reuse a sentence, an image or a turn of phrase of your own, however good.
-- The names of the people and the title of the painting are not points: use them as often as the sentences need.
+- The cold open counts as a first mention. A date, a number or "no record survives" counts like an object: said once, and it may return once in other words ("a year before the date on the wall").
+- GROUND IS NOT A DETAIL. What the video's question stands on (who is shown and how we know, the dates, what is missing from the record) is told in full in THE GROUND, the chapter straight after the cold open, never saved for a late chapter. Later chapters use it in a clause, never tell it again, and never ask what the video has already answered ("So who are these two?" after the opening named them).
+- No refrain: never reuse a sentence, an image or a turn of phrase of your own. The names of the people and the title of the painting are not points: use them as often as the sentences need.
 
 Bad -> Good (portrait — *The Ambassadors*):
 - The telling (once, in its chapter): "Across the floor stretches a grey smear that turns into a skull when you stand at the right edge, a reminder that death waits under all this wealth."
