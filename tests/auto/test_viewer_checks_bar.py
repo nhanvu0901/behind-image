@@ -71,6 +71,7 @@ def test_visual_scorecard_hard_lines_ignore_other_quality_targets():
         {"key": "name_strips", "value": {"sub_repeats": 1, "on_thing": 0}, "items": [{"shot": "s5", "sub_repeats": True}]},
         {"key": "small_painting_share", "ok": False, "items": [{"shot": "s6"}]},
     ]
+    metrics += [{"key": key, "ok": True, "value": 0} for key in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")]
     hard, other = visual_scorecard({"metrics": metrics})
     assert {x["metric"] for x in hard} == {"marks_on_person", "biggest_mark", "short_shots", "borrowed_pictures", "name_strips"}
     assert all(x["code"] == "validation_failed" and VI.search(x["why_vi"]) for x in hard)
@@ -100,3 +101,24 @@ def test_vietnamese_on_screen_stops_storyboard_gate():
     metrics = [{"key": "vietnamese_on_screen", "value": 1, "ok": False, "items": [{"shot": "s1"}]}]
     hard, _ = checks.visual_scorecard({"metrics": metrics})
     assert any(i["code"] == "vietnamese_on_screen" and VI.search(i["why_vi"]) for i in hard)
+
+
+def test_pointer_scorecard_failure_blocks_storyboard():
+    from bti.auto_run.checks import visual_scorecard
+    keys = ["pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn"]
+    for key in keys:
+        metrics = [{"key": k, "ok": k != key, "value": int(k == key), "items": []} for k in keys]
+        hard, _ = visual_scorecard({"source": "visual", "metrics": metrics})
+        assert any(x.get("metric") == key for x in hard)
+
+
+def test_visual_gate_rejects_missing_pointer_checks_even_without_source_field():
+    hard, _ = checks.visual_scorecard({"metrics": []})
+    assert {x.get("metric") for x in hard} >= {"pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn"}
+
+
+def test_c6_large_dim_is_not_rejected_as_oversized_ring():
+    metrics = [{"key": k, "ok": True, "value": 0, "items": []} for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")]
+    metrics.append({"key": "biggest_mark", "ok": False, "over_30_count": 1, "items": [{"shot": "s1", "technique": "X-HI-01", "height_share": 0.4}]})
+    hard, _ = checks.visual_scorecard({"source": "visual", "metrics": metrics})
+    assert not any(x.get("metric") == "biggest_mark" for x in hard)

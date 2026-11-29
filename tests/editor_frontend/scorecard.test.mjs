@@ -134,3 +134,10 @@ test('scorecard formatting helpers produce expected Vietnamese rows and targets'
   assert.ok(formatMetricTarget(sample.metrics[6]).includes('-15,0 ± 1,5 LUFS'));
   assert.ok(VI.test(scorecardSummaryText(sample)));
 });
+
+test('pointer scorecard rows show Vietnamese counts and omission reasons', () => {
+  const [row] = scorecardRows({metrics: [{key:'pointers_asked_vs_drawn', value:1, asked:2, drawn:1, target:0, ok:false, items:[{time:1, region:'BED', reason:'outside'}]}]});
+  assert.match(row.label, /Dấu chỉ/);
+  assert.match(row.valueText, /2 yêu cầu, 1 đã vẽ/);
+  assert.match(row.detail, /Vùng nằm ngoài khung hình/);
+});

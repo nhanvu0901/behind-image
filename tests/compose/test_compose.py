@@ -341,13 +341,13 @@ def test_borrowed_picture_before_chapter_mark_keeps_its_floor():
     assert times[picture_index + 1] - times[picture_index] >= 3.0 - 1e-6
 
 
-def test_person_like_region_name_alone_does_not_block_a_mark():
+def test_named_hand_does_not_get_a_pointer():
     visual, timing, picks = fixture('landscape')
     picks['assets']['A']['regions']['HAND'] = {'x': 200, 'y': 150, 'rx': 5, 'ry': 5}
     visual['moments'][0]['show'] = {'whole': True}
     visual['moments'][0]['say'] = [{'point': [{'region': 'HAND', 'word': 0}]}]
     sb, _ = compose(visual, timing, picks, {'id': 'gae'})
-    assert any(o['technique'] == 'AN-01' for o in sb['shots'][0]['overlays'])
+    assert not any(o['technique'] in ('AN-01', 'X-HI-01', 'HI-01') for o in sb['shots'][0]['overlays'])
 
 
 def test_composed_storyboard_skips_legacy_view_checks(monkeypatch):
@@ -362,7 +362,7 @@ def test_composed_storyboard_skips_legacy_view_checks(monkeypatch):
     assert calls == []
 
 
-def test_small_shown_thing_is_ringed_on_its_name_and_limited_per_video():
+def test_shown_thing_without_point_does_not_invent_rings():
     visual, timing, picks = fixture("landscape")
     region = picks["assets"]["A"]["regions"]["VILLAGE"]
     region.update(x=200, y=150, rx=5, ry=5)
@@ -376,9 +376,7 @@ def test_small_shown_thing_is_ringed_on_its_name_and_limited_per_video():
         timing["words"][i]["w"] = "village"
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
     rings = [o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "AN-01" and o["params"]["at"] == "VILLAGE"]
-    assert len(rings) == 2
-    assert [o["start"]["t"] for o in rings] == [timing["words"][1]["s"], timing["words"][6]["s"]]
-    assert all(o["dur"] <= 3 for o in rings)
+    assert rings == []
 
 
 def test_point_mostly_overlapping_face_is_not_marked():
@@ -392,16 +390,14 @@ def test_point_mostly_overlapping_face_is_not_marked():
     assert not any(o["technique"] == "AN-01" for o in sb["shots"][0]["overlays"])
 
 
-def test_shown_text_region_up_to_45_percent_gets_a_capped_ring():
+def test_shown_text_without_point_does_not_get_a_capped_ring():
     visual, timing, picks = fixture("landscape")
     visual["cast"][0].update(kind="text", name="signature")
     picks["assets"]["A"]["regions"]["VILLAGE"].update(x=200, y=150, rx=5, ry=44)
     visual["moments"][0].update(about="village", show={"region": "VILLAGE"}, say=[])
     timing["words"][0]["w"] = "signature"
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
-    ring = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == "AN-01")
-    zoom = max(k["zoom"] for k in sb["shots"][0]["params"]["camera"])
-    assert ring["params"]["radius"] * zoom <= 0.15 * 1080
+    assert not any(o["technique"] == "AN-01" for o in sb["shots"][0]["overlays"])
 
 
 def test_recompose_drops_locked_shot_with_stale_narration_beat_or_anchor():
@@ -503,3 +499,80 @@ def test_locked_map_with_vietnamese_label_uses_valid_fallback():
     assert kept['technique'] == 'STATIC-01'
     assert any('Vietnamese map label' in n['what'] for n in result['compose_notes'])
     assert not [i for i in storyboard.validate(result, Timing(timing), registry.load_bundle('gae')) if i['level'] == 'error']
+
+
+def test_pointer_is_never_invented_for_shown_thing():
+    visual, timing, picks = fixture("landscape")
+    visual["moments"][0].update(about="village", show={"region": "VILLAGE"}, say=[])
+    visual["cast"][0]["kind"] = "thing"
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    assert not any(o["technique"] in ("AN-01", "HI-01", "X-HI-01") for o in sb["shots"][0]["overlays"])
+
+
+def test_reading_replaces_pointer_to_same_region():
+    visual, timing, picks = fixture("landscape")
+    visual["moments"][0]["show"] = {"whole": True}
+    visual["moments"][0]["say"] = [{"point": [{"region": "VILLAGE", "word": 0}]},
+                                      {"read": {"region": "VILLAGE", "text": "A phrase"}}]
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    overlays = sb["shots"][0]["overlays"]
+    assert any(o["technique"] == "DOC-01" for o in overlays)
+    assert not any(o["technique"] in ("AN-01", "HI-01", "X-HI-01") for o in overlays)
+
+
+
+def test_pointer_uses_camera_at_spoken_word(monkeypatch):
+    import importlib
+    module = importlib.import_module("bti.compose.composer")
+    visual, timing, picks = fixture("landscape")
+    visual["moments"][0].update(show={"whole": True}, say=[{"point": [{"region": "VILLAGE", "word": 0}]}])
+    picks["assets"]["A"]["regions"]["VILLAGE"].update(x=200, y=150, rx=20, ry=20)
+    def camera(*args, **kwargs):
+        return [{"at": {"rel": 0}, "cx": 200, "cy": 150, "zoom": 1, "ease": "linear"},
+                {"at": {"rel": 1}, "cx": 200, "cy": 150, "zoom": 8, "ease": "linear"}]
+    monkeypatch.setattr(module, "build_main_camera", camera)
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    assert any(o["technique"] == "AN-01" for o in sb["shots"][0]["overlays"])
+
+
+def test_pointer_does_not_overlap_reading_for_another_region():
+    visual, timing, picks = fixture("landscape")
+    visual["moments"][0].update(show={"whole": True}, say=[
+        {"point": [{"region": "VILLAGE", "word": 0}]},
+        {"read": {"region": "RIVER", "text": "A phrase"}},
+    ])
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    overlays = sb["shots"][0]["overlays"]
+    assert any(o["technique"] == "DOC-01" for o in overlays)
+    assert not any(o["technique"] in ("AN-01", "HI-01", "X-HI-01") for o in overlays)
+    assert any(n.get("reason") == "device_overlap" for n in notes)
+
+
+def test_explicit_point_on_same_region_is_drawn_at_most_twice():
+    visual, timing, picks = fixture("landscape")
+    picks["assets"]["A"]["regions"]["VILLAGE"].update(x=200, y=150, rx=5, ry=5)
+    for word in timing["words"]:
+        word["s"] *= 1.5
+        word["e"] *= 1.5
+    timing["duration"] *= 1.5
+    for moment, wi in zip(visual["moments"][:3], (1, 6, 11)):
+        moment.update(show={"region": "VILLAGE"}, move="hold", say=[{"point": [{"region": "VILLAGE", "word": wi}]}])
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    pointers = [o for s in sb["shots"] for o in s.get("overlays", []) if o["technique"] in ("AN-01", "X-HI-01") and o["params"]["at"] == "VILLAGE"]
+    assert len(pointers) == 2
+    assert any(n.get("reason") == "repeat" and n.get("region") == "VILLAGE" for n in notes)
+
+
+def test_locked_shots_count_toward_two_pointers_per_region():
+    visual, timing, picks = fixture("landscape")
+    picks["assets"]["A"]["regions"]["VILLAGE"].update(x=200, y=150, rx=5, ry=5)
+    for moment, wi in zip(visual["moments"][:2], (0, 5)):
+        moment.update(show={"whole": True}, say=[{"point": [{"region": "VILLAGE", "word": wi}]}])
+    current, _ = compose(visual, timing, picks, {"id": "gae"})
+    locked = current["shots"][-1]
+    locked["locked"] = True
+    locked["overlays"] = [{"id": "locked%d" % i, "technique": "AN-01", "params": {"at": "VILLAGE"}, "start": {"t": 23 + i}, "dur": 1} for i in range(2)]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"}, current)
+    pointers = [o for shot in sb["shots"] for o in shot.get("overlays", []) if o.get("technique") in ("AN-01", "HI-01", "X-HI-01") and o.get("params", {}).get("at") == "VILLAGE"]
+    assert len(pointers) <= 2
+    assert any(n.get("reason") == "repeat" for n in notes)

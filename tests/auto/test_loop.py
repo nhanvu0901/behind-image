@@ -566,6 +566,7 @@ def test_visual_run_walks_the_complete_order_with_fake_jobs(tmp_path):
         {"key": "marks_on_person", "value": 0}, {"key": "biggest_mark", "over_30_count": 0},
         {"key": "short_shots", "value": 0}, {"key": "borrowed_pictures", "value": {"under_3s_count": 0}},
         {"key": "name_strips", "value": {"sub_repeats": 0}},
+        *[{"key": key, "ok": True, "value": 0} for key in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")],
     ]}}
     docs = {"/api/projects/arn/picks": {"issues": [], "narration": {"beat_ids": []}}, "/api/projects/arn/scorecard": card}
     actions = [plan, picks, compose, review, score, music, gate, export]

@@ -9,15 +9,18 @@
   "strip_max_s": 4.0,
   "strip_main_s": 3.0,
   "strip_fade_s": 0.0,
-  "mark_side_max": 0.4,
-  "mark_height_max": 0.3,
-  "mark_area_max": 0.08,
+  "pointer_fills": 0.45,
+  "pointer_ring": 0.20,
+  "pointer_dim_aspect": 2.0,
+  "pointer_min_s": 1.5,
+  "pointer_early_s": 0.7,
+  "pointer_max_s": 6.0,
+  "pointer_word_tolerance_s": 0.8,
+  "pointer_ring_margin": 1.05,
+  "pointer_dim_margin": 1.15,
   "ring_region_max": 2,
-  "ring_shown_height_max": 0.45,
-  "ring_duration_s": 3.0,
   "marks_per_min_max": 3.0,
-  "ring_min_frame_width": 0.012,
-  "ring_max_frame_height": 0.15
+  "ring_min_frame_width": 0.012
  },
  "canvas": {
   "width": {
