@@ -6,6 +6,7 @@ from typing import Any
 from bti.output import words
 
 METRIC_LABEL: dict[str, str] = {
+    "vietnamese_on_screen": "Chữ tiếng Việt trên màn hình",
     "small_painting_share": "Tranh chính nhỏ giữa hai dải đen",
     "marks_per_minute": "Số dấu chỉ mỗi phút (đèn rọi / vòng tròn)",
     "biggest_mark": "Dấu chỉ lớn nhất so với chiều cao khung",

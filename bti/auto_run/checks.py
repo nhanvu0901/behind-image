@@ -275,4 +275,11 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
                      "why": labels[key][0], "why_vi": labels[key][1]} for item in selected)
         if not selected and metric.get("ok") is False:
             other.append({"code": key, "level": "warning", "message": str(value)})
+    # mapnames: every visual scorecard must prove there is no Vietnamese text.
+    text_metric = next((m for m in metrics if m.get("key") == "vietnamese_on_screen"), None)
+    if text_metric is None or text_metric.get("ok") is not True or text_metric.get("value") != 0:
+        hard.append({"code": "vietnamese_on_screen", "metric": "vietnamese_on_screen", "level": "warning",
+                     "message": "Vietnamese text is visible or has not been checked.",
+                     "why": "Vietnamese text is visible or has not been checked",
+                     "why_vi": "Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra."})
     return hard, other

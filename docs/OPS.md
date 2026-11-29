@@ -523,6 +523,49 @@ Example:
 
 Sentence in `changes`: `Vùng tranh của {pic}: để chương trình tự tìm lại`
 
+### `set_map_places`
+
+Create a map record with ordered geocoded places.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `op` | `set_map_places` | yes | The operation name. |
+| `asset` | text | yes | An asset key of the picks document (such as A12), or a $ref made by an import earlier in the batch. |
+| `places` | list of object | yes |  |
+| `missing` | list of text | yes |  |
+| `ref` | text | no | A name for the asset this operation brings in; later operations of the batch write it as $name. |
+
+Example:
+
+```json
+{
+  "op": "set_map_places",
+  "asset": "B",
+  "places": [
+    {
+      "id": "p1",
+      "name": "Lucca",
+      "lonlat": [
+        10.5,
+        43.8
+      ]
+    },
+    {
+      "id": "p2",
+      "name": "Bruges",
+      "lonlat": [
+        3.2,
+        51.2
+      ]
+    }
+  ],
+  "missing": [],
+  "ref": "journey"
+}
+```
+
+Sentence in `changes`: `Đã lưu các địa điểm trên bản đồ`
+
 
 ## Storyboard operations
 

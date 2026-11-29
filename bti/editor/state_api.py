@@ -160,6 +160,9 @@ SPECS: list[Spec] = [
     Spec("picks.auto", "picks", "Để agent chọn hình", "POST", P + "/picks/auto", long_job=True, follow=LONGJOBS, role="picks",       # c3picks
          cost=("model", "about 20 minutes"),
          when="Once the picks step is open. Needs the approved narration, a main painting and a usable agent; refused while the picks are approved unless `redo` is true, and while another long job of the project runs (the agent's choice, a prompt-box turn or a draft: one at a time; an automatic run goes on: only the run itself, as the `actor` `agent:auto`, takes it, any other caller is refused with `agent_job_running`). It never approves and never calls the paid suggestion service. Advances while no line has pictures yet."),
+    # mapnames: geocode and recompose existing maps without a model.
+    Spec("visual.resolve_maps", "picks", "Tìm lại địa điểm bản đồ", "POST", P + "/visual/resolve-maps",
+         when="Resolve the places of maps without coordinates and recompose the storyboard."),
     # planner: visual-script planning action
     Spec("visual.plan", "picks", "Viết kịch bản hình", "POST", P + "/visual/plan", long_job=True, follow=LONGJOBS, role="picks",
          cost=("model", "about 30 minutes"), when="Needs approved narration, word timing, a main painting and an available agent. Replans from the narration and the full picture pool."),
@@ -838,6 +841,16 @@ def b_picks_suggest(c: Ctx):
 
 
 # planner: ready only after the word timing is present.
+def b_visual_resolve_maps(c: Ctx):
+    from bti.visual import store, maps
+    visual = _try(lambda: store.load(c.d), None)
+    picks = _try(lambda: __import__("bti.picks.doc", fromlist=["load_or_new"]).load_or_new(c.d), {})
+    if not visual or not list(maps.unresolved(visual, picks)):
+        return None
+    needs = ["no_running_job"] if c.agent_busy("picks") else []
+    return E(needs, {"actor": c.actor("picks")}, advances=True)
+
+
 def b_visual_plan(c: Ctx):
     if not _picks_open(c):
         return None
@@ -1274,6 +1287,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "voice.generate": b_voice_generate,
     "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
     "picks.import_clip": b_picks_import_clip, "picks.suggest": b_picks_suggest, "picks.put": b_picks_put,
+    "visual.resolve_maps": b_visual_resolve_maps,
     "visual.plan": b_visual_plan,  # planner
     "picks.auto": b_picks_auto, "picks.retry_missing": b_picks_retry_missing, "picks.tighten": b_picks_tighten, "picks.edit": b_picks_edit, "picks.ops": b_picks_ops, "picks.approve": b_picks_approve,
     "storyboard.compose": b_storyboard_compose,  # composer
@@ -1325,7 +1339,7 @@ def build_actions(c: Ctx) -> list[dict]:
         if spec.id in CANCELS:
             continue
         path = c.pipeline["value"]
-        if path == "legacy" and spec.id in {"visual.plan", "storyboard.compose"}:
+        if path == "legacy" and spec.id in {"visual.plan", "visual.resolve_maps", "storyboard.compose"}:
             continue
         if path == "visual" and spec.id in {"picks.auto", "picks.retry_missing", "picks.suggest", "picks.tighten", "picks.edit", "draft.start", "proposal.apply", "draft.edit"}:
             continue

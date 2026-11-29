@@ -163,3 +163,14 @@ def test_osm_credit():
     assert c["author"] == "© OpenStreetMap contributors"
     assert c["licence"] == "ODbL"
     assert c["licence_url"] == "https://www.openstreetmap.org/copyright"
+
+
+def test_visual_geocoding_prefers_city_over_same_named_county(monkeypatch):
+    from bti.media.sources.osm import OsmSource
+    source = OsmSource()
+    def lookup(query):
+        if query == 'Lucca, Italy':
+            return [{'name': 'Lucca', 'addresstype': 'county', 'lon': '10.45', 'lat': '44.02'}]
+        return [{'name': 'Lucca', 'addresstype': 'city', 'lon': '10.50', 'lat': '43.84'}]
+    monkeypatch.setattr(source, '_geocode', lookup)
+    assert source.resolve_coordinates('Lucca, Italy') == {'_lon': 10.50, '_lat': 43.84}

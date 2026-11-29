@@ -63,6 +63,7 @@ def test_model_viewer_findings_stop_storyboard_approval():
 def test_visual_scorecard_hard_lines_ignore_other_quality_targets():
     from bti.auto_run.checks import visual_scorecard
     metrics = [
+        {"key": "vietnamese_on_screen", "value": 0, "ok": True, "items": []},
         {"key": "marks_on_person", "value": 1, "items": [{"shot": "s1"}]},
         {"key": "biggest_mark", "over_30_count": 1, "items": [{"shot": "s2"}]},
         {"key": "short_shots", "value": 1, "items": [{"shot": "s3"}]},
@@ -84,6 +85,7 @@ def test_visual_scorecard_cannot_pass_when_hard_metrics_are_missing():
 
 def test_visual_scorecard_hard_count_without_details_still_stops():
     metrics = [
+        {"key": "vietnamese_on_screen", "value": 0, "ok": True, "items": []},
         {"key": "marks_on_person", "value": 1, "items": []},
         {"key": "biggest_mark", "over_30_count": 0, "items": []},
         {"key": "short_shots", "value": 0, "items": []},
@@ -92,3 +94,9 @@ def test_visual_scorecard_hard_count_without_details_still_stops():
     ]
     hard, _ = checks.visual_scorecard({"metrics": metrics})
     assert any(i["metric"] == "marks_on_person" for i in hard)
+
+
+def test_vietnamese_on_screen_stops_storyboard_gate():
+    metrics = [{"key": "vietnamese_on_screen", "value": 1, "ok": False, "items": [{"shot": "s1"}]}]
+    hard, _ = checks.visual_scorecard({"metrics": metrics})
+    assert any(i["code"] == "vietnamese_on_screen" and VI.search(i["why_vi"]) for i in hard)

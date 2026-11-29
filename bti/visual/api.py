@@ -79,3 +79,23 @@ def plan_visual(pid: str, request: Request, body: dict = Body(default={})):
     except Busy as e:
         raise ApiError(409, 'A picks job is already running.', code='busy', job_id=e.job_id)
     return {'job_id': result['id'], 'model': (result.get('meta') or {}).get('model'), 'agent': (result.get('meta') or {}).get('agent')}
+
+
+@router.post('/projects/{pid}/visual/resolve-maps')
+def resolve_maps(pid: str, request: Request, body: dict = Body(default={})):
+    from bti.editor.auto_api import actor_of
+    from bti.visual.maps import resolve_project
+    from bti.media.errors import RealModelsOff
+    from bti.longjob import manager, Busy
+    from bti.auto import RUN_ACTOR
+    project = _pdir(request, pid)
+    actor = actor_of(body)
+    try:
+        with manager.compose_slot(pid, project, run_ok=actor == RUN_ACTOR):
+            return resolve_project(project, actor)
+    except Busy as exc:
+        raise ApiError(409, 'Another agent is working on this project.', code='agent_job_running', job_id=exc.job_id) from exc
+    except RealModelsOff as exc:
+        raise ApiError(403, str(exc), code='real_models_off') from exc
+    except ValueError as exc:
+        raise ApiError(409, str(exc), code='invalid_request') from exc

@@ -253,18 +253,20 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seam
     for index, moment in enumerate(updated_fresh['moments']):
         visual['moments'][index] = moment
     maps = {}
+    map_notes = []
     for req in requests:
         if not req['id'].startswith('map_'):
             continue
+        from bti.visual.maps import resolve_record
+        from bti.media.sources.osm import OsmSource
+        source = seams.get('map_source') or OsmSource(cache_dir=pdir / 'cache' / 'osm')
         candidates = found.get('wants', {}).get(req['id'], {}).get('candidates', [])
-        if candidates:
-            try:
-                result = writer.send([{'op': 'import', 'source': candidates[0]['source'], 'source_id': candidates[0]['source_id'], 'ref': 'map'}], 'Agent sửa kịch bản hình: bản đồ')
-            except OpError as exc:
-                if exc.code not in ('import_failed', 'source_rate_limited'):
-                    raise
-                continue
-            maps[req['id']] = result['created']['refs']['map']
+        key, missing = resolve_record(writer, req, candidates, source)
+        map_notes.extend('Chưa tìm thấy địa điểm: ' + name for name in missing)
+        if not key:
+            map_notes.append('Chưa đủ địa điểm cho bản đồ ' + req['id'] + '.')
+        if key:
+            maps[req['id']] = key
     visual = job.apply_maps(visual, maps)
     picks = doc.load_or_new(pdir)
     if any(i.get('level') != 'review' for i in check.validate(visual, timing, picks)):
@@ -277,7 +279,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seam
     missing_moments = missing_by_moment(visual, ids, before=before)
     missing_moments.update(missing_by_moment(visual, [m['id'] for m in visual['moments']]))
     return {'sentence': 'Đã sửa kịch bản hình và dựng lại storyboard.',
-            'missing': job.missing_sentences({'wanted': list(by_id.values())}),
+            'missing': job.missing_sentences({'wanted': list(by_id.values())}) + map_notes,
             'missing_moments': missing_moments, 'compose': composed}
 
 

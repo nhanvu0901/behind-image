@@ -176,6 +176,22 @@ class OsmSource:
         except ValueError as exc:
             raise http.MediaHTTPError(f"response was not JSON for {http._short(url)}") from exc
 
+    def resolve_coordinates(self, query: str) -> dict | None:
+        """Prefer a same-named settlement when a query first returns its county."""
+        hits = self._geocode(query)
+        if not hits:
+            return None
+        hit = hits[0]
+        parts = [part.strip() for part in query.split(',') if part.strip()]
+        if len(parts) >= 2 and hit.get('addresstype') == 'county':
+            alternatives = self._geocode(', '.join([parts[0], parts[0], *parts[1:]]))
+            if alternatives and alternatives[0].get('addresstype') in ('city', 'town', 'village') and str(alternatives[0].get('name', '')).casefold() == parts[0].casefold():
+                hit = alternatives[0]
+        try:
+            return {'_lon': float(hit['lon']), '_lat': float(hit['lat'])}
+        except (KeyError, TypeError, ValueError):
+            return None
+
     def _tile_data(self, z: int, x: int, y: int) -> bytes:
         url = TILE_URL_TEMPLATE.format(z=z, x=x, y=y)
         with http.open_url(url, opener=self._opener, sleep=self._sleep) as r:

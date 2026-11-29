@@ -697,7 +697,13 @@ def compute_metrics(
     timing_beats = {b["id"] for b in ((timing or {}).get("beats") or []) if isinstance(b, dict) and isinstance(b.get("id"), str)}
     person_regs = _person_regions(picks, visual, timing_beats=timing_beats or None)
 
+    from bti.compose.text_guard import violations
+    vietnamese_items = list(violations(sb))
+    vietnamese_metric = {"key": "vietnamese_on_screen", "value": len(vietnamese_items),
+                         "target": 0, "ok": not vietnamese_items, "items": vietnamese_items}
+
     metrics = [
+        vietnamese_metric,
         _metric_small_painting(ctx, main, tgt),
         _metric_marks_per_min(marks, ctx.total, tgt),
         _metric_biggest_mark(marks, tgt),

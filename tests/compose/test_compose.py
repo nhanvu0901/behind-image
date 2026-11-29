@@ -163,8 +163,7 @@ def test_map_uses_osm_pool_record_coordinates():
     timing["words"][5]["s"] = 3.1
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     map_shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
-    assert map_shot["technique"] == "MAP-01"
-    assert map_shot["params"]["places"][0]["lonlat"] == [10.739, 59.9133]
+    assert map_shot["technique"] != "MAP-01"
     assert any(n["rule"] == "C7" for n in notes)
 
 
@@ -418,3 +417,89 @@ def test_recompose_drops_locked_shot_with_stale_narration_beat_or_anchor():
     recomposed, notes = compose(visual, timing, picks, {"id": "gae"}, sb)
     assert all(s.get("id") != "s_old" for s in recomposed["shots"])
     assert any("old narration line" in n["what"] or "outside the current timing" in n["what"] for n in notes)
+
+
+def test_map_uses_resolved_script_places_and_route():
+    visual, timing, picks = fixture("landscape")
+    picks["assets"]["map"] = {"file": "map.png", "kind": "image", "width": 400, "height": 300,
+        "title": "Bản đồ Brugge", "places": [{"id": "p1", "name": "Lucca", "lonlat": [10.5, 43.8]},
+                                                   {"id": "p2", "name": "Bruges", "lonlat": [3.2, 51.2]}]}
+    visual["moments"][0]["show"] = {"map": {"places": ["Lucca, Italy", "Bruges, Belgium"], "picture": "map"}, "else": {"whole": True}}
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert [p["name"] for p in shot["params"]["places"]] == ["Lucca", "Bruges"]
+    assert shot["params"]["route"]
+
+
+def test_vietnamese_intro_is_omitted_with_note():
+    visual, timing, picks = fixture("landscape")
+    visual["cast"][0].update(kind="place", name="Bản đồ", strip=True, sub="")
+    visual["moments"][0]["say"] = [{"intro": "village", "word": 1}]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    assert not any(o["technique"] == "X-ANN-01" for o in sb["shots"][0]["overlays"])
+    assert any("Vietnamese" in n["what"] for n in notes)
+
+
+def test_map_place_appears_when_spoken():
+    visual, timing, picks = fixture('landscape')
+    timing['words'][1]['w'] = 'Lucca'
+    timing['words'][3]['w'] = 'Bruges'
+    picks['assets']['map'] = {'file': 'map.png', 'kind': 'image', 'width': 400, 'height': 300,
+        'places': [{'id': 'p1', 'name': 'Lucca', 'lonlat': [10.5, 43.8]},
+                   {'id': 'p2', 'name': 'Bruges', 'lonlat': [3.2, 51.2]}]}
+    visual['moments'][0]['show'] = {'map': {'places': ['Lucca, Italy', 'Bruges, Belgium'], 'picture': 'map'}, 'else': {'whole': True}}
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    shot = next(s for s in sb['shots'] if s.get('moment') == 'm0001')
+    assert [p['at'] for p in shot['params']['places']] == [round(timing['words'][i]['s'] - shot['start']['t'], 3) for i in (1, 3)]
+
+
+def test_map_labels_follow_route_when_speech_mentions_origin_last():
+    visual, timing, picks = fixture('landscape')
+    timing['words'][1]['w'], timing['words'][3]['w'] = 'England', 'Bruges'
+    picks['assets']['map'] = {'file': 'map.png', 'kind': 'image', 'width': 400, 'height': 300,
+        'places': [{'id': 'p1', 'name': 'Bruges', 'lonlat': [3.2, 51.2]},
+                   {'id': 'p2', 'name': 'England', 'lonlat': [-1.2, 52.5]}]}
+    visual['moments'][0]['show'] = {'map': {'places': ['Bruges', 'England'], 'picture': 'map'}, 'else': {'whole': True}}
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    shot = next(s for s in sb['shots'] if s.get('moment') == 'm0001')
+    assert shot['params']['places'][0]['at'] <= shot['params']['places'][1]['at']
+    assert any('journey order' in n['what'] for n in notes)
+
+
+def test_vietnamese_key_label_is_removed_without_invalidating_remaining_labels():
+    visual, timing, picks = fixture('landscape')
+    visual['moments'][0]['say'] = [{'labels': [{'region': 'VILLAGE', 'text': 'Ngôi làng'},
+                                                 {'region': 'RIVER', 'text': 'River'}]}]
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    ov = next(o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01')
+    assert [row['text'] for row in ov['params']['labels']] == ['River']
+    assert any('Vietnamese' in n['what'] for n in notes)
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle('gae')) if i['level'] == 'error']
+
+
+def test_long_map_route_connects_every_place_with_engine_limit():
+    visual, timing, picks = fixture('landscape')
+    names = ['Place%d' % n for n in range(6)]
+    picks['assets']['map'] = {'file': 'map.png', 'kind': 'image', 'width': 400, 'height': 300,
+        'places': [{'id': 'p%d' % (i + 1), 'name': name, 'lonlat': [i, 45]} for i, name in enumerate(names)]}
+    visual['moments'][0]['show'] = {'map': {'places': names, 'picture': 'map'}, 'else': {'whole': True}}
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    shot = next(s for s in sb['shots'] if s.get('moment') == 'm0001')
+    route = shot['params']['route']
+    assert len(route) == 4 and route[-1]['from'] == 'p4' and route[-1]['to'] == 'p6'
+    assert route[-1]['via'] == '4, 45'
+
+
+def test_locked_map_with_vietnamese_label_uses_valid_fallback():
+    visual, timing, picks = fixture('landscape')
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    shot = sb['shots'][0]
+    shot['locked'] = True
+    shot['technique'] = 'MAP-01'
+    shot['slots'] = {}
+    shot['params'] = {'places': [{'id': 'p1', 'name': 'Bản đồ', 'lonlat': [3, 51]}], 'route': []}
+    result, notes = compose(visual, timing, picks, {'id': 'gae'}, sb)
+    kept = next(s for s in result['shots'] if s['id'] == shot['id'])
+    assert kept['technique'] == 'STATIC-01'
+    assert any('Vietnamese map label' in n['what'] for n in result['compose_notes'])
+    assert not [i for i in storyboard.validate(result, Timing(timing), registry.load_bundle('gae')) if i['level'] == 'error']

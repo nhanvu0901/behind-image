@@ -562,6 +562,7 @@ def test_visual_run_walks_the_complete_order_with_fake_jobs(tmp_path):
               visual_state([export, score], "export", ("artwork", "script", "voice", "picks", "edit")),
               *[visual_state([score], "export", ("artwork", "script", "voice", "picks", "edit", "export")) for _ in range(2)]]
     card = {"stale": False, "scorecard": {"metrics": [
+        {"key": "vietnamese_on_screen", "value": 0, "ok": True},
         {"key": "marks_on_person", "value": 0}, {"key": "biggest_mark", "over_30_count": 0},
         {"key": "short_shots", "value": 0}, {"key": "borrowed_pictures", "value": {"under_3s_count": 0}},
         {"key": "name_strips", "value": {"sub_repeats": 0}},

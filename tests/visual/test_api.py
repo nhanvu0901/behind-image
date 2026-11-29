@@ -125,3 +125,18 @@ def test_public_review_action_has_one_identifier():
     from bti.editor.state_api import SPEC
     assert 'storyboard.review' in SPEC
     assert 'visual.review' not in SPEC
+
+
+def test_resolve_maps_action_is_registered_and_calls_resolver(tmp_path, monkeypatch):
+    from bti.editor.app import create_app
+    from bti.editor.state_api import SPECS, BUILDERS
+    from bti.visual import maps
+    project = tmp_path / 'demo'
+    project.mkdir()
+    called = []
+    monkeypatch.setattr(maps, 'resolve_project', lambda p, actor: called.append((p, actor)) or {'notes': []})
+    app = create_app(projects_root=tmp_path, engine_module=None, media_module=None, output_root=False)
+    response = TestClient(app).post('/api/projects/demo/visual/resolve-maps', json={'actor': 'cli:test'})
+    assert response.status_code == 200 and called == [(project, 'cli:test')]
+    assert any(s.id == 'visual.resolve_maps' and not s.long_job for s in SPECS)
+    assert 'visual.resolve_maps' in BUILDERS

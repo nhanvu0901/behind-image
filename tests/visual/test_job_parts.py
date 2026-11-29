@@ -59,3 +59,78 @@ def test_missing_want_does_not_claim_subject_is_hidden_if_other_pair_picture_sho
            'moments': [{'about': 'p', 'show': {'pair': [{'picture': 'B'}, {'want': 'w', 'else': {'whole': True}}]}}]}
     out = apply_choices(doc, {'w': {'status': 'none'}}, {'wants': {}})
     assert 'about_not_shown' not in out['moments'][0]
+
+
+def test_map_places_keep_script_names_and_order():
+    from bti.visual.maps import resolve_places
+    class Geocoder:
+        def search(self, query):
+            return {"Lucca, Italy": [{"_lon": 10.5, "_lat": 43.8}],
+                    "Bruges, Belgium": [{"_lon": 3.2, "_lat": 51.2}]}[query]
+    places, missing = resolve_places(["Lucca, Italy", "Bruges, Belgium"], Geocoder())
+    assert [p["name"] for p in places] == ["Lucca", "Bruges"]
+    assert [p["lonlat"] for p in places] == [[10.5, 43.8], [3.2, 51.2]]
+    assert missing == []
+
+
+def test_resolve_project_updates_existing_map_record_and_recomposes(tmp_path, monkeypatch):
+    import json
+    from bti.picks import doc
+    from bti.visual import maps, store
+    from bti.compose import api as compose_api
+    project = tmp_path / 'demo'
+    project.mkdir()
+    from PIL import Image
+    Image.new('RGB', (10, 10)).save(project / 'a.jpg')
+    Image.new('RGB', (10, 10)).save(project / 'map.jpg')
+    picks = doc.empty()
+    picks['assets'] = {'A': {'file': 'a.jpg', 'kind': 'image', 'width': 10, 'height': 10},
+                       'oldmap': {'file': 'map.jpg', 'kind': 'image', 'width': 10, 'height': 10,
+                                  'title': 'Bản đồ Brugge'}}
+    picks['main_asset'] = 'A'
+    doc.save(project, picks)
+    visual = {'schema': 'bti.visual/1', 'cast': [], 'wanted': [], 'moments': [
+        {'id': 'm1', 'line': 'b0001', 'show': {'map': {'places': ['Lucca, Italy', 'Bruges, Belgium'], 'picture': 'oldmap'}, 'else': {'whole': True}}}]}
+    store.save(project, visual, base_rev=None, compose=False)
+    monkeypatch.setattr(compose_api, 'compose_project', lambda p: {'project': p.name})
+    class Source:
+        def search(self, q):
+            return [{'_lon': 10.5, '_lat': 43.8}] if q.startswith('Lucca') else [{'_lon': 3.2, '_lat': 51.2}]
+    result = maps.resolve_project(project, 'cli:test', source=Source())
+    changed = store.load(project)
+    record = doc.load(project)['assets'][changed['moments'][0]['show']['map']['picture']]
+    assert [p['name'] for p in record['places']] == ['Lucca', 'Bruges']
+    assert result['compose'] == {'project': 'demo'}
+
+
+def test_resolution_does_not_hide_a_network_refusal():
+    import pytest
+    from bti.media.errors import RealModelsOff
+    from bti.visual.maps import resolve_places
+    class Source:
+        def search(self, query):
+            raise RealModelsOff('geocoding')
+    with pytest.raises(RealModelsOff):
+        resolve_places(['Lucca, Italy'], Source())
+
+
+def test_state_offers_map_resolution_only_for_unresolved_records(tmp_path):
+    from types import SimpleNamespace
+    from bti.editor.state_api import b_visual_resolve_maps
+    from bti.visual import store
+    from bti.picks import doc
+    project = tmp_path / 'demo'
+    project.mkdir()
+    view = {'schema': 'bti.visual/1', 'cast': [], 'wanted': [], 'moments': [
+        {'id': 'm1', 'line': 'b0001', 'show': {'map': {'places': ['Lucca', 'Bruges']}, 'else': {'whole': True}}}]}
+    store.save(project, view, base_rev=None, compose=False)
+    context = SimpleNamespace(d=project, agent_busy=lambda role: False, actor=lambda role: 'cli:test')
+    assert b_visual_resolve_maps(context)['advances'] is True
+    picks = doc.empty()
+    picks['assets'] = {'map': {'file': 'map.jpg', 'width': 10, 'height': 10, 'places': [
+        {'id': 'p1', 'name': 'Lucca', 'lonlat': [10, 43]}, {'id': 'p2', 'name': 'Bruges', 'lonlat': [3, 51]}]}}
+    doc.save(project, picks)
+    revision = store.revision(view)
+    view['moments'][0]['show']['map']['picture'] = 'map'
+    store.save(project, view, base_rev=revision, compose=False)
+    assert b_visual_resolve_maps(context) is None
