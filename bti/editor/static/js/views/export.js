@@ -6,7 +6,7 @@ import { api } from '../api.js';
 import { describeError, isVietnamese, STAGE_CODES } from '../errmsg.js';
 import { EXPORT_LABELS, MUSIC_LABELS, SCORECARD_LABELS } from '../labels.js';
 import { musicRows } from '../musiclogic.js';
-import { scorecardRows, scorecardSummaryText } from '../scorecardlogic.js';
+import { scorecardRows, scorecardSummaryText, formatClock } from '../scorecardlogic.js';
 import { h, kids, toast, errorToast, errorInto, detailFold, confirmDialog } from '../util.js';
 import { watchIdle, jobWatcher } from '../idlewatch.js';
 import { projectHash } from '../router.js';
@@ -319,6 +319,7 @@ function scorecardBox() {
     !data.ready && !data.exists ? h('div', { class: 'muted', text: SCORECARD_LABELS.notReady }) : null,
     sc ? h('div', { class: 'muted', style: { marginBottom: '6px' }, text: scorecardSummaryText(sc) }) :
       (data.ready ? h('div', { class: 'muted', text: SCORECARD_LABELS.empty }) : null),
+    sc?.screen_audit ? h('details', null, h('summary', { text: sc.screen_audit.error ? SCORECARD_LABELS.screenAuditUnavailable : SCORECARD_LABELS.screenAudit((sc.screen_audit.items || []).length) }), ...(sc.screen_audit.items || []).map((item) => h('div', { text: `${formatClock(item.time)} · ${item.words} · ${item.thing} · ${SCORECARD_LABELS.screenAuditKind[item.kind] || item.kind}${Number.isFinite(item.value) ? ` · ${item.value} giây` : ''}` }))) : null,
     rows.length ? h('table', { class: 'ex-card ex-scorecard' },
       h('thead', null, h('tr', null,
         h('th', { text: SCORECARD_LABELS.col.metric }),

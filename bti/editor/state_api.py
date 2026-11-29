@@ -1421,6 +1421,11 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     answer = {"project": pid, "pipeline": c.pipeline, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
               "next_actions": build_actions(c), "jobs": jobs, "problems": problems,
               "auto": auto_mod.public(c.auto), "approvals": _try(lambda: approvals_of(c), {g: None for g in auto_mod.GATES})}      # c5cli
+    # screenaudit: informational only; never affects readiness or approvals.
+    from bti.scorecard.build import load_scorecard
+    scorecard = _try(lambda: load_scorecard(d), None)
+    if scorecard and isinstance(scorecard.get("screen_audit"), dict):
+        answer["screen_audit"] = scorecard["screen_audit"]
     # planner: preserve every searched wording from the visual script for the owner.
     if not c.imported:
         from bti.visual import store as visual_store

@@ -160,6 +160,13 @@ def scorecard_md(sc: dict, title: str = "") -> str:
             _status_text(m.get("ok")),
         ))
     L.append("")
+    audit = sc.get("screen_audit")
+    if isinstance(audit, dict):
+        L += ["## Chưa đối chiếu được màn hình" if audit.get("error") else "## Lời đối chiếu màn hình: %d chỗ cần xem" % len(audit.get("items") or []), ""]
+        kinds = {"off_screen": "Ngoài khung", "borrowed": "Hình mượn", "darkened": "Bị làm tối", "pointer_elsewhere": "Dấu chỉ nơi khác", "late": "Vào khung muộn"}
+        for item in audit.get("items") or []:
+            L.append("- %s · %s · %s · %s" % (words.clock(item.get("time")), item.get("words"), item.get("thing"), kinds.get(item.get("kind"), item.get("kind"))))
+        L.append("")
     L += ["## Chi tiết các mục cần xem", ""]
     has_details = False
     for m in sc.get("metrics") or []:
