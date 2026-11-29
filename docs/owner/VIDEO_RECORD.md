@@ -89,7 +89,16 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   single orange ring, the mirror, the beads, the ring on the mirror glass. Wrong: 8:15 dims round the roundels on a
   general sentence ("Details this tiny can carry an argument"); 9:49 and 4:41 light a thin strip. The reading box
   shows "Johannes van Eyck fuit hic 1434" over lettering that reads "Johannes de eyck".
-- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
+- **GOOD (owner, 2026-11-29):** "I like how we structure the transcript now."
+- **NOT GOOD (owner, 2026-11-29):**
+  - The cold open, "But a round mirror shows two more people at the door, one candle burns in broad daylight, and two
+    pairs of shoes lie taken off": "This part just adds too many objects that make the camera not move fast enough.
+    It is mentioned but it is not being seen so it's kind of confusing for the viewer."
+  - "in 08:17 we darken the wrong object confusing as well" (the dim round half of the mirror frame on "Details this
+    tiny can carry an argument").
+- **Found while analysing (mine):** the candle clause lasts 1.8 s, under the 2.5 s shot floor, so its moment was joined
+  into the mirror shot, whose dim was still on: the candle is named while it is darkened. At 8:17 the script asked for
+  a pointer on a general sentence, against its instruction, and nothing checks that.
 
 ### 2026-11-28 (afternoon): Arnolfini, new narration (each point at most twice), rings, Opus 5.5 High on the API key
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (913,477,886 bytes, 11:09). Project
