@@ -304,7 +304,7 @@ def test_no_key_value_is_ever_in_a_response(c, monkeypatch):
 # ------------------------------------------------------------------------------------------------------------ worker fixscript: voice, notes, length
 OUTLINE_WITH_NOTE = ("OUTLINE\nTHESIS: T\nHOOKS\nh1: a\nHOOK CHOICE: h1\nFACTS\nf01 | established | PAY-01 | A fact.\n"
                      "f02 | disputed | PAY-02 | Another fact. | conflict: PAY-02 may describe another painting, so the owner should check it before it is used.\n"
-                     "CHAPTERS\n## c01 COLD OPEN\nBUDGET: 100\nFACTS: f01, f02\n## c02 CLOSING\nBUDGET: 100\nFACTS: f01\n"
+                     "CHAPTERS\n## c01 COLD OPEN\nBUDGET: 100\nFACTS: f01, f02\n## c02 GROUND\nROLE: ground\nBUDGET: 100\nFACTS: f01\n"
                      "NOTE: Paragraph PAY-02 seems to describe another painting.\nTARGET WORDS: 200")
 
 

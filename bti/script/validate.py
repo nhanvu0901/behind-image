@@ -47,6 +47,19 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
         out.append(issue("error", "no_thesis", "The thesis is empty: write the one question this video answers."))
     if not o.chapters:
         out.append(issue("error", "no_chapters", "The outline has no chapters."))
+    # ground: a cold-open fact whose sole return is in the last 40% is late.
+    ground = o.chapters[1] if len(o.chapters) > 1 and o.chapters[1].role == "ground" else None
+    if ground is None:
+        level = "warning" if o.approved_fresh() else "error"
+        out.append(issue(level, "ground_missing", "The second chapter must be the ground chapter."))
+    elif o.target_words > 0 and not 0.08 <= ground.word_budget / o.target_words <= 0.18:
+        out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} words of the {o.target_words} target; use 8–18%.", chapter=ground.id))
+    cold = next((c for c in o.chapters if c.role == "cold_open"), None)
+    for fid in sorted(set(cold.facts) if cold else set()):
+        other = [(i, c) for i, c in enumerate(o.chapters) if c is not cold and fid in c.facts]
+        if len(other) == 1 and other[0][0] >= 0.6 * len(o.chapters) and (ground is None or fid not in ground.facts):
+            c = other[0][1]
+            out.append(issue("error", "ground_fact_late", f"Fact {fid} appears in the cold open and only returns late in {c.id}; tell it in the ground.", fact=fid, chapter=c.id))
     seen = set()
     for c in o.chapters:
         if not c.id or c.id in seen:
@@ -206,6 +219,29 @@ def repetition_issues(n: Narration, brief: dict | None = None) -> list[dict]:
     return out
 
 
+def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict]:
+    """Flag later beats citing ground facts alone, or with over 30 words."""
+    chapters = outline.chapters if outline else n.chapters
+    if len(chapters) < 2 or chapters[1].role != "ground":
+        return []
+    ground = n.chapter(chapters[1].id)
+    if ground is None:
+        return []
+    facts = {f for b in ground.beats for f in b.facts}
+    if outline:
+        facts.update(chapters[1].facts)
+    later = {c.id for c in chapters[2:]}
+    out = []
+    for c in n.chapters:
+        if c.id not in later:
+            continue
+        for b in c.beats:
+            shared = facts.intersection(b.facts)
+            if shared and (set(b.facts) <= facts or count_words(b.text) > 30):
+                out.append(issue("warning", "ground_told_again", f"Beat {b.id} in {c.id} retells ground facts {', '.join(sorted(shared))}; keep only a short return serving a new point.", chapter=c.id, beat=b.id, facts=sorted(shared), chapters=[ground.id, c.id]))
+    return out
+
+
 def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None) -> list[dict]:
     out: list[dict] = []
     gate = outline_gate(outline)
@@ -276,6 +312,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                     if f not in known:
                         out.append(issue("warning", "unknown_fact", f"Beat {b.id} cites fact {f}, which is not in the outline.", **where))
     out.extend(repetition_issues(n, brief))
+    out.extend(ground_repetition_issues(n, outline))
     target = outline.target_words if outline else 0
     if target:
         ratio = st["words"] / target

@@ -16,9 +16,9 @@ from .prompting import build_prompt, cut_note
 from .providers import ProviderError, get_provider
 from .runner import Job, JobError
 from .stats import WPS_DEFAULT, count_words
-from .store import (NChapter, Narration, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
+from .store import (NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
                     save_narration, save_outline, script_dir, script_lock)
-from .validate import markup_in, outline_gate, repetition_issues
+from .validate import markup_in, outline_gate, repetition_issues, ground_repetition_issues
 
 PER_CALL_TIMEOUT = 300.0
 
@@ -178,10 +178,10 @@ def _cut_message(rec: dict) -> str:
     return f"giữ bản đầu {rec['words']} từ, vượt ngân sách {rec['budget']}: bản viết lại không dùng được hoặc không ngắn hơn"
 
 
-def repetition_repairs(narr: Narration, brief: dict | None) -> dict[str, str]:
+def repetition_repairs(narr: Narration, brief: dict | None, outline: Outline | None = None) -> dict[str, str]:
     """One repair request per later chapter, with the original evidence in each request."""
     plan: dict[str, list[str]] = {}
-    for problem in repetition_issues(narr, brief):
+    for problem in repetition_issues(narr, brief) + ground_repetition_issues(narr, outline):
         chapters = problem["chapters"]
         targets = chapters[2:] if problem["code"] == "fact_said_too_often" else chapters[-1:]
         for cid in dict.fromkeys(targets):
@@ -291,7 +291,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         job.set_chapter(cid, state="done", words=sum(len(b.text.split()) for b in new.beats), message=done_message)
 
     # worker saytwice: one repair round after all selected chapters are written.
-    repairs = repetition_repairs(narr, brief)
+    repairs = repetition_repairs(narr, brief, outline)
     repaired = []
     for cid in [c.id for c in outline.chapters if c.id in repairs and c.id in want]:
         if job.cancel.is_set():

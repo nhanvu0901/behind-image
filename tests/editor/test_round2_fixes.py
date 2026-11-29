@@ -721,7 +721,7 @@ def test_chapter_order_is_an_error_and_order_like_outline_fixes_it(client):
     make_narration(client)
     o = client.get(f"{B}/outline").json()
     od = copy.deepcopy(o["outline"])
-    od["chapters"][1], od["chapters"][2] = od["chapters"][2], od["chapters"][1]
+    od["chapters"][2], od["chapters"][3] = od["chapters"][3], od["chapters"][2]
     assert client.put(f"{B}/outline", json={"outline": od, "base_rev": o["rev"]}).status_code == 200
     o = client.get(f"{B}/outline").json()
     assert client.post(f"{B}/outline/approve", json={"rev": o["rev"]}).status_code == 200

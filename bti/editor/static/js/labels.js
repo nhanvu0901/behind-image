@@ -1301,3 +1301,6 @@ Object.assign(CODE, { fact_in_too_many_chapters: 'Dữ kiện có trong quá hai
 
 // worker stalechap: chapter in narration that is not in the approved outline.
 Object.assign(CODE, { chapter_not_in_outline: 'Chương không có trong dàn ý' });
+
+// worker ground: structure and repetition checks.
+Object.assign(CODE, { ground_missing: 'Thiếu phần Nền', ground_budget: 'Độ dài phần Nền chưa phù hợp', ground_fact_late: 'Dữ kiện được kể quá muộn', ground_told_again: 'Kể lại phần Nền' });

@@ -196,3 +196,13 @@ def test_sentence_length_targets_and_split_examples(tproj):
     # Check that examples of split sentences are present
     assert "split" in t.lower() or "splitting" in t.lower()
 
+
+
+def test_ground_prompt_contract():
+    outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
+    script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
+    fmt = (prompting.PROMPTS / "rules_format.md").read_text(encoding="utf-8")
+    assert "second chapter is the ground" in outline and "10 to 15 percent" in outline
+    assert "never in a late chapter" in outline and "ROLE: ground" in script
+    assert "use them in a clause, never tell them again" in script
+    assert "cold_open, ground, chapter or closing" in fmt

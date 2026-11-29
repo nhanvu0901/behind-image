@@ -1011,3 +1011,12 @@ Object.assign(BUILD, STALECHAP_SENTENCES);
 export const MAPNAMES_CODES = ['vietnamese_on_screen'];
 BY_CODE_HTTP.vietnamese_on_screen = () => 'Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra.';
 BUILD.vietnamese_on_screen = () => 'Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra.';
+// worker ground: outline structure and narration returns.
+export const GROUND_SENTENCES = {
+  ground_missing: () => 'Chương thứ hai cần là phần Nền. Hãy thêm hoặc đổi vai trò của chương.',
+  ground_budget: (i) => `Độ dài phần Nền ${w(i.chapter)} ngoài khoảng 8–18% mục tiêu. Hãy điều chỉnh số từ.`,
+  ground_fact_late: (i) => `Dữ kiện ${w(i.fact)} xuất hiện ở mở đầu rồi mãi đến ${w(i.chapter)} mới trở lại. Hãy kể trong phần Nền.`,
+  ground_told_again: (i) => `Dòng ${w(i.beat)} kể lại dữ kiện của phần Nền. Hãy chỉ nhắc ngắn để phục vụ ý mới.`,
+};
+export const GROUND_CODES = Object.keys(GROUND_SENTENCES);
+Object.assign(BUILD, GROUND_SENTENCES);

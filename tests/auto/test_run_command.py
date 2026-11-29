@@ -18,6 +18,8 @@ def saytwice_fake_writer(monkeypatch):
     # The three real gate decisions are covered in test_script_checks.py.
     from bti.script import validate, generate
     monkeypatch.setattr(validate, "repetition_issues", lambda *args: [])
+    # worker ground: this synthetic writer repeats ground facts too; gate behavior has its own test.
+    monkeypatch.setattr(validate, "ground_repetition_issues", lambda *args: [])
     monkeypatch.setattr(generate, "repetition_repairs", lambda *args: {})
 
 

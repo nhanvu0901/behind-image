@@ -361,6 +361,15 @@ HINTS: dict[str, dict] = {
 }
 
 
+# worker ground: actionable guidance for the ground chapter checks.
+HINTS.update({
+    "ground_missing": _t("after_fix", "Make the second outline chapter the ground, then approve the outline again."),
+    "ground_budget": _t("after_fix", "Set the ground budget to 8–18% of the target words."),
+    "ground_fact_late": _t("after_fix", "Move the late fact into the ground chapter, then approve the outline again."),
+    "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
+})
+
+
 # One source for the codes the operations routes share with the rest of the API: their table (bti/ops/errors.py) wins, and an
 # operations error carries exactly this sentence (it takes it from the same table), so the two cannot drift. tests/state checks it.
 for _code, (_status, _retry, _fix, _meaning) in OPS_ERRORS.items():
