@@ -9,7 +9,7 @@ def _borrowed(show):
 
 
 def schedule(moments: list[dict], end: float, *, floor: float,
-             borrowed_floor: float) -> tuple[list[dict], list[dict]]:
+             borrowed_floor: float, borrow_max: float = 0.7) -> tuple[list[dict], list[dict]]:
     """Schedule contiguous moments without mutating input.
 
     Entries have id, start, sentence_start, line and resolved show. Boundaries
@@ -31,14 +31,20 @@ def schedule(moments: list[dict], end: float, *, floor: float,
         intro_min = max(0, shot.get("intro_end", 0) - shot["start"]) if not shot.get("intro_unavailable") else 0
         return max(shot.get("min_duration", floor), borrowed_floor if _borrowed(shot["show"]) else floor, intro_min)
 
+    def _merge_meta(target_shot, child_shot):
+        target_shot.setdefault("joined", []).append(child_shot)
+        target_shot["intro_end"] = max(target_shot.get("intro_end", 0), child_shot.get("intro_end", 0))
+        target_shot["min_duration"] = max(target_shot.get("min_duration", floor), child_shot.get("min_duration", floor))
+        if child_shot.get("intro_start") is not None:
+            prev_intro = target_shot.get("intro_start")
+            target_shot["intro_start"] = child_shot["intro_start"] if prev_intro is None else min(prev_intro, child_shot["intro_start"])
+
     # C1: equal neighbours are one uninterrupted view, even across sentences.
     i = 1
     while i < len(shots):
         if shots[i - 1]["show"] == shots[i]["show"]:
             note(shots[i], "C1", "joined into " + shots[i - 1]["id"])
-            shots[i - 1].setdefault("joined", []).append(shots[i])
-            shots[i - 1]["intro_end"] = max(shots[i - 1].get("intro_end", 0), shots[i].get("intro_end", 0))
-            shots[i - 1]["min_duration"] = max(shots[i - 1].get("min_duration", floor), shots[i].get("min_duration", floor))
+            _merge_meta(shots[i - 1], shots[i])
             del shots[i]
         else:
             i += 1
@@ -142,15 +148,37 @@ def schedule(moments: list[dict], end: float, *, floor: float,
                 continue
         candidates = [j for j in (i - 1, i + 1) if 0 <= j < len(shots)]
         same = [j for j in candidates if shots[j]["show"] == shot["show"]]
+        if not same and not shot.get("_borrowed") and borrow_max > 0:
+            left_slack = max(0.0, duration(i - 1) - minimum(i - 1)) if i > 0 else 0.0
+            right_slack = max(0.0, duration(i + 1) - minimum(i + 1)) if i + 1 < len(shots) else 0.0
+            if i + 1 < len(shots) and shots[i + 1].get("intro_start") is not None:
+                right_slack = min(right_slack, max(0.0, shots[i + 1]["intro_start"] - shots[i + 1]["start"]))
+            max_left = min(borrow_max, left_slack)
+            max_right = min(borrow_max, right_slack)
+            if max_left + max_right >= need - 1e-9:
+                take_left = min(max_left, need / 2.0)
+                take_right = min(max_right, need - take_left)
+                rem = max(0.0, need - take_left - take_right)
+                if rem > 1e-9:
+                    take_left += min(max_left - take_left, rem)
+                parts = []
+                if take_left > 1e-9:
+                    shot["start"] = round(shot["start"] - take_left, 6)
+                    parts.append("%.2fs from %s" % (take_left, shots[i - 1]["id"]))
+                if take_right > 1e-9:
+                    shots[i + 1]["start"] = round(shots[i + 1]["start"] + take_right, 6)
+                    parts.append("%.2fs from %s" % (take_right, shots[i + 1]["id"]))
+                shot["_borrowed"] = True
+                if parts:
+                    note(shot, "C1", "borrowed " + " and ".join(parts) + " to keep own shot")
+                continue
         target = same[0] if same else (i - 1 if i else i + 1)
         if target > i:
             shots[target]["start"] = shot["start"]
         note(shot, "C1", "joined into " + shots[target]["id"])
         if _borrowed(shot["show"]):
             note(shot, "C2", "picture dropped after no room for a pair")
-        shots[target].setdefault("joined", []).append(shot)
-        shots[target]["intro_end"] = max(shots[target].get("intro_end", 0), shot.get("intro_end", 0))
-        shots[target]["min_duration"] = max(shots[target].get("min_duration", floor), shot.get("min_duration", floor))
+        _merge_meta(shots[target], shot)
         del shots[i]
     # A pair covers its entire sentence, joining neighbours if the floor would
     # otherwise be violated. Program boundaries remain absolute.

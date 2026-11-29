@@ -20,10 +20,66 @@ def _contains(text, phrase):
     return bool(b) and any(a[i:i + len(b)] == b for i in range(len(a) - len(b) + 1))
 
 
-def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
+_POINT_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from",
+    "and", "or", "as", "is", "are", "was", "were", "be", "his", "her", "its",
+    "their", "this", "that", "these", "those", "it", "they", "them", "here", "there",
+})
+
+
+def _content_tokens(text):
+    return [t for t in _tokens(text) if t not in _POINT_STOPWORDS and len(t) > 1]
+
+
+def _word_matches(a, b):
+    return (
+        a == b
+        or a + "s" == b
+        or b + "s" == a
+        or a + "es" == b
+        or b + "es" == a
+        or (a.endswith("y") and a[:-1] + "ies" == b)
+        or (b.endswith("y") and b[:-1] + "ies" == a)
+    )
+
+
+def _shot_floor(style: str | dict | None = None) -> float:
+    from bti.engine.registry import load_bundle
+    if isinstance(style, dict):
+        compose_cfg = style.get("compose") or {}
+        if isinstance(compose_cfg.get("shot_min_s"), (int, float)):
+            return float(compose_cfg["shot_min_s"])
+        style_id = style.get("id", "gae")
+    else:
+        style_id = style or "gae"
+    return float(load_bundle(style_id).style["compose"]["shot_min_s"])
+
+
+def _moment_span(moment: dict, timing: dict) -> float:
+    words = timing["words"]
+    w0, w1 = moment["w0"], moment["w1"]
+    start = float(words[w0]["s"])
+    speech_end = float(words[w1 - 1]["e"])
+    if w1 < len(words):
+        slot_end = float(words[w1]["s"])
+    elif isinstance(timing.get("duration"), (int, float)):
+        slot_end = max(speech_end, float(timing["duration"]))
+    else:
+        slot_end = speech_end
+    for ch in timing.get("chapters") or []:
+        lead = ch.get("lead") if isinstance(ch, dict) else None
+        if isinstance(lead, dict) and isinstance(lead.get("start"), (int, float)):
+            ls = float(lead["start"])
+            if speech_end <= ls < slot_end:
+                slot_end = ls
+    return max(speech_end - start, slot_end - start)
+
+
+def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None) -> list[dict]:
     """Return all determinable issues without changing the supplied documents."""
     issues = []
-    def issue(rule, moment, message, path=None, subject=None, level="error"):
+    floor_s = _shot_floor(style)
+    def issue(rule, moment, message, path=None, subject=None, level="error", **extra):
         row = {"rule": rule, "moment": moment, "message": message}
         if path is not None:
             row["path"] = path
@@ -31,6 +87,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
             row["subject"] = subject
         if level != "error":
             row["level"] = level
+        for k, v in extra.items():
+            if v is not None:
+                row[k] = v
         issues.append(row)
     shape = sorted(VALIDATOR.iter_errors(doc), key=lambda e: tuple(map(str, e.absolute_path)))
     for error in shape:
@@ -51,10 +110,10 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
                 if not all(isinstance(w, int) and not isinstance(w, bool) for w in (w0, w1)) or not 0 <= w0 < w1 <= len(words):
                     continue
                 try:
-                    _, start, end = moment_words(moment, timing)
-                    if end - start < 1.5:
+                    moment_words(moment, timing)
+                    if _moment_span(moment, timing) < floor_s - 1e-9:
                         mid = moment.get("id", "?")
-                        issue("V2", mid, f"{mid}: extend the speech span to at least 1.5 seconds.")
+                        issue("V2", mid, f"{mid}: extend the speech span to at least {floor_s:g} seconds.")
                 except (KeyError, TypeError, ValueError):
                     pass
         return issues
@@ -120,9 +179,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
             if w0 != cursor or not beat or w0 < beat.get("w0", 0) or w1 > beat.get("w1", 0):
                 issue("V1", mid, f"{mid}: start at word {cursor} and keep the range inside line {m['line']}.")
             cursor = w1
-            _, start, end = moment_words(m, timing)
-            if end - start < 1.5:
-                issue("V2", mid, f"{mid}: extend the speech span to at least 1.5 seconds.")
+            moment_words(m, timing)
+            if _moment_span(m, timing) < floor_s - 1e-9:
+                issue("V2", mid, f"{mid}: extend the speech span to at least {floor_s:g} seconds.")
         show, about = m["show"], m["about"]
         if picks is not None:
             refs = [show, *show.get('pair', [])]
@@ -176,6 +235,41 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
                     issue("V8", mid, f"{mid}: do not point at person region {region}.")
                 if picks is not None and region not in main_regions:
                     issue("V8", mid, f"{mid}: use a region present on the main painting.")
+                elif valid and w0 <= point["word"] < w1:
+                    wi = point["word"]
+                    word_text = words[wi].get("w", "")
+                    if member and member.get("kind") == "idea":
+                        issue(
+                            "V8", mid,
+                            f"{mid}: cannot point to {region} at word {word_text!r} in a moment about idea {about}. Remove the pointer or change about to the concrete thing.",
+                            code="point_word_not_name",
+                            word=wi,
+                            region=region,
+                            args={"moment": mid, "word": word_text, "region": region},
+                            fix=f"Remove the pointer to {region} from idea moment {mid}, or change the moment's subject to the concrete thing.",
+                        )
+                    else:
+                        win_tokens = [t for k in range(wi, min(w1, wi + 3)) for t in _content_tokens(words[k].get("w", ""))]
+                        holders = [c for c in cast if any(p.get("region") == region for p in c.get("shown_by", []))]
+                        ref_texts = [region.replace("_", " ")]
+                        if holders:
+                            ref_texts.extend(t for c in holders for t in (c.get("name", ""), *(c.get("also") or [])))
+                        elif picks is not None:
+                            reg_obj = main_regions.get(region) or {}
+                            ref_texts.append(reg_obj.get("label", ""))
+                        ref_tokens = [t for text in ref_texts for t in _content_tokens(text)]
+                        if (picks is not None or holders) and not (
+                            win_tokens and ref_tokens and any(_word_matches(wt, rt) for wt in win_tokens for rt in ref_tokens)
+                        ):
+                            issue(
+                                "V8", mid,
+                                f"{mid}: point word {word_text!r} (index {wi}) does not name region {region}. Move the pointer to the word naming {region}, or remove the pointer.",
+                                code="point_word_not_name",
+                                word=wi,
+                                region=region,
+                                args={"moment": mid, "word": word_text, "region": region},
+                                fix=f"Move the pointer on {mid} from word {wi} ({word_text!r}) to the word that names {region}, or remove the pointer.",
+                            )
                 issue("V8", mid, f"{mid}: verify {region} is not a person and can be framed with the shown picture.", level="review")
             texts = []
             if "read" in intent:

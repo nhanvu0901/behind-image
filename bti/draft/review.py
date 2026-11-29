@@ -82,7 +82,7 @@ def _build_repair_batches(ids, repair_map, prefix: str) -> list[tuple[list[str],
     return batches
 
 
-def _validate(ids, answer, *, allow_missing=False):
+def _validate(ids, answer, *, allow_missing=False, codes=CODES):
     if not isinstance(answer, dict) or not isinstance(answer.get("shots"), list):
         raise ReviewError("review must contain a shots list")
     expected = set(ids)
@@ -100,7 +100,7 @@ def _validate(ids, answer, *, allow_missing=False):
             if not isinstance(problem, dict):
                 raise ReviewError("invalid review problem")
             code, detail = problem.get("code"), problem.get("detail")
-            if not isinstance(code, str) or code not in CODES or code in seen or not isinstance(detail, str) or not detail.strip() or len(detail) > 350:
+            if not isinstance(code, str) or code not in codes or code in seen or not isinstance(detail, str) or not detail.strip() or len(detail) > 350:
                 raise ReviewError("invalid review problem")
             seen.add(code)
         found[shot["id"]] = problems

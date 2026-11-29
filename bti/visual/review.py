@@ -3,7 +3,11 @@ from __future__ import annotations
 
 from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_warning
 
+VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen'}
+VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
+
 LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
+          'named_not_seen': 'Không thấy rõ vật được gọi tên',
           'text_wrong': 'Chữ trên hình không đúng',
           'context_missing': 'Thiếu thông tin để theo dõi',
           'picture_repeated': 'Hình lặp lại không có lý do'}
@@ -20,7 +24,7 @@ def review_and_repair(rows_now, review, edit):
     rounds = 0
     while pending:
         answer = review(pending)
-        findings = _validate(pending, answer)
+        findings = _validate(pending, answer, codes=VISUAL_CODES)
         if any(len(problems) > 1 for problems in findings.values()):
             raise ReviewError('at most one finding is allowed per shot')
         if answer.get('incomplete'):
@@ -32,39 +36,43 @@ def review_and_repair(rows_now, review, edit):
                 outstanding[sid] = findings[sid][0]
         if not outstanding or rounds == 2:
             break
-        affected = [(current[sid], p) for sid, p in outstanding.items() if sid in current and current[sid].get('moment')]
+        def _row_moments(row):
+            mids = row.get('moments') or ([row['moment']] if row.get('moment') else [])
+            return [m for m in mids if isinstance(m, str) and m]
+        affected = [(current[sid], p) for sid, p in outstanding.items() if sid in current and _row_moments(current[sid])]
         if not affected:
             break
-        ids = list(dict.fromkeys(row['moment'] for row, _ in affected))
+        ids = list(dict.fromkeys(mid for row, _ in affected for mid in _row_moments(row)))
         instruction = ('Sửa các vấn đề khi xem video sau đây, chỉ dựa vào lời dẫn và nguồn của dự án. '
                        'Có thể chọn vùng khác, ảnh khác trong kho, yêu cầu ảnh mới, ghép hai ảnh, '
                        'chuyển điểm cắt hoặc bỏ một ý định hiển thị. Không thêm chữ không cần thiết.\n' +
-                       '\n'.join(f"{row['id']} ({row['moment']}): {LABELS[p['code']]}: {p['detail']}" for row, p in affected))
+                       '\n'.join(f"{row['id']} ({', '.join(_row_moments(row))}): {LABELS[p['code']]}: {p['detail']}" for row, p in affected))
         result = edit(ids, instruction)
         rounds += 1
         missing = result.get('missing') or {}
         for sid in list(outstanding):
             row = current.get(sid, {})
-            subject = missing.get(row.get('moment'))
+            row_mids = _row_moments(row)
+            subject = next((missing[mid] for mid in row_mids if mid in missing), None)
             if subject:
-                warnings.append({'level': 'warn', 'code': ISSUE_CODES[outstanding[sid]['code']], 'shot': sid,
+                warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[outstanding[sid]['code']], 'shot': sid,
                                  'words': row.get('words', ''), 'message': f'Không tìm thấy hình cho {subject}.'})
                 del outstanding[sid]
         previous = current
         rows = rows_now()
         current = {r['id']: r for r in rows}
         pending = [sid for sid in result.get('changed', []) if sid in current
-                   and current[sid].get('moment') not in missing
+                   and not (set(_row_moments(current[sid])) & set(missing))
                    and sid not in {w.get('shot') for w in warnings}]
-        changed_moments = {current[sid].get('moment') for sid in pending}
+        changed_moments = {mid for sid in pending for mid in _row_moments(current[sid])}
         for sid in list(outstanding):
-            if sid not in current and previous.get(sid, {}).get('moment') in changed_moments:
+            if sid not in current and (set(_row_moments(previous.get(sid, {}))) & changed_moments):
                 del outstanding[sid]
         if not pending:
             break
     for sid, problem in outstanding.items():
         row = current.get(sid, {})
-        warnings.append({'level': 'warn', 'code': ISSUE_CODES[problem['code']], 'shot': sid,
+        warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[problem['code']], 'shot': sid,
                          'words': row.get('words', ''), 'message': f"{LABELS[problem['code']]}: {problem['detail']}"})
     return {'rounds': rounds, 'warnings': warnings, 'history': history}
 
@@ -83,8 +91,86 @@ def sample_time(shot, t0, t1):
     return shot_sample_time(shot, t0, t1)
 
 
+def _shot_moments(shots, visual, timing):
+    """Map each shot id to the ordered list of visual moments it covers."""
+    words = (timing or {}).get('words') or []
+    beats = {b.get('id') for b in ((timing or {}).get('beats') or []) if isinstance(b, dict) and isinstance(b.get('id'), str)}
+    valid_moments = [m for m in (visual or {}).get('moments', [])
+                     if isinstance(m, dict) and isinstance(m.get('id'), str)
+                     and (not beats or m.get('line') in beats)]
+    by_id = {m['id']: m for m in valid_moments}
+    shot_map = {s.get('id'): [] for s in shots if isinstance(s, dict) and s.get('id')}
+    owner = {}
+    for s in shots:
+        sid = s.get('id')
+        mid = s.get('moment')
+        if sid and isinstance(mid, str) and mid in by_id and mid not in owner:
+            owner[mid] = sid
+    spans = [(s.get('id'), float(s['_t0']), float(s['_t1'])) for s in shots
+             if isinstance(s, dict) and s.get('id') and isinstance(s.get('_t0'), (int, float)) and isinstance(s.get('_t1'), (int, float))]
+    for m in valid_moments:
+        mid = m['id']
+        if mid in owner:
+            shot_map[owner[mid]].append(m)
+            continue
+        w0, w1 = m.get('w0'), m.get('w1')
+        if isinstance(w0, int) and isinstance(w1, int) and 0 <= w0 < w1 <= len(words):
+            t_mid = (float(words[w0]['s']) + float(words[w1 - 1]['e'])) / 2.0
+            target = next((sid for sid, t0, t1 in spans if t0 <= t_mid < t1), None)
+            if target is None:
+                t_s = float(words[w0]['s'])
+                target = next((sid for sid, t0, t1 in spans if t0 <= t_s < t1), None)
+            if target is not None:
+                shot_map[target].append(m)
+    return shot_map, by_id
+
+
+def _naming_word_for_moment(moment, words, cast, regions):
+    """Return `(word_index, thing_name)` when `moment` names a concrete thing, else None."""
+    import re
+    def _reg_thing(reg_name):
+        for c in cast.values():
+            if any(isinstance(sb, dict) and sb.get('region') == reg_name for sb in (c.get('shown_by') or [])):
+                return c.get('name') or reg_name
+        about_c = cast.get(moment.get('about'))
+        if about_c and about_c.get('name'):
+            return about_c['name']
+        return (regions.get(reg_name) or {}).get('label') or reg_name
+
+    for intent in moment.get('say') or []:
+        if not isinstance(intent, dict):
+            continue
+        points = intent.get('point') or []
+        if points:
+            valid_pts = [pt for pt in points if isinstance(pt, dict) and isinstance(pt.get('word'), int) and 0 <= pt['word'] < len(words)]
+            if valid_pts:
+                things = list(dict.fromkeys(_reg_thing(pt.get('region', '')) for pt in valid_pts if pt.get('region')))
+                return valid_pts[0]['word'], ', '.join(things) if things else ''
+    for intent in moment.get('say') or []:
+        if isinstance(intent, dict) and 'intro' in intent:
+            who = intent.get('intro')
+            wi = intent.get('word')
+            if who in cast and isinstance(wi, int) and 0 <= wi < len(words):
+                return wi, cast[who].get('name') or who
+    about = cast.get(moment.get('about'))
+    w0, w1 = moment.get('w0'), moment.get('w1')
+    if about and about.get('kind') in ('person', 'place', 'work', 'thing') and isinstance(w0, int) and isinstance(w1, int) and 0 <= w0 < w1 <= len(words):
+        def _toks(text):
+            return re.findall(r'[^\W_]+', str(text or '').casefold(), re.UNICODE)
+        span_toks = [_toks(words[k].get('w', '')) for k in range(w0, w1)]
+        flat = [(k, t) for k, ts in enumerate(span_toks, start=w0) for t in ts]
+        for alias in [about.get('name', ''), *(about.get('also') or [])]:
+            ptoks = _toks(alias)
+            if not ptoks:
+                continue
+            for idx in range(len(flat) - len(ptoks) + 1):
+                if [t for _, t in flat[idx:idx + len(ptoks)]] == ptoks:
+                    return flat[idx][0], about.get('name') or about.get('id', '')
+    return None
+
+
 def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancelled=lambda: False):
-    """Render one numbered frame per shot at the scorecard's mark-visible time."""
+    """Render one numbered frame per naming moment (or per shot otherwise)."""
     from pathlib import Path
     from PIL import Image, ImageDraw
     from bti.longjob import Cancelled
@@ -92,12 +178,17 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
     wanted = set(ids) if ids is not None else None
     timing = project.timing() or {}
     words = timing.get('words') or []
-    timing_lines = {b.get('id') for b in (timing.get('beats') or []) if isinstance(b, dict) and isinstance(b.get('id'), str)}
-    moments = {m['id']: m for m in visual['moments'] if not timing_lines or m.get('line') in timing_lines}
-    cast = {c['id']: c for c in visual.get('cast', [])}
-    notes = storyboard.get('compose_notes') or []
+    cast = {c['id']: c for c in (visual or {}).get('cast', []) if isinstance(c, dict) and c.get('id')}
+    notes = (storyboard or {}).get('compose_notes') or []
+    regions = {}
+    for asset in ((storyboard or {}).get('assets') or {}).values():
+        if isinstance(asset, dict) and isinstance(asset.get('regions'), dict):
+            regions.update(asset['regions'])
+    resolved_shots = project.resolve().get('shots') or []
+    shot_map, moments = _shot_moments(resolved_shots, visual, timing)
     rows, tiles, paths = [], [], []
-    for number, shot in enumerate(project.resolve().get('shots') or [], 1):
+    frame_no = 0
+    for shot in resolved_shots:
         if cancelled():
             raise Cancelled()
         sid = shot.get('id')
@@ -106,21 +197,44 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         t0, t1 = shot.get('_t0'), shot.get('_t1')
         if not isinstance(t0, (int, float)) or not isinstance(t1, (int, float)) or t1 <= t0:
             raise ReviewError('invalid resolved shot')
-        t = sample_time(shot, t0, t1)
-        frame = project.frame_at(t, 640)
-        if frame is None or getattr(frame, 'ndim', 0) != 3:
-            raise ReviewError('could not render shot ' + str(sid))
-        image = Image.fromarray(frame[:, :, ::-1].astype('uint8')).convert('RGB').resize((640, 360))
-        tile = Image.new('RGB', (640, 392), 'black'); tile.paste(image, (0, 32))
-        ImageDraw.Draw(tile).text((8, 8), f'#{number} {sid}  {t:.2f}s', fill='white')
-        tiles.append(tile)
+        covered = shot_map.get(sid, [])
+        spoken = ' '.join(w['w'] for w in words if t0 <= float(w['s']) < t1)
         moment = moments.get(shot.get('moment'), {})
         about = cast.get(moment.get('about'), {})
-        spoken = ' '.join(w['w'] for w in words if t0 <= float(w['s']) < t1)
-        rows.append({'id': sid, 'number': number, 'moment': shot.get('moment'), 'start': t0, 'end': t1,
+        eps = min(0.05, (t1 - t0) * 0.1)
+        candidates = []
+        for m in covered:
+            hit = _naming_word_for_moment(m, words, cast, regions)
+            if hit is not None:
+                wi, thing = hit
+                t = max(t0 + eps, min(t1 - eps, float(words[wi]['s']) + 0.3))
+                mw0, mw1 = m.get('w0'), m.get('w1')
+                m_words = ' '.join(w['w'] for w in words[mw0:mw1]) if isinstance(mw0, int) and isinstance(mw1, int) and 0 <= mw0 < mw1 <= len(words) else spoken
+                candidates.append((m['id'], t, m_words, thing))
+        if not candidates:
+            t = sample_time(shot, t0, t1)
+            candidates.append((shot.get('moment'), t, spoken, about.get('name')))
+        shot_frames = []
+        for m_id, t, f_words, thing in candidates:
+            frame_no += 1
+            frame = project.frame_at(t, 640)
+            if frame is None or getattr(frame, 'ndim', 0) != 3:
+                raise ReviewError('could not render shot ' + str(sid))
+            image = Image.fromarray(frame[:, :, ::-1].astype('uint8')).convert('RGB').resize((640, 360))
+            tile = Image.new('RGB', (640, 392), 'black'); tile.paste(image, (0, 32))
+            tag = f'#{frame_no} {sid}' + (f' ({m_id})' if m_id else '')
+            ImageDraw.Draw(tile).text((8, 8), f'{tag}  {t:.2f}s', fill='white')
+            tiles.append(tile)
+            shot_frames.append({'number': frame_no, 'moment': m_id, 'time': t,
+                                'sheet': f'sheet-{(len(tiles)-1)//6+1:03d}.jpg',
+                                'words': f_words, 'thing': thing})
+        covered_ids = [m['id'] for m in covered] or ([shot['moment']] if shot.get('moment') else [])
+        note_mids = set(covered_ids) | ({shot['moment']} if shot.get('moment') else set())
+        rows.append({'id': sid, 'number': shot_frames[0]['number'], 'moment': shot.get('moment'),
+                     'moments': covered_ids, 'start': t0, 'end': t1,
                      'words': spoken, 'about': about.get('name'), 'why': moment.get('why'),
-                     'compose_notes': [n for n in notes if n.get('moment') == shot.get('moment')],
-                     'frames': [{'time': t, 'sheet': f'sheet-{(len(tiles)-1)//6+1:03d}.jpg'}]})
+                     'compose_notes': [n for n in notes if n.get('moment') in note_mids],
+                     'frames': shot_frames})
     for first in range(0, len(tiles), 6):
         chunk = tiles[first:first+6]
         sheet = Image.new('RGB', (1280, ((len(chunk)+1)//2)*392), 'black')
@@ -137,7 +251,7 @@ def write_review_workspace(root, rows):
     from bti.visual.workspace import REPO
     root = Path(root); root.mkdir(parents=True, exist_ok=True); (root / 'out').mkdir(exist_ok=True)
     template = REPO / 'skills/visual_plan/REVIEW.template.md'
-    task = template.read_text(encoding='utf-8') if template.exists() else ('Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, one id and problems list per shot, at most one finding per shot. Codes: picture_mismatch, text_wrong, context_missing, picture_repeated. Details in Vietnamese.')
+    task = template.read_text(encoding='utf-8') if template.exists() else ('Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, one id and problems list per shot, at most one finding per shot. Codes: picture_mismatch, named_not_seen, text_wrong, context_missing, picture_repeated. Details in Vietnamese.')
     (root / 'TASK.md').write_text(task, encoding='utf-8')
     (root / 'shots.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')
     return root
@@ -178,7 +292,7 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
             if output.is_symlink() or output.parent.is_symlink() or output.stat().st_size > 2_000_000:
                 raise ReviewError('review output is not a bounded regular file')
             answer = json.loads(output.read_text(encoding='utf-8'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
-            partial = _validate([r['id'] for r in requested], answer, allow_missing=True)
+            partial = _validate([r['id'] for r in requested], answer, allow_missing=True, codes=VISUAL_CODES)
             if any(len(v) > 1 for v in partial.values()):
                 raise ReviewError('at most one finding is allowed per shot')
         except (OSError, UnicodeError, ValueError) as exc:
@@ -192,14 +306,18 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
     return {'shots': [{'id': r['id'], 'problems': found.get(r['id'], [])} for r in rows], 'incomplete': len(requested)}
 
 
-def _rows(project):
-    words = project.timing().get('words') or []
+def _rows(project, visual=None):
+    timing = project.timing() or {}
+    words = timing.get('words') or []
+    shots = project.resolve().get('shots') or []
+    shot_map, _ = _shot_moments(shots, visual, timing) if visual else ({}, {})
     out = []
-    for shot in project.resolve().get('shots') or []:
+    for shot in shots:
         start, end = shot.get('_t0'), shot.get('_t1')
         if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
             raise ReviewError('invalid resolved shot')
-        out.append({'id': shot['id'], 'moment': shot.get('moment'),
+        covered = [m['id'] for m in shot_map.get(shot['id'], [])] or ([shot['moment']] if shot.get('moment') else [])
+        out.append({'id': shot['id'], 'moment': shot.get('moment'), 'moments': covered,
                     'words': ' '.join(w['w'] for w in words if start <= float(w['s']) < end)})
     return out
 
@@ -228,7 +346,7 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
     def current_rows():
         if ctx.cancelled():
             raise Cancelled()
-        return _rows(open_project(pdir))
+        return _rows(open_project(pdir), store.load(pdir))
     def check_current():
         if legacy._revision(pdir) != revision or legacy._input_signature(pdir) != inputs:
             raise ReviewError('project changed during visual review')

@@ -173,6 +173,8 @@ SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
 # worker ground: legacy outlines and budget deviations remain warnings.
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})
+# worker pointseq: measure named_not_seen first without blocking automatic runs.
+TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_named_not_seen"})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
 def document_path(approve_path: str, gate: str) -> str:

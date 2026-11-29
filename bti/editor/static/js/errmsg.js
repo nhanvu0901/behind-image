@@ -1020,3 +1020,17 @@ export const GROUND_SENTENCES = {
 };
 export const GROUND_CODES = Object.keys(GROUND_SENTENCES);
 Object.assign(BUILD, GROUND_SENTENCES);
+
+// worker pointseq: pointer word check and viewer-review named_not_seen finding.
+export const POINTSEQ_SENTENCES = {
+  point_word_not_name: (i) => {
+    const a = i.args || {};
+    const mom = a.moment ?? i.moment ?? '?';
+    const word = a.word ?? '?';
+    const reg = a.region ?? i.region ?? '?';
+    return `Đoạn ${mom}: từ “${word}” không gọi tên vùng “${reg}” (hoặc đoạn đang nói về ý niệm). Hãy chuyển dấu chỉ sang đúng từ gọi tên vùng hoặc bỏ dấu chỉ.`;
+  },
+  review_named_not_seen: (i) => `${fdShot(i.args || {})}: Vật được gọi tên trong lời dẫn không dễ thấy trên khung hình (bị cắt, quá nhỏ, bị làm tối hoặc chỉ nhầm vật khác).`,
+};
+export const POINTSEQ_CODES = Object.keys(POINTSEQ_SENTENCES);
+Object.assign(BUILD, POINTSEQ_SENTENCES);
