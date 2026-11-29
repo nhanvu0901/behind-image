@@ -76,6 +76,21 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-11-29: Arnolfini, ground chapter, one pointer rule, Opus 5.5 High on the API key
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (869,241,760 bytes, 11:04). Code `712913b`.
+  New outline (9 chapters, a ground chapter c02 "Who stands in the room" at about 0:55) and narration (1,718 words;
+  its own issues: 2 long sentences, 1 `ground_told_again`; no repetition warning), new voice (match 97%), visual
+  script 128 moments, review 2 rounds, music 6 cues. The previous video is kept as "(28-11 narration v2)".
+- **Measured:** -14.1 LUFS, peak -1.2 dB; scorecard fails 3 lines: `pointers_asked_vs_drawn` (17 asked pointers not
+  drawn: 9 outside the frame, 6 fills, a group dropped for mixed devices, the candle of the cold open dropped for
+  overlap), `biggest_mark` 0.82, `borrowed_pictures` (no borrowed picture from 3:41 to 7:08). The chain approved the
+  storyboard anyway: the scorecard stops only the automatic run.
+- **Looked at (mine):** 10 pointers: 8 dim, 2 rings. Right: mirror in the wide cold open, the inscription twice, the
+  single orange ring, the mirror, the beads, the ring on the mirror glass. Wrong: 8:15 dims round the roundels on a
+  general sentence ("Details this tiny can carry an argument"); 9:49 and 4:41 light a thin strip. The reading box
+  shows "Johannes van Eyck fuit hic 1434" over lettering that reads "Johannes de eyck".
+- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
+
 ### 2026-11-28 (afternoon): Arnolfini, new narration (each point at most twice), rings, Opus 5.5 High on the API key
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (913,477,886 bytes, 11:09). Project
   `arnolfini-v3`, visual path, code `5e0314d`. New outline and narration (8 chapters, 1,690 words) under the fifth
