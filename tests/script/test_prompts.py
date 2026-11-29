@@ -11,7 +11,7 @@ def test_outline_prompt_demands_citations_and_conflicts(tproj):
     t = build_prompt("outline", tproj, notes="Focus on the mirror.")["text"]
     assert t.startswith("PHASE: outline")
     for must in ("[PAY-01]", "cite", "FLAG EVERY CONFLICT", "certainty", "established", "disputed", "OUTLINE", "TARGET WORDS",
-                 "OWNER NOTES FOR THIS RUN", "Focus on the mirror.", "LEAD THE EYE", "THREE LAYERS", "competing",
+                 "OWNER NOTES FOR THIS RUN", "Focus on the mirror.", "ORIENT BEFORE INTRIGUE", "THE GROUND", "competing",
                  "CONFLICTS BETWEEN SOURCES"):
         assert must.lower() in t.lower(), must
     assert "{{" not in t and "<!--" not in t
@@ -64,8 +64,8 @@ def test_the_old_rule_of_naming_the_authors_is_gone_from_every_prompt_file_and_n
 
 def test_the_script_prompt_tells_a_narrator_not_a_reviewer(tproj):
     t = build_prompt("script", tproj, outline=make_outline(approved=True))["text"]
-    for must in ("Follow the five voice principles", "NEVER speak the name of an author of a source", "\"the books\"", "\"both books\"", "\"the sources\"",
-                 "\"that passage\"", "\"the book says\"", "weigh the two possibilities directly in your own voice",
+    for must in ("Follow the six voice principles", "NEVER speak the name of an author of a source", "\"the books\"", "\"both books\"", "\"the sources\"",
+                 "\"that passage\"", "\"the book says\"", "follow HOW SURE YOU SOUND",
                  "Name a person only when that person belongs to the story itself", "Never speak a remark meant for the owner",
                  "Leave the fact out of the narration instead", "THE VIEWER HAS NEVER HEARD OF YOUR SOURCES", "not a review of books"):
         assert must in t, must
@@ -78,12 +78,13 @@ def test_the_script_prompt_tells_a_narrator_not_a_reviewer(tproj):
 
 def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text():
     v = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
-    for principle in ("THE FIVE PRINCIPLES", "1. ORIENT BEFORE INTRIGUE.", "2. ONE NARRATOR, THE CHANNEL'S OWN VOICE.",
+    for principle in ("THE SIX PRINCIPLES", "1. ORIENT BEFORE INTRIGUE.", "2. ONE NARRATOR, THE CHANNEL'S OWN VOICE.",
                       "3. THE FIRST TIME YOU POINT AT A GESTURE, OBJECT OR SIGN, SAY IN THE SAME SENTENCE WHAT IT IS OR MEANS.",
                       "4. PLAIN, COMPLETE SENTENCES UNDERSTOOD AT FIRST HEARING.",
-                      "5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON."):
+                      "5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON.",
+                      "6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT."):
         assert principle in v, principle
-    assert "what is known" in v and "never as what a book says" in v and "in the channel's own voice" in v
+    assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
     assert "Never quote a book about the painting" in v
     assert "at most six" not in v                                                      # no count that only fits one video
     for gone in ("told as a reading", "it has been read as ... and as ...", "most historians accept"):

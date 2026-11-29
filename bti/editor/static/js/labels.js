@@ -1317,3 +1317,6 @@ Object.assign(CODE, { chapter_not_in_outline: 'Chương không có trong dàn ý
 
 // worker ground: structure and repetition checks.
 Object.assign(CODE, { ground_missing: 'Thiếu phần Nền', ground_budget: 'Độ dài phần Nền chưa phù hợp', ground_fact_late: 'Dữ kiện được kể quá muộn', ground_told_again: 'Kể lại phần Nền' });
+
+// worker narrcheck: observational narration measures.
+Object.assign(CODE, { softener_density: 'Mật độ từ rào đón', softener_stack: 'Nhiều từ rào đón trong câu', ledger_words: 'Từ cân đo', instruction_echo: 'Lặp lời hướng dẫn', too_many_things: 'Quá nhiều hình trong lời', opener_repeated: 'Lặp cách mở câu', belief_twice: 'Nhắc niềm tin ở nhiều chương' });

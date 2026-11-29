@@ -366,6 +366,14 @@ HINTS.update({
     "ground_missing": _t("after_fix", "Make the second outline chapter the ground, then approve the outline again."),
     "ground_budget": _t("after_fix", "Set the ground budget to 8–18% of the target words."),
     "ground_fact_late": _t("after_fix", "Move the late fact into the ground chapter, then approve the outline again."),
+    # worker narrcheck: observational narration measures.
+    "softener_density": _t("after_fix", "Remove unnecessary softeners and state supported facts plainly."),
+    "softener_stack": _t("after_fix", "Keep at most one necessary softener per sentence."),
+    "ledger_words": _t("after_fix", "Replace bookkeeping language with a concrete observation."),
+    "instruction_echo": _t("after_fix", "Rewrite the borrowed instruction in fresh words."),
+    "too_many_things": _t("after_fix", "Give each visible thing enough time or simplify the show hints."),
+    "opener_repeated": _t("after_fix", "Vary sentence openings and avoid starting with Or."),
+    "belief_twice": _t("after_fix", "State the narrator's belief in only one chapter."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
 })
 

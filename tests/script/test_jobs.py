@@ -92,6 +92,7 @@ def test_narration_job_refuses_an_unapproved_or_stale_outline(tproj):
 
 def test_validation_retry_keeps_finished_chapters_and_uses_the_validators_message(approved, monkeypatch):
     monkeypatch.setattr(generate, "repetition_repairs", lambda *args: {})
+    monkeypatch.setattr(generate, "voice_issues", lambda *args: [])
     jobs, d = approved
     j = run(jobs, "narration", d, lambda job: generate.run_narration(job, d, MOCK, notes="[mock:bad c02]"))
     assert j.state == "done"
@@ -216,3 +217,19 @@ def test_one_job_per_project_is_visible_through_running(approved):
     jobs.cancel(j.id)
     wait(jobs, j)
     assert jobs.running(d.name) is None
+
+
+def test_voice_warnings_join_the_single_repetition_repair(approved, monkeypatch):
+    monkeypatch.setattr(generate, 'repetition_repairs', lambda *args: {'c02': 'Repair repeated words first.'})
+    monkeypatch.setattr(generate, 'voice_issues', lambda *args: [
+        {'chapter': 'c02', 'message': 'c02/b1: "Perhaps it could be true." Use at most one softener.'},
+    ])
+    jobs, d = approved
+    mock_mod.CALLS.clear()
+    j = run(jobs, 'narration', d, lambda job: generate.run_narration(job, d, MOCK))
+    assert j.state == 'done'
+    repairs = [c for c in mock_mod.CALLS if c['retry']]
+    assert len(repairs) == 1
+    text = repairs[0]['user']
+    assert text.index('Repair repeated words first.') < text.index('Perhaps it could be true.')
+    assert 'Use at most one softener.' in text

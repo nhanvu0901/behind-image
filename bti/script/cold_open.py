@@ -3,7 +3,7 @@
 Rules checked on the cold-open chapter:
   * first sentence short (<= 25 words), naming the painting and painter outside quotations;
   * painting's title (by distinguishing words) and painter's name (by surname) both spoken outside quotations, and both within the first 72 words;
-  * an early contradiction/turn ("but" / "yet") within the first 72 words;
+  * an early contradiction/turn ("but" / "yet" / "though") within the first 72 words;
   * closes on an open question ("?" in the cold open's last line);
   * no stock or plan-of-the-video phrases;
   * cold-open word count between 60 and 145 words.
@@ -47,7 +47,7 @@ _INSCRIPTION_QUOTE = re.compile(
     re.I,
 )
 
-_EARLY_TURN = re.compile(r"\b(?:but|yet)\b", re.I)
+_EARLY_TURN = re.compile(r"\b(?:but|yet|though)\b", re.I)
 STOCK_PHRASES = (
     "today we", "in this video", "let's find out", "let's dive", "join me",
     "testament to", "delve", "tapestry of",
