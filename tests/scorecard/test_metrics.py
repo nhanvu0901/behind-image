@@ -159,7 +159,7 @@ def test_compute_metrics_legacy_storyboard_all_twelve_metrics(tmp_path: Path):
     )
     assert sc["schema"] == "bti.scorecard/1"
     m = _metric_map(sc)
-    assert len(m) == 12
+    assert len(m) == 13
 
     # s02 full tall painting (12 s, cov ~0.21 < 0.6) -> 12/60 = 0.2 > 0.06
     assert m["small_painting_share"]["ok"] is False
@@ -328,3 +328,19 @@ def test_scorecard_ignores_old_narration_names_and_stale_moments(tmp_path: Path)
     m = _metric_map(sc)
     assert m["marks_on_person"]["value"] == 0
     assert m["subject_not_shown"]["value"] == 0
+
+
+def test_vietnamese_on_screen_metric_detects_storyboard_text(tmp_path):
+    sb = {'style': 'gae', 'end': {'t': 5}, 'assets': {}, 'shots': [
+        {'id': 's1', 'start': {'t': 0}, 'technique': 'MAP-01', 'slots': {},
+         'params': {'places': [{'id': 'p1', 'name': 'Bản đồ', 'lonlat': [3, 51]}]}, 'overlays': []}]}
+    metric = _metric_map(compute_metrics(tmp_path, sb=sb, picks={}, timing={'duration': 5, 'words': []}))['vietnamese_on_screen']
+    assert metric['value'] == 1 and metric['target'] == 0 and metric['ok'] is False
+
+
+def test_screen_text_scanner_covers_other_technique_labels():
+    from bti.compose.text_guard import violations
+    sb = {'shots': [{'id': 's1', 'technique': 'DIA-01', 'params': {
+        'from_label': 'Địa điểm', 'label_a': 'Nước', 'source_text': 'Nguồn',
+        'anchor_caption_sub': 'Chú thích', 'swap_captions': ['Một', 'Two']}}]}
+    assert {str(item['field']) for item in violations(sb)} == {'from_label', 'label_a', 'source_text', 'anchor_caption_sub', '0'}

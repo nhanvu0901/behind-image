@@ -1006,3 +1006,8 @@ export const STALECHAP_SENTENCES = {
 };
 export const STALECHAP_CODES = Object.keys(STALECHAP_SENTENCES);
 Object.assign(BUILD, STALECHAP_SENTENCES);
+
+// mapnames: scorecard gate.
+export const MAPNAMES_CODES = ['vietnamese_on_screen'];
+BY_CODE_HTTP.vietnamese_on_screen = () => 'Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra.';
+BUILD.vietnamese_on_screen = () => 'Có chữ tiếng Việt trên màn hình hoặc chưa kiểm tra.';

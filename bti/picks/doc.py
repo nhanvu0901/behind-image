@@ -189,6 +189,10 @@ def _asset(a: Any) -> dict | None:
            "height": _int(a.get("height")), "credit": credit, "regions": regions}
     if isinstance(a.get("caption"), str) and a["caption"]:
         out["caption"] = a["caption"]
+    # mapnames: map coordinates and failed lookups belong to this pool record.
+    for field in ("places", "map_missing"):
+        if isinstance(a.get(field), list):
+            out[field] = copy.deepcopy(a[field])
     # visualdoc: preserve picture-pool metadata exactly, including an explicit null period.
     if "shows" in a and isinstance(a["shows"], list):
         out["shows"] = copy.deepcopy(a["shows"])

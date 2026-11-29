@@ -291,17 +291,17 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
             choices[wid] = {'status': 'found', 'picture': key}
         visual = apply_choices(visual, choices, state['search'])
         maps = {}
+        map_notes = []
         for req in map_requests(visual):
-            candidates = state['search']['wants'][req['id']]['candidates']
-            if candidates:
-                cand = candidates[0]
-                try:
-                    result = writer.send([{'op': 'import', 'source': cand['source'], 'source_id': cand['source_id'], 'ref': 'map'}], 'Agent viết kịch bản hình: bản đồ')
-                except OpError as e:
-                    if e.code not in ('import_failed', 'source_rate_limited'):
-                        raise
-                    continue
-                maps[req['id']] = result['created']['refs']['map']
+            from bti.visual.maps import resolve_record
+            from bti.media.sources.osm import OsmSource
+            source = seams.get('map_source') or OsmSource(cache_dir=pdir / 'cache' / 'osm')
+            key, missing = resolve_record(writer, req, state['search']['wants'][req['id']]['candidates'], source)
+            map_notes.extend('Chưa tìm thấy địa điểm: ' + name for name in missing)
+            if not key:
+                map_notes.append('Chưa đủ địa điểm cho bản đồ ' + req['id'] + '.')
+            if key:
+                maps[req['id']] = key
         visual = apply_maps(visual, maps)
         current = doc.load_or_new(pdir)
         from bti.ops.log import ChangeLog
@@ -353,7 +353,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
                 writer.send(additions, 'Agent viết kịch bản hình: vùng chi tiết')
             projection.send_projection(writer, ops, current, 'Agent viết kịch bản hình: chọn hình theo đoạn')
         store.save(pdir, visual, base_rev=base_rev, actor='agent:' + resolved.model)
-        missing = missing_sentences(visual)
+        missing = missing_sentences(visual) + map_notes
         return {'sentence': 'Đã viết kịch bản hình.', 'missing': missing}
 
     parts = [Part('plan', 'Viết kịch bản hình', run_plan), Part('search', 'Tìm hình', run_search),

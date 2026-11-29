@@ -66,16 +66,18 @@ def compose(visual, timing, picks, style, current=None):
         if "map" in show:
             map_key = show["map"].get("picture")
             record = picks["assets"].get(map_key, {})
-            places = record.get("places") or (record.get("map") or {}).get("places") or []
-            credit = record.get("credit") or {}
-            source_url = credit.get("source_url", "") if credit.get("source") == "osm" else ""
-            found = re.search(r"#map=\d{1,2}/(-?\d+(?:\.\d+)?)/(-?\d+(?:\.\d+)?)$", source_url)
-            if not places and found and record.get("title"):
-                lat, lon = map(float, found.groups())
-                if abs(lat) <= 90 and abs(lon) <= 180:
-                    places = [{"id": "map_center", "name": record["title"], "lonlat": [lon, lat], "at": 0}]
-                    initial_notes.append({"moment": m["id"], "rule": "C7", "what": "map record contains only a centre; other place coordinates were not invented"})
-            if not places:
+            from bti.compose.text_guard import has_vietnamese
+            script_names = [name.split(",", 1)[0].strip() for name in show["map"].get("places", [])]
+            places = []
+            for place in deepcopy(record.get("places") or (record.get("map") or {}).get("places") or []):
+                match = re.fullmatch(r"p(\d+)", str(place.get("id", "")))
+                index = int(match.group(1)) - 1 if match else next((i for i, name in enumerate(script_names) if name.casefold() == str(place.get("name", "")).casefold()), -1)
+                if 0 <= index < len(script_names) and not has_vietnamese(script_names[index]):
+                    place["name"] = script_names[index]
+                    places.append(place)
+                else:
+                    initial_notes.append({"moment": m["id"], "rule": "C7", "what": "map label omitted: Vietnamese or not a script place"})
+            if len(places) < 2:
                 fallback = show.get("else")
                 if not fallback:
                     # Legacy conversions did not always record an else; reuse an
@@ -90,7 +92,9 @@ def compose(visual, timing, picks, style, current=None):
                 initial_notes.append({"moment": m["id"], "rule": "C7", "what": "map has no resolved place coordinates; used a recorded fallback"})
                 show = deepcopy(fallback)
             else:
-                show["map"]["resolved_places"] = deepcopy(places)
+                show["map"]["resolved_places"] = places
+                for missing in record.get("map_missing", []):
+                    initial_notes.append({"moment": m["id"], "rule": "C7", "what": "map place not found: " + missing})
         sentence_start, sentence_end = sentence_for_word(timing, m["w0"])
         intro_end = 0.0
         for intent in m.get("say", []):
@@ -190,7 +194,35 @@ def compose(visual, timing, picks, style, current=None):
                 if not text:
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "pair picture has no caption"})
         if tid == "MAP-01":
-            params.update(places=show["map"]["resolved_places"], route=[], region_iso=[], region_label="", sea_names=False)
+            places = deepcopy(show["map"]["resolved_places"])
+            tokens = [re.findall(r"\w+", str(w.get("w", "")).casefold()) for w in words]
+            tokens = [parts[0] if parts else "" for parts in tokens]
+            spoken_times = []
+            for place in places:
+                phrase = re.findall(r"\w+", place["name"].casefold())
+                spoken_times.append(next((words[k]["s"] - start for k in range(moment["w0"], moment["w1"] - len(phrase) + 1)
+                                          if phrase and tokens[k:k + len(phrase)] == phrase and start <= words[k]["s"] < end), None))
+            last_at = 0.0
+            for j, place in enumerate(places):
+                spoken = spoken_times[j]
+                later = [t for t in spoken_times[j + 1:] if t is not None]
+                if spoken is None or spoken < last_at or (later and spoken > min(later)):
+                    at = max(last_at, (end - start) * j / max(1, len(places)))
+                    if later:
+                        at = min(at, min(later))
+                    if spoken is not None:
+                        notes.append({"moment": moment["id"], "rule": "C7", "what": "map label spread to preserve journey order"})
+                else:
+                    at = spoken
+                place["at"] = round(max(0, at), 3)
+                last_at = place["at"]
+            route = [{"from": a["id"], "to": b["id"], "at": b["at"], "draw_s": max(0.2, min(1.0, end - start - b["at"]))} for a, b in zip(places[:3], places[1:4])]
+            if len(places) > 4:
+                last = places[-1]
+                route.append({"from": places[3]["id"], "to": last["id"],
+                              "via": "; ".join("%s, %s" % tuple(p["lonlat"]) for p in places[4:-1]),
+                              "at": last["at"], "draw_s": max(0.2, min(1.0, end - start - last["at"]))})
+            params.update(places=places, route=route, region_iso=[], region_label="", sea_names=False)
         if key == main and tid not in ("LAY-01", "MAP-01"):
             camera_asset, camera_region, camera_from = asset, region, moment.get("from")
             point_names = [point["region"] for item in list(members(moment))
@@ -234,6 +266,24 @@ def compose(visual, timing, picks, style, current=None):
             min_duration = (spec.get("timing") or {}).get("min_s") or 0
             if duration + 1e-6 < min_duration:
                 notes.append({"moment": moment["id"], "rule": "C8", "what": tid + " omitted because its minimum duration does not fit"})
+                return False
+            from bti.compose.text_guard import text_fields, has_vietnamese
+            params = deepcopy(params)
+            if tid == "KEY-01":
+                original = params.get("labels", [])
+                params["labels"] = [row for row in original if not has_vietnamese(row.get("text", ""))]
+                if len(params["labels"]) != len(original):
+                    notes.append({"moment": moment["id"], "rule": "C8", "what": "Vietnamese on-screen text omitted"})
+                if not params["labels"]:
+                    return False
+            if tid == "NUM-01" and any(has_vietnamese(row.get("value", "")) for row in params.get("rows", [])):
+                notes.append({"moment": moment["id"], "rule": "C8", "what": "Vietnamese on-screen text omitted"})
+                return False
+            for target, field in text_fields(tid, params):
+                if has_vietnamese(target[field]):
+                    target[field] = ""
+                    notes.append({"moment": moment["id"], "rule": "C8", "what": "Vietnamese on-screen text omitted"})
+            if tid == "X-ANN-01" and not params.get("text"):
                 return False
             values = deepcopy(bundle.param_defaults(tid))
             values.update(params)
@@ -481,4 +531,36 @@ def compose(visual, timing, picks, style, current=None):
         selected = identity.chosen_style(current, bundle.style) or identity_config.default_style
         doc, _ = identity.apply_identity(doc, selected, bundle.style, tm,
                                          {"main_asset": main, "picks": picks, "title": (current or {}).get("title") or assets[main].get("title"), "artist": assets[main].get("artist"), "year": assets[main].get("year")}, defaults=bundle.param_defaults)
+    from bti.compose.text_guard import text_fields, has_vietnamese
+    for index, shot in enumerate(doc["shots"]):
+        if shot.get("technique") == "MAP-01" and any(has_vietnamese(place.get("name", "")) for place in shot.get("params", {}).get("places", [])):
+            # An owner-locked map can predate the visual script. Do not replace
+            # a required name with an invalid empty string; use the painting.
+            at = tm.resolve(shot["start"])
+            until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
+            fallback_params = deepcopy(bundle.param_defaults("STATIC-01"))
+            fallback_params["camera"] = build_main_camera("STATIC-01", None, None, assets[main], None, None, at, until, tm=tm, prev_region=None)
+            shot.update(technique="STATIC-01", slots={"image": {"asset": main}}, params=fallback_params, overlays=[])
+            notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese map label omitted; used painting"})
+        retained = []
+        for item in shot.get("overlays", []):
+            tid, params = item.get("technique"), item.get("params") or {}
+            if tid == "KEY-01":
+                old = params.get("labels", [])
+                params["labels"] = [row for row in old if not has_vietnamese(row.get("text", ""))]
+                if len(old) != len(params["labels"]):
+                    notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese on-screen text omitted"})
+                if not params["labels"]:
+                    continue
+            if (tid == "NUM-01" and any(has_vietnamese(row.get("value", "")) for row in params.get("rows", []))) or (tid == "X-ANN-01" and has_vietnamese(params.get("text", ""))) or (tid == "X-ANN-02" and has_vietnamese(params.get("title", ""))):
+                notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese on-screen text omitted"})
+                continue
+            retained.append(item)
+        shot["overlays"] = retained
+        for item in [shot, *retained]:
+            for target, field in text_fields(item.get("technique", ""), item.get("params")):
+                if has_vietnamese(target[field]):
+                    target[field] = ""
+                    notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese on-screen text omitted"})
+    doc["compose_notes"] = notes
     return doc, notes

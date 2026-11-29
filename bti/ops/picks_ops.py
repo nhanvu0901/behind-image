@@ -516,3 +516,38 @@ def clear_content_box(ctx, o):
     ctx.touch("asset:" + key)
     ctx.doc["assets"][key].pop("content_box", None)
     ctx.say({"asset": key}, pic=_pic(ctx, key))
+
+
+# mapnames: keep a distinct pool record for each resolved journey.
+@op("picks", "set_map_places",
+    summary="Create a map record with ordered geocoded places.",
+    schema=S.obj("set_map_places", ["asset", "places", "missing"], {
+        "asset": ASSET, "places": S.array(S.plain_object({
+            "id": S.string(pattern=r"^[A-Za-z0-9_-]{1,24}$"),
+            "name": S.string(min_length=1, max_length=120),
+            "lonlat": S.array(S.number(), min_items=2, max_items=2)},
+            required=["id", "name", "lonlat"]), min_items=2, max_items=12),
+        "missing": S.array(S.string(max_length=200), max_items=12), "ref": REF}),
+    example={"op": "set_map_places", "asset": "B", "places": [
+        {"id": "p1", "name": "Lucca", "lonlat": [10.5, 43.8]},
+        {"id": "p2", "name": "Bruges", "lonlat": [3.2, 51.2]}], "missing": [], "ref": "journey"},
+    sentences="Đã lưu các địa điểm trên bản đồ")
+def set_map_places(ctx, o):
+    import copy, hashlib, json
+    source = _asset(ctx, o["asset"], "asset")
+    if source == ctx.doc.get("main_asset"):
+        ctx.bad("asset", "a map must use a borrowed asset")
+    ids = [p["id"] for p in o["places"]]
+    if len(set(ids)) != len(ids) or any(not (-180 <= p["lonlat"][0] <= 180 and -85 <= p["lonlat"][1] <= 85) for p in o["places"]):
+        ctx.bad("places", "invalid or duplicate map coordinates")
+    digest = hashlib.sha256(json.dumps([source, o["places"]], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
+    key = "map_" + digest
+    existed = key in ctx.doc["assets"]
+    ctx.touch("asset:" + key)
+    asset = copy.deepcopy(ctx.doc["assets"][source])
+    asset["places"], asset["map_missing"] = copy.deepcopy(o["places"]), list(o["missing"])
+    ctx.doc["assets"][key] = asset
+    if not existed:
+        ctx.created["assets"].append(key)
+    ctx.define_ref(o.get("ref"), "asset", key)
+    ctx.say({"asset": key})

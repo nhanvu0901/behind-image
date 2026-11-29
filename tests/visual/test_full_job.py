@@ -85,7 +85,8 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
     from bti.draft.guard import Guard
     manager = LongJobManager()
     manager.configure(projects_root=root)
-    rec = job.start(pdir.name, pdir, manager=manager, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable)
+    fake_map_source = SimpleNamespace(search=lambda q: [{'_lon': 3.2 if q.startswith('Bruges') else 4.4, '_lat': 51.2}])
+    rec = job.start(pdir.name, pdir, manager=manager, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable, map_source=fake_map_source)
     result = manager.wait(rec['id'], 60)
     if cancel:
         assert result['state'] == 'cancelled' and store.load(pdir) is None

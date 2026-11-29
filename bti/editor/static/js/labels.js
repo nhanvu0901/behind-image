@@ -1120,6 +1120,8 @@ export const SCORECARD_LABELS = {
   sheetsHint: 'Bấm vào từng tờ ảnh để mở kích thước đầy đủ.',
   sheetTile: (n, a, b) => (a != null && b != null ? `Tờ ${n} (cảnh ${a}–${b})` : `Tờ ${n}`),
   metric: {
+    // mapnames: text visible in the exported video.
+    vietnamese_on_screen: 'Chữ tiếng Việt trên màn hình',
     small_painting_share: 'Tranh chính nhỏ giữa hai dải đen',
     marks_per_minute: 'Số dấu chỉ mỗi phút (đèn rọi, vòng tròn)',
     biggest_mark: 'Dấu chỉ lớn nhất so với chiều cao khung',
