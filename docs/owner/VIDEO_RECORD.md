@@ -82,6 +82,22 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-11-30: Arnolfini, the rewritten voice (feeling, no bookkeeping), pointers in sequence
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (784,940,933 bytes, 10:43). Code with the voice
+  rewrite (`8905802`, `67b04c7`), pointer sequencing, narration measures and the screen audit. Narration of
+  2026-11-29 22:22 (10 chapters, 1,664 words; 9.0 softeners per 1,000, no bookkeeping word, "I" twice; the person in
+  question is "the woman in green" until "I think she is Costanza"), approved by the owner as it stood ("duyet")
+  with its weak closing. Voice match 98.5%, visual script 108 moments, review 2 rounds, music 7 cues.
+  The previous video is kept as "(29-11 narration v3)".
+- **Measured:** -14.1 LUFS, peak -1.2 dB. Scorecard fails `subject_not_shown` 3, `pointer_off_word` 2,
+  `pointers_asked_vs_drawn` 11, `biggest_mark` 0.40 (a dim's lit area counted as a mark). Screen audit: 14 items,
+  none a true confusion on my look (7 are rings of a list that stay on together by design, 4 borrowed pictures).
+- **Looked at (mine):** the cold open now gives the inscription and the mirror their own close shots. Rings on the
+  roundels come one by one at their words, but the last ring of each list lasts 0.2 s and 0.6 s (still drawing when
+  the shot ends). Dims with a small lit area leave an almost black frame (her shoes at 6:43, the reflection at 5:29).
+  The closing is weak (a repeated "not pregnant", a list-like Velazquez line).
+- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
+
 ### 2026-11-29: Arnolfini, ground chapter, one pointer rule, Opus 5.5 High on the API key
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (869,241,760 bytes, 11:04). Code `712913b`.
   New outline (9 chapters, a ground chapter c02 "Who stands in the room" at about 0:55) and narration (1,718 words;
