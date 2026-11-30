@@ -48,6 +48,9 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   round the reflection, 5:54 the roundels, 9:09 the beads), and the carved saint at 4:39: the owner looked and sees no
   error in any of them ("agree no error there", "that not small it fit"). All five leftovers of that run were false
   alarms in the owner's eyes; a dim that leaves most of the frame dark is acceptable.
+- The big number (the 11-28 video at 5:02, "10 / painted circles" on a darkened frame): an error as drawn, "at least
+  it show the smaller painting around the mirror": a number is shown only with the things it counts lit and visible
+  (11-30). For the Arnolfini remake the owner agreed to redo the pictures only, keeping narration and voice (11-30).
 - Decided 11-30: a list of three or more parts in one view is drawn as labels on a dimmed frame, not rings ("1
   agree"); a label may be the part's proper name, and the rule about on-screen words was made to agree ("2 resolve
   conflict"). The rules were then unified for paintings without an either-or question ("optimize the rule unify it").
