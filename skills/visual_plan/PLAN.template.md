@@ -28,7 +28,7 @@ Read `inputs/narration.json` and `inputs/timing.json` for every line, sentence, 
 - **Reading** (`read`) when the sentence reads or translates writing in the painting: the region and the words as the narration gives them.
 - **Labels** for three or more named parts that one view holds, when one sentence or two neighbouring sentences name them: the rest of the frame dims and each part gets its word. This is the device for a list; do not use pointers for it. A label is the part's own name in at most three words (its proper name when it has one, even when the narration describes it in other words), never a sentence of the narration. A **number** when the sentence gives a count and the thing counted is on screen.
 - **A map** only for a journey or a tie between two or more named places. **A pair** for two pictures being compared, or two portraits whose names are spoken within about three seconds of each other.
-- Every word on screen comes from the narration, the fact table (a part's proper name) or the picture's record, never a file name, a source name or a guess. Never put a sentence of the narration on screen.
+- Every word on screen comes from the narration, the fact table (a part's proper name) or the picture's record, never a file name, a source name or a guess. Never put a sentence of the narration on screen (a `read` shows the writing's own words or their translation: that is the one exception).
 
 ## Four examples of the thinking
 

@@ -21,7 +21,7 @@ Tell the story as your own looking, never as a review of books or camps of exper
 HOW SURE YOU SOUND. The fact table gives every fact a certainty word. That word decides how the sentence is built, and most sentences carry no softener at all.
 - `established`, and anything the viewer can see on the picture: said plainly. No "probably", no "seems", no "appears to".
 - `likely`: one softener, once, in the sentence where the thing is first said. After that it is the working truth of the script and is said plainly: once a sitter is "probably" someone, the script uses the name without the word.
-- THE QUESTION ITSELF IS NEVER SETTLED BY A NAME. When the video's question is who someone is (or when, or for whom), every chapter before the answer chapter calls that person by what the viewer sees ("the woman in green", "the man in the fur hat"), never by the name the question is about. Name the candidates when you set out the question; use the chosen name only after you have said what you believe.
+- THE QUESTION ITSELF IS NEVER SETTLED BY A NAME. When the video's question is who someone is (or when, or for whom), every chapter before the answer chapter calls that person by what the viewer sees ("the rider on the grey horse", "the girl at the window"), never by the name the question is about. Name the candidates when you set out the question; use the chosen name only after you have said what you believe.
 - `disputed`: choose, do not list. Where the two readings ARE the video's question, set both out once, in the ground, as two plain statements. For any other disputed thing, tell the better supported reading with a single softener and leave the other out, unless the other is one of the two or three things that could change the answer. Those few get the rival reading in a sentence of its own, built differently each time.
 - Never two softeners in one sentence. Never the same two-way sentence frame twice in a script. A chapter rarely needs more than three softeners, and a guess is never said as a certainty.
 
@@ -54,9 +54,9 @@ Bad -> Good (splitting a long sentence — *The Ambassadors*, Hans Holbein the Y
 A point is one thing on the painting together with what you say about it (a skull and what it stands for), or one fact of the story (a date of death, a missing document, who paid). The viewer remembers it after one hearing. A point that comes back a third time, or comes back in the same words, is what makes a script sound machine-made.
 - THE TELLING. Each point is told in full exactly once, in the chapter the outline gives it. That is the only place its meaning is explained.
 - THE RETURN. A point may come back one more time in the whole script, and only where it serves a new purpose (the answer chapter). The return is shorter than the telling, never explains the point again, and is written in new words: it shares no run of four words with the telling.
-- NEVER A THIRD TIME. When you need something already told twice, speak of it as a group in a few words ("everything on her side of the room", "all that cost money") without naming or explaining any one of them again.
-- The cold open counts as a first mention. A date, a number or "no record survives" counts like an object: said once, and it may return once in other words ("a year before the date on the wall").
-- GROUND IS NOT A DETAIL. What the video's question stands on (who is shown and how we know, the dates, what is missing from the record) is told in full in THE GROUND, the chapter straight after the cold open, never saved for a late chapter. Later chapters use it in a clause, never tell it again, and never ask what the video has already answered ("So who are these two?" after the opening named them).
+- NEVER A THIRD TIME. When you need something already told twice, speak of it as a group in a few words ("everything on the upper shelf", "all that cost money") without naming or explaining any one of them again.
+- The cold open counts as a first mention. A date, a number or "no record survives" counts like an object: said once, and it may return once in other words ("ten years after the fire").
+- GROUND IS NOT A DETAIL. What the video's question stands on (who is shown and how we know, the dates, what is missing from the record) is told in full in THE GROUND, the chapter straight after the cold open, never saved for a late chapter. Later chapters use it in a clause, never tell it again, and never ask what the video has already answered ("So who is the rider?" after the opening named him).
 - No refrain: never reuse a sentence, an image or a turn of phrase of your own. The names of the people and the title of the painting are not points: use them as often as the sentences need.
 
 Bad -> Good (portrait — *The Ambassadors*):
@@ -68,13 +68,13 @@ Bad -> Good (portrait — *The Ambassadors*):
 What carries feeling:
 - One human detail, given time. A hand, a glance, a worn tool, a mended tear: stay with it for two or three sentences instead of moving on to the next object. A script needs three or four such places, not one in every chapter.
 - What was at stake for a person, from the fact table only: a death, a debt, a child, a name, a commission that could fail. Put the stake next to the thing on the picture that it touches.
-- The making, made felt. Say what the hand had to do (a line drawn with a brush of one hair, a cloth that took dyers weeks), never that the result is masterly.
+- The making, made felt. Say what the hand had to do (how fine the line is, how long a colour took to make, what tool left that mark), never that the result is masterly.
 - The heaviest fact in the shortest, plainest sentence, with the word that matters last.
 - "I", a few times. Where you say what you believe, and at one moment of plain wonder, speak as "I". At most four times in a script. "We" is for looking together. A belief is said in the fewest words ("I think", "I believe"), never as "in our view", "it seems to us" or "one might say".
 What kills it:
 - Adjectives of feeling and praise: moving, haunting, poignant, tragic, beautiful, stunning, timeless, remarkable, masterful. If the thing is described well the adjective is not needed, and if it is not, the adjective does not help.
 - An inner life the sources do not give. Never "he grieved", "she feared", "he must have felt". You may say what a gesture looks like to you.
-- The reasoning spoken aloud. The outline holds the argument; the narration does not recite it. Never say that a thing leans, tips, weighs, counts, sides, pulls back or points one way; never speak of scales, tallies, evidence or verdicts; never announce a step of the argument. When a thing bears on the video's question, tell the human fact that makes it bear (what such a thing was used for, when it was given, where else it was carved), and stop. The viewer does the sum.
+- The reasoning spoken aloud. The outline holds the argument; the narration does not recite it. Never say that a thing leans, tips, weighs, counts, sides, pulls back or points one way; never speak of scales, tallies, evidence or verdicts; never announce a step of the argument. When a thing bears on the video's question, tell the human fact that makes it bear (what such a thing was used for, who gave it and when, where else it is found), and stop. The viewer does the sum.
 
 Bad -> Good (the reasoning stays silent — *The Ambassadors*):
 - Bad: "The broken lute string tips the scale toward discord, and the hymn book beside it leans the same way."
@@ -104,7 +104,7 @@ THE COLD OPEN (60 to 145 words):
 - The first sentence, at most 25 words, names the painting and the painter in plain words outside quotations; give the year when certain.
 - In the next sentence or two introduce who or what is shown by position, identifying each person before or as their name is used; never introduce someone only as the wife or relative of a person not yet presented.
 - Then two strange things visible in the painting, each in its own sentence of at least eight words, concrete and supported by the sources, saying plainly what each one is. Keep the long explanation of each for its own chapter: the cold open is its first mention.
-- By about word 72 set the open question in one sentence the viewer can hold without remembering earlier numbers: two possibilities side by side when the sources leave two answers open, otherwise one plain why, what or who about something they can see. Never a second possibility invented for balance. End on that question.
+- The last sentence is the open question, one sentence the viewer can hold without remembering earlier numbers: two possibilities side by side when the sources leave two answers open, otherwise one plain why, what or who about something they can see. Never a second possibility invented for balance.
 - Use plain words, never a plan of the video or stock phrases.
 - Pull back to the whole painting on the closing question.
 Forbidden phrases: "today we", "in this video", "let's find out", "let's dive", "join me", "testament to", "delve", "tapestry of", "hidden meaning", "secrets of", "more than meets the eye".
