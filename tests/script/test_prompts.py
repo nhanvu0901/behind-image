@@ -11,8 +11,8 @@ def test_outline_prompt_demands_citations_and_conflicts(tproj):
     t = build_prompt("outline", tproj, notes="Focus on the mirror.")["text"]
     assert t.startswith("PHASE: outline")
     for must in ("[PAY-01]", "cite", "FLAG EVERY CONFLICT", "certainty", "established", "disputed", "OUTLINE", "TARGET WORDS",
-                 "OWNER NOTES FOR THIS RUN", "Focus on the mirror.", "ORIENT BEFORE INTRIGUE", "THE GROUND", "competing",
-                 "CONFLICTS BETWEEN SOURCES"):
+                 "OWNER NOTES FOR THIS RUN", "Focus on the mirror.", "ORIENT BEFORE INTRIGUE", "THE GROUND", "the two possibilities",
+                 "say what each source says"):
         assert must.lower() in t.lower(), must
     assert "{{" not in t and "<!--" not in t
     assert "unreliable edition" not in t                                  # low trust text is withheld unless ticked
@@ -203,7 +203,33 @@ def test_ground_prompt_contract():
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
     script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
     fmt = (prompting.PROMPTS / "rules_format.md").read_text(encoding="utf-8")
-    assert "second chapter is the ground" in outline and "10 to 15 percent" in outline
+    assert "second chapter is the ground" in outline and "{{GROUND_MIN}} to {{GROUND_MAX}} percent" in outline
     assert "never in a late chapter" in outline and "ROLE: ground" in script
     assert "use them in a clause, never tell them again" in script
     assert "cold_open, ground, chapter or closing" in fmt
+
+
+def test_unified_cold_open_and_answer_rules_are_in_one_place():
+    voice = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
+    outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
+    script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
+    assert "each in its own sentence" in voice and "open question" in voice
+    assert "{{RULES_VOICE}}" in outline and "{{RULES_VOICE}}" in script
+    assert "either-or" in voice and "why, a what or a who" in voice
+    assert "Then two strange things" not in outline and "Then two strange things" not in script
+
+
+def test_instruction_limits_use_placeholders(tproj):
+    from bti.script.limits import GROUND_TARGET, SOFTENERS_PER_1000, WORDS_PER_THING
+    voice = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
+    script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
+    outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
+    assert "10 to 15 percent" not in voice + outline and "at least eight words" not in voice
+    assert "More than nine in a thousand" not in script
+    for phase in ("outline", "script"):
+        text = build_prompt(phase, tproj, outline=make_outline(approved=True))["text"]
+        assert f"{GROUND_TARGET[0]} to {GROUND_TARGET[1]} percent" in text
+        assert f"at least {WORDS_PER_THING} words" in text
+        if phase == "script":
+            assert f"More than {SOFTENERS_PER_1000} in a thousand" in text
+        assert "{{" not in text

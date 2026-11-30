@@ -52,6 +52,8 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None):
     workspace._json(root / 'inputs/scope.json', ids)
     import sys
     plan = (workspace.REPO / 'skills/visual_plan/PLAN.template.md').read_text(encoding='utf-8')
+    from bti.script.store import read_object
+    plan = workspace.render_plan(plan, (read_object(inp.pdir / 'storyboard.json', 'storyboard') or {}).get('style', 'gae'))
     plan = plan.replace('{{CHECK_CMD}}', '.\\check.cmd' if sys.platform == 'win32' else './check')
     plan = plan.replace('{{CROP_CMD}}', '.\\crop.cmd' if sys.platform == 'win32' else './crop')
     (root / 'inputs/PLAN.md').write_text(plan, encoding='utf-8')

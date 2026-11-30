@@ -6,6 +6,10 @@ from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_wa
 VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
 
+def canonical_code(code):
+    return 'picture_mismatch' if code == 'named_not_seen' else code
+
+
 LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
           'named_not_seen': 'Không thấy rõ vật được gọi tên',
           'text_wrong': 'Chữ trên hình không đúng',
@@ -33,6 +37,9 @@ def review_and_repair(rows_now, review, edit):
     while pending:
         answer = review(pending)
         findings = _validate(pending, answer, codes=VISUAL_CODES)
+        for problems in findings.values():
+            for problem in problems:
+                problem['code'] = canonical_code(problem['code'])
         if any(len(problems) > 1 for problems in findings.values()):
             raise ReviewError('at most one finding is allowed per shot')
         if answer.get('incomplete'):
@@ -204,6 +211,13 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             regions.update(asset['regions'])
     resolved_shots = project.resolve().get('shots') or []
     shot_map, moments = _shot_moments(resolved_shots, visual, timing)
+    from bti.scorecard.audit import measure_frame
+    import json
+    try:
+        picks = json.loads((project.dir / 'picks.json').read_text(encoding='utf-8'))
+    except (AttributeError, OSError, ValueError):
+        picks = {}
+    main = picks.get('main_asset')
     rows, tiles, paths = [], [], []
     frame_no = 0
     for shot in resolved_shots:
@@ -243,7 +257,15 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             tag = f'#{frame_no} {sid}' + (f' ({m_id})' if m_id else '')
             ImageDraw.Draw(tile).text((8, 8), f'{tag}  {t:.2f}s', fill='white')
             tiles.append(tile)
-            shot_frames.append({'number': frame_no, 'moment': m_id, 'time': t,
+            frame_moment = moments.get(m_id, {})
+            subject = cast.get(frame_moment.get('about'), {})
+            names = [entry.get('region') for entry in subject.get('shown_by', []) if entry.get('region')]
+            for intent in frame_moment.get('say', []):
+                names.extend(point.get('region') for point in intent.get('point', []) if point.get('region'))
+            facts = measure_frame(storyboard, timing, main, regions, names, t)
+            facts['regions'] = [{'region': name, **measure_frame(storyboard, timing, main, regions, [name], t)}
+                                for name in dict.fromkeys(names)]
+            shot_frames.append({'number': frame_no, 'moment': m_id, 'time': t, 'screen': facts,
                                 'sheet': f'sheet-{(len(tiles)-1)//6+1:03d}.jpg',
                                 'words': f_words, 'thing': thing})
         covered_ids = [m['id'] for m in covered] or ([shot['moment']] if shot.get('moment') else [])

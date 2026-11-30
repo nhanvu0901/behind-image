@@ -17,6 +17,18 @@ def _json(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
+def render_plan(text: str, style: str = "gae") -> str:
+    """Fill planner limits from the same style and quality targets used by checks."""
+    from bti.engine.registry import load_bundle
+    from bti.scorecard.targets import load_targets
+    cfg = load_bundle(style).style["compose"]
+    values = {"SHOT_MIN_S": cfg["shot_min_s"], "BORROWED_MIN_S": cfg["borrowed_min_s"],
+              "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": load_targets(style)["region_repeat_max"]}
+    for key, value in values.items():
+        text = text.replace("{{" + key + "}}", str(value))
+    return text
+
+
 def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str | None = None) -> Path:
     root = Path(root) if root else Path(tempfile.mkdtemp(prefix='bti-visual-'))
     for part in ('inputs', 'images', 'out', 'look'):
@@ -90,7 +102,7 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
             f.write_text(f'#!/bin/sh\nPYTHONPATH=\'{REPO}\' exec \'{sys.executable}\' -m {module}{arg} "$@"\n', encoding='utf-8')
             f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     text = instruction if instruction is not None else (REPO / 'skills/visual_plan/PLAN.template.md').read_text(encoding='utf-8')
-    (root / 'TASK.md').write_text(text.replace('{{CHECK_CMD}}', '.\\check.cmd' if windows else './check').replace('{{CROP_CMD}}', '.\\crop.cmd' if windows else './crop'), encoding='utf-8')
+    (root / 'TASK.md').write_text(render_plan(text, storyboard.get('style', 'gae')).replace('{{CHECK_CMD}}', '.\\check.cmd' if windows else './check').replace('{{CROP_CMD}}', '.\\crop.cmd' if windows else './crop'), encoding='utf-8')
     return root
 
 

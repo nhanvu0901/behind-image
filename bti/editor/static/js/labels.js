@@ -1351,3 +1351,6 @@ export const LEFTOVERS_LABELS = {
   tried: 'Đã thử',
 };
 Object.assign(CODE, { review_leftovers_need_owner: 'Chờ chủ dự án cho phép xuất' });
+
+// worker unifycode: both historical review spellings share one label.
+Object.assign(CODE, { review_picture_mismatch: 'Hình chưa rõ nội dung lời dẫn', review_named_not_seen: 'Hình chưa rõ nội dung lời dẫn' });

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .brief import REPO_ROOT, build_brief, load_options, render_brief
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT
+from .limits import GROUND_TARGET, SOFTENERS_PER_1000, WORDS_PER_THING
 from .store import NChapter, Narration, Outline
 
 PROMPTS = REPO_ROOT / "prompts"
@@ -100,7 +101,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
     brief = brief or build_brief(pdir)
     opts = load_options(pdir)
     target = outline.target_words if outline else opts["target_words"]
-    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS)}           # the one sentence limit, said by the templates through these words
+    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING)}           # the one sentence limit, said by the templates through these words
     vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(target), "WORDS_PER_SECOND": str(wps), **limits,
             "NOTES": _notes(notes, opts["notes"]), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
     if phase == "outline":

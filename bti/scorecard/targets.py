@@ -5,9 +5,11 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from bti.style_defaults import DEFAULT_STYLE
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STYLE_RE = re.compile(r"[a-z0-9_-]{1,32}")
+
 
 DEFAULT_TARGETS: dict[str, float | int] = {
     "small_painting_max_share": 0.06,
@@ -17,11 +19,11 @@ DEFAULT_TARGETS: dict[str, float | int] = {
     "marks_on_person_max": 0,
     "strip_sub_repeats_max": 0,
     "strip_on_thing_max": 0,
-    "borrowed_min_s": 3.0,
+    "borrowed_min_s": DEFAULT_STYLE["compose"]["borrowed_min_s"],
     "borrowed_max_gap_s": 120.0,
-    "short_shot_min_s": 2.5,
+    "short_shot_min_s": DEFAULT_STYLE["compose"]["shot_min_s"],
     "short_shots_max": 0,
-    "region_repeat_max": 4,
+    "region_repeat_max": DEFAULT_STYLE["quality"]["region_repeat_max"],
     "subject_not_shown_max": 0,
     "unfilled_identity_max": 0,
     "identity_fill_min_cover": 0.95,
@@ -49,13 +51,18 @@ def load_targets(style_id: str = "gae", style_root: Path | None = None) -> dict[
     except (OSError, ValueError):
         return out
     compose = doc.get("compose", {}) if isinstance(doc, dict) else {}
+    if not isinstance(compose, dict):
+        compose = {}
     if isinstance(compose, dict) and isinstance(compose.get("marks_per_min_max"), (int, float)):
         out["marks_per_min_max"] = float(compose["marks_per_min_max"])
+    for quality_key, compose_key in (("borrowed_min_s", "borrowed_min_s"), ("short_shot_min_s", "shot_min_s")):
+        if isinstance(compose.get(compose_key), (int, float)):
+            out[quality_key] = float(compose[compose_key])
     block = doc.get("quality") if isinstance(doc, dict) else None
     if not isinstance(block, dict):
         return out
     for k, default in DEFAULT_TARGETS.items():
-        if k not in block or (k == "marks_per_min_max" and "marks_per_min_max" in compose):
+        if k not in block or (k == "marks_per_min_max" and "marks_per_min_max" in compose) or (k == "borrowed_min_s" and "borrowed_min_s" in compose) or (k == "short_shot_min_s" and "shot_min_s" in compose):
             continue
         raw = _unwrap(block[k])
         if isinstance(raw, (int, float)) and not isinstance(raw, bool):

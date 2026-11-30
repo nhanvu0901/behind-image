@@ -140,14 +140,14 @@ def test_first_line_length_boundary_25_vs_26_words():
     assert "cold_open_first_line_long" in _warn_codes(n_bad, o_bad)
 
 
-def test_early_turn_and_closing_question_checks():
+def test_no_early_turn_warning_and_closing_question_check():
     no_turn = [
         ("b0001", "Look closely at the round mirror hanging behind them."),
         ("b0002", "In The Arnolfini Portrait of 1434, Jan van Eyck placed a chandelier above the centre of this quiet Netherlandish interior room."),
         ("b0003", "Every texture on the panel draws our eye back to the inscriptions above the silvered glass. Is this a wedding or a memory?"),
     ]
     n1, o1 = _cold_doc(no_turn)
-    assert "cold_open_no_early_turn" in _warn_codes(n1, o1) and "cold_open_no_closing_question" not in _warn_codes(n1, o1)
+    assert "cold_open_no_early_turn" not in _warn_codes(n1, o1) and "cold_open_no_closing_question" not in _warn_codes(n1, o1)
 
     no_q = [
         ("b0001", "Look closely at the mirror on the back wall."),

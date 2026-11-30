@@ -155,7 +155,7 @@ def recover_run(run_dir):
     """Recover incremental review answers from a retained run without invoking a model."""
     from datetime import datetime, timezone
     from bti.draft.review import _validate
-    from bti.visual.review import VISUAL_CODES
+    from bti.visual.review import VISUAL_CODES, canonical_code
     run_dir = Path(run_dir)
     standing, first, history = {}, {}, []
     directories = sorted((p for p in run_dir.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name))
@@ -163,12 +163,15 @@ def recover_run(run_dir):
         answer = json.loads((directory / 'out' / 'review.json').read_text(encoding='utf-8'))
         ids = [s['id'] for s in answer['shots']]
         found = _validate(ids, answer, codes=VISUAL_CODES)
+        for problems in found.values():
+            for problem in problems:
+                problem['code'] = canonical_code(problem['code'])
         history.append(found)
         for sid, problems in found.items():
             if not problems:
                 standing.pop(sid, None)
                 continue
-            problem = problems[0]
+            problem = {**problems[0], 'code': canonical_code(problems[0]['code'])}
             key = (sid, problem['code'])
             first.setdefault(key, round_no)
             standing[sid] = {**problem, 'shot': sid, 'first_round': first[key]}

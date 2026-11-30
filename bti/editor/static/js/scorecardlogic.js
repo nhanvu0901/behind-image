@@ -12,7 +12,10 @@ export function formatClock(sec) {
 export function formatMetricValue(m) {
   const k = m?.key, v = m?.value;
   if (v === null || v === undefined) return k === 'loudness' || k === 'pause_vs_speech' ? 'Chưa xuất video' : 'Chưa có dữ liệu';
-  if (k === 'pointers_asked_vs_drawn') return SCORECARD_LABELS.pointerCounts(m.asked || 0, m.drawn || 0, v);
+  if (k === 'pointers_asked_vs_drawn') {
+    const split = Object.entries(m.split || {}).map(([reason, count]) => `${SCORECARD_LABELS.pointerReason[reason] || SCORECARD_LABELS.pointerReason.unknown} ${count}`).join(' · ');
+    return SCORECARD_LABELS.pointerCounts(m.asked || 0, m.drawn || 0, v) + (split ? ` (${split})` : '');
+  }
   if (k === 'small_painting_share') return `${comma(Number(v) * 100, 1)}% (${comma(m.seconds || 0, 1)} giây / ${m.shot_count || 0} cảnh)`;
   if (k === 'marks_per_minute') return `${comma(v, 2)}/phút (${m.total || 0} dấu: ${m.rings || 0} vòng tròn, ${m.spotlights || 0} đèn rọi)`;
   if (k === 'biggest_mark') return `${comma(Number(v) * 100, 1)}% (${m.over_30_count || 0} dấu > 30%)`;

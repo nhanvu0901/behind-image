@@ -59,4 +59,14 @@ def test_stale_fills_note_does_not_hide_a_small_unpointed_region():
     camera = [{"at": {"rel": 0}, "cx": 100, "cy": 100, "zoom": 1}, {"at": {"rel": 1}, "cx": 100, "cy": 100, "zoom": 1}]
     sb = {"shots": [{"id": "s", "moment": "m", "start": {"t": 0}, "slots": {"image": {"asset": "main"}}, "params": {"camera": camera}, "overlays": []}], "compose_notes": [{"moment": "m", "region": "A", "reason": "fills"}]}
     metric = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}["pointers_asked_vs_drawn"]
-    assert not metric["ok"]
+    assert metric["ok"] and metric["items"][0]["reason"] == "unknown"
+
+
+def test_only_actionable_omission_reasons_are_counted_and_split():
+    reasons = ('outside', 'timing', 'group', 'device_overlap', 'group_mixed_devices', 'repeat')
+    visual = {'moments': [{'id': 'm', 'say': [{'point': [{'region': str(i), 'word': i} for i in range(len(reasons))]}]}]}
+    timing = {'duration': 10, 'words': [{'s': i} for i in range(len(reasons))]}
+    sb = {'shots': [], 'compose_notes': [{'moment': 'm', 'region': str(i), 'reason': reason} for i, reason in enumerate(reasons)]}
+    metric = {m['key']: m for m in pointer_metrics(sb, visual, timing, {})}['pointers_asked_vs_drawn']
+    assert metric['value'] == 5 and not metric['ok']
+    assert metric['split'] == {reason: 1 for reason in sorted(reasons[:-1])}

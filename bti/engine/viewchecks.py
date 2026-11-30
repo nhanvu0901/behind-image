@@ -22,14 +22,15 @@ import threading
 from pathlib import Path
 
 from bti.picks.doc import subject_places
+from bti.style_defaults import DEFAULT_STYLE
 
 from . import limits as L
 from .timing import norm
 from .vfx import EASE
 
 # ----------------------------------------------------------------------------------------------------------- thresholds
-MIN_SHOT_S = 2.5            # the briefings: "none under 2.5 s" (the engine's own error floor, `shot_too_short`, is 0.2 s)
-OUTSIDE_MIN_SHOT_S = 3.0    # a borrowed picture or MAP-01 must stay on screen for at least this long
+MIN_SHOT_S = DEFAULT_STYLE["compose"]["shot_min_s"]  # The engine error floor is separate.
+OUTSIDE_MIN_SHOT_S = DEFAULT_STYLE["compose"]["borrowed_min_s"]
 SMALL_COVER = 0.6           # the main painting covers less of the screen than this: it is "small between black bars"
 SMALL_SHARE = 0.06          # more than this share of the running time with the painting small raises `upright_whole_share`
 SMALL_SHOT_S = 1.0          # a shot counts in the report when the painting is small for at least this long in it
@@ -68,6 +69,8 @@ HINTS = {
 
 def _issue(code: str, path: str, problem: str, **args) -> dict:
     hint = HINTS[code]
+    if code == "shot_short" and "min" in args:
+        hint = "Merge this shot into the one before it or move its cut later so that it lasts at least %.1f seconds." % args["min"]
     return {"level": "warn", "path": path, "message": "%s %s" % (problem, hint), "code": code, "args": args, "hint": hint}
 
 
@@ -366,14 +369,15 @@ def is_borrowed_shot(shot: dict, main_asset: str | None, spec: dict | None = Non
 
 
 def _short_shots(c: _Ctx) -> list[dict]:
+    floor = c.bundle.style.get("compose", {}).get("shot_min_s", MIN_SHOT_S)
     out = []
     for i, sp in enumerate(c.spans):
         if sp is None or is_program_shot(c.shots[i], c.specs[i], c.bundle.style):
             continue
         d = sp[1] - sp[0]
-        if 0.2 <= d < MIN_SHOT_S - 1e-6:
-            out.append(_issue("shot_short", "shots[%d]" % i, "Shot %s lasts only %.2f seconds: a shot under %.1f seconds flickers." % (c.sid(i), d, MIN_SHOT_S),
-                              shot=c.sid(i), min=MIN_SHOT_S, got=_r(d, 2)))
+        if 0.2 <= d < floor - 1e-6:
+            out.append(_issue("shot_short", "shots[%d]" % i, "Shot %s lasts only %.2f seconds: a shot under %.1f seconds flickers." % (c.sid(i), d, floor),
+                              shot=c.sid(i), min=floor, got=_r(d, 2)))
     return out
 
 
@@ -2565,20 +2569,21 @@ CODES.update({
 
 
 def _outside_picture_brief(c: _Ctx) -> list[dict]:
+    floor = c.bundle.style.get("compose", {}).get("borrowed_min_s", OUTSIDE_MIN_SHOT_S)
     out: list[dict] = []
     main = _main_painting(c)
     for i, sp in enumerate(c.spans):
         if sp is None or not is_borrowed_shot(c.shots[i], main, c.specs[i], c.bundle.style):
             continue
         d = sp[1] - sp[0]
-        if 0.2 <= d < OUTSIDE_MIN_SHOT_S - 1e-6:
+        if 0.2 <= d < floor - 1e-6:
             key = c.primary(i)
             tid = c.shots[i].get("technique")
             what = key or tid or "an outside picture"
             out.append(_issue("outside_picture_brief", "shots[%d]" % i,
                               "Shot %s shows %s for only %.2f seconds: a borrowed picture or map needs at least %.1f seconds."
-                              % (c.sid(i), what, d, OUTSIDE_MIN_SHOT_S),
-                              shot=c.sid(i), asset=key, technique=tid, min=OUTSIDE_MIN_SHOT_S, got=_r(d, 2)))
+                              % (c.sid(i), what, d, floor),
+                              shot=c.sid(i), asset=key, technique=tid, min=floor, got=_r(d, 2)))
     return out
 
 

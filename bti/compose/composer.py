@@ -7,6 +7,7 @@ from bisect import bisect_right
 import re
 
 from bti import identity
+from bti.style_defaults import DEFAULT_STYLE
 from bti.draft.camera import (
     build_main_camera,
     ensure_no_one_sided_edge,
@@ -225,7 +226,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     ring_defaults = bundle.param_defaults("AN-01")
     list_member_s = config["pointer_min_s"] + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
     main_regions_early = assets[main].get("regions", {})
-    label_max_words = int(config.get("label_max_words", 3))
+    label_max_words = int(config.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
     for i, entry in enumerate(entries):
         if i + 1 >= len(entries):
             continue

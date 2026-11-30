@@ -344,3 +344,10 @@ def test_screen_text_scanner_covers_other_technique_labels():
         'from_label': 'Địa điểm', 'label_a': 'Nước', 'source_text': 'Nguồn',
         'anchor_caption_sub': 'Chú thích', 'swap_captions': ['Một', 'Two']}}]}
     assert {str(item['field']) for item in violations(sb)} == {'from_label', 'label_a', 'source_text', 'anchor_caption_sub', '0'}
+
+
+def test_shot_floors_come_from_compose_even_if_old_quality_values_exist(tmp_path):
+    _write_json(tmp_path / 'sample' / 'style.json', {'compose': {'shot_min_s': 4, 'borrowed_min_s': 6},
+        'quality': {'short_shot_min_s': 1, 'borrowed_min_s': 2}})
+    targets = load_targets('sample', tmp_path)
+    assert targets['short_shot_min_s'] == 4 and targets['borrowed_min_s'] == 6
