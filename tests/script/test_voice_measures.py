@@ -1,5 +1,5 @@
 from script_helpers import make_narration
-from bti.script.stats import narration_stats
+from bti.script.stats import count_words, narration_stats
 from bti.script.validate import voice_issues
 
 
@@ -46,3 +46,16 @@ def test_cold_open_three_objects_with_long_first_clause_is_flagged():
     n.chapters[0].beats[0].show = ['mirror', 'candle', 'shoes']
     assert any(i['code'] == 'too_many_things' and i['sentence'] == sentence for i in voice_issues(n))
 
+
+
+def test_softener_density_ranks_only_actual_hedges():
+    n = make_narration()
+    text = ('Two more people appear in the glass. Inside it, Giovanni appears from behind. '
+            'Perhaps it might be true. It could be true. ' + ' '.join(f'Maybe detail {i}.' for i in range(12)))
+    n.chapters[0].beats[0].text = text
+    density = [i for i in voice_issues(n) if i['code'] == 'softener_density']
+    assert len(density) == 10
+    assert density[0]['sentence'] == 'Perhaps it might be true.'
+    assert [i['count'] for i in density] == [2] + [1] * 9
+    assert all('appear' not in i['sentence'].lower() for i in density)
+    assert narration_stats(n)['softeners_per_1000'] == round(1000 * 15 / sum(count_words(b.text) for c in n.chapters for b in c.beats), 1)
