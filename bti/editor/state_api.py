@@ -37,7 +37,7 @@ log = logging.getLogger("bti.editor")
 # An unmet condition of an action that is not `ready`: a stable word, what it means and how to meet it.
 NEEDS: dict[str, tuple[str, str]] = {
     # leftovers
-    "review_leftovers_accepted": ("The visual review is missing or has remaining findings.", "The owner must inspect review_leftovers.md and allow export on the page."),
+    "review_leftovers_accepted": ("The visual review is missing or has remaining findings.", "Inspect review_leftovers.md and allow export on the page, or call export.accept_leftovers (`bti approve <project> leftovers`) when the `leftovers` gate is allowed."),
     "visual_script": ("The visual script is not written yet.", "Run visual.plan first."),
     "visual_composed": ("The storyboard does not match the current visual script and timing.", "Compose the storyboard again before approving or exporting."),
     "visual_script_valid": ("The visual script has validation errors.", "Read GET /api/projects/{pid}/visual and correct its issues before approving pictures."),
@@ -229,8 +229,8 @@ SPECS: list[Spec] = [
     Spec("draft.cancel", "edit", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a draft job of the project runs."),
     # ---- export
     # BEGIN leftovers actions
-    Spec("export.accept_leftovers", "export", "Xuất dù còn các điểm này", "POST", P + "/export/accept-leftovers", auto_ok=False, owner_only=True,
-         when="Only the owner may accept remaining visual review findings for this storyboard revision."),
+    Spec("export.accept_leftovers", "export", "Xuất dù còn các điểm này", "POST", P + "/export/accept-leftovers", gate=True,
+         when="While the visual review is missing or has remaining findings for this storyboard revision. Advances once the export step is open."),
     # END leftovers actions
     Spec("export.start", "export", "Xuất video", "POST", P + "/export/start", long_job=True, follow=LONGJOBS,
          cost=("machine_time", "about 25 minutes"),
@@ -554,13 +554,23 @@ def _load_auto(c: Ctx) -> None:
     c.auto, _ = auto_mod.read_project(c.d)
 
 
+GATE_ACTION: dict[str, str] = {
+    "outline": "outline.approve",
+    "narration": "narration.approve",
+    "picks": "picks.approve",
+    "storyboard": "storyboard.approve",
+    "leftovers": "export.accept_leftovers",
+}
+ACTION_GATE: dict[str, str] = {v: k for k, v in GATE_ACTION.items()}
+
+
 def _auto_ok(spec: Spec, c: Ctx) -> bool:
     """May an AGENT make this call now: a gate needs automatic running on and the gate allowed; a call that costs needs its kind of spending
     allowed (`paid` never); every other call is free for an agent. A spec that says `auto_ok` false never is."""
     if not spec.auto_ok:
         return False
     if spec.gate:
-        return auto_mod.gate_allowed(c.auto, spec.id.split(".")[0])
+        return auto_mod.gate_allowed(c.auto, ACTION_GATE.get(spec.id, spec.id.split(".")[0]))
     if spec.id == "auto.run":                          # c6auto: the run spends only what the owner allowed, and only while the switch is on
         return c.auto.get("enabled") is True
     if spec.cost:
@@ -577,7 +587,7 @@ def _stamp(record: Any, stands: bool) -> dict | None:
 
 
 def approvals_of(c: Ctx) -> dict:
-    """The four gates: who approved, when, and whether the approval still stands (None for a gate never approved or not there)."""
+    """The five gates: who approved, when, and whether the approval still stands (None for a gate never approved or not there)."""
     out: dict = {g: None for g in auto_mod.GATES}
     if c.outline is not None:
         out["outline"] = _stamp(c.outline.approval, c.outline_fresh)
@@ -587,6 +597,9 @@ def approvals_of(c: Ctx) -> dict:
         out["picks"] = _stamp(c.picks.get("approval"), c.picks_ok)
     if isinstance(c.sb_record, dict):
         out["storyboard"] = _stamp({"approved": True, **c.sb_record}, c.sb_approval == "fresh")
+    if c.pipeline["value"] == "visual" and c.sb_exists and not c.sb_corrupt:
+        from bti.visual.leftovers import acceptance_of
+        out["leftovers"] = acceptance_of(c.d)
     return out
 
 
@@ -1157,11 +1170,11 @@ def b_export_accept_leftovers(c: Ctx):
     from bti.visual.leftovers import wait_reason
     if not wait_reason(c.d):
         return None
-    return E([], {'base_rev': c.sb_rev, 'actor': c.actor('draft')})
+    return E([], {'base_rev': c.sb_rev, 'actor': c.actor('draft')}, advances=c.open("export") and c.work("export") != "done")
 
 
 # c6auto: the actions of a person's own content or choice that are never taken by the automatic run (so they are not part of its cost)
-RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit", "export.accept_leftovers"})
+RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit"})
 
 
 def cost_about(spec: Spec, c: Ctx | None = None) -> str:

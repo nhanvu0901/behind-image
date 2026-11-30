@@ -12,13 +12,13 @@ test('the four gates are the server\'s four, in the order of the pipeline', () =
   const src = fs.readFileSync(new URL('../../bti/auto.py', import.meta.url), 'utf8');
   const py = /^GATES = \(([^)]*)\)/m.exec(src)[1].split(',').map((x) => x.trim().replace(/"/g, '')).filter(Boolean);
   assert.deepEqual(GATES, py);
-  assert.deepEqual(GATES, ['outline', 'narration', 'picks', 'storyboard']);
+  assert.deepEqual(GATES, ['outline', 'narration', 'picks', 'storyboard', 'leftovers']);
 });
 
 test('by default the switch is off, the boxes are shown ticked but cannot be changed, and every gate is the owner\'s', () => {
   const v = autoView(doc());
   assert.equal(v.ready, true); assert.equal(v.enabled, false); assert.equal(v.gatesDisabled, true);
-  assert.deepEqual(v.gates.map((g) => [g.id, g.checked]), GATES.map((g) => [g, true]));
+  assert.deepEqual(v.gates.map((g) => [g.id, g.checked]), GATES.map((g) => [g, g !== "leftovers"]));
   assert.equal(v.summary, 'Tắt: mọi cổng do bạn duyệt trên trang.');
   assert.equal(v.button, 'Agent tự chạy: tắt');
 });
@@ -26,7 +26,7 @@ test('by default the switch is off, the boxes are shown ticked but cannot be cha
 test('turned on, the boxes can be changed and the summary names the gates the owner allowed', () => {
   const v = autoView(doc({ enabled: true, gates: { outline: true, narration: false, picks: true, storyboard: false } }));
   assert.equal(v.enabled, true); assert.equal(v.gatesDisabled, false);
-  assert.deepEqual(v.gates.map((g) => g.checked), [true, false, true, false]);
+  assert.deepEqual(v.gates.map((g) => g.checked), [true, false, true, false, false]);
   assert.equal(v.summary, 'Bật: agent được tự duyệt dàn ý, chọn hình.');
   assert.equal(v.button, 'Agent tự chạy: bật');
   assert.equal(summary(doc({ enabled: true, gates: { outline: false, narration: false, picks: false, storyboard: false } })), L.summary.onNone);
@@ -58,7 +58,7 @@ test('the words: the title, the four gates, and the line that money is the owner
   assert.equal(L.title, 'Cho agent tự chạy dự án này');
   assert.equal(L.switchLabel, 'Cho agent tự chạy dự án này');
   assert.equal(L.money, 'Việc tốn tiền luôn cần bạn.');
-  assert.deepEqual(GATES.map((g) => L.gate[g]), ['Duyệt dàn ý', 'Duyệt lời dẫn', 'Duyệt chọn hình', 'Duyệt storyboard']);
+  assert.deepEqual(GATES.map((g) => L.gate[g]), ['Duyệt dàn ý', 'Duyệt lời dẫn', 'Duyệt chọn hình', 'Duyệt storyboard', 'Xuất dù còn điểm chưa sửa']);
   assert.notEqual(buttonTitle(doc()), buttonTitle(doc({ enabled: true })));
   const VI = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
   for (const t of [L.title, L.gatesTitle, L.hint, L.money, L.saved, L.saveFail, L.loadFail, L.summary.off, L.summary.onNone, L.buttonTitle.on, L.buttonTitle.off]) assert.match(t, VI);

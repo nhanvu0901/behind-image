@@ -28,9 +28,10 @@ OUTCOMES = ("done", "needs_owner", "failed", "nothing_to_do", "cancelled", "limi
 STEPS = [("artwork", "Tác phẩm"), ("script", "Kịch bản"), ("voice", "Giọng đọc"), ("picks", "Chọn hình"), ("edit", "Dựng hình"), ("export", "Xuất video")]
 STEP_IDS = [s for s, _ in STEPS]
 STEP_LABEL = dict(STEPS)
-GATES = ("outline", "narration", "picks", "storyboard")
-GATE_STEP = {"outline": "script", "narration": "script", "picks": "picks", "storyboard": "edit"}
-GATE_NAME = {"outline": "dàn ý", "narration": "lời dẫn", "picks": "chọn hình", "storyboard": "storyboard"}
+GATES = ("outline", "narration", "picks", "storyboard", "leftovers")
+GATE_STEP = {"outline": "script", "narration": "script", "picks": "picks", "storyboard": "edit", "leftovers": "export"}
+GATE_NAME = {"outline": "dàn ý", "narration": "lời dẫn", "picks": "chọn hình", "storyboard": "storyboard", "leftovers": "xuất dù còn điểm chưa sửa"}
+GATE_ACTION = {"outline": "outline.approve", "narration": "narration.approve", "picks": "picks.approve", "storyboard": "storyboard.approve", "leftovers": "export.accept_leftovers"}
 KIND_VI = {"model": "để agent làm việc (gọi mô hình)", "machine_time": "chiếm máy chủ rất lâu", "paid": "tốn tiền"}
 JOB_KIND_VI = {"outline": "dàn ý", "narration": "lời dẫn", "voice": "giọng đọc", "draft": "dựng hình hoặc sửa bằng lời", "export": "xuất video", "picks": "chọn hình",
                "preview": "xem thử", "title": "viết tựa video"}      # titlestep: `title`

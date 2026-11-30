@@ -329,3 +329,7 @@ def judge(gate: str, issues: Any, lines: int | None = None, outside: int | None 
     if isinstance(issues, list):
         issues = [{**item, "code": "review_picture_mismatch"} if isinstance(item, dict) and item.get("code") == "review_named_not_seen" else item for item in issues]
     return _unifycode_judge(gate, issues, lines, outside)
+
+# worker leftgate: register the leftovers gate in STOPS and TOLERATED.
+STOPS["leftovers"] = {}
+TOLERATED["leftovers"] = frozenset()

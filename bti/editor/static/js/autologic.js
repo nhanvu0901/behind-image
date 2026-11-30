@@ -4,7 +4,7 @@
 import { AUTO_LABELS as L, AUTORUN_LABELS as R } from './labels.js';
 import { describeHttp, isVietnamese } from './errmsg.js';       // c6auto: the sentence of a failed step
 
-export const GATES = ['outline', 'narration', 'picks', 'storyboard'];
+export const GATES = ['outline', 'narration', 'picks', 'storyboard', 'leftovers'];
 
 const isDoc = (d) => d && typeof d === 'object' && typeof d.rev === 'string' && d.gates && typeof d.gates === 'object';
 

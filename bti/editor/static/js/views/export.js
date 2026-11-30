@@ -223,7 +223,7 @@ function leftoversBox(d) {
     !review.reviewed ? h('p', { text: LEFTOVERS_LABELS.unreviewed }) : null,
     review.reason === 'leftovers' ? h('p', { text: LEFTOVERS_LABELS.wait }) : null,
     !review.items?.length && review.reviewed ? h('p', { text: LEFTOVERS_LABELS.none }) : null,
-    !review.reason && (!review.reviewed || review.items?.length) ? h('p', { text: LEFTOVERS_LABELS.accepted }) : null,
+    !review.reason && (!review.reviewed || review.items?.length) ? h('p', { text: LEFTOVERS_LABELS.acceptedBy(review.acceptance?.by) }) : null,
     (review.items || []).map(item => h('div', { class: 'ex-leftover' },
       h('b', { text: [item.shot, item.moment, item.time].filter(Boolean).join(' · ') }),
       item.still_url ? h('div', null, h('img', { src: api.url(item.still_url), alt: LEFTOVERS_LABELS.stillAlt, style: { maxWidth: '100%' } })) :
