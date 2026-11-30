@@ -213,3 +213,42 @@ def test_first_round_follows_moment_when_composition_replaces_shot_id():
     result = review_and_repair(lambda: rows, review, edit)
     assert result['standing'][0]['shot'] == 's2'
     assert result['standing'][0]['first_round'] == 1
+
+
+def test_aliases_share_one_finding_across_repair_rounds():
+    from bti.visual.review import review_and_repair
+    rows = [{'id': 's1', 'moment': 'm1', 'words': 'a detail'}]
+    calls = []
+    def review(ids):
+        code = 'named_not_seen' if not calls else 'picture_mismatch'
+        calls.append(code)
+        return {'shots': [{'id': 's1', 'problems': [{'code': code, 'detail': 'Chi tiết khó thấy.'}]}]}
+    result = review_and_repair(lambda: rows, review, lambda ids, instruction: {'changed': ['s1']})
+    assert result['standing'][0]['code'] == 'picture_mismatch'
+    assert result['standing'][0]['first_round'] == 1
+    assert result['warnings'][0]['code'] == 'review_picture_mismatch'
+
+
+def test_review_frame_contains_measurements_for_named_region(tmp_path):
+    import json
+    import numpy as np
+    from bti.visual.review import prepare_sheets
+    region = {'x': 100, 'y': 100, 'rx': 20, 'ry': 20}
+    picks = {'main_asset': 'main', 'assets': {'main': {'regions': {'CANDLE': region}}}}
+    (tmp_path / 'picks.json').write_text(json.dumps(picks), encoding='utf-8')
+    timing = {'duration': 4, 'words': [{'w': 'candle', 's': 1, 'e': 1.5}]}
+    shot = {'id': 's1', 'moment': 'm1', 'start': {'t': 0},
+            'slots': {'image': {'asset': 'main'}},
+            'params': {'camera': [{'at': {'t': 0}, 'cx': 100, 'cy': 100, 'zoom': 2}]}, 'overlays': []}
+    class Project:
+        dir = tmp_path
+        def timing(self): return timing
+        def resolve(self): return {'shots': [{**shot, '_t0': 0, '_t1': 4}]}
+        def frame_at(self, t, width): return np.zeros((360, 640, 3), dtype=np.uint8)
+    visual = {'moments': [{'id': 'm1', 'about': 'candle', 'w0': 0, 'w1': 1}],
+              'cast': [{'id': 'candle', 'name': 'candle', 'kind': 'thing', 'shown_by': [{'region': 'CANDLE'}]}]}
+    rows, _ = prepare_sheets(Project(), visual, {'assets': picks['assets'], 'shots': [shot]}, tmp_path / 'sheets')
+    screen = rows[0]['frames'][0]['screen']
+    assert screen['in_frame'] is True and screen['darkened'] is False
+    assert screen['size_frame_height'] == round(80 / 1080, 4)
+    assert screen['regions'][0]['region'] == 'CANDLE'

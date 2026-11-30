@@ -10,6 +10,7 @@ from functools import lru_cache
 
 from . import cold_open, sourcenames
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
+from .limits import GROUND_TOLERANCE, SOFTENERS_PER_1000, WORDS_PER_THING
 from .store import Narration, Outline, chapter_order_differs
 from .. import textfold
 
@@ -53,8 +54,8 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
     if ground is None:
         level = "warning" if o.approved_fresh() else "error"
         out.append(issue(level, "ground_missing", "The second chapter must be the ground chapter."))
-    elif o.target_words > 0 and not 0.08 <= ground.word_budget / o.target_words <= 0.18:
-        out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} words of the {o.target_words} target; use 8–18%.", chapter=ground.id))
+    elif o.target_words > 0 and not GROUND_TOLERANCE[0] <= ground.word_budget / o.target_words <= GROUND_TOLERANCE[1]:
+        out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} words of the {o.target_words} target; use {GROUND_TOLERANCE[0]:.0%}–{GROUND_TOLERANCE[1]:.0%}.", chapter=ground.id))
     cold = next((c for c in o.chapters if c.role == "cold_open"), None)
     for fid in sorted(set(cold.facts) if cold else set()):
         other = [(i, c) for i, c in enumerate(o.chapters) if c is not cold and fid in c.facts]
@@ -347,10 +348,6 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                              f"First line {co['first_beat_id']} in {cid} has {co['first_beat_words']} words (more than {cold_open.MAX_FIRST_LINE_WORDS}); keep the opening sentence brief.",
                              chapter=cid, beat=co["first_beat_id"],
                              args={"chapter": cid, "beat": co["first_beat_id"], "words": co["first_beat_words"], "max": cold_open.MAX_FIRST_LINE_WORDS}))
-        if not co["has_early_turn"]:
-            out.append(issue("warning", "cold_open_no_early_turn",
-                             f"Cold open {cid} has no 'but' or 'yet' contradiction turn in its first {cold_open.EARLY_WINDOW_WORDS} words.",
-                             chapter=cid, args={"chapter": cid, "max_words": cold_open.EARLY_WINDOW_WORDS}))
         if not co["has_closing_question"]:
             out.append(issue("warning", "cold_open_no_closing_question",
                              f"Cold open {cid} does not end on an open question (? in {co['last_beat_id']}).",
@@ -397,7 +394,7 @@ def voice_issues(n: Narration) -> list[dict]:
     total = sum(count_words(b.text) for c in n.chapters for b in c.beats)
     ranked = sorted(((voice_counts(s)[0], c, b, s) for c, b, s in rows), key=lambda x: -x[0])
     soft = sum(x[0] for x in ranked)
-    if total and soft * 1000 / total > 9:
+    if total and soft * 1000 / total > SOFTENERS_PER_1000:
         for count, c, b, s in ranked[:10]:
             if count:
                 add('softener_density', c, b, s, f'{soft * 1000 / total:.1f} softeners per 1000 words; remove unnecessary hedges and state supported facts plainly.', count=count)
@@ -429,12 +426,12 @@ def voice_issues(n: Narration) -> list[dict]:
         if len(belief_chapters) > 1 and (c,b,s) in beliefs:
             add('belief_twice', c,b,s, 'State the narrator’s belief in only one chapter.')
         clauses = s.split(',')
-        if c.role == 'cold_open' and len(clauses) >= 3 and (sum(count_words(x) < 7 for x in clauses) >= 3 or sum(count_words(x) <= 8 for x in clauses) >= 2):
+        if c.role == 'cold_open' and len(clauses) >= 3 and (sum(count_words(x) < 7 for x in clauses) >= 3 or sum(count_words(x) <= WORDS_PER_THING for x in clauses) >= 2):
             add('too_many_things', c,b,s, 'Give each visible thing enough time, in separate sentences.')
     for c in n.chapters:
         for b in c.beats:
             parts = [part.strip() for item in b.show for part in item.split(';') if part.strip()]
-            if len(parts) > len(sentences(b.text)) and count_words(b.text) < 8 * len(parts):
+            if len(parts) > len(sentences(b.text)) and count_words(b.text) < WORDS_PER_THING * len(parts):
                 add('too_many_things', c,b,b.text, 'Give the pictured things more time or simplify the show hints.', parts=len(parts))
     return out
 

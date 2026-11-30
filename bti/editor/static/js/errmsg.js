@@ -1068,3 +1068,7 @@ export const LEFTOVERS_CODES = Object.keys(LEFTOVERS_SENTENCES);
 Object.assign(BUILD, LEFTOVERS_SENTENCES);
 Object.assign(STAGE_CODES.export, { review_leftovers_need_owner: LEFTOVERS_SENTENCES.review_leftovers_need_owner() });
 BY_CODE_HTTP.review_leftovers_need_owner = LEFTOVERS_SENTENCES.review_leftovers_need_owner;
+
+// worker unifycode: old and current review spellings describe the same family.
+const unifycodeReviewSentence = (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy rõ điều lời dẫn đang nói.`;
+Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_named_not_seen: unifycodeReviewSentence });

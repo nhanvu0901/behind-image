@@ -188,3 +188,51 @@ def screen_audit(sb, timing, picks, visual=None):
             except (ValueError, TypeError, KeyError):
                 continue
     return {"named": len(seen), "skipped": skipped, "unmeasured": unmeasured, "counts": counts, "items": items, "sizes": sizes}
+
+
+def measure_frame(sb, timing, main, regions, region_names, t):
+    """Screen facts at the exact review frame; unknown measurements remain null."""
+    tm, spans = _spans(sb, timing)
+    row = next((x for x in spans if x[0] <= t < x[1]), None)
+    result = {"size_frame_height": None, "in_frame": None, "darkened": None}
+    boxes = [region_point_box(regions.get(name)) for name in region_names]
+    boxes = [box for box in boxes if box and box[2] > box[0] and box[3] > box[1]]
+    if not row or not boxes:
+        return result
+    start, end, shot, keys = row
+    if not main or ((shot.get("slots") or {}).get("image") or {}).get("asset") != main:
+        return result  # The main-painting region does not describe a borrowed picture.
+    if not keys:
+        return result
+    cx, cy, z = camera_at(keys, t)
+    def visible_size(box):
+        width = max(0.0, min(box[2], cx + 960 / z) - max(box[0], cx - 960 / z))
+        height = max(0.0, min(box[3], cy + 540 / z) - max(box[1], cy - 540 / z))
+        return max(width, height) * z / 1080 if width and height else 0.0
+    result.update(size_frame_height=round(max(map(visible_size, boxes)), 4),
+                  in_frame=any(_visible(box, (cx, cy, z)) for box in boxes), darkened=False)
+    for ov in shot.get("overlays") or []:
+        if ov.get("technique") not in ("HI-01", "X-HI-01"):
+            continue
+        try:
+            at = tm.resolve(ov.get("start", {"t": start}), start, end)
+            until = tm.resolve(ov["end"], start, end) if isinstance(ov.get("end"), dict) else at + float(ov.get("dur") or end - at)
+            if not at <= t < min(end, until):
+                continue
+            params = ov.get("params") or {}
+            target = params.get("at")
+            box = region_point_box(regions.get(target)) if isinstance(target, str) else None
+            center = ((box[0]+box[2])/2, (box[1]+box[3])/2) if box else target if isinstance(target, (list, tuple)) and len(target) == 2 else None
+            rx, ry = float(params.get("rx") or params.get("radius") or 0), float(params.get("ry") or params.get("radius") or 0)
+            if center is None or rx <= 0 or ry <= 0:
+                result["darkened"] = None
+                continue
+            def inside(b):
+                dx = abs(max(b[0], min(center[0], b[2])) - center[0]) / rx
+                dy = abs(max(b[1], min(center[1], b[3])) - center[1]) / ry
+                return max(dx, dy) <= 1 if params.get("shape") == "rect" else dx * dx + dy * dy <= 1
+            if not any(inside(b) for b in boxes):
+                result["darkened"] = True
+        except (ValueError, TypeError, KeyError):
+            result["darkened"] = None
+    return result

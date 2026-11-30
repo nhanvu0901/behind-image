@@ -48,7 +48,7 @@ Both examples name the painting and painter in the first sentence, orient the vi
 BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
 - For every fact id, count the beats whose >> line cites it. More than two: cut or regroup until it is two or fewer.
 - For every fact cited twice, read the two beats side by side. The second must be shorter, must not explain the point again, and must share no run of four words with the first.
-- Count the softeners (probably, could, may, might, seems, perhaps). More than nine in a thousand words, or two in one sentence: rewrite those sentences plainly.
+- Count the softeners (probably, could, may, might, seems, perhaps). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
 - Search for lean, tip, weigh, scale, evidence, verdict and "in our view". None may remain.
 - Every sentence that names a thing in the painting names one thing, unless a single view holds them side by side.
 - The question is answered once, in the answer chapter (for an either-or, what you believe, as "I"). The close does not repeat it, and its last sentence is an image on the picture.

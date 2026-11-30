@@ -69,7 +69,8 @@ def test_the_new_codes_are_sorted_and_described_on_the_page():
         "cold_open_word_count",
     }
     assert {"cold_open_missing_name", "cold_open_no_closing_question", "cold_open_roadmap"} <= set(checks.STOPS["narration"])
-    assert {"cold_open_late_name", "cold_open_first_line_long", "cold_open_no_early_turn", "cold_open_word_count"} <= set(checks.TOLERATED["narration"])
+    assert {"cold_open_late_name", "cold_open_first_line_long", "cold_open_word_count"} <= set(checks.TOLERATED["narration"])
+    assert "cold_open_no_early_turn" not in checks.TOLERATED["narration"]
     js = (JS / "errmsg.js").read_text(encoding="utf-8")
     labels = (JS / "labels.js").read_text(encoding="utf-8")
     for code in codes_7:

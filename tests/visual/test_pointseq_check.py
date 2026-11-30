@@ -125,5 +125,5 @@ def test_prepare_sheets_renders_one_frame_per_naming_moment_and_handles_named_no
 
     res = review_and_repair(lambda: rows, review, edit)
     assert len(edits) == 2 and edits[0][0] == ["m1", "m2"]
-    assert res["warnings"][0]["code"] == "review_named_not_seen"
-    assert checks.vet("storyboard", res["warnings"])[0] == "ok"
+    assert res["warnings"][0]["code"] == "review_picture_mismatch"
+    assert checks.vet("storyboard", res["warnings"])[0] != "ok"

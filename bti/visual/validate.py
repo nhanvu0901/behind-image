@@ -6,6 +6,7 @@ claims that cannot be decided from these inputs remain a matter for review.
 from __future__ import annotations
 
 from collections import Counter
+from bti.style_defaults import DEFAULT_STYLE
 import re
 from .helpers import cast_member, moment_words, point_is_person, show_matches
 from .schema import VALIDATOR
@@ -46,7 +47,7 @@ def _word_matches(a, b):
 _LABEL_FILLERS = frozenset({"a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from"})
 
 
-def label_exceeds_word_limit(text: str, max_words: int = 3) -> bool:
+def label_exceeds_word_limit(text: str, max_words: int = DEFAULT_STYLE["compose"]["label_max_words"]) -> bool:
     """True when a KEY-01 label exceeds `max_words` (allowing 4-word proper names with <= 2 content words)."""
     words = str(text or "").strip().split()
     if len(words) <= max_words:
@@ -113,8 +114,11 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     """Return all determinable issues without changing the supplied documents."""
     issues = []
     cfg = _compose_cfg(style)
+    from bti.scorecard.targets import load_targets
+    style_id = style.get("id", "gae") if isinstance(style, dict) else (style or "gae")
+    region_repeat_max = (style.get("quality") or {}).get("region_repeat_max", load_targets(style_id)["region_repeat_max"]) if isinstance(style, dict) else load_targets(style_id)["region_repeat_max"]
     floor_s = float(cfg["shot_min_s"])
-    label_max_words = int(cfg.get("label_max_words", 3))
+    label_max_words = int(cfg.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
     def issue(rule, moment, message, path=None, subject=None, level="error", **extra):
         row = {"rule": rule, "moment": moment, "message": message}
         if path is not None:
@@ -354,7 +358,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         elif sub and not _contains(narration, sub) and not any(_contains(str(a.get("caption", "")), sub) for a in assets.values()):
             issue("V12", None, f"{member['id']}: verify the subtitle against the narration or picture record.", subject=member["id"], level="review")
     for region, count in regions.items():
-        if count > 4:
+        if count > region_repeat_max:
             for m in doc["moments"]:
                 if m["show"] == {"region": region}:
                     issue("V10", m["id"], f"{m['id']}: {region} appears in {count} moments; choose another view or subject.", level="review")
