@@ -44,6 +44,9 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - The viewer review: what it cannot fix is listed in the painting's folder; a video is not rendered while the review
   still points out errors "unless I tell to do"; a fault of a drawing rule is fixed in code once (11-30). The carved
   saint at 4:39 of the 11-30 video, which the review called too small: "that not small it fit".
+- Decided 11-30: a list of three or more parts in one view is drawn as labels on a dimmed frame, not rings ("1
+  agree"); a label may be the part's proper name, and the rule about on-screen words was made to agree ("2 resolve
+  conflict"). The rules were then unified for paintings without an either-or question ("optimize the rule unify it").
 - For a list of named parts in one view (the small scenes round the mirror), the owner prefers the dimmed background
   with a text label on each part over white rings: "not on par with the previous" (11-30).
 - Two pointing devices exist, the white circle and the dimmed background that leaves the thing normal; the owner wants
