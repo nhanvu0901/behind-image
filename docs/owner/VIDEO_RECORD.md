@@ -97,6 +97,17 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-11-30 (evening): Arnolfini, pictures made again (same narration and voice), NOT exported yet
+- Code `5687fa6` (labels for lists, the number with what it counts lit, pointers in sequence, the review's one code
+  and measured sizes, leftovers list and the export wait). Visual script of 17:20: 112 moments, 3 label groups (the
+  roundels as "The Agony / Flagellation / Crucifixion" and "The Descent / Entombment / Resurrection"), 2 numbers
+  ("10 / scenes of Christ's suffering", "2,000 / squirrel skins").
+- Viewer review: 3 flagged of 122 frames in the first look (two missing-context captions, one caption cut off), 0 of
+  the 4 looked at again; ONE leftover, which the edit session reported as not its to fix instead of swapping
+  anything: at 5:10 the caption of a borrowed picture ("Gilded mirror frame with a small round mirror at its
+  centre") runs past the frame. List: `output/eyck-the-arnolfini-portrait/review_leftovers.md`.
+- The export waits for the owner (their rule of 11-30).
+
 ### 2026-11-30: Arnolfini, the rewritten voice (feeling, no bookkeeping), pointers in sequence
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (784,940,933 bytes, 10:43). Code with the voice
   rewrite (`8905802`, `67b04c7`), pointer sequencing, narration measures and the screen audit. Narration of
