@@ -128,9 +128,11 @@ def pointer_metrics(sb, visual, timing, picks):
     for m in marks:
         if not m["used"]:
             off.append({"shot": m["shot"], "region": m["region"], "time": m["time"], "message": "Dấu chỉ không có từ tương ứng trong kịch bản."})
-    failures = sum(not item["acceptable"] for item in omitted)
+    counted_reasons = {"outside", "timing", "group", "device_overlap", "group_mixed_devices"}
+    split = {reason: sum(item["reason"] == reason for item in omitted) for reason in sorted(counted_reasons)}
+    failures = sum(split.values())
     return [
         {"key": "pointer_not_enclosing", "value": len(bad_ring), "target": 0, "ok": not bad_ring, "items": bad_ring},
         {"key": "pointer_off_word", "value": len(off), "target": 0, "ok": not off, "items": off},
-        {"key": "pointers_asked_vs_drawn", "value": failures, "target": 0, "asked": len(requests), "drawn": drawn, "ok": failures == 0, "items": omitted},
+        {"key": "pointers_asked_vs_drawn", "value": failures, "target": 0, "asked": len(requests), "drawn": drawn, "split": split, "ok": failures == 0, "items": omitted},
     ]

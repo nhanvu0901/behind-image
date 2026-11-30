@@ -240,7 +240,7 @@ class Run:
         # a required viewer review merely because its agent is unavailable.
         pending_review = next((x for x in acts if x["id"] == "storyboard.review" and x.get("ready") is False), None)
         if pending_review is not None and (a["id"] == "storyboard.approve" or
-                                           (visual and a["id"] in ("scorecard.make", "music.auto", "export.start"))):
+                                           (visual and a["id"] in ("scorecard.make", "music.auto", "export.start", "export.accept_leftovers"))):
             return self._nothing_to_do(st, [pending_review]), None
         refusal = self._allowed(a, auto)
         if refusal is not None:
@@ -250,15 +250,24 @@ class Run:
             return refusal, None
         return None, a
 
+    @staticmethod
+    def _gate_of_action(aid: str) -> str:
+        return "leftovers" if aid == "export.accept_leftovers" else aid.split(".")[0]
+
     def _allowed(self, a: dict, auto: dict) -> dict | None:
         aid, kind = a["id"], (a.get("cost") or {}).get("kind")
         base = {"pid": self.pid, "action": aid, "action_label": a.get("label"), "step": a.get("step")}
+        if aid == "export.accept_leftovers":
+            gates = auto.get("gates") if isinstance(auto.get("gates"), dict) else {}
+            if a.get("auto_ok") is not True or gates.get("leftovers") is not True:
+                return reasons.make("review_leftovers_need_owner", pid=self.pid, step="export", action=aid)
+            return None
         if aid in NEVER_AUTO:
             return reasons.make("repair_needed", **base)
         if kind == "paid":
             return reasons.make("paid_needs_owner", kind=kind, **base)
         if a.get("gate"):
-            gate = aid.split(".")[0]
+            gate = self._gate_of_action(aid)
             gates = auto.get("gates") if isinstance(auto.get("gates"), dict) else {}
             if a.get("auto_ok") is not True or gates.get(gate) is not True:
                 return reasons.make("gate_not_allowed", gate=gate, **base)
@@ -273,6 +282,9 @@ class Run:
     def _nothing_to_do(self, st: dict, acts: list[dict]) -> dict:
         """No action moves the project forward: say what it waits for (the needs of the first action that is not ready, on the step it is at)."""
         skip = ("changes.", "auto.")
+        blocked_export = next((a for a in acts if a.get('id') == 'export.start' and 'review_leftovers_accepted' in (a.get('needs') or [])), None)
+        if blocked_export is not None and st.get('current') == 'export':
+            return reasons.make("review_leftovers_need_owner", pid=self.pid, step='export', action='export.start')
         waiting = [a for a in acts if a.get("ready") is False and not a["id"].startswith(skip) and (a.get("cost") or {}).get("kind") != "paid"
                    and a["id"] != "storyboard.validate" and [n for n in a.get("needs") or [] if n != "no_running_job"]]
         cur = st.get("current")
@@ -302,7 +314,10 @@ class Run:
             body["actor"] = self.actor
         base = {"pid": self.pid, "action": a["id"], "action_label": a.get("label"), "step": a.get("step")}
         warnings: list[dict] = []
-        if a.get("gate"):
+        leftover_items: list[dict] | None = None
+        if a["id"] == "export.accept_leftovers":
+            leftover_items = self._leftover_items()
+        elif a.get("gate"):
             warnings = self._quality_bar(a, base, st)
             if a["id"] == "picks.approve" and (st.get("pipeline") or {}).get("value") == "visual":
                 warnings.extend({"code": "visual_missing", "level": "warning", "message": str(s)} for s in st.get("visual_missing") or [])
@@ -313,9 +328,14 @@ class Run:
         self.steps += 1
         self._note(st, a, text=str(a.get("label") or a["id"]))
         counts = checks.tally(warnings)
-        rec = self.log.begin_step(self.steps, a.get("step"), a, body, note=("tolerated warnings: " + ", ".join("%s x%d" % (c, n) for c, n in counts.items())) if counts else "")
+        note = ("tolerated warnings: " + ", ".join("%s x%d" % (c, n) for c, n in counts.items())) if counts else ""
+        if leftover_items is not None:
+            note = "accepted %d review leftover(s)" % len(leftover_items)
+        rec = self.log.begin_step(self.steps, a.get("step"), a, body, note=note)
         if counts:
             self.log.update_step(rec, tolerated=[{"code": c, "count": n} for c, n in counts.items()])
+        if leftover_items is not None:
+            self.log.update_step(rec, leftovers=leftover_items, leftovers_count=len(leftover_items))
         t0 = self.clock()
         if a["id"] == "music.auto":
             self.music_tried = True
@@ -344,6 +364,15 @@ class Run:
             return
         self.stale = 0
         self.log.update_step(rec, status=rep.status, ok=True, seconds=secs)
+
+    def _leftover_items(self) -> list[dict]:
+        """Read the current merged review leftovers list for the run log."""
+        rep = self.call("GET", "/api/projects/%s/export" % self.pid)
+        if not rep.ok or not isinstance(rep.data, dict):
+            return []
+        rl = rep.data.get("review_leftovers")
+        items = rl.get("items") if isinstance(rl, dict) else None
+        return [dict(i) for i in items if isinstance(i, dict)] if isinstance(items, list) else []
 
     def _quality_bar(self, a: dict, base: dict, st: dict | None = None) -> list[dict]:
         """Read the document behind the gate and judge its checks; ends the run (raises _Stop) when it should not be approved. Returns the tolerated warnings."""
@@ -387,13 +416,15 @@ class Run:
             self.stale += 1                                   # somebody edited the document between the state and the call: read it again
             return
         if code == "gate_needs_human":
-            self._finish(reasons.make("auto_turned_off" if body.get("reason") == "auto_off" else "gate_not_allowed", gate=a["id"].split(".")[0], **base))
+            self._finish(reasons.make("auto_turned_off" if body.get("reason") == "auto_off" else "gate_not_allowed", gate=self._gate_of_action(a["id"]), **base))
+        elif code == "review_leftovers_need_owner":
+            self._finish(reasons.make("review_leftovers_need_owner", pid=self.pid, step="export", action=a["id"]))
         elif code == "auto_needs_human":
             self._finish(reasons.make("auto_turned_off", **base))
         elif code == "spend_needs_human":
             self._finish(reasons.make("paid_needs_owner", kind="paid", **base))
         elif a.get("gate") and code in reasons.REFUSAL_CODES:
-            self._finish(reasons.make("gate_refused", gate=a["id"].split(".")[0], error=err, **base))
+            self._finish(reasons.make("gate_refused", gate=self._gate_of_action(a["id"]), error=err, **base))
         elif code in BUSY_CODES or err.get("retry") == "later" and rep.status == 409:
             self._finish(reasons.make("busy_elsewhere", jobs_vi="một việc khác", jobs_en="another job", **base))
         else:

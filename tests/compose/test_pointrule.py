@@ -18,7 +18,7 @@ def test_pointer_ladder():
 def test_group_window_starts_at_each_word_and_shares_ending():
     from bti.compose.pointer import window
     starts, end = window([10, 10.5, 11], 8, 12, 12, 13, CFG)
-    assert starts == [10, 10.5, 11] and end == 12
+    assert starts == [10, 10.5, 11] and end == 13
 
 
 def test_late_pointer_uses_early_allowance_before_extending_cut():

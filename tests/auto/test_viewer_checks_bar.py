@@ -122,3 +122,10 @@ def test_c6_large_dim_is_not_rejected_as_oversized_ring():
     metrics.append({"key": "biggest_mark", "ok": False, "over_30_count": 1, "items": [{"shot": "s1", "technique": "X-HI-01", "height_share": 0.4}]})
     hard, _ = checks.visual_scorecard({"source": "visual", "metrics": metrics})
     assert not any(x.get("metric") == "biggest_mark" for x in hard)
+
+
+def test_review_aliases_share_policy_and_counts():
+    from bti.auto_run import checks
+    issues = [{'level': 'warn', 'code': code} for code in ('review_picture_mismatch', 'review_named_not_seen')]
+    result = checks.judge('storyboard', issues)
+    assert [row['code'] for row in result['stopping']] == ['review_picture_mismatch'] * 2

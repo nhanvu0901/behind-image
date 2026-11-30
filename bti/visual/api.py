@@ -3,11 +3,16 @@ from fastapi import APIRouter, Body, Request
 from bti.editor.common import ApiError
 from bti.editor.picks_api import _pdir
 from bti.ops.batch import _ACTOR
-from bti.script.store import read_object, StaleRevision
+from bti.script.store import load_outline, read_object, StaleRevision
 from . import store
 from .validate import validate
 
 router = APIRouter(prefix="/api")
+
+
+def _load_facts(project):
+    outline = load_outline(project)
+    return {f.id: f.claim for f in outline.facts} if outline is not None else None
 
 
 @router.get("/projects/{pid}/visual")
@@ -16,7 +21,7 @@ def get_visual(pid: str, request: Request):
     document = store.load(project)
     timing = read_object(project / "timing.json", "timing")
     picks = read_object(project / "picks.json", "picks")
-    issues = validate(document, timing, picks) if document is not None and timing is not None else []
+    issues = validate(document, timing, picks, facts=_load_facts(project)) if document is not None and timing is not None else []
     return {"visual": document, "rev": store.revision(document) if document is not None else None, "issues": issues}
 
 
@@ -48,7 +53,7 @@ def put_visual(pid: str, request: Request, body: dict = Body(...)):
     if timing is None:
         raise ApiError(409, "timing is required", code="timing_missing")
     picks = read_object(project / "picks.json", "picks")
-    issues = validate(document, timing, picks)
+    issues = validate(document, timing, picks, facts=_load_facts(project))
     if any(issue.get("level") != "review" for issue in issues):
         raise ApiError(422, "visual document has issues", code="validation_failed", issues=issues)
     try:

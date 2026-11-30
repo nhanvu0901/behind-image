@@ -1,0 +1,346 @@
+"""Review leftovers and owner acceptance for a storyboard revision."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from bti.draft.review import _revision, load_report
+from bti.engine.storyboard import write_atomic
+
+
+def _norm_text(text) -> str:
+    return re.sub(r'\s+', ' ', str(text or '')).strip()
+
+
+def _label_prefixes() -> tuple[str, ...]:
+    from bti.visual.review import LABELS
+    return tuple(dict.fromkeys([*LABELS.values(), 'Hình chưa rõ nội dung lời dẫn']))
+
+
+def _finding_key(item: dict) -> str:
+    raw = _norm_text(item.get('detail') or item.get('finding') or '')
+    for prefix in _label_prefixes():
+        head = prefix + ': '
+        if raw.startswith(head):
+            raw = raw[len(head):].strip()
+            break
+    return raw.casefold()
+
+
+def _item_moments(item: dict) -> list[str]:
+    row = item.get('row') if isinstance(item.get('row'), dict) else {}
+    raw = [item.get('moment'), row.get('moment'), *(row.get('moments') or [])]
+    return list(dict.fromkeys(m for m in raw if isinstance(m, str) and m))
+
+
+def merge_items(items: list[dict]) -> list[dict]:
+    """Merge duplicate leftovers for the same moment and finding, keeping the newest drawn/rule text."""
+    findings = [dict(i) for i in items if isinstance(i, dict) and i.get('kind') != 'cannot_fix']
+    cannot_fix = [
+        (idx, dict(i))
+        for idx, i in enumerate(items)
+        if isinstance(i, dict) and i.get('kind') == 'cannot_fix'
+    ]
+    cannot_fix.sort(key=lambda pair: (pair[1].get('round') if isinstance(pair[1].get('round'), int) else -1, pair[0]))
+    merged: list[dict] = list(findings)
+    for _idx, note in cannot_fix:
+        moment = note.get('moment')
+        key = _finding_key(note)
+        target = None
+        for existing in merged:
+            existing_moments = _item_moments(existing)
+            same_moment = (moment in existing_moments) if (moment and existing_moments) else (not moment and not existing_moments)
+            if same_moment and _finding_key(existing) == key:
+                target = existing
+                break
+        if target is None:
+            merged.append(note)
+            continue
+        if note.get('drawn') is not None:
+            target['drawn'] = note['drawn']
+        if note.get('rule') is not None:
+            target['rule'] = note['rule']
+        if note.get('round') is not None:
+            target['round'] = note['round']
+        if not target.get('detail') and note.get('finding'):
+            target['finding'] = note['finding']
+        if (not target.get('tried') or target.get('tried') == 'Repair details unavailable') and note.get('tried'):
+            target['tried'] = note['tried']
+        for field in ('shot', 'words', 'time', 'still', 'still_missing'):
+            if not target.get(field) and note.get(field):
+                target[field] = note[field]
+        if not target.get('_dir') and note.get('_dir'):
+            target['_row'] = note.get('_row')
+            target['_dir'] = note.get('_dir')
+    return merged
+
+
+def items_for_report(report: dict | None) -> list[dict]:
+    """Return merged leftover items directly from a saved visual review report."""
+    if not isinstance(report, dict):
+        return []
+    raw: list[dict] = []
+    for finding in report.get('standing', []) or []:
+        if not isinstance(finding, dict):
+            continue
+        row = finding.get('row') if isinstance(finding.get('row'), dict) else {}
+        mid = finding.get('moment') or row.get('moment')
+        raw.append({**finding, 'kind': 'finding', **({'moment': mid} if mid else {})})
+    for note in report.get('cannot_fix', []) or []:
+        if isinstance(note, dict):
+            raw.append({**note, 'kind': 'cannot_fix'})
+    return merge_items(raw)
+
+
+def items_for_project(project_dir, *, report: dict | None = None, output_root=None) -> list[dict]:
+    """Return merged leftover items for `project_dir`, preferring a matching published review_leftovers.json."""
+    d = Path(project_dir)
+    if report is None:
+        try:
+            rev = _revision(d)
+            report = load_report(d, rev)
+        except (OSError, ValueError, TypeError):
+            report = None
+    items = items_for_report(report)
+    if not isinstance(report, dict):
+        return items
+    try:
+        from bti.editor.pipeline_api import project_meta
+        from bti.output import hooks
+        from bti.output.paths import folder_key
+        root = Path(output_root) if output_root is not None else hooks.output_root_of(d)
+        if root:
+            folder = root / folder_key(project_meta(d, strict=True), d.name)
+            doc = json.loads((folder / 'review_leftovers.json').read_text(encoding='utf-8'))
+            if doc.get('revision') == report.get('revision') and doc.get('run_id') == report.get('run_id'):
+                return merge_items(doc.get('items', items))
+    except (OSError, ValueError, UnicodeError, AttributeError, TypeError):
+        pass
+    return items
+
+
+def acceptance_of(project_dir) -> dict | None:
+    """Return {by, at, stands} for the current leftovers acceptance, or None if never accepted."""
+    d = Path(project_dir)
+    try:
+        accepted = json.loads((d / 'review_leftovers_acceptance.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    if not isinstance(accepted, dict) or not (accepted.get('revision') or accepted.get('at')):
+        return None
+    try:
+        rev = _revision(d)
+        report = load_report(d, rev)
+        review_run = report.get('run_id') if report and report.get('review_kind') == 'visual' else None
+        stands = accepted.get('revision') == rev and accepted.get('review_run') == review_run
+    except (OSError, ValueError, TypeError):
+        stands = False
+    by = accepted.get('by')
+    return {'by': by if isinstance(by, str) and by else None, 'at': accepted.get('at'), 'stands': bool(stands)}
+
+
+def wait_reason(project_dir):
+    d = Path(project_dir)
+    rev = _revision(d)
+    report = load_report(d, rev)
+    review_run = report.get('run_id') if report and report.get('review_kind') == 'visual' else None
+    try:
+        accepted = json.loads((d / 'review_leftovers_acceptance.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError, UnicodeError):
+        accepted = {}
+    if isinstance(accepted, dict) and accepted.get('revision') == rev and accepted.get('review_run') == review_run:
+        return None
+    if not report or report.get('review_kind') != 'visual' or any(w.get('code') == 'review_incomplete' for w in report.get('warnings', []) if isinstance(w, dict)):
+        return 'not_reviewed'
+    if report.get('standing') or report.get('cannot_fix'):
+        return 'leftovers'
+    return None
+
+
+def accept_detail(project_dir, *, actor: str = 'human', output_root=None) -> dict:
+    from bti.ops.log import ChangeLog
+    from bti.script.store import now_iso
+
+    d = Path(project_dir)
+    rev = _revision(d)
+    report = load_report(d, rev)
+    review_run = report.get('run_id') if report and report.get('review_kind') == 'visual' else None
+    count = len(items_for_project(d, report=report, output_root=output_root))
+    try:
+        prev = json.loads((d / 'review_leftovers_acceptance.json').read_text(encoding='utf-8'))
+        if not isinstance(prev, dict):
+            prev = {}
+    except (OSError, ValueError, UnicodeError):
+        prev = {}
+    at = now_iso()
+    acceptance = {'revision': rev, 'review_run': review_run, 'by': actor, 'at': at, 'count': count}
+    write_atomic(d / 'review_leftovers_acceptance.json', json.dumps(acceptance))
+    record = {
+        'doc': 'leftovers',
+        'time': at,
+        'actor': actor,
+        'note': f'Accepted {count} review leftover(s) for storyboard {rev[:12]}',
+        'ops': [{'op': 'accept_leftovers', 'revision': rev, 'count': count}],
+        'applied': 1,
+        'changes': [{'target': {'revision': rev}, 'time': None, 'what': f'Cho phép xuất dù còn {count} điểm chưa sửa'}],
+        'created': {'shots': [], 'overlays': [], 'assets': [], 'refs': {}},
+        'rev_before': prev.get('revision'),
+        'rev_after': rev,
+        'items_count': count,
+        'touched': [],
+        'undo_of': None,
+        'scope': None,
+    }
+    ChangeLog(d).write(record, prev, acceptance)
+    return {'revision': rev, 'by': actor, 'at': at, 'count': count}
+
+
+def accept(project_dir, *, actor: str = 'human', output_root=None):
+    return accept_detail(project_dir, actor=actor, output_root=output_root)['revision']
+
+
+def publish(report, run_dir, output):
+    """Rebuild owner-readable findings from the exact sheets seen by the reviewer."""
+    import datetime
+    import io
+    from PIL import Image
+    from bti.output import fsutil
+
+    run_dir, output = Path(run_dir), Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    rows = {}
+    round_rows = {}
+    for directory in sorted((p for p in run_dir.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name)):
+        try:
+            records = json.loads((directory / 'shots.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError, UnicodeError):
+            continue
+        round_rows[int(directory.name)] = []
+        for row in records:
+            if isinstance(row, dict) and row.get('id'):
+                rows[row['id']] = (row, directory)
+                round_rows[int(directory.name)].append((row, directory))
+    items = []
+    written = []
+    for finding in report.get('standing', []):
+        row, directory = rows.get(finding.get('shot'), (finding.get('row') or {}, None))
+        mid = row.get('moment') or finding.get('moment')
+        attempts = [r for r in report.get('repairs', []) if mid in r.get('moments', [])]
+        tried = [{'round': r.get('round'), 'request': r.get('instruction'),
+                  'changes': r.get('changes', {}).get(mid) or 'No moment change recorded'} for r in attempts]
+        items.append({**finding, 'kind': 'finding', 'moment': mid, 'words': row.get('words', ''), 'tried': tried or 'Repair details unavailable', '_row': row, '_dir': directory})
+    for note in report.get('cannot_fix', []):
+        number = note.get('round')
+        evidence = round_rows.get(number - 1, []) if isinstance(number, int) else []
+        evidence = evidence or list(rows.values())
+        pair = next(((row, directory) for row, directory in evidence if note.get('moment') in (row.get('moments') or [row.get('moment')])), ({}, None))
+        row, directory = pair
+        items.append({**note, 'kind': 'cannot_fix', 'shot': row.get('id'), 'words': row.get('words', ''), '_row': row, '_dir': directory})
+    items = merge_items(items)
+    for n, item in enumerate(items, 1):
+        row, directory = item.pop('_row', {}), item.pop('_dir', None)
+        frames = row.get('frames') or []
+        frame = next((f for f in frames if f.get('moment') == item.get('moment')), frames[0] if frames else {})
+        seconds = frame.get('time')
+        if isinstance(seconds, (int, float)):
+            sec = max(0, int(seconds))
+            item['time'] = f'{sec // 60}:{sec % 60:02d}'
+        else:
+            item['time'] = None
+        name = re.sub(r'[^A-Za-z0-9_-]', '_', str(item.get('moment') or 'unknown'))[:80]
+        if directory and frame.get('sheet') and isinstance(frame.get('number'), int):
+            source = directory / Path(frame['sheet']).name
+            if source.is_file():
+                index = (frame['number'] - 1) % 6
+                target = output / 'review_leftovers' / f'{n}_{name}.jpg'
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with Image.open(source) as sheet:
+                    x, y = (index % 2) * 640, (index // 2) * 392 + 32
+                    buffer = io.BytesIO()
+                    sheet.crop((x, y, x + 640, y + 360)).save(buffer, format='JPEG', quality=90)
+                    if fsutil.write_bytes(target, buffer.getvalue()):
+                        written.append(target.relative_to(output).as_posix())
+                item['still'] = target.relative_to(output).as_posix()
+        if not item.get('still'):
+            item['still_missing'] = 'The frame from the review is unavailable.'
+    for round_no in (1, 2):
+        original = run_dir / f'edit_notes_round{round_no}.md'
+        if original.is_file():
+            name = f'review_leftovers_edit_notes_round{round_no}.md'
+            if fsutil.write_bytes(output / name, original.read_bytes()):
+                written.append(name)
+    data = {'revision': report.get('revision'), 'run_id': report.get('run_id'), 'items': items, 'edit_notes': report.get('edit_notes', [])}
+    if fsutil.write_json(output / 'review_leftovers.json', data):
+        written.append('review_leftovers.json')
+    lines = ['# Review leftovers', '', f"Storyboard revision: {data['revision']}", '']
+    for note in data['edit_notes']:
+        lines.extend([f"- Edit round {note['round']}: {note['note']}", ''])
+    for n, item in enumerate(items, 1):
+        lines.extend([f"## {n}. {item.get('shot') or 'Unknown shot'} / {item.get('moment') or 'unknown moment'} ({item.get('time') or 'time unavailable'})", ''])
+        for key in ('words', 'code', 'detail', 'first_round', 'finding', 'drawn', 'rule', 'round'):
+            if item.get(key) is not None:
+                lines.append(f"- {key.replace('_', ' ').capitalize()}: {item[key]}")
+        tried = item.get('tried')
+        if isinstance(tried, list) and tried:
+            lines.append('- Repair attempts:')
+            for attempt in tried:
+                request = str(attempt.get('request') or '').replace('\n', ' / ')
+                changes = json.dumps(attempt.get('changes'), ensure_ascii=False)
+                lines.append(f"  - Round {attempt.get('round')}: {request}; changes: {changes}")
+        elif tried:
+            lines.append(f'- Tried: {tried}')
+        if item.get('still'):
+            lines.append(f"- [Still]({item['still']})")
+        elif item.get('still_missing'):
+            lines.append(f"- {item['still_missing']}")
+        lines.append('')
+    if fsutil.write_text(output / 'review_leftovers.md', '\n'.join(lines)):
+        written.append('review_leftovers.md')
+    history = output / 'review_leftovers_history.jsonl'
+    seen = set()
+    if history.exists():
+        for line in history.read_text(encoding='utf-8').splitlines():
+            try:
+                seen.add(json.loads(line).get('run_id'))
+            except (ValueError, AttributeError):
+                continue
+    if not items and not history.exists():
+        if fsutil.write_text(history, ''):
+            written.append('review_leftovers_history.jsonl')
+    elif items and data['run_id'] not in seen:
+        with history.open('a', encoding='utf-8') as f:
+            for item in items:
+                f.write(json.dumps({'date': report.get('reviewed_at') or datetime.datetime.now(datetime.timezone.utc).isoformat(), 'revision': data['revision'], 'run_id': data['run_id'], 'item': item}, ensure_ascii=False) + '\n')
+        written.append('review_leftovers_history.jsonl')
+    return {**data, 'written': written}
+
+
+def recover_run(run_dir):
+    """Recover incremental review answers from a retained run without invoking a model."""
+    from datetime import datetime, timezone
+    from bti.draft.review import _validate
+    from bti.visual.review import VISUAL_CODES, canonical_code
+    run_dir = Path(run_dir)
+    standing, first, history = {}, {}, []
+    directories = sorted((p for p in run_dir.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name))
+    for round_no, directory in enumerate(directories, 1):
+        answer = json.loads((directory / 'out' / 'review.json').read_text(encoding='utf-8'))
+        ids = [s['id'] for s in answer['shots']]
+        found = _validate(ids, answer, codes=VISUAL_CODES)
+        for problems in found.values():
+            for problem in problems:
+                problem['code'] = canonical_code(problem['code'])
+        history.append(found)
+        for sid, problems in found.items():
+            if not problems:
+                standing.pop(sid, None)
+                continue
+            problem = {**problems[0], 'code': canonical_code(problems[0]['code'])}
+            key = (sid, problem['code'])
+            first.setdefault(key, round_no)
+            standing[sid] = {**problem, 'shot': sid, 'first_round': first[key]}
+    reviewed_at = datetime.fromtimestamp((directories[-1] / 'out' / 'review.json').stat().st_mtime, timezone.utc).isoformat() if directories else None
+    return {'review_kind': 'visual', 'run_id': run_dir.name, 'reviewed_at': reviewed_at, 'history': history,
+            'standing': list(standing.values()), 'cannot_fix': [], 'repairs': [],
+            'warnings': [{'level': 'warn', 'code': 'review_' + item['code'], 'shot': item['shot'], 'message': item['detail']} for item in standing.values()]}

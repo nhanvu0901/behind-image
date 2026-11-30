@@ -1105,6 +1105,10 @@ Object.assign(CODE, { review_incomplete: "Chưa xem hết các cảnh" });
 export const CAPWRITE_LABEL = "Chú thích trên video";
 // ---- worker scorecard: quality scorecard and contact sheets on the export page
 export const SCORECARD_LABELS = {
+  // screenaudit: information only.
+  screenAuditUnavailable: 'Chưa đối chiếu được màn hình',
+  screenAudit: (n) => `Lời đối chiếu màn hình: ${n} chỗ cần xem`,
+  screenAuditKind: { off_screen: 'Ngoài khung', borrowed: 'Hình mượn', darkened: 'Bị làm tối', pointer_elsewhere: 'Dấu chỉ nơi khác', late: 'Vào khung muộn' },
   title: 'Bảng chấm chất lượng',
   make: 'Chấm điểm',
   remake: 'Chấm lại',
@@ -1317,3 +1321,41 @@ Object.assign(CODE, { chapter_not_in_outline: 'Chương không có trong dàn ý
 
 // worker ground: structure and repetition checks.
 Object.assign(CODE, { ground_missing: 'Thiếu phần Nền', ground_budget: 'Độ dài phần Nền chưa phù hợp', ground_fact_late: 'Dữ kiện được kể quá muộn', ground_told_again: 'Kể lại phần Nền' });
+
+// worker pointseq: pointer word check and viewer-review named_not_seen label.
+export const CODE_POINTSEQ = {
+  point_word_not_name: 'Từ đặt dấu chỉ không gọi tên vật',
+  review_named_not_seen: 'Không thấy rõ vật được gọi tên',
+};
+Object.assign(CODE, CODE_POINTSEQ);
+// worker narrcheck: observational narration measures.
+Object.assign(CODE, { softener_density: 'Mật độ từ rào đón', softener_stack: 'Nhiều từ rào đón trong câu', ledger_words: 'Từ cân đo', instruction_echo: 'Lặp lời hướng dẫn', too_many_things: 'Quá nhiều hình trong lời', opener_repeated: 'Lặp cách mở câu', belief_twice: 'Nhắc niềm tin ở nhiều chương' });
+
+// worker formrules: label word limit check.
+export const CODE_FORMRULES = {
+  label_too_long: 'Nhãn quá dài (tối đa ba từ)',
+};
+Object.assign(CODE, CODE_FORMRULES);
+// worker leftovers: owner decision after viewer review.
+export const LEFTOVERS_LABELS = {
+  title: 'Các điểm còn lại sau khi xem video',
+  unreviewed: 'Storyboard này chưa được xem lại.',
+  wait: 'Hãy xem các điểm còn lại trước khi cho phép xuất.',
+  accept: 'Xuất dù còn các điểm này',
+  accepted: 'Đã cho phép xuất bản storyboard này.',
+  none: 'Không còn điểm nào cần xem.',
+  stillAlt: 'Khung hình đã xem',
+  stillMissing: 'Chưa có khung hình của điểm này.',
+  rule: 'Quy tắc',
+  drawn: 'Đã vẽ',
+  tried: 'Đã thử',
+};
+Object.assign(CODE, { review_leftovers_need_owner: 'Chờ chủ dự án cho phép xuất' });
+
+// worker unifycode: both historical review spellings share one label.
+Object.assign(CODE, { review_picture_mismatch: 'Hình chưa rõ nội dung lời dẫn', review_named_not_seen: 'Hình chưa rõ nội dung lời dẫn' });
+
+// worker leftgate: the owner may allow the agent to accept review leftovers.
+AUTO_LABELS.gate.leftovers = 'Xuất dù còn điểm chưa sửa';
+AUTO_LABELS.gateShort.leftovers = 'xuất dù còn điểm chưa sửa';
+LEFTOVERS_LABELS.acceptedBy = (by) => `Đã cho phép xuất: ${by === 'human' ? 'chủ dự án' : by || 'không ghi người duyệt'}.`;

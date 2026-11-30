@@ -38,7 +38,7 @@ COMMANDS: list[tuple[str, str, str]] = [
     ("status", "bti status [project]", "Where a project stands, its visual or legacy pipeline, what blocks it, what can be done now and the next command (no project: the list of projects)."),
     ("do", "bti do <project> <action id> [--body FILE | --set key=value ...] [--wait] [--yes-cost]",
      "Call one action of the state answer. An action that is not ready is refused with its needs; one that costs runs only with --yes-cost."),
-    ("approve", "bti approve <project> <gate>", "Approve outline, narration, picks or storyboard; refused (exit 3) when the owner did not allow an agent to approve it."),
+    ("approve", "bti approve <project> <gate>", "Approve outline, narration, picks, storyboard or leftovers; refused (exit 3) when the owner did not allow an agent to approve it."),
     ("ops", "bti ops <project> picks|storyboard --file ops.json [--dry-run] [--note TEXT]",
      "Send a batch of typed operations (the command reads the current revision itself) and print the changes."),
     ("run", "bti run <project> [--until STEP] [--max-steps N] [--wait] [--yes-cost]",
@@ -268,6 +268,10 @@ def build_body(act: dict, body_file: str | None, sets: list[str], actor: str) ->
 # ----------------------------------------------------------------------------------------------------------------------- readiness
 def refuse_not_ready(ctx: Ctx, act: dict) -> int:
     needs = list(act.get("needs") or [])
+    if act.get('id') == 'export.start' and 'review_leftovers_accepted' in needs:
+        return ctx.fail(X.PERSON, 'review_leftovers_need_owner',
+                        'Export waits for the owner to inspect output/<artwork key>/review_leftovers.md.',
+                        fix='Ask the owner to review the list and allow export on the page.', needs=needs)
     if act.get("gate") and not act.get("auto_ok"):
         return ctx.fail(X.PERSON, "gate_needs_human",
                         "The gate %s is for the owner: an agent may not approve it now (automatic running is off for this project, or the owner did not allow "
@@ -390,6 +394,8 @@ def send_action(ctx: Ctx, pid: str, act: dict, make_body: Callable[[], Any], *, 
                 render: Callable[[Any], list[str]] | None = None, finish: Callable[["Ctx", str, dict], int] | None = None) -> int:
     """The one way an action is called: a spend the owner did not allow is refused first, then it must be ready, then its body is made (a
     mistyped body is exit 2), then a cost must be confirmed, then it is sent exactly as the state answer says (method and path)."""
+    if act.get('id') == 'export.start' and 'review_leftovers_accepted' in (act.get('needs') or []):
+        return refuse_not_ready(ctx, act)
     refusal = refuse_spend(ctx, act)
     if refusal is not None:
         return refusal
@@ -448,7 +454,7 @@ def cmd_approve(ctx: Ctx, a) -> int:
     pid = ctx.project(a.project)
     st = ctx.state(pid)
     gate = a.gate
-    act = find_action(st, gate + ".approve")
+    act = find_action(st, "export.accept_leftovers" if gate == "leftovers" else gate + ".approve")
     if act is None:
         rec = (st.get("approvals") or {}).get(gate)
         if rec and rec.get("stands"):

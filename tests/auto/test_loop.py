@@ -379,7 +379,7 @@ def gate_run(tmp_path, gate, issues):
     return res, t, log
 
 
-@pytest.mark.parametrize("gate", reasons.GATES)
+@pytest.mark.parametrize("gate", tuple(APPROVE))
 def test_an_error_level_issue_stops_before_the_gate_and_nothing_is_sent(tmp_path, gate):
     res, t, _ = gate_run(tmp_path, gate, [{"level": "error", "code": "no_thesis", "message": "The thesis is empty."}])
     assert (res["outcome"], res["reason"], res["gate"]) == ("needs_owner", "quality_error", gate) and posts(t) == []
@@ -428,7 +428,8 @@ def test_the_codes_of_the_lists_are_codes_the_checks_really_make():
            "picks": (root / "picks" / "doc.py").read_text(encoding="utf-8"),
            "storyboard": (root / "engine" / "storyboard.py").read_text(encoding="utf-8") + (root / "engine" / "registry.py").read_text(encoding="utf-8")
                          + (root / "engine" / "viewchecks.py").read_text(encoding="utf-8")
-                             + (root / "draft" / "review.py").read_text(encoding="utf-8")}          # fixdraft: the viewer checks are in their own module
+                             + (root / "draft" / "review.py").read_text(encoding="utf-8")          # fixdraft: the viewer checks are in their own module
+                             + (root / "visual" / "review.py").read_text(encoding="utf-8")}       # pointseq: visual viewer review codes
     for gate in reasons.GATES:
         for code in list(checks.STOPS[gate]) + list(checks.TOLERATED[gate]):
             assert re.search(r'["\']%s["\']' % code, src[gate]), (gate, code)
@@ -601,3 +602,33 @@ def test_visual_until_edit_does_not_stop_before_visual_plan(tmp_path):
     runner, _ = make_run(tmp_path, Scripted(PID, [state]), until='edit')
     result, action = runner._decide(state)
     assert result is None and action['id'] == 'visual.plan'
+
+
+def test_visual_export_leftovers_stop_for_owner_and_name_file(tmp_path):
+    a = act('export.start', 'export', ready=False, needs=['review_leftovers_accepted'])
+    st = made_state([a], done=('artwork', 'script', 'voice', 'picks', 'edit'), current='export')
+    st['pipeline'] = {'value': 'visual'}
+    res, _, _ = run_loop(tmp_path, Scripted(PID, [st]))
+    assert res['reason'] == 'review_leftovers_need_owner'
+    assert res['outcome'] == 'needs_owner' and 'review_leftovers.md' in res['detail']
+
+
+def test_leftovers_gate_accepts_and_logs_the_items(tmp_path):
+    action = act('export.accept_leftovers', 'export', gate=True, body={'base_rev': 'r'})
+    items = [{'moment': 'm1', 'finding': 'caption'}]
+    t = Scripted(PID, [made_state([action], auto=auto()), exported()],
+                 docs={'/api/projects/arn/export': {'review_leftovers': {'items': items}}},
+                 posts={action['path']: Reply(200, {})})
+    result, _, log = run_loop(tmp_path, t)
+    assert result['reason'] == 'exported'
+    assert posts(t)[0][1]['actor'] == 'agent:auto'
+    assert log.rec['steps'][0]['leftovers'] == items
+    assert log.rec['steps'][0]['leftovers_count'] == 1
+
+
+def test_leftovers_gate_refuses_when_not_allowed(tmp_path):
+    action = act('export.accept_leftovers', 'export', gate=True, auto_ok=False, body={'base_rev': 'r'})
+    t = Scripted(PID, [made_state([action], auto=auto(gates={'leftovers': False}))])
+    result, _, _ = run_loop(tmp_path, t)
+    assert result['reason'] == 'review_leftovers_need_owner'
+    assert posts(t) == []

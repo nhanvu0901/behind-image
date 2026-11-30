@@ -86,7 +86,17 @@ def narration_stats(n: Narration, outline: Outline | None = None, wps: float = W
                          "minutes": minutes(w, wps), "budget": budget,
                          "ratio": round(w / budget, 3) if budget else None})
     target = outline.target_words if outline else 0
+    softeners, ledger = voice_counts(" ".join(b.text for c in n.chapters for b in c.beats))
     return {"words": total, "minutes": minutes(total, wps), "wps": wps, "beats": sum(len(c.beats) for c in n.chapters),
             "target_words": target, "target_ratio": round(total / target, 3) if target else None,
-            "chapters": chapters,
+            "chapters": chapters, "softeners_per_1000": round(1000 * softeners / total, 1) if total else 0, "ledger_words": ledger,
             "sentence_profile": sentence_profile([b.text for c in n.chapters for b in c.beats])}
+
+# narrcheck: one vocabulary for the counters and the warnings.
+SOFTENERS = frozenset('probably could may might seems seem seemed perhaps maybe possibly possible likely unlikely suggests suggest suggested apparent apparently presumably uncertain uncertainty'.split())
+LEDGER_RE = re.compile(r"\b(?:leans?|leaning|tips?|weigh(?:s|ed)?|scales?|evidence|verdict|in our view|sides? with)\b", re.I)
+WORD_RE = re.compile(r"\b[\w]+(?:['’][\w]+)?\b")
+
+
+def voice_counts(text: str) -> tuple[int, int]:
+    return sum(w.lower() in SOFTENERS for w in WORD_RE.findall(text)), len(LEDGER_RE.findall(text))

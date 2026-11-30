@@ -7,7 +7,7 @@ import { api } from './api.js';
 import { h, kids, toast } from './util.js';
 import { describeError } from './errmsg.js';
 import { SCORECARD_LABELS, VISUAL_PAGE_LABELS as VL } from './labels.js';
-import { scorecardRows, scorecardSummaryText } from './scorecardlogic.js';
+import { scorecardRows, scorecardSummaryText, formatClock } from './scorecardlogic.js';
 import { groupComposeNotes, extractReviewFindings } from './visualedit_logic.js';
 
 function ensureCss() {
@@ -132,6 +132,7 @@ export function mountVisualEditPanels({ col, pid, scope, visual = null, storyboa
       !data.ready && !data.exists ? h('div', { class: 'muted', text: SCORECARD_LABELS.notReady }) : null,
       sc ? h('div', { class: 'muted', text: scorecardSummaryText(sc) })
         : (data.ready ? h('div', { class: 'muted', text: SCORECARD_LABELS.empty }) : null),
+      sc?.screen_audit ? h('details', null, h('summary', { text: sc.screen_audit.error ? SCORECARD_LABELS.screenAuditUnavailable : SCORECARD_LABELS.screenAudit((sc.screen_audit.items || []).length) }), ...(sc.screen_audit.items || []).map((item) => h('div', { text: `${formatClock(item.time)} · ${item.words} · ${item.thing} · ${SCORECARD_LABELS.screenAuditKind[item.kind] || item.kind}${Number.isFinite(item.value) ? ` · ${item.value} giây` : ''}` }))) : null,
       rows.length ? h('table', { class: 'ex-card ex-scorecard' },
         h('thead', null, h('tr', null,
           h('th', { text: SCORECARD_LABELS.col.metric }),

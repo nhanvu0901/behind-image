@@ -28,9 +28,10 @@ OUTCOMES = ("done", "needs_owner", "failed", "nothing_to_do", "cancelled", "limi
 STEPS = [("artwork", "Tác phẩm"), ("script", "Kịch bản"), ("voice", "Giọng đọc"), ("picks", "Chọn hình"), ("edit", "Dựng hình"), ("export", "Xuất video")]
 STEP_IDS = [s for s, _ in STEPS]
 STEP_LABEL = dict(STEPS)
-GATES = ("outline", "narration", "picks", "storyboard")
-GATE_STEP = {"outline": "script", "narration": "script", "picks": "picks", "storyboard": "edit"}
-GATE_NAME = {"outline": "dàn ý", "narration": "lời dẫn", "picks": "chọn hình", "storyboard": "storyboard"}
+GATES = ("outline", "narration", "picks", "storyboard", "leftovers")
+GATE_STEP = {"outline": "script", "narration": "script", "picks": "picks", "storyboard": "edit", "leftovers": "export"}
+GATE_NAME = {"outline": "dàn ý", "narration": "lời dẫn", "picks": "chọn hình", "storyboard": "storyboard", "leftovers": "xuất dù còn điểm chưa sửa"}
+GATE_ACTION = {"outline": "outline.approve", "narration": "narration.approve", "picks": "picks.approve", "storyboard": "storyboard.approve", "leftovers": "export.accept_leftovers"}
 KIND_VI = {"model": "để agent làm việc (gọi mô hình)", "machine_time": "chiếm máy chủ rất lâu", "paid": "tốn tiền"}
 JOB_KIND_VI = {"outline": "dàn ý", "narration": "lời dẫn", "voice": "giọng đọc", "draft": "dựng hình hoặc sửa bằng lời", "export": "xuất video", "picks": "chọn hình",
                "preview": "xem thử", "title": "viết tựa video"}      # titlestep: `title`
@@ -82,6 +83,7 @@ NEED_VI = {
 
 
 # musicstep: an empty library does not block the run.
+NEED_VI["review_leftovers_accepted"] = "bạn xem các điểm còn lại và cho phép xuất"
 NEED_VI["music_library"] = "thư viện nhạc có bản ghi dùng được"
 NEED_VI["visual_script"] = "kịch bản hình được viết xong"
 NEED_VI["visual_script_valid"] = "bạn sửa lỗi trong kịch bản hình"
@@ -147,6 +149,12 @@ REASONS: dict[str, tuple[str, str, str, str | None]] = {
         "Dừng vì storyboard bị hỏng. Hãy xem ở bước \"{step_label}\" và khôi phục bản gần nhất rồi bấm \"Chạy tự động\" lại.",
         "storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it.",
         "Ask the owner to restore the storyboard on the page (step {step}), then run again."),
+    # leftovers: this decision belongs to the owner.
+    "review_leftovers_need_owner": (
+        "needs_owner",
+        "Dừng trước khi xuất: hãy xem các điểm còn lại trong thư mục tranh và cho phép xuất ở bước Xuất video.",
+        "The owner must review output/<artwork key>/review_leftovers.md before export.",
+        "Ask the owner to inspect review_leftovers.md and allow export on the page."),
     # ---- nothing to do
     "nothing_to_do": (
         "nothing_to_do",
@@ -318,6 +326,7 @@ def samples(pid: str = "arn") -> list[dict]:
                           "issues": [{"code": "no_thesis", "level": "error", "message": "The thesis is empty.", "why": "The thesis is empty.", "why_vi": "có lỗi trong tài liệu này"}], "count": 1},
         "gate_refused": {"gate": "storyboard", "action": "storyboard.approve", "action_label": "Duyệt storyboard", "error": {"status": 422, "code": "undrawable", "detail": "x"}},
         "repair_needed": {"step": "edit", "action": "storyboard.restore", "action_label": "Khôi phục bản gần nhất"},
+        "review_leftovers_need_owner": {"step": "export", "action": "export.start"},
         "nothing_to_do": {"step": "picks", "action": "picks.approve", "action_label": "Duyệt chọn hình", "waiting_for": ["main_asset"]},
         "busy_elsewhere": {"step": "voice", "jobs_vi": "giọng đọc", "jobs_en": "voice"},
         "needs_content": {"step": "picks", "action": "picks.auto", "action_label": "Để agent chọn hình"},

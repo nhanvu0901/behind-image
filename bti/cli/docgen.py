@@ -24,7 +24,7 @@ END = "<!-- END GENERATED: {name} -->"
 SKILL_OF = {"script": "script", "voice": "voice", "picks": "picks", "edit": "storyboard", "export": "export"}
 # what a gate lets happen, from the design table (docs/design/2026-11-18-agent-first-design.html, "Cổng duyệt và chạy tự động")
 AFTER_GATE = {"outline": "writing the narration (a few minutes of a model)", "narration": "the voice (about an hour of machine time)",
-              "picks": "the visual composer, or the legacy storyboard draft (about 20 minutes of a model)", "storyboard": "the export (about 25 minutes of machine time)"}
+              "picks": "the visual composer, or the legacy storyboard draft (about 20 minutes of a model)", "storyboard": "the export (about 25 minutes of machine time)", "leftovers": "export with the remaining review findings"}
 
 
 def _cell(text: str) -> str:
@@ -65,7 +65,7 @@ def gates_table() -> str:
     from bti.editor import state_api
     rows = ["| gate | action id | route | what follows it | who approves it |", "|---|---|---|---|---|"]
     for g in auto.GATES:
-        spec = state_api.SPEC[g + ".approve"]
+        spec = state_api.SPEC[state_api.GATE_ACTION[g]]
         rows.append("| `%s` | `%s` | `%s %s` | %s | the owner on the page; an agent only when the owner turned automatic running on for the project and allowed this gate "
                     "(`auto` of `bti status`) |" % (g, spec.id, spec.method, spec.path, AFTER_GATE[g]))
     return "\n".join(rows)
@@ -79,10 +79,10 @@ def _actions_rows(specs) -> list[str]:
     return rows
 
 
-def actions_table(step: str | None = None) -> str:
+def actions_table(step: str | None = None, *, agent_skill: bool = False) -> str:
     """Every action id (or those of one pipeline step), from the catalogue of the state answer."""
     from bti.editor import state_api
-    specs = [s for s in state_api.SPECS if step is None or s.step == step]
+    specs = [s for s in state_api.SPECS if (step is None or s.step == step) and not (agent_skill and s.owner_only)]
     note = {"picks": "The visual path uses `visual.plan` and the picks gate; `picks.auto` and `picks.edit` are legacy actions.",
             "edit": "The visual path composes the approved visual script and reviews its moments; the legacy path uses a model draft and proposal. Both paths keep hand operations and the storyboard gate."}.get(step)
     return ((note + "\n\n") if note else "") + "\n".join(_actions_rows(specs))
@@ -115,7 +115,7 @@ def generated_parts() -> dict[str, dict[str, str]]:
     out: dict[str, dict[str, str]] = {"AGENTS.md": {"commands": commands_table(), "exit_codes": exit_codes_table(), "exit_mapping": exit_mapping_table(),
                                                     "gates": gates_table()}}
     for step, folder in SKILL_OF.items():
-        parts = {"actions": actions_table(step)}
+        parts = {"actions": actions_table(step, agent_skill=True)}
         if folder == "picks":
             parts["ops"] = ops_table("picks")
         if folder == "storyboard":

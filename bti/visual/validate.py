@@ -6,6 +6,7 @@ claims that cannot be decided from these inputs remain a matter for review.
 from __future__ import annotations
 
 from collections import Counter
+from bti.style_defaults import DEFAULT_STYLE
 import re
 from .helpers import cast_member, moment_words, point_is_person, show_matches
 from .schema import VALIDATOR
@@ -20,10 +21,105 @@ def _contains(text, phrase):
     return bool(b) and any(a[i:i + len(b)] == b for i in range(len(a) - len(b) + 1))
 
 
-def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
+_POINT_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from",
+    "and", "or", "as", "is", "are", "was", "were", "be", "his", "her", "its",
+    "their", "this", "that", "these", "those", "it", "they", "them", "here", "there",
+})
+
+
+def _content_tokens(text):
+    return [t for t in _tokens(text) if t not in _POINT_STOPWORDS and len(t) > 1]
+
+
+def _word_matches(a, b):
+    return (
+        a == b
+        or a + "s" == b
+        or b + "s" == a
+        or a + "es" == b
+        or b + "es" == a
+        or (a.endswith("y") and a[:-1] + "ies" == b)
+        or (b.endswith("y") and b[:-1] + "ies" == a)
+    )
+
+
+_LABEL_FILLERS = frozenset({"a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from"})
+
+
+def label_exceeds_word_limit(text: str, max_words: int = DEFAULT_STYLE["compose"]["label_max_words"]) -> bool:
+    """True when a KEY-01 label exceeds `max_words` (allowing 4-word proper names with <= 2 content words)."""
+    words = str(text or "").strip().split()
+    if len(words) <= max_words:
+        return False
+    if len(words) == max_words + 1:
+        content = [w for w in words if w.casefold() not in _LABEL_FILLERS]
+        if len(content) <= max(1, max_words - 1):
+            return False
+    return True
+
+
+def _facts_text(facts) -> str:
+    """Collect claim strings from a project's facts (dict of id->claim/obj or list of claims)."""
+    parts = []
+    if isinstance(facts, dict):
+        for val in facts.values():
+            if isinstance(val, str):
+                parts.append(val)
+            elif isinstance(val, dict) and isinstance(val.get("claim"), str):
+                parts.append(val["claim"])
+    elif isinstance(facts, list):
+        for item in facts:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("claim"), str):
+                parts.append(item["claim"])
+    return " ".join(parts)
+
+
+def _compose_cfg(style: str | dict | None = None) -> dict:
+    from bti.engine.registry import load_bundle
+    if isinstance(style, dict):
+        cfg = dict(load_bundle(style.get("id", "gae")).style.get("compose") or {})
+        cfg.update(style.get("compose") or {})
+        return cfg
+    return dict(load_bundle(style or "gae").style.get("compose") or {})
+
+
+def _shot_floor(style: str | dict | None = None) -> float:
+    return float(_compose_cfg(style)["shot_min_s"])
+
+
+def _moment_span(moment: dict, timing: dict) -> float:
+    words = timing["words"]
+    w0, w1 = moment["w0"], moment["w1"]
+    start = float(words[w0]["s"])
+    speech_end = float(words[w1 - 1]["e"])
+    if w1 < len(words):
+        slot_end = float(words[w1]["s"])
+    elif isinstance(timing.get("duration"), (int, float)):
+        slot_end = max(speech_end, float(timing["duration"]))
+    else:
+        slot_end = speech_end
+    for ch in timing.get("chapters") or []:
+        lead = ch.get("lead") if isinstance(ch, dict) else None
+        if isinstance(lead, dict) and isinstance(lead.get("start"), (int, float)):
+            ls = float(lead["start"])
+            if speech_end <= ls < slot_end:
+                slot_end = ls
+    return max(speech_end - start, slot_end - start)
+
+
+def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None) -> list[dict]:
     """Return all determinable issues without changing the supplied documents."""
     issues = []
-    def issue(rule, moment, message, path=None, subject=None, level="error"):
+    cfg = _compose_cfg(style)
+    from bti.scorecard.targets import load_targets
+    style_id = style.get("id", "gae") if isinstance(style, dict) else (style or "gae")
+    region_repeat_max = (style.get("quality") or {}).get("region_repeat_max", load_targets(style_id)["region_repeat_max"]) if isinstance(style, dict) else load_targets(style_id)["region_repeat_max"]
+    floor_s = float(cfg["shot_min_s"])
+    label_max_words = int(cfg.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
+    def issue(rule, moment, message, path=None, subject=None, level="error", **extra):
         row = {"rule": rule, "moment": moment, "message": message}
         if path is not None:
             row["path"] = path
@@ -31,6 +127,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
             row["subject"] = subject
         if level != "error":
             row["level"] = level
+        for k, v in extra.items():
+            if v is not None:
+                row[k] = v
         issues.append(row)
     shape = sorted(VALIDATOR.iter_errors(doc), key=lambda e: tuple(map(str, e.absolute_path)))
     for error in shape:
@@ -51,10 +150,10 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
                 if not all(isinstance(w, int) and not isinstance(w, bool) for w in (w0, w1)) or not 0 <= w0 < w1 <= len(words):
                     continue
                 try:
-                    _, start, end = moment_words(moment, timing)
-                    if end - start < 1.5:
+                    moment_words(moment, timing)
+                    if _moment_span(moment, timing) < floor_s - 1e-9:
                         mid = moment.get("id", "?")
-                        issue("V2", mid, f"{mid}: extend the speech span to at least 1.5 seconds.")
+                        issue("V2", mid, f"{mid}: extend the speech span to at least {floor_s:g} seconds.")
                 except (KeyError, TypeError, ValueError):
                     pass
         return issues
@@ -70,6 +169,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
     main = (picks or {}).get("main_asset")
     main_regions = (assets.get(main) or {}).get("regions", {})
     narration = " ".join(w.get("w", "") for w in words)
+    fact_claims = _facts_text(facts)
     def forbidden_text(text):
         if (text in assets or re.search(r"\b(?:DSC\d+|image\s+\d+)\b", text, re.I)
                 or re.search(r"\b[\w-]+\.[a-z0-9]{2,}\b", text, re.I)):
@@ -120,9 +220,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
             if w0 != cursor or not beat or w0 < beat.get("w0", 0) or w1 > beat.get("w1", 0):
                 issue("V1", mid, f"{mid}: start at word {cursor} and keep the range inside line {m['line']}.")
             cursor = w1
-            _, start, end = moment_words(m, timing)
-            if end - start < 1.5:
-                issue("V2", mid, f"{mid}: extend the speech span to at least 1.5 seconds.")
+            moment_words(m, timing)
+            if _moment_span(m, timing) < floor_s - 1e-9:
+                issue("V2", mid, f"{mid}: extend the speech span to at least {floor_s:g} seconds.")
         show, about = m["show"], m["about"]
         if picks is not None:
             refs = [show, *show.get('pair', [])]
@@ -176,14 +276,63 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
                     issue("V8", mid, f"{mid}: do not point at person region {region}.")
                 if picks is not None and region not in main_regions:
                     issue("V8", mid, f"{mid}: use a region present on the main painting.")
+                elif valid and w0 <= point["word"] < w1:
+                    wi = point["word"]
+                    word_text = words[wi].get("w", "")
+                    if member and member.get("kind") == "idea":
+                        issue(
+                            "V8", mid,
+                            f"{mid}: cannot point to {region} at word {word_text!r} in a moment about idea {about}. Remove the pointer or change about to the concrete thing.",
+                            code="point_word_not_name",
+                            word=wi,
+                            region=region,
+                            args={"moment": mid, "word": word_text, "region": region},
+                            fix=f"Remove the pointer to {region} from idea moment {mid}, or change the moment's subject to the concrete thing.",
+                        )
+                    else:
+                        win_tokens = [t for k in range(wi, min(w1, wi + 3)) for t in _content_tokens(words[k].get("w", ""))]
+                        holders = [c for c in cast if any(p.get("region") == region for p in c.get("shown_by", []))]
+                        ref_texts = [region.replace("_", " ")]
+                        if holders:
+                            ref_texts.extend(t for c in holders for t in (c.get("name", ""), *(c.get("also") or [])))
+                        elif picks is not None:
+                            reg_obj = main_regions.get(region) or {}
+                            ref_texts.append(reg_obj.get("label", ""))
+                        ref_tokens = [t for text in ref_texts for t in _content_tokens(text)]
+                        if (picks is not None or holders) and not (
+                            win_tokens and ref_tokens and any(_word_matches(wt, rt) for wt in win_tokens for rt in ref_tokens)
+                        ):
+                            issue(
+                                "V8", mid,
+                                f"{mid}: point word {word_text!r} (index {wi}) does not name region {region}. Move the pointer to the word naming {region}, or remove the pointer.",
+                                code="point_word_not_name",
+                                word=wi,
+                                region=region,
+                                args={"moment": mid, "word": word_text, "region": region},
+                                fix=f"Move the pointer on {mid} from word {wi} ({word_text!r}) to the word that names {region}, or remove the pointer.",
+                            )
                 issue("V8", mid, f"{mid}: verify {region} is not a person and can be framed with the shown picture.", level="review")
             texts = []
             if "read" in intent:
                 texts.append(intent["read"]["text"])
             if "labels" in intent:
-                texts.extend(label["text"] for label in intent["labels"])
+                for label in intent["labels"]:
+                    texts.append(label["text"])
+                    if "word" in label and (not valid or not w0 <= label["word"] < w1):
+                        issue("V12", mid, f"{mid}: put label word inside the moment.")
+                    if label_exceeds_word_limit(label["text"], label_max_words):
+                        word_count = len(label["text"].split())
+                        issue(
+                            "V12", mid,
+                            f"{mid}: label {label['text']!r} for {label['region']} is too long ({word_count} words; max {label_max_words}). Use the part's own short name.",
+                            code="label_too_long",
+                            region=label["region"],
+                            text=label["text"],
+                            args={"moment": mid, "region": label["region"], "text": label["text"], "words": word_count, "max_words": label_max_words},
+                            fix=f"Shorten label {label['text']!r} on {mid} ({label['region']}) to the part's own name in at most {label_max_words} words.",
+                        )
             for text in texts:
-                evidence = narration + " " + " ".join(str(value) for a in assets.values() for key, value in a.items() if key in ("caption", "title", "description"))
+                evidence = narration + " " + fact_claims + " " + " ".join(str(value) for a in assets.values() for key, value in a.items() if key in ("caption", "title", "description"))
                 if forbidden_text(text):
                     issue("V12", mid, f"{mid}: replace file or source text {text!r} with a supported label.")
                 elif not _contains(evidence, text):
@@ -209,7 +358,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None) -> list[dict]:
         elif sub and not _contains(narration, sub) and not any(_contains(str(a.get("caption", "")), sub) for a in assets.values()):
             issue("V12", None, f"{member['id']}: verify the subtitle against the narration or picture record.", subject=member["id"], level="review")
     for region, count in regions.items():
-        if count > 4:
+        if count > region_repeat_max:
             for m in doc["moments"]:
                 if m["show"] == {"region": region}:
                     issue("V10", m["id"], f"{m['id']}: {region} appears in {count} moments; choose another view or subject.", level="review")

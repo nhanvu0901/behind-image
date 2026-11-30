@@ -7,18 +7,24 @@ from bisect import bisect_right
 import re
 
 from bti import identity
-from bti.draft.camera import build_main_camera
+from bti.style_defaults import DEFAULT_STYLE
+from bti.draft.camera import (
+    build_main_camera,
+    ensure_no_one_sided_edge,
+)
 from bti.draft.inputs import canon_hash, normalize_timing
 from bti.draft import zones, assetmerge
 from bti.engine import registry
 from bti.engine import techniques  # noqa: F401 - registers renderers
-from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at
+from bti.engine.techniques.explain_over import min_read_seconds
+from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at, sharp_limit
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
 from bti.visual.helpers import sentence_for_word
+from bti.visual.validate import label_exceeds_word_limit
 
 from .schedule import schedule
-from .pointer import classify, window
+from .pointer import classify, window, dim_contains_box, ring_hits_box, box_inside_box
 
 
 def _mark_is_person(name, cast, regions):
@@ -49,7 +55,67 @@ def _mark_is_person(name, cast, regions):
     return False
 
 
-def compose(visual, timing, picks, style, current=None):
+def _label_word_indices(labels_spec, w0_bound: int, w1_bound: int, words: list[dict]) -> list[int | None]:
+    """Return per-label valid word indices inside `[w0_bound, w1_bound)` from explicit `word` fields."""
+    out: list[int | None] = []
+    for row in labels_spec:
+        wi = row.get("word")
+        if isinstance(wi, int) and not isinstance(wi, bool) and w0_bound <= wi < w1_bound and 0 <= wi < len(words):
+            out.append(wi)
+        else:
+            out.append(None)
+    return out
+
+
+def _ring_times_for_dur(dur: float, def_draw: float, def_fade: float, min_s: float, *, keep_min: bool) -> tuple[float, float, float]:
+    """Compute (draw_s, fade_s, hold_s) preserving `hold_s >= min_s` when `keep_min` and duration permits."""
+    if keep_min and dur >= min_s + 0.2 - 1e-9:
+        budget = dur - min_s
+        if budget >= def_draw + def_fade - 1e-9:
+            draw = round(def_draw, 3)
+            fade = round(def_fade, 3)
+        else:
+            scale = max(1e-6, def_draw + def_fade)
+            draw = round(max(0.1, min(def_draw, budget * def_draw / scale)), 3)
+            if draw + 0.1 > budget + 1e-9:
+                draw = round(max(0.1, budget - 0.1), 3)
+            fade = round(max(0.1, budget - draw), 3)
+        hold = round(max(0.0, min(20.0, dur - draw - fade)), 3)
+        return draw, fade, hold
+    draw = round(max(0.1, min(def_draw, dur / 3.0)), 3)
+    fade = round(max(0.1, min(def_fade, dur / 3.0)), 3)
+    hold = round(max(0.0, min(20.0, dur - draw - fade)), 3)
+    return draw, fade, hold
+
+
+def _number_room(rbox, pose, w_px: float = 1920.0, h_px: float = 1080.0):
+    """Return (inside_frame, size_share, left_avail, right_avail, top_avail, bot_avail) for a counted region."""
+    inside = box_inside_frame(rbox, *pose, tol=0)[0]
+    cx, cy, z = pose
+    bw = max(1.0, float(rbox[2] - rbox[0]))
+    bh = max(1.0, float(rbox[3] - rbox[1]))
+    scale_s = max(bw, bh) * z / h_px
+    scx = w_px / 2.0 + (0.5 * (rbox[0] + rbox[2]) - cx) * z
+    scy = h_px / 2.0 + (0.5 * (rbox[1] + rbox[3]) - cy) * z
+    hx = max(bw * 0.5 * z * 1.15, 0.006 * h_px)
+    hy = max(bh * 0.5 * z * 1.15, 0.006 * h_px)
+    gap = 0.025 * h_px
+    min_mx = 0.035 * w_px
+    min_my = 0.04 * h_px
+    left_avail = (scx - hx - gap) - min_mx
+    right_avail = (w_px - min_mx) - (scx + hx + gap)
+    top_avail = (scy - hy - gap) - min_my
+    bot_avail = (h_px - min_my) - (scy + hy + gap)
+    return inside, scale_s, left_avail, right_avail, top_avail, bot_avail
+
+
+def _number_has_room_outside(rbox, pose) -> bool:
+    """True when `rbox` is inside `pose` and leaves room on a side or above/below for NUM-01."""
+    inside, _, left_a, right_a, top_a, bot_a = _number_room(rbox, pose)
+    return inside and (max(left_a, right_a) >= 0.14 * 1920.0 or max(top_a, bot_a) >= 0.22 * 1080.0)
+
+
+def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     """Compose a storyboard and its notes from in-memory documents."""
     style_id = style.get("id", "gae") if isinstance(style, dict) else style
     bundle = registry.load_bundle(style_id)
@@ -63,6 +129,7 @@ def compose(visual, timing, picks, style, current=None):
     assets = assetmerge.merged_assets(picks["assets"], (current or {}).get("assets"), edit=False)
     for asset in assets.values():
         asset.setdefault("kind", "image")
+    main_box = box_of(assets[main], project_dir)
     entries = []
     initial_notes = []
     for m in visual["moments"]:
@@ -106,14 +173,18 @@ def compose(visual, timing, picks, style, current=None):
                     initial_notes.append({"moment": m["id"], "rule": "C7", "what": "map place not found: " + missing})
         sentence_start, sentence_end = sentence_for_word(timing, m["w0"])
         intro_end = 0.0
+        intro_start = None
         for intent in m.get("say", []):
             if "intro" in intent and cast.get(intent["intro"], {}).get("strip"):
                 subject = cast[intent["intro"]]
                 words_per_line = max(len(subject.get("name", "").split()), len(subject.get("sub", "").split()))
                 required = min(config["strip_max_s"], config["strip_line_min_s"] + config["strip_extra_word_s"] * max(0, words_per_line - config["strip_base_words"]))
-                intro_end = max(intro_end, words[intent["word"]]["s"] + required)
-        entries.append({**deepcopy(m), "show": show, "start": words[m["w0"]]["s"],
-                        "sentence_start": words[sentence_start]["s"], "sentence_end": words[sentence_end - 1]["e"], "intro_end": intro_end,
+                word_s = words[intent["word"]]["s"]
+                intro_start = word_s if intro_start is None else min(intro_start, word_s)
+                intro_end = max(intro_end, word_s + required)
+        entries.append({**deepcopy(m), "show": show, "start": words[m["w0"]]["s"], "orig_start": words[m["w0"]]["s"],
+                        "sentence_start": words[sentence_start]["s"], "sentence_end": words[sentence_end - 1]["e"],
+                        "intro_start": intro_start, "intro_end": intro_end,
                         "min_duration": config["device_min_s"] if any("read" in it or "number" in it for it in m.get("say", [])) else config["shot_min_s"]})
     opening = zones.opening_span(timing.get("chapters") or [], words)
     if entries:
@@ -136,7 +207,8 @@ def compose(visual, timing, picks, style, current=None):
     for group_index, group in groups.items():
         boundary = barriers[group_index] if group_index < len(barriers) else timing["duration"]
         scheduled, segment_notes = schedule(group, boundary, floor=config["shot_min_s"],
-                                            borrowed_floor=config["borrowed_min_s"])
+                                            borrowed_floor=config["borrowed_min_s"],
+                                            borrow_max=config.get("shot_borrow_s", config.get("pointer_early_s", 0.7)))
         if scheduled:
             scheduled[-1]["_segment_end"] = boundary
         entries.extend(scheduled)
@@ -149,8 +221,12 @@ def compose(visual, timing, picks, style, current=None):
             yield member
             stack.extend(reversed(member.get("joined", [])))
 
-    # Reserve space for each point group by moving the following cut only
-    # within the next shot's floor and the surrounding program segment.
+    # Reserve space for each point group or KEY-01 labels by moving the
+    # following cut only within the next shot's floor and program segment.
+    ring_defaults = bundle.param_defaults("AN-01")
+    list_member_s = config["pointer_min_s"] + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
+    main_regions_early = assets[main].get("regions", {})
+    label_max_words = int(config.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
     for i, entry in enumerate(entries):
         if i + 1 >= len(entries):
             continue
@@ -166,15 +242,41 @@ def compose(visual, timing, picks, style, current=None):
         for member in members(entry):
             for intent in member.get("say", []):
                 points = intent.get("point") or []
-                if not points:
-                    continue
-                times = [words[p["word"]]["s"] for p in points]
-                _, sentence_end = sentence_for_word(timing, points[0]["word"])
-                span = window(times, entry["start"], end_now, words[sentence_end - 1]["e"], hard_end, config)
-                if span and span[1] > end_now + 1e-9:
-                    entries[i + 1]["start"] = span[1]
-                    end_now = span[1]
-                    notes.append({"moment": member["id"], "rule": "C6", "what": "following cut moved later for pointer group"})
+                if points:
+                    times = [words[p["word"]]["s"] for p in points]
+                    _, sentence_end = sentence_for_word(timing, points[0]["word"])
+                    sent_end_t = float(words[sentence_end - 1]["e"])
+                    span = window(
+                        times, entry["start"], end_now, sent_end_t, hard_end, config,
+                        list_member_s=list_member_s if len(points) > 1 else None,
+                    )
+                    if span and span[1] > end_now + 1e-9:
+                        entries[i + 1]["start"] = span[1]
+                        end_now = span[1]
+                        msg = (
+                            "following cut moved later past sentence so last ring holds %.1fs" % config["pointer_min_s"]
+                            if len(points) > 1 and span[1] > sent_end_t + 1e-6
+                            else "following cut moved later for pointer group"
+                        )
+                        notes.append({"moment": member["id"], "rule": "C6", "what": msg})
+                labels_spec = intent.get("labels") or []
+                if labels_spec:
+                    kept_spec = [
+                        row for row in labels_spec
+                        if row.get("region") in main_regions_early and not label_exceeds_word_limit(row.get("text", ""), label_max_words)
+                    ]
+                    word_idxs = _label_word_indices(kept_spec, member["w0"], member["w1"], words) if kept_spec else []
+                    pairs = [(idx, wi) for idx, wi in enumerate(word_idxs) if wi is not None]
+                    if pairs:
+                        last_idx, last_wi = max(pairs, key=lambda pair: (pair[1], pair[0]))
+                        _, sent_end_idx = sentence_for_word(timing, last_wi)
+                        sent_end_t = float(words[sent_end_idx - 1]["e"])
+                        needed_end = max(sent_end_t, float(words[last_wi]["s"]) + min_read_seconds(kept_spec[last_idx].get("text", "")) + 0.8)
+                        if needed_end > end_now + 1e-9 and hard_end > end_now + 1e-9:
+                            new_end = min(hard_end, needed_end)
+                            entries[i + 1]["start"] = new_end
+                            end_now = new_end
+                            notes.append({"moment": member["id"], "rule": "C7", "what": "following cut moved later for labels"})
 
     def safe_sub(subject, moment_id):
         sub = subject.get("sub", "")
@@ -186,6 +288,48 @@ def compose(visual, timing, picks, style, current=None):
 
     tm = Timing(timing)
     cast = {c["id"]: c for c in visual.get("cast", [])}
+    main_regions_all = assets[main].get("regions", {})
+
+    def _toks(text):
+        return re.findall(r"[^\W_]+", str(text or "").casefold(), re.UNICODE)
+
+    def _find_cast_word(member, m_item):
+        w0_idx, w1_idx = m_item["w0"], m_item["w1"]
+        span_toks = [_toks(words[k].get("w", "")) for k in range(w0_idx, w1_idx)]
+        flat = [(k, t) for k, ts in enumerate(span_toks, start=w0_idx) for t in ts]
+        for alias in [member.get("name", ""), *(member.get("also") or [])]:
+            ptoks = _toks(alias)
+            if not ptoks:
+                continue
+            for idx in range(len(flat) - len(ptoks) + 1):
+                if [t for _, t in flat[idx:idx + len(ptoks)]] == ptoks:
+                    return flat[idx][0]
+        return None
+
+    named_events = []
+    for m_item in visual["moments"]:
+        for it in m_item.get("say", []):
+            for pt in it.get("point", []):
+                if pt.get("region") in main_regions_all and 0 <= pt.get("word", -1) < len(words):
+                    named_events.append((pt["region"], float(words[pt["word"]]["s"]), m_item["id"]))
+        m_show = m_item.get("show") or {}
+        if isinstance(m_show, dict) and m_show.get("region") in main_regions_all:
+            about_member = cast.get(m_item.get("about"))
+            wi = _find_cast_word(about_member, m_item) if about_member else None
+            if wi is None:
+                wi = m_item["w0"]
+            named_events.append((m_show["region"], float(words[wi]["s"]), m_item["id"]))
+        for member in cast.values():
+            if member.get("kind") not in ("person", "place", "work", "thing"):
+                continue
+            wi = _find_cast_word(member, m_item)
+            if wi is None:
+                continue
+            for where in member.get("shown_by") or []:
+                rname = where.get("region") if isinstance(where, dict) else None
+                if rname in main_regions_all:
+                    named_events.append((rname, float(words[wi]["s"]), m_item["id"]))
+
     shots = []
     prev, prev_region = None, None
     ring_counts = {}
@@ -284,38 +428,290 @@ def compose(visual, timing, picks, style, current=None):
                               "at": last["at"], "draw_s": max(0.2, min(1.0, end - start - last["at"]))})
             params.update(places=places, route=route, region_iso=[], region_label="", sea_names=False)
         if key == main and tid not in ("LAY-01", "MAP-01"):
-            camera_asset, camera_region, camera_from = asset, region, moment.get("from")
-            point_names = [point["region"] for item in list(members(moment))
-                           for intent in item.get("say", []) for point in intent.get("point", [])]
+            all_members = list(members(moment))
             regions = asset.get("regions", {})
-            if len(point_names) > 1 and all(name in regions for name in point_names):
-                boxes = [regions[name] for name in point_names]
-                x0 = min(r["x"] - r.get("rx", 0) for r in boxes)
-                x1 = max(r["x"] + r.get("rx", 0) for r in boxes)
-                y0 = min(r["y"] - r.get("ry", 0) for r in boxes)
-                y1 = max(r["y"] + r.get("ry", 0) for r in boxes)
-                camera_asset = deepcopy(asset)
-                camera_asset.setdefault("regions", {})["_compose_union"] = {"x": (x0+x1)/2, "y": (y0+y1)/2,
-                                                                             "rx": max(1, (x1-x0)/2), "ry": max(1, (y1-y0)/2)}
-                camera_region, camera_from = "_compose_union", None
-                notes.append({"moment": moment["id"], "rule": "C3", "what": "framed the union of listed point targets"})
-            params["camera"] = build_main_camera(tid, camera_region, camera_from, camera_asset, None, prev, start, end, tm=tm, prev_region=prev_region)
-            if region and asset.get("width") and asset.get("height"):
+            point_names = list(dict.fromkeys(
+                point["region"] for item in all_members
+                for intent in item.get("say", []) for point in intent.get("point", [])
+                if point.get("region") in regions
+            ))
+            show_regions = list(dict.fromkeys(
+                item["show"]["region"] for item in all_members
+                if isinstance(item.get("show"), dict) and item["show"].get("region") in regions
+            ))
+            point_word_times = {}
+            for item in all_members:
+                for intent in item.get("say", []):
+                    for pt in intent.get("point", []):
+                        rname = pt.get("region")
+                        if rname in regions:
+                            wt = max(start, min(end, float(words[pt["word"]]["s"])))
+                            point_word_times.setdefault(rname, []).append(wt)
+
+            def _naming_hints(target_reg):
+                if not target_reg:
+                    return None
+                if target_reg == "_compose_union" or len(all_members) > 1 or target_reg in show_regions:
+                    times = [t for rname in point_names for t in point_word_times.get(rname, [])]
+                else:
+                    times = list(point_word_times.get(target_reg, []))
+                if not times:
+                    return None
+                return [{"technique": "AN-01", "params": {"at": target_reg}, "start": {"t": min(times)}}]
+
+            def _apply_fill_raise(cam_keys, cam_asset, cam_region):
+                if cam_region and asset.get("width") and asset.get("height"):
+                    w, h = float(asset["width"]), float(asset["height"])
+                    box = main_box or box_of(asset) or (0, 0, w, h)
+                    fill_zoom = max(1920 / (box[2] - box[0]), 1080 / (box[3] - box[1]))
+                    raised = False
+                    for frame in cam_keys:
+                        if frame["zoom"] < fill_zoom:
+                            target = cam_asset.get("regions", {}).get(cam_region, {})
+                            cx, cy, zoom = fit_frame_to_box(target.get("x", frame["cx"]), target.get("y", frame["cy"]), fill_zoom, w, h, box, z_cap=fill_zoom)
+                            frame.update(cx=cx, cy=cy, zoom=zoom)
+                            raised = True
+                    if raised:
+                        notes.append({"moment": moment["id"], "rule": "C3", "what": "raised region zoom to fill the frame; a small source may look softer"})
+                return cam_keys
+
+            def _camera_holds_regions(cam_keys, target_regions, check_times):
+                if not cam_keys:
+                    return False
+                resolved_keys = [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in cam_keys]
+                for rname in target_regions:
+                    rbox = region_point_box(regions.get(rname))
+                    if not rbox:
+                        return False
+                    for t_chk in check_times.get(rname, [(start + end) / 2.0]):
+                        if not box_inside_frame(rbox, *camera_at(resolved_keys, t_chk), tol=0)[0]:
+                            return False
+                return True
+
+            label_names = list(dict.fromkeys(
+                lb["region"]
+                for item in all_members
+                for intent in item.get("say", [])
+                for lb in intent.get("labels", [])
+                if lb.get("region") in regions and not label_exceeds_word_limit(lb.get("text", ""), label_max_words)
+            ))
+            number_names = list(dict.fromkeys(
+                item["show"]["region"]
+                for item in all_members
+                if any("number" in it for it in item.get("say", []))
+                and isinstance(item.get("show"), dict) and item["show"].get("region") in regions
+            ))
+
+            def _enforce_number_region_frame(cam_keys):
+                if not number_names or not cam_keys or not asset.get("width") or not asset.get("height"):
+                    return cam_keys
                 w, h = float(asset["width"]), float(asset["height"])
-                box = box_of(asset) or (0, 0, w, h)
-                fill_zoom = max(1920 / (box[2] - box[0]), 1080 / (box[3] - box[1]))
-                raised = False
-                for frame in params["camera"]:
-                    if frame["zoom"] < fill_zoom:
-                        target = camera_asset.get("regions", {}).get(camera_region, {})
-                        cx, cy, zoom = fit_frame_to_box(target.get("x", frame["cx"]), target.get("y", frame["cy"]), fill_zoom, w, h, box, z_cap=fill_zoom)
-                        frame.update(cx=cx, cy=cy, zoom=zoom)
-                        raised = True
-                if raised:
-                    notes.append({"moment": moment["id"], "rule": "C3", "what": "raised region zoom to fill the frame; a small source may look softer"})
+                pbox = main_box or (0.0, 0.0, w, h)
+                n_boxes = [(rn, region_point_box(regions[rn])) for rn in number_names]
+                n_boxes = [(rn, b) for rn, b in n_boxes if b]
+                if not n_boxes:
+                    return cam_keys
+                min_s = float(config.get("label_part_min_size", 0.06))
+                z_cap = sharp_limit(w, h)
+                fill_zoom = max(1920.0 / max(1.0, pbox[2] - pbox[0]), 1080.0 / max(1.0, pbox[3] - pbox[1]))
+                ux0 = min(b[0] for _, b in n_boxes)
+                uy0 = min(b[1] for _, b in n_boxes)
+                ux1 = max(b[2] for _, b in n_boxes)
+                uy1 = max(b[3] for _, b in n_boxes)
+                ubw, ubh = max(1.0, ux1 - ux0), max(1.0, uy1 - uy0)
+                end_pose = (float(cam_keys[-1]["cx"]), float(cam_keys[-1]["cy"]), float(cam_keys[-1]["zoom"]))
+                end_z = end_pose[2]
+                min_side = min(max(b[2] - b[0], b[3] - b[1]) for _, b in n_boxes)
+                s_min = min_side * end_z / 1080.0
+                if s_min < min_s - 1e-6:
+                    z_need = min_s * 1080.0 / max(1.0, min_side)
+                    z_fit = max(0.68 * 1920.0 / ubw, 0.68 * 1080.0 / ubh)
+                    z_target = min(z_cap, max(z_fit, z_need) if ubw * z_need <= 0.72 * 1920.0 or ubh * z_need <= 0.72 * 1080.0 else z_need)
+                    if z_target > end_z + 1e-4:
+                        pose_new = fit_frame_to_box(0.5 * (ux0 + ux1), 0.5 * (uy0 + uy1), z_target, w, h, pbox, z_cap=z_cap)
+                        if all(_number_has_room_outside(b, pose_new) for _, b in n_boxes):
+                            cam_keys = deepcopy(cam_keys)
+                            if len(cam_keys) >= 2 and float(cam_keys[0]["zoom"]) * min_side / 1080.0 < min_s - 1e-6:
+                                s_pose = fit_frame_to_box(pose_new[0], pose_new[1], max(float(cam_keys[0]["zoom"]), pose_new[2] / 1.06), w, h, pbox, z_cap=z_cap)
+                                if all(_number_has_room_outside(b, s_pose) for _, b in n_boxes):
+                                    cam_keys[0].update(cx=s_pose[0], cy=s_pose[1], zoom=s_pose[2])
+                            cam_keys[-1].update(cx=pose_new[0], cy=pose_new[1], zoom=pose_new[2])
+                            notes.append({"moment": moment["id"], "rule": "C3", "what": "raised zoom to %.4f so counted region stays legible for number" % pose_new[2]})
+                elif not all(_number_has_room_outside(b, end_pose) for _, b in n_boxes):
+                    z_room_h = 0.68 * 1920.0 / ubw
+                    z_room_v = 0.68 * 1080.0 / ubh
+                    z_room = max(fill_zoom, min(end_z, max(z_room_h, z_room_v)))
+                    if z_room < end_z - 1e-4 and min_side * z_room / 1080.0 >= min_s - 1e-6:
+                        pose_r = fit_frame_to_box(0.5 * (ux0 + ux1), 0.5 * (uy0 + uy1), z_room, w, h, pbox, z_cap=z_cap)
+                        if all(_number_has_room_outside(b, pose_r) for _, b in n_boxes):
+                            cam_keys = deepcopy(cam_keys)
+                            cam_keys[-1].update(cx=pose_r[0], cy=pose_r[1], zoom=pose_r[2])
+                            if len(cam_keys) >= 2 and not all(_number_has_room_outside(b, (float(cam_keys[0]["cx"]), float(cam_keys[0]["cy"]), float(cam_keys[0]["zoom"]))) for _, b in n_boxes):
+                                s_pose = fit_frame_to_box(pose_r[0], pose_r[1], min(float(cam_keys[0]["zoom"]), z_room), w, h, pbox, z_cap=z_cap)
+                                if all(_number_has_room_outside(b, s_pose) for _, b in n_boxes):
+                                    cam_keys[0].update(cx=s_pose[0], cy=s_pose[1], zoom=s_pose[2])
+                            notes.append({"moment": moment["id"], "rule": "C3", "what": "widened frame to %.4f so number fits outside counted region" % pose_r[2]})
+                return cam_keys
+
+            def _enforce_label_part_size(cam_keys):
+                if not label_names or not cam_keys or not asset.get("width") or not asset.get("height"):
+                    return cam_keys
+                w, h = float(asset["width"]), float(asset["height"])
+                pbox = main_box or (0.0, 0.0, w, h)
+                l_boxes = [region_point_box(regions[rn]) for rn in label_names]
+                l_boxes = [b for b in l_boxes if b]
+                if not l_boxes:
+                    return cam_keys
+                min_side = min(max(b[2] - b[0], b[3] - b[1]) for b in l_boxes)
+                min_s = float(config.get("label_part_min_size", 0.06))
+                end_z = float(cam_keys[-1]["zoom"])
+                s_min = min_side * end_z / 1080.0
+                if s_min >= min_s - 1e-6:
+                    return cam_keys
+                ux0 = min(b[0] for b in l_boxes)
+                uy0 = min(b[1] for b in l_boxes)
+                ux1 = max(b[2] for b in l_boxes)
+                uy1 = max(b[3] for b in l_boxes)
+                z_cap = sharp_limit(w, h)
+                z_need = min_s * 1080.0 / max(1.0, min_side)
+                z_fit = min(0.84 * 1920.0 / max(1.0, ux1 - ux0), 0.84 * 1080.0 / max(1.0, uy1 - uy0))
+                z_target = min(z_cap, z_fit, z_need)
+                if z_target > end_z + 1e-4:
+                    pose_new = fit_frame_to_box(0.5 * (ux0 + ux1), 0.5 * (uy0 + uy1), z_target, w, h, pbox, z_cap=z_cap)
+                    if all(box_inside_frame(b, *pose_new, tol=0)[0] for b in l_boxes):
+                        cam_keys = deepcopy(cam_keys)
+                        if len(cam_keys) >= 3:
+                            arr_pose = fit_frame_to_box(pose_new[0], pose_new[1], max(end_z, pose_new[2] / 1.04), w, h, pbox, z_cap=z_cap)
+                            if all(box_inside_frame(b, *arr_pose, tol=0)[0] for b in l_boxes):
+                                cam_keys[1].update(cx=arr_pose[0], cy=arr_pose[1], zoom=arr_pose[2])
+                        elif len(cam_keys) == 2 and float(cam_keys[0]["zoom"]) < pose_new[2] / 1.10:
+                            start_pose = fit_frame_to_box(pose_new[0], pose_new[1], max(float(cam_keys[0]["zoom"]), pose_new[2] / 1.08), w, h, pbox, z_cap=z_cap)
+                            if all(box_inside_frame(b, *start_pose, tol=0)[0] for b in l_boxes):
+                                cam_keys[0].update(cx=start_pose[0], cy=start_pose[1], zoom=start_pose[2])
+                        cam_keys[-1].update(cx=pose_new[0], cy=pose_new[1], zoom=pose_new[2])
+                        notes.append({"moment": moment["id"], "rule": "C3", "what": "raised zoom to %.4f so labelled parts stay legible (>= %.0f%% height)" % (pose_new[2], min_s * 100.0)})
+                        s_min = min_side * pose_new[2] / 1080.0
+                if s_min < min_s - 1e-4:
+                    notes.append({"moment": moment["id"], "rule": "C3", "what": "smallest labelled part is %.1f%% of frame height within union and zoom limits" % (s_min * 100.0)})
+                return cam_keys
+
+            chosen_region = region
+            if len(all_members) > 1:
+                needed = list(dict.fromkeys(r for r in show_regions + point_names + label_names if r in regions))
+                check_times = {}
+                for item in all_members:
+                    m_s = max(start, float(words[item["w0"]]["s"]))
+                    m_e = min(end, float(words[item["w1"] - 1]["e"]))
+                    m_mid = (m_s + m_e) / 2.0 if m_e >= m_s else (start + end) / 2.0
+                    sreg = item.get("show", {}).get("region") if isinstance(item.get("show"), dict) else None
+                    if sreg in regions:
+                        check_times.setdefault(sreg, []).extend([m_mid, max(start, m_e)])
+                    for intent in item.get("say", []):
+                        for pt in intent.get("point", []):
+                            if pt.get("region") in regions:
+                                wt = max(start, min(end, float(words[pt["word"]]["s"])))
+                                check_times.setdefault(pt["region"], []).append(wt)
+                        for lb in intent.get("labels", []):
+                            if lb.get("region") in regions:
+                                check_times.setdefault(lb["region"], []).extend([m_mid, max(start, m_e)])
+                member_ids = ", ".join(m["id"] for m in all_members)
+                if len(needed) > 1:
+                    boxes = [regions[name] for name in needed]
+                    x0 = min(r["x"] - r.get("rx", 0) for r in boxes)
+                    x1 = max(r["x"] + r.get("rx", 0) for r in boxes)
+                    y0 = min(r["y"] - r.get("ry", 0) for r in boxes)
+                    y1 = max(r["y"] + r.get("ry", 0) for r in boxes)
+                    union_asset = deepcopy(asset)
+                    union_asset.setdefault("regions", {})["_compose_union"] = {
+                        "x": (x0 + x1) / 2, "y": (y0 + y1) / 2,
+                        "rx": max(1, (x1 - x0) / 2), "ry": max(1, (y1 - y0) / 2),
+                    }
+                    cam_ok = False
+                    for try_prev in (prev, None):
+                        cand_keys = build_main_camera(tid, "_compose_union", None, union_asset, main_box, try_prev, start, end, overlays=_naming_hints("_compose_union"), tm=tm, prev_region=None)
+                        cand_keys = _apply_fill_raise(cand_keys, union_asset, "_compose_union")
+                        if _camera_holds_regions(cand_keys, needed, check_times):
+                            params["camera"] = cand_keys
+                            chosen_region = None
+                            notes.append({"moment": moment["id"], "rule": "C3", "what": f"framed the union of joined moments ({member_ids})"})
+                            cam_ok = True
+                            break
+                    if not cam_ok:
+                        def _area(rname):
+                            b = region_point_box(regions.get(rname))
+                            return ((b[2] - b[0]) * (b[3] - b[1])) if b else float("inf")
+                        union_box = (x0, y0, x1, y1)
+                        candidates = sorted(
+                            (rn for rn in regions if rn not in needed),
+                            key=lambda rn: (
+                                0 if (region_point_box(regions[rn]) and region_point_box(regions[rn])[0] <= union_box[0] + 1e-6
+                                      and region_point_box(regions[rn])[1] <= union_box[1] + 1e-6
+                                      and region_point_box(regions[rn])[2] >= union_box[2] - 1e-6
+                                      and region_point_box(regions[rn])[3] >= union_box[3] - 1e-6) else 1,
+                                _area(rn),
+                            ),
+                        )
+                        for cand in candidates:
+                            for try_prev in (prev, None):
+                                cand_keys = build_main_camera(tid, cand, None, asset, main_box, try_prev, start, end, overlays=_naming_hints(cand), tm=tm, prev_region=prev_region if try_prev is not None else None)
+                                cand_keys = _apply_fill_raise(cand_keys, asset, cand)
+                                if _camera_holds_regions(cand_keys, needed, check_times):
+                                    params["camera"] = cand_keys
+                                    chosen_region = cand
+                                    slots["image"]["region"] = cand
+                                    notes.append({"moment": moment["id"], "rule": "C3", "what": f"used wider recorded view {cand} to keep joined moments visible ({member_ids})"})
+                                    cam_ok = True
+                                    break
+                            if cam_ok:
+                                break
+                    if not cam_ok:
+                        params["camera"] = build_main_camera(tid, None, None, asset, main_box, prev, start, end, tm=tm, prev_region=None)
+                        chosen_region = None
+                        slots["image"].pop("region", None)
+                        notes.append({"moment": moment["id"], "rule": "C3", "what": f"used whole painting view because joined moments' union could not be framed legibly ({member_ids})"})
+                elif any("whole" in item.get("show", {}) for item in all_members) and region:
+                    params["camera"] = build_main_camera(tid, None, None, asset, main_box, prev, start, end, tm=tm, prev_region=None)
+                    chosen_region = None
+                    slots["image"].pop("region", None)
+                    notes.append({"moment": moment["id"], "rule": "C3", "what": f"used whole painting view for joined moments ({member_ids})"})
+                else:
+                    cam_reg = show_regions[0] if show_regions else None
+                    if cam_reg and cam_reg != region:
+                        slots["image"]["region"] = cam_reg
+                    cam_keys = build_main_camera(tid, cam_reg, moment.get("from"), asset, main_box, prev, start, end, overlays=_naming_hints(cam_reg), tm=tm, prev_region=prev_region)
+                    params["camera"] = _apply_fill_raise(cam_keys, asset, cam_reg)
+                    chosen_region = cam_reg
+            else:
+                camera_asset, camera_region, camera_from = asset, region, moment.get("from")
+                union_targets = list(dict.fromkeys(point_names + label_names))
+                if len(union_targets) > 1 and all(name in regions for name in union_targets):
+                    boxes = [regions[name] for name in union_targets]
+                    x0 = min(r["x"] - r.get("rx", 0) for r in boxes)
+                    x1 = max(r["x"] + r.get("rx", 0) for r in boxes)
+                    y0 = min(r["y"] - r.get("ry", 0) for r in boxes)
+                    y1 = max(r["y"] + r.get("ry", 0) for r in boxes)
+                    camera_asset = deepcopy(asset)
+                    camera_asset.setdefault("regions", {})["_compose_union"] = {"x": (x0+x1)/2, "y": (y0+y1)/2,
+                                                                                 "rx": max(1, (x1-x0)/2), "ry": max(1, (y1-y0)/2)}
+                    camera_region = "_compose_union"
+                    camera_from = moment.get("from") if label_names and not point_names else None
+                    notes.append({"moment": moment["id"], "rule": "C3", "what": "framed the union of labelled parts" if label_names else "framed the union of listed point targets"})
+                cam_keys = build_main_camera(tid, camera_region, camera_from, camera_asset, main_box, prev, start, end, overlays=_naming_hints(camera_region), tm=tm, prev_region=prev_region)
+                params["camera"] = _apply_fill_raise(cam_keys, camera_asset, camera_region)
+                chosen_region = region
+            if label_names:
+                params["camera"] = _enforce_label_part_size(params["camera"])
+            if number_names:
+                params["camera"] = _enforce_number_region_frame(params["camera"])
+            if params.get("camera") and asset.get("width") and asset.get("height"):
+                pbox_edge = main_box or (0.0, 0.0, float(asset["width"]), float(asset["height"]))
+                cam_clean, edge_fixed = ensure_no_one_sided_edge(params["camera"], pbox_edge)
+                if edge_fixed:
+                    params["camera"] = cam_clean
+                    notes.append({"moment": moment["id"], "rule": "C3", "what": "adjusted camera path to keep every frame inside the painting or symmetrically on the matte"})
             last = params["camera"][-1]
             prev = (last["cx"], last["cy"], last["zoom"])
-            prev_region = region
+            prev_region = chosen_region
         else:
             prev, prev_region = None, None
         shot = {"id": "s_" + moment["id"], "moment": moment["id"], "start": {"t": start},
@@ -355,12 +751,12 @@ def compose(visual, timing, picks, style, current=None):
                                      "dur": round(duration, 3), "locked": False, "source": "agent", "note": ""})
             return True
 
-        pointer_groups = []
         read_regions = ({intent["read"]["region"] for member in members(moment)
                          for intent in member.get("say", []) if "read" in intent
                          and intent["read"]["region"] in assets[main].get("regions", {})}
                         if key == main and tid not in ("LAY-01", "MAP-01") else set())
-        for item in list(members(moment)):
+        all_shot_members = list(members(moment))
+        for item in all_shot_members:
             intents = list(item.get("say", []))
             for intent in intents:
                 if "intro" in intent:
@@ -393,66 +789,7 @@ def compose(visual, timing, picks, style, current=None):
                     else:
                         notes.append({"moment": item["id"], "rule": "C4", "what": "intro could not fit or its cast member has no strip"})
                 elif "point" in intent:
-                    points = intent["point"]
-                    if not points:
-                        continue
-                    _, sent_end = sentence_for_word(timing, points[0]["word"])
-                    span = window([words[p["word"]]["s"] for p in points], start, end, words[sent_end - 1]["e"], end, config)
-                    if span is None:
-                        for point in points:
-                            notes.append({"moment": item["id"], "rule": "C6", "what": "point " + point["region"] + " omitted: group cannot fit within shot or program boundary", "region": point["region"], "reason": "timing"})
-                        continue
-                    starts, pointer_end = span
-                    group_before = len(shot["overlays"])
-                    counts_before = dict(ring_counts)
-                    for point, pointer_at in zip(points, starts):
-                        name = point["region"]
-                        if name in read_regions:
-                            notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: reading box identifies the region", "region": name, "reason": "read"})
-                            continue
-                        reg = assets[main].get("regions", {}).get(name, {})
-                        keys = shot["params"].get("camera", []) if key == main else []
-                        at = words[point["word"]]["s"]
-                        if not keys:
-                            notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: outside main painting frame", "region": name, "reason": "outside"})
-                            continue
-                        resolved = [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in keys]
-                        pose = camera_at(resolved, at)
-                        box = region_point_box(reg)
-                        on_person = _mark_is_person(name, list(cast.values()), assets[main].get("regions", {}))
-                        form, size = classify(box, pose, on_person, config)
-                        if form in ("outside", "person", "fills"):
-                            notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: " + form, "region": name, "reason": form, "size": size})
-                            continue
-                        if ring_counts.get(name, 0) >= config["ring_region_max"]:
-                            notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: region already pointed to twice", "region": name, "reason": "repeat"})
-                            continue
-                        at = pointer_at
-                        rx, ry = (box[2] - box[0]) / 2, (box[3] - box[1]) / 2
-                        if form == "ring":
-                            radius = max(5, config["ring_min_frame_width"] * 1920 / pose[2], config["pointer_ring_margin"] * math.hypot(rx, ry))
-                            defaults = bundle.param_defaults("AN-01")
-                            hold = max(0, min(20, pointer_end - at - defaults["draw_s"] - defaults["fade_s"]))
-                            draw = max(0.1, min(defaults["draw_s"], (pointer_end - at) / 3))
-                            fade = max(0.1, min(defaults["fade_s"], (pointer_end - at) / 3))
-                            hold = max(0, min(20, pointer_end - at - draw - fade))
-                            made = overlay("AN-01", {"at": name, "radius": radius, "color": "#ffffff", "draw_s": draw, "fade_s": fade, "hold_s": hold}, at, pointer_end - at)
-                        else:
-                            made = overlay("X-HI-01", {"at": name, "rx": max(5, rx * config["pointer_dim_margin"]), "ry": max(5, ry * config["pointer_dim_margin"]),
-                                                       "shape": "rect" if max(rx, ry) > config["pointer_dim_aspect"] * min(rx, ry) else "ellipse",
-                                                       "surround_floor": bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2),
-                                                       "hold_s": None}, at, pointer_end - at)
-                        if made:
-                            ring_counts[name] = ring_counts.get(name, 0) + 1
-                    if len(shot["overlays"]) - group_before != len(points):
-                        del shot["overlays"][group_before:]
-                        ring_counts.clear()
-                        ring_counts.update(counts_before)
-                        if len(points) > 1:
-                            for point in points:
-                                notes.append({"moment": item["id"], "rule": "C6", "what": "point " + point["region"] + " omitted: another group member could not be drawn", "region": point["region"], "reason": "group"})
-                    else:
-                        pointer_groups.append((item["id"], list(shot["overlays"][group_before:])))
+                    continue
                 elif "read" in intent and key == main and tid not in ("LAY-01", "MAP-01"):
                     data = intent["read"]
                     if data["region"] not in assets[main].get("regions", {}):
@@ -461,42 +798,356 @@ def compose(visual, timing, picks, style, current=None):
                     overlay("DOC-01", {"lit": [{"ref": data["region"], "box": "", "at": 0, "hold_s": 0}],
                                        "reading": data["text"], "original": "", "reading_at": 0}, start, end - start)
                 elif "labels" in intent and key == main and tid not in ("LAY-01", "MAP-01"):
+                    main_regs_lbl = assets[main].get("regions", {})
                     labels = []
+                    kept_raw = []
                     for label in intent["labels"]:
                         if len(label["text"]) > 60 or len(labels) >= 12:
                             notes.append({"moment": item["id"], "rule": "C7", "what": "label omitted: text or label count exceeds the engine limit"})
-                        elif label["region"] not in assets[main].get("regions", {}):
+                        elif label["region"] not in main_regs_lbl:
                             notes.append({"moment": item["id"], "rule": "C7", "what": "label omitted: region " + label["region"] + " is missing"})
+                        elif label_exceeds_word_limit(label["text"], label_max_words):
+                            notes.append({"moment": item["id"], "rule": "C7", "what": "label omitted: longer than three words (label_too_long)"})
                         else:
+                            kept_raw.append(label)
                             labels.append({"text": label["text"], "ref": label["region"], "side": "auto", "at": 0, "style": "italic"})
                     if labels:
-                        overlay("KEY-01", {"labels": labels}, start, end - start)
+                        word_idxs = _label_word_indices(kept_raw, 0, len(words), words)
+                        timed = [(idx, wi) for idx, wi in enumerate(word_idxs) if wi is not None and start - 1e-6 <= float(words[wi]["s"]) < end - 0.1]
+                        if timed:
+                            last_idx, last_wi = max(timed, key=lambda pair: (pair[1], pair[0]))
+                            last_w = float(words[last_wi]["s"])
+                            last_text = kept_raw[last_idx]["text"]
+                            _, sent_end_idx = sentence_for_word(timing, last_wi)
+                            sent_end_t = float(words[sent_end_idx - 1]["e"])
+                            ov_end = min(end, max(sent_end_t, last_w + min_read_seconds(last_text) + 0.8))
+                            if len(timed) == len(labels):
+                                first_w = min(float(words[wi]["s"]) for _, wi in timed)
+                                ov_start = max(start, min(first_w - 0.5, ov_end - 2.5))
+                            else:
+                                ov_start = start
+                            if ov_end - ov_start < 2.5 - 1e-6 and end - start >= 2.5 - 1e-6:
+                                ov_start = max(start, ov_end - 2.5)
+                            for row, wi in zip(labels, word_idxs):
+                                if wi is not None and start - 1e-6 <= float(words[wi]["s"]) < end - 0.1:
+                                    row["at"] = round(max(0.0, float(words[wi]["s"]) - ov_start), 3)
+                                else:
+                                    row["at"] = 0.0
+                            if len(timed) < len(labels):
+                                notes.append({"moment": item["id"], "rule": "C7", "what": "labels without a word entry appear together at start"})
+                        else:
+                            ov_start = start
+                            ov_end = min(end, max(item["sentence_end"], start + 2.5))
+                            notes.append({"moment": item["id"], "rule": "C7", "what": "labels shown together at start because entries carry no word in moment"})
+                        label_reg_set = {row["ref"] for row in labels}
+                        l_boxes = [region_point_box(main_regs_lbl[rn]) for rn in label_reg_set if region_point_box(main_regs_lbl.get(rn))]
+                        ux0 = min((b[0] for b in l_boxes), default=0.0)
+                        uy0 = min((b[1] for b in l_boxes), default=0.0)
+                        ux1 = max((b[2] for b in l_boxes), default=0.0)
+                        uy1 = max((b[3] for b in l_boxes), default=0.0)
+                        avoid_candidates = []
+                        for m_item in all_shot_members:
+                            m_show = m_item.get("show")
+                            if isinstance(m_show, dict) and isinstance(m_show.get("region"), str):
+                                avoid_candidates.append(m_show["region"])
+                            ab_cast = cast.get(m_item.get("about"))
+                            if ab_cast:
+                                for w_item in ab_cast.get("shown_by") or []:
+                                    if isinstance(w_item, dict) and isinstance(w_item.get("region"), str):
+                                        avoid_candidates.append(w_item["region"])
+                            for member_c in cast.values():
+                                if member_c.get("kind") in ("person", "place", "work", "thing") and _find_cast_word(member_c, m_item) is not None:
+                                    for w_item in member_c.get("shown_by") or []:
+                                        if isinstance(w_item, dict) and isinstance(w_item.get("region"), str):
+                                            avoid_candidates.append(w_item["region"])
+                            for it_m in m_item.get("say", []):
+                                for pt_m in it_m.get("point", []):
+                                    if isinstance(pt_m.get("region"), str):
+                                        avoid_candidates.append(pt_m["region"])
+                                if isinstance(it_m.get("read"), dict) and isinstance(it_m["read"].get("region"), str):
+                                    avoid_candidates.append(it_m["read"]["region"])
+                        cam_for_key = shot["params"].get("camera", [])
+                        end_z_key = float(cam_for_key[-1]["zoom"]) if cam_for_key else 1.0
+                        span_u = max(1.0, ux1 - ux0, uy1 - uy0)
+                        pad_u = 0.20 * span_u
+                        for rn, r_obj in main_regs_lbl.items():
+                            rb = region_point_box(r_obj)
+                            if not (rb and rb[2] > ux0 and rb[0] < ux1 and rb[3] > uy0 and rb[1] < uy1):
+                                continue
+                            rw_px, rh_px = (rb[2] - rb[0]) * end_z_key, (rb[3] - rb[1]) * end_z_key
+                            if rw_px >= 0.72 * 1920.0 or (rw_px >= 0.80 * 1920.0 and rh_px >= 0.80 * 1080.0):
+                                continue
+                            if (rb[2] - rb[0]) > 2.5 * span_u or (rb[3] - rb[1]) > 2.5 * span_u:
+                                continue
+                            covers_union = rb[0] <= ux0 + pad_u and rb[2] >= ux1 - pad_u and rb[1] <= uy0 + pad_u and rb[3] >= uy1 - pad_u
+                            inside_union = rb[0] >= ux0 - pad_u and rb[2] <= ux1 + pad_u and rb[1] >= uy0 - pad_u and rb[3] <= uy1 + pad_u
+                            if covers_union or inside_union:
+                                avoid_candidates.append(rn)
+                        avoid_list = []
+                        for rn in avoid_candidates:
+                            if rn in main_regs_lbl and rn not in label_reg_set and rn not in avoid_list:
+                                avoid_list.append(rn)
+                            if len(avoid_list) >= 24:
+                                break
+                        key_dim_floor = float(bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2))
+                        overlay("KEY-01", {
+                            "labels": labels,
+                            "leader": "hairline",
+                            "highlight_parts": True,
+                            "avoid_regions": avoid_list,
+                            "dim_picture_to": key_dim_floor,
+                        }, ov_start, ov_end - ov_start)
                 elif "number" in intent:
                     data = intent["number"]
                     if len(data["text"]) > 16 or len(data["of"]) > 60:
                         notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: text exceeds the engine limit"})
                         continue
-                    overlay("NUM-01", {"rows": [{"value": data["text"], "label": data["of"], "units": "", "count": 0, "at": 0}],
-                                       "caption": "", "source": ""}, start, end - start)
+                    if key == main and tid not in ("LAY-01", "MAP-01"):
+                        main_regs_num = assets[main].get("regions", {})
+                        num_reg = item["show"].get("region") if isinstance(item.get("show"), dict) else None
+                        num_box = region_point_box(main_regs_num.get(num_reg)) if num_reg else None
+                        cam_num = shot["params"].get("camera", [])
+                        if not num_reg or not num_box or not cam_num:
+                            notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: counted region is missing or not shown legibly"})
+                            continue
+                        res_num = [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in cam_num]
+                        min_s = float(config.get("label_part_min_size", 0.06))
+                        pose_mid = camera_at(res_num, 0.5 * (start + end))
+                        pose_end = camera_at(res_num, end)
+                        in_mid, s_mid, left_a, right_a, _, _ = _number_room(num_box, pose_mid)
+                        in_end, s_end, _, _, _, _ = _number_room(num_box, pose_end)
+                        if (not in_mid or not in_end or min(s_mid, s_end) < min_s - 1e-6
+                                or not _number_has_room_outside(num_box, pose_mid)
+                                or not _number_has_room_outside(num_box, pose_end)):
+                            notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: counted region %s cannot be shown legibly" % num_reg})
+                            continue
+                        align_num = "left" if left_a >= right_a else "right"
+                        made_num = overlay("NUM-01", {"rows": [{"value": data["text"], "label": data["of"], "units": "", "count": 0, "at": 0}],
+                                                      "caption": "", "source": "", "align": align_num, "highlight_regions": [num_reg]}, start, end - start)
+                        if made_num:
+                            notes.append({"moment": item["id"], "rule": "C7", "what": "number keeps counted region %s bright and sits outside it (%s)" % (num_reg, align_num)})
+                    else:
+                        overlay("NUM-01", {"rows": [{"value": data["text"], "label": data["of"], "units": "", "count": 0, "at": 0}],
+                                           "caption": "", "source": ""}, start, end - start)
                 else:
                     notes.append({"moment": item["id"], "rule": "C7", "what": "intent omitted because this picture cannot show it"})
-        # List rings form one device; all other pointer groups must occupy
-        # separate time windows from each other and from textual devices.
-        blockers = [o for o in shot["overlays"] if o["technique"] in ("X-ANN-01", "X-ANN-02", "KEY-01", "NUM-01", "DOC-01")]
-        for group_moment, group in pointer_groups:
-            start_at = min(o["start"]["t"] for o in group)
-            end_at = max(o["start"]["t"] + o["dur"] for o in group)
-            overlap = any(o["start"]["t"] < end_at - 1e-6 and o["start"]["t"] + o["dur"] > start_at + 1e-6 for o in blockers)
-            mixed = len(group) > 1 and any(o["technique"] != "AN-01" for o in group)
-            if overlap or mixed:
-                for o in group:
-                    shot["overlays"].remove(o)
-                    name = o["params"]["at"]
-                    ring_counts[name] -= 1
-                    reason = "device_overlap" if overlap else "group_mixed_devices"
-                    notes.append({"moment": group_moment, "rule": "C6", "what": "point " + name + " omitted: " + reason.replace("_", " "), "region": name, "reason": reason})
+
+        # C6: classify pointer intents, sequence across moments or mixed/overlapping devices,
+        # and end dims/rings before any other named visible thing is spoken.
+        text_blockers = sorted(
+            (float(o["start"]["t"]), float(o["start"]["t"]) + float(o["dur"]))
+            for o in shot["overlays"] if o["technique"] in ("X-ANN-01", "X-ANN-02", "KEY-01", "NUM-01", "DOC-01")
+        )
+        main_regs = assets[main].get("regions", {})
+        keys = shot["params"].get("camera", []) if key == main and tid not in ("LAY-01", "MAP-01") else []
+        resolved = ([(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in keys]
+                    if keys else [])
+        pending_counts = {}
+        valid_groups = []
+        group_seq = 0
+        for item in all_shot_members:
+            for intent in item.get("say", []):
+                points = intent.get("point") or []
+                if not points:
+                    continue
+                group_seq += 1
+                group_items = []
+                group_failed = False
+                local_counts = dict(pending_counts)
+                for point in points:
+                    name = point["region"]
+                    if name in read_regions:
+                        notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: reading box identifies the region", "region": name, "reason": "read"})
+                        group_failed = True
+                        continue
+                    if not resolved:
+                        notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: outside main painting frame", "region": name, "reason": "outside"})
+                        group_failed = True
+                        continue
+                    word_s = float(words[point["word"]]["s"])
+                    pose = camera_at(resolved, word_s)
+                    box = region_point_box(main_regs.get(name, {}))
+                    on_person = _mark_is_person(name, list(cast.values()), main_regs)
+                    form, size = classify(box, pose, on_person, config)
+                    if form in ("outside", "person", "fills"):
+                        notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: " + form, "region": name, "reason": form, "size": size})
+                        group_failed = True
+                        continue
+                    if ring_counts.get(name, 0) + local_counts.get(name, 0) >= config["ring_region_max"]:
+                        notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: region already pointed to twice", "region": name, "reason": "repeat"})
+                        group_failed = True
+                        continue
+                    local_counts[name] = local_counts.get(name, 0) + 1
+                    _, sent_end_idx = sentence_for_word(timing, point["word"])
+                    cx = (box[0] + box[2]) / 2.0
+                    cy = (box[1] + box[3]) / 2.0
+                    rx = (box[2] - box[0]) / 2.0
+                    ry = (box[3] - box[1]) / 2.0
+                    item_info = {
+                        "moment_id": item["id"], "group_id": group_seq, "region": name,
+                        "word_s": word_s, "sent_end": float(words[sent_end_idx - 1]["e"]),
+                        "box": box, "center": (cx, cy), "form": form,
+                    }
+                    if form == "ring":
+                        item_info["radius"] = max(5.0, config["ring_min_frame_width"] * 1920.0 / pose[2], config["pointer_ring_margin"] * math.hypot(rx, ry))
+                    else:
+                        item_info["dim_rx"] = max(5.0, rx * config["pointer_dim_margin"])
+                        item_info["dim_ry"] = max(5.0, ry * config["pointer_dim_margin"])
+                        item_info["shape"] = "rect" if max(rx, ry) > config["pointer_dim_aspect"] * min(rx, ry) else "ellipse"
+                    group_items.append(item_info)
+                if group_failed:
+                    for p in group_items:
+                        notes.append({"moment": item["id"], "rule": "C6", "what": "point " + p["region"] + " omitted: another group member could not be drawn", "region": p["region"], "reason": "group"})
+                elif group_items:
+                    pending_counts = local_counts
+                    valid_groups.append(group_items)
+
+        steps = []
+        for g_items in valid_groups:
+            can_share = len(g_items) > 1 and all(p["form"] == "ring" for p in g_items)
+            if can_share:
+                for ia, pa in enumerate(g_items):
+                    for ib, pb in enumerate(g_items):
+                        if ia != ib and ring_hits_box(pa["center"], pa["radius"], pb["box"]) and not box_inside_box(pb["box"], pa["box"]):
+                            can_share = False
+                            break
+                    if not can_share:
+                        break
+            if can_share:
+                steps.append(sorted(g_items, key=lambda p: p["word_s"]))
             else:
-                blockers.extend(group)
+                for p in g_items:
+                    steps.append([p])
+        steps.sort(key=lambda st: min(p["word_s"] for p in st))
+
+        def _free_intervals(lo, hi, blockers_list):
+            spans_out = [(lo, hi)]
+            for b0, b1 in blockers_list:
+                next_spans = []
+                for s0, s1 in spans_out:
+                    if b1 <= s0 + 1e-6 or b0 >= s1 - 1e-6:
+                        next_spans.append((s0, s1))
+                    else:
+                        if b0 > s0 + 1e-6:
+                            next_spans.append((s0, b0))
+                        if b1 < s1 - 1e-6:
+                            next_spans.append((b1, s1))
+                spans_out = next_spans
+            return spans_out
+
+        early = config["pointer_early_s"]
+        tol = config["pointer_word_tolerance_s"]
+        min_s = config["pointer_min_s"]
+        max_s = config["pointer_max_s"]
+        seq_min_s = 0.5
+        cursor = start
+        for idx, step in enumerate(steps):
+            w0 = min(p["word_s"] for p in step)
+            w_last = max(p["word_s"] for p in step)
+            sent_end = max(p["sent_end"] for p in step)
+            lower = max(cursor, start, w0 - early)
+            if len(step) > 1:
+                upper = min(end, max(min(sent_end, w0 + max_s), w_last + list_member_s))
+            else:
+                upper = min(end, sent_end, w0 + max_s)
+            if idx + 1 < len(steps):
+                next_w0 = min(p["word_s"] for p in steps[idx + 1])
+                if next_w0 - lower >= seq_min_s - 1e-9:
+                    cut = next_w0
+                else:
+                    rem_steps = len(steps) - idx
+                    target_dur = max(seq_min_s, min(min_s, (upper - lower) / max(1, rem_steps)))
+                    cut = min(upper, next_w0 + tol - 0.05, max(next_w0, lower + target_dur))
+                upper = min(upper, cut)
+            truncated_for = None
+            own_regions = {p["region"] for p in step}
+            own_moments = {p["moment_id"] for p in step}
+            for ev_reg, ev_t, ev_mom in named_events:
+                if ev_reg in own_regions or ev_reg not in main_regs or ev_t <= w0 + 1e-6 or ev_t >= upper - 1e-6:
+                    continue
+                ev_box = region_point_box(main_regs[ev_reg])
+                if not ev_box or not resolved:
+                    continue
+                if ev_mom in own_moments and any(box_inside_box(p["box"], ev_box) for p in step):
+                    continue
+                if not box_inside_frame(ev_box, *camera_at(resolved, ev_t), tol=0)[0]:
+                    continue
+                conflict = False
+                for p in step:
+                    if p["form"] == "dim":
+                        if not dim_contains_box(p["center"], p["dim_rx"], p["dim_ry"], p["shape"], ev_box):
+                            conflict = True
+                            break
+                    elif ring_hits_box(p["center"], p["radius"], ev_box) and not box_inside_box(ev_box, p["box"]):
+                        conflict = True
+                        break
+                if conflict:
+                    upper = min(upper, ev_t)
+                    truncated_for = ev_reg
+            is_sequenced = len(steps) > 1 or truncated_for is not None
+            req_min = seq_min_s if is_sequenced else min_s
+            latest_start = w0 + tol - 0.05
+            if upper - lower < req_min - 1e-9 or lower > latest_start + 1e-9 or (len(step) > 1 and upper < w_last + 0.1 - 1e-9):
+                for p in step:
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: timing does not fit", "region": p["region"], "reason": "timing"})
+                continue
+            free = _free_intervals(lower, upper, text_blockers)
+            chosen_span = None
+            for fl, fu in free:
+                if fl > latest_start + 1e-9:
+                    continue
+                if fu - fl < req_min - 1e-9:
+                    continue
+                if len(step) > 1 and fu < w_last + 0.1 - 1e-9:
+                    continue
+                chosen_span = (fl, fu)
+                break
+            if chosen_span is None:
+                for p in step:
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: device overlap", "region": p["region"], "reason": "device_overlap"})
+                continue
+            fl, fu = chosen_span
+            if fu - max(fl, w0) >= min_s - 1e-9:
+                step_start = max(fl, w0)
+            else:
+                step_start = max(fl, fu - min_s)
+            if step_start > latest_start + 1e-9:
+                step_start = latest_start
+            if fu - step_start < req_min - 1e-9:
+                for p in step:
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: timing does not fit", "region": p["region"], "reason": "timing"})
+                continue
+            prev_at = None
+            base_floor = float(bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2))
+            for p in step:
+                at = round(step_start if p["word_s"] == w0 else max(step_start, p["word_s"]), 6)
+                if len(step) > 1 and p["form"] == "ring" and fu - at < min_s + 0.2 - 1e-9:
+                    min_allowed = step_start if prev_at is None else max(step_start, prev_at + 0.05)
+                    shifted = max(min_allowed, p["word_s"] - early, fu - (min_s + 0.5))
+                    if shifted < at - 1e-6:
+                        at = round(shifted, 6)
+                        notes.append({"moment": p["moment_id"], "rule": "C6", "what": "ring %s started %.2fs early so it holds %.1fs" % (p["region"], p["word_s"] - at, min_s)})
+                prev_at = at
+                dur = round(fu - at, 6)
+                if p["form"] == "ring":
+                    defaults = bundle.param_defaults("AN-01")
+                    draw, fade, hold = _ring_times_for_dur(dur, float(defaults["draw_s"]), float(defaults["fade_s"]), min_s, keep_min=len(step) > 1)
+                    made = overlay("AN-01", {"at": p["region"], "radius": p["radius"], "color": "#ffffff", "draw_s": draw, "fade_s": fade, "hold_s": hold}, at, dur)
+                else:
+                    rin = round(max(0.1, min(0.5, dur * 0.25)), 3)
+                    rout = round(max(0.1, min(0.5, dur * 0.25)), 3)
+                    made = overlay("X-HI-01", {"at": p["region"], "rx": p["dim_rx"], "ry": p["dim_ry"], "shape": p["shape"],
+                                               "surround_floor": base_floor,
+                                               "ramp_in_s": rin, "ramp_out_s": rout, "hold_s": None}, at, dur)
+                if made:
+                    ring_counts[p["region"]] = ring_counts.get(p["region"], 0) + 1
+                    if len(steps) > 1:
+                        notes.append({"moment": p["moment_id"], "rule": "C6", "what": "pointer " + p["region"] + " sequenced (%.2fs-%.2fs)" % (at, fu)})
+                    if truncated_for:
+                        notes.append({"moment": p["moment_id"], "rule": "C6", "what": "pointer " + p["region"] + " ended at %.2fs before named %s" % (fu, truncated_for)})
+            if len(step) > 1 and fu > sent_end + 1e-6:
+                notes.append({"moment": step[-1]["moment_id"], "rule": "C6", "what": "list pointer group held past sentence to %.2fs so every ring holds %.1fs" % (fu, min_s)})
+            cursor = max(cursor, fu)
         if key != main and tid == "X-LAY-01" and not any(o["technique"] == "X-ANN-01" for o in shot["overlays"]):
             caption = picks["assets"].get(key, {}).get("caption")
             if caption:
@@ -529,6 +1180,20 @@ def compose(visual, timing, picks, style, current=None):
                 notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "overlay removed at chapter boundary"})
             else:
                 ov["dur"] = min(ov["dur"], max(0.0, bound - at))
+                if ov["technique"] == "AN-01":
+                    if ov["dur"] < 0.2:
+                        notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "AN-01 removed at chapter boundary because it no longer fits"})
+                        continue
+                    op = ov.setdefault("params", {})
+                    draw_t, fade_t, hold_t = _ring_times_for_dur(ov["dur"], float(op.get("draw_s", 0.5)), float(op.get("fade_s", 0.4)), config["pointer_min_s"], keep_min=ov["dur"] >= config["pointer_min_s"] + 0.2)
+                    op["draw_s"], op["fade_s"], op["hold_s"] = draw_t, fade_t, hold_t
+                elif ov["technique"] == "X-HI-01":
+                    if ov["dur"] < 0.2:
+                        notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "X-HI-01 removed at chapter boundary because it no longer fits"})
+                        continue
+                    op = ov.setdefault("params", {})
+                    op["ramp_in_s"] = round(max(0.1, min(float(op.get("ramp_in_s", 0.5)), ov["dur"] * 0.25)), 3)
+                    op["ramp_out_s"] = round(max(0.1, min(float(op.get("ramp_out_s", 0.5)), ov["dur"] * 0.25)), 3)
                 required = ((bundle.spec(ov["technique"]) or {}).get("timing") or {}).get("min_s") or 0
                 if ov["technique"] not in ("AN-01", "X-HI-01") and ov["dur"] + 1e-6 < required:
                     notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": ov["technique"] + " removed at chapter boundary because it no longer fits"})
@@ -609,9 +1274,17 @@ def compose(visual, timing, picks, style, current=None):
                 if ov.get("dur", 0) > remaining:
                     required = ((bundle.spec(ov["technique"]) or {}).get("timing") or {}).get("min_s") or 0
                     notes.append({"moment": left.get("moment", "program"), "rule": "C8", "what": "overlay shortened or omitted at a locked boundary"})
-                    if remaining + 1e-6 < required:
+                    if remaining + 1e-6 < required or (ov["technique"] in ("AN-01", "X-HI-01") and remaining < 0.2):
                         continue
                     ov["dur"] = remaining
+                    if ov["technique"] == "AN-01":
+                        op = ov.setdefault("params", {})
+                        draw_t, fade_t, hold_t = _ring_times_for_dur(remaining, float(op.get("draw_s", 0.5)), float(op.get("fade_s", 0.4)), config["pointer_min_s"], keep_min=remaining >= config["pointer_min_s"] + 0.2)
+                        op["draw_s"], op["fade_s"], op["hold_s"] = draw_t, fade_t, hold_t
+                    elif ov["technique"] == "X-HI-01":
+                        op = ov.setdefault("params", {})
+                        op["ramp_in_s"] = round(max(0.1, min(float(op.get("ramp_in_s", 0.5)), remaining * 0.25)), 3)
+                        op["ramp_out_s"] = round(max(0.1, min(float(op.get("ramp_out_s", 0.5)), remaining * 0.25)), 3)
                 kept_overlays.append(ov)
             left["overlays"] = kept_overlays
     doc = {"schema": "bti.storyboard/1", "style": style_id, "canvas": {"w": 1920, "h": 1080, "fps": 30},
@@ -634,7 +1307,7 @@ def compose(visual, timing, picks, style, current=None):
             at = tm.resolve(shot["start"])
             until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
             fallback_params = deepcopy(bundle.param_defaults("STATIC-01"))
-            fallback_params["camera"] = build_main_camera("STATIC-01", None, None, assets[main], None, None, at, until, tm=tm, prev_region=None)
+            fallback_params["camera"] = build_main_camera("STATIC-01", None, None, assets[main], main_box, None, at, until, tm=tm, prev_region=None)
             shot.update(technique="STATIC-01", slots={"image": {"asset": main}}, params=fallback_params, overlays=[])
             notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese map label omitted; used painting"})
         retained = []

@@ -1020,3 +1020,55 @@ export const GROUND_SENTENCES = {
 };
 export const GROUND_CODES = Object.keys(GROUND_SENTENCES);
 Object.assign(BUILD, GROUND_SENTENCES);
+
+// worker pointseq: pointer word check and viewer-review named_not_seen finding.
+export const POINTSEQ_SENTENCES = {
+  point_word_not_name: (i) => {
+    const a = i.args || {};
+    const mom = a.moment ?? i.moment ?? '?';
+    const word = a.word ?? '?';
+    const reg = a.region ?? i.region ?? '?';
+    return `Đoạn ${mom}: từ “${word}” không gọi tên vùng “${reg}” (hoặc đoạn đang nói về ý niệm). Hãy chuyển dấu chỉ sang đúng từ gọi tên vùng hoặc bỏ dấu chỉ.`;
+  },
+  review_named_not_seen: (i) => `${fdShot(i.args || {})}: Vật được gọi tên trong lời dẫn không dễ thấy trên khung hình (bị cắt, quá nhỏ, bị làm tối hoặc chỉ nhầm vật khác).`,
+};
+export const POINTSEQ_CODES = Object.keys(POINTSEQ_SENTENCES);
+Object.assign(BUILD, POINTSEQ_SENTENCES);
+// worker narrcheck: observational narration measures.
+export const NARRCHECK_SENTENCES = {
+  softener_density: (i) => `Dòng ${w(i.beat)} có nhiều từ rào đón: “${i.sentence || ''}”. Hãy bỏ từ không cần thiết.`,
+  softener_stack: (i) => `Dòng ${w(i.beat)} dùng nhiều từ rào đón trong một câu: “${i.sentence || ''}”. Hãy giữ tối đa một từ cần thiết.`,
+  ledger_words: (i) => `Dòng ${w(i.beat)} dùng từ cân đo: “${i.sentence || ''}”. Hãy nói bằng hình ảnh cụ thể.`,
+  instruction_echo: (i) => `Dòng ${w(i.beat)} lặp lời hướng dẫn “${i.found || ''}”. Hãy viết lại bằng lời mới.`,
+  too_many_things: (i) => `Dòng ${w(i.beat)} có thể nhắc quá nhiều thứ quá nhanh: “${i.sentence || ''}”. Hãy tách câu hoặc giảm số hình.`,
+  opener_repeated: (i) => `Dòng ${w(i.beat)} mở câu bằng So hoặc Or quá nhiều: “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
+  belief_twice: (i) => `Dòng ${w(i.beat)} nhắc điều người kể tin ở nhiều chương: “${i.sentence || ''}”. Hãy giữ ở một chương.`,
+};
+export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
+Object.assign(BUILD, NARRCHECK_SENTENCES);
+
+// worker formrules: label word limit check.
+export const FORMRULES_SENTENCES = {
+  label_too_long: (i) => {
+    const a = i.args || {};
+    const mom = a.moment ?? i.moment ?? '?';
+    const reg = a.region ?? i.region ?? '?';
+    const text = a.text ?? i.text ?? '';
+    const maxW = a.max_words ?? 3;
+    return `Đoạn ${mom}: nhãn “${text}” cho vùng “${reg}” quá dài (tối đa ${maxW} từ). Hãy rút gọn thành tên riêng ngắn gọn của chi tiết.`;
+  },
+};
+export const FORMRULES_CODES = Object.keys(FORMRULES_SENTENCES);
+Object.assign(BUILD, FORMRULES_SENTENCES);
+// worker leftovers: the export waits for the owner's decision.
+export const LEFTOVERS_SENTENCES = {
+  review_leftovers_need_owner: () => 'Hãy xem các điểm còn lại ở bước Xuất video và tự cho phép xuất.',
+};
+export const LEFTOVERS_CODES = Object.keys(LEFTOVERS_SENTENCES);
+Object.assign(BUILD, LEFTOVERS_SENTENCES);
+Object.assign(STAGE_CODES.export, { review_leftovers_need_owner: LEFTOVERS_SENTENCES.review_leftovers_need_owner() });
+BY_CODE_HTTP.review_leftovers_need_owner = LEFTOVERS_SENTENCES.review_leftovers_need_owner;
+
+// worker unifycode: old and current review spellings describe the same family.
+const unifycodeReviewSentence = (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy rõ điều lời dẫn đang nói.`;
+Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_named_not_seen: unifycodeReviewSentence });

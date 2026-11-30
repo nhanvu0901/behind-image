@@ -52,6 +52,8 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None):
     workspace._json(root / 'inputs/scope.json', ids)
     import sys
     plan = (workspace.REPO / 'skills/visual_plan/PLAN.template.md').read_text(encoding='utf-8')
+    from bti.script.store import read_object
+    plan = workspace.render_plan(plan, (read_object(inp.pdir / 'storyboard.json', 'storyboard') or {}).get('style', 'gae'))
     plan = plan.replace('{{CHECK_CMD}}', '.\\check.cmd' if sys.platform == 'win32' else './check')
     plan = plan.replace('{{CROP_CMD}}', '.\\crop.cmd' if sys.platform == 'win32' else './crop')
     (root / 'inputs/PLAN.md').write_text(plan, encoding='utf-8')
@@ -124,6 +126,31 @@ def missing_by_moment(visual, ids, *, before=None):
     return result
 
 
+def read_cannot_fix_report(workspace):
+    """Read the optional editor report and retain why an answer is unavailable."""
+    import json
+    import logging
+    from pathlib import Path
+    try:
+        path = Path(workspace) / 'out' / 'cannot_fix.json'
+        if path.is_symlink() or path.stat().st_size > 2_000_000:
+            raise ValueError('invalid report file')
+        doc = json.loads(path.read_text(encoding='utf-8'))
+        items = doc['items']
+        fields = ('moment', 'finding', 'drawn', 'rule', 'tried')
+        if not isinstance(items, list) or any(not isinstance(i, dict) or any(not isinstance(i.get(k), str) for k in fields) for i in items):
+            raise ValueError('invalid items')
+        return items, None
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+        note = 'The edit session did not provide a valid cannot_fix.json.'
+        logging.getLogger(__name__).warning(note)
+        return [], note
+
+
+def read_cannot_fix(workspace):
+    return read_cannot_fix_report(workspace)[0]
+
+
 def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seams):
     """Run an edit in an existing agent job, including search, save and compose."""
     import json
@@ -170,6 +197,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seam
             raise PartError(outcome.code or 'picks_auto_no_output', outcome.message or problems() or 'Agent không viết được kết quả.')
 
     invoke(ws, edit_check, 'Agent đang sửa kịch bản hình')
+    cannot_fix, cannot_fix_note = read_cannot_fix_report(ws)
     visual = json.loads((ws / 'out/visual.json').read_text(encoding='utf-8'))
     old_ids = {w['id'] for w in before['wanted']}
     fresh = [w for w in visual['wanted'] if w['id'] not in old_ids]
@@ -280,7 +308,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seam
     missing_moments.update(missing_by_moment(visual, [m['id'] for m in visual['moments']]))
     return {'sentence': 'Đã sửa kịch bản hình và dựng lại storyboard.',
             'missing': job.missing_sentences({'wanted': list(by_id.values())}) + map_notes,
-            'missing_moments': missing_moments, 'compose': composed}
+            'missing_moments': missing_moments, 'compose': composed, 'cannot_fix': cannot_fix, 'cannot_fix_note': cannot_fix_note}
 
 
 def start(pid, pdir, *, instruction, scope, model=None, manager=None, by_run=False, **seams):

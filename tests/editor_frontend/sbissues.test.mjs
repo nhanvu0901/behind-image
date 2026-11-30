@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { issueText, SAYTWICE_CODES, FIXDRAFT_CODES, CATALOGUE_CODES, PANELBOX_CODES, POINTFIX_CODES, BOXCAM_CODES, NAMEFIRST_CODES, IDFIX_CODES, SUBJDRAFT_CODES, PICTIME_CODES, SUBJVIS_CODES, REVIEWFIX_CODES, APIKEY_CODES, STALECHAP_CODES, MAPNAMES_CODES, GROUND_CODES } from '../../bti/editor/static/js/errmsg.js';
+import { issueText, SAYTWICE_CODES, FIXDRAFT_CODES, CATALOGUE_CODES, PANELBOX_CODES, POINTFIX_CODES, BOXCAM_CODES, NAMEFIRST_CODES, IDFIX_CODES, SUBJDRAFT_CODES, PICTIME_CODES, SUBJVIS_CODES, REVIEWFIX_CODES, APIKEY_CODES, STALECHAP_CODES, MAPNAMES_CODES, GROUND_CODES, POINTSEQ_CODES, NARRCHECK_CODES, FORMRULES_CODES } from '../../bti/editor/static/js/errmsg.js';
+// worker leftovers: codes supplied by the export wait.
+import { LEFTOVERS_CODES } from '../../bti/editor/static/js/errmsg.js';
 import { storyboardIssueText, whereOf, KNOWN_CODES, paramReason } from '../../bti/editor/static/js/sbissues.js';
 
 const VI = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
@@ -135,7 +137,9 @@ const engineCodes = () => JSON.parse(execFileSync(PY, ['-c', 'import json; from 
 test('every code in bti.engine.storyboard.ISSUE_CODES has a Vietnamese template (and no template is for a code that does not exist)', { skip: !fs.existsSync(PY) && 'no .venv/bin/python' }, () => {
   const codes = engineCodes();
   assert.ok(codes.length >= 90, 'ISSUE_CODES looks empty');
-  const missing = codes.filter((c) => !TEMPLATE_CODES.includes(c) && !SAYTWICE_CODES.includes(c) && !APIKEY_CODES.includes(c) && !GROUND_CODES.includes(c) && !FIXDRAFT_CODES.includes(c) && !CATALOGUE_CODES.includes(c) && !PANELBOX_CODES.includes(c) && !POINTFIX_CODES.includes(c) && !BOXCAM_CODES.includes(c) && !NAMEFIRST_CODES.includes(c) && !IDFIX_CODES.includes(c) && !SUBJDRAFT_CODES.includes(c) && !PICTIME_CODES.includes(c) && !SUBJVIS_CODES.includes(c) && !REVIEWFIX_CODES.includes(c) && !STALECHAP_CODES.includes(c) && !MAPNAMES_CODES.includes(c));         // fixdraft, catalogue, panelbox, pointfix, boxcam, idfix, subjdraft: their sentences live in errmsg.js
+  const missing = codes.filter((c) => !TEMPLATE_CODES.includes(c) && !SAYTWICE_CODES.includes(c) && !APIKEY_CODES.includes(c) && !GROUND_CODES.includes(c) && !POINTSEQ_CODES.includes(c) && !NARRCHECK_CODES.includes(c) && !FORMRULES_CODES.includes(c) && !FIXDRAFT_CODES.includes(c) && !CATALOGUE_CODES.includes(c) && !PANELBOX_CODES.includes(c) && !POINTFIX_CODES.includes(c) && !BOXCAM_CODES.includes(c) && !NAMEFIRST_CODES.includes(c) && !IDFIX_CODES.includes(c) && !SUBJDRAFT_CODES.includes(c) && !PICTIME_CODES.includes(c) && !SUBJVIS_CODES.includes(c) && !REVIEWFIX_CODES.includes(c) && !STALECHAP_CODES.includes(c) && !MAPNAMES_CODES.includes(c));         // fixdraft, catalogue, panelbox, pointfix, boxcam, idfix, subjdraft: their sentences live in errmsg.js
+  // worker leftovers: include our exported Vietnamese templates in this code-list check.
+  for (const code of LEFTOVERS_CODES) { const i = missing.indexOf(code); if (i >= 0) missing.splice(i, 1); }
   assert.deepEqual(missing, [], 'codes without a Vietnamese template: ' + missing.join(', '));
   const extra = TEMPLATE_CODES.filter((c) => !codes.includes(c));
   assert.deepEqual(extra, [], 'templates for codes the engine does not have: ' + extra.join(', '));
@@ -165,4 +169,48 @@ test("incomplete review has a Vietnamese count", () => {
   const t = issueText({code: "review_incomplete", args: {count: 3}});
   assert.equal(t.text, "Chưa xem được 3 cảnh.");
   assert.ok(!t.generic);
+});
+
+// worker pointseq
+test("pointseq codes have Vietnamese templates", () => {
+  const p = issueText({ code: "point_word_not_name", args: { moment: "m100", word: "Details", region: "ROUNDELS_WOMAN" } });
+  assert.ok(!p.generic);
+  assert.match(p.text, VI);
+  assert.match(p.text, /m100/);
+  assert.match(p.text, /ROUNDELS_WOMAN/);
+  const r = issueText({ code: "review_named_not_seen", args: { shot: "s_m006" } });
+  assert.ok(!r.generic);
+  assert.match(r.text, VI);
+  assert.match(r.text, /s_m006/);
+});
+
+// worker narrcheck: each narration measure has an actionable Vietnamese sentence.
+test('narration measures have Vietnamese templates', () => {
+  assert.equal(NARRCHECK_CODES.length, 7);
+  for (const code of NARRCHECK_CODES) {
+    const result = issueText({code, beat: 'b0001', sentence: 'Perhaps it could be true.', found: 'six copied words in this sentence'});
+    assert.ok(!result.generic, code);
+    assert.match(result.text, VI, code);
+    assert.match(result.text, /b0001/, code);
+  }
+});
+
+// worker formrules: label_too_long check has a Vietnamese template.
+test('formrules codes have Vietnamese templates', () => {
+  assert.deepEqual(FORMRULES_CODES, ['label_too_long']);
+  const result = issueText({ code: 'label_too_long', args: { moment: 'm061', region: 'FLAGELLATION_ROUNDEL', text: 'Christ being whipped here', words: 4, max_words: 3 } });
+  assert.ok(!result.generic);
+  assert.match(result.text, VI);
+  assert.match(result.text, /m061/);
+  assert.match(result.text, /FLAGELLATION_ROUNDEL/);
+});
+
+// worker leftovers: the exported code always has an actionable Vietnamese sentence.
+test('review leftovers require the owner in Vietnamese', () => {
+  for (const code of LEFTOVERS_CODES) {
+    const message = issueText({ code, level: 'warn' });
+    assert.ok(!message.generic);
+    assert.match(message.text, VI);
+    assert.doesNotMatch(message.text, ENGLISH);
+  }
 });

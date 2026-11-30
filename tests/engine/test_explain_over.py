@@ -1185,3 +1185,103 @@ def test_key_late_saved_labels_are_planned_earlier_when_rendered(tmp_path):
     p = key_project(tmp_path, [lab('First', 'A', at=5.4), lab('Second', 'B', at=6.2)], dur=7.0)
     r = renderer(p)
     assert [lb['at'] for lb in r.labels] == pytest.approx([4.45, 4.7])
+
+
+def test_key_outside_union_avoid_regions_and_highlight_parts(tmp_path):
+    regions = dict(
+        REGIONS,
+        MIRROR={"x": 1500, "y": 1100, "rx": 220, "ry": 220, "label": "Mirror"},
+        GLASS={"x": 1500, "y": 1100, "rx": 120, "ry": 120, "label": "Glass"},
+        R_LEFT={"x": 1330, "y": 1100, "rx": 35, "ry": 35, "label": "Left"},
+        R_TOP={"x": 1500, "y": 930, "rx": 35, "ry": 35, "label": "Top"},
+        R_RIGHT={"x": 1670, "y": 1100, "rx": 35, "ry": 35, "label": "Right"},
+    )
+    labels = [lab("Left part", "R_LEFT", "auto", 0.5), lab("Top part", "R_TOP", "auto", 0.7), lab("Right part", "R_RIGHT", "auto", 0.9)]
+    p = make_project(
+        tmp_path, "KEY-01",
+        {"labels": labels, "leader": "hairline", "highlight_parts": True, "avoid_regions": ["MIRROR", "GLASS"], "dim_picture_to": 0.25},
+        regions=regions, name="avoid_hl",
+    )
+    assert errors(p) == []
+    r = renderer(p)
+    view = view_at(p, 4.0)
+    pos = r.layout(view, 4.0)
+    assert sorted(pos) == [0, 1, 2]
+    # Object box is MIRROR (1500+-220 = 740..1180 in x, 1100+-220 = 320..760 in y on 1920x1080 screen).
+    obj_box = (960 - 220, 540 - 220, 960 + 220, 540 + 220)
+    for i, (left, base, _) in pos.items():
+        a = r.arts[i]
+        box = (left, base - a.cap, left + a.width, base + a.below)
+        assert not X._hit(box, obj_box, 0.0), (i, box, obj_box)
+    # highlight_parts keeps labelled part centers near full GREY (120), while distant background dims to ~0.25*120=30.
+    img = frame(p, 4.0)
+    g = gray(img)
+    assert g[540, 960 - 170] > 110  # R_LEFT center stays bright
+    assert g[1040, 1880] < 40       # distant corner dimmed to ~30
+
+
+def test_key_column_fallback_stacks_non_overlapping_beside_large_object(tmp_path):
+    # Object occupies middle-left vertically; 5 labels on the same right edge cannot all sit next to their points without hitting or overflowing -> column fallback.
+    regions = dict(
+        REGIONS,
+        BIG_OBJ={"x": 1200, "y": 1100, "rx": 180, "ry": 460, "label": "Tall object"},
+        P0={"x": 1340, "y": 700, "rx": 25, "ry": 25, "label": "P0"},
+        P1={"x": 1340, "y": 715, "rx": 25, "ry": 25, "label": "P1"},
+        P2={"x": 1340, "y": 730, "rx": 25, "ry": 25, "label": "P2"},
+        P3={"x": 1340, "y": 1460, "rx": 25, "ry": 25, "label": "P3"},
+        P4={"x": 1340, "y": 1475, "rx": 25, "ry": 25, "label": "P4"},
+    )
+    labels = [lab(f"Part number {i}", f"P{i}", "auto", 0.4 + 0.1 * i) for i in range(5)]
+    p = make_project(
+        tmp_path, "KEY-01",
+        {"labels": labels, "leader": "auto", "avoid_regions": ["BIG_OBJ"]},
+        regions=regions, name="col_fb",
+    )
+    assert errors(p) == []
+    r = renderer(p)
+    view = view_at(p, 4.0)
+    pos = r.layout(view, 4.0)
+    assert sorted(pos) == [0, 1, 2, 3, 4]
+    m = X.EDGE_MARGIN * H
+    boxes = [(pos[i][0], pos[i][1] - r.arts[i].cap, pos[i][0] + r.arts[i].width, pos[i][1] + r.arts[i].below) for i in range(5)]
+    for b in boxes:
+        assert b[0] >= m - 0.5 and b[2] <= W - m + 0.5 and b[1] >= m - 0.5 and b[3] <= H - m + 0.5
+    for i in range(5):
+        for j in range(i + 1, 5):
+            assert not X._hit(boxes[i], boxes[j], 0.0)
+
+
+def test_num01_highlight_regions_keeps_counted_bright_and_places_text_outside(tmp_path):
+    # Centered counted region: counted region stays full GREY (120) while surround dims to ~45.6 (0.38*120); all bright ink lies outside the region.
+    regions = dict(REGIONS, COUNTED={"x": 1500, "y": 1100, "rx": 260, "ry": 260, "label": "Mirror roundels"})
+    p = make_project(
+        tmp_path, "NUM-01",
+        {"rows": [{"label": "tiny round scenes", "value": "10", "units": "", "count": 0, "at": 0.0}],
+         "caption": "", "source": "", "dim_picture_to": 0.38, "align": "left", "highlight_regions": ["COUNTED"]},
+        regions=regions, name="num_hl_center",
+    )
+    assert errors(p) == []
+    img = frame(p, 4.0)
+    g = gray(img)
+    assert g[540, 960] > 115  # center of COUNTED stays at full brightness
+    assert g[50, 1870] < 55   # corner outside COUNTED dims to ~45.6
+    # Ink pixels (> GREY + 20) sit completely outside the haloed COUNTED box (sx=960, hx=260*1.15=299 -> 661..1259).
+    ink_y, ink_x = np.where(g > GREY + 20)
+    assert ink_x.size > 100
+    assert (ink_x.max() < 661) or (ink_x.min() > 1259)
+
+    # Region on the left forces NUM-01 to relocate to the freer right side without crossing COUNTED_L.
+    regions_l = dict(REGIONS, COUNTED_L={"x": 960, "y": 1100, "rx": 240, "ry": 240, "label": "Left mirror"})
+    p2 = make_project(
+        tmp_path, "NUM-01",
+        {"rows": [{"label": "tiny round scenes", "value": "10", "units": "", "count": 0, "at": 0.0}],
+         "caption": "", "source": "", "dim_picture_to": 0.38, "align": "left", "highlight_regions": ["COUNTED_L"]},
+        regions=regions_l, name="num_hl_left",
+    )
+    assert errors(p2) == []
+    img2 = frame(p2, 4.0)
+    g2 = gray(img2)
+    # COUNTED_L center at screen x = 960 + (960 - 1500) = 420, y = 540 stays bright; ink sits right of 420 + 240*1.15 = 696.
+    assert g2[540, 420] > 115
+    ink2_y, ink2_x = np.where(g2 > GREY + 20)
+    assert ink2_x.size > 100 and ink2_x.min() > 696

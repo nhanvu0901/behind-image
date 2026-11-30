@@ -3,3 +3,14 @@
 Read `inputs/visual.json`, `inputs/scope.json`, the narration, timing, painting and catalogue. Apply the owner's request to the selected moments. Keep every unselected moment and existing wanted entry unchanged. You may split or join moments only inside the selected word spans; add cast entries or adjust them where needed, while keeping cast used by unselected moments unchanged. Use existing regions or pool pictures, or add an open wanted picture with a sensible fallback. Do not create regions here.
 
 Apply the picture, name, mark and source principles in `inputs/PLAN.md` to the changed moments; do not start the script afresh. Write the complete updated script to `out/visual.json`, preserving `made_from`. Run {{CHECK_CMD}} and fix every ERROR.
+
+## What you can fix, and what you report instead
+
+You change WHAT is shown: the region or picture of a moment, what it is about, a missing or wrong name, pointer, label or reading. You cannot change HOW the program draws it: how close the camera goes, how long a shot lasts, how dark a dimmed frame is, where a label or a strip is placed, how large a ring is.
+
+When a finding is about how something is drawn (too small, not close enough, too dark, a label lying over the wrong place, a caption cut off, a black edge), do NOT swap the device for another one and do NOT move to a worse view to make the finding go away. Keep the moment as the script meant it, change it only if a different choice of region or picture truly shows the thing better, and write the finding to `out/cannot_fix.json`:
+
+`{"items":[{"moment":"m061","finding":"the finding in its own words","drawn":"what the program drew that is wrong, in one sentence","rule":"which drawing rule would have to change, in one sentence","tried":"what you changed, or nothing"}]}`
+
+Write that file every time, with an empty list when every finding was yours to fix. Never replace labels by pointers, a number by nothing, or a dim by a ring because of a finding about placement or size.
+

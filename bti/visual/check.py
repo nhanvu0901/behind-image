@@ -99,7 +99,9 @@ def run_check(root: Path) -> dict:
             if kept + new > MAX_REGIONS:
                 raise ValueError(f'{kept} kept regions + {new} new regions exceeds {MAX_REGIONS}; reuse existing regions.')
             existing.update(regions)
-        issues = validate(doc, timing, picks)
+        facts_file = root / 'inputs/facts.json'
+        facts = json.loads(facts_file.read_text(encoding='utf-8')) if facts_file.is_file() else None
+        issues = validate(doc, timing, picks, style=context_data.get('style'), facts=facts)
         if context_data.get('made_from') and doc.get('made_from') != context_data['made_from']:
             issues.append({'rule': 'shape', 'moment': None, 'message': 'Copy made_from from inputs/context.json.'})
     except (OSError, ValueError, TypeError, KeyError) as e:
@@ -110,7 +112,8 @@ def run_check(root: Path) -> dict:
 def main():
     report = run_check(Path.cwd())
     for issue in report['issues']:
-        print(f"{'REPORT' if issue.get('level') == 'review' else 'ERROR'} {issue['rule']}: {issue['message']}")
+        code_tag = f" ({issue['code']})" if issue.get('code') else ''
+        print(f"{'REPORT' if issue.get('level') == 'review' else 'ERROR'} {issue['rule']}{code_tag}: {issue['message']}")
     print('OK' if report['ok'] else 'Please repair the errors and check again.')
     return 0 if report['ok'] else 1
 

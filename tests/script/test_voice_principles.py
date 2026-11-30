@@ -1,4 +1,4 @@
-"""Tests for the five voice principles, the `attribution_phrase` narration warning,
+"""Tests for the six voice principles, the `attribution_phrase` narration warning,
 the prompt cold-open examples, and zero painting-specific (Arnolfini) leakage."""
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pytest
 
 from bti.script import cold_open, prompting, sourcenames, validate
 from bti.script.store import Beat, Fact, NChapter, Narration, OChapter, Outline
+from bti.script.stats import sentences
 from script_helpers import words
 
 REPO = Path(__file__).resolve().parents[2]
@@ -85,7 +86,7 @@ def test_multiple_phrases_count_each_line_once_and_narrator_voice_passes():
     assert len(iss_bad[0]["found"]) == 3
 
     good_lines = [
-        ("b0002", "It could be a celebration, or it could be a quiet warning about how fast pleasure fades."),
+        ("b0002", "The painting may be a celebration of a brief pleasure."),
         ("b0003", "The patron was probably a wealthy merchant in Antwerp. If he hung the panels in his dining room, then guests saw the whole year on one wall."),
         ("b0004", "The books and the globe tell us he studied the heavens. A reading lamp sits beside the desk. " + words(130)),
     ]
@@ -119,7 +120,7 @@ def test_prompt_cold_open_examples_pass_all_cold_open_and_voice_checks():
         o.approval = {"approved": True, "sha1": o.rev(), "approved_at": "2026-11-22T00:00:00"}
         n = Narration("t", title, "en")
         n.chapters = [
-            NChapter("c01", "cold_open", "COLD OPEN", False, [Beat("b0001", text.strip(), ["f01"], ["the whole painting"])]),
+            NChapter("c01", "cold_open", "COLD OPEN", False, [Beat(f"open{k}", sentence, ["f01"], ["the whole painting"]) for k, sentence in enumerate(sentences(text))]),
             NChapter("c02", "chapter", "BODY", True, [
                 Beat(f"b000{k}", words(50), ["f01"], ["the details"]) for k in range(2, 6)
             ]),

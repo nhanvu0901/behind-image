@@ -579,6 +579,8 @@ function renderStatus() {
   const target = o?.target_words || S.brief?.options.target_words || 0;
   $('#st-totals').innerHTML = '';
   const rep = ST.narr.issues || [];
+  const measures = ST.narr.stats || {};
+  $('#st-totals').append(h('div', { class: 'muted', text: `Từ rào đón trên 1.000 từ: ${measures.softeners_per_1000 ?? 0} · Từ cân đo: ${measures.ledger_words ?? 0}` }));
   $('#st-totals').append(h('div', { class: 'muted', text: `Dữ kiện nói quá hai lần: ${rep.filter(i => i.code === 'fact_said_too_often').length} · Lần nhắc lại dùng cùng lời: ${rep.filter(i => i.code === 'return_same_words').length}` }));
   $('#st-totals').append(h('div', null, h('b', { text: `${total}` }), ` từ, khoảng `, h('b', { text: (total / wps / 60).toFixed(1) }), ' phút'), h('div', { class: 'muted', text: `mục tiêu ${target} từ (${(target / wps / 60).toFixed(1)} phút), ${wps} từ/giây` }));
   const bars = [];

@@ -4,9 +4,9 @@
 // until CORE merges them (docs/qa/BUILD_export.md, "Needs another agent").
 import { api } from '../api.js';
 import { describeError, isVietnamese, STAGE_CODES } from '../errmsg.js';
-import { EXPORT_LABELS, MUSIC_LABELS, SCORECARD_LABELS } from '../labels.js';
+import { EXPORT_LABELS, MUSIC_LABELS, SCORECARD_LABELS, LEFTOVERS_LABELS } from '../labels.js';
 import { musicRows } from '../musiclogic.js';
-import { scorecardRows, scorecardSummaryText } from '../scorecardlogic.js';
+import { scorecardRows, scorecardSummaryText, formatClock } from '../scorecardlogic.js';
 import { h, kids, toast, errorToast, errorInto, detailFold, confirmDialog } from '../util.js';
 import { watchIdle, jobWatcher } from '../idlewatch.js';
 import { projectHash } from '../router.js';
@@ -198,8 +198,42 @@ function paint() {
   root.replaceChildren(...kids(
     h('h1', { text: '6. Xuất video' }),
     h('div', { class: 'ex-sub muted', text: 'Dựng bản cuối từ storyboard đã duyệt và giọng đọc: video MP4, mô tả và mục lục.' }),
-    staleBox(d), blockedBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), scorecardBox()));
+    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), scorecardBox()));
   paintJob();
+}
+
+async function acceptLeftovers() {
+  if (S.leftoversBusy) return;
+  S.leftoversBusy = true;
+  paint();
+  try {
+    await api.post(`${P()}/export/accept-leftovers`, { base_rev: S.data.review_leftovers.revision });
+    await load();
+    shell?.refreshPipeline?.();
+    toast(LEFTOVERS_LABELS.accepted, 'ok');
+    if (S.data.plan && !S.data.review_leftovers?.reason) await start();
+  } catch (e) { toast(errText(e).text, 'err', 9000); await load().catch(() => {}); }
+  finally { if (S) { S.leftoversBusy = false; paint(); } }
+}
+
+function leftoversBox(d) {
+  const review = d.review_leftovers;
+  if (!review) return null;
+  return h('div', { class: 'box ex-leftovers' }, h('h4', { text: LEFTOVERS_LABELS.title }),
+    !review.reviewed ? h('p', { text: LEFTOVERS_LABELS.unreviewed }) : null,
+    review.reason === 'leftovers' ? h('p', { text: LEFTOVERS_LABELS.wait }) : null,
+    !review.items?.length && review.reviewed ? h('p', { text: LEFTOVERS_LABELS.none }) : null,
+    !review.reason && (!review.reviewed || review.items?.length) ? h('p', { text: LEFTOVERS_LABELS.acceptedBy(review.acceptance?.by) }) : null,
+    (review.items || []).map(item => h('div', { class: 'ex-leftover' },
+      h('b', { text: [item.shot, item.moment, item.time].filter(Boolean).join(' · ') }),
+      item.still_url ? h('div', null, h('img', { src: api.url(item.still_url), alt: LEFTOVERS_LABELS.stillAlt, style: { maxWidth: '100%' } })) :
+        item.still_missing ? h('p', { text: LEFTOVERS_LABELS.stillMissing }) : null,
+      h('p', { text: item.detail || item.finding || '' }),
+      item.words ? h('p', { text: item.words }) : null,
+      item.rule ? h('p', { text: `${LEFTOVERS_LABELS.rule}: ${item.rule}` }) : null,
+      item.drawn ? h('p', { text: `${LEFTOVERS_LABELS.drawn}: ${item.drawn}` }) : null,
+      item.tried ? h('p', { text: `${LEFTOVERS_LABELS.tried}: ${typeof item.tried === 'string' ? item.tried : JSON.stringify(item.tried)}` }) : null)),
+    review.reason ? h('button', { text: LEFTOVERS_LABELS.accept, disabled: S.leftoversBusy || null, onclick: acceptLeftovers }) : null);
 }
 
 function musicBox() {
@@ -253,7 +287,7 @@ function planBox(d) {
     idRow ? h('div', { class: 'ex-identity muted', 'data-identity-line': '', style: { margin: '6px 0' } }, h('b', { text: idRow[0] + ': ' }), idRow[1]) : null,
     p?.flagged?.length ? h('div', { class: 'hint warn', text: `Có ${p.flagged.length} hình chưa rõ giấy phép: mô tả video sẽ có ghi chú để bạn kiểm tra trước khi đăng. Việc xuất không bị chặn.` }) : null,
     h('div', { class: 'ex-acts' },
-      h('button', { id: 'ex-start', class: 'primary', text: d.state === 'done' ? 'Xuất lại video' : 'Xuất video', disabled: running || !p || null, onclick: start }),
+      h('button', { id: 'ex-start', class: 'primary', text: d.state === 'done' ? 'Xuất lại video' : 'Xuất video', disabled: running || !p || !!d.review_leftovers?.reason || null, onclick: start }),
       running ? h('button', { id: 'ex-cancel', class: 'danger', text: 'Hủy', onclick: cancel }) : null,
       h('span', { class: 'hint', text: 'Việc này chạy nền: bạn có thể đóng trang, máy chủ vẫn làm tiếp.' })));
 }
@@ -319,6 +353,7 @@ function scorecardBox() {
     !data.ready && !data.exists ? h('div', { class: 'muted', text: SCORECARD_LABELS.notReady }) : null,
     sc ? h('div', { class: 'muted', style: { marginBottom: '6px' }, text: scorecardSummaryText(sc) }) :
       (data.ready ? h('div', { class: 'muted', text: SCORECARD_LABELS.empty }) : null),
+    sc?.screen_audit ? h('details', null, h('summary', { text: sc.screen_audit.error ? SCORECARD_LABELS.screenAuditUnavailable : SCORECARD_LABELS.screenAudit((sc.screen_audit.items || []).length) }), ...(sc.screen_audit.items || []).map((item) => h('div', { text: `${formatClock(item.time)} · ${item.words} · ${item.thing} · ${SCORECARD_LABELS.screenAuditKind[item.kind] || item.kind}${Number.isFinite(item.value) ? ` · ${item.value} giây` : ''}` }))) : null,
     rows.length ? h('table', { class: 'ex-card ex-scorecard' },
       h('thead', null, h('tr', null,
         h('th', { text: SCORECARD_LABELS.col.metric }),

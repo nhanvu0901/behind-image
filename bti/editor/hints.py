@@ -43,6 +43,8 @@ def _t(retry: str, fix: str) -> dict:
 
 # ----------------------------------------------------------------------------------------------------------------- the table
 HINTS: dict[str, dict] = {
+    # leftovers
+    "review_leftovers_need_owner": _t("after_fix", "Ask the owner to inspect review_leftovers.md and allow export on the page."),
     # --- generic: the codes an error gets when nothing more specific is known (by status), and the shared ones
     "bad_request": _t("after_fix", "Read `detail`, correct the request and send it again."),
     "forbidden": _t("no", "This call is not allowed on this project; read `detail` for the rule."),
@@ -366,7 +368,25 @@ HINTS.update({
     "ground_missing": _t("after_fix", "Make the second outline chapter the ground, then approve the outline again."),
     "ground_budget": _t("after_fix", "Set the ground budget to 8–18% of the target words."),
     "ground_fact_late": _t("after_fix", "Move the late fact into the ground chapter, then approve the outline again."),
+    # worker narrcheck: observational narration measures.
+    "softener_density": _t("after_fix", "Remove unnecessary softeners and state supported facts plainly."),
+    "softener_stack": _t("after_fix", "Keep at most one necessary softener per sentence."),
+    "ledger_words": _t("after_fix", "Replace bookkeeping language with a concrete observation."),
+    "instruction_echo": _t("after_fix", "Rewrite the borrowed instruction in fresh words."),
+    "too_many_things": _t("after_fix", "Give each visible thing enough time or simplify the show hints."),
+    "opener_repeated": _t("after_fix", "Vary sentence openings and avoid starting with Or."),
+    "belief_twice": _t("after_fix", "State the narrator's belief in only one chapter."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
+})
+
+# worker pointseq: pointer word check.
+HINTS.update({
+    "point_word_not_name": _t("after_fix", "Move the pointer to the spoken word that names the region (or remove the pointer on a general or idea moment), then save the visual script again."),
+})
+
+# worker formrules: label word limit check.
+HINTS.update({
+    "label_too_long": _t("after_fix", "Shorten each label to the part's own name in at most three words, then save the visual script again."),
 })
 
 

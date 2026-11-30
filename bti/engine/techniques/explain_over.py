@@ -340,8 +340,11 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             self.arts.append(art(ctx, lb["text"], KIND_OF.get(lb["style"], "eb_italic"), cap, CAPS_TRACK if lb["style"] == "caps" else 0.0,
                                  lb["style"] == "caps", 0.8 * W))
         self.first_at = min([lb["at"] for lb in self.labels] or [0.0])
+        self.highlight_parts = bool(p.get("highlight_parts", False))
+        self.avoid_regions = list(p.get("avoid_regions") or [])
         self.color = hex_to_bgr(INK)
         self._sides = None                                           # decided on the first frame (needs the camera), the same for every frame
+        self._col_labels = set()
 
     # -- geometry ----------------------------------------------------------------------------------------------
     def box_for(self, side, a: Art, sx, sy, rx, ry):
@@ -364,6 +367,66 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             base = ey + gx + cap if "s" in side else ey - gx - below
         return left, base, (left, base - cap, left + w, base + below)
 
+    def _object_and_avoid(self, view):
+        """Return (anchors, object_box, extra_avoids) in screen pixels for `view`."""
+        anchors = {}
+        for i, lb in enumerate(self.labels):
+            anchors[i] = anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
+        boxes = [(sx - rx, sy - ry, sx + rx, sy + ry) for sx, sy, rx, ry in anchors.values()]
+        object_box = (
+            min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes),
+        )
+        avoids = []
+        regs = regions_of(self.ctx, view)
+        for ref in self.avoid_regions:
+            if isinstance(ref, str) and ref not in regs:
+                continue
+            try:
+                ax, ay, arx, ary = anchor_of(self.ctx, view, ref, POINT_R * H)
+            except Exception:
+                continue
+            ab = (ax - arx, ay - ary, ax + arx, ay + ary)
+            if (ab[2] - ab[0] > 0.85 * W and ab[3] - ab[1] > 0.85 * H) or not _hit(ab, (-0.1 * W, -0.1 * H, 1.1 * W, 1.1 * H)):
+                continue
+            avoids.append(ab)
+        merged = True
+        extra = list(avoids)
+        while merged and extra:
+            merged = False
+            next_extra = []
+            for ab in extra:
+                if _hit(object_box, ab, 0.0):
+                    object_box = (
+                        min(object_box[0], ab[0]), min(object_box[1], ab[1]),
+                        max(object_box[2], ab[2]), max(object_box[3], ab[3]),
+                    )
+                    merged = True
+                else:
+                    next_extra.append(ab)
+            extra = next_extra
+        return anchors, object_box, extra
+
+    def _outer_box_for(self, side, a: Art, sx, sy, object_box):
+        """Candidate box strictly outside `object_box` on `side` ('n', 's', 'e', 'w'), aligned to `(sx, sy)`."""
+        ox0, oy0, ox1, oy1 = object_box
+        g = LABEL_GAP * H
+        m = EDGE_MARGIN * H
+        w, cap, below = a.width, a.cap, a.below
+        if side == "w":
+            left = ox0 - g - w
+            base = min(max(sy + cap / 2, m + cap), H - m - below)
+        elif side == "e":
+            left = ox1 + g
+            base = min(max(sy + cap / 2, m + cap), H - m - below)
+        elif side == "n":
+            left = min(max(sx - w / 2, m), W - m - w)
+            base = oy0 - g - below
+        else:
+            left = min(max(sx - w / 2, m), W - m - w)
+            base = oy1 + g + cap
+        return left, base, (left, base - cap, left + w, base + below)
+
     def sample_views(self):
         out = []
         times = [self.t0 + self.dur * k / 6.0 for k in range(7)] + [min(self.t1, self.t0 + lb["at"]) for lb in self.labels]
@@ -382,22 +445,37 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
     def _plan_cached(self, view):
         samples = self.sample_views()
         regs = regions_of(self.ctx, view)
+        used_refs = {lb["ref"] for lb in self.labels if isinstance(lb["ref"], str)} | {r for r in self.avoid_regions if isinstance(r, str)}
         sig = repr((view.asset_key, image_stamp(self.ctx, view.asset_key), [(lb["text"], lb["ref"], lb["side"], lb["style"], round(lb["at"], 3)) for lb in self.labels], round(self.cap_px, 2),
+                    self.highlight_parts, self.avoid_regions,
                     [(round(tau, 3), round(v.cx, 2), round(v.cy, 2), round(v.z, 6)) for tau, v in samples],
-                    sorted((k, regs[k].get("rx"), regs[k].get("ry"), regs[k].get("x"), regs[k].get("y")) for k in regs if any(k == lb["ref"] for lb in self.labels))))
+                    sorted((k, regs[k].get("rx"), regs[k].get("ry"), regs[k].get("x"), regs[k].get("y")) for k in regs if k in used_refs)))
         return self.ctx.cached(("keyplan", sig), lambda: self._plan(samples), sizeof=lambda x: 800)
 
     def _plan(self, samples):
         ctx = self.ctx
         m = EDGE_MARGIN * H
+        multi_outer = len(self.labels) >= 2 or bool(self.avoid_regions)
         geo = {}                                                   # (label, sample) -> anchor
-        for i, lb in enumerate(self.labels):
-            for s, (tau, v) in enumerate(samples):
-                geo[i, s] = anchor_of(ctx, v, lb["ref"], POINT_R * H)
+        sample_objs = {}
+        for s, (tau, v) in enumerate(samples):
+            if multi_outer:
+                anchors, obj_box, extra = self._object_and_avoid(v)
+                sample_objs[s] = (obj_box, extra)
+                for i in anchors:
+                    geo[i, s] = anchors[i]
+            else:
+                for i, lb in enumerate(self.labels):
+                    geo[i, s] = anchor_of(ctx, v, lb["ref"], POINT_R * H)
         chosen, placed = {}, {s: [] for s in range(len(samples))}
         for i in self.order:
             lb, a = self.labels[i], self.arts[i]
-            cands = AUTO_ORDER if lb["side"] == "auto" else (lb["side"],)
+            if lb["side"] != "auto":
+                cands = (lb["side"],)
+            elif multi_outer:
+                cands = ("e", "w", "n", "s")
+            else:
+                cands = AUTO_ORDER
             seen = [s for s, (tau, v) in enumerate(samples) if tau >= lb["at"] - 1e-6 and -0.05 * W <= geo[i, s][0] <= 1.05 * W and -0.05 * H <= geo[i, s][1] <= 1.05 * H]
             best, best_cost = cands[0], None
             for rank, side in enumerate(cands):
@@ -408,25 +486,43 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
                     sx, sy, rx, ry = geo[i, s]
                     if not (-0.05 * W <= sx <= 1.05 * W and -0.05 * H <= sy <= 1.05 * H):
                         continue                                   # the detail is out of the frame at this moment: nothing to place
-                    _l, _b, box = self.box_for(side, a, sx, sy, rx, ry)
-                    if lb["side"] == "auto" and len(cands) > 1:
-                        cost += GROUND_WEIGHT * ground_level(v, box) / max(1, len(seen))       # the darker ground under the text wins among sides that are equally near
-                    if box[0] < m or box[2] > W - m or box[1] < m or box[3] > H - m:
-                        cost += 4
-                    for other in placed[s]:
-                        if _hit(box, other, BOX_PAD * H):
-                            cost += 10
-                    for j, ob in enumerate(self.labels):
-                        if j != i and (j, s) in geo:
-                            ox, oy, orx, ory = geo[j, s]
-                            if _hit(box, (ox - orx, oy - ory, ox + orx, oy + ory)):
-                                cost += 0.5                        # covering another detail is a little worse
+                    if lb["side"] == "auto" and multi_outer:
+                        obj_box, extra = sample_objs[s]
+                        _l, _b, box = self._outer_box_for(side, a, sx, sy, obj_box)
+                        nx = min(max(sx, box[0]), box[2])
+                        ny = min(max(sy, box[1]), box[3])
+                        cost += math.hypot(nx - sx, ny - sy) / H
+                        if box[0] < m or box[2] > W - m or box[1] < m or box[3] > H - m:
+                            cost += 50
+                        if _hit(box, obj_box, 0.0) or any(_hit(box, ab, 0.0) for ab in extra):
+                            cost += 100
+                        for other in placed[s]:
+                            if _hit(box, other, BOX_PAD * H):
+                                cost += 20
+                        cost += GROUND_WEIGHT * ground_level(v, box) / max(1, len(seen))
+                    else:
+                        _l, _b, box = self.box_for(side, a, sx, sy, rx, ry)
+                        if lb["side"] == "auto" and len(cands) > 1:
+                            cost += GROUND_WEIGHT * ground_level(v, box) / max(1, len(seen))       # the darker ground under the text wins among sides that are equally near
+                        if box[0] < m or box[2] > W - m or box[1] < m or box[3] > H - m:
+                            cost += 4
+                        for other in placed[s]:
+                            if _hit(box, other, BOX_PAD * H):
+                                cost += 10
+                        for j, ob in enumerate(self.labels):
+                            if j != i and (j, s) in geo:
+                                ox, oy, orx, ory = geo[j, s]
+                                if _hit(box, (ox - orx, oy - ory, ox + orx, oy + ory)):
+                                    cost += 0.5                        # covering another detail is a little worse
                 if best_cost is None or cost < best_cost - 1e-9:
                     best, best_cost = side, cost
             chosen[i] = best
             for s, (tau, v) in enumerate(samples):
                 sx, sy, rx, ry = geo[i, s]
-                placed[s].append(self.box_for(best, a, sx, sy, rx, ry)[2])
+                if lb["side"] == "auto" and multi_outer:
+                    placed[s].append(self._outer_box_for(best, a, sx, sy, sample_objs[s][0])[2])
+                else:
+                    placed[s].append(self.box_for(best, a, sx, sy, rx, ry)[2])
         return chosen
 
     def layout(self, view, tau):
@@ -434,28 +530,33 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         sides = self.plan(view)
         m = EDGE_MARGIN * H
         pad = BOX_PAD * H
+        multi_outer = len(self.labels) >= 2 or bool(self.avoid_regions)
+        anchors, object_box, extra_avoids = self._object_and_avoid(view) if multi_outer else ({}, None, [])
         out, boxes = {}, {}
         for i in self.order:
             lb, a = self.labels[i], self.arts[i]
             if tau < lb["at"]:
                 continue
-            sx, sy, rx, ry = anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
+            sx, sy, rx, ry = anchors[i] if i in anchors else anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
             out_d = max(0.0, -sx, sx - W, -sy, sy - H)
             vis = 1.0 - min(1.0, out_d / (0.08 * H))                # a detail that is leaving the frame takes its label with it
             if vis <= 0:
                 continue
             side = sides.get(i, "e")
-            left, base, _ = self.box_for(side, a, sx, sy, rx, ry)
+            if lb["side"] == "auto" and multi_outer:
+                left, base, _ = self._outer_box_for(side, a, sx, sy, object_box)
+            else:
+                left, base, _ = self.box_for(side, a, sx, sy, rx, ry)
             left = min(max(left, m), W - m - a.width)
             base = min(max(base, m + a.cap), H - m - a.below)
-            boxes[i] = [left, base, vis, side]
+            boxes[i] = [left, base, vis, side, sy]
         placed = []
         for i in self.order:                                         # the label that came first keeps its place; later ones give way
             if i not in boxes:
                 continue
-            left, base, vis, side = boxes[i]
+            left, base, vis, side, _ = boxes[i]
             a = self.arts[i]
-            for _ in range(3):
+            for _ in range(4):
                 box = (left, base - a.cap, left + a.width, base + a.below)
                 hit = next((o for o in placed if _hit(box, o, pad)), None)
                 if hit is None:
@@ -472,6 +573,57 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
                     base = min(max(base, m + a.cap), H - m - a.below)
             placed.append((left, base - a.cap, left + a.width, base + a.below))
             out[i] = (left, base, vis)
+
+        self._col_labels = set()
+        if multi_outer and out:
+            auto_ids = [i for i in out if self.labels[i]["side"] == "auto"]
+            if auto_ids:
+                all_boxes = {i: (out[i][0], out[i][1] - self.arts[i].cap, out[i][0] + self.arts[i].width, out[i][1] + self.arts[i].below) for i in out}
+                bad = False
+                for idx_a, i in enumerate(auto_ids):
+                    b = all_boxes[i]
+                    if b[0] < m - 0.5 or b[2] > W - m + 0.5 or b[1] < m - 0.5 or b[3] > H - m + 0.5:
+                        bad = True
+                        break
+                    if _hit(b, object_box, 0.0) or any(_hit(b, ab, 0.0) for ab in extra_avoids):
+                        bad = True
+                        break
+                    for j, ob in all_boxes.items():
+                        if j != i and _hit(b, ob, pad - 0.5):
+                            bad = True
+                            break
+                    if bad:
+                        break
+                if bad:
+                    g = LABEL_GAP * H
+                    ox0, _, ox1, _ = object_box
+                    col_side = "e" if (W - m - ox1) >= (ox0 - m) else "w"
+                    col_sorted = sorted(auto_ids, key=lambda idx: (boxes[idx][4], idx))
+                    heights = [self.arts[idx].cap + self.arts[idx].below for idx in col_sorted]
+                    tops = []
+                    for idx, hgt in zip(col_sorted, heights):
+                        a = self.arts[idx]
+                        desired = boxes[idx][4] - a.cap / 2.0
+                        tops.append(min(max(desired, m), H - m - hgt))
+                    for k in range(1, len(tops)):
+                        tops[k] = max(tops[k], tops[k - 1] + heights[k - 1] + pad)
+                    if tops[-1] + heights[-1] > H - m:
+                        tops[-1] = H - m - heights[-1]
+                        for k in range(len(tops) - 2, -1, -1):
+                            tops[k] = min(tops[k], tops[k + 1] - heights[k] - pad)
+                        if tops[0] < m:
+                            total_h = sum(heights)
+                            avail_h = max(total_h, H - 2 * m)
+                            step_pad = max(0.0, (avail_h - total_h) / max(1, len(tops) - 1)) if len(tops) > 1 else 0.0
+                            cur_y = m
+                            for k, hgt in enumerate(heights):
+                                tops[k] = cur_y
+                                cur_y += hgt + step_pad
+                    for idx, top_y in zip(col_sorted, tops):
+                        a = self.arts[idx]
+                        left_c = min(W - m - a.width, max(m, ox1 + g)) if col_side == "e" else max(m, min(W - m - a.width, ox0 - g - a.width))
+                        out[idx] = (left_c, top_y + a.cap, boxes[idx][2])
+                        self._col_labels.add(idx)
         return out
 
     # -- one frame ---------------------------------------------------------------------------------------------
@@ -483,7 +635,18 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         if tau < 0 or leave <= 0:
             return f
         d = seg(tau, max(0.0, self.first_at - 0.4), 0.6) * leave
-        gain(f, 1.0 - (1.0 - float(self.p["dim_picture_to"])) * d)
+        if self.highlight_parts and d > 0.001:
+            from ._t2_common import soft_region
+            fh, fw = f.shape[:2]
+            mask = None
+            for lb in self.labels:
+                sx, sy, rx, ry = anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
+                m_i = soft_region(fh, fw, sx, sy, max(rx * 1.25, POINT_R * H), max(ry * 1.25, POINT_R * H), "ellipse", 0.45)
+                mask = m_i if mask is None else np.minimum(mask, m_i)
+            if mask is not None:
+                f *= (1.0 - (1.0 - float(self.p["dim_picture_to"])) * mask * d)
+        else:
+            gain(f, 1.0 - (1.0 - float(self.p["dim_picture_to"])) * d)
         pos = self.layout(view, tau)
         mode = self.p["leader"]
         anchors = {i: anchor_of(self.ctx, view, self.labels[i]["ref"], POINT_R * H) for i in pos} if mode == "auto" else {}
@@ -538,7 +701,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         if seg_ is None:
             return
         px, py, ex, ey, gap, thr = seg_
-        if mode == "hairline":
+        if mode == "hairline" or i in self._col_labels:
             vis = 1.0
         else:
             vis = max(smooth((gap - thr) / (0.5 * thr)), self.crowded(i, (left, base - a.cap, left + a.width, base + a.below), gap, anchors))
@@ -607,10 +770,13 @@ class BigNumber(OverlayRenderer):
         p = self.p
         self.leave = max(0.02, float(p["leave_s"]))
         self.marks_s = max(0.05, float(p["marks_s"]))
+        self.dur = self.t1 - self.t0
         self.rows = [{"label": str(r.get("label", "")), "value": str(r["value"]), "units": str(r.get("units", "")), "count": max(0, int(round(float(r.get("count", 0))))),
                       "at": R.at_seconds(r.get("at"), self.t0, 0.0)} for r in p["rows"]]
         self.color = hex_to_bgr(INK)
         self.right = p["align"] == "right"
+        self.highlight_regions = list(p.get("highlight_regions") or [])
+        self._fitted_outside = False
         self.first_at = min([r["at"] for r in self.rows] or [0.0])
         self.build_layout()
 
@@ -618,38 +784,52 @@ class BigNumber(OverlayRenderer):
     def per_line(count: int) -> int:
         return 20 if count <= 40 else 30
 
-    def build_layout(self) -> None:
+    def build_layout(self, *, right: bool | None = None, x_edge: float | None = None, max_w: float | None = None,
+                     band_top: float = BAND_TOP, band_bottom: float = BAND_BOTTOM, band_centre: float = BAND_CENTRE) -> None:
         ctx, p = self.ctx, self.p
+        if right is not None:
+            self.right = bool(right)
         m = float(p["cap_pct"]) / 8.0                                # the mock-up's figures are 8 percent high
         heights = []
         for r in self.rows:
             lines = math.ceil(r["count"] / self.per_line(r["count"])) if r["count"] else 0
             heights.append(M_ROW_H_PLAIN if not lines else M_ROW_H + (lines - 1) * M_MARK_PITCH)
-        avail = BAND_BOTTOM - BAND_TOP
+        avail = max(4.0, float(band_bottom) - float(band_top))
         gap, n_rows = M_ROW_GAP, len(heights)
         if n_rows > 1 and (sum(heights) + gap * (n_rows - 1)) * m > avail:               # too much: the rows come closer first, down to M_ROW_GAP_MIN, then everything shrinks
             gap = max(M_ROW_GAP_MIN, min(M_ROW_GAP, (avail / m - sum(heights)) / (n_rows - 1)))
         total = sum(heights) + gap * (n_rows - 1)
         s = min(1.0, avail / (total * m)) if total * m > 0 else 1.0
         k = m * s                                                    # percent of the mock-up -> percent of the frame height
-        top = min(max(BAND_CENTRE - total * k / 2, BAND_TOP), BAND_BOTTOM - total * k)
+        top = min(max(float(band_centre) - total * k / 2, float(band_top)), float(band_bottom) - total * k)
         self.scale = k
-        x_edge = (1 - MARGIN_X) * W if self.right else MARGIN_X * W
+        if x_edge is None:
+            x_edge = (1 - MARGIN_X) * W if self.right else MARGIN_X * W
+        block_max_w = float(max_w) if max_w is not None else 0.84 * W
         mark_r = M_MARK_D * k / 100.0 * H / 2.0
         spacing = MARK_SPACING * min(1.0, k)
         ph = H / 100.0
         y = top
         self.lay = []
         for r, hgt in zip(self.rows, heights):
+            val_cap = float(p["cap_pct"]) * s * ph
+            uni_cap = M_UNITS_CAP * k * ph
             ar = {
-                "label": art(ctx, r["label"], "eb_italic", M_LABEL_CAP * k * ph, 0.0, False, 0.84 * W) if r["label"].strip() else None,
-                "value": art(ctx, r["value"], "eb_medium", float(p["cap_pct"]) * s * ph, 0.0, False, 0.84 * W),
-                "units": art(ctx, r["units"], "eb_italic", M_UNITS_CAP * k * ph, 0.0, False, 0.5 * W) if r["units"].strip() else None,
+                "label": art(ctx, r["label"], "eb_italic", M_LABEL_CAP * k * ph, 0.0, False, block_max_w) if r["label"].strip() else None,
+                "value": art(ctx, r["value"], "eb_medium", val_cap, 0.0, False, block_max_w),
+                "units": art(ctx, r["units"], "eb_italic", uni_cap, 0.0, False, min(0.5 * W, block_max_w)) if r["units"].strip() else None,
             }
-            gap_u = 0.6 * float(p["cap_pct"]) * s * ph
+            gap_u = 0.6 * val_cap
             vw = ar["value"].width + (gap_u + ar["units"].width if ar["units"] else 0.0)
+            if ar["units"] and vw > block_max_w and block_max_w > 20.0:
+                shrink = max(0.35, block_max_w / vw)
+                ar["value"] = art(ctx, r["value"], "eb_medium", val_cap * shrink, 0.0, False, block_max_w)
+                ar["units"] = art(ctx, r["units"], "eb_italic", uni_cap * shrink, 0.0, False, min(0.5 * W, block_max_w))
+                gap_u = 0.6 * val_cap * shrink
+                vw = ar["value"].width + gap_u + ar["units"].width
             per = self.per_line(r["count"])
             n_first = min(r["count"], per)
+            row_spacing = min(spacing, block_max_w / max(1, n_first)) if n_first else spacing
             ytop = y * ph
             row = {"ar": ar, "mark_r": mark_r}
             vleft = x_edge - vw if self.right else x_edge
@@ -657,25 +837,122 @@ class BigNumber(OverlayRenderer):
             row["label_pos"] = (lleft, ytop + M_LABEL_BASE * k * ph) if ar["label"] else None
             row["value_pos"] = (vleft, ytop + M_VALUE_BASE * k * ph)
             row["units_pos"] = (vleft + ar["value"].width + gap_u, ytop + M_VALUE_BASE * k * ph) if ar["units"] else None
-            x0 = (x_edge - n_first * spacing) if self.right else (x_edge + 0.01 * W)          # the marks are indented a little under the label (mock-up)
-            row["marks"] = [(x0 + col * spacing + mark_r, ytop + (M_MARK_Y + line * M_MARK_PITCH) * k * ph)
+            indent = min(0.01 * W, max(0.0, block_max_w - n_first * row_spacing))
+            x0 = (x_edge - n_first * row_spacing) if self.right else (x_edge + indent)          # the marks are indented a little under the label (mock-up)
+            row["marks"] = [(x0 + col * row_spacing + mark_r, ytop + (M_MARK_Y + line * M_MARK_PITCH) * k * ph)
                             for line, col in (divmod(n, per) for n in range(r["count"]))]
             self.lay.append(row)
             y += (hgt + gap) * k
         starts = [r["at"] + 0.6 for r in self.rows if r["count"]]                  # the caption explains the marks: it comes when the first of them appear
         self.caption_at = min(starts) if starts else (self.first_at + 0.75 if self.rows else 0.0)
         cap_txt, src_txt = str(p["caption"]).strip(), str(p["source"]).strip()
-        self.caption = art(ctx, cap_txt, "eb_italic", M_CAP_CAP / 100.0 * H, 0.0, False, 0.84 * W) if cap_txt else None
-        self.source = art(ctx, src_txt, "eb_regular", SRC_CAP / 100.0 * H, 0.0, False, 0.84 * W) if src_txt else None
+        self.caption = art(ctx, cap_txt, "eb_italic", M_CAP_CAP / 100.0 * H, 0.0, False, block_max_w) if cap_txt else None
+        self.source = art(ctx, src_txt, "eb_regular", SRC_CAP / 100.0 * H, 0.0, False, block_max_w) if src_txt else None
         self.x_edge = x_edge
+
+    def _fit_outside(self, view) -> None:
+        """Relocate the number block strictly outside `highlight_regions` along the shot's camera path."""
+        views = []
+        if self.shot_r is not None:
+            for k in range(7):
+                v = self.shot_r.view(self.t0 + self.dur * k / 6.0)
+                if v is not None:
+                    views.append(v)
+        if not views:
+            views = [view]
+        regs = regions_of(self.ctx, views[0])
+        ox0, oy0, ox1, oy1 = float(W), float(H), 0.0, 0.0
+        any_box = False
+        for v in views:
+            for ref in self.highlight_regions:
+                if isinstance(ref, str) and ref not in regs:
+                    continue
+                sx, sy, rx, ry = anchor_of(self.ctx, v, ref, POINT_R * H)
+                hx, hy = max(rx * 1.15, POINT_R * H), max(ry * 1.15, POINT_R * H)
+                bx0, by0, bx1, by1 = sx - hx, sy - hy, sx + hx, sy + hy
+                if not _hit((bx0, by0, bx1, by1), (0.0, 0.0, float(W), float(H))):
+                    continue
+                ox0 = min(ox0, bx0)
+                oy0 = min(oy0, by0)
+                ox1 = max(ox1, bx1)
+                oy1 = max(oy1, by1)
+                any_box = True
+        if not any_box:
+            return
+        nat_w = 0.0
+        for ly in self.lay:
+            ar = ly["ar"]
+            if ar["label"]:
+                nat_w = max(nat_w, ar["label"].width)
+            if ar["units"] and ly["units_pos"]:
+                gap_w = ly["units_pos"][0] - (ly["value_pos"][0] + ar["value"].width)
+                nat_w = max(nat_w, ar["value"].width + gap_w + ar["units"].width)
+            else:
+                nat_w = max(nat_w, ar["value"].width)
+        if self.caption:
+            nat_w = max(nat_w, self.caption.width)
+        if self.source:
+            nat_w = max(nat_w, self.source.width)
+
+        gap = 0.025 * H
+        min_mx = 0.035 * W
+        pref_mx = MARGIN_X * W
+        left_span = ox0 - gap
+        right_span = W - (ox1 + gap)
+        left_avail = left_span - min_mx
+        right_avail = right_span - min_mx
+        if max(left_avail, right_avail) >= 0.14 * W:
+            pref_side = "right" if self.right else "left"
+            if pref_side == "right" and right_avail >= min(max(nat_w, 0.16 * W), 0.22 * W):
+                side = "right"
+            elif pref_side == "left" and left_avail >= min(max(nat_w, 0.16 * W), 0.22 * W):
+                side = "left"
+            else:
+                side = "right" if right_avail > left_avail else "left"
+            span = right_span if side == "right" else left_span
+            mx = pref_mx if span - pref_mx >= nat_w else max(min_mx, min(pref_mx, span - nat_w))
+            avail_w = max(40.0, span - mx)
+            chosen_right = side == "right"
+            x_e = (W - mx) if chosen_right else mx
+            self.build_layout(right=chosen_right, x_edge=x_e, max_w=avail_w)
+            return
+        top_avail = oy0 - gap - 0.04 * H
+        bot_avail = H - 0.04 * H - (oy1 + gap)
+        if top_avail >= bot_avail and top_avail > 0.08 * H:
+            bt = 4.0
+            bb = max(bt + 4.0, (oy0 - gap) / H * 100.0)
+            self.build_layout(band_top=bt, band_bottom=bb, band_centre=0.5 * (bt + bb))
+        elif bot_avail > 0.08 * H:
+            bt = (oy1 + gap) / H * 100.0
+            bb = max(bt + 4.0, 96.0)
+            self.build_layout(band_top=bt, band_bottom=bb, band_centre=0.5 * (bt + bb))
 
     def apply(self, f, t, view):
         tau = t - self.t0
         leave = 1.0 - seg(t, self.t1 - self.leave, self.leave)
         if tau < 0 or leave <= 0 or not self.rows:
             return f
+        if self.highlight_regions and view is not None and not self._fitted_outside:
+            self._fit_outside(view)
+            self._fitted_outside = True
         d = seg(tau, max(0.0, self.first_at - 0.8), 0.7) * leave
-        gain(f, 1.0 - (1.0 - float(self.p["dim_picture_to"])) * d)
+        if self.highlight_regions and view is not None and d > 0.001:
+            from ._t2_common import soft_region
+            fh, fw = f.shape[:2]
+            regs = regions_of(self.ctx, view)
+            mask = None
+            for ref in self.highlight_regions:
+                if isinstance(ref, str) and ref not in regs:
+                    continue
+                sx, sy, rx, ry = anchor_of(self.ctx, view, ref, POINT_R * H)
+                m_i = soft_region(fh, fw, sx, sy, max(rx * 1.15, POINT_R * H), max(ry * 1.15, POINT_R * H), "ellipse", 0.45)
+                mask = m_i if mask is None else np.minimum(mask, m_i)
+            if mask is not None:
+                f *= (1.0 - (1.0 - float(self.p["dim_picture_to"])) * mask * d)
+            else:
+                gain(f, 1.0 - (1.0 - float(self.p["dim_picture_to"])) * d)
+        else:
+            gain(f, 1.0 - (1.0 - float(self.p["dim_picture_to"])) * d)
         col = self.color
         for r, ly in zip(self.rows, self.lay):
             a, ar = r["at"], ly["ar"]

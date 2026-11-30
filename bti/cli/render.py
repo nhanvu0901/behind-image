@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-GATES = ("outline", "narration", "picks", "storyboard")          # the same four as `bti.auto.GATES` (a test compares them)
+GATES = ("outline", "narration", "picks", "storyboard", "leftovers")          # the same four as `bti.auto.GATES` (a test compares them)
 STEP_WORD = {"done": "done", "current": "current", "locked": "locked"}
 
 
@@ -80,7 +80,7 @@ def action_line(a: dict, width: int) -> str:
 def command_for(project: str, a: dict) -> str | None:
     """The command that makes this action (None when an agent may not: the owner must)."""
     if a.get("gate"):
-        return "bti approve %s %s" % (project, a["id"].split(".")[0]) if a.get("auto_ok") else None
+        return "bti approve %s %s" % (project, ("leftovers" if a["id"] == "export.accept_leftovers" else a["id"].split(".")[0])) if a.get("auto_ok") else None
     if a.get("cost") and not a.get("auto_ok"):
         return None
     parts = ["bti do %s %s" % (project, a["id"])]
@@ -106,10 +106,12 @@ def next_line(st: dict) -> str:
             if cmd:
                 return "next: " + cmd + "   (" + (a.get("label") or a["id"]) + ")"
             if a.get("gate"):
-                return "next: ask the owner to approve %s on the page (%s), or to turn automatic running on and allow this gate" % (a["id"].split(".")[0], a.get("label"))
+                return "next: ask the owner to approve %s on the page (%s), or to turn automatic running on and allow this gate" % (("leftovers" if a["id"] == "export.accept_leftovers" else a["id"].split(".")[0]), a.get("label"))
             return "next: ask the owner: %s is a %s spend that an agent may not confirm" % (a["id"], (a.get("cost") or {}).get("kind"))
     if problems:
         return "next: repair the problem above (%s)" % problems[0].get("fix", problems[0].get("code"))
+    if any(a.get('id') == 'export.start' and 'review_leftovers_accepted' in (a.get('needs') or []) for a in st.get('next_actions') or []):
+        return "next: ask the owner to inspect review_leftovers.md and allow export on the page"
     cur = next((s for s in st.get("steps") or [] if s.get("step") == st.get("current")), None)
     if cur:
         return "next: the step %s waits for content: use an action marked `give` above" % cur["step"]
@@ -159,6 +161,9 @@ def status_text(st: dict) -> list[str]:
     tl = title_line(st)
     if tl:
         out.append(tl)
+    audit = st.get("screen_audit")
+    if isinstance(audit, dict):
+        out.append("Chưa đối chiếu được màn hình" if audit.get("error") else "Lời đối chiếu màn hình: %d chỗ cần xem" % len(audit.get("items") or []))
     out.append("steps:")
     for s in st.get("steps") or []:
         extra = " (blocked by %s)" % s["blocked_by"] if s.get("blocked_by") else ""

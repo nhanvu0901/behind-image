@@ -36,6 +36,8 @@ log = logging.getLogger("bti.editor")
 # ----------------------------------------------------------------------------------------------------------- the vocabulary of `needs`
 # An unmet condition of an action that is not `ready`: a stable word, what it means and how to meet it.
 NEEDS: dict[str, tuple[str, str]] = {
+    # leftovers
+    "review_leftovers_accepted": ("The visual review is missing or has remaining findings.", "Inspect review_leftovers.md and allow export on the page, or call export.accept_leftovers (`bti approve <project> leftovers`) when the `leftovers` gate is allowed."),
     "visual_script": ("The visual script is not written yet.", "Run visual.plan first."),
     "visual_composed": ("The storyboard does not match the current visual script and timing.", "Compose the storyboard again before approving or exporting."),
     "visual_script_valid": ("The visual script has validation errors.", "Read GET /api/projects/{pid}/visual and correct its issues before approving pictures."),
@@ -91,6 +93,7 @@ class Spec:
     role: str | None = None         # the agent role it runs (bti.agents) when it uses a model
     cost: tuple[str, str] | None = None
     auto_ok: bool = True
+    owner_only: bool = False  # excluded from agent-facing skill action lists
 
 
 P = "/api/projects/{pid}"
@@ -225,9 +228,13 @@ SPECS: list[Spec] = [
          when="While the storyboard is readable. The caller supplies the style (`fill`); GET .../identity lists them. Optional body field `video_title` (`--set video_title=...`): the video's title shown under the channel name, one line of at most 90 characters (an empty text takes it away); with a title the style may also be left out of a direct call to the route. Refused with `storyboard_off_voice` while the storyboard does not fit the voice (call storyboard.retime first; title.set stores a title in that case all the same)."),
     Spec("draft.cancel", "edit", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a draft job of the project runs."),
     # ---- export
+    # BEGIN leftovers actions
+    Spec("export.accept_leftovers", "export", "Xuất dù còn các điểm này", "POST", P + "/export/accept-leftovers", gate=True,
+         when="While the visual review is missing or has remaining findings for this storyboard revision. Advances once the export step is open."),
+    # END leftovers actions
     Spec("export.start", "export", "Xuất video", "POST", P + "/export/start", long_job=True, follow=LONGJOBS,
          cost=("machine_time", "about 25 minutes"),
-         when="Once the storyboard is approved. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts."),
+         when="Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts."),
     Spec("export.cancel", "export", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While an export job of the project runs."),
     # ---- c6auto: the automatic run (bti/auto_run/): `step` is the step the project is at (the export is the last one, so this is its default)
     Spec("auto.run", "export", "Chạy tự động", "POST", P + "/auto/run", long_job=True, follow=LONGJOBS,
@@ -547,13 +554,23 @@ def _load_auto(c: Ctx) -> None:
     c.auto, _ = auto_mod.read_project(c.d)
 
 
+GATE_ACTION: dict[str, str] = {
+    "outline": "outline.approve",
+    "narration": "narration.approve",
+    "picks": "picks.approve",
+    "storyboard": "storyboard.approve",
+    "leftovers": "export.accept_leftovers",
+}
+ACTION_GATE: dict[str, str] = {v: k for k, v in GATE_ACTION.items()}
+
+
 def _auto_ok(spec: Spec, c: Ctx) -> bool:
     """May an AGENT make this call now: a gate needs automatic running on and the gate allowed; a call that costs needs its kind of spending
     allowed (`paid` never); every other call is free for an agent. A spec that says `auto_ok` false never is."""
     if not spec.auto_ok:
         return False
     if spec.gate:
-        return auto_mod.gate_allowed(c.auto, spec.id.split(".")[0])
+        return auto_mod.gate_allowed(c.auto, ACTION_GATE.get(spec.id, spec.id.split(".")[0]))
     if spec.id == "auto.run":                          # c6auto: the run spends only what the owner allowed, and only while the switch is on
         return c.auto.get("enabled") is True
     if spec.cost:
@@ -570,7 +587,7 @@ def _stamp(record: Any, stands: bool) -> dict | None:
 
 
 def approvals_of(c: Ctx) -> dict:
-    """The four gates: who approved, when, and whether the approval still stands (None for a gate never approved or not there)."""
+    """The five gates: who approved, when, and whether the approval still stands (None for a gate never approved or not there)."""
     out: dict = {g: None for g in auto_mod.GATES}
     if c.outline is not None:
         out["outline"] = _stamp(c.outline.approval, c.outline_fresh)
@@ -580,6 +597,9 @@ def approvals_of(c: Ctx) -> dict:
         out["picks"] = _stamp(c.picks.get("approval"), c.picks_ok)
     if isinstance(c.sb_record, dict):
         out["storyboard"] = _stamp({"approved": True, **c.sb_record}, c.sb_approval == "fresh")
+    if c.pipeline["value"] == "visual" and c.sb_exists and not c.sb_corrupt:
+        from bti.visual.leftovers import acceptance_of
+        out["leftovers"] = acceptance_of(c.d)
     return out
 
 
@@ -1128,6 +1148,9 @@ def b_export_start(c: Ctx):
     needs = c.blocker_need("export")
     if c.pipeline["value"] == "visual":
         needs += visual_composition_needs(c.d)
+        from bti.visual.leftovers import wait_reason
+        if c.sb_exists and not c.sb_corrupt and wait_reason(c.d):
+            needs.append("review_leftovers_accepted")
     if c.sb_exists and not c.sb_corrupt and c.sb_approval != "fresh":
         needs.append("storyboard_approved")
     elif c.sb_off:                                   # introflow: an approved storyboard whose voice was made again since
@@ -1139,6 +1162,15 @@ def b_export_start(c: Ctx):
     if c.busy("export"):
         needs.append("no_running_job")
     return E(list(dict.fromkeys(needs)), None, advances=c.work("export") != "done")
+
+
+def b_export_accept_leftovers(c: Ctx):
+    if c.pipeline['value'] != 'visual' or not c.sb_exists or c.sb_corrupt:
+        return None
+    from bti.visual.leftovers import wait_reason
+    if not wait_reason(c.d):
+        return None
+    return E([], {'base_rev': c.sb_rev, 'actor': c.actor('draft')}, advances=c.open("export") and c.work("export") != "done")
 
 
 # c6auto: the actions of a person's own content or choice that are never taken by the automatic run (so they are not part of its cost)
@@ -1296,7 +1328,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "storyboard.put": b_storyboard_put, "storyboard.ops": b_storyboard_ops, "changes.list": b_changes_list, "changes.undo": b_changes_undo,
     "draft.edit": b_draft_edit, "identity.set": b_identity_set,
     "music.auto": b_music_auto, "music.set": b_music_set, "music.clear": b_music_clear,
-    "export.start": b_export_start, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
+    "export.start": b_export_start, "export.accept_leftovers": b_export_accept_leftovers, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
 }
 CANCELS = set(CANCEL_ID.values())
 
@@ -1421,6 +1453,11 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     answer = {"project": pid, "pipeline": c.pipeline, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
               "next_actions": build_actions(c), "jobs": jobs, "problems": problems,
               "auto": auto_mod.public(c.auto), "approvals": _try(lambda: approvals_of(c), {g: None for g in auto_mod.GATES})}      # c5cli
+    # screenaudit: informational only; never affects readiness or approvals.
+    from bti.scorecard.build import load_scorecard
+    scorecard = _try(lambda: load_scorecard(d), None)
+    if scorecard and isinstance(scorecard.get("screen_audit"), dict):
+        answer["screen_audit"] = scorecard["screen_audit"]
     # planner: preserve every searched wording from the visual script for the owner.
     if not c.imported:
         from bti.visual import store as visual_store

@@ -51,7 +51,7 @@ Read the last line, `next: ...`, and run it. It is the first action that is read
 |---|---|
 | `bti status [project]` | Where a project stands, its visual or legacy pipeline, what blocks it, what can be done now and the next command (no project: the list of projects). |
 | `bti do <project> <action id> [--body FILE \| --set key=value ...] [--wait] [--yes-cost]` | Call one action of the state answer. An action that is not ready is refused with its needs; one that costs runs only with --yes-cost. |
-| `bti approve <project> <gate>` | Approve outline, narration, picks or storyboard; refused (exit 3) when the owner did not allow an agent to approve it. |
+| `bti approve <project> <gate>` | Approve outline, narration, picks, storyboard or leftovers; refused (exit 3) when the owner did not allow an agent to approve it. |
 | `bti ops <project> picks\|storyboard --file ops.json [--dry-run] [--note TEXT]` | Send a batch of typed operations (the command reads the current revision itself) and print the changes. |
 | `bti run <project> [--until STEP] [--max-steps N] [--wait] [--yes-cost]` | Run the project by itself (automatic running, a long job): take the first allowed action that moves it forward, over and over, until it is exported or a reason stops it (a gate or a cost the owner did not allow, a warning, a failure, nothing left to do); it follows the project's visual or legacy pipeline and writes every step in the run log. |
 | `bti output <project> [--clean]` | Fill (or refill) the project's folder output/<artwork key>/ (the video, the readable documents, the log) from the project as it stands; --clean also removes the working folder's caches when the export stands. |
@@ -92,7 +92,7 @@ How the server's answer becomes an exit code (one table, in `bti/cli/exitcodes.p
 | rule (the first that matches wins) | exit code |
 |---|---|
 | any 2xx answer | 0 (`done`) |
-| status 401 or 403, or a `code` of `gate_needs_human`, `auto_needs_human`, `spend_needs_human`, `auto_not_enabled`, `confirm_required`, `agy_auth`, `claude_auth`, `claude_outdated`, `real_models_off` | 3 (`person_needed`) |
+| status 401 or 403, or a `code` of `gate_needs_human`, `auto_needs_human`, `spend_needs_human`, `auto_not_enabled`, `confirm_required`, `agy_auth`, `claude_auth`, `claude_outdated`, `real_models_off`, `review_leftovers_need_owner` | 3 (`person_needed`) |
 | a stale revision (`code` `stale` or `stale_revision`) | 5 (`busy`) |
 | `retry` is `later` (a job is busy, a service is not answering, a quota opens later), whatever the status | 5 (`busy`) |
 | any other answer with a status of 400 or more (`retry` is `after_fix` or `no`) | 4 (`refused`) |
@@ -110,6 +110,7 @@ A job that ends (`bti do ... --wait`, `bti job ... --wait`) maps like this: `don
 | `narration` | `narration.approve` | `POST /api/projects/{pid}/narration/approve` | the voice (about an hour of machine time) | the owner on the page; an agent only when the owner turned automatic running on for the project and allowed this gate (`auto` of `bti status`) |
 | `picks` | `picks.approve` | `POST /api/projects/{pid}/picks/approve` | the visual composer, or the legacy storyboard draft (about 20 minutes of a model) | the owner on the page; an agent only when the owner turned automatic running on for the project and allowed this gate (`auto` of `bti status`) |
 | `storyboard` | `storyboard.approve` | `POST /api/projects/{pid}/approve` | the export (about 25 minutes of machine time) | the owner on the page; an agent only when the owner turned automatic running on for the project and allowed this gate (`auto` of `bti status`) |
+| `leftovers` | `export.accept_leftovers` | `POST /api/projects/{pid}/export/accept-leftovers` | export with the remaining review findings | the owner on the page; an agent only when the owner turned automatic running on for the project and allowed this gate (`auto` of `bti status`) |
 <!-- END GENERATED: gates -->
 
 ## Running by itself

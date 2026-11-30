@@ -41,9 +41,30 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 **Pointers** (added 2026-11-27)
 - The white circle that draws on a thing as it is named is wanted ("we lost the white circle animation for example
   when talk about the candle"); what was wrong on 11-26 was its size and where it was put, not the device.
+- The viewer review: what it cannot fix is listed in the painting's folder; a video is not rendered while the review
+  still points out errors "unless I tell to do"; a fault of a drawing rule is fixed in code once (11-30). The carved
+  saint at 4:39 of the 11-30 video, which the review called too small: "that not small it fit".
+- The four shots of the 11-30 video that the viewer review still flagged after its repair (4:13 the bed, 5:26 the dim
+  round the reflection, 5:54 the roundels, 9:09 the beads), and the carved saint at 4:39: the owner looked and sees no
+  error in any of them ("agree no error there", "that not small it fit"). All five leftovers of that run were false
+  alarms in the owner's eyes; a dim that leaves most of the frame dark is acceptable.
+- The big number (the 11-28 video at 5:02, "10 / painted circles" on a darkened frame): an error as drawn, "at least
+  it show the smaller painting around the mirror": a number is shown only with the things it counts lit and visible
+  (11-30). For the Arnolfini remake the owner agreed to redo the pictures only, keeping narration and voice (11-30).
+- Decided 11-30: a list of three or more parts in one view is drawn as labels on a dimmed frame, not rings ("1
+  agree"); a label may be the part's proper name, and the rule about on-screen words was made to agree ("2 resolve
+  conflict"). The rules were then unified for paintings without an either-or question ("optimize the rule unify it").
+- For a list of named parts in one view (the small scenes round the mirror), the owner prefers the dimmed background
+  with a text label on each part over white rings: "not on par with the previous" (11-30).
 - Two pointing devices exist, the white circle and the dimmed background that leaves the thing normal; the owner wants
   ONE consistent rule for when each is used (11-28). A ring on a thing that already fills the view, a ring in the
   middle of a line of writing and one ring for a list of three were judged wrong; the ring round the lit candle was right.
+
+**Feeling** (added 2026-11-29)
+- The narration must carry feeling toward the work; a hedged, calculated conclusion "feels no emotion toward the art"
+  and sounds machine-made. Measured on the 11-29 narration: 19.9 hedging words per 1,000 against 4.1 in the
+  competitor's video of the same painting, and 22 scorekeeping words (lean, tip, weigh, evidence). Research:
+  `docs/research/2026-11-29-emotion-in-narration-corpus.md` and `-web.md`.
 
 **Repetition** (added 2026-11-27)
 - A fact said again and again "sound AI" ("the second wife and non is recorded we repeated this too much").
@@ -76,6 +97,40 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-11-30 (evening): Arnolfini, pictures made again (same narration and voice), NOT exported yet
+- Code `5687fa6` (labels for lists, the number with what it counts lit, pointers in sequence, the review's one code
+  and measured sizes, leftovers list and the export wait). Visual script of 17:20: 112 moments, 3 label groups (the
+  roundels as "The Agony / Flagellation / Crucifixion" and "The Descent / Entombment / Resurrection"), 2 numbers
+  ("10 / scenes of Christ's suffering", "2,000 / squirrel skins").
+- Viewer review: 3 flagged of 122 frames in the first look (two missing-context captions, one caption cut off), 0 of
+  the 4 looked at again; ONE leftover, which the edit session reported as not its to fix instead of swapping
+  anything: at 5:10 the caption of a borrowed picture ("Gilded mirror frame with a small round mirror at its
+  centre") runs past the frame. List: `output/eyck-the-arnolfini-portrait/review_leftovers.md`.
+- The export waits for the owner (their rule of 11-30).
+
+### 2026-11-30: Arnolfini, the rewritten voice (feeling, no bookkeeping), pointers in sequence
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (784,940,933 bytes, 10:43). Code with the voice
+  rewrite (`8905802`, `67b04c7`), pointer sequencing, narration measures and the screen audit. Narration of
+  2026-11-29 22:22 (10 chapters, 1,664 words; 9.0 softeners per 1,000, no bookkeeping word, "I" twice; the person in
+  question is "the woman in green" until "I think she is Costanza"), approved by the owner as it stood ("duyet")
+  with its weak closing. Voice match 98.5%, visual script 108 moments, review 2 rounds, music 7 cues.
+  The previous video is kept as "(29-11 narration v3)".
+- **Measured:** -14.1 LUFS, peak -1.2 dB. Scorecard fails `subject_not_shown` 3, `pointer_off_word` 2,
+  `pointers_asked_vs_drawn` 11, `biggest_mark` 0.40 (a dim's lit area counted as a mark). Screen audit: 14 items,
+  none a true confusion on my look (7 are rings of a list that stay on together by design, 4 borrowed pictures).
+- **Looked at (mine):** the cold open now gives the inscription and the mirror their own close shots. Rings on the
+  roundels come one by one at their words, but the last ring of each list lasts 0.2 s and 0.6 s (still drawing when
+  the shot ends). Dims with a small lit area leave an almost black frame (her shoes at 6:43, the reflection at 5:29).
+  The closing is weak (a repeated "not pregnant", a list-like Velazquez line).
+- **NOT GOOD / WANTS (owner, 2026-11-30):** on the mirror and "the smaller painting around the mirror": "I like the
+  animation of that more [in the previous video]; this use white circle which is not bad but not on par with the
+  previous which use contrast darker the background to highlight and show the text as well".
+- **Found while analysing (mine):** the plan of this run DID write that device (labels on the roundels, a number
+  "Ten"); the viewer review flagged its execution (a label lying across the mirror glass, the mirror small) and the
+  repair, which can only change the script, replaced labels by rings (edit notes: "Replaced the floating labels with
+  pointers"). My planner sentence "when one sentence lists several things, one entry per thing" also competes with
+  the labels rule.
+
 ### 2026-11-29: Arnolfini, ground chapter, one pointer rule, Opus 5.5 High on the API key
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (869,241,760 bytes, 11:04). Code `712913b`.
   New outline (9 chapters, a ground chapter c02 "Who stands in the room" at about 0:55) and narration (1,718 words;
@@ -89,7 +144,20 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   single orange ring, the mirror, the beads, the ring on the mirror glass. Wrong: 8:15 dims round the roundels on a
   general sentence ("Details this tiny can carry an argument"); 9:49 and 4:41 light a thin strip. The reading box
   shows "Johannes van Eyck fuit hic 1434" over lettering that reads "Johannes de eyck".
-- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
+- **GOOD (owner, 2026-11-29):** "I like how we structure the transcript now."
+- **NOT GOOD (owner, 2026-11-29):**
+  - The cold open, "But a round mirror shows two more people at the door, one candle burns in broad daylight, and two
+    pairs of shoes lie taken off": "This part just adds too many objects that make the camera not move fast enough.
+    It is mentioned but it is not being seen so it's kind of confusing for the viewer."
+  - "in 08:17 we darken the wrong object confusing as well" (the dim round half of the mirror frame on "Details this
+    tiny can carry an argument").
+- **NOT GOOD (owner, 2026-11-29, later):** "I still feel the narration a bit AI, 'In our view the memorial weighs a
+  little more, but beyond the paint itself the evidence simply stops.' dont make such complicated conclusion like
+  this, feel no emotion toward the art, make it more emotion"; and on method: "look at the pipeline at overall before
+  making conclusion".
+- **Found while analysing (mine):** the candle clause lasts 1.8 s, under the 2.5 s shot floor, so its moment was joined
+  into the mirror shot, whose dim was still on: the candle is named while it is darkened. At 8:17 the script asked for
+  a pointer on a general sentence, against its instruction, and nothing checks that.
 
 ### 2026-11-28 (afternoon): Arnolfini, new narration (each point at most twice), rings, Opus 5.5 High on the API key
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (913,477,886 bytes, 11:09). Project

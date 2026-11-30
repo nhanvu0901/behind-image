@@ -170,9 +170,17 @@ SHARE_LIMITS: dict[str, dict[str, float]] = {"picks": {"beat_no_pick": NO_PICK_L
 # the number a share is of: "lines" (the lines of the narration, the default) or "outside" (the lines about something outside the painting)
 SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 # worker reviewfix: report incomplete review without stopping automatic runs.
+# worker narrcheck: measure on multiple paintings before considering a gate.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
+    "softener_density", "softener_stack", "ledger_words", "instruction_echo",
+    "too_many_things", "opener_repeated", "belief_twice",
+})
+
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
 # worker ground: legacy outlines and budget deviations remain warnings.
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})
+# worker pointseq: measure named_not_seen first without blocking automatic runs.
+TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_named_not_seen"})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
 def document_path(approve_path: str, gate: str) -> str:
@@ -310,3 +318,18 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
             hard.append({"code": "validation_failed", "metric": key, "level": "warning",
                          "message": description, "why": key, "why_vi": description})
     return hard, other
+
+# worker unifycode: both historical spellings have the same automatic-run policy.
+TOLERATED["storyboard"] = TOLERATED["storyboard"] - frozenset({"review_named_not_seen"})
+TOLERATED["narration"] = TOLERATED["narration"] - frozenset({"cold_open_no_early_turn"})
+
+# worker unifycode: combine the historical spelling in automatic-run counts.
+_unifycode_judge = judge
+def judge(gate: str, issues: Any, lines: int | None = None, outside: int | None = None) -> dict:
+    if isinstance(issues, list):
+        issues = [{**item, "code": "review_picture_mismatch"} if isinstance(item, dict) and item.get("code") == "review_named_not_seen" else item for item in issues]
+    return _unifycode_judge(gate, issues, lines, outside)
+
+# worker leftgate: register the leftovers gate in STOPS and TOLERATED.
+STOPS["leftovers"] = {}
+TOLERATED["leftovers"] = frozenset()
