@@ -44,6 +44,10 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - The viewer review: what it cannot fix is listed in the painting's folder; a video is not rendered while the review
   still points out errors "unless I tell to do"; a fault of a drawing rule is fixed in code once (11-30). The carved
   saint at 4:39 of the 11-30 video, which the review called too small: "that not small it fit".
+- The four shots of the 11-30 video that the viewer review still flagged after its repair (4:13 the bed, 5:26 the dim
+  round the reflection, 5:54 the roundels, 9:09 the beads), and the carved saint at 4:39: the owner looked and sees no
+  error in any of them ("agree no error there", "that not small it fit"). All five leftovers of that run were false
+  alarms in the owner's eyes; a dim that leaves most of the frame dark is acceptable.
 - Decided 11-30: a list of three or more parts in one view is drawn as labels on a dimmed frame, not rings ("1
   agree"); a label may be the part's proper name, and the rule about on-screen words was made to agree ("2 resolve
   conflict"). The rules were then unified for paintings without an either-or question ("optimize the rule unify it").
