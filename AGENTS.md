@@ -92,7 +92,7 @@ How the server's answer becomes an exit code (one table, in `bti/cli/exitcodes.p
 | rule (the first that matches wins) | exit code |
 |---|---|
 | any 2xx answer | 0 (`done`) |
-| status 401 or 403, or a `code` of `gate_needs_human`, `auto_needs_human`, `spend_needs_human`, `auto_not_enabled`, `confirm_required`, `agy_auth`, `claude_auth`, `claude_outdated`, `real_models_off` | 3 (`person_needed`) |
+| status 401 or 403, or a `code` of `gate_needs_human`, `auto_needs_human`, `spend_needs_human`, `auto_not_enabled`, `confirm_required`, `agy_auth`, `claude_auth`, `claude_outdated`, `real_models_off`, `review_leftovers_need_owner` | 3 (`person_needed`) |
 | a stale revision (`code` `stale` or `stale_revision`) | 5 (`busy`) |
 | `retry` is `later` (a job is busy, a service is not answering, a quota opens later), whatever the status | 5 (`busy`) |
 | any other answer with a status of 400 or more (`retry` is `after_fix` or `no`) | 4 (`refused`) |

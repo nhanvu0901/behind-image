@@ -253,6 +253,8 @@ class Run:
     def _allowed(self, a: dict, auto: dict) -> dict | None:
         aid, kind = a["id"], (a.get("cost") or {}).get("kind")
         base = {"pid": self.pid, "action": aid, "action_label": a.get("label"), "step": a.get("step")}
+        if aid == "export.accept_leftovers":
+            return reasons.make("review_leftovers_need_owner", pid=self.pid, step="export", action=aid)
         if aid in NEVER_AUTO:
             return reasons.make("repair_needed", **base)
         if kind == "paid":
@@ -273,6 +275,9 @@ class Run:
     def _nothing_to_do(self, st: dict, acts: list[dict]) -> dict:
         """No action moves the project forward: say what it waits for (the needs of the first action that is not ready, on the step it is at)."""
         skip = ("changes.", "auto.")
+        blocked_export = next((a for a in acts if a.get('id') == 'export.start' and 'review_leftovers_accepted' in (a.get('needs') or [])), None)
+        if blocked_export is not None and st.get('current') == 'export':
+            return reasons.make("review_leftovers_need_owner", pid=self.pid, step='export', action='export.start')
         waiting = [a for a in acts if a.get("ready") is False and not a["id"].startswith(skip) and (a.get("cost") or {}).get("kind") != "paid"
                    and a["id"] != "storyboard.validate" and [n for n in a.get("needs") or [] if n != "no_running_job"]]
         cur = st.get("current")

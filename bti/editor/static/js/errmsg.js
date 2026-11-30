@@ -1046,3 +1046,12 @@ export const NARRCHECK_SENTENCES = {
 };
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
+
+// worker leftovers: the export waits for the owner's decision.
+export const LEFTOVERS_SENTENCES = {
+  review_leftovers_need_owner: () => 'Hãy xem các điểm còn lại ở bước Xuất video và tự cho phép xuất.',
+};
+export const LEFTOVERS_CODES = Object.keys(LEFTOVERS_SENTENCES);
+Object.assign(BUILD, LEFTOVERS_SENTENCES);
+Object.assign(STAGE_CODES.export, { review_leftovers_need_owner: LEFTOVERS_SENTENCES.review_leftovers_need_owner() });
+BY_CODE_HTTP.review_leftovers_need_owner = LEFTOVERS_SENTENCES.review_leftovers_need_owner;

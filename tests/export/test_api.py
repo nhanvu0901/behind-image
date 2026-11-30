@@ -152,3 +152,56 @@ def test_legacy_report_preserves_unrelated_failures(client, project):
     result = client.get('/api/projects/arnolfini/export').json()['manifest']
     assert result['report'] == [{'key': 'video', 'status': 'fail'}]
     assert result['report_status'] == 'fail'
+
+
+def test_visual_export_waits_for_owner_and_acceptance_is_revision_bound(client, project, monkeypatch):
+    from bti.editor import state_api
+    meta_path = project / 'project.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    meta['pipeline'] = 'visual'
+    meta_path.write_text(json.dumps(meta), encoding='utf-8')
+    monkeypatch.setattr(state_api, 'visual_composition_needs', lambda d: [])
+    url = '/api/projects/arnolfini/export'
+    data = client.get(url).json()['review_leftovers']
+    assert data['reason'] == 'not_reviewed'
+    refusal = client.post(url + '/start').json()
+    assert refusal['code'] == 'review_leftovers_need_owner' and refusal['reason'] == 'not_reviewed'
+    assert 'chưa được xem lại' in refusal['detail']
+    assert client.post(url + '/accept-leftovers', json={'actor': 'agent:test', 'base_rev': data['revision']}).status_code == 403
+    assert client.post(url + '/accept-leftovers', json={'base_rev': data['revision']}).status_code == 200
+    accepted = client.get(url).json()['review_leftovers']
+    assert accepted['reason'] is None and accepted['reviewed'] is False
+    assert client.post(url + '/start').status_code == 200
+    sb = json.loads((project / 'storyboard.json').read_text(encoding='utf-8'))
+    sb['notes_for_test'] = 'changed'
+    (project / 'storyboard.json').write_text(json.dumps(sb), encoding='utf-8')
+    assert client.post(url + '/start').json()['code'] == 'review_leftovers_need_owner'
+
+
+def test_visual_export_page_lists_findings_with_the_reviewed_still(client, project, tmp_path):
+    from PIL import Image
+    from bti.draft.review import _revision, save_report
+    from bti.output import hooks
+    from bti.output.paths import folder_key
+    from bti.visual import leftovers
+    meta_path = project / 'project.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    meta['pipeline'] = 'visual'
+    meta_path.write_text(json.dumps(meta), encoding='utf-8')
+    run = project / 'cache' / 'visual_review' / 'run1'
+    (run / '0').mkdir(parents=True)
+    Image.new('RGB', (1280, 392), 'red').save(run / '0' / 'sheet-001.jpg')
+    (run / '0' / 'shots.json').write_text(json.dumps([{'id': 's1', 'moment': 'm1', 'words': 'hello',
+        'frames': [{'number': 1, 'moment': 'm1', 'time': 12, 'sheet': 'sheet-001.jpg'}]}]), encoding='utf-8')
+    report = {'revision': _revision(project), 'review_kind': 'visual', 'run_id': 'run1', 'warnings': [],
+              'standing': [{'shot': 's1', 'code': 'text_wrong', 'detail': 'dark', 'first_round': 1}], 'cannot_fix': []}
+    save_report(project, report)
+    output = tmp_path / 'output'
+    leftovers.publish(report, run, output / folder_key(meta, project.name))
+    hooks.register(project.parent, output)
+    try:
+        review = client.get('/api/projects/arnolfini/export').json()['review_leftovers']
+        assert review['reason'] == 'leftovers' and len(review['items']) == 1
+        assert client.get(review['items'][0]['still_url']).headers['content-type'].startswith('image/jpeg')
+    finally:
+        hooks.register(project.parent, None)

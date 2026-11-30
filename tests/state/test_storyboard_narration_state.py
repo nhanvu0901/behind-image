@@ -155,6 +155,9 @@ def test_composed_visual_sequence_offers_approve_and_export(client, monkeypatch)
         "revision": sb_rev,
         "inputs": draft_review._input_signature(d),
         "rounds": 1,
+        "review_kind": "visual",
+        "standing": [],
+        "cannot_fix": [],
         "warnings": [],
         "history": [{}],
     })

@@ -170,6 +170,20 @@
   "kind": null
  },
  {
+  "outcome": "needs_owner",
+  "reason": "review_leftovers_need_owner",
+  "sentence": "Dừng trước khi xuất: hãy xem các điểm còn lại trong thư mục tranh và cho phép xuất ở bước Xuất video.",
+  "detail": "The owner must review output/<artwork key>/review_leftovers.md before export.",
+  "fix": "Ask the owner to inspect review_leftovers.md and allow export on the page.",
+  "step": "export",
+  "step_label": "Xuất video",
+  "link": "#/project/arn/export",
+  "action": "export.start",
+  "action_label": null,
+  "gate": null,
+  "kind": null
+ },
+ {
   "outcome": "nothing_to_do",
   "reason": "nothing_to_do",
   "sentence": "Chưa có việc nào để chạy: dự án đang chờ bạn chọn tranh chính. Làm việc đó ở bước \"Chọn hình\" rồi bấm \"Chạy tự động\" lại.",

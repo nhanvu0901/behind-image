@@ -156,17 +156,42 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
         takeover = prev is not None and prev.get("project") != f.pid
         if takeover:
             purge_content(folder)
+        leftovers_written, leftovers_warning = [], None
+        # leftovers: restore the latest report and its original review frames on every refill.
+        from bti.draft.review import _revision as review_revision, load_report as load_review
+        from bti.visual.leftovers import publish as publish_leftovers
+        if (pdir / 'storyboard.json').is_file():
+            try:
+                report = load_review(pdir, review_revision(pdir))
+                if report and report.get('review_kind') == 'visual' and __import__('re').fullmatch(r'[a-zA-Z0-9_-]{1,80}', str(report.get('run_id') or '')):
+                    run_dir = pdir / 'cache' / 'visual_review' / report['run_id']
+                    if run_dir.is_dir():
+                        # leftovers: keep a project-side copy so an empty output folder can be refilled.
+                        history = folder / 'review_leftovers_history.jsonl'
+                        archive = pdir / 'cache' / 'visual_review' / 'leftovers_history.jsonl'
+                        if not history.exists() and archive.is_file():
+                            fsutil.write_bytes(history, archive.read_bytes())
+                            leftovers_written.append('review_leftovers_history.jsonl')
+                        leftovers_written += publish_leftovers(report, run_dir, folder)['written']
+                        if history.is_file():
+                            fsutil.write_bytes(archive, history.read_bytes())
+                    else:
+                        raise FileNotFoundError('review workspace is missing')
+            except (OSError, ValueError, KeyError) as exc:
+                log.warning('output: cannot publish review leftovers for %s', f.pid, exc_info=True)
+                leftovers_warning = _warning('review_leftovers', exc)
+                leftovers_warning['sentence'] = 'Chưa lưu được các điểm còn lại vào thư mục output; hãy thử ghi lại thư mục.'
         st_parts: dict[str, dict] = {} if takeover or not prev else dict(prev.get("parts") or {})
         fp = fingerprint(f)
         want_clean = bool(clean) if clean is not None else moment in CLEAN_MOMENTS
         rewrite = explicit or force                      # a rebuild writes every settled part again (a file whose content is the same is left alone)
         plan = _plan(f, folder, st_parts, rewrite)
         blocking = [w for w in (prev or {}).get("warnings") or [] if w.get("code") != "output_sheets_failed"]       # a video that cannot be cut into frames is not tried again at every change
-        if (not force and not explicit and not want_clean and prev and not takeover and prev.get("fingerprint") == fp and not blocking
+        if (not leftovers_written and not leftovers_warning and not force and not explicit and not want_clean and prev and not takeover and prev.get("fingerprint") == fp and not blocking
                 and all(action == "keep" or (action == "mark" and _marked(st_parts[part], why)) or (part in ("title", "quality") and action == "none") for part, (action, why, _rev) in plan.items())):      # titlestep/scorecard: optional parts when absent
             return {"key": f.key, "folder": str(folder), "skipped": "unchanged", "written": [], "warnings": []}
-        written: list[str] = []
-        warnings: list[dict] = []
+        written: list[str] = list(leftovers_written)
+        warnings: list[dict] = [leftovers_warning] if leftovers_warning else []
         stamp = now_iso()
 
         # --- the parts

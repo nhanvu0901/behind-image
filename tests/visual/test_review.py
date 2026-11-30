@@ -153,3 +153,63 @@ def test_prepare_sheets_ignores_moments_from_old_narration_lines(tmp_path):
               'cast': [{'id': 'old_cast', 'name': 'Old Name'}]}
     rows, _ = prepare_sheets(Project(), visual, {'compose_notes': [{'moment': 'm_old', 'what': 'note'}]}, tmp_path)
     assert rows[0]['about'] is None and rows[0]['why'] is None
+
+
+def test_edit_reports_cannot_fix_from_each_repair():
+    rows = [row('s1', 'm1', 'words')]
+    note = {'moment': 'm1', 'finding': 'dark', 'drawn': 'dim', 'rule': 'C6', 'tried': 'recompose'}
+    def review(ids):
+        return {'shots': [{'id': 's1', 'problems': [{'code': 'text_wrong', 'detail': 'dark'}]}]}
+    def edit(ids, instruction):
+        return {'changed': ['s1'], 'cannot_fix': [note]}
+    result = review_and_repair(lambda: rows, review, edit)
+    assert result['cannot_fix'] == [dict(note, round=1), dict(note, round=2)]
+
+
+def test_cannot_fix_report_is_optional_and_checked(tmp_path, caplog):
+    import json
+    from bti.visual.edit import read_cannot_fix
+    assert read_cannot_fix(tmp_path) == []
+    assert 'cannot_fix.json' in caplog.text
+    (tmp_path / 'out').mkdir()
+    path = tmp_path / 'out' / 'cannot_fix.json'
+    path.write_text('{bad', encoding='utf-8')
+    assert read_cannot_fix(tmp_path) == []
+    item = {'moment': 'm1', 'finding': 'dark', 'drawn': 'dim', 'rule': 'C6', 'tried': 'zoom'}
+    path.write_text(json.dumps({'items': [item]}), encoding='utf-8')
+    assert read_cannot_fix(tmp_path) == [item]
+
+
+def test_standing_findings_keep_first_round_and_repair_notes():
+    rows = [row('s1', 'm1', 'spoken')]
+    calls = []
+    def review(ids):
+        calls.append(ids)
+        return {'shots': [{'id': 's1', 'problems': [{'code': 'text_wrong', 'detail': 'dark'}]}]}
+    result = review_and_repair(lambda: rows, review, lambda *_: {'changed': ['s1']})
+    assert result['standing'][0]['shot'] == 's1'
+    assert result['standing'][0]['first_round'] == 1
+    assert result['standing'][0]['detail'] == 'dark'
+
+
+def test_edit_missing_report_note_is_kept_by_review():
+    rows = [row('s1', 'm1', 'words')]
+    answers = iter([{'shots': [{'id': 's1', 'problems': [{'code': 'text_wrong', 'detail': 'bad'}]}]},
+                    {'shots': [{'id': 's1', 'problems': []}]}])
+    result = review_and_repair(lambda: rows, lambda _: next(answers),
+                               lambda *_: {'changed': ['s1'], 'cannot_fix_note': 'missing report'})
+    assert result['edit_notes'] == [{'round': 1, 'note': 'missing report'}]
+
+
+def test_first_round_follows_moment_when_composition_replaces_shot_id():
+    rows = [row('s1', 'm1', 'words')]
+    def review(ids):
+        return {'shots': [{'id': sid, 'problems': [{'code': 'text_wrong', 'detail': 'dark'}]} for sid in ids]}
+    calls = []
+    def edit(ids, instruction):
+        calls.append(ids)
+        rows[:] = [row('s2', 'm1', 'words')]
+        return {'changed': ['s2']}
+    result = review_and_repair(lambda: rows, review, edit)
+    assert result['standing'][0]['shot'] == 's2'
+    assert result['standing'][0]['first_round'] == 1

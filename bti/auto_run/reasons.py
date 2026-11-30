@@ -82,6 +82,7 @@ NEED_VI = {
 
 
 # musicstep: an empty library does not block the run.
+NEED_VI["review_leftovers_accepted"] = "bạn xem các điểm còn lại và cho phép xuất"
 NEED_VI["music_library"] = "thư viện nhạc có bản ghi dùng được"
 NEED_VI["visual_script"] = "kịch bản hình được viết xong"
 NEED_VI["visual_script_valid"] = "bạn sửa lỗi trong kịch bản hình"
@@ -147,6 +148,12 @@ REASONS: dict[str, tuple[str, str, str, str | None]] = {
         "Dừng vì storyboard bị hỏng. Hãy xem ở bước \"{step_label}\" và khôi phục bản gần nhất rồi bấm \"Chạy tự động\" lại.",
         "storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it.",
         "Ask the owner to restore the storyboard on the page (step {step}), then run again."),
+    # leftovers: this decision belongs to the owner.
+    "review_leftovers_need_owner": (
+        "needs_owner",
+        "Dừng trước khi xuất: hãy xem các điểm còn lại trong thư mục tranh và cho phép xuất ở bước Xuất video.",
+        "The owner must review output/<artwork key>/review_leftovers.md before export.",
+        "Ask the owner to inspect review_leftovers.md and allow export on the page."),
     # ---- nothing to do
     "nothing_to_do": (
         "nothing_to_do",
@@ -318,6 +325,7 @@ def samples(pid: str = "arn") -> list[dict]:
                           "issues": [{"code": "no_thesis", "level": "error", "message": "The thesis is empty.", "why": "The thesis is empty.", "why_vi": "có lỗi trong tài liệu này"}], "count": 1},
         "gate_refused": {"gate": "storyboard", "action": "storyboard.approve", "action_label": "Duyệt storyboard", "error": {"status": 422, "code": "undrawable", "detail": "x"}},
         "repair_needed": {"step": "edit", "action": "storyboard.restore", "action_label": "Khôi phục bản gần nhất"},
+        "review_leftovers_need_owner": {"step": "export", "action": "export.start"},
         "nothing_to_do": {"step": "picks", "action": "picks.approve", "action_label": "Duyệt chọn hình", "waiting_for": ["main_asset"]},
         "busy_elsewhere": {"step": "voice", "jobs_vi": "giọng đọc", "jobs_en": "voice"},
         "needs_content": {"step": "picks", "action": "picks.auto", "action_label": "Để agent chọn hình"},

@@ -43,6 +43,8 @@ def _t(retry: str, fix: str) -> dict:
 
 # ----------------------------------------------------------------------------------------------------------------- the table
 HINTS: dict[str, dict] = {
+    # leftovers
+    "review_leftovers_need_owner": _t("after_fix", "Ask the owner to inspect review_leftovers.md and allow export on the page."),
     # --- generic: the codes an error gets when nothing more specific is known (by status), and the shared ones
     "bad_request": _t("after_fix", "Read `detail`, correct the request and send it again."),
     "forbidden": _t("no", "This call is not allowed on this project; read `detail` for the rule."),
