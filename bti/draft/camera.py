@@ -30,6 +30,116 @@ def _key(rel: float, frame: tuple[float, float, float], ease: str = "linear") ->
             "cy": round(float(frame[1]), 2), "zoom": round(float(frame[2]), 5), "ease": ease}
 
 
+def strict_inside_or_matte(cx: float, cy: float, z: float, pbox: tuple[float, float, float, float]) -> tuple[float, float, float]:
+    """Keep `(cx, cy, z)` strictly inside `pbox` along covered axes, or centered on the matte on BOTH sides."""
+    x0, y0, x1, y1 = float(pbox[0]), float(pbox[1]), float(pbox[2]), float(pbox[3])
+    bw, bh = max(1.0, x1 - x0), max(1.0, y1 - y0)
+    cx_mid, cy_mid = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+    zf = max(1e-6, float(z))
+    hw, hh = 1920.0 / (2.0 * zf), 1080.0 / (2.0 * zf)
+
+    def _clamp_axis(c: float, half: float, lo_edge: float, hi_edge: float, mid: float, span: float) -> float:
+        if 2.0 * half <= span + 1e-6:
+            lo = math.ceil((lo_edge + half) * 100.0 - 1e-9) / 100.0
+            hi = math.floor((hi_edge - half) * 100.0 + 1e-9) / 100.0
+            if lo > hi:
+                return round(mid, 2)
+            return min(max(round(float(c), 2), lo), hi)
+        return round(mid, 2)
+
+    nx = _clamp_axis(cx, hw, x0, x1, cx_mid, bw)
+    ny = _clamp_axis(cy, hh, y0, y1, cy_mid, bh)
+    return (nx, ny, round(zf, 5))
+
+
+def _invert_ease(ease_name: str, target_p: float) -> float:
+    fn = VC.EASE.get(ease_name, VC.EASE["linear"])
+    if ease_name == "linear":
+        return min(1.0, max(0.0, float(target_p)))
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        if fn(mid) < target_p:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def ensure_no_one_sided_edge(keys: list[dict], pbox: tuple[float, float, float, float]) -> tuple[list[dict], bool]:
+    """Ensure every frame along `keys` lies strictly inside `pbox` or symmetrically on the matte on BOTH sides."""
+    if not keys:
+        return keys, False
+    x0, y0, x1, y1 = float(pbox[0]), float(pbox[1]), float(pbox[2]), float(pbox[3])
+    bw, bh = max(1.0, x1 - x0), max(1.0, y1 - y0)
+    cx_mid, cy_mid = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+    z_cov_x, z_cov_y = 1920.0 / bw, 1080.0 / bh
+
+    changed = False
+    cleaned = []
+    for k in keys:
+        kc = dict(k)
+        kc["at"] = dict(k["at"])
+        nx, ny, nz = strict_inside_or_matte(k["cx"], k["cy"], k["zoom"], pbox)
+        if abs(nx - float(k["cx"])) > 0.02 or abs(ny - float(k["cy"])) > 0.02:
+            changed = True
+        kc["cx"], kc["cy"], kc["zoom"] = nx, ny, nz
+        cleaned.append(kc)
+
+    if len(cleaned) < 2:
+        return cleaned, changed
+
+    out: list[dict] = []
+    for a, b in zip(cleaned[:-1], cleaned[1:]):
+        out.append(a)
+        a_at, b_at = a["at"], b["at"]
+        time_key = "rel" if ("rel" in a_at and "rel" in b_at) else ("t" if ("t" in a_at and "t" in b_at) else None)
+        if time_key is None:
+            continue
+        ta, tb = float(a_at[time_key]), float(b_at[time_key])
+        za, zb = float(a["zoom"]), float(b["zoom"])
+        if tb <= ta + 1e-6 or abs(zb - za) <= 1e-7:
+            continue
+        log_ratio = math.log(zb / za)
+        if abs(log_ratio) <= 1e-9:
+            continue
+        crossings = []
+        if ((za > z_cov_x > zb) or (za < z_cov_x < zb)) and (abs(a["cx"] - cx_mid) > 0.5 or abs(b["cx"] - cx_mid) > 0.5):
+            p_x = math.log(z_cov_x / za) / log_ratio
+            if 0.005 < p_x < 0.995:
+                crossings.append((p_x, math.ceil(z_cov_x * 1e5 - 1e-9) / 1e5))
+        if ((za > z_cov_y > zb) or (za < z_cov_y < zb)) and (abs(a["cy"] - cy_mid) > 0.5 or abs(b["cy"] - cy_mid) > 0.5):
+            p_y = math.log(z_cov_y / za) / log_ratio
+            if 0.005 < p_y < 0.995:
+                crossings.append((p_y, math.ceil(z_cov_y * 1e5 - 1e-9) / 1e5))
+        if not crossings:
+            continue
+        crossings.sort(key=lambda item: item[0])
+        deduped = []
+        for p_c, z_c in crossings:
+            if deduped and abs(p_c - deduped[-1][0]) < 1e-3:
+                if z_c > deduped[-1][1]:
+                    deduped[-1] = (p_c, z_c)
+            else:
+                deduped.append((p_c, z_c))
+        ease_name = a.get("ease") or "linear"
+        out[-1]["ease"] = "linear"
+        prev_t = ta
+        for p_c, z_c in deduped:
+            u_c = _invert_ease(ease_name, p_c)
+            t_c = round(ta + u_c * (tb - ta), 4)
+            if not (prev_t + 1e-4 < t_c < tb - 1e-4):
+                continue
+            cx_c = a["cx"] + (b["cx"] - a["cx"]) * p_c
+            cy_c = a["cy"] + (b["cy"] - a["cy"]) * p_c
+            nx, ny, nz = strict_inside_or_matte(cx_c, cy_c, z_c, pbox)
+            out.append({"at": {time_key: t_c}, "cx": nx, "cy": ny, "zoom": nz, "ease": "linear"})
+            prev_t = t_c
+            changed = True
+    out.append(cleaned[-1])
+    return out, changed
+
+
 def _travel_speed_fw(a: tuple[float, float, float], b: tuple[float, float, float], dur: float) -> float:
     """Travel speed between poses `a` and `b` over `dur` seconds in frame-widths/second (midpoint frame width)."""
     fw_mid = 1920.0 / math.sqrt(max(1e-6, float(a[2]) * float(b[2])))

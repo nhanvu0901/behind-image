@@ -22,15 +22,25 @@ def classify(box, pose, person, config):
     return "dim", size
 
 
-def window(words, shot_start, shot_end, sentence_end, hard_end, config):
-    """Find a common end for a point group, borrowing up to 0.7s before speech."""
+def window(words, shot_start, shot_end, sentence_end, hard_end, config, *, list_member_s: float | None = None):
+    """Find a common end for a point group, borrowing up to 0.7s before speech and extending lists past sentence."""
     if not words:
         return None
     first = min(words)
+    last_w = max(words)
     minimum, early, maximum = config["pointer_min_s"], config["pointer_early_s"], config["pointer_max_s"]
     earliest = max(shot_start, first - early)
     beginning = first if shot_end - first >= minimum else max(earliest, shot_end - minimum)
-    needed = max(beginning + minimum, max(words) + 0.1)
+    if len(words) > 1:
+        tail_full = float(list_member_s) if list_member_s is not None else (minimum + 0.9)
+        needed = max(beginning + minimum, last_w + 0.1)
+        desired_stop = max(min(shot_end, sentence_end, beginning + maximum), needed, last_w + tail_full)
+        stop = min(hard_end, desired_stop)
+        max_stop = max(beginning + maximum, last_w + tail_full)
+        if beginning > first or stop + 1e-9 < needed or stop > max_stop + 1e-9:
+            return None
+        return [round(beginning if t == first else t, 6) for t in words], round(stop, 6)
+    needed = max(beginning + minimum, last_w + 0.1)
     stop = min(hard_end, max(min(shot_end, sentence_end, beginning + maximum), needed))
     if beginning > first or stop + 1e-9 < needed or stop > beginning + maximum + 1e-9:
         return None

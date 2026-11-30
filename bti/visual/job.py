@@ -331,7 +331,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
             simulated['assets'][key]['regions'].pop(name, None)
         for op in additions:
             simulated['assets'][key]['regions'][op['region']] = op
-        issues = check.validate(visual, timing, simulated)
+        issues = check.validate(visual, timing, simulated, facts=inp.facts)
         if any(i.get('level') != 'review' for i in issues):
             raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
         proj = projection.project(visual, timing, key)

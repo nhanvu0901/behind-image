@@ -403,6 +403,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `invalid_request` | after_fix | Send a JSON body in the shape this route takes (the operation routes take base_rev, actor and 1 to 200 operations) and correct the fields listed. |
 | `job_not_found` | no | Use the job id the start call answered with; after a server restart only finished jobs are still known. |
 | `join_failed` | later | The parts could not be joined: call POST /api/projects/{pid}/export/start again. |
+| `label_too_long` | after_fix | Shorten each label to the part's own name in at most three words, then save the visual script again. |
 | `ledger_words` | after_fix | Replace bookkeeping language with a concrete observation. |
 | `library_data_corrupt` | after_fix | A file of the book library is damaged: repair it or rebuild the library (python -m bti.library build), then call again. |
 | `library_file_unreadable` | after_fix | A file of the library cannot be read (see `detail`): repair it, then call again. |

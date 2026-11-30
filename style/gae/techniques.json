@@ -15990,7 +15990,7 @@
      "name": "dim_picture_to",
      "type": "number",
      "default": 0.78,
-     "min": 0.6,
+     "min": 0.15,
      "max": 1.0,
      "unit": "x brightness",
      "values": null,
@@ -16039,6 +16039,28 @@
       "auto"
      ],
      "measured": null
+    },
+    {
+     "name": "highlight_parts",
+     "type": "bool",
+     "default": false,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "avoid_regions",
+     "type": "points",
+     "default": [],
+     "min": null,
+     "max": null,
+     "unit": "regions",
+     "values": null,
+     "measured": null,
+     "min_items": 0,
+     "max_items": 24
     }
    ],
    "timing": {
@@ -16052,7 +16074,7 @@
     "available": true,
     "impl": "bti.engine.techniques.explain_over.LabelsKey",
     "reason": null,
-    "notes": "Each label: EB Garamond, cap height cap_pct of the frame height (caps style: 80 percent, tracked), #F1EADB with a soft shadow, fades in over fade_s at its `at` and out over the last leave_s. The picture dims to dim_picture_to from 0.4 s before the first label. The region name or point is mapped through the base shot's camera (view.to_screen); label sizes do not follow the zoom. Sides are chosen once from seven camera samples; each frame labels are clamped inside the frame and pushed apart along their side. Among sides that are equally near, the one with the darker picture under the text wins. `leader`: none, hairline (a line from every label to the edge of its detail), auto (default: a line only from a label that is far from its detail, in the hairline colour #8D877A, fading with the label). Valid on every base whose renderer provides view()."
+    "notes": "Each label: EB Garamond, cap height cap_pct of the frame height (caps style: 80 percent, tracked), #F1EADB with a soft shadow, fades in over fade_s at its `at` and out over the last leave_s. The picture dims to dim_picture_to from 0.4 s before the first label; when `highlight_parts` is true, the labelled regions stay at full brightness while the rest dims. The region name or point is mapped through the base shot's camera (view.to_screen); label sizes do not follow the zoom. Multi-label groups and groups with `avoid_regions` place each auto label outside the union of labelled parts and `avoid_regions` on the side nearest its part, falling back to a sorted column beside the object when no free side exists. `leader`: none, hairline (a line from every label to the edge of its detail), auto (default: a line only from a label that is far from its detail, in the hairline colour #8D877A, fading with the label). Valid on every base whose renderer provides view()."
    },
    "preview": {
     "reel_start": 0,
@@ -16251,6 +16273,18 @@
      "unit": "s",
      "values": null,
      "measured": null
+    },
+    {
+     "name": "highlight_regions",
+     "type": "points",
+     "default": [],
+     "min": null,
+     "max": null,
+     "unit": "regions",
+     "values": null,
+     "measured": null,
+     "min_items": 0,
+     "max_items": 12
     }
    ],
    "timing": {
@@ -16264,7 +16298,7 @@
     "available": true,
     "impl": "bti.engine.techniques.explain_over.BigNumber",
     "reason": null,
-    "notes": "The mock-up's sizes at cap_pct 8 (figure cap height 8 percent of the frame height); rows are stacked and centred, one factor makes them fit between 8 and 85 percent of the height. Per row from its `at`: label 0.35 s, figure from +0.25 s, units from +0.4 s, marks from +0.6 s spread over marks_s; the caption from the moment the first marks start (0.6 s after the first row that has marks) to the end; units 72 percent, as big as the label. Needs no picture: valid on every shot."
+    "notes": "The mock-up's sizes at cap_pct 8 (figure cap height 8 percent of the frame height); rows are stacked and centred, one factor makes them fit between 8 and 85 percent of the height. Per row from its `at`: label 0.35 s, figure from +0.25 s, units from +0.4 s, marks from +0.6 s spread over marks_s; the caption from the moment the first marks start (0.6 s after the first row that has marks) to the end; units 72 percent, as big as the label. When `highlight_regions` is set on a camera shot, counted regions stay at full brightness while only the rest of the frame dims, and the text block places itself strictly outside those regions."
    },
    "preview": {
     "reel_start": 0,
