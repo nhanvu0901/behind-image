@@ -20,7 +20,9 @@
   "pointer_dim_margin": 1.15,
   "ring_region_max": 2,
   "marks_per_min_max": 3.0,
-  "ring_min_frame_width": 0.012
+  "ring_min_frame_width": 0.012,
+  "label_max_words": 3,
+  "label_part_min_size": 0.06
  },
  "canvas": {
   "width": {

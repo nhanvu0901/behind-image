@@ -43,16 +43,50 @@ def _word_matches(a, b):
     )
 
 
-def _shot_floor(style: str | dict | None = None) -> float:
+_LABEL_FILLERS = frozenset({"a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from"})
+
+
+def label_exceeds_word_limit(text: str, max_words: int = 3) -> bool:
+    """True when a KEY-01 label exceeds `max_words` (allowing 4-word proper names with <= 2 content words)."""
+    words = str(text or "").strip().split()
+    if len(words) <= max_words:
+        return False
+    if len(words) == max_words + 1:
+        content = [w for w in words if w.casefold() not in _LABEL_FILLERS]
+        if len(content) <= max(1, max_words - 1):
+            return False
+    return True
+
+
+def _facts_text(facts) -> str:
+    """Collect claim strings from a project's facts (dict of id->claim/obj or list of claims)."""
+    parts = []
+    if isinstance(facts, dict):
+        for val in facts.values():
+            if isinstance(val, str):
+                parts.append(val)
+            elif isinstance(val, dict) and isinstance(val.get("claim"), str):
+                parts.append(val["claim"])
+    elif isinstance(facts, list):
+        for item in facts:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("claim"), str):
+                parts.append(item["claim"])
+    return " ".join(parts)
+
+
+def _compose_cfg(style: str | dict | None = None) -> dict:
     from bti.engine.registry import load_bundle
     if isinstance(style, dict):
-        compose_cfg = style.get("compose") or {}
-        if isinstance(compose_cfg.get("shot_min_s"), (int, float)):
-            return float(compose_cfg["shot_min_s"])
-        style_id = style.get("id", "gae")
-    else:
-        style_id = style or "gae"
-    return float(load_bundle(style_id).style["compose"]["shot_min_s"])
+        cfg = dict(load_bundle(style.get("id", "gae")).style.get("compose") or {})
+        cfg.update(style.get("compose") or {})
+        return cfg
+    return dict(load_bundle(style or "gae").style.get("compose") or {})
+
+
+def _shot_floor(style: str | dict | None = None) -> float:
+    return float(_compose_cfg(style)["shot_min_s"])
 
 
 def _moment_span(moment: dict, timing: dict) -> float:
@@ -75,10 +109,12 @@ def _moment_span(moment: dict, timing: dict) -> float:
     return max(speech_end - start, slot_end - start)
 
 
-def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None) -> list[dict]:
+def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None) -> list[dict]:
     """Return all determinable issues without changing the supplied documents."""
     issues = []
-    floor_s = _shot_floor(style)
+    cfg = _compose_cfg(style)
+    floor_s = float(cfg["shot_min_s"])
+    label_max_words = int(cfg.get("label_max_words", 3))
     def issue(rule, moment, message, path=None, subject=None, level="error", **extra):
         row = {"rule": rule, "moment": moment, "message": message}
         if path is not None:
@@ -129,6 +165,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     main = (picks or {}).get("main_asset")
     main_regions = (assets.get(main) or {}).get("regions", {})
     narration = " ".join(w.get("w", "") for w in words)
+    fact_claims = _facts_text(facts)
     def forbidden_text(text):
         if (text in assets or re.search(r"\b(?:DSC\d+|image\s+\d+)\b", text, re.I)
                 or re.search(r"\b[\w-]+\.[a-z0-9]{2,}\b", text, re.I)):
@@ -275,9 +312,23 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             if "read" in intent:
                 texts.append(intent["read"]["text"])
             if "labels" in intent:
-                texts.extend(label["text"] for label in intent["labels"])
+                for label in intent["labels"]:
+                    texts.append(label["text"])
+                    if "word" in label and (not valid or not w0 <= label["word"] < w1):
+                        issue("V12", mid, f"{mid}: put label word inside the moment.")
+                    if label_exceeds_word_limit(label["text"], label_max_words):
+                        word_count = len(label["text"].split())
+                        issue(
+                            "V12", mid,
+                            f"{mid}: label {label['text']!r} for {label['region']} is too long ({word_count} words; max {label_max_words}). Use the part's own short name.",
+                            code="label_too_long",
+                            region=label["region"],
+                            text=label["text"],
+                            args={"moment": mid, "region": label["region"], "text": label["text"], "words": word_count, "max_words": label_max_words},
+                            fix=f"Shorten label {label['text']!r} on {mid} ({label['region']}) to the part's own name in at most {label_max_words} words.",
+                        )
             for text in texts:
-                evidence = narration + " " + " ".join(str(value) for a in assets.values() for key, value in a.items() if key in ("caption", "title", "description"))
+                evidence = narration + " " + fact_claims + " " + " ".join(str(value) for a in assets.values() for key, value in a.items() if key in ("caption", "title", "description"))
                 if forbidden_text(text):
                     issue("V12", mid, f"{mid}: replace file or source text {text!r} with a supported label.")
                 elif not _contains(evidence, text):

@@ -47,7 +47,7 @@ def compose_project(project: Path, body: dict | None = None):
         if visual_issues:
             raise ApiError(422, "Kịch bản hình còn lỗi. Hãy xem và sửa danh sách lỗi.", code="validation_failed", issues=visual_issues)
         style = (current or {}).get("style", "gae")
-        doc, notes = compose(visual, timing, picks, {"id": style}, current)
+        doc, notes = compose(visual, timing, picks, {"id": style}, current, project_dir=project)
         doc["project"], doc["timing"] = pid, "timing.json"
         if (project / "audio" / "mix.m4a").is_file():
             doc["audio"] = "audio/mix.m4a"

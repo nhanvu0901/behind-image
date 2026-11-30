@@ -25,7 +25,8 @@ picture, a wanted picture with a whole-or-region fallback, a pair of pictures,
  or a map with named places. `move` is `hold`, `push`, `travel` or `pull`;
 `from` names `previous`, `whole`, or a region. A `say` entry is an `intro` at a
 spoken word, `point` entries at named regions and words, `read` with region and
-text, `labels` with at least three named regions and texts, or a `number` with
+text, `labels` with at least three named regions and texts (and optional `word`
+index; each label in at most three words), or a `number` with
 its text and what it counts. Maps and pairs are show forms, not listed intent
 forms in the contract.
 
@@ -53,7 +54,7 @@ mutating its arguments. Shape errors and determinable violations have rule,
 moment, and a corrective message. V1 covers word coverage and line boundaries;
 V2 the 1.5-second minimum; V3–V5 subject depictions, wanted pictures and
 introductions; V6–V8 strips, subtitles and points; V9–V11 whole views,
-repeated regions, maps and pairs; and V12 the provenance of on-screen text.
+repeated regions, maps and pairs; and V12 the provenance and word limit (`label_too_long`) of on-screen text.
 
 The current checks are **not a complete semantic validator**. Timing and picks
 alone cannot establish a term's familiarity, whether a description overstates
@@ -87,8 +88,14 @@ previous document in project history, records the actor, and returns review
 issues in `issues`. The validity
 limitations above apply to the server checks as well.
 
-## Composer pointers
+## Composer pointers and framing rules
 
 Only the script's `point` entries supply pointer regions and words. At the spoken word, measure the box in that camera frame; S is its longer side divided by frame height. An outside target or a person receives no pointer. At S >= 0.45 the camera is the pointer. At S <= 0.20, AN-01 draws a white ring around the whole box with a margin, whatever its aspect ratio. All other targets use X-HI-01, keeping the target bright inside a soft ellipse or rounded rectangle while the rest of the frame dims to the style's spotlight floor. A `read` on the same region replaces the pointer. The style compose block owns the thresholds.
 
-The pointer enters at the word and holds through the sentence, at most six seconds. When the shot has less than 1.5 seconds left, it may start up to 0.7 seconds early; if necessary the next cut moves later within the shot floor. A list is one group: its entries enter at their words and leave together, and either all are drawn or none. A list of rings is one device; other pointer devices cannot overlap one another or a strip, label, number or reading box. Each region is pointed to at most twice. Compose notes record each omission. The scorecard checks enclosure, word timing, and requested versus drawn pointers and blocks automatic storyboard approval for failures.
+The pointer enters at the word and holds through the sentence, at most six seconds. When the shot has less than 1.5 seconds left, it may start up to 0.7 seconds early; if necessary the next cut moves later within the shot floor. A list is one group: its entries enter at their words and leave together, every member (including the last ring) is fully drawn for at least `pointer_min_s` (1.5 seconds) by moving the group's end past the sentence and holding the cut later within shot floors as needed, and either all are drawn or none. A list of rings is one device; other pointer devices cannot overlap one another or a strip, label, number or reading box. Each region is pointed to at most twice. Compose notes record each omission and form adjustment. The scorecard checks enclosure, word timing, and requested versus drawn pointers and blocks automatic storyboard approval for failures.
+
+For `labels` (`KEY-01`), labels over `label_max_words` (3 words, allowing 4-word proper names with at most two content words) are refused by `validate` with `label_too_long` and omitted by the composer; V12 accepts label text backed by the narration, the picture record, or `inputs/facts.json` claims. The camera frames the union of the labelled parts closely enough that each part's longer side is at least `label_part_min_size` (0.06 of frame height) within zoom and union limits. Labels sit strictly outside the union of labelled parts and moment-named regions (`avoid_regions`) on the side nearest each part with thin hairline leaders, falling back to a sorted vertical column beside the object when no free side exists. Each label enters at its `word` index when provided (entries without `word` appear together at the start), stays to the end of the sentence, and dims the surrounding frame to the style floor while keeping labelled parts at full brightness (`highlight_parts`).
+
+For `number` (`NUM-01`) over the main painting, the counted region (`show.region`) is framed legibly (at least `label_part_min_size = 0.06` of frame height) and kept at full brightness (`highlight_regions`) while only the rest of the frame dims, and the number block sits strictly outside that region. When the counted region is missing or cannot be framed legibly with room outside it, the number is omitted with a `compose_note`.
+
+Every camera path on the main painting is clamped and split at `1920 / bw` and `1080 / bh` (`ensure_no_one_sided_edge`) so every frame lies strictly inside the painted box along covered axes or symmetrically centered on the styled matte on both sides, never leaving a one-sided dark edge strip.

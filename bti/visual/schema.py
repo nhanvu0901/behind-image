@@ -19,8 +19,9 @@ SHOW = {"oneOf": [REGION, PICTURE, WHOLE, obj({"want": STR, "else": FALLBACK}),
                   obj({"map": obj({"places": array(STR, 1), "picture": STR}, ["places"]), "else": FALLBACK})]}
 POINT = obj({"region": STR, "word": INDEX})
 LABEL = obj({"region": STR, "text": STR})
+KEY_LABEL = obj({"region": STR, "text": STR, "word": INDEX}, ["region", "text"])
 INTENT = {"oneOf": [obj({"intro": STR, "word": INDEX}), obj({"point": array(POINT, 1)}),
-                    obj({"read": LABEL}), obj({"labels": array(LABEL, 3)}),
+                    obj({"read": LABEL}), obj({"labels": array(KEY_LABEL, 3)}),
                     obj({"number": obj({"text": STR, "of": STR})})]}
 CAST = obj({"id": STR, "kind": {"enum": ["person", "place", "work", "thing", "idea", "text"]},
             "name": STR, "also": array(STR), "strip": {"type": "boolean"},

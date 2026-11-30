@@ -1,0 +1,233 @@
+"""Tests for the composer & engine form rules (formrules)."""
+from __future__ import annotations
+
+from copy import deepcopy
+
+from bti.compose import compose
+from bti.draft.camera import ensure_no_one_sided_edge
+from bti.engine import registry, storyboard
+from bti.engine.timing import Timing
+from bti.engine.viewchecks import camera_at
+from bti.scorecard.pointer import pointer_metrics
+
+
+def _make_scene(durations, *, width=3840, height=5253, regions=None, cast=None, words_list=None):
+    words = []
+    beats = []
+    moments = []
+    t = 0.0
+    for idx, dur in enumerate(durations):
+        w0 = len(words)
+        tokens = (words_list[idx] if words_list and idx < len(words_list) else [f"word{idx}_{k}" for k in range(max(4, int(round(dur / 0.45))))])
+        step = dur / len(tokens)
+        for k, tok in enumerate(tokens):
+            words.append({"w": tok + ("." if k == len(tokens) - 1 and not tok.endswith(".") else ""),
+                          "s": round(t, 4), "e": round(t + step * 0.9, 4)})
+            t += step
+        w1 = len(words)
+        bid = f"b{idx:03d}"
+        beats.append({"id": bid, "w0": w0, "w1": w1})
+        moments.append({
+            "id": f"m{idx:03d}", "line": bid, "w0": w0, "w1": w1,
+            "about": None, "show": {"whole": True}, "move": "hold", "from": "whole",
+            "say": [], "why": "Test moment.",
+        })
+    timing = {"duration": round(t, 4), "words": words, "beats": beats}
+    picks = {
+        "main_asset": "A",
+        "assets": {"A": {"kind": "image", "file": "main.png", "width": width, "height": height, "regions": regions or {}}},
+    }
+    visual = {
+        "schema": "bti.visual/1",
+        "made_from": {"narration": "n", "timing": "t"},
+        "cast": cast or [],
+        "wanted": [],
+        "moments": moments,
+    }
+    return visual, timing, picks
+
+
+def test_rule1_key01_frames_union_uses_word_field_avoids_regions_and_cuts_long_labels():
+    regs = {
+        "MIRROR": {"x": 1940, "y": 1560, "rx": 300, "ry": 300, "label": "convex mirror"},
+        "MIRROR_GLASS": {"x": 1940, "y": 1560, "rx": 160, "ry": 155, "label": "mirror glass"},
+        "AGONY_ROUNDEL": {"x": 1946, "y": 1800, "rx": 16, "ry": 16, "label": "bottom roundel: Christ praying in the garden", "thing": "Agony in the Garden"},
+        "FLAGELLATION_ROUNDEL": {"x": 1712, "y": 1484, "rx": 16, "ry": 16, "label": "roundel of Christ's whipping", "thing": "Flagellation"},
+        "CRUCIFIXION_ROUNDEL": {"x": 1950, "y": 1324, "rx": 16, "ry": 16, "label": "roundel of death on the cross", "thing": "Crucifixion"},
+        "ROUNDELS_LEFT": {"x": 1814, "y": 1570, "rx": 182, "ry": 310, "label": "left roundels"},
+    }
+    sent = ["Among", "them", "are", "Christ", "praying", "in", "the", "garden", "Christ", "being", "whipped", "and", "Christ", "on", "the", "cross"]
+    visual, timing, picks = _make_scene([6.0, 5.0], regions=regs, words_list=[sent, ["Then", "the", "next", "shot", "starts", "here"]])
+    visual["moments"][0].update(
+        show={"region": "ROUNDELS_LEFT"},
+        move="push",
+        say=[{"labels": [
+            {"region": "AGONY_ROUNDEL", "text": "Agony in the Garden", "word": 4},
+            {"region": "FLAGELLATION_ROUNDEL", "text": "Flagellation", "word": 10},
+            {"region": "CRUCIFIXION_ROUNDEL", "text": "Crucifixion", "word": 15},
+            {"region": "MIRROR_GLASS", "text": "This label has far too many words", "word": 2},
+        ]}],
+    )
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot0 = sb["shots"][0]
+    end_z = shot0["params"]["camera"][-1]["zoom"]
+    assert end_z >= 1.35
+    ov = next(o for o in shot0["overlays"] if o["technique"] == "KEY-01")
+    assert [row["text"] for row in ov["params"]["labels"]] == ["Agony in the Garden", "Flagellation", "Crucifixion"]
+    assert any("label_too_long" in n["what"] for n in notes)
+    assert ov["params"]["highlight_parts"] is True
+    assert ov["params"]["leader"] == "hairline"
+    assert "MIRROR_GLASS" in ov["params"]["avoid_regions"]
+    assert "MIRROR" in ov["params"]["avoid_regions"]
+    # Explicit word timing makes the three labels appear strictly at their spoken words.
+    ats = [row["at"] for row in ov["params"]["labels"]]
+    assert ats[0] < ats[1] < ats[2]
+
+    # Labels without explicit `word` appear together at at=0 with a note.
+    v_noword = deepcopy(visual)
+    v_noword["moments"][0]["say"] = [{"labels": [
+        {"region": "AGONY_ROUNDEL", "text": "Agony in the Garden"},
+        {"region": "FLAGELLATION_ROUNDEL", "text": "Flagellation"},
+        {"region": "CRUCIFIXION_ROUNDEL", "text": "Crucifixion"},
+    ]}]
+    sb_nw, notes_nw = compose(v_noword, timing, picks, {"id": "gae"})
+    ov_nw = next(o for o in sb_nw["shots"][0]["overlays"] if o["technique"] == "KEY-01")
+    assert [row["at"] for row in ov_nw["params"]["labels"]] == [0, 0, 0]
+    assert any("together" in n["what"] for n in notes_nw)
+
+
+def test_rule5_number_frames_counted_region_keeps_bright_sits_outside_or_omits():
+    regs = {
+        "MIRROR_ON_WALL": {"x": 1926, "y": 1566, "rx": 303, "ry": 302, "label": "convex mirror"},
+        "MICRO_DOT": {"x": 1926, "y": 1566, "rx": 10, "ry": 10, "label": "tiny dot"},
+    }
+    sent0 = ["Ten", "tiny", "round", "scenes", "run", "around", "the", "mirror"]
+    sent1 = ["Two", "tiny", "marks", "are", "on", "the", "whole", "wall"]
+    sent2 = ["One", "microscopic", "dot", "is", "too", "small", "to", "see"]
+    visual, timing, picks = _make_scene(
+        [5.0, 5.0, 5.0], regions=regs,
+        words_list=[sent0, sent1, sent2],
+    )
+    visual["moments"][0].update(show={"region": "MIRROR_ON_WALL"}, move="push", say=[{"number": {"text": "10", "of": "tiny round scenes"}}])
+    visual["moments"][1].update(show={"whole": True}, move="hold", say=[{"number": {"text": "2", "of": "marks"}}])
+    visual["moments"][2].update(show={"region": "MICRO_DOT"}, move="push", say=[{"number": {"text": "1", "of": "micro dot"}}])
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+
+    # Moment 0: NUM-01 has highlight_regions=["MIRROR_ON_WALL"] and emits C7 note.
+    ov0 = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == "NUM-01")
+    assert ov0["params"]["highlight_regions"] == ["MIRROR_ON_WALL"]
+    assert ov0["params"]["align"] in ("left", "right")
+    assert any(n["moment"] == "m000" and n["rule"] == "C7" and "MIRROR_ON_WALL" in n["what"] for n in notes)
+
+    # Moment 1 (whole view -> no counted region shown): NUM-01 omitted with compose_note.
+    assert not any(o["technique"] == "NUM-01" for o in sb["shots"][1]["overlays"])
+    assert any(n["moment"] == "m001" and n["rule"] == "C7" and "number omitted" in n["what"] for n in notes)
+
+    # Moment 2 (MICRO_DOT 20x20 px -> max S at sharp_limit=2.0 is 40/1080 = 0.037 < 0.06): NUM-01 omitted with compose_note.
+    assert not any(o["technique"] == "NUM-01" for o in sb["shots"][2]["overlays"])
+    assert any(n["moment"] == "m002" and n["rule"] == "C7" and "MICRO_DOT" in n["what"] and "number omitted" in n["what"] for n in notes)
+
+
+def test_rule3_last_ring_of_list_held_at_least_1_5s_and_passes_pointer_scorecard():
+    regs = {
+        "LEFT": {"x": 1820, "y": 1570, "rx": 180, "ry": 300, "label": "left side"},
+        "R1": {"x": 1946, "y": 1800, "rx": 36, "ry": 36, "label": "one"},
+        "R2": {"x": 1712, "y": 1484, "rx": 36, "ry": 36, "label": "two"},
+        "R3": {"x": 1950, "y": 1324, "rx": 36, "ry": 36, "label": "three"},
+    }
+    # Last ring word (index 7) is at ~3.6s, sentence ends at 4.0s, shot 1 has plenty of slack (6.0s).
+    visual, timing, picks = _make_scene(
+        [4.0, 6.0], regions=regs,
+        words_list=[["Look", "at", "one", "and", "two", "and", "also", "three"], ["Then", "the", "next", "thing", "begins", "here", "after", "that"]],
+    )
+    visual["moments"][0].update(
+        show={"region": "LEFT"}, move="push",
+        say=[{"point": [{"region": "R1", "word": 2}, {"region": "R2", "word": 4}, {"region": "R3", "word": 7}]}],
+    )
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    rings = [o for o in sb["shots"][0]["overlays"] if o["technique"] == "AN-01"]
+    assert len(rings) == 3
+    last_ring = rings[-1]
+    assert last_ring["params"]["hold_s"] >= 1.5 - 1e-6
+    assert sb["shots"][1]["start"]["t"] > 4.0
+    assert any("last ring holds 1.5s" in n["what"] or "held past sentence" in n["what"] for n in notes)
+    pm = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
+    assert all(pm[k]["ok"] for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")), pm
+
+    # Tight boundary case: hard_end only leaves 1.85s after last word -> early shift keeps hold_s >= 1.5s and within 0.8s tolerance.
+    v2, t2, p2 = _make_scene(
+        [4.0, 3.0], regions=regs,
+        words_list=[["Look", "at", "one", "and", "two", "and", "also", "three"], ["Short", "next", "shot", "only", "three", "seconds"]],
+    )
+    v2["moments"][0].update(
+        show={"region": "LEFT"}, move="push",
+        say=[{"point": [{"region": "R1", "word": 2}, {"region": "R2", "word": 4}, {"region": "R3", "word": 7}]}],
+    )
+    sb2, _ = compose(v2, t2, p2, {"id": "gae"})
+    rings2 = [o for o in sb2["shots"][0]["overlays"] if o["technique"] == "AN-01"]
+    assert len(rings2) == 3 and rings2[-1]["params"]["hold_s"] >= 1.5 - 1e-6
+    pm2 = {m["key"]: m for m in pointer_metrics(sb2, v2, t2, p2)}
+    assert all(pm2[k]["ok"] for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")), pm2
+
+
+def test_rule4_no_one_sided_edge_bleed_across_pull_back_and_content_box():
+    # Exact reproduction of Arnolfini s_m043 pull-back from right-edge close-up to whole painting.
+    keys = [
+        {"at": {"rel": 0.0}, "cx": 2793.41, "cy": 1266.0, "zoom": 0.91727, "ease": "inout_cubic"},
+        {"at": {"rel": 1.0}, "cx": 1920.0, "cy": 2626.5, "zoom": 0.19634, "ease": "linear"},
+    ]
+    cleaned, changed = ensure_no_one_sided_edge(keys, (0.0, 0.0, 3840.0, 5253.0))
+    assert changed and len(cleaned) >= 4
+    resolved = [(k["at"]["rel"], k["cx"], k["cy"], k["zoom"], k["ease"]) for k in cleaned]
+    for step in range(51):
+        cx, cy, z = camera_at(resolved, step / 50.0)
+        hw, hh = 1920.0 / (2.0 * z), 1080.0 / (2.0 * z)
+        fx0, fy0, fx1, fy1 = cx - hw, cy - hh, cx + hw, cy + hh
+        left_out = max(0.0, -fx0) * z
+        right_out = max(0.0, fx1 - 3840.0) * z
+        top_out = max(0.0, -fy0) * z
+        bot_out = max(0.0, fy1 - 5253.0) * z
+        if left_out > 0.1 or right_out > 0.1:
+            assert abs(left_out - right_out) < 0.2, (step, left_out, right_out)
+        if top_out > 0.1 or bot_out > 0.1:
+            assert abs(top_out - bot_out) < 0.2, (step, top_out, bot_out)
+
+    # Left-edge pull-back with a non-zero content_box also has zero one-sided bleed.
+    pbox = (100.0, 80.0, 3740.0, 5170.0)
+    left_keys = [
+        {"at": {"rel": 0.0}, "cx": 1091.0, "cy": 943.0, "zoom": 0.8654, "ease": "inout_cubic"},
+        {"at": {"rel": 1.0}, "cx": 1920.0, "cy": 2625.0, "zoom": 0.20, "ease": "linear"},
+    ]
+    cleaned_l, changed_l = ensure_no_one_sided_edge(left_keys, pbox)
+    assert changed_l
+    res_l = [(k["at"]["rel"], k["cx"], k["cy"], k["zoom"], k["ease"]) for k in cleaned_l]
+    for step in range(51):
+        cx, cy, z = camera_at(res_l, step / 50.0)
+        hw, hh = 1920.0 / (2.0 * z), 1080.0 / (2.0 * z)
+        lo_x = max(0.0, pbox[0] - (cx - hw)) * z
+        hi_x = max(0.0, (cx + hw) - pbox[2]) * z
+        lo_y = max(0.0, pbox[1] - (cy - hh)) * z
+        hi_y = max(0.0, (cy + hh) - pbox[3]) * z
+        if lo_x > 0.1 or hi_x > 0.1:
+            assert abs(lo_x - hi_x) < 0.2
+        if lo_y > 0.1 or hi_y > 0.1:
+            assert abs(lo_y - hi_y) < 0.2
+
+    # End-to-end compose on a right-edge region followed by whole pull-back preserves valid storyboard.
+    regs = {"BED_TOP": {"x": 3300, "y": 1100, "rx": 540, "ry": 600, "label": "bed"}}
+    v_e2e, t_e2e, p_e2e = _make_scene([3.5, 5.5], regions=regs)
+    v_e2e["moments"][0].update(show={"region": "BED_TOP"}, move="push")
+    v_e2e["moments"][1].update(show={"whole": True}, move="pull", **{"from": "previous"})
+    sb_e2e, _ = compose(v_e2e, t_e2e, p_e2e, {"id": "gae"})
+    assert not [i for i in storyboard.validate(sb_e2e, Timing(t_e2e), registry.load_bundle("gae")) if i["level"] == "error"]
+    s1 = sb_e2e["shots"][1]
+    tm1 = Timing(t_e2e)
+    st1, en1 = tm1.resolve(s1["start"]), t_e2e["duration"]
+    r1 = [(tm1.resolve(k["at"], st1, en1), k["cx"], k["cy"], k["zoom"], k["ease"]) for k in s1["params"]["camera"]]
+    for step in range(41):
+        cx, cy, z = camera_at(r1, st1 + (en1 - st1) * step / 40.0)
+        hw = 1920.0 / (2.0 * z)
+        lo_x = max(0.0, -(cx - hw)) * z
+        hi_x = max(0.0, (cx + hw) - 3840.0) * z
+        if lo_x > 0.1 or hi_x > 0.1:
+            assert abs(lo_x - hi_x) < 0.2

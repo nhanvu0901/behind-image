@@ -20,7 +20,7 @@ def main(argv=None):
     current_path = args.project / "storyboard.json"
     current = read("storyboard.json") if current_path.exists() else None
     style = {"id": (current or {}).get("style", "gae")}
-    doc, _ = compose(read("visual.json"), read("timing.json"), read("picks.json"), style, current)
+    doc, _ = compose(read("visual.json"), read("timing.json"), read("picks.json"), style, current, project_dir=args.project)
     output = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         args.out.write_text(output, encoding="utf-8")

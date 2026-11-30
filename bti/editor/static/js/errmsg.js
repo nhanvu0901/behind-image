@@ -1046,3 +1046,17 @@ export const NARRCHECK_SENTENCES = {
 };
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
+
+// worker formrules: label word limit check.
+export const FORMRULES_SENTENCES = {
+  label_too_long: (i) => {
+    const a = i.args || {};
+    const mom = a.moment ?? i.moment ?? '?';
+    const reg = a.region ?? i.region ?? '?';
+    const text = a.text ?? i.text ?? '';
+    const maxW = a.max_words ?? 3;
+    return `Đoạn ${mom}: nhãn “${text}” cho vùng “${reg}” quá dài (tối đa ${maxW} từ). Hãy rút gọn thành tên riêng ngắn gọn của chi tiết.`;
+  },
+};
+export const FORMRULES_CODES = Object.keys(FORMRULES_SENTENCES);
+Object.assign(BUILD, FORMRULES_SENTENCES);
