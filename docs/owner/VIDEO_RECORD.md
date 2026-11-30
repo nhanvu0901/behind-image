@@ -41,6 +41,8 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 **Pointers** (added 2026-11-27)
 - The white circle that draws on a thing as it is named is wanted ("we lost the white circle animation for example
   when talk about the candle"); what was wrong on 11-26 was its size and where it was put, not the device.
+- For a list of named parts in one view (the small scenes round the mirror), the owner prefers the dimmed background
+  with a text label on each part over white rings: "not on par with the previous" (11-30).
 - Two pointing devices exist, the white circle and the dimmed background that leaves the thing normal; the owner wants
   ONE consistent rule for when each is used (11-28). A ring on a thing that already fills the view, a ring in the
   middle of a line of writing and one ring for a list of three were judged wrong; the ring round the lit candle was right.
@@ -96,7 +98,14 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   roundels come one by one at their words, but the last ring of each list lasts 0.2 s and 0.6 s (still drawing when
   the shot ends). Dims with a small lit area leave an almost black frame (her shoes at 6:43, the reflection at 5:29).
   The closing is weak (a repeated "not pregnant", a list-like Velazquez line).
-- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
+- **NOT GOOD / WANTS (owner, 2026-11-30):** on the mirror and "the smaller painting around the mirror": "I like the
+  animation of that more [in the previous video]; this use white circle which is not bad but not on par with the
+  previous which use contrast darker the background to highlight and show the text as well".
+- **Found while analysing (mine):** the plan of this run DID write that device (labels on the roundels, a number
+  "Ten"); the viewer review flagged its execution (a label lying across the mirror glass, the mirror small) and the
+  repair, which can only change the script, replaced labels by rings (edit notes: "Replaced the floating labels with
+  pointers"). My planner sentence "when one sentence lists several things, one entry per thing" also competes with
+  the labels rule.
 
 ### 2026-11-29: Arnolfini, ground chapter, one pointer rule, Opus 5.5 High on the API key
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (869,241,760 bytes, 11:04). Code `712913b`.
