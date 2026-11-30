@@ -41,6 +41,9 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 **Pointers** (added 2026-11-27)
 - The white circle that draws on a thing as it is named is wanted ("we lost the white circle animation for example
   when talk about the candle"); what was wrong on 11-26 was its size and where it was put, not the device.
+- The viewer review: what it cannot fix is listed in the painting's folder; a video is not rendered while the review
+  still points out errors "unless I tell to do"; a fault of a drawing rule is fixed in code once (11-30). The carved
+  saint at 4:39 of the 11-30 video, which the review called too small: "that not small it fit".
 - For a list of named parts in one view (the small scenes round the mirror), the owner prefers the dimmed background
   with a text label on each part over white rings: "not on par with the previous" (11-30).
 - Two pointing devices exist, the white circle and the dimmed background that leaves the thing normal; the owner wants
