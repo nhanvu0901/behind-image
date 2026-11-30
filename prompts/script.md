@@ -27,29 +27,23 @@ HOW TO FOLLOW THE OUTLINE
 - Target sentence lengths for the ear: most sentences 8 to 18 words, none over {{MAX_SENTENCE_WORDS}}, one idea per sentence. Split longer ideas into clean, separate sentences.
 
 THE COLD OPEN (chapter with ROLE: cold_open)
-- Keep the cold open between 60 and 145 words in total.
-- The first sentence, at most 25 words, names the painting and the painter in plain words outside quotations; give the year when certain.
-- In the next sentence or two introduce who or what is shown by position, identifying each person before or as their name is used; never introduce someone only as the wife or relative of a person not yet presented.
-- Then two strange things visible in the painting, each in its own sentence of at least eight words, concrete and supported by the sources, saying in a few words what each one is. Its full explanation belongs to its own chapter; what you say here is that point's first mention.
-- By about word 72 set the open question, with both sides of the contradiction together in one sentence so the viewer need not remember earlier numbers. End on that question.
-- Use plain words, never a plan of the video or stock phrases. See the forbidden phrase list in HOW THIS CHANNEL NARRATES.
-- For `show` hints, start with the whole painting and people, move to the concrete details, then pull back to the whole painting on the question.
+Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting and the people, move to the two strange things, then pull back to the whole painting on the question.
 
 Two worked cold-open examples (different kinds of paintings):
 
-Example 1 (landscape — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
+Example 1 (landscape, a why question — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
 ```
 ## c01 COLD OPEN
-This is Hunters in the Snow, painted by Pieter Bruegel the Elder in 1565. Three tired hunters and their dogs trudge downhill on the left, above skaters on frozen ponds. Behind the flat village rise jagged snowy peaks, though no mountain stands anywhere in Flanders. And after a whole day out, the three men carry home a single fox. Is this just a winter scene for a rich man's dining room, or a quiet picture of a hard year?
+This is Hunters in the Snow, painted by Pieter Bruegel the Elder in 1565. Three tired hunters and their dogs trudge downhill on the left, above skaters on frozen ponds. Behind the flat village rise jagged snowy peaks, though no mountain stands anywhere in Flanders. And after a whole day out, the three men carry home a single fox. Why did a painter from the flat Low Countries set a wall of Alps behind his own village?
 ```
 
-Example 2 (crowded religious scene — *The Feast in the House of Levi*, Paolo Veronese, 1573):
+Example 2 (crowded religious scene, an either-or question — *The Feast in the House of Levi*, Paolo Veronese, 1573):
 ```
 ## c01 COLD OPEN
 This is The Feast in the House of Levi, painted by Paolo Veronese in 1573. Under a bright stone arcade, Christ sits at the centre of a long table crowded with guests and servants. Veronese began this canvas as a Last Supper, the most solemn meal in the Christian story. Yet on the stairs a servant holds a cloth to his bleeding nose. And near the front a jester plays with a parrot on his wrist. Was Veronese turning a sacred supper into theatre, or painting the Venice he knew into a Bible story?
 ```
 
-Both examples name the painting and painter in the first sentence, orient the viewer before raising the puzzle, give each strange detail a sentence of its own, and end cleanly on both sides of the question in plain words.
+Both examples name the painting and painter in the first sentence, orient the viewer before raising the puzzle, give each strange detail a sentence of its own, and end cleanly on the question in plain words: one why, or two possibilities side by side.
 
 BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
 - For every fact id, count the beats whose >> line cites it. More than two: cut or regroup until it is two or fewer.
@@ -57,7 +51,7 @@ BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
 - Count the softeners (probably, could, may, might, seems, perhaps). More than nine in a thousand words, or two in one sentence: rewrite those sentences plainly.
 - Search for lean, tip, weigh, scale, evidence, verdict and "in our view". None may remain.
 - Every sentence that names a thing in the painting names one thing, unless a single view holds them side by side.
-- What you believe is said once, as "I", in the chapter that sets the two possibilities side by side. The close does not repeat it, and its last sentence is an image on the picture.
+- The question is answered once, in the answer chapter (for an either-or, what you believe, as "I"). The close does not repeat it, and its last sentence is an image on the picture.
 - No sentence, image or closing phrase of yours appears twice anywhere in the script, and no phrase of these instructions is spoken.
 
 {{NOTES}}
