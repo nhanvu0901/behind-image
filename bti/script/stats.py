@@ -93,7 +93,7 @@ def narration_stats(n: Narration, outline: Outline | None = None, wps: float = W
             "sentence_profile": sentence_profile([b.text for c in n.chapters for b in c.beats])}
 
 # narrcheck: one vocabulary for the counters and the warnings.
-SOFTENERS = frozenset('probably could may might seems seem seemed perhaps maybe possibly possible likely unlikely suggests suggest suggested appears appear apparent apparently presumably uncertain uncertainty'.split())
+SOFTENERS = frozenset('probably could may might seems seem seemed perhaps maybe possibly possible likely unlikely suggests suggest suggested apparent apparently presumably uncertain uncertainty'.split())
 LEDGER_RE = re.compile(r"\b(?:leans?|leaning|tips?|weigh(?:s|ed)?|scales?|evidence|verdict|in our view|sides? with)\b", re.I)
 WORD_RE = re.compile(r"\b[\w]+(?:['’][\w]+)?\b")
 
