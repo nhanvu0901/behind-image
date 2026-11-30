@@ -205,7 +205,8 @@ loop:
 | `draft.edit` | edit | `POST /api/projects/{pid}/draft/edit` |  | yes | edit.fast | model: from about 30 seconds to about 20 minutes | While the storyboard is readable. Ready unless a draft job runs, the pictures agent is working (one agent run at a time), an automatic run goes on or the agent cannot run. The caller supplies the instruction and the scope (`fill`). A whole-storyboard edit that changes the storyboard is followed by a viewer review within the same job (additional model time). |
 | `identity.set` | edit | `PUT /api/projects/{pid}/identity` |  |  |  |  | While the storyboard is readable. The caller supplies the style (`fill`); GET .../identity lists them. Optional body field `video_title` (`--set video_title=...`): the video's title shown under the channel name, one line of at most 90 characters (an empty text takes it away); with a title the style may also be left out of a direct call to the route. Refused with `storyboard_off_voice` while the storyboard does not fit the voice (call storyboard.retime first; title.set stores a title in that case all the same). |
 | `draft.cancel` | edit | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a draft job of the project runs. |
-| `export.start` | export | `POST /api/projects/{pid}/export/start` |  | yes |  | machine_time: about 25 minutes | Once the storyboard is approved. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts. |
+| `export.accept_leftovers` | export | `POST /api/projects/{pid}/export/accept-leftovers` |  |  |  |  (auto_ok false) | Only the owner may accept remaining visual review findings for this storyboard revision. |
+| `export.start` | export | `POST /api/projects/{pid}/export/start` |  | yes |  | machine_time: about 25 minutes | Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts. |
 | `export.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an export job of the project runs. |
 | `auto.run` | export | `POST /api/projects/{pid}/auto/run` |  | yes |  | machine_time: the sum of what it may start from where the project stands | Listed while automatic running is on for the project and no video is exported yet. Ready unless a job of the project runs (an automatic run included). Takes `until` (a step id) and `max_steps`; walks the project forward with the first allowed advancing action of this answer, until it is exported, or stops with a reason (see docs/AGENT_API.md, "Chạy tự động"). `cost` is the sum of what it may start: only the kinds the owner allowed. |
 | `auto.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an automatic run of the project goes on. |
@@ -219,6 +220,7 @@ loop:
 <!-- BEGIN GENERATED: needs -->
 | need | meaning | how to meet it |
 |---|---|---|
+| `review_leftovers_accepted` | The visual review is missing or has remaining findings. | The owner must inspect review_leftovers.md and allow export on the page. |
 | `visual_script` | The visual script is not written yet. | Run visual.plan first. |
 | `visual_composed` | The storyboard does not match the current visual script and timing. | Compose the storyboard again before approving or exporting. |
 | `visual_script_valid` | The visual script has validation errors. | Read GET /api/projects/{pid}/visual and correct its issues before approving pictures. |
@@ -500,6 +502,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `retry_no_files` | after_fix | The saved files of the last run (cache/picks_auto: plan, search, choice) are not in the project: call POST /api/projects/{pid}/picks/auto with these lines and redo true; it chooses again. |
 | `retry_nothing_to_do` | no | No line of the picks says that a chosen picture could not be downloaded (`missing` with the code import_limited): there is nothing to retry. |
 | `review_failed` | after_fix | Read the job detail, fix the reported review or edit problem, then call storyboard.review again. |
+| `review_leftovers_need_owner` | after_fix | Ask the owner to inspect review_leftovers.md and allow export on the page. |
 | `route_not_found` | no | There is no such route: check the path and the method against docs/AGENT_API.md or GET /openapi.json. |
 | `save_refused` | after_fix | The engine refused the document: read `issues`, fix the values they name, then send it again. |
 | `scope_needs_storyboard` | after_fix | This needs an existing storyboard: apply the first draft proposal first (POST /api/projects/{pid}/proposals/{id}/apply). |
@@ -776,6 +779,7 @@ neither stops the run.
 | `quality_error` | needs_owner | The {gate} document has {count} error(s): {first_en} | Ask the owner to fix the errors listed in `issues` (step {step}), then run again. |
 | `gate_refused` | needs_owner | The server refused to approve the {gate} gate: {error_code} ({error_detail}). | Ask the owner to fix what the refusal names (step {step}), then run again. |
 | `repair_needed` | needs_owner | storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it. | Ask the owner to restore the storyboard on the page (step {step}), then run again. |
+| `review_leftovers_need_owner` | needs_owner | The owner must review output/<artwork key>/review_leftovers.md before export. | Ask the owner to inspect review_leftovers.md and allow export on the page. |
 | `nothing_to_do` | nothing_to_do | No action moves the project forward now: it waits for {waiting_en}. | Meet what `waiting_for` names (step {step}), then run again. |
 | `busy_elsewhere` | nothing_to_do | Another job of the project is running ({jobs_en}); an automatic run never starts a second one. | Wait for the job (GET /api/projects/{pid}/longjobs) or cancel it, then run again. |
 | `needs_content` | nothing_to_do | {action} needs content that only the owner or the caller can supply (its `fill` fields). | Supply the content (step {step}), then run again. |

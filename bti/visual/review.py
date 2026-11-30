@@ -19,9 +19,17 @@ def review_and_repair(rows_now, review, edit):
     pending = [r['id'] for r in rows]
     current = {r['id']: r for r in rows}
     outstanding = {}
+    first_round = {}
+    first_moment = {}
     warnings = []
     history = []
+    cannot_fix = []
+    repairs = []
+    edit_notes = []
     rounds = 0
+    def _row_moments(row):
+        mids = row.get('moments') or ([row['moment']] if row.get('moment') else [])
+        return [m for m in mids if isinstance(m, str) and m]
     while pending:
         answer = review(pending)
         findings = _validate(pending, answer, codes=VISUAL_CODES)
@@ -33,12 +41,15 @@ def review_and_repair(rows_now, review, edit):
         for sid in pending:
             outstanding.pop(sid, None)
             if findings[sid]:
-                outstanding[sid] = findings[sid][0]
+                problem = findings[sid][0]
+                seen = [first_moment[(mid, problem['code'])] for mid in _row_moments(current.get(sid, {}))
+                        if (mid, problem['code']) in first_moment]
+                first_round.setdefault((sid, problem['code']), min(seen, default=len(history)))
+                for mid in _row_moments(current.get(sid, {})):
+                    first_moment.setdefault((mid, problem['code']), first_round[(sid, problem['code'])])
+                outstanding[sid] = problem
         if not outstanding or rounds == 2:
             break
-        def _row_moments(row):
-            mids = row.get('moments') or ([row['moment']] if row.get('moment') else [])
-            return [m for m in mids if isinstance(m, str) and m]
         affected = [(current[sid], p) for sid, p in outstanding.items() if sid in current and _row_moments(current[sid])]
         if not affected:
             break
@@ -49,6 +60,10 @@ def review_and_repair(rows_now, review, edit):
                        '\n'.join(f"{row['id']} ({', '.join(_row_moments(row))}): {LABELS[p['code']]}: {p['detail']}" for row, p in affected))
         result = edit(ids, instruction)
         rounds += 1
+        repairs.append({'round': rounds, 'moments': ids, 'instruction': instruction, 'changes': result.get('changes', {})})
+        if result.get('cannot_fix_note'):
+            edit_notes.append({'round': rounds, 'note': result['cannot_fix_note']})
+        cannot_fix.extend({**item, 'round': rounds} for item in result.get('cannot_fix', []) if isinstance(item, dict))
         missing = result.get('missing') or {}
         for sid in list(outstanding):
             row = current.get(sid, {})
@@ -57,7 +72,6 @@ def review_and_repair(rows_now, review, edit):
             if subject:
                 warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[outstanding[sid]['code']], 'shot': sid,
                                  'words': row.get('words', ''), 'message': f'Không tìm thấy hình cho {subject}.'})
-                del outstanding[sid]
         previous = current
         rows = rows_now()
         current = {r['id']: r for r in rows}
@@ -71,10 +85,14 @@ def review_and_repair(rows_now, review, edit):
         if not pending:
             break
     for sid, problem in outstanding.items():
+        if sid in {w.get('shot') for w in warnings}:
+            continue
         row = current.get(sid, {})
         warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[problem['code']], 'shot': sid,
                          'words': row.get('words', ''), 'message': f"{LABELS[problem['code']]}: {problem['detail']}"})
-    return {'rounds': rounds, 'warnings': warnings, 'history': history}
+    standing = [{**problem, 'shot': sid, 'first_round': first_round.get((sid, problem['code']), 1),
+                 'row': current.get(sid, {})} for sid, problem in outstanding.items()]
+    return {'rounds': rounds, 'warnings': warnings, 'history': history, 'cannot_fix': cannot_fix, 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes}
 
 
 def sample_time(shot, t0, t1):
@@ -332,6 +350,7 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
     """Review and edit within one existing project-exclusive agent job."""
     import json
     import uuid
+    from datetime import datetime, timezone
     from pathlib import Path
     from bti.engine.api import open_project
     from bti.visual import edit, store
@@ -340,6 +359,7 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
     from bti.longjob import Cancelled
     pdir = Path(project_dir)
     root = pdir / 'cache' / 'visual_review' / uuid.uuid4().hex
+    root.mkdir(parents=True, exist_ok=True)
     revision = legacy._revision(pdir)
     inputs = legacy._input_signature(pdir)
     counter = 0
@@ -370,17 +390,29 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
         nonlocal revision, inputs
         check_current()
         old_shots = open_project(pdir).resolve().get('shots') or []
+        before = {m['id']: m for m in store.load(pdir).get('moments', [])}
         fn = edit_fn or edit.run_edit
         result = fn(pid, pdir, instruction, {'moments': ids}, model=model, ctx=ctx, **seams)
         new_shots = open_project(pdir).resolve().get('shots') or []
         changed = changed_shots(old_shots, new_shots)
         revision = legacy._revision(pdir)
         inputs = legacy._input_signature(pdir)
-        return {'changed': changed, 'missing': result.get('missing_moments', {})}
+        after = {m['id']: m for m in store.load(pdir).get('moments', [])}
+        changes = {}
+        for mid in ids:
+            old, new = before.get(mid) or {}, after.get(mid) or {}
+            fields = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+            if fields:
+                changes[mid] = {k: {'before': old.get(k), 'after': new.get(k)} for k in sorted(fields)}
+        return {'changed': changed, 'changes': changes, 'missing': result.get('missing_moments', {}),
+                'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
     result = review_and_repair(current_rows, review_shots, edit_moments)
     with save_lock(pdir):
         check_current()
-        legacy.save_report(pdir, {**result, 'revision': revision, 'inputs': inputs})
+        legacy.save_report(pdir, {**result, 'revision': revision, 'inputs': inputs, 'review_kind': 'visual', 'run_id': root.name,
+                                  'reviewed_at': datetime.now(timezone.utc).isoformat()})
+    from bti.output import hooks
+    hooks.notify(pdir.parent, pid, 'visual review done', force=True)
     ctx.progress(1.0, 'Đã xem lại storyboard.')
     return result
 

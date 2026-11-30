@@ -74,7 +74,7 @@ def test_the_tables_come_from_the_code():
     for g in R.GATES:
         assert "| `%s` | `%s.approve` |" % (g, g) in t
     for step in STEPS:
-        mine = {s.id for s in state_api.SPECS if docgen.SKILL_OF.get(s.step) == step}
+        mine = {s.id for s in state_api.SPECS if docgen.SKILL_OF.get(s.step) == step and not s.owner_only}
         assert mine and all("| `%s` |" % i in text("skills/%s/SKILL.md" % step) for i in mine), step
     from bti.ops import registry
     for doc in ("picks", "storyboard"):
@@ -267,3 +267,11 @@ def test_the_session_matcher():
     assert S.matches(["job <job>: done <any>"], ["job 0123456789abcdef: done 100%"]) is None
     assert S.matches(["rev <rev>"], ["rev 12"]) is not None
     assert S.transcribe([("bti x", 3, ["rev " + "a" * 40, "job 0123456789abcdef", "2026-11-19T10:11:12"])]) == "$ bti x\nrev <rev>\njob <job>\n<time>\n(exit 3)"
+
+
+def test_owner_only_actions_are_in_the_api_catalogue_but_not_agent_skills():
+    from bti.editor import state_api
+    owner = state_api.SPEC['export.accept_leftovers']
+    assert owner.owner_only and not owner.auto_ok
+    assert '| `export.accept_leftovers` |' in state_api.actions_table()
+    assert '| `export.accept_leftovers` |' not in docgen.actions_table('export', agent_skill=True)

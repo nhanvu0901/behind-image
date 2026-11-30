@@ -12,8 +12,8 @@ import mimetypes
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi import APIRouter, Request, Body
+from fastapi.responses import Response, StreamingResponse, FileResponse
 
 from bti.export import check, run
 from bti.export.errors import ExportError
@@ -157,6 +157,37 @@ def public_manifest(m: dict | None) -> dict | None:
     return out
 
 
+def review_leftovers_payload(d: Path) -> dict | None:
+    from .pipeline_api import project_meta
+    from bti.draft.review import _revision, load_report
+    from bti.visual.leftovers import wait_reason
+    if project_meta(d, strict=True).get('pipeline', 'legacy') != 'visual' or not (d / 'storyboard.json').is_file():
+        return None
+    try:
+        revision = _revision(d)
+    except (OSError, ValueError, TypeError):
+        return None
+    report = load_report(d, revision) or {}
+    items = [{**i, 'kind': 'finding'} for i in report.get('standing', [])] + [{**i, 'kind': 'cannot_fix'} for i in report.get('cannot_fix', [])]
+    from bti.output import hooks
+    from bti.output.paths import folder_key
+    root = hooks.output_root_of(d)
+    if root:
+        folder = root / folder_key(project_meta(d, strict=True), d.name)
+        try:
+            doc = __import__('json').loads((folder / 'review_leftovers.json').read_text(encoding='utf-8'))
+            if doc.get('revision') == revision and doc.get('run_id') == report.get('run_id'):
+                items = doc.get('items', items)
+        except (OSError, ValueError, UnicodeError, AttributeError):
+            pass
+    for item in items:
+        still = item.get('still')
+        if isinstance(still, str):
+            item['still_url'] = f'/api/projects/{d.name}/export/review-stills/{Path(still).name}'
+    reviewed = report.get('review_kind') == 'visual' and not any(w.get('code') == 'review_incomplete' for w in report.get('warnings', []) if isinstance(w, dict))
+    return {'reason': wait_reason(d), 'revision': revision, 'reviewed': reviewed, 'items': items}
+
+
 def payload(d: Path, manager=None) -> dict:
     """The page's picture of the export. Never raises for a project that is simply not ready: `blocked` says why."""
     pid = d.name
@@ -190,6 +221,7 @@ def payload(d: Path, manager=None) -> dict:
                 out["description"] = clean_description((d / "export" / names["description"]).read_text(encoding="utf-8")[:20000])
         except OSError:
             pass
+    out['review_leftovers'] = review_leftovers_payload(d)
     return out
 
 
@@ -208,14 +240,62 @@ def start_export(pid: str, request: Request):
     d = project_dir(request, pid)
     from .pipeline_api import project_meta
     from .state_api import visual_composition_needs
-    if project_meta(d, strict=True).get("pipeline", "legacy") == "visual" and visual_composition_needs(d):
-        raise ApiError(422, "Hãy sửa kịch bản hình và tạo lại storyboard trước khi xuất.", code="validation_failed")
-    try:
-        job = run.start(d)
-    except ExportError as e:
-        raise _fail(e)
+    from bti.visual.leftovers import wait_reason
+    from .common import save_lock
+    with save_lock(d):
+        visual = project_meta(d, strict=True).get("pipeline", "legacy") == "visual"
+        if visual and visual_composition_needs(d):
+            raise ApiError(422, "Hãy sửa kịch bản hình và tạo lại storyboard trước khi xuất.", code="validation_failed")
+        reason = wait_reason(d) if visual and (d / 'storyboard.json').is_file() else None
+        if reason:
+            detail = ('Storyboard này chưa được xem lại; hãy quyết định ở bước Xuất video.' if reason == 'not_reviewed'
+                      else 'Hãy xem các điểm còn lại và cho phép xuất ở bước Xuất video.')
+            raise ApiError(403, detail, code="review_leftovers_need_owner", reason=reason)
+        try:
+            job = run.start(d)
+        except ExportError as e:
+            raise _fail(e)
     jid = job.get("id") if isinstance(job, dict) else getattr(job, "id", job)
     return {"job_id": jid, "job": job if isinstance(job, dict) else None}
+
+
+@router.post('/projects/{pid}/export/accept-leftovers')
+def accept_leftovers(pid: str, request: Request, body: dict = Body(default={})):
+    from .auto_api import actor_of
+    from .common import save_lock
+    from bti.visual import leftovers
+    d = project_dir(request, pid)
+    from .pipeline_api import project_meta
+    if project_meta(d, strict=True).get('pipeline', 'legacy') != 'visual':
+        raise ApiError(409, 'Dự án này không dùng rà soát hình.', code='validation_failed')
+    if actor_of(body) != 'human':
+        raise ApiError(403, 'Chỉ chủ dự án được cho phép xuất.', code='review_leftovers_need_owner')
+    with save_lock(d):
+        try:
+            current = leftovers._revision(d)
+        except (OSError, ValueError, TypeError):
+            raise ApiError(409, 'Chưa đọc được storyboard.', code='validation_failed')
+        if body.get('base_rev') != current:
+            raise ApiError(409, 'Storyboard đã thay đổi.', code='stale_revision', rev=current)
+        return {'revision': leftovers.accept(d)}
+
+
+@router.get('/projects/{pid}/export/review-stills/{name}')
+def review_still(pid: str, name: str, request: Request):
+    from bti.output import hooks
+    from bti.output.paths import folder_key
+    from .pipeline_api import project_meta
+    d = project_dir(request, pid)
+    if not NAME_RE.fullmatch(name) or not name.endswith('.jpg'):
+        raise ApiError(404, 'not found', code='export_file_not_found')
+    root = hooks.output_root_of(d)
+    if root is None:
+        raise ApiError(404, 'not found', code='export_file_not_found')
+    folder = root / folder_key(project_meta(d, strict=True), d.name) / 'review_leftovers'
+    path = folder / name
+    if path.is_symlink() or not path.is_file() or path.resolve().parent != folder.resolve():
+        raise ApiError(404, 'not found', code='export_file_not_found')
+    return FileResponse(path, media_type='image/jpeg')
 
 
 @router.api_route("/projects/{pid}/export/files/{name}", methods=["GET", "HEAD"])

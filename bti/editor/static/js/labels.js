@@ -1336,3 +1336,18 @@ export const CODE_FORMRULES = {
   label_too_long: 'Nhãn quá dài (tối đa ba từ)',
 };
 Object.assign(CODE, CODE_FORMRULES);
+// worker leftovers: owner decision after viewer review.
+export const LEFTOVERS_LABELS = {
+  title: 'Các điểm còn lại sau khi xem video',
+  unreviewed: 'Storyboard này chưa được xem lại.',
+  wait: 'Hãy xem các điểm còn lại trước khi cho phép xuất.',
+  accept: 'Xuất dù còn các điểm này',
+  accepted: 'Đã cho phép xuất bản storyboard này.',
+  none: 'Không còn điểm nào cần xem.',
+  stillAlt: 'Khung hình đã xem',
+  stillMissing: 'Chưa có khung hình của điểm này.',
+  rule: 'Quy tắc',
+  drawn: 'Đã vẽ',
+  tried: 'Đã thử',
+};
+Object.assign(CODE, { review_leftovers_need_owner: 'Chờ chủ dự án cho phép xuất' });

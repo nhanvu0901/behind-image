@@ -200,3 +200,43 @@ def test_unused_pictures_are_left_out(proj):
     assert "A map of the provinces" in credits and "A picture nobody uses" not in credits and "Picked, never on screen" not in credits
     p = proj.state()["parts"]["pictures"]
     assert p["basis"] == "storyboard" and p["count"] == 2 and p["unused_left_out"] == 2
+
+
+def test_review_leftovers_refill_and_survive_clean(proj):
+    from PIL import Image
+    from bti.draft.review import _revision, save_report
+    proj.stage('export')
+    run = proj.d / 'cache' / 'visual_review' / 'test-run' / '0'
+    (run / 'out').mkdir(parents=True)
+    Image.new('RGB', (1280, 392), 'red').save(run / 'sheet-001.jpg')
+    (run / 'shots.json').write_text(json.dumps([{'id': 's1', 'moment': 'm1', 'words': 'hello', 'frames': [{'number': 1, 'moment': 'm1', 'time': 5, 'sheet': 'sheet-001.jpg'}]}]), encoding='utf-8')
+    save_report(proj.d, {'revision': _revision(proj.d), 'review_kind': 'visual', 'run_id': 'test-run', 'warnings': [],
+                         'standing': [{'shot': 's1', 'code': 'text_wrong', 'detail': 'dark', 'first_round': 1}], 'cannot_fix': []})
+    sync(proj, 'review done', force=True)
+    folder = proj.out / KEY
+    still = folder / 'review_leftovers' / '1_m1.jpg'
+    assert still.is_file() and (folder / 'review_leftovers.md').is_file()
+    still.unlink()
+    sync(proj, 'rebuild', explicit=True, clean=True)
+    assert still.is_file()
+    assert len((folder / 'review_leftovers_history.jsonl').read_text(encoding='utf-8').splitlines()) == 1
+
+
+def test_review_history_is_restored_when_output_history_is_lost(proj):
+    from PIL import Image
+    from bti.draft.review import _revision, save_report
+    proj.stage('export')
+    for run_id in ('first-run', 'second-run'):
+        run = proj.d / 'cache' / 'visual_review' / run_id / '0'
+        run.mkdir(parents=True)
+        Image.new('RGB', (1280, 392), 'red').save(run / 'sheet-001.jpg')
+        (run / 'shots.json').write_text(json.dumps([{'id': 's1', 'moment': 'm1', 'words': 'hello',
+            'frames': [{'number': 1, 'moment': 'm1', 'time': 5, 'sheet': 'sheet-001.jpg'}]}]), encoding='utf-8')
+        save_report(proj.d, {'revision': _revision(proj.d), 'review_kind': 'visual', 'run_id': run_id, 'warnings': [],
+                             'standing': [{'shot': 's1', 'code': 'text_wrong', 'detail': 'dark', 'first_round': 1}], 'cannot_fix': []})
+        sync(proj, 'review done', force=True)
+    history = proj.out / KEY / 'review_leftovers_history.jsonl'
+    assert len(history.read_text(encoding='utf-8').splitlines()) == 2
+    history.unlink()
+    sync(proj, 'rebuild', explicit=True)
+    assert len(history.read_text(encoding='utf-8').splitlines()) == 2

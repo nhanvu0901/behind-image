@@ -602,3 +602,12 @@ def test_visual_until_edit_does_not_stop_before_visual_plan(tmp_path):
     runner, _ = make_run(tmp_path, Scripted(PID, [state]), until='edit')
     result, action = runner._decide(state)
     assert result is None and action['id'] == 'visual.plan'
+
+
+def test_visual_export_leftovers_stop_for_owner_and_name_file(tmp_path):
+    a = act('export.start', 'export', ready=False, needs=['review_leftovers_accepted'])
+    st = made_state([a], done=('artwork', 'script', 'voice', 'picks', 'edit'), current='export')
+    st['pipeline'] = {'value': 'visual'}
+    res, _, _ = run_loop(tmp_path, Scripted(PID, [st]))
+    assert res['reason'] == 'review_leftovers_need_owner'
+    assert res['outcome'] == 'needs_owner' and 'review_leftovers.md' in res['detail']

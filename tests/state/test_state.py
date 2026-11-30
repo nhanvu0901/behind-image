@@ -493,6 +493,16 @@ def test_the_exact_visual_action_ids_at_each_stage(at, stage, monkeypatch):
         if importlib.util.find_spec("bti.visual.review") is not None:
             expected[stage].remove("storyboard.review")
             expected[stage].insert(1, "storyboard.review")
+    if stage in {"drafted", "storyboard_approved", "exported"}:
+        # leftovers: this owner-only action is offered when this revision has not been reviewed.
+        assert rows.count("export.accept_leftovers") == 1
+        rows.remove("export.accept_leftovers")
+    if stage in {"storyboard_approved", "exported"}:
+        # The export moves to the blocked tier until the owner accepts the unreviewed revision.
+        a = action(c.get(f"/api/projects/{pid}/state").json(), "export.start")
+        assert not a["ready"] and "review_leftovers_accepted" in a["needs"]
+        rows.remove("export.start")
+        expected[stage].remove("export.start")
     assert rows == expected[stage]
 
 
@@ -624,3 +634,22 @@ def test_stale_visual_script_and_music_against_new_timing_advance_in_state(at, t
     mctx = SimpleNamespace(sb_exists=True, sb_corrupt=False, d=p, has_timing=True,
                            actor=lambda role: "agent:mock", agent_busy=lambda kind: False)
     assert state_api.b_music_auto(mctx)["advances"] is True
+
+
+def test_visual_export_waits_for_review_owner_decision(at, monkeypatch):
+    from bti.editor import state_api
+    c, pid, _ = at('storyboard_approved')
+    meta_path = c.root / pid / 'project.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    meta['pipeline'] = 'visual'
+    meta_path.write_text(json.dumps(meta), encoding='utf-8')
+    monkeypatch.setattr(state_api, 'visual_composition_needs', lambda d: [])
+    st = c.get(f'/api/projects/{pid}/state').json()
+    export = action(st, 'export.start')
+    assert 'review_leftovers_accepted' in export['needs'] and not export['ready']
+    accept = action(st, 'export.accept_leftovers')
+    assert accept['auto_ok'] is False
+    assert c.post(accept['path'], json=accept['body']).status_code == 403
+    assert c.post(accept['path'], json={'base_rev': accept['body']['base_rev']}).status_code == 200
+    st = c.get(f'/api/projects/{pid}/state').json()
+    assert 'review_leftovers_accepted' not in action(st, 'export.start')['needs']

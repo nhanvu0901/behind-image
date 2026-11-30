@@ -41,6 +41,8 @@ def pct(v: Any) -> str:
 def action_flags(a: dict) -> list[str]:
     """What an agent must know about one action before it calls it."""
     flags = []
+    if a.get('id') == 'export.accept_leftovers':
+        flags.append('owner only')
     if a.get("advances"):
         flags.append("advances")
     if a.get("gate"):
@@ -79,6 +81,8 @@ def action_line(a: dict, width: int) -> str:
 
 def command_for(project: str, a: dict) -> str | None:
     """The command that makes this action (None when an agent may not: the owner must)."""
+    if a.get('id') == 'export.accept_leftovers':
+        return None
     if a.get("gate"):
         return "bti approve %s %s" % (project, a["id"].split(".")[0]) if a.get("auto_ok") else None
     if a.get("cost") and not a.get("auto_ok"):
@@ -110,6 +114,8 @@ def next_line(st: dict) -> str:
             return "next: ask the owner: %s is a %s spend that an agent may not confirm" % (a["id"], (a.get("cost") or {}).get("kind"))
     if problems:
         return "next: repair the problem above (%s)" % problems[0].get("fix", problems[0].get("code"))
+    if any(a.get('id') == 'export.start' and 'review_leftovers_accepted' in (a.get('needs') or []) for a in st.get('next_actions') or []):
+        return "next: ask the owner to inspect review_leftovers.md and allow export on the page"
     cur = next((s for s in st.get("steps") or [] if s.get("step") == st.get("current")), None)
     if cur:
         return "next: the step %s waits for content: use an action marked `give` above" % cur["step"]
