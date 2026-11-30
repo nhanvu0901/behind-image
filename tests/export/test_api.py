@@ -205,3 +205,23 @@ def test_visual_export_page_lists_findings_with_the_reviewed_still(client, proje
         assert client.get(review['items'][0]['still_url']).headers['content-type'].startswith('image/jpeg')
     finally:
         hooks.register(project.parent, None)
+
+
+def test_agent_accepts_leftovers_only_when_allowed_and_records_actor(client, project):
+    from bti import auto
+    from bti.ops.log import ChangeLog
+    meta_path = project / 'project.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    meta['pipeline'] = 'visual'
+    meta_path.write_text(json.dumps(meta), encoding='utf-8')
+    url = '/api/projects/arnolfini/export'
+    rev = client.get(url).json()['review_leftovers']['revision']
+    body = {'actor': 'agent:test', 'base_rev': rev}
+    assert client.post(url + '/accept-leftovers', json=body).status_code == 403
+    current = auto.view(project)
+    auto.update(project, {'enabled': True, 'gates': {'leftovers': True}}, current['rev'])
+    assert client.post(url + '/accept-leftovers', json=body).status_code == 200
+    acceptance = client.get(url).json()['review_leftovers']['acceptance']
+    assert acceptance['by'] == 'agent:test' and acceptance['stands']
+    entry = ChangeLog(project).records('leftovers')[-1]
+    assert entry['actor'] == 'agent:test' and entry['items_count'] == 0

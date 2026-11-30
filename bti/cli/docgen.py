@@ -24,7 +24,7 @@ END = "<!-- END GENERATED: {name} -->"
 SKILL_OF = {"script": "script", "voice": "voice", "picks": "picks", "edit": "storyboard", "export": "export"}
 # what a gate lets happen, from the design table (docs/design/2026-11-18-agent-first-design.html, "Cổng duyệt và chạy tự động")
 AFTER_GATE = {"outline": "writing the narration (a few minutes of a model)", "narration": "the voice (about an hour of machine time)",
-              "picks": "the visual composer, or the legacy storyboard draft (about 20 minutes of a model)", "storyboard": "the export (about 25 minutes of machine time)"}
+              "picks": "the visual composer, or the legacy storyboard draft (about 20 minutes of a model)", "storyboard": "the export (about 25 minutes of machine time)", "leftovers": "export with the remaining review findings"}
 
 
 def _cell(text: str) -> str:
@@ -65,7 +65,7 @@ def gates_table() -> str:
     from bti.editor import state_api
     rows = ["| gate | action id | route | what follows it | who approves it |", "|---|---|---|---|---|"]
     for g in auto.GATES:
-        spec = state_api.SPEC[g + ".approve"]
+        spec = state_api.SPEC[state_api.GATE_ACTION[g]]
         rows.append("| `%s` | `%s` | `%s %s` | %s | the owner on the page; an agent only when the owner turned automatic running on for the project and allowed this gate "
                     "(`auto` of `bti status`) |" % (g, spec.id, spec.method, spec.path, AFTER_GATE[g]))
     return "\n".join(rows)

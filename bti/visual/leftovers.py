@@ -2,10 +2,142 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from bti.draft.review import _revision, load_report
 from bti.engine.storyboard import write_atomic
+
+
+def _norm_text(text) -> str:
+    return re.sub(r'\s+', ' ', str(text or '')).strip()
+
+
+def _label_prefixes() -> tuple[str, ...]:
+    from bti.visual.review import LABELS
+    return tuple(dict.fromkeys([*LABELS.values(), 'Hình chưa rõ nội dung lời dẫn']))
+
+
+def _finding_key(item: dict) -> str:
+    raw = _norm_text(item.get('detail') or item.get('finding') or '')
+    for prefix in _label_prefixes():
+        head = prefix + ': '
+        if raw.startswith(head):
+            raw = raw[len(head):].strip()
+            break
+    return raw.casefold()
+
+
+def _item_moments(item: dict) -> list[str]:
+    row = item.get('row') if isinstance(item.get('row'), dict) else {}
+    raw = [item.get('moment'), row.get('moment'), *(row.get('moments') or [])]
+    return list(dict.fromkeys(m for m in raw if isinstance(m, str) and m))
+
+
+def merge_items(items: list[dict]) -> list[dict]:
+    """Merge duplicate leftovers for the same moment and finding, keeping the newest drawn/rule text."""
+    findings = [dict(i) for i in items if isinstance(i, dict) and i.get('kind') != 'cannot_fix']
+    cannot_fix = [
+        (idx, dict(i))
+        for idx, i in enumerate(items)
+        if isinstance(i, dict) and i.get('kind') == 'cannot_fix'
+    ]
+    cannot_fix.sort(key=lambda pair: (pair[1].get('round') if isinstance(pair[1].get('round'), int) else -1, pair[0]))
+    merged: list[dict] = list(findings)
+    for _idx, note in cannot_fix:
+        moment = note.get('moment')
+        key = _finding_key(note)
+        target = None
+        for existing in merged:
+            existing_moments = _item_moments(existing)
+            same_moment = (moment in existing_moments) if (moment and existing_moments) else (not moment and not existing_moments)
+            if same_moment and _finding_key(existing) == key:
+                target = existing
+                break
+        if target is None:
+            merged.append(note)
+            continue
+        if note.get('drawn') is not None:
+            target['drawn'] = note['drawn']
+        if note.get('rule') is not None:
+            target['rule'] = note['rule']
+        if note.get('round') is not None:
+            target['round'] = note['round']
+        if not target.get('detail') and note.get('finding'):
+            target['finding'] = note['finding']
+        if (not target.get('tried') or target.get('tried') == 'Repair details unavailable') and note.get('tried'):
+            target['tried'] = note['tried']
+        for field in ('shot', 'words', 'time', 'still', 'still_missing'):
+            if not target.get(field) and note.get(field):
+                target[field] = note[field]
+        if not target.get('_dir') and note.get('_dir'):
+            target['_row'] = note.get('_row')
+            target['_dir'] = note.get('_dir')
+    return merged
+
+
+def items_for_report(report: dict | None) -> list[dict]:
+    """Return merged leftover items directly from a saved visual review report."""
+    if not isinstance(report, dict):
+        return []
+    raw: list[dict] = []
+    for finding in report.get('standing', []) or []:
+        if not isinstance(finding, dict):
+            continue
+        row = finding.get('row') if isinstance(finding.get('row'), dict) else {}
+        mid = finding.get('moment') or row.get('moment')
+        raw.append({**finding, 'kind': 'finding', **({'moment': mid} if mid else {})})
+    for note in report.get('cannot_fix', []) or []:
+        if isinstance(note, dict):
+            raw.append({**note, 'kind': 'cannot_fix'})
+    return merge_items(raw)
+
+
+def items_for_project(project_dir, *, report: dict | None = None, output_root=None) -> list[dict]:
+    """Return merged leftover items for `project_dir`, preferring a matching published review_leftovers.json."""
+    d = Path(project_dir)
+    if report is None:
+        try:
+            rev = _revision(d)
+            report = load_report(d, rev)
+        except (OSError, ValueError, TypeError):
+            report = None
+    items = items_for_report(report)
+    if not isinstance(report, dict):
+        return items
+    try:
+        from bti.editor.pipeline_api import project_meta
+        from bti.output import hooks
+        from bti.output.paths import folder_key
+        root = Path(output_root) if output_root is not None else hooks.output_root_of(d)
+        if root:
+            folder = root / folder_key(project_meta(d, strict=True), d.name)
+            doc = json.loads((folder / 'review_leftovers.json').read_text(encoding='utf-8'))
+            if doc.get('revision') == report.get('revision') and doc.get('run_id') == report.get('run_id'):
+                return merge_items(doc.get('items', items))
+    except (OSError, ValueError, UnicodeError, AttributeError, TypeError):
+        pass
+    return items
+
+
+def acceptance_of(project_dir) -> dict | None:
+    """Return {by, at, stands} for the current leftovers acceptance, or None if never accepted."""
+    d = Path(project_dir)
+    try:
+        accepted = json.loads((d / 'review_leftovers_acceptance.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    if not isinstance(accepted, dict) or not (accepted.get('revision') or accepted.get('at')):
+        return None
+    try:
+        rev = _revision(d)
+        report = load_report(d, rev)
+        review_run = report.get('run_id') if report and report.get('review_kind') == 'visual' else None
+        stands = accepted.get('revision') == rev and accepted.get('review_run') == review_run
+    except (OSError, ValueError, TypeError):
+        stands = False
+    by = accepted.get('by')
+    return {'by': by if isinstance(by, str) and by else None, 'at': accepted.get('at'), 'stands': bool(stands)}
 
 
 def wait_reason(project_dir):
@@ -26,20 +158,52 @@ def wait_reason(project_dir):
     return None
 
 
-def accept(project_dir):
+def accept_detail(project_dir, *, actor: str = 'human', output_root=None) -> dict:
+    from bti.ops.log import ChangeLog
+    from bti.script.store import now_iso
+
     d = Path(project_dir)
     rev = _revision(d)
     report = load_report(d, rev)
     review_run = report.get('run_id') if report and report.get('review_kind') == 'visual' else None
-    write_atomic(d / 'review_leftovers_acceptance.json', json.dumps({'revision': rev, 'review_run': review_run}))
-    return rev
+    count = len(items_for_project(d, report=report, output_root=output_root))
+    try:
+        prev = json.loads((d / 'review_leftovers_acceptance.json').read_text(encoding='utf-8'))
+        if not isinstance(prev, dict):
+            prev = {}
+    except (OSError, ValueError, UnicodeError):
+        prev = {}
+    at = now_iso()
+    acceptance = {'revision': rev, 'review_run': review_run, 'by': actor, 'at': at, 'count': count}
+    write_atomic(d / 'review_leftovers_acceptance.json', json.dumps(acceptance))
+    record = {
+        'doc': 'leftovers',
+        'time': at,
+        'actor': actor,
+        'note': f'Accepted {count} review leftover(s) for storyboard {rev[:12]}',
+        'ops': [{'op': 'accept_leftovers', 'revision': rev, 'count': count}],
+        'applied': 1,
+        'changes': [{'target': {'revision': rev}, 'time': None, 'what': f'Cho phép xuất dù còn {count} điểm chưa sửa'}],
+        'created': {'shots': [], 'overlays': [], 'assets': [], 'refs': {}},
+        'rev_before': prev.get('revision'),
+        'rev_after': rev,
+        'items_count': count,
+        'touched': [],
+        'undo_of': None,
+        'scope': None,
+    }
+    ChangeLog(d).write(record, prev, acceptance)
+    return {'revision': rev, 'by': actor, 'at': at, 'count': count}
+
+
+def accept(project_dir, *, actor: str = 'human', output_root=None):
+    return accept_detail(project_dir, actor=actor, output_root=output_root)['revision']
 
 
 def publish(report, run_dir, output):
     """Rebuild owner-readable findings from the exact sheets seen by the reviewer."""
     import datetime
     import io
-    import re
     from PIL import Image
     from bti.output import fsutil
 
@@ -61,7 +225,7 @@ def publish(report, run_dir, output):
     written = []
     for finding in report.get('standing', []):
         row, directory = rows.get(finding.get('shot'), (finding.get('row') or {}, None))
-        mid = row.get('moment')
+        mid = row.get('moment') or finding.get('moment')
         attempts = [r for r in report.get('repairs', []) if mid in r.get('moments', [])]
         tried = [{'round': r.get('round'), 'request': r.get('instruction'),
                   'changes': r.get('changes', {}).get(mid) or 'No moment change recorded'} for r in attempts]
@@ -73,8 +237,9 @@ def publish(report, run_dir, output):
         pair = next(((row, directory) for row, directory in evidence if note.get('moment') in (row.get('moments') or [row.get('moment')])), ({}, None))
         row, directory = pair
         items.append({**note, 'kind': 'cannot_fix', 'shot': row.get('id'), 'words': row.get('words', ''), '_row': row, '_dir': directory})
+    items = merge_items(items)
     for n, item in enumerate(items, 1):
-        row, directory = item.pop('_row'), item.pop('_dir')
+        row, directory = item.pop('_row', {}), item.pop('_dir', None)
         frames = row.get('frames') or []
         frame = next((f for f in frames if f.get('moment') == item.get('moment')), frames[0] if frames else {})
         seconds = frame.get('time')

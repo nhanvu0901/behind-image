@@ -88,3 +88,15 @@ def test_cannot_fix_still_comes_from_the_round_that_prompted_the_edit(tmp_path):
     with Image.open(tmp_path / 'out' / data['items'][0]['still']) as im:
         red, green, blue = im.getpixel((100, 100))
     assert red > 200 and blue < 20
+
+
+def test_merge_keeps_latest_explanation_for_same_moment_and_finding():
+    items = [
+        {'kind': 'finding', 'moment': 'm1', 'detail': 'caption fault'},
+        {'kind': 'cannot_fix', 'moment': 'm1', 'finding': 'caption fault', 'round': 1, 'drawn': 'first', 'rule': 'old'},
+        {'kind': 'cannot_fix', 'moment': 'm1', 'finding': 'caption fault', 'round': 2, 'drawn': 'last', 'rule': 'new'},
+        {'kind': 'cannot_fix', 'moment': 'm2', 'finding': 'caption fault', 'round': 2},
+    ]
+    result = leftovers.merge_items(items)
+    assert len(result) == 2
+    assert result[0]['drawn'] == 'last' and result[0]['rule'] == 'new'

@@ -1,7 +1,7 @@
 """Automatic running of one project: which gates an agent may approve, and which kinds of spending an agent may confirm.
 
     projects/<pid>/auto.json     {"schema": "bti.auto/1", "enabled": false,
-                                  "gates": {"outline": true, "narration": true, "picks": true, "storyboard": true},
+                                  "gates": {"outline": true, "narration": true, "picks": true, "storyboard": true, "leftovers": false},
                                   "spend": {"model": true, "machine_time": true, "paid": false}}
                                  written atomically, with a revision (sha1 of the canonical JSON, the way `agent.json` has it).
 
@@ -29,10 +29,10 @@ from bti.script import store as sstore
 
 SCHEMA = "bti.auto/1"
 FILE = "auto.json"
-GATES = ("outline", "narration", "picks", "storyboard")
+GATES = ("outline", "narration", "picks", "storyboard", "leftovers")
 SPEND = ("model", "machine_time", "paid")
 NEVER = ("paid",)                         # the kinds of spend that are never allowed to an agent, whatever the file says
-DEFAULT_GATES = {g: True for g in GATES}
+DEFAULT_GATES = {g: g != "leftovers" for g in GATES}
 DEFAULT_SPEND = {"model": True, "machine_time": True, "paid": False}
 KEYS = ("enabled", "gates", "spend")
 

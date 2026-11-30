@@ -160,7 +160,7 @@ def public_manifest(m: dict | None) -> dict | None:
 def review_leftovers_payload(d: Path) -> dict | None:
     from .pipeline_api import project_meta
     from bti.draft.review import _revision, load_report
-    from bti.visual.leftovers import wait_reason
+    from bti.visual.leftovers import acceptance_of, items_for_project, wait_reason
     if project_meta(d, strict=True).get('pipeline', 'legacy') != 'visual' or not (d / 'storyboard.json').is_file():
         return None
     try:
@@ -168,24 +168,13 @@ def review_leftovers_payload(d: Path) -> dict | None:
     except (OSError, ValueError, TypeError):
         return None
     report = load_report(d, revision) or {}
-    items = [{**i, 'kind': 'finding'} for i in report.get('standing', [])] + [{**i, 'kind': 'cannot_fix'} for i in report.get('cannot_fix', [])]
-    from bti.output import hooks
-    from bti.output.paths import folder_key
-    root = hooks.output_root_of(d)
-    if root:
-        folder = root / folder_key(project_meta(d, strict=True), d.name)
-        try:
-            doc = __import__('json').loads((folder / 'review_leftovers.json').read_text(encoding='utf-8'))
-            if doc.get('revision') == revision and doc.get('run_id') == report.get('run_id'):
-                items = doc.get('items', items)
-        except (OSError, ValueError, UnicodeError, AttributeError):
-            pass
+    items = items_for_project(d, report=report)
     for item in items:
         still = item.get('still')
         if isinstance(still, str):
             item['still_url'] = f'/api/projects/{d.name}/export/review-stills/{Path(still).name}'
     reviewed = report.get('review_kind') == 'visual' and not any(w.get('code') == 'review_incomplete' for w in report.get('warnings', []) if isinstance(w, dict))
-    return {'reason': wait_reason(d), 'revision': revision, 'reviewed': reviewed, 'items': items}
+    return {'reason': wait_reason(d), 'revision': revision, 'reviewed': reviewed, 'items': items, 'acceptance': acceptance_of(d)}
 
 
 def payload(d: Path, manager=None) -> dict:
@@ -261,15 +250,14 @@ def start_export(pid: str, request: Request):
 
 @router.post('/projects/{pid}/export/accept-leftovers')
 def accept_leftovers(pid: str, request: Request, body: dict = Body(default={})):
-    from .auto_api import actor_of
+    from .auto_api import gate_actor
     from .common import save_lock
     from bti.visual import leftovers
     d = project_dir(request, pid)
+    actor = gate_actor(d, 'leftovers', body)
     from .pipeline_api import project_meta
     if project_meta(d, strict=True).get('pipeline', 'legacy') != 'visual':
         raise ApiError(409, 'Dự án này không dùng rà soát hình.', code='validation_failed')
-    if actor_of(body) != 'human':
-        raise ApiError(403, 'Chỉ chủ dự án được cho phép xuất.', code='review_leftovers_need_owner')
     with save_lock(d):
         try:
             current = leftovers._revision(d)
@@ -277,7 +265,7 @@ def accept_leftovers(pid: str, request: Request, body: dict = Body(default={})):
             raise ApiError(409, 'Chưa đọc được storyboard.', code='validation_failed')
         if body.get('base_rev') != current:
             raise ApiError(409, 'Storyboard đã thay đổi.', code='stale_revision', rev=current)
-        return {'revision': leftovers.accept(d)}
+        return leftovers.accept_detail(d, actor=actor, output_root=getattr(request.app.state, 'output_root', None))
 
 
 @router.get('/projects/{pid}/export/review-stills/{name}')

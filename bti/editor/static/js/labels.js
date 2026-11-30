@@ -1354,3 +1354,8 @@ Object.assign(CODE, { review_leftovers_need_owner: 'Chờ chủ dự án cho ph�
 
 // worker unifycode: both historical review spellings share one label.
 Object.assign(CODE, { review_picture_mismatch: 'Hình chưa rõ nội dung lời dẫn', review_named_not_seen: 'Hình chưa rõ nội dung lời dẫn' });
+
+// worker leftgate: the owner may allow the agent to accept review leftovers.
+AUTO_LABELS.gate.leftovers = 'Xuất dù còn điểm chưa sửa';
+AUTO_LABELS.gateShort.leftovers = 'xuất dù còn điểm chưa sửa';
+LEFTOVERS_LABELS.acceptedBy = (by) => `Đã cho phép xuất: ${by === 'human' ? 'chủ dự án' : by || 'không ghi người duyệt'}.`;

@@ -24,7 +24,7 @@ def test_the_steps_gates_and_needs_are_the_apps_own():
     assert reasons.GATES == auto.GATES
     assert set(reasons.GATE_STEP.values()) <= set(reasons.STEP_IDS)
     for g in auto.GATES:                                                           # the step of a gate is the step of its approve action
-        assert state_api.SPEC[g + ".approve"].step == {"script": "script", "picks": "picks", "edit": "edit"}[reasons.GATE_STEP[g]]
+        assert state_api.SPEC[state_api.GATE_ACTION[g]].step == reasons.GATE_STEP[g]
     missing = sorted(set(state_api.NEEDS) - set(reasons.NEED_VI))
     assert not missing, "a new word of `needs` has no Vietnamese phrase in bti/auto_run/reasons.py NEED_VI: %s" % missing
 
