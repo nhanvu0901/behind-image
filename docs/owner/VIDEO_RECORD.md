@@ -66,6 +66,10 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   competitor's video of the same painting, and 22 scorekeeping words (lean, tip, weigh, evidence). Research:
   `docs/research/2026-11-29-emotion-in-narration-corpus.md` and `-web.md`.
 
+**The narrator's "I"** (added 2026-11-30)
+- "I think" sounds human and is wanted more often; the closing is the narrator's opinion in a few words, with no
+  recap; a sentence about what document would settle the question confused the owner.
+
 **Repetition** (added 2026-11-27)
 - A fact said again and again "sound AI" ("the second wife and non is recorded we repeated this too much").
 - Who the main subject is belongs at the start, told once: a late chapter that asks "So who are these two?" and tells
@@ -114,7 +118,10 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   words, outside the mirror with thin leaders, each roundel lit; the rest of the frame is very dark.
 - The Mac refused access to `~/Desktop` this time; the file is in the session's scratch folder
   (`~/.claude/jobs/818cb64e/tmp/arn.mp4`) until it is copied.
-- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
+- **GOOD (owner, 2026-11-30):** "I like how we use 'I think', sound really human, need do it more."
+- **NOT GOOD (owner, 2026-11-30):** "this part confuse me: 'A single page would settle it, a letter or a contract that
+  writes down the name of the woman beside Giovanni.'"; "the closing is not good, need to be more concise on point,
+  tell a bit how we think our opinion; we are recap too much and some not make sense".
 
 ### 2026-11-30: Arnolfini, the rewritten voice (feeling, no bookkeeping), pointers in sequence
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (784,940,933 bytes, 10:43). Code with the voice

@@ -51,7 +51,8 @@ BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
 - Count the softeners (probably, could, may, might, seems, perhaps). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
 - Search for lean, tip, weigh, scale, evidence, verdict and "in our view". None may remain.
 - Every sentence that names a thing in the painting names one thing, unless a single view holds them side by side.
-- The question is answered once, in the answer chapter (for an either-or, what you believe, as "I"). The close does not repeat it, and its last sentence is an image on the picture.
+- The question is answered once, in the answer chapter, which ends on what you believe and the thing on the picture behind it. The close is two or three sentences of your own last word as "I": no recap, no new history, and a last image on the picture.
+- "I" gives your opinion six to ten times through the script, never twice in one beat. A reading of what something means is "I think", not "probably".
 - No sentence, image or closing phrase of yours appears twice anywhere in the script, and no phrase of these instructions is spoken.
 
 {{NOTES}}
