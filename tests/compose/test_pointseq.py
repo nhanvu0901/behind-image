@@ -123,14 +123,10 @@ def test_joined_mirror_dim_and_candle_ring_are_sequenced_without_overlap():
     ovs = shot0["overlays"]
     dims = [o for o in ovs if o["technique"] == "X-HI-01" and o["params"]["at"] == "MIRROR"]
     rings = [o for o in ovs if o["technique"] == "AN-01" and o["params"]["at"] == "CANDLE"]
-    assert len(dims) == 1 and len(rings) == 1
-    dim_end = dims[0]["start"]["t"] + dims[0]["dur"]
-    candle_word_s = timing["words"][6]["s"]
-    assert dim_end <= candle_word_s + 1e-6
-    assert rings[0]["start"]["t"] >= dim_end - 1e-6
-    assert any("sequenced" in n["what"] for n in notes)
-    pm = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
-    assert pm["pointers_asked_vs_drawn"]["ok"] and pm["pointer_off_word"]["ok"] and pm["pointer_not_enclosing"]["ok"]
+    assert len(dims) == 1 and not rings
+    assert dims[0]['dur'] - dims[0]['params']['ramp_in_s'] - dims[0]['params']['ramp_out_s'] >= 2.5 - 1e-6
+    assert any(n.get('reason') == 'hold' and n.get('region') == 'CANDLE' for n in notes)
+
 
 
 def test_mixed_device_point_list_is_sequenced_and_passes_scorecard():
@@ -144,6 +140,8 @@ def test_mixed_device_point_list_is_sequenced_and_passes_scorecard():
     ovs = [o for o in sb["shots"][0]["overlays"] if o["technique"] in ("AN-01", "X-HI-01")]
     assert [o["params"]["at"] for o in ovs] == ["SHOE_L", "SHOE_R"]
     assert [o["technique"] for o in ovs] == ["X-HI-01", "AN-01"]
+    assert ovs[0]["dur"] < 2.5
+    assert ovs[1]["params"]["hold_s"] >= 2.5
     assert ovs[0]["start"]["t"] + ovs[0]["dur"] <= ovs[1]["start"]["t"] + 1e-6
     assert not any(n.get("reason") == "group_mixed_devices" for n in notes)
     assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
@@ -211,5 +209,19 @@ def test_travel_shot_arrives_for_early_naming_pointer():
     )
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     ovs = sb["shots"][1]["overlays"]
-    assert any(o["technique"] == "AN-01" and o["params"]["at"] == "LIT_CANDLE" for o in ovs)
+    assert not any(o["technique"] == "AN-01" and o["params"]["at"] == "LIT_CANDLE" for o in ovs)
+    assert any(n.get("reason") == "hold" for n in notes)
     assert not any("LIT_CANDLE" in n["what"] and "outside" in n["what"] for n in notes)
+
+
+def test_single_pointer_holds_fully_visible_for_two_and_half_seconds():
+    for region in ('MIRROR', 'CANDLE'):
+        visual, timing, picks = _scene([4.0, 5.0])
+        visual['moments'][0]['say'] = [{'point': [{'region': region, 'word': 6}]}]
+        sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+        pointer = next(o for s in sb['shots'] for o in s.get('overlays', [])
+                       if o['technique'] in ('AN-01', 'X-HI-01'))
+        p = pointer['params']
+        shown = (p['hold_s'] if pointer['technique'] == 'AN-01'
+                 else pointer['dur'] - p['ramp_in_s'] - p['ramp_out_s'])
+        assert shown >= 2.5 - 1e-6

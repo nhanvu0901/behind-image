@@ -1203,7 +1203,12 @@ class TwoStates(BaseRenderer):
 
     def render(self, t):
         tau = float(t) - self.t0
-        v = self.view(t)
+        return self._render_with_view(tau, self.view(t))
+
+    def render_at_camera(self, t, camera_time):
+        return self._render_with_view(float(t) - self.t0, self.view(camera_time))
+
+    def _render_with_view(self, tau, v):
         w = self.weight_b(tau)
         shadow = bool(self.p["shadow"])
         if w < 1.0:

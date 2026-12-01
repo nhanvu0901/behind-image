@@ -14,6 +14,7 @@ def read(path):
 def test_invented_painting_is_valid(painting):
     base = ROOT / painting
     visual, timing, picks = (read(base / f"{name}.json") for name in ("visual", "timing", "picks"))
+    visual["moments"][0].update(show={"whole": True}, about=None, say=[])
     assert 8 <= len(visual["moments"]) <= 12
     assert not [i for i in validate(visual, timing, picks) if i.get("level") != "review"]
 

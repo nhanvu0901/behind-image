@@ -224,6 +224,10 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             if _moment_span(m, timing) < floor_s - 1e-9:
                 issue("V2", mid, f"{mid}: extend the speech span to at least {floor_s:g} seconds.")
         show, about = m["show"], m["about"]
+        if index == 0 and show.get("whole") is not True:
+            issue("V9", mid, f"{mid}: show the whole painting in the first moment.",
+                  code="first_moment_not_whole", args={"moment": mid},
+                  fix="Show the whole painting in the first moment.")
         if picks is not None:
             refs = [show, *show.get('pair', [])]
             refs += [ref['else'] for ref in list(refs) if 'else' in ref]
@@ -233,7 +237,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         member = members.get(about)
         if about is not None and member is None:
             issue("V3", mid, f"{mid}: use a cast id for about or null.")
-        elif member and member["kind"] in ("person", "place", "work", "thing") and not m.get("about_not_shown") and not depicts(show, member):
+        elif member and member["kind"] in ("person", "place", "work", "thing") and not m.get("about_not_shown") and not depicts(show, member) and not (show.get("whole") is True and member["kind"] == "person" and any(i.get("intro") == about for i in m["say"])):
             issue("V3", mid, f"{mid}: show a listed depiction of {about} or explain about_not_shown.")
         if "want" in show and show["want"] not in wanted:
             issue("V4", mid, f"{mid}: use a wanted id that exists.")
@@ -260,7 +264,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 if who in intros:
                     issue("V5", mid, f"{mid}: remove the repeated introduction of {who}.")
                 intros.add(who)
-                if not introduced or not depicts(show, introduced):
+                if not introduced or not (depicts(show, introduced) or (show.get("whole") is True and introduced["kind"] == "person")):
                     issue("V5", mid, f"{mid}: introduce {who} while showing a listed depiction.")
                 if not valid or not w0 <= word < w1:
                     issue("V5", mid, f"{mid}: put the intro word inside this moment.")

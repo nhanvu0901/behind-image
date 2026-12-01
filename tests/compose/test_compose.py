@@ -13,6 +13,13 @@ def fixture(name):
                  for part in ("visual", "timing", "picks"))
 
 
+def extend_first_shot(visual, timing):
+    for word in timing["words"][visual["moments"][0]["w1"]:]:
+        word["s"] += 4.0
+        word["e"] += 4.0
+    timing["duration"] += 4.0
+
+
 def test_landscape_is_deterministic_and_engine_valid():
     visual, timing, picks = fixture("landscape")
     first, notes = compose(visual, timing, picks, {"id": "gae"})
@@ -54,6 +61,7 @@ def test_unresolved_map_uses_declared_fallback_and_notes():
 
 def test_points_only_mark_small_non_person_targets():
     visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
     visual["moments"][0]["show"] = {"whole": True}
     visual["moments"][0]["say"] = [{"point": [{"region": "VILLAGE", "word": 0}]}]
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
@@ -268,6 +276,7 @@ def test_region_shots_of_low_resolution_fixture_fill_the_frame():
 
 def test_point_inside_full_figure_can_be_marked():
     visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
     regions = picks["assets"]["A"]["regions"]
     regions["FIGURE"] = {"x": 200, "y": 150, "rx": 170, "ry": 125}
     regions["BOOK"] = {"x": 200, "y": 150, "rx": 5, "ry": 5}
@@ -280,6 +289,7 @@ def test_point_inside_full_figure_can_be_marked():
 
 def test_point_partially_overlapping_person_is_not_assumed_person():
     visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
     regions = picks["assets"]["A"]["regions"]
     regions["HEAD"] = {"x": 150, "y": 150, "rx": 12, "ry": 12}
     regions["BAND"] = {"x": 170, "y": 150, "rx": 12, "ry": 12}
@@ -525,6 +535,7 @@ def test_pointer_uses_camera_at_spoken_word(monkeypatch):
     import importlib
     module = importlib.import_module("bti.compose.composer")
     visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
     visual["moments"][0].update(show={"whole": True}, say=[{"point": [{"region": "VILLAGE", "word": 0}]}])
     picks["assets"]["A"]["regions"]["VILLAGE"].update(x=200, y=150, rx=20, ry=20)
     def camera(*args, **kwargs):
@@ -576,3 +587,12 @@ def test_locked_shots_count_toward_two_pointers_per_region():
     pointers = [o for shot in sb["shots"] for o in shot.get("overlays", []) if o.get("technique") in ("AN-01", "HI-01", "X-HI-01") and o.get("params", {}).get("at") == "VILLAGE"]
     assert len(pointers) <= 2
     assert any(n.get("reason") == "repeat" for n in notes)
+
+
+def test_person_intro_on_whole_painting_draws_name_strip():
+    visual, timing, picks = fixture('landscape')
+    visual['cast'][0].update(kind='person', name='Village', strip=True, sub='')
+    visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 1}])
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(o['technique'] == 'X-ANN-01' and o['params']['text'] == 'Village'
+               for s in sb['shots'] for o in s.get('overlays', []))

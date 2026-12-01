@@ -1368,3 +1368,5 @@ Object.assign(CODE, { beats_too_thin: 'Nhiều dòng quá ngắn' });
 
 // worker echofix: narrator I measures.
 Object.assign(CODE, { i_in_ground: 'Ngôi tôi trong phần bối cảnh', i_concludes_nothing: 'Ngôi tôi chưa đưa ra kết luận' });
+// worker holdfix: opening painting validation.
+Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh' });

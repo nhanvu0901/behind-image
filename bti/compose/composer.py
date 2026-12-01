@@ -7,7 +7,7 @@ from bisect import bisect_right
 import re
 
 from bti import identity
-from bti.style_defaults import DEFAULT_STYLE
+from bti.style_defaults import DEFAULT_STYLE, POINTER_SHOWN_MIN_S
 from bti.draft.camera import (
     build_main_camera,
     ensure_no_one_sided_edge,
@@ -224,7 +224,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     # Reserve space for each point group or KEY-01 labels by moving the
     # following cut only within the next shot's floor and program segment.
     ring_defaults = bundle.param_defaults("AN-01")
-    list_member_s = config["pointer_min_s"] + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
+    list_member_s = POINTER_SHOWN_MIN_S + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
+    pointer_config = {**config, "pointer_min_s": POINTER_SHOWN_MIN_S + 0.2, "pointer_early_s": 1.0}
     main_regions_early = assets[main].get("regions", {})
     label_max_words = int(config.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
     for i, entry in enumerate(entries):
@@ -247,14 +248,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     _, sentence_end = sentence_for_word(timing, points[0]["word"])
                     sent_end_t = float(words[sentence_end - 1]["e"])
                     span = window(
-                        times, entry["start"], end_now, sent_end_t, hard_end, config,
+                        times, entry["start"], end_now, sent_end_t, hard_end, pointer_config,
                         list_member_s=list_member_s if len(points) > 1 else None,
                     )
                     if span and span[1] > end_now + 1e-9:
                         entries[i + 1]["start"] = span[1]
                         end_now = span[1]
                         msg = (
-                            "following cut moved later past sentence so last ring holds %.1fs" % config["pointer_min_s"]
+                            "following cut moved later past sentence so last ring holds %.1fs" % POINTER_SHOWN_MIN_S
                             if len(points) > 1 and span[1] > sent_end_t + 1e-6
                             else "following cut moved later for pointer group"
                         )
@@ -1004,6 +1005,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
 
         steps = []
         for g_items in valid_groups:
+            ordered = sorted(g_items, key=lambda p: p["word_s"])
+            for position, point in enumerate(ordered):
+                point["list_short"] = len(ordered) > 1 and position < len(ordered) - 1
             can_share = len(g_items) > 1 and all(p["form"] == "ring" for p in g_items)
             if can_share:
                 for ia, pa in enumerate(g_items):
@@ -1035,9 +1039,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 spans_out = next_spans
             return spans_out
 
-        early = config["pointer_early_s"]
+        early = 1.0
         tol = config["pointer_word_tolerance_s"]
-        min_s = config["pointer_min_s"]
+        min_s = POINTER_SHOWN_MIN_S + 0.2
         max_s = config["pointer_max_s"]
         seq_min_s = 0.5
         cursor = start
@@ -1046,19 +1050,16 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             w_last = max(p["word_s"] for p in step)
             sent_end = max(p["sent_end"] for p in step)
             lower = max(cursor, start, w0 - early)
+            req_min = seq_min_s if len(step) == 1 and step[0]["list_short"] else min_s
+            if resolved and any(not box_inside_frame(p["box"], *camera_at(resolved, lower), tol=0)[0] for p in step):
+                lower = max(cursor, start, w0)
             if len(step) > 1:
                 upper = min(end, max(min(sent_end, w0 + max_s), w_last + list_member_s))
             else:
-                upper = min(end, sent_end, w0 + max_s)
+                upper = min(end, max(sent_end, lower + req_min), w0 + max_s)
             if idx + 1 < len(steps):
                 next_w0 = min(p["word_s"] for p in steps[idx + 1])
-                if next_w0 - lower >= seq_min_s - 1e-9:
-                    cut = next_w0
-                else:
-                    rem_steps = len(steps) - idx
-                    target_dur = max(seq_min_s, min(min_s, (upper - lower) / max(1, rem_steps)))
-                    cut = min(upper, next_w0 + tol - 0.05, max(next_w0, lower + target_dur))
-                upper = min(upper, cut)
+                upper = min(upper, max(next_w0, lower + req_min))
             truncated_for = None
             own_regions = {p["region"] for p in step}
             own_moments = {p["moment_id"] for p in step}
@@ -1082,14 +1083,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                         conflict = True
                         break
                 if conflict:
-                    upper = min(upper, ev_t)
+                    upper = min(upper, max(ev_t, lower + req_min))
                     truncated_for = ev_reg
-            is_sequenced = len(steps) > 1 or truncated_for is not None
-            req_min = seq_min_s if is_sequenced else min_s
-            latest_start = w0 + tol - 0.05
+            latest_start = max(cursor, w0 + tol - 0.05)
             if upper - lower < req_min - 1e-9 or lower > latest_start + 1e-9 or (len(step) > 1 and upper < w_last + 0.1 - 1e-9):
                 for p in step:
-                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: timing does not fit", "region": p["region"], "reason": "timing"})
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: hold does not fit", "region": p["region"], "reason": "hold"})
                 continue
             free = _free_intervals(lower, upper, text_blockers)
             chosen_span = None
@@ -1107,10 +1106,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: device overlap", "region": p["region"], "reason": "device_overlap"})
                 continue
             fl, fu = chosen_span
-            if fu - max(fl, w0) >= min_s - 1e-9:
+            if fu - max(fl, w0) >= req_min - 1e-9:
                 step_start = max(fl, w0)
             else:
-                step_start = max(fl, fu - min_s)
+                step_start = max(fl, fu - req_min)
             if step_start > latest_start + 1e-9:
                 step_start = latest_start
             if fu - step_start < req_min - 1e-9:
@@ -1129,24 +1128,29 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                         notes.append({"moment": p["moment_id"], "rule": "C6", "what": "ring %s started %.2fs early so it holds %.1fs" % (p["region"], p["word_s"] - at, min_s)})
                 prev_at = at
                 dur = round(fu - at, 6)
+                if p is step[-1] and not p["list_short"] and dur < POINTER_SHOWN_MIN_S + 0.2 - 1e-9:
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: hold does not fit", "region": p["region"], "reason": "hold"})
+                    continue
                 if p["form"] == "ring":
                     defaults = bundle.param_defaults("AN-01")
-                    draw, fade, hold = _ring_times_for_dur(dur, float(defaults["draw_s"]), float(defaults["fade_s"]), min_s, keep_min=len(step) > 1)
+                    draw, fade, hold = _ring_times_for_dur(dur, float(defaults["draw_s"]), float(defaults["fade_s"]), POINTER_SHOWN_MIN_S, keep_min=len(step) > 1 or not p["list_short"])
                     made = overlay("AN-01", {"at": p["region"], "radius": p["radius"], "color": "#ffffff", "draw_s": draw, "fade_s": fade, "hold_s": hold}, at, dur)
                 else:
-                    rin = round(max(0.1, min(0.5, dur * 0.25)), 3)
-                    rout = round(max(0.1, min(0.5, dur * 0.25)), 3)
+                    rin = round(max(0.1, min(0.5, (dur - POINTER_SHOWN_MIN_S) / 2 if not p["list_short"] else dur / 4)), 3)
+                    rout = rin
                     made = overlay("X-HI-01", {"at": p["region"], "rx": p["dim_rx"], "ry": p["dim_ry"], "shape": p["shape"],
                                                "surround_floor": base_floor,
                                                "ramp_in_s": rin, "ramp_out_s": rout, "hold_s": None}, at, dur)
                 if made:
+                    shown = hold if p["form"] == "ring" else dur - rin - rout
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "pointer %s shown %.2fs; started %.2fs before word, ended %.2fs" % (p["region"], shown, p["word_s"] - at, fu)})
+                    if truncated_for:
+                        notes.append({"moment": p["moment_id"], "rule": "C6", "what": "pointer %s ended at %.2fs near named %s" % (p["region"], fu, truncated_for)})
                     ring_counts[p["region"]] = ring_counts.get(p["region"], 0) + 1
                     if len(steps) > 1:
                         notes.append({"moment": p["moment_id"], "rule": "C6", "what": "pointer " + p["region"] + " sequenced (%.2fs-%.2fs)" % (at, fu)})
-                    if truncated_for:
-                        notes.append({"moment": p["moment_id"], "rule": "C6", "what": "pointer " + p["region"] + " ended at %.2fs before named %s" % (fu, truncated_for)})
             if len(step) > 1 and fu > sent_end + 1e-6:
-                notes.append({"moment": step[-1]["moment_id"], "rule": "C6", "what": "list pointer group held past sentence to %.2fs so every ring holds %.1fs" % (fu, min_s)})
+                notes.append({"moment": step[-1]["moment_id"], "rule": "C6", "what": "list pointer group held past sentence to %.2fs so the last ring holds %.1fs" % (fu, POINTER_SHOWN_MIN_S)})
             cursor = max(cursor, fu)
         if key != main and tid == "X-LAY-01" and not any(o["technique"] == "X-ANN-01" for o in shot["overlays"]):
             caption = picks["assets"].get(key, {}).get("caption")
@@ -1179,19 +1183,20 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             if at >= bound:
                 notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "overlay removed at chapter boundary"})
             else:
+                clipped = ov["dur"] > bound - at + 1e-6
                 ov["dur"] = min(ov["dur"], max(0.0, bound - at))
                 if ov["technique"] == "AN-01":
-                    if ov["dur"] < 0.2:
+                    op = ov.setdefault("params", {})
+                    if clipped and ov["dur"] - float(op.get("draw_s", 0)) - float(op.get("fade_s", 0)) < POINTER_SHOWN_MIN_S - 1e-6:
                         notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "AN-01 removed at chapter boundary because it no longer fits"})
                         continue
-                    op = ov.setdefault("params", {})
                     draw_t, fade_t, hold_t = _ring_times_for_dur(ov["dur"], float(op.get("draw_s", 0.5)), float(op.get("fade_s", 0.4)), config["pointer_min_s"], keep_min=ov["dur"] >= config["pointer_min_s"] + 0.2)
                     op["draw_s"], op["fade_s"], op["hold_s"] = draw_t, fade_t, hold_t
                 elif ov["technique"] == "X-HI-01":
-                    if ov["dur"] < 0.2:
+                    op = ov.setdefault("params", {})
+                    if clipped and ov["dur"] - float(op.get("ramp_in_s", 0)) - float(op.get("ramp_out_s", 0)) < POINTER_SHOWN_MIN_S - 1e-6:
                         notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "X-HI-01 removed at chapter boundary because it no longer fits"})
                         continue
-                    op = ov.setdefault("params", {})
                     op["ramp_in_s"] = round(max(0.1, min(float(op.get("ramp_in_s", 0.5)), ov["dur"] * 0.25)), 3)
                     op["ramp_out_s"] = round(max(0.1, min(float(op.get("ramp_out_s", 0.5)), ov["dur"] * 0.25)), 3)
                 required = ((bundle.spec(ov["technique"]) or {}).get("timing") or {}).get("min_s") or 0
@@ -1274,7 +1279,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 if ov.get("dur", 0) > remaining:
                     required = ((bundle.spec(ov["technique"]) or {}).get("timing") or {}).get("min_s") or 0
                     notes.append({"moment": left.get("moment", "program"), "rule": "C8", "what": "overlay shortened or omitted at a locked boundary"})
-                    if remaining + 1e-6 < required or (ov["technique"] in ("AN-01", "X-HI-01") and remaining < 0.2):
+                    op = ov.get("params", {})
+                    fades = (float(op.get("draw_s", 0)) + float(op.get("fade_s", 0)) if ov["technique"] == "AN-01" else float(op.get("ramp_in_s", 0)) + float(op.get("ramp_out_s", 0)))
+                    if remaining + 1e-6 < required or (ov["technique"] in ("AN-01", "X-HI-01") and remaining - fades < POINTER_SHOWN_MIN_S - 1e-6):
                         continue
                     ov["dur"] = remaining
                     if ov["technique"] == "AN-01":
