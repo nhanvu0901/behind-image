@@ -52,7 +52,7 @@ BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
 - Search for lean, tip, weigh, scale, evidence, verdict and "in our view". None may remain.
 - Every sentence that names a thing in the painting names one thing, unless a single view holds them side by side; and no beat is a single short sentence that only says a thing is there.
 - The question is answered once, in the answer chapter, which ends on what you believe and the thing on the picture behind it. The close is two or three sentences of your own last word as "I": no recap, no new history, and a last image on the picture.
-- "I" gives your opinion six to ten times through the script, never twice in one beat. A reading of what something means is "I think", not "probably".
+- Every "I" passes the test of principle 6: an opinion that looking can give, resting on the thing seen. None in the ground, none about a matter of record outside the answer chapter, and none that only says you could not tell or cannot decide.
 - No sentence, image or closing phrase of yours appears twice anywhere in the script, and no phrase of these instructions is spoken.
 
 {{NOTES}}
