@@ -115,6 +115,16 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   mirror, raised hand, gargoyle, beads, number "10 painted scenes" and the roundel labels are right. Fault at 2:33
   (KEY-01 "Fur / Wool / Linen" on the couple's dress): the picture is not dimmed, the camera is still moving, the thin
   italic labels are nearly unreadable on the bright green, and the "Fur" leader ends at the hands.
+- Owner's comments on this video (2026-12-01):
+  - NOT GOOD: "I have looked at that calm, pale face for a long time, and it does not tell me which woman this is"
+    — "this is not how you use I … what possible way by looking at the painting can you tell who that is when no
+    record shows". Decision: "I" is for the method, the artist's work, the overall meaning, and opinions on details
+    such as the signature or the people in the small mirror; never for a matter of record; never an I that concludes
+    nothing; none in the ground. "I believe the second" in the answer chapter stays.
+  - NOT GOOD: "the intro shows the picture but jumps right into Jan van Eyck too fast" (whole painting 1.65 s, then
+    the painter's portrait 5.8 s). Decision: the first sentence stays on the whole painting.
+  - NOT GOOD: "the highlight darkened background shows too fast, must hold so the viewer can view it" (4 of 13 last
+    1.5 s). Decision: every pointer fully shown for at least 2.5 s.
 - Code faults seen: a model job that fails for credit is reported as a plain "claude_error" (the cause is only in the
   session log); stale music cues of an older voice are not cleared or flagged when the voice changes.
 
