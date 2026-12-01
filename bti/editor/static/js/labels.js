@@ -1362,3 +1362,6 @@ LEFTOVERS_LABELS.acceptedBy = (by) => `Đã cho phép xuất: ${by === 'human' ?
 
 // worker ivoice: narration voice and closing measures.
 Object.assign(CODE, { i_too_few: 'Ít lời người kể', closing_too_long: 'Đoạn kết cần rút gọn' });
+
+// ---- worker nochop: narration pace warning.
+Object.assign(CODE, { beats_too_thin: 'Nhiều dòng quá ngắn' });
