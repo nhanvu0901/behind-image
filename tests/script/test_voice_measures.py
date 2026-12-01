@@ -39,13 +39,44 @@ def test_echo_identifies_original_sentence_and_beliefs_are_allowed():
             index[key] = previous
 
 
-def test_cold_open_three_objects_with_long_first_clause_is_flagged():
+def test_cold_open_commas_do_not_imply_too_many_things():
     n = make_narration()
-    sentence = 'But a round mirror shows two more people at the door, one candle burns in broad daylight, and two pairs of shoes lie taken off.'
-    n.chapters[0].beats[0].text = sentence
-    n.chapters[0].beats[0].show = ['mirror', 'candle', 'shoes']
-    assert any(i['code'] == 'too_many_things' and i['sentence'] == sentence for i in voice_issues(n))
+    n.chapters[0].beats[0].text = 'Inside it, two tiny visitors stand in the doorway, exactly where we stand.'
+    n.chapters[0].beats[0].show = ['mirror']
+    assert not any(i['code'] == 'too_many_things' for i in voice_issues(n))
 
+
+def test_nine_short_beats_warn_once_without_too_many_things():
+    from bti.script.store import Beat
+    n = make_narration()
+    lines = ["On the right stands a woman in a green dress.",
+             "Around them stretches a richly furnished room in a wealthy home.",
+             "A small dog stands between them.", "A chandelier hangs above the couple.",
+             "A mirror reflects the room.", "Two visitors appear in the doorway.",
+             "Shoes lie on the floor.", "The window admits daylight.", "What does this scene mean?"]
+    n.chapters[0].beats = [Beat(f'open{i}', line, [], ['painting']) for i, line in enumerate(lines)]
+    issues = voice_issues(n)
+    assert not any(i['code'] == 'too_many_things' for i in issues)
+    thin = [i for i in issues if i['code'] == 'beats_too_thin']
+    assert len(thin) == 1 and thin[0]['chapter'] == 'c01' and thin[0]['level'] == 'warning'
+    from bti.auto_run.checks import TOLERATED
+    assert 'beats_too_thin' in TOLERATED['narration']
+
+
+def test_thin_beats_strict_boundaries_and_show_parts_warning():
+    from bti.script.store import Beat
+    n = make_narration()
+    c = n.chapters[0]
+    c.beats = [Beat('a', 'One short sentence.', [], ['a', 'b']),
+               Beat('b', ' '.join(['word'] * 14) + '.', [], ['a'])]
+    issues = voice_issues(n)
+    assert not any(i['code'] == 'beats_too_thin' for i in issues)
+    warning = next(i for i in issues if i['code'] == 'too_many_things')
+    assert warning['beat'] == 'a' and 'separate sentences' not in warning['message']
+    c.beats.append(Beat('c', 'Another short sentence.', [], ['a']))
+    assert any(i['code'] == 'beats_too_thin' for i in voice_issues(n))
+    c.beats[0].text = 'One sentence. Another sentence.'
+    assert not any(i['code'] == 'beats_too_thin' for i in voice_issues(n))
 
 
 def test_softener_density_ranks_only_actual_hedges():

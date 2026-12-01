@@ -1049,6 +1049,12 @@ Object.assign(NARRCHECK_SENTENCES, {
   closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} quá 60 từ hoặc có năm. Hãy nói ý kiến của người kể trong hai hoặc ba câu, không kể lại hay thêm lịch sử.`,
 });
 
+// ---- worker nochop: narration pace warnings.
+Object.assign(NARRCHECK_SENTENCES, {
+  too_many_things: (i) => `Dòng ${w(i.beat)} nhắc nhiều hình quá nhanh: “${i.sentence || ''}”. Hãy giảm số hình hoặc nói thêm về từng hình.`,
+  beats_too_thin: (i) => `Chương ${w(i.chapter)} có ${i.count} trên ${i.total} dòng chỉ gồm một câu dưới 14 từ. Hãy nối hoặc phát triển thêm các dòng ngắn.`,
+});
+
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
 

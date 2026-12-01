@@ -222,7 +222,9 @@ def test_one_job_per_project_is_visible_through_running(approved):
 def test_voice_warnings_join_the_single_repetition_repair(approved, monkeypatch):
     monkeypatch.setattr(generate, 'repetition_repairs', lambda *args: {'c02': 'Repair repeated words first.'})
     monkeypatch.setattr(generate, 'voice_issues', lambda *args: [
-        {'chapter': 'c02', 'message': 'c02/b1: "Perhaps it could be true." Use at most one softener.'},
+        {'code': 'softener_stack', 'chapter': 'c02', 'message': 'c02/b1: "Perhaps it could be true." Use at most one softener.'},
+        {'code': 'too_many_things', 'chapter': 'c02', 'message': 'Do not put pace warning into retry.'},
+        {'code': 'beats_too_thin', 'chapter': 'c02', 'message': 'Do not put thin beats into retry.'},
     ])
     jobs, d = approved
     mock_mod.CALLS.clear()
@@ -233,3 +235,5 @@ def test_voice_warnings_join_the_single_repetition_repair(approved, monkeypatch)
     text = repairs[0]['user']
     assert text.index('Repair repeated words first.') < text.index('Perhaps it could be true.')
     assert 'Use at most one softener.' in text
+    assert 'Do not put pace warning into retry.' not in text
+    assert 'Do not put thin beats into retry.' not in text

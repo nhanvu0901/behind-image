@@ -435,14 +435,14 @@ def voice_issues(n: Narration) -> list[dict]:
             add('instruction_echo', c,b,s, 'Rewrite the borrowed instruction in fresh words.', found=' '.join(words[a:z]))
         if (len(so) > 4 and (c,b,s) in so) or re.match(r'^\W*or\b', s, re.I):
             add('opener_repeated', c,b,s, 'Vary sentence openings; do not start with Or.')
-        clauses = s.split(',')
-        if c.role == 'cold_open' and len(clauses) >= 3 and (sum(count_words(x) < 7 for x in clauses) >= 3 or sum(count_words(x) <= WORDS_PER_THING for x in clauses) >= 2):
-            add('too_many_things', c,b,s, 'Give each visible thing enough time, in separate sentences.')
     for c in n.chapters:
+        thin = sum(len(sentences(b.text)) == 1 and count_words(b.text) < 14 for b in c.beats)
+        if thin * 2 > len(c.beats):
+            out.append(issue('warning', 'beats_too_thin', f'{c.id}: {thin} of {len(c.beats)} beats are single sentences under 14 words.', chapter=c.id, count=thin, total=len(c.beats)))
         for b in c.beats:
             parts = [part.strip() for item in b.show for part in item.split(';') if part.strip()]
             if len(parts) > len(sentences(b.text)) and count_words(b.text) < WORDS_PER_THING * len(parts):
-                add('too_many_things', c,b,b.text, 'Give the pictured things more time or simplify the show hints.', parts=len(parts))
+                add('too_many_things', c,b,b.text, 'Name fewer things in this beat, or give each a sentence that says something about it.', parts=len(parts))
     return out
 
 
