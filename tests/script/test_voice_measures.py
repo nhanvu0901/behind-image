@@ -104,7 +104,7 @@ def test_narrator_i_counts_sentences_outside_quotes_and_at_word_boundaries():
     assert warning['level'] == 'warning' and warning['count'] == 5
     assert 'six to ten' in warning['message']
     from bti.auto_run.checks import TOLERATED
-    assert {'i_too_few', 'closing_too_long'} <= TOLERATED['narration']
+    assert {'i_too_few', 'closing_too_long', 'i_in_ground', 'i_concludes_nothing'} <= TOLERATED['narration']
     b.text += ' I\'ve noticed this.'
     assert not any(i['code'] == 'i_too_few' for i in voice_issues(n))
 
@@ -125,3 +125,31 @@ def test_closing_warns_only_over_sixty_words_or_a_four_digit_year():
     assert any(i['code'] == 'closing_too_long' for i in voice_issues(n))
     closing.role = 'chapter'
     assert not any(i['code'] == 'closing_too_long' for i in voice_issues(n))
+
+
+def test_ground_narrator_i_and_non_conclusion_warn_on_rejected_sentence():
+    n = make_narration()
+    ground = n.chapters[1]
+    ground.role = 'ground'
+    sentence = 'I have looked at that calm, pale face for a long time, and it does not tell me which woman this is.'
+    ground.beats[0].text = sentence
+    issues = voice_issues(n)
+    for code in ('i_in_ground', 'i_concludes_nothing'):
+        warning = next(i for i in issues if i['code'] == code and i['beat'] == ground.beats[0].id)
+        assert warning['level'] == 'warning' and warning['sentence'] == sentence
+    assert 'The ground is record: tell it plainly, without I.' in next(i['message'] for i in issues if i['code'] == 'i_in_ground')
+
+
+def test_non_conclusions_and_quoted_i_are_distinguished():
+    n = make_narration()
+    chapter = n.chapters[1]
+    chapter.role = 'ground'
+    beat = chapter.beats[0]
+    for phrase in ('I cannot decide', "I can't decide", 'I am not sure', "I'm not sure", 'I cannot tell', 'I do not know', "I don't know", 'It does not tell me', 'I cannot make up my mind'):
+        beat.text = phrase + '.'
+        assert any(i['code'] == 'i_concludes_nothing' and i['beat'] == beat.id for i in voice_issues(n)), phrase
+    beat.text = 'She said "I cannot decide." The painting is vivid.'
+    assert not any(i['code'] in ('i_in_ground', 'i_concludes_nothing') and i['beat'] == beat.id for i in voice_issues(n))
+    beat.text = 'I see a red dress.'
+    chapter.role = 'chapter'
+    assert not any(i['code'] in ('i_in_ground', 'i_concludes_nothing') and i['beat'] == beat.id for i in voice_issues(n))

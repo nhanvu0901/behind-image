@@ -223,6 +223,9 @@ def test_voice_warnings_join_the_single_repetition_repair(approved, monkeypatch)
     monkeypatch.setattr(generate, 'repetition_repairs', lambda *args: {'c02': 'Repair repeated words first.'})
     monkeypatch.setattr(generate, 'voice_issues', lambda *args: [
         {'code': 'softener_stack', 'chapter': 'c02', 'message': 'c02/b1: "Perhaps it could be true." Use at most one softener.'},
+        {'code': 'instruction_echo', 'chapter': 'c02', 'message': 'c02/b2: borrowed words. Rewrite the borrowed instruction in fresh words.'},
+        {'code': 'i_in_ground', 'chapter': 'c02', 'message': 'c02/b3: The ground is record: tell it plainly, without I.'},
+        {'code': 'i_concludes_nothing', 'chapter': 'c02', 'message': 'c02/b3: Make the narrator’s I reach a conclusion.'},
         {'code': 'too_many_things', 'chapter': 'c02', 'message': 'Do not put pace warning into retry.'},
         {'code': 'beats_too_thin', 'chapter': 'c02', 'message': 'Do not put thin beats into retry.'},
     ])
@@ -235,5 +238,8 @@ def test_voice_warnings_join_the_single_repetition_repair(approved, monkeypatch)
     text = repairs[0]['user']
     assert text.index('Repair repeated words first.') < text.index('Perhaps it could be true.')
     assert 'Use at most one softener.' in text
+    assert 'c02/b2: borrowed words. Rewrite the borrowed instruction in fresh words.' in text
+    assert 'c02/b3: The ground is record: tell it plainly, without I.' in text
+    assert 'c02/b3: Make the narrator’s I reach a conclusion.' in text
     assert 'Do not put pace warning into retry.' not in text
     assert 'Do not put thin beats into retry.' not in text

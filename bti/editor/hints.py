@@ -381,6 +381,12 @@ HINTS.update({
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
 })
 
+# worker echofix: narrator I measures.
+HINTS.update({
+    "i_in_ground": _t("after_fix", "The ground is record: tell it plainly, without I."),
+    "i_concludes_nothing": _t("after_fix", "Make the narrator’s I say something that reaches a conclusion."),
+})
+
 # worker pointseq: pointer word check.
 HINTS.update({
     "point_word_not_name": _t("after_fix", "Move the pointer to the spoken word that names the region (or remove the pointer on a general or idea moment), then save the visual script again."),

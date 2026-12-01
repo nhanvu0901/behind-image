@@ -176,10 +176,16 @@ TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
     "too_many_things", "beats_too_thin", "opener_repeated", "i_too_few", "closing_too_long",
 })
 
+# worker echofix: observational narrator I measures remain warnings.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
+
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
 # worker ground: legacy outlines and budget deviations remain warnings.
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})
 # worker pointseq: measure named_not_seen first without blocking automatic runs.
+# worker echofix: observational narrator I measures remain warnings.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
+
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_named_not_seen"})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
@@ -320,6 +326,9 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
     return hard, other
 
 # worker unifycode: both historical spellings have the same automatic-run policy.
+# worker echofix: observational narrator I measures remain warnings.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
+
 TOLERATED["storyboard"] = TOLERATED["storyboard"] - frozenset({"review_named_not_seen"})
 TOLERATED["narration"] = TOLERATED["narration"] - frozenset({"cold_open_no_early_turn"})
 
