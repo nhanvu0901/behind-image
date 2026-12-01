@@ -101,6 +101,16 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-01 (night): Arnolfini, new narration with the narrator's "I" — STOPPED before export
+- Narration of 2026-12-01 01:07 (9 chapters, 1,630 words; 10 sentences with "I", 8.0 softeners per 1,000; cold open
+  of six sentences in three beats; closing 51 words), approved by the owner ("yes"). Voice done 02:28 (match 98.8%);
+  visual script 02:48 (97 moments).
+- The viewer review (round 2) and the music step failed: "Credit balance is too low" from the Anthropic API key (the
+  project runs on Opus 5.5 High through the key). The export was then refused: the music cues are the old video's
+  (one ends at 610 s, the new video ends at 605 s), "cue must lie within the video".
+- Code faults seen: a model job that fails for credit is reported as a plain "claude_error" (the cause is only in the
+  session log); stale music cues of an older voice are not cleared or flagged when the voice changes.
+
 ### 2026-11-30 (evening): Arnolfini, pictures made again (same narration and voice), NOT exported yet
 - Code `5687fa6` (labels for lists, the number with what it counts lit, pointers in sequence, the review's one code
   and measured sizes, leftovers list and the export wait). Visual script of 17:20: 112 moments, 3 label groups (the
