@@ -106,7 +106,15 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   the 4 looked at again; ONE leftover, which the edit session reported as not its to fix instead of swapping
   anything: at 5:10 the caption of a borrowed picture ("Gilded mirror frame with a small round mirror at its
   centre") runs past the frame. List: `output/eyck-the-arnolfini-portrait/review_leftovers.md`.
-- The export waits for the owner (their rule of 11-30).
+- The export waited for the owner (their rule of 11-30); the owner chose to export with the cut caption ("fine
+  choose A"), turned on the new gate "Xuất dù còn điểm chưa sửa" themselves, and I passed it. Exported 2026-11-30
+  16:08 server time: 10:43, 803,296,723 bytes, -14.1 LUFS-class loudness (peak -1.3 dB).
+- **Looked at (mine):** the number "10 / scenes of Christ's suffering" beside the whole mirror lit; the labels "The
+  Agony", "Flagellation", "Crucifixion", then "The Descent", "Entombment", "Resurrection" come one by one at their
+  words, outside the mirror with thin leaders, each roundel lit; the rest of the frame is very dark.
+- The Mac refused access to `~/Desktop` this time; the file is in the session's scratch folder
+  (`~/.claude/jobs/818cb64e/tmp/arn.mp4`) until it is copied.
+- **GOOD / NOT GOOD / WANTS (owner):** (waiting for the owner's comments)
 
 ### 2026-11-30: Arnolfini, the rewritten voice (feeling, no bookkeeping), pointers in sequence
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (784,940,933 bytes, 10:43). Code with the voice
