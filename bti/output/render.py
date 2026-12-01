@@ -12,7 +12,7 @@ from typing import Any, Callable
 from . import words
 
 ROLE_WORD = {"cold_open": "mở đầu", "ground": "Nền", "chapter": "chương", "closing": "kết"}
-CERTAINTY_WORD = {"established": "chắc chắn", "likely": "có thể đúng", "disputed": "còn tranh cãi"}
+CERTAINTY_WORD = {"established": "chắc chắn", "likely": "có thể đúng", "disputed": "còn tranh cãi", "view": "nhận định của tác giả"}
 
 
 def show_words(show: list, details: dict[str, str]) -> str:

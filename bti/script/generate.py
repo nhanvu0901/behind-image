@@ -292,8 +292,8 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
 
     # worker saytwice: one repair round after all selected chapters are written.
     repairs = repetition_repairs(narr, brief, outline)
-    for problem in voice_issues(narr):
-        if problem['code'] in ('too_many_things', 'beats_too_thin'):
+    for problem in voice_issues(narr, outline):
+        if problem.get('level', 'warning') != 'warning' or problem['code'] in ('too_many_things', 'beats_too_thin'):
             continue
         cid = problem["chapter"]
         repairs[cid] = repairs.get(cid, "") + " " + problem["message"]

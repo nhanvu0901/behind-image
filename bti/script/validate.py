@@ -85,6 +85,16 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
     if len(set(fids)) != len(fids):
         out.append(issue("error", "duplicate_fact", "Two facts share an id."))
     known_f = set(fids)
+    views = {f.id for f in o.facts if f.certainty == "view"}
+    if not views:
+        out.append(issue("info", "views_none", "The fact table has no views; the narration will have no narrator I."))
+    for c in o.chapters:
+        if c.role in ("cold_open", "ground"):
+            for fid in sorted(views.intersection(c.facts)):
+                out.append(issue("warning", "view_in_ground", f"View {fid} is listed in {c.id}; keep views out of the cold open and ground.", fact=fid, chapter=c.id))
+    closing = next((c for c in o.chapters if c.role == "closing"), None)
+    if views and closing and not views.intersection(closing.facts):
+        out.append(issue("warning", "closing_no_view", "The closing has no view in its FACTS; keep one view for it.", chapter=closing.id))
     active_paras: set[str] = set()
     excluded_paras: set[str] = set()
     if brief and "sources" in brief:
@@ -323,7 +333,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                 for f in b.facts:
                     if f not in known:
                         out.append(issue("warning", "unknown_fact", f"Beat {b.id} cites fact {f}, which is not in the outline.", **where))
-    out.extend(voice_issues(n))
+    out.extend(voice_issues(n, outline))
     out.extend(repetition_issues(n, brief))
     out.extend(ground_repetition_issues(n, outline))
     target = outline.target_words if outline else 0
@@ -395,7 +405,7 @@ def blocking(issues: list[dict]) -> list[dict]:
     return [i for i in issues if i["level"] == "error"]
 
 # narrcheck: observational measures; these never block approval or automatic runs.
-def voice_issues(n: Narration) -> list[dict]:
+def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     from .stats import LEDGER_RE, WORD_RE, voice_counts
     rows = [(c, b, s) for c in n.chapters for b in c.beats for s in sentences(b.text)]
     out = []
@@ -413,9 +423,12 @@ def voice_issues(n: Narration) -> list[dict]:
     spoken = (cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
               for c in n.chapters for b in c.beats)
     i_sentences = sum(bool(NARRATOR_I.search(s)) for text in spoken for s in sentences(text))
-    if i_sentences < 6 and rows:
+    views = {f.id for f in outline.facts if f.certainty == "view"} if outline else set()
+    listed_views = views.intersection(fid for c in outline.chapters for fid in c.facts) if outline else set()
+    minimum = min(6, len(listed_views))
+    if i_sentences < minimum and rows:
         c, b, s = rows[0]
-        add('i_too_few', c, b, s, f'Only {i_sentences} sentences use the narrator’s I; use I six to ten times through the script.', count=i_sentences)
+        add('i_too_few', c, b, s, f'Only {i_sentences} sentences use the narrator’s I; use I for the {minimum} available views.', count=i_sentences, minimum=minimum)
     for c in n.chapters:
         if c.role == 'closing' and c.beats:
             text = ' '.join(b.text or '' for b in c.beats)
@@ -428,10 +441,23 @@ def voice_issues(n: Narration) -> list[dict]:
             for s in sentences(unquoted):
                 if not NARRATOR_I.search(s):
                     continue
+                if outline is not None and not views.intersection(b.facts):
+                    add('i_without_view', c, b, s, 'This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I.')
                 if c.role == 'ground':
                     add('i_in_ground', c, b, s, 'The ground is record: tell it plainly, without I.')
                 if NON_CONCLUSION_RE.search(s):
                     add('i_concludes_nothing', c, b, s, 'Make the narrator’s I say something that reaches a conclusion.')
+    if outline is not None:
+        for chapter in outline.chapters:
+            used_views = set()
+            narrated = n.chapter(chapter.id)
+            if narrated:
+                for b in narrated.beats:
+                    unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
+                    if any(NARRATOR_I.search(s) for s in sentences(unquoted)):
+                        used_views.update(views.intersection(b.facts))
+            for fid in sorted(views.intersection(chapter.facts) - used_views):
+                out.append(issue('info', 'view_unused', f'View {fid} is listed in {chapter.id} but no I sentence there cites it.', fact=fid, chapter=chapter.id))
     prompt_runs = _instruction_runs()
     for c,b,s in rows:
         count = voice_counts(s)[0]

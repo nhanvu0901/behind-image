@@ -1370,3 +1370,6 @@ Object.assign(CODE, { beats_too_thin: 'Nhiều dòng quá ngắn' });
 Object.assign(CODE, { i_in_ground: 'Ngôi tôi trong phần bối cảnh', i_concludes_nothing: 'Ngôi tôi chưa đưa ra kết luận' });
 // worker holdfix: opening painting validation.
 Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh' });
+
+// worker viewfact: source authors' views.
+Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'Nhận định trong phần mở đầu hoặc bối cảnh', closing_no_view: 'Đoạn kết thiếu nhận định', i_without_view: 'Ngôi tôi thiếu nhận định có nguồn', view_unused: 'Nhận định chưa được kể' });
