@@ -376,7 +376,7 @@ HINTS.update({
     "too_many_things": _t("after_fix", "Name fewer things in this beat, or give each a sentence that says something about it."),
     "beats_too_thin": _t("after_fix", "Combine or develop short beats to give the narration room to flow."),
     "opener_repeated": _t("after_fix", "Vary sentence openings and avoid starting with Or."),
-    "i_too_few": _t("after_fix", "Use the narrator’s I six to ten times through the script."),
+    "i_too_few": _t("after_fix", "Use the narrator’s I for the available views, at most ten times."),
     "closing_too_long": _t("after_fix", "Keep the close to two or three sentences and at most sixty words; give the narrator’s opinion as I, without recap or new history."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
 })
@@ -385,6 +385,15 @@ HINTS.update({
 HINTS.update({
     "i_in_ground": _t("after_fix", "The ground is record: tell it plainly, without I."),
     "i_concludes_nothing": _t("after_fix", "Make the narrator’s I say something that reaches a conclusion."),
+})
+
+# worker viewfact: views from source authors.
+HINTS.update({
+    "views_none": _t("after_fix", "Add an author's view from the sources if one exists; otherwise use no narrator I."),
+    "view_in_ground": _t("after_fix", "Move the view out of the cold open or ground."),
+    "closing_no_view": _t("after_fix", "Keep a view of the whole picture for the closing."),
+    "i_without_view": _t("after_fix", "This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I."),
+    "view_unused": _t("after_fix", "Say the listed view as I in a beat citing it, or remove it from the chapter."),
 })
 
 # worker pointseq: pointer word check.

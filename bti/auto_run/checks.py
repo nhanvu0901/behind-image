@@ -151,7 +151,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
 TOLERATED: dict[str, frozenset[str]] = {
     # outline_note (worker fixscript): the model's own remark to the owner (a NOTE line, never part of a fact or of the narration). The page shows it among the checks and the
     # run log keeps it with its count; it does not stop the run, because the narration never sees it and the outline already handled the thing it talks about
-    "outline": frozenset({"fact_unused", "no_hook_choice", "budget_sum", "outline_note"}),
+    "outline": frozenset({"fact_unused", "no_hook_choice", "budget_sum", "outline_note", "views_none", "view_in_ground", "closing_no_view"}),
     "narration": frozenset({
         "spoken_chars", "beat_too_long", "long_sentence", "no_show", "chapter_off_budget",
         "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_no_early_turn", "cold_open_word_count",
@@ -173,7 +173,7 @@ SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 # worker narrcheck: measure on multiple paintings before considering a gate.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
     "softener_density", "softener_stack", "ledger_words", "instruction_echo",
-    "too_many_things", "beats_too_thin", "opener_repeated", "i_too_few", "closing_too_long",
+    "too_many_things", "beats_too_thin", "opener_repeated", "i_too_few", "closing_too_long", "i_without_view", "view_unused",
 })
 
 # worker echofix: observational narrator I measures remain warnings.

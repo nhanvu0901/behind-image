@@ -1092,3 +1092,15 @@ Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_
 
 // worker holdfix: opening painting validation.
 Object.assign(BUILD, { first_moment_not_whole: () => 'Đoạn đầu cần hiện cả bức tranh. Hãy đổi hình của đoạn đầu thành cả bức tranh.' });
+
+// worker viewfact: source authors' views.
+const VIEWFACT_SENTENCES = {
+  views_none: () => 'Bảng dữ kiện không có nhận định của tác giả; lời dẫn sẽ không dùng ngôi tôi.',
+  view_in_ground: (i) => `Nhận định ${w(i.fact)} nằm trong phần mở đầu hoặc bối cảnh ${w(i.chapter)}. Hãy chuyển sang chương khác.`,
+  closing_no_view: () => 'Đoạn kết chưa có nhận định trong danh sách dữ kiện. Hãy dành một nhận định cho đoạn kết.',
+  i_without_view: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi cho một ý không có nhận định tương ứng trong bảng dữ kiện. Hãy kể một nhận định trong bảng hoặc kể rõ sự việc mà không dùng ngôi tôi.`,
+  view_unused: (i) => `Nhận định ${w(i.fact)} đã được đưa vào dàn ý nhưng chưa có câu dùng ngôi tôi nhắc đến.`,
+  i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi cho ${i.minimum ?? 0} nhận định có trong dàn ý.`,
+};
+export const VIEWFACT_CODES = Object.keys(VIEWFACT_SENTENCES);
+Object.assign(BUILD, VIEWFACT_SENTENCES);
