@@ -305,7 +305,7 @@ def ground_level(view, box) -> float:
 @technique("KEY-01", "overlay")
 class LabelsKey(NeedsCamera, OverlayRenderer):
     """Labels as a key to parts of a picture. Each label sits beside its detail, OUTSIDE the ellipse of its region on the stated side (a bare
-    point gets a small radius), appears by a fade at its own time (`at`), follows the camera of the base shot and keeps its size. The picture
+    point gets a small radius), appears by a fade at its own time (`at`) over a still camera view. The entire picture
     dims to `dim_picture_to` from 0.4 s before the first label (0.6 s ramp) until the overlay's last `leave_s`.
 
     Placement is the technique's job: with `side` auto each label takes, among e, w, n, s, ne, nw, se, sw (all equally near the detail), the side
@@ -315,7 +315,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
     to another label, so labels never touch and never leave the frame (a detail that leaves the frame fades with it).
 
     `leader`: `none` draws no line; `hairline` a hairline (HAIRLINE colour, 2 px, over a soft dark underlay) from every label to the edge of its detail's
-    ellipse; `auto` (the default) only from a label whose detail a viewer could not tell: (a) it is NOT beside its detail, the distance from its box to the ellipse
+    centre; `auto` (the default) only from a label whose detail a viewer could not tell: (a) it is NOT beside its detail, the distance from its box to the ellipse
     (`leader_segment`) being more than max(LEADER_MIN_GAP of the height, LEADER_RADIUS_SHARE of the larger radius), which happens when the solver had to push it
     along its side; or (b) the box lies over, or within half its own distance of, the ellipse of ANOTHER label's detail (`crowded`). The line fades in over the next
     half of the distance (a) or over half the label's own distance (b), so it never pops, and fades with its label."""
@@ -431,7 +431,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         out = []
         times = [self.t0 + self.dur * k / 6.0 for k in range(7)] + [min(self.t1, self.t0 + lb["at"]) for lb in self.labels]
         for t in times:
-            v = self.shot_r.view(t)
+            v = self.shot_r.view(self.t0)
             if v is not None:
                 out.append((t - self.t0, v))
         return out
@@ -635,18 +635,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         if tau < 0 or leave <= 0:
             return f
         d = seg(tau, max(0.0, self.first_at - 0.4), 0.6) * leave
-        if self.highlight_parts and d > 0.001:
-            from ._t2_common import soft_region
-            fh, fw = f.shape[:2]
-            mask = None
-            for lb in self.labels:
-                sx, sy, rx, ry = anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
-                m_i = soft_region(fh, fw, sx, sy, max(rx * 1.25, POINT_R * H), max(ry * 1.25, POINT_R * H), "ellipse", 0.45)
-                mask = m_i if mask is None else np.minimum(mask, m_i)
-            if mask is not None:
-                f *= (1.0 - (1.0 - float(self.p["dim_picture_to"])) * mask * d)
-        else:
-            gain(f, 1.0 - (1.0 - float(self.p["dim_picture_to"])) * d)
+        gain(f, 1.0 - (1.0 - float(self.p["dim_picture_to"])) * d)
         pos = self.layout(view, tau)
         mode = self.p["leader"]
         anchors = {i: anchor_of(self.ctx, view, self.labels[i]["ref"], POINT_R * H) for i in pos} if mode == "auto" else {}
@@ -678,7 +667,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         gap = n - k
         if gap <= 0:
             return None
-        return px, py, sx - dx / n * k, sy - dy / n * k, gap, max(LEADER_MIN_GAP * H, LEADER_RADIUS_SHARE * max(rx, ry))
+        return px, py, sx, sy, gap, max(LEADER_MIN_GAP * H, LEADER_RADIUS_SHARE * max(rx, ry))
 
     def crowded(self, i, box, gap, anchors) -> float:
         """0..1: the doubt about which detail label `i` belongs to: the box lies over the ellipse of another label's detail (a different `ref`), or within half of its own

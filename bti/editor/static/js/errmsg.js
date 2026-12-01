@@ -1083,3 +1083,6 @@ BY_CODE_HTTP.review_leftovers_need_owner = LEFTOVERS_SENTENCES.review_leftovers_
 // worker unifycode: old and current review spellings describe the same family.
 const unifycodeReviewSentence = (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy rõ điều lời dẫn đang nói.`;
 Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_named_not_seen: unifycodeReviewSentence });
+
+// worker holdfix: opening painting validation.
+Object.assign(BUILD, { first_moment_not_whole: () => 'Đoạn đầu cần hiện cả bức tranh. Hãy đổi hình của đoạn đầu thành cả bức tranh.' });

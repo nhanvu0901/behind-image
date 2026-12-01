@@ -47,7 +47,7 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
             if missing:
                 doc['cast'].append({'id': 'city', 'kind': 'idea', 'name': 'City', 'also': [], 'strip': False, 'sub': '', 'shown_by': []})
                 doc['wanted'].append({'id': 'w1', 'subject': 'city', 'kind': 'place', 'search': 'old city', 'alt': [], 'period': 'then', 'status': 'open', 'picture': None, 'tried': []})
-                doc['moments'][0]['show'] = {'want': 'w1', 'else': {'whole': True}}
+                doc['moments'][1]['show'] = {'want': 'w1', 'else': {'whole': True}}
             (ws / 'out/visual.json').write_text(json.dumps(doc), encoding='utf-8')
             assert check(2) is None
             return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
@@ -67,7 +67,7 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
     monkeypatch.setattr(api, 'compose_if_approved', lambda *a, **k: composed.append('automatic'))
     monkeypatch.setattr(api, 'compose_project', lambda *a, **k: composed.append('explicit') or {})
     manager = LongJobManager(); manager.configure(projects_root=root)
-    rec = edit.start(pdir.name, pdir, instruction='Sửa cảnh', scope={'moments': ['m0']}, manager=manager,
+    rec = edit.start(pdir.name, pdir, instruction='Sửa cảnh', scope={'moments': ['m0', 'm1']}, manager=manager,
                      guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable)
     result = manager.wait(rec['id'], 60)
     assert result['state'] == 'done', json.dumps(result, ensure_ascii=False, indent=2)

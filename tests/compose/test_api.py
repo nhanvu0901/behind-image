@@ -13,6 +13,11 @@ def no_frame_render(monkeypatch):
     monkeypatch.setattr(build, "make_for_project", lambda *args, **kwargs: None)
 
 
+def valid_opening(visual):
+    visual["moments"][0].update(show={"whole": True}, about=None, say=[])
+    return visual
+
+
 def test_compose_action_saves_and_retains_history(tmp_path):
     root = Path(__file__).parents[1] / "visual" / "fixtures" / "landscape"
     project = tmp_path / "demo"
@@ -21,6 +26,8 @@ def test_compose_action_saves_and_retains_history(tmp_path):
     for name in ("visual.json", "timing.json", "picks.json"):
         copyfile(root / name, project / name)
     copyfile(root / "media" / "painting.png", project / "media" / "painting.png")
+    vp = project / "visual.json"
+    vp.write_text(json.dumps(valid_opening(json.loads(vp.read_text(encoding="utf-8")))), encoding="utf-8")
     client = TestClient(create_app(projects_root=tmp_path, engine_module=None, media_module=None, output_root=False))
     result = client.post("/api/projects/demo/storyboard/compose", json={"base_rev": None})
     assert result.status_code == 200, result.text
@@ -66,7 +73,7 @@ def test_saving_visual_recomposes_after_picks_approval(tmp_path, monkeypatch):
     monkeypatch.setattr(context, "narration_view", lambda p: {"rev": "n", "approved": True})
     monkeypatch.setattr(doc, "approval_state", lambda *args: {"approved": True})
     visual = json.loads((root / "visual.json").read_text(encoding="utf-8"))
-    rev = store.save(project, visual, base_rev=None, actor="cli:test")
+    rev = store.save(project, valid_opening(visual), base_rev=None, actor="cli:test")
     sb = json.loads((project / "storyboard.json").read_text(encoding="utf-8"))
     assert sb["made_from"]["visual"]
     before = sb["made_from"]["visual"]
@@ -86,6 +93,8 @@ def test_compose_makes_scorecard(tmp_path, monkeypatch):
     for name in ("visual.json", "timing.json", "picks.json"):
         copyfile(root / name, project / name)
     copyfile(root / "media" / "painting.png", project / "media" / "painting.png")
+    vp = project / "visual.json"
+    vp.write_text(json.dumps(valid_opening(json.loads(vp.read_text(encoding="utf-8")))), encoding="utf-8")
     made = []
     monkeypatch.setattr(build, "make_for_project", lambda p, **kw: made.append(p))
     compose_project(project)

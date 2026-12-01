@@ -1365,3 +1365,6 @@ Object.assign(CODE, { i_too_few: 'Ít lời người kể', closing_too_long: '�
 
 // ---- worker nochop: narration pace warning.
 Object.assign(CODE, { beats_too_thin: 'Nhiều dòng quá ngắn' });
+
+// worker holdfix: opening painting validation.
+Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh' });

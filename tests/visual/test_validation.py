@@ -26,11 +26,14 @@ def timing():
 def valid():
     doc = sample()
     doc["moments"][0]["w1"] = 5
+    doc["moments"][0].update(show={"whole": True}, about=None)
     return doc
 
 
 def test_valid_document_and_shape_errors_are_reported_together():
-    assert not [i for i in validate(valid(), timing()) if i.get("level") != "review"]
+    doc = valid()
+    doc['moments'][0].update(show={'whole': True}, about=None)
+    assert not [i for i in validate(doc, timing()) if i.get("level") != "review"]
     doc = valid()
     doc["moments"][0]["move"] = "fly"
     doc["cast"][0]["strip"] = "yes"
@@ -63,6 +66,7 @@ def test_bad_pair_and_map():
 
 def test_proper_name_and_repeated_region():
     doc = valid()
+    doc["moments"][0].update(show={"region": "RIVER"}, about="river")
     doc["cast"][0].update(kind="person", name="Bruges", strip=False)
     doc["moments"] = [{**doc["moments"][0], "id": f"m{i}", "w0": i, "w1": i + 1} for i in range(5)]
     rules = {i["rule"] for i in validate(doc, timing())}
@@ -111,6 +115,7 @@ def test_thing_strip_needs_familiarity_review():
 
 def test_missing_wanted_picture_checks_the_actual_fallback():
     doc = valid()
+    doc['moments'][0]['about'] = 'river'
     doc["wanted"] = [{"id": "w1", "subject": "river", "kind": "object", "search": "river", "alt": [],
                       "period": None, "status": "none", "picture": None, "tried": ["river"]}]
     doc["moments"][0]["show"] = {"want": "w1", "else": {"region": "SKY"}}
@@ -218,3 +223,19 @@ def test_point_inside_person_region_is_person_but_partial_overlap_is_not():
     regions['DETAIL']['x'] = 75
     errors = [i for i in validate(doc, timing(), picks) if i['rule'] == 'V8' and i.get('level') != 'review']
     assert not any('person region' in i['message'] for i in errors)
+
+
+def test_first_moment_must_show_whole_painting():
+    doc = valid()
+    doc['moments'][0]['show'] = {'region': 'RIVER'}
+    errors = [i for i in validate(doc, timing()) if i.get('code') == 'first_moment_not_whole']
+    assert len(errors) == 1 and errors[0]['moment'] == 'm1'
+    doc['moments'][0]['show'] = {'whole': True}
+    assert not [i for i in validate(doc, timing()) if i.get('code') == 'first_moment_not_whole']
+
+
+def test_person_can_be_introduced_over_whole_painting():
+    doc = valid()
+    doc['cast'][0].update(kind='person', name='river', strip=True)
+    doc['moments'][0].update(show={'whole': True}, about='river', say=[{'intro': 'river', 'word': 1}])
+    assert not [i for i in validate(doc, timing()) if i.get('rule') in ('V3', 'V5')]

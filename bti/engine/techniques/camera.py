@@ -70,6 +70,9 @@ class MatteShot(BaseRenderer):
         v = self.view(t)
         return compose_matte(v.img, v.cx, v.cy, v.z, self.ctx.w, self.ctx.h, shadow=bool(self.p["shadow"]))
 
+    def render_at_camera(self, t, camera_time):
+        return self.render(camera_time)
+
     @classmethod
     def default_params(cls, tid, spec, context, bundle):
         asset = context.get("asset") or {}

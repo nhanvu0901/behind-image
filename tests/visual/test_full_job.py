@@ -62,10 +62,10 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
                 return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
             moments = [{'id': f'm{i:04}', 'line': b['id'], 'w0': b['w0'], 'w1': b['w1'], 'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'} for i, b in enumerate(beats)]
             if region:
-                moments[0]['show'] = {'region': 'HEAD'}
+                moments[1]['show'] = {'region': 'HEAD'}
                 (ws / 'out/regions.json').write_text(json.dumps({'HEAD': {'box': [.1,.1,.4,.5], 'what': 'a human face'}}))
             if map_view:
-                moments[0]['show'] = {'map': {'places': ['Bruges, Belgium', 'Antwerp, Belgium']}, 'else': {'whole': True}}
+                moments[1]['show'] = {'map': {'places': ['Bruges, Belgium', 'Antwerp, Belgium']}, 'else': {'whole': True}}
             visual = {'schema': 'bti.visual/1', 'made_from': context_data['made_from'], 'cast': [], 'wanted': [], 'moments': moments}
             if repair:
                 broken = json.loads(json.dumps(visual))
@@ -104,8 +104,8 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
     if region:
         assert doc.load(pdir)['assets']['A']['regions']['HEAD']['tight'] is True
     if map_view:
-        assert store.load(pdir)['moments'][0]['show']['map']['picture'] in doc.load(pdir)['assets']
-        assert doc.load(pdir)['beats'][beats[0]['id']]['items'][0]['role'] == 'map'
+        assert store.load(pdir)['moments'][1]['show']['map']['picture'] in doc.load(pdir)['assets']
+        assert doc.load(pdir)['beats'][beats[1]['id']]['items'][0]['role'] == 'map'
 
 
 @pytest.mark.parametrize("broken_import,web_on,web_finds,by_run", [(False, False, False, False), (True, False, False, False), (False, True, False, False), (False, True, True, False), (False, True, False, True)])
@@ -139,7 +139,7 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
             if ctx['mode'] == 'plan':
                 moments = [{'id': f'm{i:04}', 'line': b['id'], 'w0': b['w0'], 'w1': b['w1'], 'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'} for i, b in enumerate(beats)]
                 for i in range(2):
-                    moments[i]['show'] = {'want': f'w{i}', 'else': {'whole': True}}
+                    moments[i + 1]['show'] = {'want': f'w{i}', 'else': {'whole': True}}
                 cast = [{'id': f's{i}', 'kind': 'idea', 'name': f'Subject {i}', 'also': [], 'strip': False, 'sub': '', 'shown_by': []} for i in range(2)]
                 wants = [{'id': f'w{i}', 'subject': f's{i}', 'kind': 'portrait', 'search': text, 'alt': (['missing city view'] if i == 1 else []), 'period': 'then', 'status': 'open', 'picture': None, 'tried': []} for i, text in enumerate(['portrait', 'nothing exists'])]
                 out = {'schema': 'bti.visual/1', 'made_from': ctx['made_from'], 'cast': cast, 'wanted': wants, 'moments': moments}
@@ -204,7 +204,7 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
         assert visual['wanted'][0]['picture'] is None
         return
     assert picks['assets'][visual['wanted'][0]['picture']]['caption'] == 'A historical portrait'
-    assert picks['beats'][beats[1]['id']]['missing'][0]['queries']
+    assert picks['beats'][beats[2]['id']]['missing'][0]['queries']
     before_assets = set(picks['assets'])
     again = job.start(pdir.name, pdir, manager=manager, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable, fetch_thumb=fake_thumb)
     second = manager.wait(again['id'], 60)
@@ -327,7 +327,7 @@ def test_visual_plan_removes_old_narration_lines_first_and_undoes_in_one_batch(t
                 'cast': [{'id': 'giovanni', 'kind': 'person', 'name': 'Giovanni Arnolfini', 'also': [], 'strip': True, 'sub': '', 'shown_by': [{'region': 'CLOAK'}]}],
                 'wanted': [],
                 'moments': [
-                    {'id': 'm0001', 'line': 'b0264', 'w0': beats[0]['w0'], 'w1': beats[0]['w1'], 'about': 'giovanni', 'show': {'region': 'CLOAK'}, 'move': 'hold', 'from': 'whole', 'say': [{'intro': 'giovanni', 'word': 0}], 'why': 'Giới thiệu.'},
+                    {'id': 'm0001', 'line': 'b0264', 'w0': beats[0]['w0'], 'w1': beats[0]['w1'], 'about': 'giovanni', 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [{'intro': 'giovanni', 'word': 0}], 'why': 'Giới thiệu.'},
                     {'id': 'm0002', 'line': 'b0265', 'w0': beats[1]['w0'], 'w1': beats[1]['w1'], 'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'},
                 ],
             }
