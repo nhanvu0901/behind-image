@@ -1042,8 +1042,13 @@ export const NARRCHECK_SENTENCES = {
   instruction_echo: (i) => `Dòng ${w(i.beat)} lặp lời hướng dẫn “${i.found || ''}”. Hãy viết lại bằng lời mới.`,
   too_many_things: (i) => `Dòng ${w(i.beat)} có thể nhắc quá nhiều thứ quá nhanh: “${i.sentence || ''}”. Hãy tách câu hoặc giảm số hình.`,
   opener_repeated: (i) => `Dòng ${w(i.beat)} mở câu bằng So hoặc Or quá nhiều: “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
-  belief_twice: (i) => `Dòng ${w(i.beat)} nhắc điều người kể tin ở nhiều chương: “${i.sentence || ''}”. Hãy giữ ở một chương.`,
 };
+// worker ivoice: narration voice and closing measures.
+Object.assign(NARRCHECK_SENTENCES, {
+  i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi sáu đến mười lần trong toàn bài.`,
+  closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} quá 60 từ hoặc có năm. Hãy nói ý kiến của người kể trong hai hoặc ba câu, không kể lại hay thêm lịch sử.`,
+});
+
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
 

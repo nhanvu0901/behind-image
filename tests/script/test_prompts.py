@@ -84,9 +84,12 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
                       "5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON.",
                       "6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT."):
         assert principle in v, principle
+    assert "Six to ten times in a script, spread through the chapters, never twice in one beat" in v
+    assert 'THE CLOSE is your own last word: two or three sentences, at most sixty words' in v
+    assert 'Say, as "I", what this picture leaves you with' in v and "no recap" in v and "no new history" in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
     assert "Never quote a book about the painting" in v
-    assert "at most six" not in v                                                      # no count that only fits one video
+    assert not __import__("re").search(r"\bat most six\b", v)                         # no count that only fits one video
     for gone in ("told as a reading", "it has been read as ... and as ...", "most historians accept"):
         assert gone not in v, gone
 
