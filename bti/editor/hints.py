@@ -375,7 +375,8 @@ HINTS.update({
     "instruction_echo": _t("after_fix", "Rewrite the borrowed instruction in fresh words."),
     "too_many_things": _t("after_fix", "Give each visible thing enough time or simplify the show hints."),
     "opener_repeated": _t("after_fix", "Vary sentence openings and avoid starting with Or."),
-    "belief_twice": _t("after_fix", "State the narrator's belief in only one chapter."),
+    "i_too_few": _t("after_fix", "Use the narrator’s I six to ten times through the script."),
+    "closing_too_long": _t("after_fix", "Keep the close to two or three sentences and at most sixty words; give the narrator’s opinion as I, without recap or new history."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
 })
 

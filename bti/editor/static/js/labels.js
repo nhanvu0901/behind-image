@@ -1329,7 +1329,7 @@ export const CODE_POINTSEQ = {
 };
 Object.assign(CODE, CODE_POINTSEQ);
 // worker narrcheck: observational narration measures.
-Object.assign(CODE, { softener_density: 'Mật độ từ rào đón', softener_stack: 'Nhiều từ rào đón trong câu', ledger_words: 'Từ cân đo', instruction_echo: 'Lặp lời hướng dẫn', too_many_things: 'Quá nhiều hình trong lời', opener_repeated: 'Lặp cách mở câu', belief_twice: 'Nhắc niềm tin ở nhiều chương' });
+Object.assign(CODE, { softener_density: 'Mật độ từ rào đón', softener_stack: 'Nhiều từ rào đón trong câu', ledger_words: 'Từ cân đo', instruction_echo: 'Lặp lời hướng dẫn', too_many_things: 'Quá nhiều hình trong lời', opener_repeated: 'Lặp cách mở câu' });
 
 // worker formrules: label word limit check.
 export const CODE_FORMRULES = {
@@ -1359,3 +1359,6 @@ Object.assign(CODE, { review_picture_mismatch: 'Hình chưa rõ nội dung lời
 AUTO_LABELS.gate.leftovers = 'Xuất dù còn điểm chưa sửa';
 AUTO_LABELS.gateShort.leftovers = 'xuất dù còn điểm chưa sửa';
 LEFTOVERS_LABELS.acceptedBy = (by) => `Đã cho phép xuất: ${by === 'human' ? 'chủ dự án' : by || 'không ghi người duyệt'}.`;
+
+// worker ivoice: narration voice and closing measures.
+Object.assign(CODE, { i_too_few: 'Ít lời người kể', closing_too_long: 'Đoạn kết cần rút gọn' });

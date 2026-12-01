@@ -399,8 +399,20 @@ def voice_issues(n: Narration) -> list[dict]:
             if count:
                 add('softener_density', c, b, s, f'{soft * 1000 / total:.1f} softeners per 1000 words; remove unnecessary hedges and state supported facts plainly.', count=count)
     so = [(c,b,s) for c,b,s in rows if re.match(r'^\W*so\b', s, re.I)]
-    beliefs = [(c,b,s) for c,b,s in rows if re.search(r'\b(?:i (?:think|believe|suspect)|we (?:think|believe|lean)|in our view)\b', s, re.I)]
-    belief_chapters = {c.id for c,b,s in beliefs}
+    # Count sentences, not occurrences, and discard quoted speech before splitting.
+    pronoun = re.compile(r"\b(?:I(?:['’](?:m|ve))?|my|me)\b", re.I)
+    spoken = (cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
+              for c in n.chapters for b in c.beats)
+    i_sentences = sum(bool(pronoun.search(s)) for text in spoken for s in sentences(text))
+    if i_sentences < 6 and rows:
+        c, b, s = rows[0]
+        add('i_too_few', c, b, s, f'Only {i_sentences} sentences use the narrator’s I; use I six to ten times through the script.', count=i_sentences)
+    for c in n.chapters:
+        if c.role == 'closing' and c.beats:
+            text = ' '.join(b.text or '' for b in c.beats)
+            words = count_words(text)
+            if words > 60 or re.search(r'\b\d{4}\b', text):
+                add('closing_too_long', c, c.beats[0], text, 'Make the close two or three sentences, at most sixty words, with the narrator’s opinion as I; no recap or new history.', words=words)
     prompt_runs = _instruction_runs()
     for c,b,s in rows:
         count = voice_counts(s)[0]
@@ -423,8 +435,6 @@ def voice_issues(n: Narration) -> list[dict]:
             add('instruction_echo', c,b,s, 'Rewrite the borrowed instruction in fresh words.', found=' '.join(words[a:z]))
         if (len(so) > 4 and (c,b,s) in so) or re.match(r'^\W*or\b', s, re.I):
             add('opener_repeated', c,b,s, 'Vary sentence openings; do not start with Or.')
-        if len(belief_chapters) > 1 and (c,b,s) in beliefs:
-            add('belief_twice', c,b,s, 'State the narrator’s belief in only one chapter.')
         clauses = s.split(',')
         if c.role == 'cold_open' and len(clauses) >= 3 and (sum(count_words(x) < 7 for x in clauses) >= 3 or sum(count_words(x) <= WORDS_PER_THING for x in clauses) >= 2):
             add('too_many_things', c,b,s, 'Give each visible thing enough time, in separate sentences.')
