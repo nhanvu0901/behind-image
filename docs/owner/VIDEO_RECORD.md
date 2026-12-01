@@ -125,6 +125,13 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
     the painter's portrait 5.8 s). Decision: the first sentence stays on the whole painting.
   - NOT GOOD: "the highlight darkened background shows too fast, must hold so the viewer can view it" (4 of 13 last
     1.5 s). Decision: every pointer fully shown for at least 2.5 s.
+- Narration of 2026-12-01 15:55 (after the first I rule), shown to the owner, NOT approved. Owner: "some of the I
+  do not make sense: 3 (clothes), 4, 7 … we allow the model to freely comment so it is kind of AI and not human;
+  first, in the book data, if there is a statement from the book use it as I think, since … the actual opinion of the
+  author would make more sense". Checked: of 8 I sentences 3 rest on an author's opinion (the figure in blue, the
+  light hold of the hand, the memorial belief) and 5 were made up by the model; the three books hold about 14
+  opinions of their authors. Decisions (owner: yes to all): I only from an author's opinion in the sources, none
+  when a chapter has none; the close also from an author's view of the whole picture.
 - Code faults seen: a model job that fails for credit is reported as a plain "claude_error" (the cause is only in the
   session log); stale music cues of an older voice are not cleared or flagged when the voice changes.
 
