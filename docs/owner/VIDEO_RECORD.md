@@ -108,6 +108,13 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - The viewer review (round 2) and the music step failed: "Credit balance is too low" from the Anthropic API key (the
   project runs on Opus 5.5 High through the key). The export was then refused: the music cues are the old video's
   (one ends at 610 s, the new video ends at 605 s), "cue must lie within the video".
+- Owner (2026-12-01): "use claude code instead" → project agent switched from `opusapi` to `opus` (Claude Code plan).
+  Music chosen again, export done 10:35 (605 s, 10 parts). The second review round was not run again (the storyboard
+  was already approved, so the app no longer lists `storyboard.review`): the video carries the first round's repairs only.
+- Frames checked (24 pointers/labels/number): rings on the shoes far back and on the sill orange, dimmed hands, skirt,
+  mirror, raised hand, gargoyle, beads, number "10 painted scenes" and the roundel labels are right. Fault at 2:33
+  (KEY-01 "Fur / Wool / Linen" on the couple's dress): the picture is not dimmed, the camera is still moving, the thin
+  italic labels are nearly unreadable on the bright green, and the "Fur" leader ends at the hands.
 - Code faults seen: a model job that fails for credit is reported as a plain "claude_error" (the cause is only in the
   session log); stale music cues of an older voice are not cleared or flagged when the voice changes.
 
