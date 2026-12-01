@@ -1055,6 +1055,12 @@ Object.assign(NARRCHECK_SENTENCES, {
   beats_too_thin: (i) => `Chương ${w(i.chapter)} có ${i.count} trên ${i.total} dòng chỉ gồm một câu dưới 14 từ. Hãy nối hoặc phát triển thêm các dòng ngắn.`,
 });
 
+// worker echofix: narrator I measures.
+Object.assign(NARRCHECK_SENTENCES, {
+  i_in_ground: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi trong phần bối cảnh: “${i.sentence || ''}”. Hãy kể sự việc rõ ràng, không dùng ngôi tôi.`,
+  i_concludes_nothing: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi mà không đưa ra kết luận: “${i.sentence || ''}”. Hãy nêu một nhận định rõ ràng.`,
+});
+
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
 

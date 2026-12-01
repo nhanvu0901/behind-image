@@ -29,6 +29,16 @@ MARKUP = [
     (re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+\S"), "a list marker"),
     (re.compile(r"\|"), "a table bar"),
 ]
+NARRATOR_I = re.compile(r"\b(?:I(?:['’](?:m|ve))?|my|me)\b", re.I)
+NON_CONCLUSIONS = (
+    r"i\s+cannot\s+decide", r"i\s+can['’]t\s+decide",
+    r"i\s+am\s+not\s+sure", r"i['’]m\s+not\s+sure",
+    r"i\s+cannot\s+tell", r"i\s+do\s+not\s+know",
+    r"i\s+don['’]t\s+know", r"does\s+not\s+tell\s+me",
+    r"cannot\s+make\s+up\s+my\s+mind",
+)
+NON_CONCLUSION_RE = re.compile(r"\b(?:" + "|".join(NON_CONCLUSIONS) + r")\b", re.I)
+
 SPOKEN_CHARS = re.compile(r"[;:()—–…]|\.\.\.")
 
 
@@ -400,10 +410,9 @@ def voice_issues(n: Narration) -> list[dict]:
                 add('softener_density', c, b, s, f'{soft * 1000 / total:.1f} softeners per 1000 words; remove unnecessary hedges and state supported facts plainly.', count=count)
     so = [(c,b,s) for c,b,s in rows if re.match(r'^\W*so\b', s, re.I)]
     # Count sentences, not occurrences, and discard quoted speech before splitting.
-    pronoun = re.compile(r"\b(?:I(?:['’](?:m|ve))?|my|me)\b", re.I)
     spoken = (cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
               for c in n.chapters for b in c.beats)
-    i_sentences = sum(bool(pronoun.search(s)) for text in spoken for s in sentences(text))
+    i_sentences = sum(bool(NARRATOR_I.search(s)) for text in spoken for s in sentences(text))
     if i_sentences < 6 and rows:
         c, b, s = rows[0]
         add('i_too_few', c, b, s, f'Only {i_sentences} sentences use the narrator’s I; use I six to ten times through the script.', count=i_sentences)
@@ -413,6 +422,16 @@ def voice_issues(n: Narration) -> list[dict]:
             words = count_words(text)
             if words > 60 or re.search(r'\b\d{4}\b', text):
                 add('closing_too_long', c, c.beats[0], text, 'Make the close two or three sentences, at most sixty words, with the narrator’s opinion as I; no recap or new history.', words=words)
+    for c in n.chapters:
+        for b in c.beats:
+            unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
+            for s in sentences(unquoted):
+                if not NARRATOR_I.search(s):
+                    continue
+                if c.role == 'ground':
+                    add('i_in_ground', c, b, s, 'The ground is record: tell it plainly, without I.')
+                if NON_CONCLUSION_RE.search(s):
+                    add('i_concludes_nothing', c, b, s, 'Make the narrator’s I say something that reaches a conclusion.')
     prompt_runs = _instruction_runs()
     for c,b,s in rows:
         count = voice_counts(s)[0]

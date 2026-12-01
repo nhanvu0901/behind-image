@@ -1365,3 +1365,6 @@ Object.assign(CODE, { i_too_few: 'Ít lời người kể', closing_too_long: '�
 
 // ---- worker nochop: narration pace warning.
 Object.assign(CODE, { beats_too_thin: 'Nhiều dòng quá ngắn' });
+
+// worker echofix: narrator I measures.
+Object.assign(CODE, { i_in_ground: 'Ngôi tôi trong phần bối cảnh', i_concludes_nothing: 'Ngôi tôi chưa đưa ra kết luận' });

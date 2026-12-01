@@ -84,7 +84,9 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
                       "5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON.",
                       "6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT."):
         assert principle in v, principle
-    assert "Six to ten times in a script, spread through the chapters, never twice in one beat" in v
+    assert "Use it six to ten times in a script" in v
+    assert "never in the ground, which is record; never twice in one beat" in v
+    assert 'an "I" that concludes nothing is cut' in v
     assert 'THE CLOSE is your own last word: two or three sentences, at most sixty words' in v
     assert 'Say, as "I", what this picture leaves you with' in v and "no recap" in v and "no new history" in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
