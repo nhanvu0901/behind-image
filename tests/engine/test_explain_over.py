@@ -1319,6 +1319,23 @@ def test_key_highlights_each_part_only_after_its_label(tmp_path):
     assert after[50, 50] == pytest.approx(GREY * 0.4, abs=2)
 
 
+def test_key_missing_default_regions_draw_without_labels_or_light(tmp_path):
+    p = make_project(tmp_path, 'KEY-01', {'highlight_parts': True, 'dim_picture_to': 0.2}, regions=REGIONS)
+    assert errors(p) == []
+    img = gray(frame(p, 4.0))
+    assert img[540, 960] == pytest.approx(GREY * X.KEY_DIM_FLOOR, abs=2)
+    assert renderer(p).layout(view_at(p, 0), 4.0) == {}
+
+
+def test_key_missing_region_does_not_hide_valid_label(tmp_path):
+    p = key_project(tmp_path, [lab('Missing', 'MISSING', at=0.5), lab('Valid', 'A', at=0.5)],
+                    highlight_parts=True, leader='none')
+    r = renderer(p)
+    assert set(r.layout(view_at(p, 0), 3.0)) == {1}
+    img = gray(frame(p, 3.0))
+    assert img[240, 560] > GREY * 0.95
+
+
 def test_key_never_overlaps_labels_at_frame_edge(tmp_path):
     labels = [lab('One', [1500, 1600], 'auto', 0.5), lab('Two', [1500, 1600], 'auto', 1.5),
               lab('Three', [1500, 1600], 'auto', 2.5)]
