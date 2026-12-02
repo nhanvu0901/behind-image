@@ -117,6 +117,15 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   not hold); s_m36 Léal Souvenir again shows an EMPTY caption strip; the same window orange gets a ring twice (s_m87,
   s_m90). Review leftovers: the empty strip, the window glass cut out of the frame at s_m88, the bed cut off at s_m53.
 - Scorecard 11/16.
+- **GOOD (owner):** "This is the most usable version so far. We can use this."
+- **NOT GOOD (owner):** "sometimes I still see the name is missing in the searching image"; "The ending is kind of
+  lengthy. I want to stay more focused on the thing."
+- **WANTS (owner):** research how to make an ending: "look at all the book data, check the last sentence, the last
+  ending, and see how they write it and we will use it as our version" (research worker `endings` started 12-02).
+- Found on the missing names: 6 of the 17 borrowed pictures have no name. Five have a title in their picture record
+  but no caption was written (2:28 damask, 2:42 dyers, 3:01 the Virgin window, 4:51 Moses, 6:59 a web picture whose
+  title is only "gallerix.org"); the sixth (3:51 Léal Souvenir) has a caption, but the guard against Vietnamese text
+  takes the "é" of "Léal" for Vietnamese and empties the strip.
 
 ### 2026-12-02 (night): Arnolfini, caption wrap, name cards, lit KEY-01 parts (owner: "when fixed auto yes deploy and re render")
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:56, exported 02:30). The 12-01 evening video
