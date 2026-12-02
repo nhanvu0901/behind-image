@@ -352,7 +352,7 @@ def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoi
     out, boxes = {}, {}
     for i in order:
         lb, a = labels[i], arts[i]
-        if tau < lb["at"]:
+        if tau < lb["at"] or i not in anchors:
             continue
         sx, sy, rx, ry = anchors[i]
         if not (0 <= sx < W and 0 <= sy < H):
@@ -520,9 +520,14 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
     def _object_and_avoid(self, view):
         """Return (anchors, object_box, extra_avoids) in screen pixels for `view`."""
         anchors = {}
+        regs = regions_of(self.ctx, view)
         for i, lb in enumerate(self.labels):
+            if isinstance(lb["ref"], str) and lb["ref"] not in regs:
+                continue
             anchors[i] = anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
         boxes = [(sx - rx, sy - ry, sx + rx, sy + ry) for sx, sy, rx, ry in anchors.values()]
+        if not boxes:
+            return anchors, None, []
         object_box = (
             min(b[0] for b in boxes), min(b[1] for b in boxes),
             max(b[2] for b in boxes), max(b[3] for b in boxes),
@@ -599,6 +604,8 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
                     geo[i, s] = anchors[i]
             else:
                 for i, lb in enumerate(self.labels):
+                    if isinstance(lb["ref"], str) and lb["ref"] not in regions_of(ctx, v):
+                        continue
                     geo[i, s] = anchor_of(ctx, v, lb["ref"], POINT_R * H)
         chosen, placed = {}, {s: [] for s in range(len(samples))}
         for i in self.order:
@@ -609,12 +616,12 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
                 cands = ("e", "w", "n", "s")
             else:
                 cands = AUTO_ORDER
-            seen = [s for s, (tau, v) in enumerate(samples) if tau >= lb["at"] - 1e-6 and -0.05 * W <= geo[i, s][0] <= 1.05 * W and -0.05 * H <= geo[i, s][1] <= 1.05 * H]
+            seen = [s for s, (tau, v) in enumerate(samples) if (i, s) in geo and tau >= lb["at"] - 1e-6 and -0.05 * W <= geo[i, s][0] <= 1.05 * W and -0.05 * H <= geo[i, s][1] <= 1.05 * H]
             best, best_cost = cands[0], None
             for rank, side in enumerate(cands):
                 cost = rank * 0.01
                 for s, (tau, v) in enumerate(samples):
-                    if tau < lb["at"] - 1e-6:
+                    if tau < lb["at"] - 1e-6 or (i, s) not in geo:
                         continue
                     sx, sy, rx, ry = geo[i, s]
                     if not (-0.05 * W <= sx <= 1.05 * W and -0.05 * H <= sy <= 1.05 * H):
@@ -651,6 +658,8 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
                     best, best_cost = side, cost
             chosen[i] = best
             for s, (tau, v) in enumerate(samples):
+                if (i, s) not in geo:
+                    continue
                 sx, sy, rx, ry = geo[i, s]
                 if lb["side"] == "auto" and multi_outer:
                     placed[s].append(self._outer_box_for(best, a, sx, sy, sample_objs[s][0])[2])
@@ -666,7 +675,8 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             anchors, object_box, extra_avoids = self._object_and_avoid(view)
         else:
             anchors = {i: anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
-                       for i, lb in enumerate(self.labels)}
+                       for i, lb in enumerate(self.labels)
+                       if not isinstance(lb["ref"], str) or lb["ref"] in regions_of(self.ctx, view)}
             object_box, extra_avoids = None, []
         positions, self._col_labels = key_label_layout(
             self.labels, self.arts, self.order, sides, anchors, object_box, extra_avoids, tau)
@@ -685,9 +695,10 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         if self.highlight_parts and d > 0:
             from ._t2_common import soft_region
             light = np.zeros((H, W, 1), np.float32)
+            regs = regions_of(self.ctx, view)
             for lb in self.labels:
                 alpha = seg(tau, lb["at"], self.fade)
-                if alpha <= 0:
+                if alpha <= 0 or (isinstance(lb["ref"], str) and lb["ref"] not in regs):
                     continue
                 sx, sy, rx, ry = anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
                 light = np.maximum(light, (1 - soft_region(H, W, sx, sy, rx, ry, feather=0.4)) * alpha)
@@ -815,7 +826,8 @@ def key_layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, proj
         anchors, object_box, extra = renderer._object_and_avoid(view)
     else:
         anchors = {i: anchor_of(ctx, view, lb["ref"], POINT_R * H)
-                   for i, lb in enumerate(renderer.labels)}
+                   for i, lb in enumerate(renderer.labels)
+                   if not isinstance(lb["ref"], str) or lb["ref"] in regions_of(ctx, view)}
         object_box, extra = None, []
     return (renderer.labels, renderer.arts, renderer.order, sides, anchors,
             object_box, extra, duration)
