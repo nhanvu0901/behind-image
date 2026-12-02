@@ -1046,7 +1046,7 @@ export const NARRCHECK_SENTENCES = {
 // worker ivoice: narration voice and closing measures.
 Object.assign(NARRCHECK_SENTENCES, {
   i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi sáu đến mười lần trong toàn bài.`,
-  closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} quá 60 từ hoặc có năm. Hãy nói ý kiến của người kể trong hai hoặc ba câu, không kể lại hay thêm lịch sử.`,
+  closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} cần tối đa 40 từ, một hoặc hai câu; câu cuối tối đa 25 từ. Nêu nhận định bằng ngôi tôi hoặc câu kể, không kể lại hay thêm lịch sử hoặc năm.`,
 });
 
 // ---- worker nochop: narration pace warnings.
@@ -1067,6 +1067,11 @@ Object.assign(NARRCHECK_SENTENCES, {
   view_form_repeated: (i) => `Dòng ${w(i.beat)} mở bằng “${i.form || ''}” lần thứ ${i.count ?? 0}. Hãy đổi cách nói ở dòng này.`,
 });
 
+// worker endcheck: short ending checks.
+Object.assign(NARRCHECK_SENTENCES, {
+  answer_too_long: (i) => `Phần trả lời ${w(i.chapter)} quá 60 từ. Đi thẳng vào chi tiết đã dành cho câu trả lời rồi trả lời; đừng kể lại hai khả năng.`,
+  ending_too_long: (i) => `Phần trả lời và đoạn kết ${w(i.chapter)} dài hơn 100 từ. Hãy giữ cả hai trong khoảng 70–100 từ.`,
+});
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
 
@@ -1123,3 +1128,6 @@ for (const [k, v] of Object.entries(REVIEWMODEL_CODES)) BY_CODE_HTTP[k] = () => 
 
 // worker capall: visual plan picture captions.
 Object.assign(BUILD, { picture_no_caption: () => 'Hình mượn chưa có chú thích. Hãy viết chú thích từ thông tin của hình.', picture_unnameable: () => 'Hình mượn thiếu thông tin để đặt tên. Hãy chọn hoặc tìm hình khác.' });
+
+// worker endcheck: outline budget and ending information.
+Object.assign(BUILD, { answer_budget_high: () => 'Giữ ngân sách phần trả lời tối đa 60 từ.', closing_budget_high: () => 'Giữ ngân sách đoạn kết tối đa 40 từ.', ending_length: () => 'Phần trả lời và đoạn kết dài trong khoảng 70–100 từ.' });

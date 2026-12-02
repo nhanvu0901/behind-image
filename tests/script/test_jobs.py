@@ -64,7 +64,7 @@ def test_narration_job_per_chapter_progress_and_approval_gate(approved):
     o = store.load_outline(d)
     j = run(jobs, "narration", d, lambda job: generate.run_narration(job, d, MOCK))
     assert j.state == "done" and [c["state"] for c in j.chapters] == ["done"] * 6 and j.progress == 1.0
-    assert all(c["words"] > 50 for c in j.chapters)
+    assert all(c["words"] > 50 for c in j.chapters[:-2]) and all(c["words"] > 0 for c in j.chapters[-2:])
     n = store.load_narration(d)
     assert [c.id for c in n.chapters] == [c.id for c in o.chapters] and n.source["model"] == "mock"
     assert n.source["outline_sha1"] == o.rev()

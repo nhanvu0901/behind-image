@@ -127,3 +127,17 @@ def test_choose_tighten_file_reports_count_for_extra_names(tmp_path):
     report = run_check(tmp_path)
     assert not report['ok']
     assert any('80' in i['message'] and '1' in i['message'] and 'reuse' in i['message'].lower() for i in report['issues'])
+
+
+def test_check_command_prints_missing_caption_as_error(tmp_path, monkeypatch, capsys):
+    from bti.visual.check import main
+    for name in ('inputs', 'out'):
+        (tmp_path / name).mkdir()
+    (tmp_path / 'inputs/timing.json').write_text(json.dumps(timing()))
+    (tmp_path / 'inputs/picks.json').write_text(json.dumps({'main_asset': 'A', 'assets': {'A': {'regions': {}}, 'pic': {'title': 'A woven tapestry'}}}))
+    doc = valid()
+    doc['moments'][0]['show'] = {'picture': 'pic'}
+    (tmp_path / 'out/visual.json').write_text(json.dumps(doc))
+    monkeypatch.chdir(tmp_path)
+    assert main() == 1
+    assert 'ERROR V3 (picture_no_caption)' in capsys.readouterr().out

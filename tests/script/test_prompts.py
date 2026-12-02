@@ -44,7 +44,7 @@ def test_every_prompt_that_speaks_of_low_trust_also_gives_the_restored_rule(tpro
         assert "never in the author's name" in note and "named once" not in rule and "as the author's own" not in rule and "say whose" not in rule, name
 
 
-OLD_RULES = ("name them by author", "say whose they are", "named once", "with the author named when it matters", "who says what", "name both",
+OLD_RULES = ("name them by author", "say whose they are", "with the author named when it matters", "who says what", "name both",
              "with its owner and its weak point", "as the author's own", "none over 28", "within about 20 percent", "say \"{who} argues\"")
 
 
@@ -87,8 +87,9 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
     assert "every one you give is a fact the table marks `view`" in v
     assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
-    assert 'THE CLOSE is your own last word: two or three sentences, at most sixty words' in v
-    assert 'Say, as "I", the view of the whole picture' in v and "no recap" in v and "no new history" in v
+    assert 'THE CLOSE is your last word: one or two sentences, at most forty words' in v
+    assert 'said as "I" or as a plain statement' in v and 'at most twenty-five words' in v
+    assert 'the two together come to 70 to 100 words' in v and 'not the two possibilities' in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
     assert "Never quote a book about the painting" in v
     assert not __import__("re").search(r"\bat most six\b", v)                         # no count that only fits one video
@@ -168,6 +169,8 @@ def test_rendered_outline_is_readable_by_the_parser():
     o = make_outline()
     o.hook_options = [store.Hook("h1", "Look at it."), store.Hook("h2", "Or this.")]
     o.hook_choice = "h2"
+    o.chapters[-2].word_budget = 60
+    o.chapters[-1].word_budget = 40
     r = parse_outline(render_outline(o))
     assert r.ok
     back = r.outline
