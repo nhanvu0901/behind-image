@@ -101,6 +101,19 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-02 (evening): Arnolfini, the short ending and every borrowed picture named
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:35, exported 18:39); the afternoon video kept
+  as "(02-12 afternoon)". Code `eb6b1af`. New outline and narration (16:56, `arnolfini-narration-2026-12-02-v2.txt`),
+  auto-approved ("yes deploy auto re render"); all model steps Opus 5.5 High, review on Orchestrator Neon.
+- Ending: answer 55 words (straight to his loose hold of her hand, then "I believe she is Costanza, painted as a
+  memorial by a husband who could not keep hold of her."), close 35 words (the two of them in the little round
+  mirror). 90 words in all, against 199 before; the freed words went to the body chapters.
+- Review: one round, nothing left open. Scorecard 12/16; borrowed pictures 18, **0 without a name** (seen in the
+  frames: every one has its caption or name card).
+- Faults seen in the frames: the KEY-01 label "The Agony" (about 9:00, s_m095) again sits above the mirror with its
+  leader running down across the glass to the bottom roundel (the near-side rule still allows "above" for a part at
+  the bottom); a dim on the mirror at s_m099 leaves the frame almost black; 7 dims over 30% of the frame height.
+
 ### 2026-12-02 (afternoon): Arnolfini, new narration with views in everyday words, cards held to the scene end
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:50, exported 14:09); the 02-12 night video
   kept as "(02-12 night)". Code `56a203d`. Narration of 12:21 (`arnolfini-narration-2026-12-02.txt`), auto-approved
