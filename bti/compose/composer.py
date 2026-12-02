@@ -115,6 +115,118 @@ def _number_has_room_outside(rbox, pose) -> bool:
     return inside and (max(left_a, right_a) >= 0.14 * 1920.0 or max(top_a, bot_a) >= 0.22 * 1080.0)
 
 
+def _entry_shows_subject(entry, subject, main_regions, members_fn) -> bool:
+    """True when `entry` shows `subject` (via its resolved show, its `about` field, or a framing region)."""
+    show = entry.get("show") or {}
+    if "map" in show:
+        return False
+    shown = subject.get("shown_by") or []
+    if "pair" in show:
+        return any(part in shown for part in show["pair"])
+    if show in shown:
+        return True
+    sub_id = subject.get("id")
+    if any(m.get("about") == sub_id and not m.get("about_not_shown") for m in members_fn(entry)):
+        return True
+    if "picture" in show:
+        return False
+    if show.get("whole") is True:
+        return any(isinstance(w, dict) and w.get("region") in main_regions for w in shown)
+    sreg = show.get("region")
+    if sreg in main_regions:
+        sbox = region_point_box(main_regions.get(sreg))
+        if sbox:
+            for w in shown:
+                wreg = w.get("region") if isinstance(w, dict) else None
+                if wreg in main_regions:
+                    wbox = region_point_box(main_regions.get(wreg))
+                    if wbox and box_inside_box(wbox, sbox):
+                        return True
+    return False
+
+
+def _xann01_chain_dur(shots_list: list[dict], idx: int, ov: dict, tm_obj: Timing) -> float:
+    """Total abutting duration of a seamless `X-ANN-01` strip across adjacent shots."""
+    p = ov.get("params") or {}
+    key = (p.get("text", ""), p.get("sub", ""))
+    try:
+        t0 = float(tm_obj.resolve(ov["start"]))
+    except (AnchorError, KeyError, TypeError, ValueError):
+        return float(ov.get("dur") or 0.0)
+    total = float(ov.get("dur") or 0.0)
+    t1 = t0 + total
+
+    def _find_match(shot_obj, match_fn):
+        for cand in shot_obj.get("overlays") or []:
+            if cand.get("technique") != "X-ANN-01":
+                continue
+            cp = cand.get("params") or {}
+            if (cp.get("text", ""), cp.get("sub", "")) != key:
+                continue
+            try:
+                ct0 = float(tm_obj.resolve(cand["start"]))
+            except (AnchorError, KeyError, TypeError, ValueError):
+                continue
+            cdur = float(cand.get("dur") or 0.0)
+            if match_fn(cand, cp, ct0, ct0 + cdur):
+                return cand, cp, ct0, ct0 + cdur, cdur
+        return None
+
+    cur_t0, cur_in = t0, float(p.get("pop_in_s", 0.0) or 0.0)
+    k = idx - 1
+    while k >= 0 and cur_in <= 1e-6:
+        hit = _find_match(
+            shots_list[k],
+            lambda _c, cp, _ct0, ct1: abs(ct1 - cur_t0) <= 0.01 and float(cp.get("fade_out_s", 0.0) or 0.0) <= 1e-6,
+        )
+        if not hit:
+            break
+        _, cp, ct0, _, cdur = hit
+        total += cdur
+        cur_t0 = ct0
+        cur_in = float(cp.get("pop_in_s", 0.0) or 0.0)
+        k -= 1
+
+    cur_t1, cur_out = t1, float(p.get("fade_out_s", 0.0) or 0.0)
+    k = idx + 1
+    while k < len(shots_list) and cur_out <= 1e-6:
+        hit = _find_match(
+            shots_list[k],
+            lambda _c, cp, ct0, _ct1: abs(ct0 - cur_t1) <= 0.01 and float(cp.get("pop_in_s", 0.0) or 0.0) <= 1e-6,
+        )
+        if not hit:
+            break
+        _, cp, _, ct1, cdur = hit
+        total += cdur
+        cur_t1 = ct1
+        cur_out = float(cp.get("fade_out_s", 0.0) or 0.0)
+        k += 1
+
+    return total
+
+
+def _match_asset_region(asset_regions: dict, subject_terms: list[str]) -> str | None:
+    """Find a region on a borrowed picture matching any subject name/id/alias token set."""
+    if not isinstance(asset_regions, dict) or not asset_regions:
+        return None
+    norm = lambda s: re.findall(r"[^\W_]+", str(s or "").casefold(), re.UNICODE)
+    term_tokens = [toks for toks in (norm(t) for t in subject_terms) if toks]
+    if not term_tokens:
+        return None
+    for rname, reg in asset_regions.items():
+        rtoks = norm(rname)
+        ltoks = norm(reg.get("label")) if isinstance(reg, dict) else []
+        for ttoks in term_tokens:
+            if rtoks == ttoks or ltoks == ttoks:
+                return rname
+    for rname, reg in asset_regions.items():
+        rset = set(norm(rname)) | (set(norm(reg.get("label"))) if isinstance(reg, dict) else set())
+        for ttoks in term_tokens:
+            if ttoks and set(ttoks).issubset(rset):
+                return rname
+    return None
+
+
 def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     """Compose a storyboard and its notes from in-memory documents."""
     style_id = style.get("id", "gae") if isinstance(style, dict) else style
@@ -358,6 +470,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 continue
             if isinstance(name, str):
                 ring_counts[name] = ring_counts.get(name, 0) + 1
+    pending_intro_continuations: dict[int, list[tuple[dict, float, float]]] = {}
     for i, moment in enumerate(entries):
         start = moment["start"]
         end = min(entries[i + 1]["start"] if i + 1 < len(entries) else timing["duration"],
@@ -377,7 +490,39 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             if region:
                 slots["image"]["region"] = region
         asset = assets[key]
-        context = {"asset": {"key": key, "w": asset.get("width"), "h": asset.get("height"), "regions": asset.get("regions", {})}}
+        context = {
+            "asset": {
+                "key": key,
+                "w": asset.get("width"),
+                "h": asset.get("height"),
+                "regions": asset.get("regions", {}),
+                "content_box": asset.get("content_box"),
+            }
+        }
+        if tid == "X-LAY-01":
+            asset_regs = asset.get("regions") or {}
+            borrowed_region = region if (region and region in asset_regs) else None
+            if not borrowed_region and asset_regs:
+                terms: list[str] = []
+                for m_part in members(moment):
+                    ab = m_part.get("about")
+                    if isinstance(ab, str) and ab:
+                        terms.append(ab)
+                        cm = cast.get(ab)
+                        if cm:
+                            terms.extend([cm.get("name", ""), *(cm.get("also") or [])])
+                    for it_part in m_part.get("say", []):
+                        iid = it_part.get("intro")
+                        if isinstance(iid, str) and iid:
+                            terms.append(iid)
+                            cm = cast.get(iid)
+                            if cm:
+                                terms.extend([cm.get("name", ""), *(cm.get("also") or [])])
+                borrowed_region = _match_asset_region(asset_regs, terms)
+            if borrowed_region:
+                slots["image"]["region"] = borrowed_region
+                context["region"] = borrowed_region
+                notes.append({"moment": moment["id"], "rule": "C3", "what": "framed region %s on borrowed picture %s" % (borrowed_region, key)})
         if tid == "LAY-01":
             right = assets[slots["right"]["asset"]]
             context["asset"] = {"w": assets[slots["left"]["asset"]].get("width"), "h": assets[slots["left"]["asset"]].get("height")}
@@ -718,10 +863,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
         shot = {"id": "s_" + moment["id"], "moment": moment["id"], "start": {"t": start},
                 "technique": tid, "slots": slots, "params": params, "intent": "point_at", "transition_in": None,
                 "overlays": [], "locked": False, "source": "agent", "note": ""}
-        def overlay(tid, params, at, duration):
+        def overlay(tid, params, at, duration, *, allow_short=False):
             spec = bundle.spec(tid)
             min_duration = (spec.get("timing") or {}).get("min_s") or 0
-            if tid not in ("AN-01", "X-HI-01") and duration + 1e-6 < min_duration:
+            if not allow_short and tid not in ("AN-01", "X-HI-01") and duration + 1e-6 < min_duration:
                 notes.append({"moment": moment["id"], "rule": "C8", "what": tid + " omitted because its minimum duration does not fit"})
                 return False
             from bti.compose.text_guard import text_fields, has_vietnamese
@@ -745,12 +890,18 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             values = deepcopy(bundle.param_defaults(tid))
             values.update(params)
             if tid in ("X-ANN-01", "X-ANN-02"):
-                values.update(pop_in_s=config["strip_fade_s"], fade_out_s=config["strip_fade_s"])
+                if "pop_in_s" not in params:
+                    values["pop_in_s"] = config["strip_fade_s"]
+                if "fade_out_s" not in params:
+                    values["fade_out_s"] = config["strip_fade_s"]
             shot["overlays"].append({"id": "o%d" % (len(shot["overlays"]) + 1),
                                      "technique": tid, "intent": spec["intents"][0],
                                      "slots": {}, "params": values, "start": {"t": at},
                                      "dur": round(duration, 3), "locked": False, "source": "agent", "note": ""})
             return True
+
+        for cont_params, cont_at, cont_dur in pending_intro_continuations.pop(i, []):
+            overlay("X-ANN-01", cont_params, cont_at, cont_dur, allow_short=True)
 
         read_regions = ({intent["read"]["region"] for member in members(moment)
                          for intent in member.get("say", []) if "read" in intent
@@ -769,10 +920,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     if spoken_at < start - 1e-6:
                         notes.append({"moment": item["id"], "rule": "C4", "what": "intro omitted because its spoken word precedes the shot"})
                         continue
-                    at = spoken_at
-                    text, sub = subject["name"], safe_sub(subject, item["id"])
-                    required = min(config["strip_max_s"], config["strip_line_min_s"] + config["strip_extra_word_s"] * max(0, max(len(text.split()), len(sub.split())) - config["strip_base_words"]))
-                    duration = end - at if key != main else min(end - at, max(config["strip_main_s"], required))
                     shown = subject.get("shown_by", [])
                     matches = show in shown or ("pair" in show and any(part in shown for part in show["pair"]))
                     if not matches and key == main and tid not in ("MAP-01", "LAY-01"):
@@ -783,12 +930,77 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                                 matches = True
                                 break
                     eligible = subject.get("strip") and (subject.get("kind") not in ("idea", "text", "thing") or (subject.get("kind") == "thing" and subject.get("term") is True))
-                    if tid == "LAY-01" and matches and eligible:
+                    if not eligible:
+                        notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s omitted: cast member has no strip" % intent["intro"]})
                         continue
-                    if eligible and matches and duration >= required:
+                    if not matches:
+                        notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s omitted: subject is not shown in this shot" % intent["intro"]})
+                        continue
+                    if tid == "LAY-01":
+                        continue
+                    text, sub = subject["name"], safe_sub(subject, item["id"])
+                    required = min(config["strip_max_s"], config["strip_line_min_s"] + config["strip_extra_word_s"] * max(0, max(len(text.split()), len(sub.split())) - config["strip_base_words"]))
+                    rem_from_word = end - spoken_at
+                    if rem_from_word + 1e-6 >= required:
+                        at = spoken_at
+                        duration = end - at if key != main else min(end - at, max(config["strip_main_s"], required))
                         overlay("X-ANN-01", {"text": text, "sub": sub}, at, duration)
                     else:
-                        notes.append({"moment": item["id"], "rule": "C4", "what": "intro could not fit or its cast member has no strip"})
+                        sent_w0, _ = sentence_for_word(timing, intent["word"])
+                        earliest_at = max(start, float(words[sent_w0]["s"]))
+                        has_next_same = False
+                        next_entry = None
+                        next_end = end
+                        if i + 1 < len(entries) and abs(end - entries[i + 1]["start"]) <= 1e-6 and end < moment.get("_segment_end", timing["duration"]) - 1e-6:
+                            cand_next = entries[i + 1]
+                            if _entry_shows_subject(cand_next, subject, main_regions_all, members):
+                                has_next_same = True
+                                next_entry = cand_next
+                                next_end = min(
+                                    entries[i + 2]["start"] if i + 2 < len(entries) else timing["duration"],
+                                    cand_next.get("_segment_end", timing["duration"]),
+                                )
+                        if has_next_same and next_end - spoken_at + 1e-6 >= required:
+                            target_end = min(next_end, spoken_at + required)
+                            if end - spoken_at > 1e-3:
+                                placed = overlay(
+                                    "X-ANN-01",
+                                    {"text": text, "sub": sub, "pop_in_s": config["strip_fade_s"], "fade_out_s": 0.0},
+                                    spoken_at, end - spoken_at, allow_short=True,
+                                )
+                                if placed and target_end - end > 1e-3:
+                                    pending_intro_continuations.setdefault(i + 1, []).append(
+                                        ({"text": text, "sub": sub, "pop_in_s": 0.0, "fade_out_s": config["strip_fade_s"]}, end, target_end - end)
+                                    )
+                            else:
+                                at_next = max(end, spoken_at)
+                                if target_end - at_next > 1e-3:
+                                    pending_intro_continuations.setdefault(i + 1, []).append(
+                                        ({"text": text, "sub": sub}, at_next, target_end - at_next)
+                                    )
+                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s continued into next shot %s to fit its minimum time" % (intent["intro"], next_entry["id"])})
+                        elif end - earliest_at + 1e-6 >= required:
+                            at = max(earliest_at, end - required)
+                            duration = end - at
+                            overlay("X-ANN-01", {"text": text, "sub": sub}, at, duration)
+                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s started earlier in the moment (%.2fs before spoken word) to fit its minimum time" % (intent["intro"], spoken_at - at)})
+                        elif has_next_same and next_end - earliest_at + 1e-6 >= required:
+                            at = max(earliest_at, next_end - required)
+                            target_end = min(next_end, at + required)
+                            placed = overlay(
+                                "X-ANN-01",
+                                {"text": text, "sub": sub, "pop_in_s": config["strip_fade_s"], "fade_out_s": 0.0},
+                                at, end - at, allow_short=True,
+                            )
+                            if placed and target_end - end > 1e-3:
+                                pending_intro_continuations.setdefault(i + 1, []).append(
+                                    ({"text": text, "sub": sub, "pop_in_s": 0.0, "fade_out_s": config["strip_fade_s"]}, end, target_end - end)
+                                )
+                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s started earlier and continued into next shot %s to fit its minimum time" % (intent["intro"], next_entry["id"])})
+                        elif has_next_same:
+                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s omitted: only %.2fs available across this and next shot from sentence start (needs %.2fs)" % (intent["intro"], max(0.0, next_end - earliest_at), required)})
+                        else:
+                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s omitted: only %.2fs available from sentence start (needs %.2fs) and next shot does not show the same subject" % (intent["intro"], max(0.0, end - earliest_at), required)})
                 elif "point" in intent:
                     continue
                 elif "read" in intent and key == main and tid not in ("LAY-01", "MAP-01"):
@@ -1200,7 +1412,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     op["ramp_in_s"] = round(max(0.1, min(float(op.get("ramp_in_s", 0.5)), ov["dur"] * 0.25)), 3)
                     op["ramp_out_s"] = round(max(0.1, min(float(op.get("ramp_out_s", 0.5)), ov["dur"] * 0.25)), 3)
                 required = ((bundle.spec(ov["technique"]) or {}).get("timing") or {}).get("min_s") or 0
-                if ov["technique"] not in ("AN-01", "X-HI-01") and ov["dur"] + 1e-6 < required:
+                eff_dur = _xann01_chain_dur(shots, i, ov, tm) if ov["technique"] == "X-ANN-01" else ov["dur"]
+                if ov["technique"] not in ("AN-01", "X-HI-01") and eff_dur + 1e-6 < required:
                     notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": ov["technique"] + " removed at chapter boundary because it no longer fits"})
                 else:
                     kept.append(ov)
