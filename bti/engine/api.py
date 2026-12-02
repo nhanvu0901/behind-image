@@ -312,7 +312,7 @@ class Project:
             except Exception:
                 pass
         return {"key": key, "w": w, "h": h, "title": a.get("title"), "artist": a.get("artist"), "year": a.get("year"),
-                "regions": a.get("regions") or {}}
+                "regions": a.get("regions") or {}, "content_box": a.get("content_box")}
 
     def default_params(self, technique_id: str, context: dict) -> dict:
         """Starting params for a freshly chosen technique.
