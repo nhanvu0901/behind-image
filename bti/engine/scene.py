@@ -107,7 +107,8 @@ class CompiledShot:
                 view = self.base.view(view_time)
             except Exception as e:      # noqa: BLE001
                 raise render_error(e, self.shot, tid, self.index) from e
-            for j, o in self.overlays:
+            # Strips stay legible when a dim overlay is active at the same time.
+            for j, o in sorted(self.overlays, key=lambda pair: pair[1].tid in ("X-ANN-01", "X-ANN-02")):
                 try:
                     f = o.apply(f, t, view)
                 except Exception as e:      # noqa: BLE001

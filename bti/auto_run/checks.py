@@ -342,3 +342,6 @@ def judge(gate: str, issues: Any, lines: int | None = None, outside: int | None 
 # worker leftgate: register the leftovers gate in STOPS and TOLERATED.
 STOPS["leftovers"] = {}
 TOLERATED["leftovers"] = frozenset()
+
+# worker cardhold: conversational narration checks are observational warnings.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_bookish", "view_form_repeated"})

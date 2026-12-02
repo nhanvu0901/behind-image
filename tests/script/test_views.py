@@ -49,3 +49,35 @@ def test_view_unused_is_measured_per_chapter():
     n.chapters[1].beats[0].facts = ['f99']
     unused = [i for i in voice_issues(n, o) if i['code'] == 'view_unused']
     assert [(i['chapter'], i['fact']) for i in unused] == [('c03', 'f99')]
+
+
+def test_plain_cited_view_counts_and_bookish_form_is_flagged():
+    o = make_outline()
+    o.facts.append(Fact('f99', 'A reading', ['PAY-09'], 'view'))
+    o.chapters[-1].facts.append('f99')
+    n = make_narration()
+    b = n.chapters[-1].beats[0]
+    b.facts = ['f99']
+    b.text = 'This shows a tender scene.'
+    assert not any(x['code'] == 'view_unused' and x.get('fact') == 'f99' for x in voice_issues(n, o))
+    b.text = 'I read the green dress as a sign of grief.'
+    assert any(x['code'] == 'i_bookish' and x['beat'] == b.id for x in voice_issues(n, o))
+
+
+def test_fourth_opinion_opening_is_flagged():
+    n = make_narration()
+    for c in n.chapters:
+        for b in c.beats:
+            b.text = ''
+    b = n.chapters[-1].beats[0]
+    b.text = 'I think this matters. I think the light matters. I think the colour matters. I think the pose matters.'
+    found = [x for x in voice_issues(n) if x['code'] == 'view_form_repeated']
+    assert len(found) == 1 and found[0]['count'] == 4
+
+
+def test_repeated_plain_facts_do_not_count_as_opinion_openings():
+    o = make_outline()
+    n = make_narration()
+    b = n.chapters[-1].beats[0]
+    b.text = 'This shows a red cloth. This shows a tree. This shows a room. This shows a window.'
+    assert not any(x['code'] == 'view_form_repeated' for x in voice_issues(n, o))

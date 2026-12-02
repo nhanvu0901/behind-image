@@ -186,7 +186,7 @@ test("pointseq codes have Vietnamese templates", () => {
 
 // worker narrcheck: each narration measure has an actionable Vietnamese sentence.
 test('narration measures have Vietnamese templates', () => {
-  assert.equal(NARRCHECK_CODES.length, 11);
+  assert.equal(NARRCHECK_CODES.length, 13);
   assert.ok(NARRCHECK_CODES.includes("i_in_ground"));
   assert.ok(NARRCHECK_CODES.includes("i_concludes_nothing"));
   assert.ok(NARRCHECK_CODES.includes('i_too_few'));

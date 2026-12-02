@@ -84,8 +84,8 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
                       "5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON.",
                       "6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT."):
         assert principle in v, principle
-    assert "every opinion you give is one the fact table marks `view`" in v
-    assert "none in the cold open or the ground, never twice in one beat" in v
+    assert "every one you give is a fact the table marks `view`" in v
+    assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
     assert 'THE CLOSE is your own last word: two or three sentences, at most sixty words' in v
     assert 'Say, as "I", the view of the whole picture' in v and "no recap" in v and "no new history" in v

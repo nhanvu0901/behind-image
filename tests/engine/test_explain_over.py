@@ -597,29 +597,13 @@ def test_the_default_example_has_no_leader_whatever_the_mode_says(tmp_path):
     assert not np.array_equal(frames["hairline"], frames["none"])
 
 
-def test_a_label_that_lies_over_another_detail_gets_a_leader_to_its_own_detail(tmp_path):
-    """Detail A (radius 80 x 60) has its label to the east, where the ellipse of detail X (120 x 80) is: a viewer could take the label for X's, so it is tied to A."""
+def test_a_leader_that_crosses_another_detail_is_omitted(tmp_path):
     regions = dict(REGIONS, X={"x": 1700, "y": 1100, "rx": 120, "ry": 80, "label": "X"})
     labels = [lab("The first detail", "B", "e", 0.5), lab("The other detail", "X", "e", 0.6)]
-    mk = lambda mode: make_project(tmp_path, "KEY-01", {"labels": labels, "leader": mode}, regions=regions, name="amb_" + mode)
-    auto, none = mk("auto"), mk("none")
-    r = renderer(auto)
-    view = view_at(auto, 4.0)
-    pos = r.layout(view, 4.0)
-    anchors = {i: X.anchor_of(r.ctx, view, r.labels[i]["ref"]) for i in pos}
-    box = lambda i: (pos[i][0], pos[i][1] - r.arts[i].cap, pos[i][0] + r.arts[i].width, pos[i][1] + r.arts[i].below)
-    gap0 = r.leader_segment(view, r.labels[0], r.arts[0], *pos[0][:2])[4]
-    assert r.crowded(0, box(0), gap0, anchors) == 1.0, "the first label lies over X's ellipse"
-    gap1 = r.leader_segment(view, r.labels[1], r.arts[1], *pos[1][:2])[4]
-    assert r.crowded(1, box(1), gap1, anchors) == 0.0, "the second is beside its own detail and far from the other"
-    diff = np.abs(frame(auto, 4.0).astype(int) - frame(none, 4.0).astype(int)).max(2) > 8
-    sx, sy, rx, ry = anchors[0]
-    seg0 = r.leader_segment(view, r.labels[0], r.arts[0], *pos[0][:2])
-    assert diff[int(sy) - 6:int(sy) + 6, int(sx + rx) - 2:int(sx + rx) + 18].sum() > 5, "a line from the label to the edge of A"
-    assert seg0[4] == pytest.approx(X.LABEL_GAP * H, abs=1.0), "the label itself is where it always is"
-    assert diff[:, int(anchors[1][0] + anchors[1][2]) - 2:].sum() == 0, "nothing near the second label"
-    same = lambda a, b: np.array_equal(a, b)
-    assert same(frame(mk("none"), 4.0), frame(none, 4.0))
+    p = make_project(tmp_path, "KEY-01", {"labels": labels, "leader": "auto"}, regions=regions, name="amb_safe")
+    r = renderer(p)
+    pos = r.layout(view_at(p, 4.0), 4.0)
+    assert 0 not in pos and 1 in pos
 
 
 def test_the_leader_follows_the_camera_and_its_strength_grows_from_zero_at_the_threshold(tmp_path):
@@ -1211,7 +1195,14 @@ def test_key_outside_union_avoid_regions_and_highlight_parts(tmp_path):
     for i, (left, base, _) in pos.items():
         a = r.arts[i]
         box = (left, base - a.cap, left + a.width, base + a.below)
-        assert not X._hit(box, obj_box, 0.0), (i, box, obj_box)
+        anchor = X.anchor_of(r.ctx, view, r.labels[i]["ref"], X.POINT_R * H)
+        segment = X._key_leader_geometry(anchor, a, left, base)
+        inside = lambda x, y: obj_box[0] <= x <= obj_box[2] and obj_box[1] <= y <= obj_box[3]
+        assert segment and inside(*segment[:2]) == inside(*segment[2:])
+        for j, label in enumerate(r.labels):
+            if i != j:
+                x, y, rx, ry = X.anchor_of(r.ctx, view, label["ref"], X.POINT_R * H)
+                assert not X._key_segment_crosses_box(segment, (x-rx, y-ry, x+rx, y+ry))
     # Labelled parts stay bright and the background uses the shared dim floor.
     img = frame(p, 4.0)
     g = gray(img)
@@ -1240,13 +1231,15 @@ def test_key_column_fallback_stacks_non_overlapping_beside_large_object(tmp_path
     r = renderer(p)
     view = view_at(p, 4.0)
     pos = r.layout(view, 4.0)
-    assert sorted(pos) == [0, 1, 2, 3, 4]
+    # Every target centre lies inside another labelled part, so no straight
+    # leader can reach any of them without crossing that other part.
+    assert pos == {}
     m = X.EDGE_MARGIN * H
-    boxes = [(pos[i][0], pos[i][1] - r.arts[i].cap, pos[i][0] + r.arts[i].width, pos[i][1] + r.arts[i].below) for i in range(5)]
+    boxes = [(pos[i][0], pos[i][1] - r.arts[i].cap, pos[i][0] + r.arts[i].width, pos[i][1] + r.arts[i].below) for i in pos]
     for b in boxes:
         assert b[0] >= m - 0.5 and b[2] <= W - m + 0.5 and b[1] >= m - 0.5 and b[3] <= H - m + 0.5
-    for i in range(5):
-        for j in range(i + 1, 5):
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
             assert not X._hit(boxes[i], boxes[j], 0.0)
 
 
@@ -1362,3 +1355,71 @@ def test_key_pushes_colliding_labels_away_from_frame_edge(tmp_path):
     boxes = [(left, base-r.arts[i].cap, left+r.arts[i].width, base+r.arts[i].below)
              for i, (left, base, _) in positions.items()]
     assert not X._hit(boxes[0], boxes[1], 0)
+
+
+def test_key_layout_avoids_other_parts_and_leader_crossings():
+    from types import SimpleNamespace
+    arts = [SimpleNamespace(width=100, cap=26, below=7) for _ in range(3)]
+    labels = [{'side': 'auto', 'at': 0, 'ref': str(i)} for i in range(3)]
+    anchors = {0: (1180, 410, 35, 30), 1: (1200, 540, 35, 30), 2: (1180, 670, 35, 30)}
+    group = (1145, 380, 1235, 700)
+    parent = (600, 250, 1450, 850)
+    positions, _ = X.key_label_layout(labels, arts, [0, 1, 2], {0: 'w', 1: 'w', 2: 'w'}, anchors, group, [parent], 10)
+    assert len(positions) == 3
+    segments = []
+    for i, (left, base, _) in positions.items():
+        assert left > anchors[i][0]
+        segment = X._key_leader_geometry(anchors[i], arts[i], left, base)
+        assert segment is not None
+        for j, anchor in anchors.items():
+            if i != j:
+                x, y, rx, ry = anchor
+                assert not X._key_segment_crosses_box(segment, (x-rx, y-ry, x+rx, y+ry))
+        assert not any(X._key_segments_cross(segment, other) for other in segments)
+        segments.append(segment)
+
+
+def test_key_far_side_is_last_and_reported_when_other_sides_are_blocked():
+    from types import SimpleNamespace
+    art = SimpleNamespace(width=100, cap=26, below=7)
+    labels = [{'side': 'auto', 'at': 0, 'ref': 'part'}]
+    anchors = {0: (1300, 540, 20, 20)}
+    group = (1280, 520, 1320, 560)
+    parent = (300, 510, 1700, 570)
+    obstacles = [parent, (1320, 500, 1600, 580)]
+    pos, far = X.key_label_layout(labels, [art], [0], {0: 'e'}, anchors, group, obstacles, 2)
+    assert 0 in pos and pos[0][0] < 1300
+    assert far == {0}
+
+
+def test_key_explicit_side_does_not_allow_a_leader_through_another_part():
+    from types import SimpleNamespace
+    art = SimpleNamespace(width=100, cap=26, below=7)
+    labels = [{'side': 'e', 'at': 0, 'ref': 'a'}, {'side': 'auto', 'at': 0, 'ref': 'b'}]
+    anchors = {0: (700, 540, 20, 20), 1: (740, 540, 20, 20)}
+    group = (680, 520, 760, 560)
+    pos, _ = X.key_label_layout(labels, [art, art], [0, 1], {0: 'e', 1: 'e'}, anchors, group, [], 2)
+    if 0 in pos:
+        seg = X._key_leader_geometry(anchors[0], art, *pos[0][:2])
+        assert not X._key_segment_crosses_box(seg, (720, 520, 760, 560))
+
+
+def test_dim_is_drawn_below_a_simultaneous_strip():
+    from bti.engine.scene import CompiledShot
+    class Base:
+        def render(self, t):
+            return np.full((1, 1, 3), 100.0)
+        def view(self, t):
+            return None
+    class Overlay:
+        def __init__(self, tid):
+            self.tid = tid
+        def apply(self, frame, t, view):
+            if self.tid == 'X-HI-01':
+                frame *= 0.5
+            else:
+                frame[:] = 200.0
+            return frame
+    shot = {'_t0': 0, '_t1': 2, 'overlays': [{'technique': 'X-ANN-01'}, {'technique': 'X-HI-01'}]}
+    scene = CompiledShot(shot, Base(), [(0, Overlay('X-ANN-01')), (1, Overlay('X-HI-01'))], None)
+    assert scene.render(1)[0, 0, 0] == 200.0
