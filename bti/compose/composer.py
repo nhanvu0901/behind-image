@@ -898,7 +898,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 if has_vietnamese(target[field]):
                     target[field] = ""
                     notes.append({"moment": moment["id"], "rule": "C8", "what": "Vietnamese on-screen text omitted"})
-            if tid == "X-ANN-01" and not params.get("text"):
+            if (tid == "X-ANN-01" and not str(params.get("text") or "").strip()) or (tid == "X-ANN-02" and not str(params.get("title") or "").strip()):
+                notes.append({"moment": moment["id"], "rule": "C8", "what": "empty on-screen text omitted"})
                 return False
             values = deepcopy(bundle.param_defaults(tid))
             values.update(params)
@@ -1405,7 +1406,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
         if key != main and tid == "X-LAY-01" and not any(o["technique"] == "X-ANN-01" for o in shot["overlays"]):
             caption = picks["assets"].get(key, {}).get("caption")
             if caption:
-                overlay("X-ANN-02", {"title": caption, "artist_year": ""}, start, end - start)
+                if not overlay("X-ANN-02", {"title": caption, "artist_year": ""}, start, end - start):
+                    notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
             else:
                 notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
         # Composed strips are painted last, above any dimming overlay.
@@ -1575,12 +1577,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             tid, params = item.get("technique"), item.get("params") or {}
             if tid == "KEY-01":
                 old = params.get("labels", [])
-                params["labels"] = [row for row in old if not has_vietnamese(row.get("text", ""))]
+                params["labels"] = [row for row in old if str(row.get("text") or "").strip() and not has_vietnamese(row.get("text", ""))]
                 if len(old) != len(params["labels"]):
                     notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese on-screen text omitted"})
                 if not params["labels"]:
                     continue
-            if (tid == "NUM-01" and any(has_vietnamese(row.get("value", "")) for row in params.get("rows", []))) or (tid == "X-ANN-01" and has_vietnamese(params.get("text", ""))) or (tid == "X-ANN-02" and has_vietnamese(params.get("title", ""))):
+            if (tid == "NUM-01" and (not params.get("rows") or any(not str(row.get("value") or "").strip() or has_vietnamese(row.get("value", "")) for row in params.get("rows", [])))) or (tid == "X-ANN-01" and (not str(params.get("text") or "").strip() or has_vietnamese(params.get("text", "")))) or (tid == "X-ANN-02" and (not str(params.get("title") or "").strip() or has_vietnamese(params.get("title", "")))):
                 notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese on-screen text omitted"})
                 continue
             retained.append(item)
@@ -1590,5 +1592,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 if has_vietnamese(target[field]):
                     target[field] = ""
                     notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese on-screen text omitted"})
+        if shot.get("technique") == "LAY-01":
+            for side in ("left", "right"):
+                if not str(shot["params"].get("caption_" + side) or "").strip():
+                    shot["params"]["caption_" + side + "_sub"] = ""
+                    notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "empty pair caption omitted"})
     doc["compose_notes"] = notes
     return doc, notes

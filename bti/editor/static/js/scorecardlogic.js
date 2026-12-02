@@ -25,7 +25,7 @@ export function formatMetricValue(m) {
     return `${v.count || 0} nhãn (${v.sub_repeats || 0} lặp tên, ${thing})`;
   }
   if (k === 'borrowed_pictures') {
-    return `${v.count || 0} hình (${comma(v.seconds || 0, 1)} giây, ${comma(Number(v.share || 0) * 100, 1)}%; trống ${comma(v.longest_gap_s || 0, 1)} giây; ${v.under_3s_count || 0} < 3 giây)`;
+    return `${v.count || 0} hình (${comma(v.seconds || 0, 1)} giây, ${comma(Number(v.share || 0) * 100, 1)}%; trống ${comma(v.longest_gap_s || 0, 1)} giây; ${v.under_3s_count || 0} < 3 giây; ${v.unnamed_count || 0} hình chưa có tên)`;
   }
   if (k === 'repeated_regions') {
     const top = (m.items || [])[0];
