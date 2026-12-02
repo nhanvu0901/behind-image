@@ -890,14 +890,34 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                                 avoid_list.append(rn)
                             if len(avoid_list) >= 24:
                                 break
-                        key_dim_floor = float(bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2))
-                        overlay("KEY-01", {
-                            "labels": labels,
-                            "leader": "hairline",
-                            "highlight_parts": True,
-                            "avoid_regions": avoid_list,
-                            "dim_picture_to": key_dim_floor,
-                        }, ov_start, ov_end - ov_start)
+                        from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs, W, H
+                        resolved_cam = [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in cam_for_key]
+                        pose = camera_at(resolved_cam, ov_start)
+                        while labels:
+                            layout_inputs = key_layout_inputs(labels, assets[main], pose, bundle, ov_end - ov_start, avoid_list, project_dir)
+                            positions, _ = key_label_layout(*layout_inputs)
+                            missing = [i for i in range(len(labels)) if i not in positions]
+                            if not missing:
+                                break
+                            anchors = layout_inputs[4]
+                            outside = [i for i in missing if not (0 <= anchors[i][0] < W and 0 <= anchors[i][1] < H)]
+                            # Remove invisible parts first; their geometry may have crowded the others.
+                            missing = outside or missing[:1]
+                            for i in missing:
+                                x, y = anchors[i][:2]
+                                reason = "outside_frame" if not (0 <= x < W and 0 <= y < H) else "no_space"
+                                notes.append({"moment": item["id"], "rule": "C7", "region": labels[i]["ref"], "reason": reason,
+                                              "what": "label %s omitted: %s" % (labels[i]["text"], "part outside frame" if reason == "outside_frame" else "no space inside frame")})
+                            labels = [row for i, row in enumerate(labels) if i not in missing]
+                        if labels:
+                            key_dim_floor = float(bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2))
+                            overlay("KEY-01", {
+                                "labels": labels,
+                                "leader": "hairline",
+                                "highlight_parts": True,
+                                "avoid_regions": avoid_list,
+                                "dim_picture_to": key_dim_floor,
+                            }, ov_start, ov_end - ov_start)
                 elif "number" in intent:
                     data = intent["number"]
                     if len(data["text"]) > 16 or len(data["of"]) > 60:

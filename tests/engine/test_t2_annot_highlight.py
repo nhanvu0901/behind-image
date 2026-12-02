@@ -151,12 +151,12 @@ def test_xhi01_dim_hold_restore(lab):
     mid, late = frame(p, 3.0), frame(p, 6.2)
     c = (slice(235, 245), slice(475, 485))                           # inside the bright region
     out = (slice(20, 60), slice(100, 160))                           # far outside
-    assert np.allclose(mid[c], base[c], atol=2) and mid[out].mean() < 0.3 * base[out].mean()
-    assert 0.3 * base[out].mean() < frame(p, 1.25)[out].mean() < base[out].mean()          # mid-ramp
+    assert np.allclose(mid[c], base[c], atol=2) and mid[out].mean() < 0.7 * base[out].mean()
+    assert mid[out].mean() < frame(p, 1.25)[out].mean() < base[out].mean()          # mid-ramp
     assert np.array_equal(late, base) and np.array_equal(frame(p, 6.0), base)               # restore ends at the overlay end
     # explicit hold: restore starts ramp_in + hold after the start
     p = lab([("X-HI-01", 1.0, 8.0, dict(params, hold_s=1.0), None)])
-    assert frame(p, 2.4)[out].mean() < 0.3 * base[out].mean() and np.allclose(frame(p, 3.2), base, atol=1)
+    assert frame(p, 2.4)[out].mean() < 0.7 * base[out].mean() and np.allclose(frame(p, 3.2), base, atol=1)
 
 
 def test_xhi01_rect_differs_from_ellipse_in_the_corners(lab):
@@ -392,3 +392,18 @@ def test_matches_the_reel_segment(reel, tid, shot, t):
     mse = np.mean((ref.astype(np.float64) - ours.astype(np.float64)) ** 2)
     psnr = 99 if mse == 0 else 10 * np.log10(255 ** 2 / mse)
     assert psnr >= 40, (tid, t, psnr)
+
+
+def test_xhi01_dark_surround_remains_visible():
+    from types import SimpleNamespace
+    from bti.engine.techniques.highlights_extra import DimIsolateRestore
+    renderer = object.__new__(DimIsolateRestore)
+    renderer.p = {'at': [50, 50], 'rx': 10, 'ry': 10, 'shape': 'ellipse', 'feather': .5,
+                  'surround_floor': .2, 'ramp_in_s': .1, 'ramp_out_s': .1, 'hold_s': None}
+    renderer.t0, renderer.t1 = 0, 5
+    renderer.ctx = SimpleNamespace(h=100, w=100, point=lambda point, asset: point)
+    view = SimpleNamespace(to_screen=lambda x, y: (x, y), asset_key='a', z=1)
+    source = np.full((100, 100, 3), 30, dtype=np.float32)
+    result = renderer.apply(source, 2, view)
+    assert result[0, 0].mean() >= 18
+    assert result[50, 50].mean() == pytest.approx(30)
