@@ -42,6 +42,7 @@ VI = {
     "agent_job_running": "Agent đang làm một việc khác cho dự án này (chọn hình, sửa bằng lời, dựng bản nháp hoặc chạy tự động). Chờ xong hoặc bấm Dừng rồi thử lại.",       # join2
     "agy_auth": "agy chưa đăng nhập trong phiên máy đang chạy ứng dụng. Đăng nhập agy một lần rồi thử lại.",
     "agy_rate_limit": "Hạn mức của gói Antigravity đã dùng hết hoặc bị giới hạn. Đợi hết chu kỳ hoặc chọn mô hình khác.",
+    "agy_credit": "Tài khoản Antigravity đã hết hạn mức hoặc số dư. Hãy nạp thêm hoặc chọn mô hình khác.",
     "agy_model": "agy không nhận ra tên mô hình này. Chọn mô hình khác trong danh sách.",
     "agy_error": "agy báo lỗi khi chạy.",
     "agy_no_result": "agy dừng mà không trả kết quả.",
@@ -52,6 +53,7 @@ VI = {
     "claude_missing": "Chưa cài Claude Code (lệnh `claude`) trên máy chủ. Cài Claude Code, đăng nhập một lần bằng lệnh `claude auth login`, rồi thử lại.",
     "claude_auth": "Claude Code trên máy chủ chưa đăng nhập. Hãy đăng nhập một lần trên máy chủ bằng lệnh `claude auth login`, rồi thử lại.",
     "claude_rate_limit": "Hạn mức của gói Claude Code đã dùng hết hoặc bị giới hạn. Đợi hết chu kỳ hoặc chọn agent khác.",
+    "claude_credit": "Tài khoản Claude Code đã hết số dư (credit). Hãy nạp thêm tiền hoặc chọn agent khác.",
     "claude_model": "Claude Code không nhận ra tên mô hình này. Chọn mô hình khác.",
     "claude_config": "Claude Code trên máy chủ không dùng được cho việc này (quá cũ hoặc không chạy được). Chạy `claude update` trên máy chủ rồi thử lại.",
     "claude_outdated": "Claude Code trên máy chủ quá cũ cho mô hình này. Chạy `claude update` trên máy chủ rồi thử lại.",       # the runner's own sentence adds the versions the answer stated

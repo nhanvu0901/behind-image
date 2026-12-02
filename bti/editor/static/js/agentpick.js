@@ -37,12 +37,13 @@ export const setStepAgent = (pid, step, id, doc = null) => putProjectAgent(pid, 
 export const setProjectAgent = (pid, id, doc = null) => putProjectAgent(pid, (rev) => projectBody(id, rev), doc);
 
 let seq = 0;
-export function mountAgentPick(container, { pid, step, scope = null, onChange = null } = {}) {
+export function mountAgentPick(container, { pid, step, scope = null, onChange = null, label: customLabel = null } = {}) {
   let dead = false, busy = false, info = null, doc = null;
   const uid = ++seq;
-  const sel = h('select', { id: `agent-select-${step}-${uid}`, class: 'agent-select', 'data-step': step, 'aria-label': L.label, title: L.titleHint,
+  const labelText = customLabel || L.label;
+  const sel = h('select', { id: `agent-select-${step}-${uid}`, class: 'agent-select', 'data-step': step, 'aria-label': labelText, title: L.titleHint,
     onchange: () => choose(sel.value) });
-  const label = h('label', { class: 'agent-label', for: sel.id, text: L.label + ':', title: L.titleHint });
+  const label = h('label', { class: 'agent-label', for: sel.id, text: labelText + ':', title: L.titleHint });
   const src = h('span', { class: 'agent-source', text: L.loading });
   const whole = h('button', { type: 'button', class: 'small text-btn agent-whole', text: L.whole, title: L.wholeHint, hidden: true, onclick: () => useForProject() });
   const warn = h('div', { class: 'agent-warn hint warn', role: 'status', hidden: true });

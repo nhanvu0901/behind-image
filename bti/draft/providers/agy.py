@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import tempfile
@@ -114,11 +115,17 @@ def reset_seconds(text: str) -> int | None:
     return parse_reset_seconds(text)
 
 
+_CREDIT_RE = re.compile(r"credit balance(?: is)? too low|credit balance|insufficient credit|out of credit|no credit|"
+                        r"payment required|billing[ _-]?hard[ _-]?limit|billing_error|\b402\b", re.I)
+
+
 def classify(text: str) -> tuple[str, str]:
     t = (text or "").lower()
     if any(k in t for k in ("authentication required", "not logged in", "please log in", "login required", "sign in", "unauthenticated", "credentials")):
         return "agy_auth", "agy is not signed in"
-    if any(k in t for k in ("quota", "exhausted", "rate limit", "rate_limit", "429", "resource_exhausted", "too many requests")):
+    if _CREDIT_RE.search(t):
+        return "agy_credit", "the Antigravity account has no credit left"
+    if any(k in t for k in ("quota", "exhausted", "rate limit", "rate_limit", "429", "resource_exhausted", "too many requests", "limit reached")):
         return "agy_rate_limit", "the Antigravity plan quota is used up or calls are limited"
     if "model" in t and any(k in t for k in ("unknown", "not found", "invalid", "unsupported", "not available")):
         return "agy_model", "agy does not know this model"
@@ -293,7 +300,7 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
             if status == "CANCELED":
                 return finish("cancelled")
             if status != "SUCCESS":
-                text = "%s %s %s" % (r.get("error") or "", S.err, S.quota)
+                text = "%s %s %s %s" % (r.get("error") or "", res.response, S.err, S.quota)
                 code, msg = classify(text)
                 if code == "agy_rate_limit":
                     res.retry_after_seconds = reset_seconds(text + " " + res.response)
@@ -321,7 +328,8 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
                 pass
         line = line.strip()
         low = line.lower()
-        if "quota" in low or "429" in low or "resets in" in low or "reset in" in low:      # kept: the reset time is printed there
+        if any(k in low for k in ("quota", "429", "402", "credit", "payment required", "billing", "rate limit", "rate_limit",
+                                  "exhausted", "too many requests", "limit reached", "resets in", "reset in")):
             S.quota = (S.quota + line + "\n")[-4000:]
         if not line.startswith("{") or S.final:
             return
@@ -394,11 +402,12 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
         res.stderr_tail = S.err[-2000:]
         if res.status == "error":
             # the result event can arrive before the reader of stderr has the quota sentence: look again with everything read
-            full = S.err + " " + S.quota
-            if res.error_code in (None, "agy_error") and classify(full)[0] == "agy_rate_limit":
-                res.error_code, res.error_message = classify(full)
+            full = S.err + " " + S.quota + " " + res.response
+            c2, m2 = classify(full)
+            if res.error_code in (None, "agy_error") and c2 in ("agy_rate_limit", "agy_credit"):
+                res.error_code, res.error_message = c2, m2
             if res.error_code == "agy_rate_limit" and res.retry_after_seconds is None:
-                res.retry_after_seconds = reset_seconds(full + " " + res.response)
+                res.retry_after_seconds = reset_seconds(full)
         if tf is not None:
             try:
                 tf.close()

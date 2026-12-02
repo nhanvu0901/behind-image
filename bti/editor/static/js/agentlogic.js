@@ -10,6 +10,7 @@ export const QUOTA_CODES = new Set(['rate_limit', 'agy_rate_limit', 'claude_rate
 export const STEP_SCRIPT = 'script';
 export const STEP_PICKS = 'picks';
 export const STEP_STORYBOARD = 'storyboard';
+export const STEP_REVIEW = 'review';
 
 /** `info` is the answer of GET /api/agents: {agents: [{id, label, model, available, reason}], default, machine_default}. */
 export const agentsOf = (info) => (Array.isArray(info?.agents) ? info.agents.filter((a) => a && typeof a.id === 'string') : []);

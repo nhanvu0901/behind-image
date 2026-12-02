@@ -195,7 +195,7 @@ loop:
 | `storyboard.restore` | edit | `POST /api/projects/{pid}/storyboard/restore` |  |  |  |  | Only when storyboard.json is unreadable. Ready when history/ has a good copy. It is the repair: listed first. |
 | `storyboard.validate` | edit | `GET /api/projects/{pid}` |  |  |  |  | While the storyboard is readable. Always ready; the answer's `issues` are the validation of the saved storyboard. |
 | `storyboard.retime` | edit | `POST /api/projects/{pid}/storyboard/retime` |  |  |  |  | While the storyboard is readable, the voice is done and the storyboard does not fit it (a card, the channel-name beat or the end of the video sits where an earlier voice put it; the opening shot is missing or no longer needed): listed only then. No model and no cost. Moves them to where the voice puts them, puts the opening shot in or takes it out, and applies the identity style again with the project's title (`title.json`) on the channel-name beat; no shot of the model or the owner is changed except the start of the shot after the opening shot. One batch in the change log (undoable: `bti undo` gives back the whole document the batch changed, the shots, the end of the video and the identity). Advances when something can be moved; approving the storyboard and the export are refused (`storyboard_off_voice`) until it is done. |
-| `storyboard.review` | edit | `POST /api/projects/{pid}/draft/review` |  | yes | draft | model: about 10 to 15 minutes plus any repairs | After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed. |
+| `storyboard.review` | edit | `POST /api/projects/{pid}/draft/review` |  | yes | review | model: about 10 to 15 minutes plus any repairs | After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed. |
 | `storyboard.approve` | edit | `POST /api/projects/{pid}/approve` | yes |  |  |  | While the storyboard is not approved (or was edited after). The route refuses while validation errors remain: call storyboard.validate first, and while the storyboard does not fit the voice (`storyboard_off_voice`: call storyboard.retime). Advances. |
 | `storyboard.preview` | edit | `POST /api/projects/{pid}/preview` |  | yes |  |  | While the storyboard is readable. Ready; renders a short clip (a job of a few seconds). |
 | `storyboard.put` | edit | `PUT /api/projects/{pid}/storyboard` |  |  |  |  | While the storyboard is readable. The caller supplies the document (`fill`); base_rev is the current rev. |
@@ -302,6 +302,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `agy_auth` | after_fix | Ask the owner to sign agy in once on the server, then call again. |
 | `agy_busy` | later | Another agent run is in progress: call again when it is finished. |
 | `agy_config` | no | The agy on this machine cannot be used (too old or not running): choose the other agent or use provider auto. |
+| `agy_credit` | after_fix | The Antigravity account has no credit left: top up or choose another agent (PUT /api/projects/{pid}/agent). |
 | `agy_error` | later | Call again, and if it repeats choose the other agent: agy reported an error. |
 | `agy_missing` | no | The agy command is not installed on this machine: choose the other agent (PUT /api/projects/{pid}/agent) or use provider auto. |
 | `agy_model` | after_fix | Choose another model or agent: agy does not know this model. |
@@ -342,6 +343,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `claude_api_key_missing` | after_fix | Ask the owner to put ANTHROPIC_API_KEY in the server .env file, then call again. |
 | `claude_auth` | after_fix | Claude Code is not signed in on the server: the owner must run `claude auth login` there, then call again. |
 | `claude_config` | no | Claude Code on this machine cannot be used (too old or not running): choose the other agent. |
+| `claude_credit` | after_fix | The Claude account has no credit left: top up or choose another agent (PUT /api/projects/{pid}/agent). |
 | `claude_error` | later | Claude Code reported an error: call again; if it repeats choose the other agent. |
 | `claude_missing` | no | Claude Code (the claude command) is not installed on the server: choose the other agent (PUT /api/projects/{pid}/agent). |
 | `claude_model` | after_fix | Use a Claude Code model id of the form claude:<model>@<effort>, or choose an agent. |

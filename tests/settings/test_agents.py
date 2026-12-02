@@ -60,10 +60,11 @@ def test_the_tracked_file_is_the_contract():
                                                            ("argon", "Gemini Orchestrator Argon", "agy:gemini-pro-orchestrator-g1-pro"),
                                                            ("opusmed", "Opus 5.5 Medium", "claude:claude-opus-5-5@medium"),
                                                            ("opusapi", "Opus 5.5 High · API key", "claudeapi:claude-opus-5-5@high"),
-                                                           ("opusmedapi", "Opus 5.5 Medium · API key", "claudeapi:claude-opus-5-5@medium")]
+                                                           ("opusmedapi", "Opus 5.5 Medium · API key", "claudeapi:claude-opus-5-5@medium"),
+                                                           ("neon", "Gemini Orchestrator Neon", "agy:gemini-pro-orchestrator-neon")]
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
-                                                        "storyboard": ["draft", "edit.fast", "edit.deep"], "music": ["music"]}
-    assert c.step_of("edit.deep") == "storyboard" and c.step_of("library.restore") is None
+                                                        "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"]}
+    assert c.step_of("edit.deep") == "storyboard" and c.step_of("review") == "review" and c.step_of("library.restore") is None
 
 
 def test_an_environment_variable_replaces_the_file(mock_agents):
@@ -356,3 +357,23 @@ def test_availability_never_raises(monkeypatch):
     monkeypatch.setattr(models_mod, "agy_models", lambda refresh=False: (_ for _ in ()).throw(RuntimeError("boom")))
     a = {x["id"]: x for x in AG.public_agents()["agents"]}
     assert a["gemini"]["available"] is False and a["gemini"]["reason_code"] == "unreadable"
+
+
+def test_review_step_falls_back_to_picks_when_unset(proj, settings_file):
+    choose(proj, steps={"picks": "opus"})
+    r_review = AG.model_for_project(proj, "review")
+    assert (r_review.agent_id, r_review.model, r_review.source) == ("opus", OPUS_MODEL, "project")
+    choose(proj, steps={"picks": "opus", "review": "neon"})
+    r_neon = AG.model_for_project(proj, "review")
+    assert (r_neon.agent_id, r_neon.model, r_neon.source) == ("neon", "agy:gemini-pro-orchestrator-neon", "step")
+    assert AG.model_for_project(proj, "picks").agent_id == "opus"
+    choose(proj, agent="argon")
+    assert AG.model_for_project(proj, "review").agent_id == "argon"
+    choose(proj)
+    S.set_machine_agent("opusmed")
+    assert AG.model_for_project(proj, "review").agent_id == "opusmed"
+    S.set_machine_agent(None)
+    S.save_model_settings({"picks": "agy:gemini-pro-orchestrator-g1-pro"})
+    assert AG.model_for_project(proj, "review").model == "agy:gemini-pro-orchestrator-g1-pro"
+    S.save_model_settings({"review": "agy:gemini-pro-orchestrator-neon"})
+    assert AG.model_for_project(proj, "review").model == "agy:gemini-pro-orchestrator-neon"
