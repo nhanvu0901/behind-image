@@ -101,6 +101,20 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-02 (night): Arnolfini, caption wrap, name cards, lit KEY-01 parts (owner: "when fixed auto yes deploy and re render")
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:56, exported 02:30). The 12-01 evening video
+  is kept as "(01-12 evening)". Code `b4b04ee` (workers capname on agy, keylit on Codex). Same narration and voice as
+  12-01 evening; new visual script (Opus), review on Orchestrator Neon (2 rounds, 8 moments repaired).
+- Fixed and seen in the frames: long captions wrap to two lines (death mask, triptych, mirror frame, tomb, flax);
+  the Virgin Mary card is drawn (2:46); KEY-01 roundels are lit on a readable dim with clear labels (Crucifixion,
+  Flagellation, Agony; Descent, Entombment, Harrowing, Resurrection); the candle frame is dark but readable.
+- Leftover (accepted by the gate): s_m037, the Léal Souvenir portrait, shows an EMPTY caption strip (no title, no
+  painter). New fault for code: a strip must not be drawn without text.
+- Scorecard 12/16: 4 dims over 30% of the frame height (largest 49.5%), longest stretch without a borrowed picture
+  123 s (limit 120), 3 pointers off their words, 6 asked-for pointers outside the frame.
+- Not fixed in the test sweep: DOC-01 `test_validate_draw_sweep` fails as before (region LINE_1 missing in the
+  fixture; the code was not changed).
+
 ### 2026-12-01 (evening): Arnolfini, the authors' views as "I", viewer review on Orchestrator Neon
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:56, exported 21:17). The morning video is kept
   as "(01-12 morning)". Code `fd2a9e2`. Project `arnolfini-v3`.
