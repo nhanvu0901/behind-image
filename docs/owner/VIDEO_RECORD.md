@@ -101,6 +101,23 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-02 (afternoon): Arnolfini, new narration with views in everyday words, cards held to the scene end
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:50, exported 14:09); the 02-12 night video
+  kept as "(02-12 night)". Code `56a203d`. Narration of 12:21 (`arnolfini-narration-2026-12-02.txt`), auto-approved
+  on the owner's word ("no need for me to duyet auto render"). Script, pictures and storyboard on Opus 5.5 High (the
+  owner first asked Medium for the pictures, then "dung hinh high as well"); review on Orchestrator Neon.
+- **Owner on the 12-02 night video:** "I read ..." is "not human at all"; the rest of the narration "is good and
+  better"; the text explaining a thing in the painting "appears really fast ... I want it to hold until we change the
+  scene". Views may also be said as "this shows", "this can be interpreted" and other common forms.
+- Narration check (mine): no "I read"; opinions mixed (to me, I'd say, it looks as if, can be seen as, for me, I
+  believe, I think, what these clothes do is); the childbirth view keeps the source's "may imply"; the answer rests on
+  his loose hold of her hand.
+- Frames: all eight name cards now last to the end of their shot. Faults: s_m72 (mirror roundels, about 6:20) the
+  "Christ praying" leader runs from above the mirror across the glass to the bottom roundel (the near-side rule did
+  not hold); s_m36 Léal Souvenir again shows an EMPTY caption strip; the same window orange gets a ring twice (s_m87,
+  s_m90). Review leftovers: the empty strip, the window glass cut out of the frame at s_m88, the bed cut off at s_m53.
+- Scorecard 11/16.
+
 ### 2026-12-02 (night): Arnolfini, caption wrap, name cards, lit KEY-01 parts (owner: "when fixed auto yes deploy and re render")
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:56, exported 02:30). The 12-01 evening video
   is kept as "(01-12 evening)". Code `b4b04ee` (workers capname on agy, keylit on Codex). Same narration and voice as
