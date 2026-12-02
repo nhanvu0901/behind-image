@@ -1212,11 +1212,11 @@ def test_key_outside_union_avoid_regions_and_highlight_parts(tmp_path):
         a = r.arts[i]
         box = (left, base - a.cap, left + a.width, base + a.below)
         assert not X._hit(box, obj_box, 0.0), (i, box, obj_box)
-    # highlight_parts keeps labelled part centers near full GREY (120), while distant background dims to ~0.25*120=30.
+    # Labelled parts stay bright and the background uses the shared dim floor.
     img = frame(p, 4.0)
     g = gray(img)
-    assert g[550, 960 - 170] < 40  # labelled parts are dimmed too
-    assert g[1040, 1880] < 40       # distant corner dimmed to ~30
+    assert g[550, 960 - 170] > 115
+    assert g[1040, 1880] == pytest.approx(GREY * X.KEY_DIM_FLOOR, abs=2)
 
 
 def test_key_column_fallback_stacks_non_overlapping_beside_large_object(tmp_path):
@@ -1286,14 +1286,14 @@ def test_num01_highlight_regions_keeps_counted_bright_and_places_text_outside(tm
     assert ink2_x.size > 100 and ink2_x.min() > 696
 
 
-def test_key_large_parts_dim_the_whole_frame_and_hold_camera(tmp_path):
+def test_key_large_parts_stay_lit_and_hold_camera(tmp_path):
     regs = {'BIG': {'x': 1500, 'y': 1100, 'rx': 1000, 'ry': 900}}
     camera = [{'at': {'rel': 0}, 'cx': 1200, 'cy': 1100, 'zoom': 1, 'ease': 'linear'},
               {'at': {'rel': 1}, 'cx': 1800, 'cy': 1100, 'zoom': 1, 'ease': 'linear'}]
     p = make_project(tmp_path, 'KEY-01', {'labels': [lab('Part', 'BIG', at=.5)],
                      'highlight_parts': True, 'dim_picture_to': .2}, camera=camera, picture='right', regions=regs)
     first, later = frame(p, 2.0), frame(p, 4.0)
-    assert gray(first)[540, 1400] < 50
+    assert gray(first)[540, 1400] > 210
     assert np.array_equal(first[300:700, 1050:1100], later[300:700, 1050:1100])
 
 
@@ -1306,3 +1306,42 @@ def test_key_leaders_end_on_their_own_part_centres(tmp_path):
         seg = r.leader_segment(view, r.labels[i], r.arts[i], *positions[i][:2])
         assert seg is not None
         assert seg[2:4] == pytest.approx(X.anchor_of(r.ctx, view, r.labels[i]['ref'])[:2])
+
+
+def test_key_highlights_each_part_only_after_its_label(tmp_path):
+    p = key_project(tmp_path, [lab('First', 'A', 'e', 0.5), lab('Second', 'B', 'e', 3.0)],
+                    highlight_parts=True, dim_picture_to=0.2, leader='none')
+    before = gray(frame(p, 2.0))
+    after = gray(frame(p, 4.0))
+    assert before[240, 560] > GREY * 0.95
+    assert before[540, 960] == pytest.approx(GREY * 0.4, abs=2)
+    assert after[540, 960] > GREY * 0.95
+    assert after[50, 50] == pytest.approx(GREY * 0.4, abs=2)
+
+
+def test_key_never_overlaps_labels_at_frame_edge(tmp_path):
+    labels = [lab('One', [1500, 1600], 'auto', 0.5), lab('Two', [1500, 1600], 'auto', 1.5),
+              lab('Three', [1500, 1600], 'auto', 2.5)]
+    p = key_project(tmp_path, labels)
+    r = renderer(p)
+    positions = r.layout(view_at(p, r.t0), 5.0)
+    boxes = [(left, base-r.arts[i].cap, left+r.arts[i].width, base+r.arts[i].below)
+             for i, (left, base, _) in positions.items()]
+    assert all(not X._hit(a, b, 0) for j, a in enumerate(boxes) for b in boxes[j+1:])
+
+
+def test_key_omits_part_with_centre_outside_frame(tmp_path):
+    p = key_project(tmp_path, [lab('Out', [1500, 1641], 'auto', 0.5)])
+    r = renderer(p)
+    assert not r.layout(view_at(p, r.t0), 3.0)
+
+
+def test_key_pushes_colliding_labels_away_from_frame_edge(tmp_path):
+    labels = [lab('First', [1500, 1620], 'e', .5), lab('Second', [1500, 1620], 'e', 1.5)]
+    p = key_project(tmp_path, labels)
+    r = renderer(p)
+    positions = r.layout(view_at(p, r.t0), 3)
+    assert len(positions) == 2
+    boxes = [(left, base-r.arts[i].cap, left+r.arts[i].width, base+r.arts[i].below)
+             for i, (left, base, _) in positions.items()]
+    assert not X._hit(boxes[0], boxes[1], 0)

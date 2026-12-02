@@ -231,3 +231,51 @@ def test_rule4_no_one_sided_edge_bleed_across_pull_back_and_content_box():
         hi_x = max(0.0, (cx + hw) - 3840.0) * z
         if lo_x > 0.1 or hi_x > 0.1:
             assert abs(lo_x - hi_x) < 0.2
+
+
+def test_key_precheck_omits_each_offscreen_label_with_reason(monkeypatch):
+    from importlib import import_module
+    composer = import_module('bti.compose.composer')
+    keys = [{'at': {'rel': 0}, 'cx': 1920, 'cy': 1000, 'zoom': 1.5, 'ease': 'linear'},
+            {'at': {'rel': 1}, 'cx': 1920, 'cy': 1000, 'zoom': 1.5, 'ease': 'linear'}]
+    monkeypatch.setattr(composer, 'build_main_camera', lambda *args, **kwargs: deepcopy(keys))
+    regions = {
+        'LEFT': {'x': 50, 'y': 1000, 'rx': 10, 'ry': 10},
+        'MID': {'x': 1920, 'y': 1000, 'rx': 10, 'ry': 10},
+        'RIGHT': {'x': 3790, 'y': 1000, 'rx': 10, 'ry': 10},
+    }
+    visual, timing, picks = _make_scene([8], regions=regions)
+    visual['moments'][0].update(show={'region': 'MID'}, say=[{'labels': [
+        {'region': 'LEFT', 'text': 'Left part'},
+        {'region': 'MID', 'text': 'Middle part'},
+        {'region': 'RIGHT', 'text': 'Right part'},
+    ]}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    overlay = next(o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01')
+    refs = {row['ref'] for row in overlay['params']['labels']}
+    omitted = {n.get('region') for n in notes if n.get('reason') == 'outside_frame'}
+    assert omitted
+    assert omitted.isdisjoint(refs)
+    assert omitted | refs == set(regions)
+    assert all('outside' in n['what'] for n in notes if n.get('reason') == 'outside_frame')
+
+
+def test_key_precheck_notes_every_label_without_space(monkeypatch):
+    from bti.engine.techniques import explain_over
+    original_art = explain_over.Art
+    # Oversized text forces a genuinely full frame, exercising the real solver.
+    monkeypatch.setattr(explain_over, 'Art', lambda text, kind, cap, *args: original_art(text, kind, cap * 30, *args))
+    regions = {'CENTRE': {'x': 1920, 'y': 1500, 'rx': 50, 'ry': 50}}
+    visual, timing, picks = _make_scene([8], regions=regions)
+    rows = [{'region': 'CENTRE', 'text': 'WideName%s' % index} for index in range(5)]
+    visual['moments'][0].update(show={'region': 'CENTRE'}, say=[{'labels': rows}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    keys = [o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01']
+    kept = [label['text'] for label in keys[0]['params']['labels']] if keys else []
+    dropped = [n for n in notes if n.get('reason') == 'no_space']
+    assert dropped
+    assert len(kept) + len(dropped) == len(rows)
+    for note in dropped:
+        assert 'no space inside frame' in note['what']
+        assert note['region'] == 'CENTRE'
+        assert any(row['text'] in note['what'] for row in rows if row['text'] not in kept)
