@@ -101,6 +101,28 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-01 (evening): Arnolfini, the authors' views as "I", viewer review on Orchestrator Neon
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:56, exported 21:17). The morning video is kept
+  as "(01-12 morning)". Code `fd2a9e2`. Project `arnolfini-v3`.
+- Narration of 2026-12-01 18:57 (`arnolfini-narration-2026-12-01-v3.txt` on the Desktop), approved by the owner as it
+  stood; every "I" is an opinion the books give (Payne 8, Hodge 1, Brooke-Hitching 1). Known weak points the owner
+  accepted: the childbirth "I" states more than the source's "may imply"; the answer chapter's "I believe this is a
+  memorial" gives no visible reason. Voice 20:04 (match 98.8%).
+- Models: visual script, repairs, music on Opus 5.5 High (Claude Code plan); the viewer review on Gemini Orchestrator
+  Neon (agy), the first real run of the review step on its own model. It worked: 2 rounds, 5 findings, 3 repaired
+  (pair pictures with one caption missing at 3:05 and 3:32, the robe-and-hat shot at 8:16).
+- Leftovers (accepted by the gate the owner enabled): 5:47 the caption of the round-mirror picture is cut at the right
+  edge ("...AT ITS"); 2:46 the Annunciation has no name card (the name is dropped because the word comes too near the
+  end of the sentence). Both are drawing-rule faults for code.
+- Scorecard 13/16: 3 dims over 30% of the frame height (largest 37%, the raised hand at 6:10), 4 pointers off their
+  words, 7 asked-for pointers whose part was outside the frame.
+- My frame check (29 frames): the opening holds the whole painting with the title, the painter's card is on the whole
+  painting; names, the number "10" with the mirror lit, rings on the oranges and the carved monster, dims on the
+  signature, mirror, hand and hands are all right. Faults: the two KEY-01 roundel shots (6:35, 6:44) dim the frame so
+  far that the roundels the labels name are hardly visible; at 8:16 the labels "Green gown" and "Tabard" sit on top of
+  each other at the bottom edge, faint; the candle at 4:27 sits in an almost black frame; the Annunciation at 2:46 is a
+  narrow strip in the middle of a dark frame.
+
 ### 2026-12-01 (night): Arnolfini, new narration with the narrator's "I" — STOPPED before export
 - Narration of 2026-12-01 01:07 (9 chapters, 1,630 words; 10 sentences with "I", 8.0 softeners per 1,000; cold open
   of six sentences in three beats; closing 51 words), approved by the owner ("yes"). Voice done 02:28 (match 98.8%);
