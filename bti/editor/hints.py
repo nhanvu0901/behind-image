@@ -379,7 +379,7 @@ HINTS.update({
     "beats_too_thin": _t("after_fix", "Combine or develop short beats to give the narration room to flow."),
     "opener_repeated": _t("after_fix", "Vary sentence openings and avoid starting with Or."),
     "i_too_few": _t("after_fix", "Use the narrator’s I for the available views, at most ten times."),
-    "closing_too_long": _t("after_fix", "Keep the close to two or three sentences and at most sixty words; give the narrator’s opinion as I, without recap or new history."),
+    "closing_too_long": _t("after_fix", "Keep the close to one or two sentences and at most 40 words, with the last sentence at most 25 words; say the view as I or plainly, without recap or new history."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
 })
 
@@ -393,6 +393,11 @@ HINTS.update({
 HINTS.update({
     "views_none": _t("after_fix", "Add an author's view from the sources if one exists; otherwise use no narrator I."),
     "view_in_ground": _t("after_fix", "Move the view out of the cold open or ground."),
+    "answer_budget_high": _t("after_fix", "Keep the answer chapter budget at most 60 words."),
+    "closing_budget_high": _t("after_fix", "Keep the closing chapter budget at most 40 words."),
+    "answer_too_long": _t("after_fix", "Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again."),
+    "ending_too_long": _t("after_fix", "Keep the answer and close together to 70 to 100 words."),
+    "ending_length": _t("no", "The answer and close are within the 70 to 100 word target."),
     "closing_no_view": _t("after_fix", "Keep a view of the whole picture for the closing."),
     "i_without_view": _t("after_fix", "This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I."),
     "view_unused": _t("after_fix", "Say the listed view as I in a beat citing it, or remove it from the chapter."),

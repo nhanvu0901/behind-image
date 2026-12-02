@@ -1388,3 +1388,6 @@ Object.assign(CODE, { picture_no_caption: 'Hình mượn chưa có chú thích',
 
 // worker capall: borrowed pictures must have names.
 SCORECARD_LABELS.target.borrowed = (minS, maxGap) => `Từ ${minS} giây/hình · trống tối đa ${maxGap} giây · 0 hình chưa có tên`;
+
+// worker endcheck: short ending checks.
+Object.assign(CODE, { answer_too_long: 'Phần trả lời quá dài', ending_too_long: 'Phần kết quá dài', ending_length: 'Độ dài phần kết', answer_budget_high: 'Ngân sách phần trả lời quá cao', closing_budget_high: 'Ngân sách đoạn kết quá cao' });

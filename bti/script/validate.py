@@ -95,6 +95,13 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
     closing = next((c for c in o.chapters if c.role == "closing"), None)
     if views and closing and not views.intersection(closing.facts):
         out.append(issue("warning", "closing_no_view", "The closing has no view in its FACTS; keep one view for it.", chapter=closing.id))
+    if closing:
+        idx = o.chapters.index(closing)
+        if closing.word_budget > 40:
+            out.append(issue("warning", "closing_budget_high", "Keep the closing budget at most 40 words.", chapter=closing.id))
+        if idx and o.chapters[idx - 1].word_budget > 60:
+            answer = o.chapters[idx - 1]
+            out.append(issue("warning", "answer_budget_high", "Keep the answer budget at most 60 words.", chapter=answer.id))
     active_paras: set[str] = set()
     excluded_paras: set[str] = set()
     if brief and "sources" in brief:
@@ -429,12 +436,25 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     if i_sentences < minimum and rows:
         c, b, s = rows[0]
         add('i_too_few', c, b, s, f'Only {i_sentences} sentences use the narrator’s I; use I for the {minimum} available views.', count=i_sentences, minimum=minimum)
-    for c in n.chapters:
-        if c.role == 'closing' and c.beats:
-            text = ' '.join(b.text or '' for b in c.beats)
-            words = count_words(text)
-            if words > 60 or re.search(r'\b\d{4}\b', text):
-                add('closing_too_long', c, c.beats[0], text, 'Make the close two or three sentences, at most sixty words, with the narrator’s opinion as I; no recap or new history.', words=words)
+    for index, c in enumerate(n.chapters):
+        if c.role != 'closing' or not c.beats:
+            continue
+        text = ' '.join(b.text or '' for b in c.beats)
+        words = count_words(text)
+        parts = sentences(text)
+        if words > 40 or len(parts) > 2 or (parts and count_words(parts[-1]) > 25) or re.search(r'\b\d{4}\b', text):
+            add('closing_too_long', c, c.beats[0], text, 'Make the close one or two sentences, at most forty words, with the last sentence at most twenty-five words; say the view as I or as a plain statement, with no recap or new history.', words=words)
+        if index:
+            answer = n.chapters[index - 1]
+            answer_text = ' '.join(b.text or '' for b in answer.beats)
+            answer_words = count_words(answer_text)
+            if answer_words > 60 and answer.beats:
+                add('answer_too_long', answer, answer.beats[0], answer_text, 'Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again.', words=answer_words)
+            ending_words = answer_words + words
+            if ending_words > 100:
+                add('ending_too_long', c, c.beats[0], text, 'Keep the answer and close together to 70 to 100 words.', words=ending_words)
+            elif ending_words >= 70:
+                out.append(issue('info', 'ending_length', f'The answer and close have {ending_words} words.', chapter=c.id, words=ending_words))
     for c in n.chapters:
         for b in c.beats:
             unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))

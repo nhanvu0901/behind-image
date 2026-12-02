@@ -186,17 +186,19 @@ test("pointseq codes have Vietnamese templates", () => {
 
 // worker narrcheck: each narration measure has an actionable Vietnamese sentence.
 test('narration measures have Vietnamese templates', () => {
-  assert.equal(NARRCHECK_CODES.length, 13);
+  assert.equal(NARRCHECK_CODES.length, 15);
   assert.ok(NARRCHECK_CODES.includes("i_in_ground"));
   assert.ok(NARRCHECK_CODES.includes("i_concludes_nothing"));
   assert.ok(NARRCHECK_CODES.includes('i_too_few'));
   assert.ok(NARRCHECK_CODES.includes('closing_too_long'));
+  assert.ok(NARRCHECK_CODES.includes('answer_too_long'));
+  assert.ok(NARRCHECK_CODES.includes('ending_too_long'));
   assert.ok(NARRCHECK_CODES.includes('beats_too_thin'));
   for (const code of NARRCHECK_CODES) {
     const result = issueText({code, beat: 'b0001', sentence: 'Perhaps it could be true.', found: 'six copied words in this sentence'});
     assert.ok(!result.generic, code);
     assert.match(result.text, VI, code);
-    if (!['i_too_few', 'closing_too_long', 'beats_too_thin'].includes(code)) assert.match(result.text, /b0001/, code);
+    if (!['i_too_few', 'closing_too_long', 'answer_too_long', 'ending_too_long', 'beats_too_thin'].includes(code)) assert.match(result.text, /b0001/, code);
   }
 });
 

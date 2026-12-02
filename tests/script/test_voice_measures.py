@@ -116,22 +116,31 @@ def test_narrator_i_counts_sentences_outside_quotes_and_at_word_boundaries():
     assert not any(i['code'] == 'i_too_few' for i in voice_issues(n, o))
 
 
-def test_closing_warns_only_over_sixty_words_or_a_four_digit_year():
+def test_ending_length_boundaries_and_year():
     n = make_narration()
-    closing = n.chapters[-1]
-    closing.role = 'closing'
-    for b in closing.beats:
-        b.text = ''
-    closing.beats[0].text = ' '.join(['word'] * 60)
-    assert not any(i['code'] == 'closing_too_long' for i in voice_issues(n))
-    closing.beats[0].text += ' extra'
-    warning = next(i for i in voice_issues(n) if i['code'] == 'closing_too_long')
-    assert warning['level'] == 'warning' and 'two or three sentences' in warning['message']
-    assert 'no recap or new history' in warning['message']
-    closing.beats[0].text = 'I think this matters in 1434.'
-    assert any(i['code'] == 'closing_too_long' for i in voice_issues(n))
-    closing.role = 'chapter'
-    assert not any(i['code'] == 'closing_too_long' for i in voice_issues(n))
+    answer, close = n.chapters[-2:]
+    close.role = 'closing'
+    for c in (answer, close):
+        for b in c.beats:
+            b.text = ''
+    def codes():
+        return {i['code']: i for i in voice_issues(n)}
+    answer.beats[0].text = ' '.join(['word'] * 60)
+    close.beats[0].text = ' '.join(['Word'] * 20) + '. ' + ' '.join(['Word'] * 20) + '.'
+    assert not {'closing_too_long', 'answer_too_long', 'ending_too_long'} & codes().keys()
+    assert codes()['ending_length']['level'] == 'info'
+    answer.beats[0].text += ' extra'
+    assert codes()['answer_too_long']['level'] == 'warning'
+    assert codes()['ending_too_long']['level'] == 'warning'
+    close.beats[0].text = 'One. Two. Three.'
+    assert 'closing_too_long' in codes()
+    close.beats[0].text = ' '.join(['word'] * 26) + '.'
+    assert 'closing_too_long' in codes()
+    close.beats[0].text = 'The year was 1434.'
+    assert 'closing_too_long' in codes()
+    answer.beats[0].text = 'Short.'
+    close.beats[0].text = 'Short.'
+    assert 'ending_length' not in codes() and 'ending_too_long' not in codes()
 
 
 def test_ground_narrator_i_and_non_conclusion_warn_on_rejected_sentence():

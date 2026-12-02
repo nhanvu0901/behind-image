@@ -8,15 +8,18 @@ def test_replan_gets_whole_catalogue_without_old_subject_table(tmp_path):
     source = Path(__file__).parent / 'fixtures' / 'landscape' / 'media' / 'painting.png'
     p = SimpleNamespace(key='A', file=source, title='Landscape', artist='Artist', year='1800', regions={'TREE': {'box': [.1, .1, .5, .6], 'label': 'Tree'}}, width=100, height=100)
     inp = SimpleNamespace(pdir=tmp_path, painting=p, facts={'f': 'A fact'}, identity={}, details=[],
-                          picks={'main_asset': 'A', 'assets': {'A': {'file': str(source)}, 'B': {'file': str(source), 'caption': 'A town', 'shows': ['town'], 'period': 'then'}, 'C': {'file': str(source), 'caption': 'A river'}}, 'subjects': [{'id': 'old'}], 'beats': {'b1': {'items': [{'asset': 'B'}]}}},
+                          picks={'main_asset': 'A', 'assets': {'A': {'file': str(source)}, 'B': {'file': str(source), 'caption': 'A town', 'title': 'Old town', 'description': 'A town in winter', 'credit': {'source_url': 'https://example.org/town'}, 'shows': ['town'], 'period': 'then'}, 'C': {'file': str(source), 'caption': 'A river'}}, 'subjects': [{'id': 'old'}], 'beats': {'b1': {'items': [{'asset': 'B'}]}}},
                           narration_rev='n', beats=[{'id': 'b1', 'text': 'A town. A river.'}])
     timing = {'words': [{'w': w, 's': i, 'e': i+1} for i, w in enumerate(['A', 'town.', 'A', 'river.'])], 'beats': [{'id': 'b1', 'w0': 0, 'w1': 4}]}
+    from bti.picks.doc import normalize
+    inp.picks = normalize(inp.picks)
     ws = build_plan(inp, timing, root=tmp_path / 'work', instruction='Plan {{CHECK_CMD}}')
     painting = json.loads((ws / 'inputs/painting.json').read_text())
     assert (ws / painting['regions']['TREE']['thumbnail']).is_file()
     catalogue = json.loads((ws / 'inputs/catalogue.json').read_text())
     assert [x['key'] for x in catalogue] == ['B', 'C']
     assert all((ws / x['thumbnail']).is_file() for x in catalogue)
+    assert (catalogue[0]['title'], catalogue[0]['description'], catalogue[0]['source_url'], catalogue[0]['caption']) == ('Old town', 'A town in winter', 'https://example.org/town', 'A town')
     assert catalogue[0]['shows'] == ['town'] and catalogue[0]['period'] == 'then'
     content = (ws / 'inputs/narration.json').read_text()
     assert 'old' not in content and 'already' not in content

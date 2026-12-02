@@ -505,8 +505,16 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
         share = max(1, round(tw / len(chapters)))
         for c in chapters:
             if c.word_budget <= 0:
-                c.word_budget = share
-                res.add("warning", "budget_defaulted", f"chapter {c.id} had no budget; set to {share}", chapter=c.id)
+                index = chapters.index(c)
+                limit = 40 if c.role == "closing" else 60 if index + 1 < len(chapters) and chapters[index + 1].role == "closing" else share
+                c.word_budget = min(share, limit)
+                res.add("warning", "budget_defaulted", f"chapter {c.id} had no budget; set to {c.word_budget}", chapter=c.id)
+    # Keep the ending short without redistributing the removed words.
+    for index, chapter in enumerate(chapters):
+        if chapter.role == "closing":
+            chapter.word_budget = min(chapter.word_budget, 40)
+            if index:
+                chapters[index - 1].word_budget = min(chapters[index - 1].word_budget, 60)
     if not thesis:
         res.add("warning", "no_thesis", "the outline has no THESIS line")
     if not facts:

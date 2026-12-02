@@ -224,10 +224,10 @@ def test_outline_parse():
     assert c["c01"].role == "cold_open" and c["c01"].word_budget == 190 and c["c01"].card is False
     assert c["c01"].purpose == "Open on a puzzle the viewer can see."
     assert c["c01"].facts == ["f01", "f02", "f09"] and c["c01"].show == ["D2", "the inscription above the mirror"]
-    assert c["c02"].word_budget == 1800 and c["c03"].role == "closing" and c["c03"].card is True
+    assert c["c02"].word_budget == 60 and c["c03"].role == "closing" and c["c03"].card is True
     codes = {i["code"] for i in r.issues}
     assert {"unknown_fact", "unknown_source_id"} <= codes
-    assert c["c03"].word_budget > 0 and "budget_defaulted" in codes
+    assert c["c03"].word_budget == 40 and "budget_defaulted" in codes
 
 
 def test_outline_in_fences_and_marker_echo():
@@ -321,3 +321,12 @@ def test_the_shape_check_of_a_document_with_notes():
     assert "notes must be a list" in doc_problem("outline", {**d, "notes": "a string"})
     assert "notes must be a list" in doc_problem("outline", {**d, "notes": [1, 2]})
     assert "at most 5" in doc_problem("outline", {**d, "notes": ["x"] * 6})
+
+
+def test_outline_clamps_only_answer_and_close_budgets():
+    text = "THESIS: T\nCHAPTERS\n## c01 Intro\nBUDGET: 180\n## c02 Answer\nBUDGET: 61\n## c03 Closing\nROLE: closing\nBUDGET: 41\n"
+    r = parse_outline(text)
+    assert r.ok
+    assert [c.word_budget for c in r.outline.chapters] == [180, 60, 40]
+    r = parse_outline(text.replace('BUDGET: 61', 'BUDGET: 30').replace('BUDGET: 41', 'BUDGET: 20'))
+    assert [c.word_budget for c in r.outline.chapters] == [180, 30, 20]

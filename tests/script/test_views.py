@@ -81,3 +81,16 @@ def test_repeated_plain_facts_do_not_count_as_opinion_openings():
     b = n.chapters[-1].beats[0]
     b.text = 'This shows a red cloth. This shows a tree. This shows a room. This shows a window.'
     assert not any(x['code'] == 'view_form_repeated' for x in voice_issues(n, o))
+
+
+def test_ending_outline_budgets_are_warnings_at_limits():
+    o = make_outline()
+    answer, close = o.chapters[-2:]
+    close.role = 'closing'
+    answer.word_budget, close.word_budget = 60, 40
+    assert not {'answer_budget_high', 'closing_budget_high'} & {i['code'] for i in validate_outline(o)}
+    answer.word_budget, close.word_budget = 61, 41
+    issues = {i['code']: i for i in validate_outline(o)}
+    assert issues['answer_budget_high']['chapter'] == answer.id
+    assert issues['closing_budget_high']['chapter'] == close.id
+    assert issues['answer_budget_high']['level'] == issues['closing_budget_high']['level'] == 'warning'

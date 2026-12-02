@@ -187,6 +187,8 @@ def _asset(a: Any) -> dict | None:
     out = {"file": _s(a["file"]), "kind": "video" if a.get("kind") == "video" else "image", "title": _s(a.get("title")),
            "artist": _s(a.get("artist")), "year": _s(a.get("year")), "width": _int(a.get("width")),
            "height": _int(a.get("height")), "credit": credit, "regions": regions}
+    if isinstance(a.get("description"), str) and a["description"]:
+        out["description"] = a["description"]
     if isinstance(a.get("caption"), str) and a["caption"]:
         out["caption"] = a["caption"]
     # mapnames: map coordinates and failed lookups belong to this pool record.

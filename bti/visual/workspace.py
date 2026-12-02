@@ -56,6 +56,8 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
         except (images.ImageError, KeyError, OSError):
             thumb = None
         catalogue.append({'key': key, 'thumbnail': thumb, 'caption': asset.get('caption', ''),
+                          'title': asset.get('title', ''), 'description': asset.get('description', ''),
+                          'source_url': asset.get('source_url') or asset.get('credit', {}).get('source_url', ''),
                           'shows': [subject_names.get(i, i) for i in asset.get('shows', [])], 'period': asset.get('period')})
     _json(root / 'inputs/catalogue.json', catalogue)
     words = timing['words']
