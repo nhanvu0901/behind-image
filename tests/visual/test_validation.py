@@ -239,3 +239,27 @@ def test_person_can_be_introduced_over_whole_painting():
     doc['cast'][0].update(kind='person', name='river', strip=True)
     doc['moments'][0].update(show={'whole': True}, about='river', say=[{'intro': 'river', 'word': 1}])
     assert not [i for i in validate(doc, timing()) if i.get('rule') in ('V3', 'V5')]
+
+
+def test_borrowed_pool_picture_requires_plan_caption_or_intro():
+    doc = valid()
+    doc['moments'][0]['show'] = {'picture': 'pic'}
+    picks = {'main_asset': 'main', 'assets': {'main': {}, 'pic': {'title': 'A woven tapestry'}}}
+    assert any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks))
+    doc['captions'] = {'pic': 'A woven tapestry'}
+    assert not any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks))
+    picks['assets']['pic']['title'] = 'gallerix.org'
+    assert any(i.get('code') == 'picture_unnameable' for i in validate(doc, timing(), picks))
+
+
+def test_borrowed_intro_card_names_picture_and_bad_caption_is_refused():
+    doc = valid()
+    doc['moments'][0].update(show={'picture': 'pic'}, say=[{'intro': 'river', 'word': 1}])
+    doc['cast'][0].update(kind='person', strip=True, shown_by=[{'picture': 'pic'}])
+    picks = {'main_asset': 'main', 'assets': {'main': {}, 'pic': {'title': 'A woven tapestry'}}}
+    assert not any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks))
+    doc['moments'][0]['say'] = []
+    for value in ('gallerix.org', 'image.jpg', 'pic'):
+        doc['captions'] = {'pic': value}
+        errors = [i for i in validate(doc, timing(), picks) if i.get('code') == 'picture_no_caption']
+        assert errors and 'source page' in errors[0]['message']

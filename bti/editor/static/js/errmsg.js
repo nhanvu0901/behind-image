@@ -1120,3 +1120,6 @@ for (const stage of ['draft', 'picks', 'title', 'script', 'settings', 'export'])
   if (STAGE_CODES[stage]) Object.assign(STAGE_CODES[stage], REVIEWMODEL_CODES);
 }
 for (const [k, v] of Object.entries(REVIEWMODEL_CODES)) BY_CODE_HTTP[k] = () => v;
+
+// worker capall: visual plan picture captions.
+Object.assign(BUILD, { picture_no_caption: () => 'Hình mượn chưa có chú thích. Hãy viết chú thích từ thông tin của hình.', picture_unnameable: () => 'Hình mượn thiếu thông tin để đặt tên. Hãy chọn hoặc tìm hình khác.' });

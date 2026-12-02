@@ -1382,3 +1382,9 @@ AGENT_LABELS.reviewStep = 'Xem thử';
 Object.assign(CODE, { i_bookish: 'Cách nói quá sách vở', view_form_repeated: 'Lặp cách mở nhận định' });
 // worker cardhold: pointer hidden by a strip.
 SCORECARD_LABELS.pointerReason.under_strip = 'Vùng cần chỉ nằm dưới dải chữ.';
+
+// worker capall: visual plan picture captions.
+Object.assign(CODE, { picture_no_caption: 'Hình mượn chưa có chú thích', picture_unnameable: 'Hình mượn thiếu thông tin để đặt tên' });
+
+// worker capall: borrowed pictures must have names.
+SCORECARD_LABELS.target.borrowed = (minS, maxGap) => `Từ ${minS} giây/hình · trống tối đa ${maxGap} giây · 0 hình chưa có tên`;

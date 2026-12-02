@@ -69,4 +69,4 @@ def test_only_actionable_omission_reasons_are_counted_and_split():
     sb = {'shots': [], 'compose_notes': [{'moment': 'm', 'region': str(i), 'reason': reason} for i, reason in enumerate(reasons)]}
     metric = {m['key']: m for m in pointer_metrics(sb, visual, timing, {})}['pointers_asked_vs_drawn']
     assert metric['value'] == 5 and not metric['ok']
-    assert metric['split'] == {reason: 1 for reason in sorted(reasons[:-1])}
+    assert metric['split'] == {**{reason: 1 for reason in sorted(reasons[:-1])}, 'under_strip': 0}

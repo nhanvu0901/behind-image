@@ -409,12 +409,26 @@ def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
         if not asset:
             continue
         dur = sp[1] - sp[0]
+        overlays = c.shots[i].get("overlays") or []
+        named = any((o.get("technique") == "X-ANN-01" and str((o.get("params") or {}).get("text") or "").strip()) or (o.get("technique") == "X-ANN-02" and str((o.get("params") or {}).get("title") or "").strip()) for o in overlays)
+        shot = c.shots[i]
+        if shot.get("technique") == "MAP-01":
+            named = any(str(place.get("name") or "").strip() for place in (shot.get("params") or {}).get("places", []))
+        missing_count = int(not bool(named))
+        if shot.get("technique") == "LAY-01":
+            missing_count = sum(
+                1 for side in ("left", "right")
+                if (shot.get("slots") or {}).get(side, {}).get("asset") not in (None, main)
+                and not str((shot.get("params") or {}).get("caption_" + side) or "").strip()
+            )
         items.append({
             "shot": c.sid(i),
             "time": round(sp[0], 2),
             "end": round(sp[1], 2),
             "duration": round(dur, 2),
             "asset": asset,
+            "unnamed": missing_count > 0,
+            "unnamed_count": missing_count,
             "under_3s": dur < min_s - 1e-6,
         })
     total_borrowed = sum(x["duration"] for x in items)
@@ -431,7 +445,8 @@ def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
         gaps.append((end_t - cursor, cursor, end_t))
     longest, g0, g1 = max(gaps, key=lambda g: g[0]) if gaps else (0.0, 0.0, 0.0)
     under_3s = [it for it in items if it["under_3s"]]
-    ok = (len(under_3s) == 0) and (longest <= max_gap_s)
+    unnamed = sum(it["unnamed_count"] for it in items)
+    ok = (len(under_3s) == 0) and (longest <= max_gap_s) and unnamed == 0
     return {
         "key": "borrowed_pictures",
         "value": {
@@ -442,8 +457,9 @@ def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
             "longest_gap_from": round(g0, 1),
             "longest_gap_to": round(g1, 1),
             "under_3s_count": len(under_3s),
+            "unnamed_count": unnamed,
         },
-        "target": {"min_s": min_s, "max_gap_s": max_gap_s, "under_3s": 0},
+        "target": {"min_s": min_s, "max_gap_s": max_gap_s, "under_3s": 0, "unnamed": 0},
         "ok": ok,
         "items": items,
     }

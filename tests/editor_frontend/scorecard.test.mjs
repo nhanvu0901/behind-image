@@ -141,3 +141,9 @@ test('pointer scorecard rows show Vietnamese counts and omission reasons', () =>
   assert.match(row.valueText, /2 yêu cầu, 1 đã vẽ/);
   assert.match(row.detail, /Vùng nằm ngoài khung hình/);
 });
+
+test('borrowed picture row shows how many pictures lack names', () => {
+  const metric = { key: 'borrowed_pictures', value: { count: 4, unnamed_count: 2 }, target: { min_s: 3, max_gap_s: 120 } };
+  assert.match(formatMetricValue(metric), /2 hình chưa có tên/);
+  assert.match(formatMetricTarget(metric), /0 hình chưa có tên/);
+});

@@ -331,9 +331,15 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
             simulated['assets'][key]['regions'].pop(name, None)
         for op in additions:
             simulated['assets'][key]['regions'][op['region']] = op
+        caption_ops = [{'op': 'set_caption', 'asset': k, 'caption': v} for k, v in (visual.get('captions') or {}).items() if k in simulated['assets'] and simulated['assets'][k].get('caption') != v]
+        for op in caption_ops:
+            simulated['assets'][op['asset']]['caption'] = op['caption']
         issues = check.validate(visual, timing, simulated, facts=inp.facts)
         if any(i.get('level') != 'review' for i in issues):
             raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
+        if caption_ops:
+            writer.send(caption_ops, 'Agent viết kịch bản hình: chú thích ảnh')
+            current = doc.load_or_new(pdir)
         proj = projection.project(visual, timing, key)
         ops = projection.operations(proj)
         if removed:

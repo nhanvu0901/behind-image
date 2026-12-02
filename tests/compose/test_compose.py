@@ -476,7 +476,7 @@ def test_map_labels_follow_route_when_speech_mentions_origin_last():
 
 def test_vietnamese_key_label_is_removed_without_invalidating_remaining_labels():
     visual, timing, picks = fixture('landscape')
-    visual['moments'][0]['say'] = [{'labels': [{'region': 'VILLAGE', 'text': 'Ngôi làng'},
+    visual['moments'][0]['say'] = [{'labels': [{'region': 'VILLAGE', 'text': 'Người làng'},
                                                  {'region': 'RIVER', 'text': 'River'}]}]
     sb, notes = compose(visual, timing, picks, {'id': 'gae'})
     ov = next(o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01')
@@ -878,3 +878,27 @@ def test_far_side_layout_adds_a_composer_note(monkeypatch):
     sb, notes = compose(visual, timing, picks, {'id': 'gae'})
     assert any(o['technique'] == 'KEY-01' for o in sb['shots'][0]['overlays'])
     assert any(n.get('reason') == 'far_side' and n.get('region') == 'VILLAGE' for n in notes)
+
+
+def test_pair_caption_guard_drops_empty_text_and_keeps_other_caption():
+    visual, timing, picks = fixture("landscape")
+    for key, caption in (("B", "Chú thích"), ("C", "Woven tapestry")):
+        picks["assets"][key] = {"file": key + ".png", "kind": "image", "width": 400, "height": 300, "caption": caption}
+    visual["moments"][0]["show"] = {"pair": [{"picture": "B"}, {"picture": "C"}]}
+    visual["moments"][1]["show"] = visual["moments"][0]["show"]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["params"]["caption_left"] == ""
+    assert shot["params"]["caption_right"] == "Woven tapestry"
+    assert any("omitted" in n["what"] for n in notes)
+
+
+def test_locked_empty_strip_is_omitted_with_note():
+    visual, timing, picks = fixture("landscape")
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot = sb["shots"][0]
+    shot["locked"] = True
+    shot["overlays"] = [{"id": "empty", "technique": "X-ANN-02", "params": {"title": "", "artist_year": ""}, "start": {"t": 0}, "dur": 3}]
+    result, notes = compose(visual, timing, picks, {"id": "gae"}, sb)
+    assert not any(o.get("id") == "empty" for s in result["shots"] for o in s.get("overlays", []))
+    assert any("omitted" in n["what"] for n in notes)

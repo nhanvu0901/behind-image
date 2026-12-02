@@ -234,6 +234,32 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             for ref in refs:
                 if ('region' in ref and ref['region'] not in main_regions) or ('picture' in ref and ref['picture'] not in assets):
                     issue('V3', mid, f"{mid}: show an existing painting region or pool picture.")
+        if picks is not None:
+            from bti.picks.doc import caption_valid
+            from bti.compose.text_guard import has_vietnamese
+            refs = [show, *show.get("pair", [])]
+            for ref in refs:
+                key = ref.get("picture")
+                if not key or key == main or key not in assets:
+                    continue
+                asset = assets[key]
+                intro = any(
+                    (subject := members.get(intent.get("intro"), {})).get("strip")
+                    and (subject.get("kind") in ("person", "place", "work")
+                         or (subject.get("kind") == "thing" and subject.get("term") is True))
+                    and not has_vietnamese(subject.get("name", ""))
+                    and {"picture": key} in subject.get("shown_by", [])
+                    for intent in m.get("say", [])
+                )
+                if intro:
+                    continue
+                evidence = [asset.get("title"), asset.get("description"), asset.get("caption")]
+                if not any(caption_valid(v, key) for v in evidence):
+                    issue("V3", mid, f"{mid}: picture {key} has no descriptive record; choose another picture or request one.", code="picture_unnameable", args={"asset": key})
+                    continue
+                caption = (doc.get("captions") or {}).get(key) or asset.get("caption")
+                if not caption_valid(caption, key) or forbidden_text(caption) or has_vietnamese(caption):
+                    issue("V3", mid, f"{mid}: write a short, plain English caption for picture {key} in captions, using only its record title, description or source page; never use a file name, site name or guess.", code="picture_no_caption", args={"asset": key})
         member = members.get(about)
         if about is not None and member is None:
             issue("V3", mid, f"{mid}: use a cast id for about or null.")

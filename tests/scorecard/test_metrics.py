@@ -188,6 +188,12 @@ def test_compute_metrics_legacy_storyboard_all_twelve_metrics(tmp_path: Path):
     assert m["borrowed_pictures"]["ok"] is False
     assert m["borrowed_pictures"]["value"]["count"] == 1
     assert m["borrowed_pictures"]["value"]["under_3s_count"] == 1
+    assert m["borrowed_pictures"]["value"]["unnamed_count"] == 1
+    # An intro card names the picture even without its own caption strip.
+    sb["shots"][3]["overlays"] = [{"technique": "X-ANN-01", "params": {"text": "Philip the Good"}}]
+    _write_json(pdir / "storyboard.json", sb)
+    named = _metric_map(compute_metrics(pdir))["borrowed_pictures"]
+    assert named["value"]["unnamed_count"] == 0
 
     # s03 is 2.0 s non-program shot (< 2.5 s)
     assert m["short_shots"]["ok"] is False
@@ -351,3 +357,24 @@ def test_shot_floors_come_from_compose_even_if_old_quality_values_exist(tmp_path
         'quality': {'short_shot_min_s': 1, 'borrowed_min_s': 2}})
     targets = load_targets('sample', tmp_path)
     assert targets['short_shot_min_s'] == 4 and targets['borrowed_min_s'] == 6
+
+
+def test_borrowed_pair_counts_each_missing_caption_and_intro_counts_as_named(tmp_path):
+    from bti.engine import registry
+    from bti.scorecard.metrics import _ctx_for, _metric_borrowed_pictures
+
+    sb = {'assets': {'main': {}, 'a': {}, 'b': {}}, 'end': {'t': 10}, 'shots': [
+        {'id': 'pair', 'start': {'t': 0}, 'technique': 'LAY-01',
+         'slots': {'left': {'asset': 'a'}, 'right': {'asset': 'b'}},
+         'params': {'caption_left': 'Tapestry', 'caption_right': ''}, 'overlays': []},
+        {'id': 'intro', 'start': {'t': 5}, 'technique': 'X-LAY-01',
+         'slots': {'image': {'asset': 'a'}}, 'params': {},
+         'overlays': [{'technique': 'X-ANN-01', 'params': {'text': 'Philip the Good'}}]},
+    ]}
+    ctx = _ctx_for(tmp_path, sb, {'duration': 10, 'words': []}, registry.load_bundle('gae'))
+    metric = _metric_borrowed_pictures(ctx, 'main', load_targets('gae'))
+    assert metric['value']['unnamed_count'] == 1
+    assert metric['items'][1]['unnamed'] is False
+    sb['shots'][0]['params']['caption_left'] = ''
+    ctx = _ctx_for(tmp_path, sb, {'duration': 10, 'words': []}, registry.load_bundle('gae'))
+    assert _metric_borrowed_pictures(ctx, 'main', load_targets('gae'))['value']['unnamed_count'] == 2
