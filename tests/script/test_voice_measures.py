@@ -98,7 +98,7 @@ def test_narrator_i_counts_sentences_outside_quotes_and_at_word_boundaries():
         for b in c.beats:
             b.text = ''
     b = n.chapters[0].beats[0]
-    b.text = 'I think so. I believe so. My view holds. Me too. I\'m here. "I agree. I see." The image is mine.'
+    b.text = 'I think so. I believe so. "I agree. I see." The image is mine.'
     from script_helpers import make_outline
     from bti.script.store import Fact
     o = make_outline()
@@ -108,8 +108,8 @@ def test_narrator_i_counts_sentences_outside_quotes_and_at_word_boundaries():
         o.chapters[-1].facts.append(fid)
     issues = voice_issues(n, o)
     warning = next(i for i in issues if i['code'] == 'i_too_few')
-    assert warning['level'] == 'warning' and warning['count'] == 5
-    assert warning['minimum'] == 6
+    assert warning['level'] == 'warning' and warning['count'] == 2
+    assert warning['minimum'] == 3
     from bti.auto_run.checks import TOLERATED
     assert {'i_too_few', 'closing_too_long', 'i_in_ground', 'i_concludes_nothing'} <= TOLERATED['narration']
     b.text += ' I\'ve noticed this.'

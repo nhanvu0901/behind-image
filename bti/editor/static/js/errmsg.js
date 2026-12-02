@@ -1061,6 +1061,12 @@ Object.assign(NARRCHECK_SENTENCES, {
   i_concludes_nothing: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi mà không đưa ra kết luận: “${i.sentence || ''}”. Hãy nêu một nhận định rõ ràng.`,
 });
 
+// worker cardhold: conversational opinion warnings.
+Object.assign(NARRCHECK_SENTENCES, {
+  i_bookish: (i) => `Dòng ${w(i.beat)} dùng cách nói quá sách vở. Hãy viết lại dòng này như lời nói tự nhiên.`,
+  view_form_repeated: (i) => `Dòng ${w(i.beat)} mở bằng “${i.form || ''}” lần thứ ${i.count ?? 0}. Hãy đổi cách nói ở dòng này.`,
+});
+
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
 
@@ -1099,7 +1105,7 @@ const VIEWFACT_SENTENCES = {
   view_in_ground: (i) => `Nhận định ${w(i.fact)} nằm trong phần mở đầu hoặc bối cảnh ${w(i.chapter)}. Hãy chuyển sang chương khác.`,
   closing_no_view: () => 'Đoạn kết chưa có nhận định trong danh sách dữ kiện. Hãy dành một nhận định cho đoạn kết.',
   i_without_view: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi cho một ý không có nhận định tương ứng trong bảng dữ kiện. Hãy kể một nhận định trong bảng hoặc kể rõ sự việc mà không dùng ngôi tôi.`,
-  view_unused: (i) => `Nhận định ${w(i.fact)} đã được đưa vào dàn ý nhưng chưa có câu dùng ngôi tôi nhắc đến.`,
+  view_unused: (i) => `Nhận định ${w(i.fact)} đã được đưa vào dàn ý nhưng chưa có dòng nào dẫn đến.`,
   i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi cho ${i.minimum ?? 0} nhận định có trong dàn ý.`,
 };
 export const VIEWFACT_CODES = Object.keys(VIEWFACT_SENTENCES);

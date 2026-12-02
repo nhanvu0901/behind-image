@@ -660,7 +660,7 @@ def test_late_intro_float_boundary_still_places_overlay():
     shot = next(s for s in sb["shots"] if s.get("moment") == "m2")
     strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
     assert len(strips) == 1
-    assert strips[0]["start"]["t"] == pytest.approx(168.3261)
+    assert strips[0]["start"]["t"] == pytest.approx(164.1594)
     assert strips[0]["dur"] >= 2.099
 
 
@@ -683,7 +683,7 @@ def test_late_intro_starts_earlier_in_sentence_when_next_shot_is_different_and_p
     strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
     assert len(strips) == 1
     assert 5.0 - 1e-6 <= strips[0]["start"]["t"] < 11.3
-    assert strips[0]["dur"] == pytest.approx(2.1, abs=1e-3)
+    assert strips[0]["start"]["t"] + strips[0]["dur"] == pytest.approx(12.0, abs=1e-3)
     assert any(n["rule"] == "C4" and n["moment"] == "m2" and "started earlier" in n["what"] for n in notes)
 
 
@@ -734,6 +734,7 @@ def test_late_intro_continues_into_next_shot_with_same_subject_and_validates():
     timing["words"][17]["e"] = 15.0
     timing["beats"][1]["end"] = 12.0
     timing["beats"][2].update(start=12.0, end=15.0)
+    timing["words"][10]["w"] = "word."
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     s2 = next(s for s in sb["shots"] if s.get("moment") == "m2")
     s3 = next(s for s in sb["shots"] if s.get("moment") == "m3")
@@ -743,7 +744,7 @@ def test_late_intro_continues_into_next_shot_with_same_subject_and_validates():
     assert o2["params"]["fade_out_s"] == 0.0
     assert o3["start"]["t"] == pytest.approx(s3["start"]["t"])
     assert o3["params"]["pop_in_s"] == 0.0
-    assert o2["dur"] + o3["dur"] == pytest.approx(2.1, abs=1e-2)
+    assert o2["dur"] + o3["dur"] == pytest.approx(15.0 - 11.3, abs=1e-2)
     assert any(n["rule"] == "C4" and n["moment"] == "m2" and "continued into next shot" in n["what"] for n in notes)
     issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
     assert not [i for i in issues if i["level"] == "error"]
@@ -785,3 +786,95 @@ def test_compose_frames_narrow_borrowed_picture_and_matching_region():
     assert shot_reg["slots"]["image"].get("region") == "VIRGIN_MARY"
     assert shot_reg["params"]["camera"][0]["zoom"] > 1080.0 / 5065.0
     assert any(n["rule"] == "C3" and "VIRGIN_MARY" in n["what"] for n in notes)
+
+
+def test_main_picture_intro_holds_to_end_of_shot():
+    visual, timing, picks = fixture('landscape')
+    extend_first_shot(visual, timing)
+    visual['cast'][0].update(kind='person', name='Village', strip=True, sub='')
+    visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 1}])
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    shot, following = sb['shots'][:2]
+    strip = next(o for o in shot['overlays'] if o['technique'] == 'X-ANN-01')
+    assert strip['start']['t'] + strip['dur'] == pytest.approx(following['start']['t'], abs=0.001)
+
+
+def test_pointer_can_share_strip_when_above_it(monkeypatch):
+    import importlib
+    module = importlib.import_module('bti.compose.composer')
+    visual, timing, picks = fixture('landscape')
+    extend_first_shot(visual, timing)
+    visual['cast'][0].update(kind='place', name='Village', strip=True, sub='')
+    picks['assets']['A']['regions']['VILLAGE'].update(x=200, y=100, rx=5, ry=5)
+    visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 0}, {'point': [{'region': 'VILLAGE', 'word': 1}]}])
+    monkeypatch.setattr(module, 'ensure_no_one_sided_edge', lambda keys, box: (keys, False))
+    monkeypatch.setattr(module, 'build_main_camera', lambda *a, **k: [{'at': {'rel': 0}, 'cx': 200, 'cy': 150, 'zoom': 1, 'ease': 'linear'}, {'at': {'rel': 1}, 'cx': 200, 'cy': 150, 'zoom': 1, 'ease': 'linear'}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    overlays = sb['shots'][0]['overlays']
+    assert any(o['technique'] == 'X-ANN-01' for o in overlays)
+    assert any(o['technique'] == 'AN-01' for o in overlays)
+    assert not any(n.get('reason') == 'under_strip' for n in notes)
+
+
+def test_pointer_under_strip_is_omitted_with_reason(monkeypatch):
+    import importlib
+    module = importlib.import_module('bti.compose.composer')
+    visual, timing, picks = fixture('landscape')
+    extend_first_shot(visual, timing)
+    visual['cast'][0].update(kind='place', name='Village', strip=True, sub='')
+    picks['assets']['A']['regions']['VILLAGE'].update(x=200, y=100, rx=5, ry=5)
+    visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 0}, {'point': [{'region': 'VILLAGE', 'word': 1}]}])
+    monkeypatch.setattr(module, 'ensure_no_one_sided_edge', lambda keys, box: (keys, False))
+    monkeypatch.setattr(module, 'build_main_camera', lambda *a, **k: [{'at': {'rel': 0}, 'cx': 200, 'cy': -250, 'zoom': 1, 'ease': 'linear'}, {'at': {'rel': 1}, 'cx': 200, 'cy': -250, 'zoom': 1, 'ease': 'linear'}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(o['technique'] == 'X-ANN-01' for o in sb['shots'][0]['overlays'])
+    assert not any(o['technique'] in ('AN-01', 'X-HI-01') for o in sb['shots'][0]['overlays'])
+    assert any(n.get('reason') == 'under_strip' for n in notes)
+
+
+def test_intro_continues_when_sentence_start_is_under_three_seconds():
+    visual, timing, picks = _late_word_fixture(next_show={'picture': 'EXT'}, same_subject_about='virgin_mary')
+    visual['cast'][0]['shown_by'] = [{'region': 'VILLAGE'}, {'picture': 'EXT'}]
+    visual['moments'][1]['show'] = {'region': 'VILLAGE'}
+    for idx in range(6, 12):
+        timing['words'][idx]['s'] = 5.0 + (idx - 6) * 0.5
+        timing['words'][idx]['e'] = timing['words'][idx]['s'] + 0.4
+    timing['words'][9]['w'] = 'word.'
+    timing['words'][10].update(s=9.5, e=9.9)
+    timing['words'][11].update(s=11.3, e=11.9)
+    for idx in range(12, 18):
+        timing['words'][idx].update(s=12.0 + (idx - 12) * 0.4, e=12.35 + (idx - 12) * 0.4)
+    timing['words'][17]['e'] = 15.0
+    timing['beats'][1]['end'] = 12.0
+    timing['beats'][2].update(start=12.0, end=15.0)
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    s2 = next(s for s in sb['shots'] if s.get('moment') == 'm2')
+    s3 = next(s for s in sb['shots'] if s.get('moment') == 'm3')
+    a = next(o for o in s2['overlays'] if o['technique'] == 'X-ANN-01')
+    b = next(o for o in s3['overlays'] if o['technique'] == 'X-ANN-01')
+    assert a['start']['t'] == pytest.approx(9.5)
+    assert b['start']['t'] + b['dur'] == pytest.approx(15.0)
+
+
+def test_strip_overlap_checks_the_continuous_camera_path():
+    from bti.compose.composer import _screen_y_extrema
+    low, high = _screen_y_extrema(1000.0, 0.0, 1.0, 500.0, 2.0)
+    assert low == pytest.approx(1540.0)
+    assert high > 1595.0
+
+
+def test_far_side_layout_adds_a_composer_note(monkeypatch):
+    from types import SimpleNamespace
+    from bti.engine.techniques import explain_over
+    visual, timing, picks = fixture('landscape')
+    extend_first_shot(visual, timing)
+    visual['moments'][0].update(show={'whole': True}, say=[{'labels': [{'region': 'VILLAGE', 'text': 'Village'}]}])
+    def layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, project_dir=None):
+        art = SimpleNamespace(width=100, cap=26, below=7)
+        anchors = {0: (1300, 540, 20, 20)}
+        return (labels, [art], [0], {0: 'e'}, anchors, (1280, 520, 1320, 560),
+                [(300, 510, 1700, 570), (1320, 500, 1600, 580)], duration)
+    monkeypatch.setattr(explain_over, 'key_layout_inputs', layout_inputs)
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(o['technique'] == 'KEY-01' for o in sb['shots'][0]['overlays'])
+    assert any(n.get('reason') == 'far_side' and n.get('region') == 'VILLAGE' for n in notes)

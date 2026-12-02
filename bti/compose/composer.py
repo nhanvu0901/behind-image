@@ -88,6 +88,19 @@ def _ring_times_for_dur(dur: float, def_draw: float, def_fade: float, min_s: flo
     return draw, fade, hold
 
 
+def _screen_y_extrema(y, cy0, z0, cy1, z1):
+    """Exact screen-y bounds between two poses on one monotone camera segment."""
+    delta = cy1 - cy0
+    log_ratio = math.log(z1 / z0)
+    points = [0.0, 1.0]
+    if abs(delta) > 1e-12 and abs(log_ratio) > 1e-12:
+        critical = (y - cy0 - delta / log_ratio) / delta
+        if 0.0 < critical < 1.0:
+            points.append(critical)
+    values = [540.0 + (y - cy0 - delta * t) * z0 * math.exp(log_ratio * t) for t in points]
+    return min(values), max(values)
+
+
 def _number_room(rbox, pose, w_px: float = 1920.0, h_px: float = 1080.0):
     """Return (inside_frame, size_share, left_avail, right_avail, top_avail, bot_avail) for a counted region."""
     inside = box_inside_frame(rbox, *pose, tol=0)[0]
@@ -940,14 +953,15 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                         continue
                     text, sub = subject["name"], safe_sub(subject, item["id"])
                     required = min(config["strip_max_s"], config["strip_line_min_s"] + config["strip_extra_word_s"] * max(0, max(len(text.split()), len(sub.split())) - config["strip_base_words"]))
+                    sent_w0, _ = sentence_for_word(timing, intent["word"])
+                    earliest_at = max(start, float(words[sent_w0]["s"]))
                     rem_from_word = end - spoken_at
-                    if rem_from_word + 1e-6 >= required:
-                        at = spoken_at
-                        duration = end - at if key != main else min(end - at, max(config["strip_main_s"], required))
-                        overlay("X-ANN-01", {"text": text, "sub": sub}, at, duration)
+                    if rem_from_word + 1e-6 >= max(config["strip_main_s"], required):
+                        overlay("X-ANN-01", {"text": text, "sub": sub}, spoken_at, end - spoken_at)
+                    elif end - earliest_at + 1e-6 >= max(config["strip_main_s"], required):
+                        overlay("X-ANN-01", {"text": text, "sub": sub}, earliest_at, end - earliest_at)
+                        notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s started earlier in the sentence to fit its minimum time" % intent["intro"]})
                     else:
-                        sent_w0, _ = sentence_for_word(timing, intent["word"])
-                        earliest_at = max(start, float(words[sent_w0]["s"]))
                         has_next_same = False
                         next_entry = None
                         next_end = end
@@ -960,43 +974,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                                     entries[i + 2]["start"] if i + 2 < len(entries) else timing["duration"],
                                     cand_next.get("_segment_end", timing["duration"]),
                                 )
-                        if has_next_same and next_end - spoken_at + 1e-6 >= required:
-                            target_end = min(next_end, spoken_at + required)
-                            if end - spoken_at > 1e-3:
-                                placed = overlay(
-                                    "X-ANN-01",
-                                    {"text": text, "sub": sub, "pop_in_s": config["strip_fade_s"], "fade_out_s": 0.0},
-                                    spoken_at, end - spoken_at, allow_short=True,
-                                )
-                                if placed and target_end - end > 1e-3:
-                                    pending_intro_continuations.setdefault(i + 1, []).append(
-                                        ({"text": text, "sub": sub, "pop_in_s": 0.0, "fade_out_s": config["strip_fade_s"]}, end, target_end - end)
-                                    )
-                            else:
-                                at_next = max(end, spoken_at)
-                                if target_end - at_next > 1e-3:
-                                    pending_intro_continuations.setdefault(i + 1, []).append(
-                                        ({"text": text, "sub": sub}, at_next, target_end - at_next)
-                                    )
-                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s continued into next shot %s to fit its minimum time" % (intent["intro"], next_entry["id"])})
-                        elif end - earliest_at + 1e-6 >= required:
-                            at = max(earliest_at, end - required)
-                            duration = end - at
-                            overlay("X-ANN-01", {"text": text, "sub": sub}, at, duration)
-                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s started earlier in the moment (%.2fs before spoken word) to fit its minimum time" % (intent["intro"], spoken_at - at)})
-                        elif has_next_same and next_end - earliest_at + 1e-6 >= required:
-                            at = max(earliest_at, next_end - required)
-                            target_end = min(next_end, at + required)
+                        if has_next_same and next_end - earliest_at + 1e-6 >= required:
+                            at = earliest_at
                             placed = overlay(
                                 "X-ANN-01",
                                 {"text": text, "sub": sub, "pop_in_s": config["strip_fade_s"], "fade_out_s": 0.0},
                                 at, end - at, allow_short=True,
                             )
-                            if placed and target_end - end > 1e-3:
+                            if placed and next_end - end > 1e-3:
                                 pending_intro_continuations.setdefault(i + 1, []).append(
-                                    ({"text": text, "sub": sub, "pop_in_s": 0.0, "fade_out_s": config["strip_fade_s"]}, end, target_end - end)
+                                    ({"text": text, "sub": sub, "pop_in_s": 0.0, "fade_out_s": config["strip_fade_s"]}, end, next_end - end)
                                 )
-                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s started earlier and continued into next shot %s to fit its minimum time" % (intent["intro"], next_entry["id"])})
+                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s continued into next shot %s to fit its minimum time" % (intent["intro"], next_entry["id"])})
+                        elif end - earliest_at + 1e-6 >= required:
+                            overlay("X-ANN-01", {"text": text, "sub": sub}, earliest_at, end - earliest_at)
+                            notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s started earlier in the sentence to fit its minimum time" % intent["intro"]})
                         elif has_next_same:
                             notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s omitted: only %.2fs available across this and next shot from sentence start (needs %.2fs)" % (intent["intro"], max(0.0, next_end - earliest_at), required)})
                         else:
@@ -1107,7 +1099,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                         pose = camera_at(resolved_cam, ov_start)
                         while labels:
                             layout_inputs = key_layout_inputs(labels, assets[main], pose, bundle, ov_end - ov_start, avoid_list, project_dir)
-                            positions, _ = key_label_layout(*layout_inputs)
+                            positions, far_labels = key_label_layout(*layout_inputs)
                             missing = [i for i in range(len(labels)) if i not in positions]
                             if not missing:
                                 break
@@ -1122,6 +1114,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                                               "what": "label %s omitted: %s" % (labels[i]["text"], "part outside frame" if reason == "outside_frame" else "no space inside frame")})
                             labels = [row for i, row in enumerate(labels) if i not in missing]
                         if labels:
+                            for idx in sorted(far_labels):
+                                notes.append({"moment": item["id"], "rule": "C7", "region": labels[idx]["ref"], "reason": "far_side", "what": "label %s placed on far side because the near side and vertical sides had no safe space" % labels[idx]["text"]})
                             key_dim_floor = float(bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2))
                             overlay("KEY-01", {
                                 "labels": labels,
@@ -1169,7 +1163,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
         # and end dims/rings before any other named visible thing is spoken.
         text_blockers = sorted(
             (float(o["start"]["t"]), float(o["start"]["t"]) + float(o["dur"]))
-            for o in shot["overlays"] if o["technique"] in ("X-ANN-01", "X-ANN-02", "KEY-01", "NUM-01", "DOC-01")
+            for o in shot["overlays"] if o["technique"] in ("KEY-01", "NUM-01", "DOC-01")
         )
         main_regs = assets[main].get("regions", {})
         keys = shot["params"].get("camera", []) if key == main and tid not in ("LAY-01", "MAP-01") else []
@@ -1363,6 +1357,30 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 if p is step[-1] and not p["list_short"] and dur < POINTER_SHOWN_MIN_S + 0.2 - 1e-9:
                     notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: hold does not fit", "region": p["region"], "reason": "hold"})
                     continue
+                under_strip = False
+                for strip in shot["overlays"]:
+                    if strip["technique"] not in ("X-ANN-01", "X-ANN-02"):
+                        continue
+                    lo = max(at, float(strip["start"]["t"]))
+                    hi = min(fu, float(strip["start"]["t"]) + float(strip["dur"]))
+                    if hi <= lo:
+                        continue
+                    top = float(strip["params"]["strip_y_top_pct"]) * 10.8 - 12
+                    bottom = float(strip["params"]["strip_y_bottom_pct"]) * 10.8 + 12
+                    times = sorted({lo, hi, *(k[0] for k in resolved if lo < k[0] < hi)})
+                    for ta, tb in zip(times, times[1:]):
+                        _, cy0, z0 = camera_at(resolved, ta)
+                        _, cy1, z1 = camera_at(resolved, tb)
+                        top_min, _ = _screen_y_extrema(p["box"][1], cy0, z0, cy1, z1)
+                        _, bottom_max = _screen_y_extrema(p["box"][3], cy0, z0, cy1, z1)
+                        if bottom_max >= top and top_min <= bottom:
+                            under_strip = True
+                            break
+                    if under_strip:
+                        break
+                if under_strip:
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: under strip", "region": p["region"], "reason": "under_strip"})
+                    continue
                 if p["form"] == "ring":
                     defaults = bundle.param_defaults("AN-01")
                     draw, fade, hold = _ring_times_for_dur(dur, float(defaults["draw_s"]), float(defaults["fade_s"]), POINTER_SHOWN_MIN_S, keep_min=len(step) > 1 or not p["list_short"])
@@ -1390,6 +1408,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 overlay("X-ANN-02", {"title": caption, "artist_year": ""}, start, end - start)
             else:
                 notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
+        # Composed strips are painted last, above any dimming overlay.
+        shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
         shots.append(shot)
     for chapter, placed in zip(normalized["chapters"], placement["chapters"]):
         for role, tid in (("title", "X-CARD-02"), ("card", "X-CARD-01")):

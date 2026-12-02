@@ -425,7 +425,7 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     i_sentences = sum(bool(NARRATOR_I.search(s)) for text in spoken for s in sentences(text))
     views = {f.id for f in outline.facts if f.certainty == "view"} if outline else set()
     listed_views = views.intersection(fid for c in outline.chapters for fid in c.facts) if outline else set()
-    minimum = min(6, len(listed_views))
+    minimum = min(3, len(listed_views))
     if i_sentences < minimum and rows:
         c, b, s = rows[0]
         add('i_too_few', c, b, s, f'Only {i_sentences} sentences use the narrator’s I; use I for the {minimum} available views.', count=i_sentences, minimum=minimum)
@@ -453,11 +453,27 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
             narrated = n.chapter(chapter.id)
             if narrated:
                 for b in narrated.beats:
-                    unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
-                    if any(NARRATOR_I.search(s) for s in sentences(unquoted)):
-                        used_views.update(views.intersection(b.facts))
+                    used_views.update(views.intersection(b.facts))
             for fid in sorted(views.intersection(chapter.facts) - used_views):
-                out.append(issue('info', 'view_unused', f'View {fid} is listed in {chapter.id} but no I sentence there cites it.', fact=fid, chapter=chapter.id))
+                out.append(issue('info', 'view_unused', f'View {fid} is listed in {chapter.id} but no beat there cites it.', fact=fid, chapter=chapter.id))
+    # Match only the explicit forms; leave sentence-to-fact certainty mapping alone,
+    # since a beat can contain multiple sentences and multiple cited facts.
+    bookish = re.compile(r"\b(?:I\s+read\s+(?:this\b|[^.!?]+?\s+as\b)|my\s+reading|one\s+reads|I\s+interpret|I\s+would\s+argue|I['’]d\s+argue|I\s+contend|arguably|it\s+can\s+be\s+argued|in\s+my\s+reading)\b", re.I)
+    form = re.compile(r"^\W*(I think|I believe|to me|for me|I['’]d say|this shows|it looks like|it looks as if|this can be seen as|you could take it as|what it does is)\b", re.I)
+    form_counts = {}
+    for c in n.chapters:
+        for b in c.beats:
+            unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
+            for s in sentences(unquoted):
+                if bookish.search(s):
+                    add('i_bookish', c, b, s, 'Rewrite only this beat in the way a person talks.')
+                match = form.match(s)
+                if match and (outline is None or views.intersection(b.facts)):
+                    opening = match.group(1).lower().replace('’', "'")
+                    form_counts[opening] = form_counts.get(opening, 0) + 1
+                    count = form_counts[opening]
+                    if count > 3:
+                        add('view_form_repeated', c, b, s, f'The opening {opening!r} occurs {count} times; rewrite this beat using another allowed form.', form=opening, count=count)
     prompt_runs = _instruction_runs()
     for c,b,s in rows:
         count = voice_counts(s)[0]

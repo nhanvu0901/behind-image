@@ -20,6 +20,10 @@
 | `ring_min_frame_width` | 0.012 |
 | `ring_max_frame_height` | 0.15 |
 
+## Name strips
+
+X-ANN-01 holds to the end of each shot. If less than three seconds remain at the spoken word, it starts at the sentence start, clamped to the shot. If the current shot still has less than three seconds and the next shot shows the same subject, it continues to that shot's end. Chapter boundaries still trim the chain.
+
 ## Scheduler
 
 Equal adjacent SHOWs are joined first. A borrowed picture is moved toward the sentence start while the previous view retains its minimum. If it is too short, remaining backward room to that start is used, then forward slack, then remaining backward slack. Two neighbouring pictures of the same sentence can become a pair, with both images and captions visible from the first frame; the pair covers the sentence by shifting or joining neighbouring views, subject to program boundaries. Otherwise an adjacent ordinary view is joined into the borrowed picture before dropping it. The scheduler partitions at program card boundaries, and any dropped picture is noted. Introduction timing may extend forward or join the next non-borrowed view. Every unsuccessful repair removes an entry or marks an unavailable introduction, so the loop is bounded. A video shorter than the minimum cannot satisfy the minimum; it is retained and noted.

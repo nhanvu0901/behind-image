@@ -1377,3 +1377,8 @@ Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'N
 // worker reviewmodel
 Object.assign(SETTINGS_LABELS.role, { review: 'Xem thử' });
 AGENT_LABELS.reviewStep = 'Xem thử';
+
+// worker cardhold: conversational opinions.
+Object.assign(CODE, { i_bookish: 'Cách nói quá sách vở', view_form_repeated: 'Lặp cách mở nhận định' });
+// worker cardhold: pointer hidden by a strip.
+SCORECARD_LABELS.pointerReason.under_strip = 'Vùng cần chỉ nằm dưới dải chữ.';

@@ -13,6 +13,7 @@ REASONS = {
     "fills": "Vùng chiếm khung hình; camera đã chỉ vào vùng này.",
     "read": "Hộp đọc đã chỉ vào vùng này.", "repeat": "Vùng đã được chỉ hai lần.",
     "timing": "Không đủ thời gian trong ranh giới cảnh.", "group": "Một vùng khác trong cùng danh sách không thể hiện.",
+    "under_strip": "Vùng cần chỉ nằm dưới dải chữ.",
     "device_overlap": "Dấu chỉ trùng thời gian với một thiết bị khác.",
     "group_mixed_devices": "Danh sách cần nhiều loại dấu chỉ cùng lúc.",
     "unknown": "Không tìm thấy dấu chỉ hoặc lý do bỏ qua.",
@@ -128,7 +129,7 @@ def pointer_metrics(sb, visual, timing, picks):
     for m in marks:
         if not m["used"]:
             off.append({"shot": m["shot"], "region": m["region"], "time": m["time"], "message": "Dấu chỉ không có từ tương ứng trong kịch bản."})
-    counted_reasons = {"outside", "timing", "group", "device_overlap", "group_mixed_devices"}
+    counted_reasons = {"outside", "timing", "group", "device_overlap", "group_mixed_devices", "under_strip"}
     split = {reason: sum(item["reason"] == reason for item in omitted) for reason in sorted(counted_reasons)}
     failures = sum(split.values())
     return [
