@@ -50,3 +50,96 @@ def test_automatic_visual_review_disables_paid_search(tmp_path, monkeypatch):
             return {'id': 'job'}
     review.start('p1', p, manager=Manager(), run_ok=True)
     assert captured['web'] == {'on': False, 'max': 0}
+
+
+def test_visual_review_uses_review_step_and_keeps_edit_on_picks(tmp_path, monkeypatch):
+    import json
+    from bti.visual import review, store
+    from bti.picks.auto import session
+    p = tmp_path / 'p1'; p.mkdir()
+    (p / 'storyboard.json').write_text('{}', encoding='utf-8')
+    (p / 'agent.json').write_text(json.dumps({
+        'schema': 'bti.agent/1',
+        'agent': None,
+        'steps': {'picks': 'opus', 'review': 'neon'},
+    }), encoding='utf-8')
+    monkeypatch.setattr(store, 'load', lambda p: {'moments': []})
+    monkeypatch.setattr(session, 'check_installed', lambda *a: None)
+    captured = {}
+    def fake_run_job(pid, project_dir, model, ctx, **kw):
+        captured['review_model'] = model
+        captured['edit_model'] = kw.get('edit_model')
+        return {'rounds': 0}
+    monkeypatch.setattr(review, 'run_job', fake_run_job)
+    class Manager:
+        def start(self, **kwargs):
+            kwargs['parts'][0].run(None)
+            return {'id': 'job', 'meta': kwargs['meta']}
+    rec = review.start('p1', p, manager=Manager())
+    assert rec['meta']['model'] == 'agy:gemini-pro-orchestrator-neon'
+    assert rec['meta']['agent']['id'] == 'neon'
+    assert captured == {
+        'review_model': 'agy:gemini-pro-orchestrator-neon',
+        'edit_model': 'claude:claude-opus-5-5@high',
+    }
+
+
+def test_visual_review_falls_back_to_picks_when_review_step_unset(tmp_path, monkeypatch):
+    import json
+    from bti.visual import review, store
+    from bti.picks.auto import session
+    p = tmp_path / 'p1'; p.mkdir()
+    (p / 'storyboard.json').write_text('{}', encoding='utf-8')
+    (p / 'agent.json').write_text(json.dumps({
+        'schema': 'bti.agent/1',
+        'agent': None,
+        'steps': {'picks': 'argon'},
+    }), encoding='utf-8')
+    monkeypatch.setattr(store, 'load', lambda p: {'moments': []})
+    monkeypatch.setattr(session, 'check_installed', lambda *a: None)
+    captured = {}
+    def fake_run_job(pid, project_dir, model, ctx, **kw):
+        captured['review_model'] = model
+        captured['edit_model'] = kw.get('edit_model')
+        return {'rounds': 0}
+    monkeypatch.setattr(review, 'run_job', fake_run_job)
+    class Manager:
+        def start(self, **kwargs):
+            kwargs['parts'][0].run(None)
+            return {'id': 'job', 'meta': kwargs['meta']}
+    rec = review.start('p1', p, manager=Manager())
+    assert rec['meta']['model'] == 'agy:gemini-pro-orchestrator-g1-pro'
+    assert captured == {
+        'review_model': 'agy:gemini-pro-orchestrator-g1-pro',
+        'edit_model': 'agy:gemini-pro-orchestrator-g1-pro',
+    }
+
+
+@pytest.mark.parametrize('code,expected_word', [
+    ('claude_credit', 'hết số dư'),
+    ('agy_credit', 'hết hạn mức hoặc số dư'),
+    ('claude_rate_limit', 'Hạn mức'),
+    ('agy_rate_limit', 'Hạn mức'),
+])
+def test_visual_review_credit_and_quota_stop_with_part_error(tmp_path, monkeypatch, code, expected_word):
+    from types import SimpleNamespace
+    from bti.draft.inputs import DraftError
+    from bti.longjob import PartError
+    from bti.picks.auto import session
+    from bti.visual import review, store
+    p = tmp_path / 'p1'; p.mkdir()
+    (p / 'storyboard.json').write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(store, 'load', lambda p: {'moments': []})
+    monkeypatch.setattr(session, 'check_installed', lambda *a: None)
+    def fail(*a, **kw):
+        raise DraftError(code, 'provider error', retry_after_seconds=120 if code.endswith('rate_limit') else None)
+    monkeypatch.setattr(review, 'run_job', fail)
+    ctx = SimpleNamespace(cancelled=lambda: False, meta={})
+    class Manager:
+        def start(self, **kwargs):
+            kwargs['parts'][0].run(ctx)
+            return {'id': 'job'}
+    with pytest.raises(PartError) as exc:
+        review.start('p1', p, manager=Manager())
+    assert exc.value.code == code
+    assert expected_word in exc.value.message

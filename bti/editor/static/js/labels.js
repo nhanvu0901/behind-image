@@ -1373,3 +1373,7 @@ Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả 
 
 // worker viewfact: source authors' views.
 Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'Nhận định trong phần mở đầu hoặc bối cảnh', closing_no_view: 'Đoạn kết thiếu nhận định', i_without_view: 'Ngôi tôi thiếu nhận định có nguồn', view_unused: 'Nhận định chưa được kể' });
+
+// worker reviewmodel
+Object.assign(SETTINGS_LABELS.role, { review: 'Xem thử' });
+AGENT_LABELS.reviewStep = 'Xem thử';

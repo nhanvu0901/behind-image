@@ -44,8 +44,9 @@ BUILTIN = {
         {"id": "gemini", "label": "Gemini 3.8 Flash", "model": "agy:gemini-3.8-flash-high"},
         {"id": "opus", "label": "Opus 5.5 High", "model": "claude:claude-opus-5-5@high"},
     ],
-    "steps": {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"], "storyboard": ["draft", "edit.fast", "edit.deep"], "music": ["music"]},
+    "steps": {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"], "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"]},
 }
+STEP_FALLBACK = {"review": "picks"}
 
 
 class AgentError(Exception):
@@ -296,11 +297,22 @@ def _resolve(doc: dict, machine: str | None, ch: Choices, role: str, requested: 
     if isinstance(requested, str) and requested.strip():
         return _resolved(requested.strip(), "request", ch)
     step = ch.step_of(role)
+    fb = STEP_FALLBACK.get(step) if step else None
     if step:
-        for source, wanted in (("step", doc["steps"].get(step)), ("project", doc["agent"]), ("default", machine)):
+        candidates: list[tuple[str, Any]] = [("step", doc["steps"].get(step))]
+        if fb:
+            candidates.append(("project", doc["steps"].get(fb)))
+        candidates.extend([("project", doc["agent"]), ("default", machine)])
+        for source, wanted in candidates:
             a = ch.agent(wanted)
             if a:
                 return Resolved(a.model, a.id, a.label, source)
+    if fb:
+        user = S.load_user_settings()
+        user_models = user.get("models") if isinstance(user.get("models"), dict) else {}
+        explicit = role in user_models or (role in user and not isinstance(user.get(role), dict))
+        if not explicit:
+            return _resolved(S.model_for(fb), "role", ch)
     return _resolved(S.model_for(role), "role", ch)
 
 

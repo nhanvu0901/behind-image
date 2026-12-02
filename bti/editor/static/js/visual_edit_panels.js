@@ -6,9 +6,11 @@
 import { api } from './api.js';
 import { h, kids, toast } from './util.js';
 import { describeError } from './errmsg.js';
-import { SCORECARD_LABELS, VISUAL_PAGE_LABELS as VL } from './labels.js';
+import { SCORECARD_LABELS, VISUAL_PAGE_LABELS as VL, AGENT_LABELS as AL } from './labels.js';
 import { scorecardRows, scorecardSummaryText, formatClock } from './scorecardlogic.js';
 import { groupComposeNotes, extractReviewFindings } from './visualedit_logic.js';
+import { mountAgentPick } from './agentpick.js';
+import { STEP_REVIEW } from './agentlogic.js';
 
 function ensureCss() {
   if (document.querySelector('link[data-visual-css]')) return;
@@ -28,6 +30,8 @@ export function mountVisualEditPanels({ col, pid, scope, visual = null, storyboa
   const notesPanel = h('div', { class: 've-panel', hidden: true });
   const scorePanel = h('div', { class: 've-panel', hidden: true });
   const reviewPanel = h('div', { class: 've-panel', hidden: true });
+  const reviewPickHost = h('div', { class: 've-review-agent' });
+  const reviewPick = mountAgentPick(reviewPickHost, { pid, step: STEP_REVIEW, scope, label: AL.reviewStep });
 
   // Move any existing simple shot list elements into shotsHost, or prepare the container
   while (col.firstChild) shotsHost.append(col.firstChild);
@@ -162,6 +166,7 @@ export function mountVisualEditPanels({ col, pid, scope, visual = null, storyboa
     const rounds = reviewReport?.rounds;
     reviewPanel.replaceChildren(...kids(
       h('h3', { text: W.reviewTitle }),
+      reviewPickHost,
       Number.isFinite(rounds) ? h('div', { class: 'muted', text: W.reviewRounds(rounds) }) : null,
       findings.length
         ? h('ul', { class: 've-review-list' }, ...findings.map((f) => h('li', { class: 've-review-item' },
@@ -190,7 +195,7 @@ export function mountVisualEditPanels({ col, pid, scope, visual = null, storyboa
     renderAll();
   }
 
-  scope?.add?.(() => { dead = true; });
+  scope?.add?.(() => { dead = true; reviewPick.unmount(); });
   renderAll();
   loadExtras();
 
@@ -202,6 +207,6 @@ export function mountVisualEditPanels({ col, pid, scope, visual = null, storyboa
       loadExtras();
     },
     setTab,
-    unmount() { dead = true; },
+    unmount() { dead = true; reviewPick.unmount(); },
   };
 }

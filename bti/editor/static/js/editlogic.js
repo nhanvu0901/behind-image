@@ -13,6 +13,8 @@ export const EDIT_CODES = [
   'compile_error', 'compile_empty', 'spec_invalid', 'escalate', 'draft_no_output', 'draft_tampered', 'cancelled', 'interrupted',
   'bad_action', 'not_needs_choice', 'turn_data_lost', 'already_undone', 'turn_not_applied', 'undo_unavailable', 'undo_conflict', 'undo_failed',
   'real_models_off', 'edit_failed', 'agy_busy', 'agy_config', 'agy_auth', 'agy_error', 'agy_model', 'agy_no_result', 'agy_rate_limit', 'agy_timeout',
+  // worker reviewmodel
+  'agy_credit', 'claude_credit',
   'timing_shape', 'picks_shape', 'picks_no_main', 'main_asset_unreadable', 'storyboard_corrupt', 'project_missing', 'template_missing', 'workspace_invalid',
   // worker apikey
   'claude_api_key_missing',

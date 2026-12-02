@@ -49,7 +49,7 @@ const projectBody = () => ({ storyboard: resolved(S.sb), timing: S.timing, issue
 // The agent select (agentpick.js) in mock mode: the two agents, and a choice kept in memory. Nothing else is read through the generic verbs here.
 const MOCK_AGENTS = [{ id: 'gemini', label: 'Gemini 3.8 Flash', model: 'agy:gemini-3.8-flash-high', available: true, reason: null },
   { id: 'opus', label: 'Opus 5.5 High', model: 'claude:claude-opus-5-5@high', available: true, reason: null }];
-const MOCK_STEPS = ['script', 'picks', 'storyboard'];
+const MOCK_STEPS = ['script', 'picks', 'storyboard', 'review'];
 let agentChoice = { agent: null, steps: {}, rev: 'mock-agent-1' };
 const agentDoc = () => {
   const eff = {};

@@ -244,6 +244,13 @@ def test_error_results_and_auth(fake, ws):
     assert r.status == "error" and r.error_code == "agy_no_result"
 
 
+def test_credit_error_is_agy_credit_without_retry(fake, ws):
+    fake.mode("credit")
+    r = agy.run(ws.root, timeout=30)
+    assert r.status == "error" and r.error_code == "agy_credit"
+    assert len(fake.calls()) == 1
+
+
 def test_missing_cli_and_old_cli_and_busy(ws, monkeypatch, fake):
     monkeypatch.setenv("BTI_AGY_BIN", "")
     with pytest.raises(DraftError) as e:

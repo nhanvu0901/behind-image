@@ -307,6 +307,8 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
     from bti.draft.inputs import DraftError
     from bti.longjob import Cancelled
     root = Path(workspace)
+    if project_dir is not None and model is None:
+        model = draft_run._resolve(Path(project_dir), 'review', None).model
     provider = provider or draft_run._agent_module(model)
     kwargs = {'model': model, 'timeout': 900, 'max_repairs': 0}
     if project_dir is not None:
@@ -327,7 +329,13 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
         if result.status == 'cancelled':
             raise Cancelled()
         if result.status != 'ok':
-            raise DraftError(getattr(result, 'error_code', None) or 'agy_error', getattr(result, 'error_message', '') or 'viewer review failed')
+            code = getattr(result, 'error_code', None)
+            if not code:
+                code = ('draft_tampered' if result.status == 'tampered' else
+                        ('claude_timeout' if draft_run._is_claude(model) else 'agy_timeout') if result.status == 'timeout'
+                        else ('claude_error' if draft_run._is_claude(model) else 'agy_error'))
+            raise DraftError(code, getattr(result, 'error_message', '') or 'viewer review failed',
+                             retry_after_seconds=getattr(result, 'retry_after_seconds', None))
         try:
             if output.is_symlink() or output.parent.is_symlink() or output.stat().st_size > 2_000_000:
                 raise ReviewError('review output is not a bounded regular file')
@@ -368,7 +376,7 @@ def changed_shots(before, after):
     return [shot['id'] for shot in after if previous.get(shot['id']) != shot]
 
 
-def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **seams):
+def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None, edit_fn=None, **seams):
     """Review and edit within one existing project-exclusive agent job."""
     import json
     import uuid
@@ -385,6 +393,7 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
     revision = legacy._revision(pdir)
     inputs = legacy._input_signature(pdir)
     counter = 0
+    repair_model = edit_model or model
     def current_rows():
         if ctx.cancelled():
             raise Cancelled()
@@ -414,7 +423,7 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
         old_shots = open_project(pdir).resolve().get('shots') or []
         before = {m['id']: m for m in store.load(pdir).get('moments', [])}
         fn = edit_fn or edit.run_edit
-        result = fn(pid, pdir, instruction, {'moments': ids}, model=model, ctx=ctx, **seams)
+        result = fn(pid, pdir, instruction, {'moments': ids}, model=repair_model, ctx=ctx, **seams)
         new_shots = open_project(pdir).resolve().get('shots') or []
         changed = changed_shots(old_shots, new_shots)
         revision = legacy._revision(pdir)
@@ -444,13 +453,14 @@ def start(pid, project_dir, *, manager=None, run_ok=False, model=None, **seams):
     from pathlib import Path
     from bti.draft import run as draft_run
     from bti.picks.auto import inputs, session
-    from bti.longjob import Part
+    from bti.longjob import Part, PartError
     from bti.visual import store
     pdir = Path(project_dir)
     if not store.load(pdir) or not (pdir / 'storyboard.json').is_file():
         raise inputs.AutoError('validation_failed', 'Cần kịch bản hình và storyboard.', 409)
-    resolved = draft_run._resolve(pdir, 'draft', model)
-    session.check_installed(resolved.model)
+    review_resolved = draft_run._resolve(pdir, 'review', model)
+    edit_resolved = draft_run._resolve(pdir, 'picks', model)
+    session.check_installed(review_resolved.model)
     if manager is None:
         from bti.longjob import manager
     other = draft_run.other_agent_job(pid, 'draft', manager, run_ok=run_ok)
@@ -460,10 +470,20 @@ def start(pid, project_dir, *, manager=None, run_ok=False, model=None, **seams):
         # Automatic runs never spend on web search, including review repairs.
         seams['web'] = {'on': False, 'max': 0}
     def run(ctx):
-        return run_job(pid, pdir, resolved.model, ctx, **seams)
+        try:
+            return run_job(pid, pdir, review_resolved.model, ctx, edit_model=edit_resolved.model, **seams)
+        except ReviewError as exc:
+            raise PartError('review_failed', str(exc)) from exc
+        except draft_run.DraftError as exc:
+            wait = exc.extra.get('retry_after_seconds') if exc.code in draft_run.RATE_LIMIT_CODES else None
+            if hasattr(ctx, 'meta'):
+                ctx.meta.update(draft_run.rate_limit_fields(wait))
+            words = (draft_run.rate_limit_sentence(exc.code, wait) if wait is not None
+                     else draft_run.vi(exc.code, exc.message))
+            raise PartError(exc.code, words) from exc
     return manager.start(kind='draft', pid=pid, project_dir=pdir,
                          parts=[Part('review', 'Xem lại storyboard', run)],
-                         meta={'action': 'review', 'visual_action': 'review', 'model': resolved.model, 'agent': resolved.public()})
+                         meta={'action': 'review', 'visual_action': 'review', 'model': review_resolved.model, 'agent': review_resolved.public()})
 
 
 from fastapi import APIRouter, Body, Request

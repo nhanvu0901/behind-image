@@ -299,6 +299,18 @@ def test_claude_code_too_old_is_its_own_code_in_the_agent_run(fakec, ws, mode, s
     assert len(fakec.calls("run")) == 1
 
 
+@pytest.mark.parametrize("mode,text,status", [
+    ("error_text", "Credit balance is too low", None),
+    ("error_text", "Credit balance is too low", 402),
+    ("stderr_text", "Credit balance is too low", None),
+])
+def test_claude_code_credit_balance_low_is_claude_credit(fakec, ws, mode, text, status):
+    fakec.mode(mode, text=text, status=status)
+    r = dcc.run(ws.root, model=MODEL, timeout=30)
+    assert r.status == "error" and r.error_code == "claude_credit"
+    assert len(fakec.calls("run")) == 1
+
+
 def test_the_usage_limit_reset_time_is_kept_from_the_text(fakec, ws):
     fakec.mode("quota")                                  # NOT a recording: `You've hit your session limit · resets 7pm (Asia/Saigon)`
     r = dcc.run(ws.root, model=MODEL, timeout=30)

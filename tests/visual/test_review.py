@@ -252,3 +252,54 @@ def test_review_frame_contains_measurements_for_named_region(tmp_path):
     assert screen['in_frame'] is True and screen['darkened'] is False
     assert screen['size_frame_height'] == round(80 / 1080, 4)
     assert screen['regions'][0]['region'] == 'CANDLE'
+
+
+def test_run_model_review_works_through_agy_runner_with_neon(tmp_path, monkeypatch):
+    import json
+    import os
+    import stat
+    import sys
+    from PIL import Image
+    from bti.draft.providers import agy
+    from bti.visual.review import run_model_review
+
+    ws = tmp_path / 'ws'
+    ws.mkdir()
+    Image.new('RGB', (640, 392), 'black').save(ws / 'sheet-001.jpg')
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    script = bin_dir / 'fake_agy.py'
+    script.write_text(
+        'import json, os, sys\n'
+        'here = os.path.dirname(os.path.abspath(__file__))\n'
+        'if sys.argv[1:2] == ["--help"]:\n'
+        '    print("Usage: agy\\n  --input-format x\\n  --output-format x\\n  --dangerously-skip-permissions x\\n  --model x")\n'
+        '    sys.exit(0)\n'
+        'open(os.path.join(here, "argv.json"), "w").write(json.dumps(sys.argv[1:]))\n'
+        'assert os.path.isfile("sheet-001.jpg")\n'
+        'assert os.path.isfile("shots.json") and os.path.isfile("TASK.md")\n'
+        'print(json.dumps({"event": "init", "conversation_id": "c-neon"}), flush=True)\n'
+        'for line in sys.stdin:\n'
+        '    os.makedirs("out", exist_ok=True)\n'
+        '    open("out/review.json", "w", encoding="utf-8").write(json.dumps({"shots": [{"id": "s1", "problems": []}]}))\n'
+        '    print(json.dumps({"event": "step_update", "step_update": {"step_index": 0, "step_type": "view_file"}}), flush=True)\n'
+        '    print(json.dumps({"event": "result", "result": {"conversation_id": "c-neon", "status": "SUCCESS", "response": "ok"}}), flush=True)\n'
+        '    break\n',
+        encoding='utf-8',
+    )
+    if os.name == 'nt':
+        exe = bin_dir / 'agy.cmd'
+        exe.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding='utf-8')
+    else:
+        exe = bin_dir / 'agy'
+        exe.write_text(f'#!{sys.executable}\n{script.read_text(encoding="utf-8")}', encoding='utf-8')
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv('BTI_AGY_BIN', str(exe))
+    monkeypatch.delenv('BTI_NO_REAL_MODELS', raising=False)
+    agy._HELP_OK.clear()
+
+    rows = [{'id': 's1', 'moment': 'm1', 'words': 'candle', 'frames': [{'number': 1, 'sheet': 'sheet-001.jpg'}]}]
+    answer = run_model_review(ws, rows, model='agy:gemini-pro-orchestrator-neon')
+    assert answer == {'shots': [{'id': 's1', 'problems': []}], 'incomplete': 0}
+    argv = json.loads((bin_dir / 'argv.json').read_text(encoding='utf-8'))
+    assert argv[argv.index('--model') + 1] == 'gemini-pro-orchestrator-neon'

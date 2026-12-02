@@ -52,7 +52,7 @@ def test_get_settings_api(client):
     assert "roles" in data
     assert "models" in data
     roles = {r["role"]: r for r in data["roles"]}
-    assert len(roles) == 8          # musicstep: music is the eighth role
+    assert len(roles) == 9          # reviewmodel: review is the ninth role
     for r in ROLES:
         assert r in roles
         assert roles[r]["label"] == ROLE_LABELS[r]

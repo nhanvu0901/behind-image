@@ -1104,3 +1104,13 @@ const VIEWFACT_SENTENCES = {
 };
 export const VIEWFACT_CODES = Object.keys(VIEWFACT_SENTENCES);
 Object.assign(BUILD, VIEWFACT_SENTENCES);
+
+// worker reviewmodel
+const REVIEWMODEL_CODES = {
+  agy_credit: 'Tài khoản Antigravity đã hết hạn mức hoặc số dư. Hãy nạp thêm hoặc chọn mô hình khác.',
+  claude_credit: 'Tài khoản Claude Code đã hết số dư (credit). Hãy nạp thêm tiền hoặc chọn agent khác.',
+};
+for (const stage of ['draft', 'picks', 'title', 'script', 'settings', 'export']) {
+  if (STAGE_CODES[stage]) Object.assign(STAGE_CODES[stage], REVIEWMODEL_CODES);
+}
+for (const [k, v] of Object.entries(REVIEWMODEL_CODES)) BY_CODE_HTTP[k] = () => v;

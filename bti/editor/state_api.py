@@ -205,7 +205,7 @@ SPECS: list[Spec] = [
               "voice put it; the opening shot is missing or no longer needed): listed only then. No model and no cost. Moves them to where the voice puts them, puts the opening "
               "shot in or takes it out, and applies the identity style again with the project's title (`title.json`) on the channel-name beat; no shot of the model or the owner is changed except the start of the shot after the opening shot. "
               "One batch in the change log (undoable: `bti undo` gives back the whole document the batch changed, the shots, the end of the video and the identity). Advances when something can be moved; approving the storyboard and the export are refused (`storyboard_off_voice`) until it is done."),
-    Spec("storyboard.review", "edit", "Xem lại storyboard", "POST", P + "/draft/review", long_job=True, follow=LONGJOBS, role="draft",
+    Spec("storyboard.review", "edit", "Xem lại storyboard", "POST", P + "/draft/review", long_job=True, follow=LONGJOBS, role="review",
          cost=("model", "about 10 to 15 minutes plus any repairs"),
          when="After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed."),
     Spec("storyboard.approve", "edit", "Duyệt storyboard", "POST", P + "/approve", gate=True,
@@ -1063,7 +1063,7 @@ def b_storyboard_review(c: Ctx):
     from bti.draft.review import load_report
     if load_report(c.d, c.sb_rev) is not None:
         needs = visual_composition_needs(c.d) if c.pipeline["value"] == "visual" else []
-        return E(needs, body={"actor": c.actor("draft")}, advances=False)
+        return E(needs, body={"actor": c.actor("review")}, advances=False)
     needs = ["no_running_job"] if c.agent_busy("draft") else []
     if c.pipeline["value"] == "visual":
         needs += visual_composition_needs(c.d)
@@ -1076,8 +1076,8 @@ def b_storyboard_review(c: Ctx):
         needs.append("picks_approved")
     if c.sb_off:
         needs.append("storyboard_fits_voice")
-    needs += _model_needs(c, "draft")
-    return E(needs, {"actor": c.actor("draft")}, advances=True)
+    needs += _model_needs(c, "review")
+    return E(needs, {"actor": c.actor("review")}, advances=True)
 
 
 def b_storyboard_approve(c: Ctx):
