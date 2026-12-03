@@ -120,6 +120,20 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   the wrong roundel (Flagellation for Crucifixion, s_m083; Resurrection for the Harrowing, s_m087); two pictures not
   found (the 1516 inventory, a posthumous portrait).
 - Scorecard 12/18.
+- **GOOD (owner):** "this version not gonna lie is quite good easy to understand and follow".
+- **NOT GOOD (owner):** "it misses a lot of detail ... like the orange, the chandelier, the gargoyle, and the
+  sculpture"; asks whether a longer video is the fast fix.
+- Found: not a matter of length. The three narrations before this one, at the same length (1,679 to 1,713 words), told
+  the oranges, the candle, the gargoyles, the saint, the beads, the carpet and the oil paint; this one (1,633 words)
+  tells none of them. Cause: the ending card's `do_not_use` list (23 of the 45 source paragraphs: every "side subject",
+  every conflict) was meant for the ending, but the outline instruction says "build no fact on a paragraph the card
+  lists as not to be used", so the whole video avoided them (facts cite 25 paragraphs; before, 41 to 44).
+- Found on the faults: the two name cards overlap because m008 was joined into m007 and Costanza's card, whose name
+  comes 1.9 s before the cut, was started "earlier in the sentence", which after the join is the start of the shot;
+  nothing forbids two cards at once. The Crucifixion ring was left out ("hold does not fit": its name comes 2.6 s
+  after Flagellation and each ring must show 2.5 s) and the Flagellation ring stayed; the Harrowing roundel has no
+  region and the review may not create one. The map leftover was already repaired in the final video (both towns and
+  the route are drawn): the review does not look again after its last repair.
 
 ### 2026-12-02 (evening): Arnolfini, the short ending and every borrowed picture named
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:35, exported 18:39); the afternoon video kept
