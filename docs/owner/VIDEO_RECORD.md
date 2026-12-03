@@ -118,6 +118,20 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   in a long green gown" is cut in two (the man 3.9 s, the woman 3.3 s), the inscription view lasts 3.4 s. The card
   "SETTLE / a long carved bench" comes from the narration's own rare word ("stands a settle, a long carved bench"),
   marked as an unfamiliar term, on a view that shows the joined hands and a ring on a gargoyle, not a bench.
+- **Owner, decisions:** name cards (rules 1-4 agreed, 5 skipped): people always; a place or another work only on a
+  picture of it; a thing has no card (the voice explains the word) unless the word comes back in a later chapter and
+  its view shows the whole thing; plain words for ordinary things in the narration. The painter's card on the first
+  sentence stays. The calm cold open agreed ("1 yes").
+- **NOT GOOD (owner):** "since 4:00 to 4:08 it literally show same stuff but camera move up then down then up and down
+  ... if it shows the same stuff, just keep the original"; the viewer model should catch camera movement that does not
+  make sense or changes too fast.
+- Found: 3:53 to 4:10 are three sentences about the room in general ("Few pictures this early show a couple ... at
+  home", "I think every object in this room was chosen to announce their wealth", "Each one fixes their place ...").
+  The plan showed the whole painting, then ROOM_FURNISHINGS (push), then ROOM_BACK (travel): two regions nearly as big
+  as the painting. Both are taller than the frame at the zoom that fills it, so the camera scans each from its top to
+  its bottom: s_m040 goes from the middle up to the top and then down to the bottom in 4.4 s; s_m041 starts at the top
+  again (a jump, because "from ROOM_FURNISHINGS" restarts at that region's top, not where the camera was) and goes down;
+  s_m042 goes on down to the rug. The review looks at one still frame per shot, so it cannot see a camera move.
 
 ### 2026-12-02 (afternoon): Arnolfini, new narration with views in everyday words, cards held to the scene end
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:50, exported 14:09); the 02-12 night video
