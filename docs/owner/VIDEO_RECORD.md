@@ -113,6 +113,11 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - Faults seen in the frames: the KEY-01 label "The Agony" (about 9:00, s_m095) again sits above the mirror with its
   leader running down across the glass to the bottom roundel (the near-side rule still allows "above" for a part at
   the bottom); a dim on the mirror at s_m099 leaves the frame almost black; 7 dims over 30% of the frame height.
+- **NOT GOOD (owner):** "the intro change camera too much"; "the explain title in 04:46 is 'SETTLE' ?? confusing".
+- Found: the cold open (0:00 to 0:41) has seven views in 39 s; the one sentence "A pale man ... stands beside a woman
+  in a long green gown" is cut in two (the man 3.9 s, the woman 3.3 s), the inscription view lasts 3.4 s. The card
+  "SETTLE / a long carved bench" comes from the narration's own rare word ("stands a settle, a long carved bench"),
+  marked as an unfamiliar term, on a view that shows the joined hands and a ring on a gargoyle, not a bench.
 
 ### 2026-12-02 (afternoon): Arnolfini, new narration with views in everyday words, cards held to the scene end
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:50, exported 14:09); the 02-12 night video
