@@ -101,6 +101,27 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-03 (evening): Arnolfini, details back in the body, labels for named things, version A (Opus viewer)
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 opus viewer).mp4` (10:46, exported 18:13); the
+  03:54 video kept as "(03-12 early)". Code `f9f07d2` (fixes5 merge `3664123`, plus `3fa1039` cold-open view measured
+  as the joined shot and `f9f07d2` KEY-01 `spoken_timing` registered). Narration of 14:33 (1,668 words, details back:
+  oranges, chandelier, carving, beads), ending card by Sonnet 5.5 High, every other step Opus 5.5 High.
+- **Owner before this render:** the 12-03 early video was easy to follow but missed details (orange, chandelier,
+  gargoyle, sculpture); two names in neighbouring sentences on one view get labels; no cap on length; do not open the
+  video on the Mac by itself.
+- **Owner asked for a second version:** same narration with the Orchestrator as the viewer (version B, see below).
+- Two stops on the way, both code faults fixed with the owner's yes: the visual plan could not pass
+  `opening_view_short` on a one-sentence cold-open line of 4.35 s that kept the view before it (the check measured the
+  moment, not the joined shot); the composer's joined KEY-01 carried `spoken_timing`, not in the technique registry,
+  so the storyboard was refused.
+- Frames: labels at the roundels drawn at their words (Flagellation, Crucifixion, Agony; Descent, Entombment,
+  Harrowing of Hell, Resurrection); one name card at a time in the opening; the map draws Bruges to Lucca. Review
+  leftovers (Opus): one, s_m060 at 5:51, "green dress" labelled but the red bed not, while the line names both;
+  picture not found: "Virgin Mary speculum sine macula" (m073). Seen: at about 6:00 the card SAINT MARTHA sits over a
+  view of Costanza's face while the label points at the carving. The close still rests on the overshoes and the dog.
+- Version B (Orchestrator Neon viewer on the same plan, `c40c3a8`, before the Opus repairs): stopped at the review,
+  Antigravity is signed out on the server ("Please sign in to view available models"); every Gemini agent unusable.
+
 ### 2026-12-03 (night): Arnolfini, ending card, corrected book text, the calm camera
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:27, exported 03:54); the 12-02 evening video
   kept as "(02-12 evening)". Code `ad99c74`. Library rebuilt with the book-text corrections (62 fixes, 0 failed, 3
