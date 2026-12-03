@@ -1162,3 +1162,10 @@ export function cardJobErrorText(job) {
   if (job?.error_kind === 'config' && !isVietnamese(String(job?.error || ''))) return { text: 'Dự án này không làm từ một bức tranh trong thư viện nên không có thẻ kết.', detail: String(job?.error || '') };
   return jobErrorText(job);
 }
+
+// worker srcrefresh: "Cập nhật nguồn sách" (sources.refresh, bti/library/refresh.py)
+Object.assign(BY_CODE_HTTP, {
+  sources_job_running: () => 'Dự án đang có một việc chạy. Chờ việc đó xong (hoặc dừng nó) rồi cập nhật nguồn sách.',
+  sources_no_library: () => 'Dự án này không làm từ một bức tranh trong thư viện nên không lấy lại được nguồn sách.',
+  sources_work_missing: () => 'Một nguồn sách của dự án không còn trong thư viện. Dựng lại thư viện hoặc tạo dự án mới từ bức tranh.',
+});

@@ -278,6 +278,10 @@ HINTS: dict[str, dict] = {
                                             "(POST /api/projects/{pid}/storyboard/retime with {\"base_rev\": <storyboard rev>}), then call this again."),
 
     # --- titlestep: the video's title (bti/title/)
+    # worker srcrefresh: the project's book text taken from the library again (sources.refresh)
+    "sources_job_running": _t("later", "A job of the project is running (`jobs` of the body): wait for it (or cancel it), then call POST /api/projects/{pid}/sources/refresh again."),
+    "sources_no_library": _t("no", "This project is not made from a painting of the library (no artwork_key or no work ids in its dossier): its sources cannot be refreshed."),
+    "sources_work_missing": _t("after_fix", "A work of the project is not in the library any more (`missing`): rebuild the library (python -m bti.library build) or make a new project from the painting."),
     # worker endcard: the ending card of the painting
     "ending_card_no_painting": _t("no", "This project is not made from a painting of the library (project.json has no artwork_key), so it has no ending card: make the outline without one (outline.generate)."),
     "title_invalid": _t("after_fix", "Send `text` as the title: text that is not empty (or `option`: the number, from 1, of a candidate of GET /api/projects/{pid}/title)."),

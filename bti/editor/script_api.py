@@ -55,6 +55,14 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
     def wps_for(d: Path) -> float:
         return brief_mod.load_options(d)["wps"]
 
+    def sources_stale(d: Path, o, n) -> dict:
+        """worker srcrefresh: which of the documents are stale by their sources (bti/script/sources.py); never breaks the answer."""
+        try:
+            from bti.script import sources as srcmod
+            return srcmod.stale(d, o, n)
+        except Exception:       # noqa: BLE001
+            return {"outline": False, "narration": False, "at": None}
+
     def card_for(d: Path, brief: dict | None) -> dict | None:
         """worker endcard: the painting's ending card current for the project's sources (None: no painting, no card, or it cannot be read)."""
         try:
@@ -87,6 +95,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                 "stale": bool(o is not None and written_for and written_for != o.rev()),
                 "approved_outline_rev": n.approval.get("outline_sha1") if n.approval.get("approved") else None,
                 "chapter_diff": store.chapter_diff(n, o),
+                "sources_stale": sources_stale(d, o, n)["narration"],          # worker srcrefresh: written from the book text before the last sources.refresh
                 "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None}
 
     def outline_payload(d: Path, o: store.Outline | None, brief: dict | None = None) -> dict:
@@ -98,6 +107,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         return {"outline": o.to_dict(), "rev": rev, "issues": validate.validate_outline(o, brief, card_for(d, brief) if brief is not None else None),
                 "approved": bool(ap.get("approved")) and ap.get("sha1") == rev,
                 "stale": bool(ap.get("approved")) and ap.get("sha1") != rev,
+                "sources_stale": sources_stale(d, o, None)["outline"],          # worker srcrefresh: planned from the book text before the last sources.refresh
                 "last_paste": store.read_paste(d, "outline")}
 
     def str_field(body, key: str, required: bool = False) -> str:

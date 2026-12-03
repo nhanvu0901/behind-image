@@ -332,6 +332,10 @@ Trên trang Kịch bản có khung **Tựa video** (dưới thanh nút):
 - Hai cảnh báo mới trong **Kiểm tra**: đoạn kết của dàn ý dùng dữ kiện dựa vào đoạn sách thẻ loại ra, và đoạn kết của lời dẫn dựa hoàn toàn vào những đoạn đó (khi viết lời dẫn, đoạn kết như vậy được viết lại một lần).
 - Thẻ được lưu ở `library/cache/ending_cards/<khóa bức tranh>.json`.
 
+### 5.11 Cập nhật nguồn sách (lấy lại chữ sách đã sửa từ thư viện)
+
+Dự án chép chữ sách khi được tạo, nên chữ sách được sửa sau đó trong thư viện không tự vào dự án cũ. Lệnh **Cập nhật nguồn sách** (`sources.refresh`, gọi bằng `bti do <dự án> sources.refresh`) lấy lại chữ của đúng bức tranh và đúng các mục sách của dự án từ thư viện. Bản cũ được giữ trong `history/sources_<thời gian>/`; ảnh, vùng chọn, giọng đọc và storyboard không đổi. Nếu chữ sách thật sự đổi, dàn ý và lời dẫn được đánh dấu là viết từ chữ cũ: trạng thái dự án báo cần viết lại, chạy tự động sẽ viết lại dàn ý rồi lời dẫn, và thẻ kết được làm lại. Lệnh không tốn tiền, không cần duyệt, và bị từ chối khi dự án đang có một việc chạy.
+
 ## 6. Bước 3 và 4: Giọng đọc và Chọn hình
 
 ### Giọng đọc
