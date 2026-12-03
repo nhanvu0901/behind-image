@@ -1394,3 +1394,7 @@ Object.assign(CODE, { answer_too_long: 'Phần trả lời quá dài', ending_to
 
 // worker calmopen: calm opening plan checks.
 Object.assign(CODE, { opening_cut_in_sentence: 'Cắt hình giữa câu mở đầu', opening_view_short: 'Cảnh mở đầu quá ngắn' });
+
+// worker namecards: name-card placement checks.
+Object.assign(CODE, { intro_thing_not_needed: 'Nhãn tên vật không cần thiết', intro_thing_not_shown: 'Chưa hiện trọn vật', intro_place_on_painting: 'Nhãn địa điểm hoặc tác phẩm đặt trên tranh chính' });
+SCORECARD_LABELS.target.strips = '0 lặp tên, 0 nhãn vật không cần thiết';

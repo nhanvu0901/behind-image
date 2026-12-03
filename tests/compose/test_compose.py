@@ -40,7 +40,7 @@ def test_intro_and_picture_caption_are_only_sourced_from_script_and_pool():
     for word in timing["words"][5:]:
         word["s"] += 1.5
         word["e"] += 1.5
-    visual["cast"][0].update(kind="place", name="Village", strip=True, sub="by the water")
+    visual["cast"][0].update(kind="person", name="Village", strip=True, sub="by the water")
     visual["moments"][0]["say"] = [{"intro": "village", "word": 1}]
     picks["assets"]["B"] = {"kind": "image", "file": "b.png", "width": 400, "height": 300, "caption": "A river view"}
     visual["moments"][1]["show"] = {"picture": "B"}
@@ -51,6 +51,16 @@ def test_intro_and_picture_caption_are_only_sourced_from_script_and_pool():
     assert sb["shots"][1]["overlays"][0]["params"]["title"] == "A river view"
     issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
     assert not [issue for issue in issues if issue["level"] == "error"]
+
+
+def test_unneeded_thing_and_place_on_painting_have_no_namecard():
+    for kind, reason in [('thing', 'later chapter'), ('place', 'main painting')]:
+        visual, timing, picks = fixture('landscape')
+        visual['cast'][0].update(kind=kind, name='Village', strip=True, term=True)
+        visual['moments'][0]['say'] = [{'intro': 'village', 'word': 1}]
+        sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+        assert not any(o['technique'] == 'X-ANN-01' for s in sb['shots'] for o in s['overlays'])
+        assert any(n['rule'] == 'C4' and reason in n['what'] for n in notes)
 
 
 def test_unresolved_map_uses_declared_fallback_and_notes():
@@ -200,7 +210,7 @@ def test_missing_label_region_is_noted_without_engine_error():
 def test_strip_omits_repeated_name_from_subtitle_with_note():
     visual, timing, picks = fixture("landscape")
     subject = visual["cast"][0]
-    subject.update(kind="place", name="Village", sub="the village by the river", strip=True)
+    subject.update(kind="person", name="Village", sub="the village by the river", strip=True)
     visual["moments"][0]["say"] = [{"intro": "village", "word": 0}]
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     strip = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == "X-ANN-01")
@@ -441,7 +451,7 @@ def test_map_uses_resolved_script_places_and_route():
 
 def test_vietnamese_intro_is_omitted_with_note():
     visual, timing, picks = fixture("landscape")
-    visual["cast"][0].update(kind="place", name="Bản đồ", strip=True, sub="")
+    visual["cast"][0].update(kind="person", name="Bản đồ", strip=True, sub="")
     visual["moments"][0]["say"] = [{"intro": "village", "word": 1}]
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     assert not any(o["technique"] == "X-ANN-01" for o in sb["shots"][0]["overlays"])
@@ -804,7 +814,7 @@ def test_pointer_can_share_strip_when_above_it(monkeypatch):
     module = importlib.import_module('bti.compose.composer')
     visual, timing, picks = fixture('landscape')
     extend_first_shot(visual, timing)
-    visual['cast'][0].update(kind='place', name='Village', strip=True, sub='')
+    visual['cast'][0].update(kind='person', name='Village', strip=True, sub='', shown_by=[{'whole': True}])
     picks['assets']['A']['regions']['VILLAGE'].update(x=200, y=100, rx=5, ry=5)
     visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 0}, {'point': [{'region': 'VILLAGE', 'word': 1}]}])
     monkeypatch.setattr(module, 'ensure_no_one_sided_edge', lambda keys, box: (keys, False))
@@ -821,7 +831,7 @@ def test_pointer_under_strip_is_omitted_with_reason(monkeypatch):
     module = importlib.import_module('bti.compose.composer')
     visual, timing, picks = fixture('landscape')
     extend_first_shot(visual, timing)
-    visual['cast'][0].update(kind='place', name='Village', strip=True, sub='')
+    visual['cast'][0].update(kind='person', name='Village', strip=True, sub='', shown_by=[{'whole': True}])
     picks['assets']['A']['regions']['VILLAGE'].update(x=200, y=100, rx=5, ry=5)
     visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 0}, {'point': [{'region': 'VILLAGE', 'word': 1}]}])
     monkeypatch.setattr(module, 'ensure_no_one_sided_edge', lambda keys, box: (keys, False))

@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import OPENING_VIEW_MIN_S, cast_member, moment_words, point_is_person, sentence_for_word, show_matches
+from .helpers import OPENING_VIEW_MIN_S, borrowed_show, cast_member, moment_words, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
 from .schema import VALIDATOR
 
 
@@ -257,8 +257,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 asset = assets[key]
                 intro = any(
                     (subject := members.get(intent.get("intro"), {})).get("strip")
-                    and (subject.get("kind") in ("person", "place", "work")
-                         or (subject.get("kind") == "thing" and subject.get("term") is True))
+                    and subject.get("kind") in ("person", "place", "work")
                     and not has_vietnamese(subject.get("name", ""))
                     and {"picture": key} in subject.get("shown_by", [])
                     for intent in m.get("say", [])
@@ -299,10 +298,20 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             if "intro" in intent:
                 who, word = intent["intro"], intent["word"]
                 introduced = members.get(who)
+                if introduced and introduced['kind'] == 'thing':
+                    if not thing_repeated_later(introduced, m['line'], timing):
+                        fix = 'Remove the intro (the voice explains the word), and set strip false.'
+                        issue('V6', mid, f'{mid}: {who} is not named again in a later chapter. {fix}', subject=who, code='intro_thing_not_needed', args={'moment': mid, 'subject': who}, fix=fix)
+                    elif not thing_shown(show, introduced, main_regions):
+                        fix = 'Show the whole thing in its region or a region containing it, or remove the intro.'
+                        issue('V6', mid, f'{mid}: {who} is not shown whole. {fix}', subject=who, code='intro_thing_not_shown', args={'moment': mid, 'subject': who}, fix=fix)
+                if introduced and introduced['kind'] in ('place', 'work') and not borrowed_show(show, doc['wanted'], main):
+                    fix = 'Move the intro to a pool picture of the place or work, or remove it and set strip false.'
+                    issue('V6', mid, f'{mid}: {who} is introduced on the main painting. {fix}', subject=who, code='intro_place_on_painting', args={'moment': mid, 'subject': who}, fix=fix)
                 if who in intros:
                     issue("V5", mid, f"{mid}: remove the repeated introduction of {who}.")
                 intros.add(who)
-                if not introduced or not (depicts(show, introduced) or (show.get("whole") is True and introduced["kind"] == "person")):
+                if not introduced or not (depicts(show, introduced) or (introduced['kind'] == 'thing' and thing_shown(show, introduced, main_regions)) or (show.get("whole") is True and introduced["kind"] == "person")):
                     issue("V5", mid, f"{mid}: introduce {who} while showing a listed depiction.")
                 if not valid or not w0 <= word < w1:
                     issue("V5", mid, f"{mid}: put the intro word inside this moment.")
@@ -385,10 +394,10 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         sub = member["sub"]
         if len(sub.split()) > 6 or any(_contains(sub, name) for name in [member["name"], *member["also"]]):
             issue("V7", None, f"{member['id']}: shorten sub to six words and omit the name and aliases.", subject=member["id"])
-        if member["kind"] == "thing" and member["strip"] and member.get("term") is not True:
-            issue("V6", None, f"{member['id']}: set term true for a named unfamiliar thing.", subject=member["id"])
         if member["kind"] == "thing" and member["strip"]:
-            issue("V6", None, f"{member['id']}: verify the strip is used only if the narration explains an unfamiliar term.", subject=member["id"], level="review")
+            if not any(any(i.get('intro') == member['id'] for i in m['say']) and thing_repeated_later(member, m['line'], timing) for m in doc['moments']):
+                issue('V6', None, f"{member['id']}: remove the intro (the voice explains the word), and set strip false.", subject=member['id'])
+            issue("V6", None, f"{member['id']}: verify the thing is named again in a later chapter and shown whole at its intro; otherwise remove the intro and set strip false.", subject=member["id"], level="review")
         if member["kind"] in ("person", "place", "work") and member["name"][:1].isupper() and not member["strip"]:
             issue("V6", None, f"{member['id']}: verify whether this is a proper name that needs a strip.", subject=member["id"], level="review")
         if sub:

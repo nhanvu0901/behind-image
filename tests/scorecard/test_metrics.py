@@ -378,3 +378,18 @@ def test_borrowed_pair_counts_each_missing_caption_and_intro_counts_as_named(tmp
     sb['shots'][0]['params']['caption_left'] = ''
     ctx = _ctx_for(tmp_path, sb, {'duration': 10, 'words': []}, registry.load_bundle('gae'))
     assert _metric_borrowed_pictures(ctx, 'main', load_targets('gae'))['value']['unnamed_count'] == 2
+
+
+def test_thing_card_requires_a_later_chapter_mention(tmp_path):
+    sb = {'style': 'gae', 'assets': {}, 'end': {'t': 10}, 'shots': [
+        {'id': 's1', 'start': {'t': 0}, 'technique': 'STATIC-01', 'slots': {}, 'params': {},
+         'overlays': [{'technique': 'X-ANN-01', 'params': {'text': 'Settle'}}]}]}
+    visual = {'cast': [{'id': 'settle', 'kind': 'thing', 'name': 'Settle', 'strip': True, 'shown_by': [{'region': 'BENCH'}]}],
+              'moments': [{'line': 'b1', 'show': {'region': 'BENCH'}, 'say': [{'intro': 'settle', 'word': 0}]}]}
+    timing = {'duration': 10, 'words': [{'w': 'settle', 's': 0, 'e': 1}, {'w': 'settle', 's': 5, 'e': 6}],
+              'chapters': [{'id': 'c1'}, {'id': 'c2'}],
+              'beats': [{'id': 'b1', 'chapter': 'c1', 'w0': 0, 'w1': 1}, {'id': 'b2', 'chapter': 'c2', 'w0': 1, 'w1': 2}]}
+    metric = lambda: _metric_map(compute_metrics(tmp_path, sb=sb, picks={}, timing=timing, visual=visual))['name_strips']
+    assert metric()['value']['on_thing'] == 0
+    timing['words'][1]['w'] = 'bench'
+    assert metric()['value']['on_thing'] == 1
