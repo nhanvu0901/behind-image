@@ -187,13 +187,27 @@ def outline_warnings_at_most(o, max):
     return _ok(len(n) <= max, n, "%d warnings" % len(n), "%d warnings (%s), at most %d" % (len(n), ", ".join(map(str, n[:6])), max))
 
 
-@criterion("outline.budget_near_target", needs=("outline",), params={"tolerance": P("number", 0.15)})
+def _outline_budget(o):
+    return sum(int(c.get("word_budget") or 0) for c in _outline(o).get("chapters") or [])
+
+
+@criterion("outline.budget_at_least", needs=("outline",), params={"min": P("int", 900)})
+def outline_budget_at_least(o, min):
+    """The sum of the chapter budgets meets a sanity floor."""
+    total = _outline_budget(o)
+    return _ok(total >= min, total, f"budgets add up to {total} words", f"budgets add up to {total} words, below {min}")
+
+
+@criterion("outline.budget_near_target", needs=("outline", "brief"), params={"tolerance": P("number", 0.15)})
 def outline_budget_near_target(o, tolerance):
-    """The chapter budgets add up to the target of words within `tolerance`."""
-    ol = _outline(o)
-    total, target = sum(int(c.get("word_budget") or 0) for c in ol.get("chapters") or []), int(ol.get("target_words") or 0)
-    ratio = total / target if target else 0.0
-    return _ok(target > 0 and abs(ratio - 1) <= tolerance, round(ratio, 3), "budgets %d of target %d" % (total, target), "budgets %d against a target of %d (%.0f%% off)" % (total, target, abs(ratio - 1) * 100))
+    """Check the chapter budgets against a length explicitly requested by the owner."""
+    total = _outline_budget(o)
+    target = int(((o.get("brief") or {}).get("options") or {}).get("target_words") or 0)
+    if not target:
+        return _ok(False, None, "", "no requested length was supplied for this check")
+    ratio = total / target
+    return _ok(abs(ratio - 1) <= tolerance, round(ratio, 3), "budgets %d of requested %d" % (total, target),
+               "budgets %d against a request for %d (%.0f%% off)" % (total, target, abs(ratio - 1) * 100))
 
 
 @criterion("outline.chapter_budget_between", needs=("outline",), params={"min": P("int", required=True), "max": P("int", required=True)})
@@ -248,7 +262,7 @@ def _beats(n: dict) -> list[tuple[str, dict]]:
 def narration_words_within_target(o, tolerance):
     """The narration has as many words as the outline's target, within `tolerance`."""
     words = sum(len(_words(b.get("text"))) for _, b in _beats(o))
-    target = int(_outline(o).get("target_words") or 0)
+    target = _outline_budget(o)
     ratio = words / target if target else 0.0
     return _ok(target > 0 and abs(ratio - 1) <= tolerance, round(ratio, 3), "%d words for a target of %d" % (words, target), "%d words for a target of %d (%.0f%% off)" % (words, target, abs(ratio - 1) * 100))
 

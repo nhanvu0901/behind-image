@@ -1464,3 +1464,17 @@ export const ENDCARD_LABELS = {
   outlineWithout: 'Dàn ý được lập không có thẻ kết.',
 };
 
+
+// worker fixes5
+Object.assign(CODE, {
+  outline_short: 'Dàn ý ngắn',
+  fact_on_do_not_use_all: 'Dữ kiện chỉ dựa vào đoạn sách bị loại khỏi cả video',
+  words_under: 'Lời dẫn ngắn hơn 70% số từ của dàn ý',
+  words_off_target: 'Số từ lời dẫn lệch dàn ý hơn 15%',
+});
+export const ENDCARD_SCOPE_LABELS = {
+  hint: 'Thẻ kết ghi câu hỏi, chi tiết để trả lời và kết video, cùng những đoạn sách cần loại khỏi cả video hoặc riêng phần kết.',
+  all: 'Loại khỏi cả video',
+  ending: 'Loại khỏi phần trả lời và đoạn kết',
+  stale: 'Thẻ này cần làm lại cho nguồn hoặc quy tắc hiện tại.',
+};

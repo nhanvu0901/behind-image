@@ -104,6 +104,74 @@ def _view_search(desired, z: float, w: float, h: float, pbox, rbox, heads, keep,
     return (best, best_score[0]) if best is not None else (None, None)
 
 
+def head_safe_pose(pose, painting, heads, boxes, *, accept=lambda pose: True):
+    """Find a nearby settled pose with each head wholly in or wholly out of frame."""
+    def cuts(head, candidate):
+        return (_share_inside(head, _pose_rect(candidate)) > 1e-9
+                and not VC.box_inside_frame(head, *candidate, tol=0.02)[0])
+
+    if not any(cuts(head, pose) for head in heads):
+        return pose
+
+    x0, y0, x1, y1 = painting
+    lo = min(pose[2], 1920 / (x1 - x0), 1080 / (y1 - y0))
+    hi = max(pose[2], VC.sharp_limit(x1 - x0, y1 - y0))
+    # A required box cannot fit beyond this zoom.
+    for left, top, right, bottom in boxes:
+        hi = min(hi, 1920 / max(1, right - left), 1080 / max(1, bottom - top))
+    if hi < lo:
+        return None
+
+    def at_zoom(zoom):
+        zoom = round(zoom, 5)
+        hw, hh = 960 / zoom, 540 / zoom
+        xs, ys = {pose[0]}, {pose[1]}
+        for left, top, right, bottom in [*heads, *boxes]:
+            xs.update((right - hw + 0.04, left + hw - 0.04))
+            ys.update((bottom - hh + 0.04, top + hh - 0.04))
+        for left, top, right, bottom in heads:
+            xs.update((left - hw - 0.04, right + hw + 0.04))
+            ys.update((top - hh - 0.04, bottom + hh + 0.04))
+        # The nearest legal centre is either the old centre or on one of these edges.
+        def distance(candidate):
+            return math.hypot((candidate[0] - pose[0]) / 1920, (candidate[1] - pose[1]) / 1080)
+        candidates = {strict_inside_or_matte(x, y, zoom, painting) for x in xs for y in ys}
+        for candidate in sorted(candidates, key=lambda c: (distance(c), c)):
+            if (all(VC.box_inside_frame(box, *candidate, tol=0.02)[0] for box in boxes)
+                    and not any(cuts(head, candidate) for head in heads) and accept(candidate)):
+                return candidate
+        return None
+
+    def score(candidate):
+        dx = (candidate[0] - pose[0]) * pose[2] / 1920
+        dy = (candidate[1] - pose[1]) * pose[2] / 1080
+        dz = math.log(candidate[2] / pose[2])
+        return math.hypot(dx, dy, dz)
+
+    best = at_zoom(pose[2])
+    for bound in (lo, hi):
+        previous = pose[2]
+        for step in range(1, 17):
+            zoom = pose[2] * (bound / pose[2]) ** (step / 16)
+            if best is not None and abs(math.log(zoom / pose[2])) > score(best):
+                break
+            candidate = at_zoom(zoom)
+            if candidate is not None:
+                if best is None or score(candidate) < score(best):
+                    best = candidate
+            elif best is not None:
+                previous = zoom
+                continue
+            if candidate is not None and (step == 1 or round(previous, 5) != round(pose[2], 5)):
+                # Refine near this zoom so a marginally wider crop can win.
+                for fraction in (0.25, 0.5, 0.75):
+                    nearby = at_zoom(previous + (zoom - previous) * fraction)
+                    if nearby is not None and score(nearby) < score(best):
+                        best = nearby
+            previous = zoom
+    return best
+
+
 def _key(rel: float, frame: tuple[float, float, float], ease: str = "linear") -> dict:
     return {"at": {"rel": round(float(rel), 4)}, "cx": round(float(frame[0]), 2),
             "cy": round(float(frame[1]), 2), "zoom": round(float(frame[2]), 5), "ease": ease}

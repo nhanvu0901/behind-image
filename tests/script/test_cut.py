@@ -65,7 +65,7 @@ def test_a_normal_run_stays_under_every_budget_and_asks_for_no_cut(approved):
     assert all(w[c] <= b[c] for c in b) and all(w[c] >= 0.8 * b[c] for c in b if c not in ("c05", "c06"))                # the budget is a ceiling, and the chapters come near it
     assert all(c["attempts"] == 1 and c["message"] == "" for c in j.chapters)
     assert not [i for i in codes(d, "chapter_off_budget") if i["chapter"] not in ("c05", "c06")]
-    assert bool(codes(d, "words_under")) == (sum(w.values()) < 0.7 * store.load_outline(d).target_words)
+    assert bool(codes(d, "words_under")) == (sum(w.values()) < 0.7 * store.load_outline(d).budget_total)
 
 
 def test_the_prompt_of_the_first_call_states_the_budget_as_a_ceiling(approved):

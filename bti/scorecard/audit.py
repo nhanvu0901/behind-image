@@ -35,7 +35,7 @@ def _requests(timing, picks, visual, regions):
                 else:
                     skipped += 1
             for intent in moment.get("say") or []:
-                for point in intent.get("point") or []:
+                for point in (*intent.get("point", []), *intent.get("labels", [])):
                     reg, wi = point.get("region"), point.get("word")
                     if reg in regions and isinstance(wi, int) and 0 <= wi < len(words):
                         person = any(s.get("kind") == "person" and any(p.get("region") == reg for p in s.get("shown_by") or []) for s in cast.values())
@@ -212,7 +212,7 @@ def measure_frame(sb, timing, main, regions, region_names, t):
     result.update(size_frame_height=round(max(map(visible_size, boxes)), 4),
                   in_frame=any(_visible(box, (cx, cy, z)) for box in boxes), darkened=False)
     for ov in shot.get("overlays") or []:
-        if ov.get("technique") not in ("HI-01", "X-HI-01"):
+        if ov.get("technique") not in ("HI-01", "X-HI-01", "KEY-01"):
             continue
         try:
             at = tm.resolve(ov.get("start", {"t": start}), start, end)
@@ -220,6 +220,18 @@ def measure_frame(sb, timing, main, regions, region_names, t):
             if not at <= t < min(end, until):
                 continue
             params = ov.get("params") or {}
+            if ov["technique"] == "KEY-01":
+                from bti.engine.techniques.explain_over import plan_label_times
+                labels = params.get("labels") or []
+                spoken = params.get("spoken_timing", False)
+                starts = plan_label_times(labels, at, min(end, until) - at, params.get("fade_s", 0.3),
+                                          params.get("leave_s", 0.5), spoken_timing=spoken)
+                active = {label.get("ref") for label, cue in zip(labels, starts)
+                          if isinstance(label.get("ref"), str) and at + cue <= t + 1e-6}
+                dim_starts = at + min(starts, default=0.0) - (0.0 if spoken else 0.4)
+                if t > dim_starts and float(params.get("dim_picture_to", 0.78)) < 1:
+                    result["darkened"] |= not params.get("highlight_parts") or not active.intersection(region_names)
+                continue
             target = params.get("at")
             box = region_point_box(regions.get(target)) if isinstance(target, str) else None
             center = ((box[0]+box[2])/2, (box[1]+box[3])/2) if box else target if isinstance(target, (list, tuple)) and len(target) == 2 else None

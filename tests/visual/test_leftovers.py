@@ -136,3 +136,42 @@ def test_publish_falls_back_to_the_old_grid_when_a_report_has_no_box(tmp_path):
     still = json.loads((tmp_path / 'output' / 'review_leftovers.json').read_text(encoding='utf-8'))['items'][0]['still']
     with Image.open(tmp_path / 'output' / still) as image:
         assert image.size == (640, 360) and image.getpixel((100, 100))[2] > 200
+
+
+def test_picture_search_fallbacks_are_reported_without_a_gate(tmp_path):
+    from bti.draft.review import _revision, save_report
+
+    (tmp_path / 'storyboard.json').write_text(json.dumps({'shots': []}), encoding='utf-8')
+    pictures = [{'shot': 's1', 'moment': 'm1', 'want': 'w1', 'search': '1516 inventory of Margaret of Austria'}]
+    report = {'revision': _revision(tmp_path), 'review_kind': 'visual', 'run_id': 'run1',
+              'warnings': [], 'standing': [], 'cannot_fix': [], 'pictures_not_found': pictures}
+    save_report(tmp_path, report)
+    assert leftovers.wait_reason(tmp_path) is None
+    run = tmp_path / 'run'
+    run.mkdir()
+    output = tmp_path / 'output'
+    leftovers.publish(report, run, output)
+    published = json.loads((output / 'review_leftovers.json').read_text(encoding='utf-8'))
+    assert published['items'] == [] and published['pictures_not_found'] == pictures
+    assert '## Pictures not found\n\n- s1 / m1: 1516 inventory' in (output / 'review_leftovers.md').read_text(encoding='utf-8')
+
+
+def test_old_fallback_warning_and_published_item_do_not_keep_the_gate(tmp_path):
+    from bti.draft.review import _revision, load_report, save_report
+
+    (tmp_path / 'storyboard.json').write_text(json.dumps({'shots': []}), encoding='utf-8')
+    revision = _revision(tmp_path)
+    finding = {'shot': 's1', 'code': 'context_missing', 'detail': 'Inventory is missing', 'row': {'moment': 'm1'}}
+    save_report(tmp_path, {'revision': revision, 'review_kind': 'visual', 'run_id': 'old',
+                           'warnings': [{'shot': 's1', 'code': 'review_context_missing',
+                                         'message': 'Không tìm thấy hình cho inventory.'}],
+                           'standing': [finding], 'cannot_fix': []})
+    report = load_report(tmp_path, revision)
+    assert report['standing'] == report['warnings'] == []
+    assert report['pictures_not_found'] == [{'shot': 's1', 'search': 'inventory', 'moment': 'm1'}]
+    output_root = tmp_path / 'output'
+    cached = output_root / tmp_path.name / 'review_leftovers.json'
+    cached.parent.mkdir(parents=True)
+    cached.write_text(json.dumps({'revision': revision, 'run_id': 'old', 'items': [finding]}), encoding='utf-8')
+    assert leftovers.items_for_project(tmp_path, output_root=output_root) == []
+    assert leftovers.wait_reason(tmp_path) is None

@@ -35,8 +35,9 @@ def test_missing_picture_reported_once_without_retry():
     def edit(ids, instruction):
         return {'changed': ['s1'], 'missing': {'m1': 'Bruges'}}
     result = review_and_repair(lambda: rows, review, edit)
-    assert len(calls) == 1 and result['rounds'] == 1
-    assert len(result['warnings']) == 1 and 'Bruges' in result['warnings'][0]['message']
+    assert calls == [['s1'], ['s1']] and result['rounds'] == 1
+    assert result['warnings'] == result['standing'] == []
+    assert result['pictures_not_found'][0]['search'] == 'Bruges'
 
 
 def test_short_answer_asks_again_for_missing_shot(tmp_path):
@@ -119,8 +120,9 @@ def test_missing_picture_does_not_retry_replacement_shot():
         rows[:] = [row('s2', 'm1b', 'city')]
         return {'changed': ['s2'], 'missing': {'m1': 'Bruges', 'm1b': 'Bruges'}}
     result = review_and_repair(lambda: rows, review, edit)
-    assert reviews == [['s1']]
-    assert len(result['warnings']) == 1 and 'Bruges' in result['warnings'][0]['message']
+    assert reviews == [['s1'], ['s2']]
+    assert result['warnings'] == result['standing'] == []
+    assert result['pictures_not_found'][0]['search'] == 'Bruges'
 
 
 def test_approval_only_change_does_not_invalidate_review(tmp_path):
@@ -302,3 +304,27 @@ def test_run_model_review_works_through_agy_runner_with_neon(tmp_path, monkeypat
     assert answer == {'shots': [{'id': 's1', 'problems': []}], 'incomplete': 0}
     argv = json.loads((bin_dir / 'argv.json').read_text(encoding='utf-8'))
     assert argv[argv.index('--model') + 1] == 'gemini-pro-orchestrator-neon'
+
+
+def test_clean_final_look_clears_old_repair_explanations():
+    rows = [row('s1', 'm1', 'Lucca and Bruges'), row('s2', 'm2', 'other')]
+    calls = []
+    note = {'moment': 'm1', 'finding': 'Only Lucca', 'drawn': 'Lucca', 'rule': 'map', 'tried': 'repair'}
+    def review(ids):
+        calls.append(ids)
+        problem = [{'code': 'context_missing', 'detail': 'Only Lucca'}] if len(calls) < 3 else []
+        return {'shots': [{'id': sid, 'problems': problem if sid == 's1' else []} for sid in ids]}
+    result = review_and_repair(lambda: rows, review, lambda *_: {'changed': ['s1'], 'cannot_fix': [note]})
+    assert calls == [['s1', 's2'], ['s1'], ['s1']]
+    assert result['standing'] == result['cannot_fix'] == result['warnings'] == []
+
+
+def test_preexisting_fallback_does_not_become_a_review_finding():
+    rows = [{**row('s1', 'm1', 'city'), 'pictures_not_found': [
+        {'want': 'w1', 'moment': 'm1', 'search': 'Bruges'}]}, row('s2', 'm2', 'letter')]
+    result = review_and_repair(lambda: rows, lambda ids: {'shots': [
+        {'id': 's1', 'problems': [{'code': 'context_missing', 'detail': 'City is missing'}]},
+        {'id': 's2', 'problems': [{'code': 'text_wrong', 'detail': 'Date is wrong'}]},
+    ]}, lambda ids, _: {'changed': []} if ids == ['m2'] else (_ for _ in ()).throw(AssertionError(ids)))
+    assert [item['shot'] for item in result['standing']] == ['s2']
+    assert result['pictures_not_found'] == [{'want': 'w1', 'moment': 'm1', 'search': 'Bruges', 'shot': 's1'}]

@@ -85,10 +85,10 @@ def narration_stats(n: Narration, outline: Outline | None = None, wps: float = W
         chapters.append({"id": c.id, "title": c.title, "role": c.role, "beats": len(c.beats), "words": w,
                          "minutes": minutes(w, wps), "budget": budget,
                          "ratio": round(w / budget, 3) if budget else None})
-    target = outline.target_words if outline else 0
+    target = outline.budget_total if outline else 0
     softeners, ledger = voice_counts(" ".join(b.text for c in n.chapters for b in c.beats))
     return {"words": total, "minutes": minutes(total, wps), "wps": wps, "beats": sum(len(c.beats) for c in n.chapters),
-            "target_words": target, "target_ratio": round(total / target, 3) if target else None,
+            "target_words": target, "target_minutes": minutes(target, wps), "target_ratio": round(total / target, 3) if target else None,
             "chapters": chapters, "softeners_per_1000": round(1000 * softeners / total, 1) if total else 0, "ledger_words": ledger,
             "sentence_profile": sentence_profile([b.text for c in n.chapters for b in c.beats])}
 

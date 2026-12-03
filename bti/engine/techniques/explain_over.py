@@ -269,9 +269,11 @@ def min_read_seconds(text: str) -> float:
     return min(4.0, MIN_READ_S + 0.3 * max(0, len(text.split()) - 3))
 
 
-def plan_label_times(labels, t0, duration, fade, leave):
+def plan_label_times(labels, t0, duration, fade, leave, *, spoken_timing=False):
     """Keep labels in spoken order, moving late labels only as far as needed."""
     times = [max(0.0, R.at_seconds(it.get("at"), t0, 0.0)) for it in labels]
+    if spoken_timing:
+        return times
     order = sorted(range(len(times)), key=lambda i: (times[i], i))
     following = float("inf")
     for i in reversed(order):
@@ -405,6 +407,10 @@ def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau):
                  and b[2] - b[0] >= 2 * (group[2] - group[0])]
     side_parent = min(enclosing, key=lambda b: (b[2]-b[0]) * (b[3]-b[1])) if enclosing else parent
     parts = {i: (x-rx, y-ry, x+rx, y+ry) for i, (x,y,rx,ry) in anchors.items()}
+    # The framing region often names the group of parts itself. In that
+    # case its rectangular edge is not a painted detail a leader can cross.
+    if parent and sum(_hit(parent, part) for part in parts.values()) >= 2:
+        parent = None
     placed, lines, out, far = [], [], {}, set()
     for i in order:
         if i not in anchors or tau < labels[i]['at']:
@@ -439,6 +445,10 @@ def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau):
                 if any(_key_segment_crosses_box(seg, b) for j,b in parts.items() if j != i and labels[j]['ref'] != labels[i]['ref']):
                     continue
                 if any(_key_segments_cross(seg, line) for _, line in lines):
+                    continue
+                if any(_key_segment_crosses_box(seg, b) for b in avoids[1:]
+                       if not _hit(b, group) and not _hit(b, parts[i])
+                       and (b[2]-b[0]) < 0.35 * W and (b[3]-b[1]) < 0.55 * H):
                     continue
                 if parent:
                     inside = lambda x, y: parent[0] <= x <= parent[2] and parent[1] <= y <= parent[3]
@@ -660,7 +670,8 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         self.leave = max(0.02, float(p["leave_s"]))
         self.dur = self.t1 - self.t0
         self.labels = []
-        label_times = plan_label_times(p["labels"], self.t0, self.dur, self.fade, self.leave)
+        self.spoken_timing = bool(p.get("spoken_timing"))
+        label_times = plan_label_times(p["labels"], self.t0, self.dur, self.fade, self.leave, spoken_timing=self.spoken_timing)
         for it, planned_at in zip(p["labels"], label_times):
             style = it.get("style", "italic")
             self.labels.append({"text": str(it["text"]), "ref": it["ref"], "side": it.get("side", "auto"), "style": style,
@@ -719,7 +730,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         out = []
         times = [self.t0 + self.dur * k / 6.0 for k in range(7)] + [min(self.t1, self.t0 + lb["at"]) for lb in self.labels]
         for t in times:
-            v = self.shot_r.view(self.t0)
+            v = self.shot_r.view(t if self.spoken_timing else self.t0)
             if v is not None:
                 out.append((t - self.t0, v))
         return out
@@ -837,10 +848,11 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         if view is None or not self.labels:
             return f
         tau = t - self.t0
-        leave = 1.0 - seg(t, self.t1 - self.leave, self.leave)
+        leave = 1.0 if self.spoken_timing else 1.0 - seg(t, self.t1 - self.leave, self.leave)
         if tau < 0 or leave <= 0:
             return f
-        d = seg(tau, max(0.0, self.first_at - 0.4), 0.6) * leave
+        dim_at = self.first_at if self.spoken_timing else max(0.0, self.first_at - 0.4)
+        d = seg(tau, dim_at, 0.6) * leave
         floor = max(KEY_DIM_FLOOR, float(self.p["dim_picture_to"])) if self.highlight_parts else float(self.p["dim_picture_to"])
         if self.highlight_parts and d > 0:
             from ._t2_common import soft_region

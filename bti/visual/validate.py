@@ -110,7 +110,7 @@ def _moment_span(moment: dict, timing: dict) -> float:
     return max(speech_end - start, slot_end - start)
 
 
-def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None) -> list[dict]:
+def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None, mark_scope: set[str] | None = None) -> list[dict]:
     """Return all determinable issues without changing the supplied documents."""
     issues = []
     cfg = _compose_cfg(style)
@@ -214,30 +214,47 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     # Keep the view (C3), exactly as the composer decides it: within each stretch between program marks, a moment whose
     # settled view shows mostly what the view before it shows keeps that view, and the run counts as one region visit.
     kept_view = {}
-    if picks is not None and main in assets:
-        from bti.media.contentbox import box_of
-        from bti.visual.views import group_of, keep_view_runs, program_spans
-        try:
-            from bti.engine.registry import load_bundle
-            from bti.draft.zones import opening_span
-            spans = program_spans(timing, load_bundle(style_id).style)
-            opening = opening_span(timing.get("chapters") or [], words)
-        except (KeyError, TypeError, ValueError, IndexError):
-            spans, opening = [], None
-        cast_by_id = {c["id"]: c for c in cast if isinstance(c, dict) and "id" in c}
-        groups = {}
-        for index, m in enumerate(doc["moments"]):
-            if not (isinstance(m.get("w0"), int) and 0 <= m["w0"] < len(words)):
-                continue
-            show = m.get("show") or {}
-            if "want" in show:
-                entry = wanted.get(show["want"], {})
-                show = {"picture": entry["picture"]} if entry.get("status") == "found" and entry.get("picture") else show.get("else") or {}
-            start = (opening["dur"] if opening else 0.0) if index == 0 else float(words[m["w0"]]["s"])
-            groups.setdefault(group_of(start, spans), []).append(dict(m, show=show))
-        for items in groups.values():
-            for item, kept in zip(items, keep_view_runs(items, assets[main], box_of(assets[main]), cast_by_id)):
+    from bti.visual.views import group_of, keep_view_runs, program_spans
+    try:
+        from bti.engine.registry import load_bundle
+        from bti.draft.zones import opening_span
+        spans = program_spans(timing, load_bundle(style_id).style)
+        opening = opening_span(timing.get("chapters") or [], words)
+    except (KeyError, TypeError, ValueError, IndexError):
+        spans, opening = [], None
+    groups = {}
+    for index, m in enumerate(doc["moments"]):
+        if not 0 <= m["w0"] < len(words):
+            continue
+        show = m["show"]
+        if "want" in show:
+            entry = wanted.get(show["want"], {})
+            show = {"picture": entry["picture"]} if entry.get("status") == "found" and entry.get("picture") else show["else"]
+        start = (opening["dur"] if opening else 0.0) if index == 0 else float(words[m["w0"]]["s"])
+        groups.setdefault(group_of(start, spans), []).append(dict(m, show=show))
+    for items in groups.values():
+        if main in assets:
+            from bti.media.contentbox import box_of
+            for item, kept in zip(items, keep_view_runs(items, assets[main], box_of(assets[main]), members)):
                 kept_view[item["id"]] = kept
+        runs = []
+        for item in items:
+            if runs and (kept_view.get(item["id"]) == runs[-1][0]["id"] or item["show"] == runs[-1][0]["show"]):
+                runs[-1].append(item)
+            else:
+                runs.append([item])
+        for run in runs:
+            ids = [item["id"] for item in run]
+            if mark_scope is not None and not mark_scope.intersection(ids):
+                continue
+            points = {p["region"] for item in run for intent in item["say"] for p in intent.get("point", [])}
+            labels = {p["region"] for item in run for intent in item["say"] for p in intent.get("labels", [])}
+            if points and len(points | labels) >= 2:
+                issue("V8", ids[0], f"{', '.join(ids)}: two or more named regions in one view need labels. Use each thing’s short spoken name at its word.",
+                      code="use_labels", moments=ids)
+            elif len(labels) == 1:
+                issue("V12", ids[0], f"{', '.join(ids)}: one label needs another named region in this view. Use a single pointer for just one thing.",
+                      code="label_needs_group", moments=ids)
     for index, m in enumerate(doc["moments"]):
         mid, w0, w1 = m["id"], m["w0"], m["w1"]
         beat = beats.get(m["line"])
@@ -403,6 +420,17 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     texts.append(label["text"])
                     if "word" in label and (not valid or not w0 <= label["word"] < w1):
                         issue("V12", mid, f"{mid}: put label word inside the moment.")
+                    if picks is not None and label["region"] not in main_regions:
+                        issue("V12", mid, f"{mid}: use a label region present on the main painting.")
+                    if ("word" in label and valid and w0 <= label["word"] < w1
+                            and (mark_scope is None or mid in mark_scope)):
+                        name = _tokens(label["text"])
+                        moment_text = " ".join(w["w"] for w in words[w0:w1])
+                        speech = _tokens(" ".join(w["w"] for w in words[label["word"]:w1]))
+                        # A proper name in the sources can label a part the voice describes in other words.
+                        if _contains(moment_text, label["text"]) and speech[:len(name)] != name:
+                            issue("V12", mid, f"{mid}: use the short name spoken at word {label['word']} for {label['region']}.",
+                                  code="label_word_not_name", region=label["region"])
                     if label_exceeds_word_limit(label["text"], label_max_words):
                         word_count = len(label["text"].split())
                         issue(

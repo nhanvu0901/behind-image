@@ -8,7 +8,7 @@
 import { api } from './api.js';
 import { MOCK } from './config.js';
 import { h, kids, toast, errorToast, modal } from './util.js';
-import { ENDCARD_LABELS as L, AGENT_LABELS as AL } from './labels.js';
+import { ENDCARD_LABELS as L, AGENT_LABELS as AL, ENDCARD_SCOPE_LABELS as SCOPES } from './labels.js';
 import { cardJobErrorText } from './errmsg.js';
 import { mountAgentPick } from './agentpick.js';
 import { STEP_ENDING_CARD } from './agentlogic.js';
@@ -57,7 +57,7 @@ export function mountEndcardPanel(host, { pid, scope }) {
     if (!v.visible) { root.replaceChildren(); return; }
     root.dataset.state = v.running ? 'running' : v.state;
     root.replaceChildren(...kids(
-      h('span', { class: 'name', text: L.name, title: L.hint }),
+      h('span', { class: 'name', text: L.name, title: SCOPES.hint }),
       h('span', { class: 'text' + (v.warn ? ' warn' : ''), id: 'endcard-text', text: v.text }),
       v.meta ? h('span', { class: 'meta', text: v.meta }) : null,
       v.running ? h('progress', { max: 1, value: job?.progress ?? 0 }) : null,
@@ -126,9 +126,9 @@ export function mountEndcardPanel(host, { pid, scope }) {
     const rows = EL.cardRows(data.card);
     const warns = Array.isArray(data.warnings) ? data.warnings : [];
     body.replaceChildren(...kids(
-      h('p', { class: 'hint', text: L.hint }),
+      h('p', { class: 'hint', text: SCOPES.hint }),
       h('p', { class: 'hint', text: L.englishNote }),
-      data.state === 'stale' ? h('p', { class: 'hint warn', text: L.staleNote }) : null,
+      data.state === 'stale' ? h('p', { class: 'hint warn', text: SCOPES.stale }) : null,
       h('h4', { text: L.questions }),
       ...rows.questions.map((q) => h('div', { class: 'q', 'data-q': String(q.n) },
         h('div', { class: 'meta hint', text: q.head }),
@@ -141,8 +141,11 @@ export function mountEndcardPanel(host, { pid, scope }) {
           ...(q.needs.length ? [h('dt', { text: L.needs }), h('dd', null, h('ul', null, ...q.needs.map((x) => h('li', null, x.fact, x.ids ? h('span', { class: 'ids mono', text: x.ids }) : null))))] : []),
           h('dt', { text: L.ending }), h('dd', { class: 'ending', text: q.ending }),
           q.sameSubject ? h('dt', { text: L.sameSubject }) : null, q.sameSubject ? h('dd', { text: q.sameSubject }) : null))),
-      h('h4', { text: L.dnu }),
-      rows.dnu.length ? h('ul', null, ...rows.dnu.map((x) => h('li', null, h('span', { class: 'mono', text: x.ids }), ': ', x.why || '-'))) : h('div', { class: 'hint', text: L.noDnu }),
+      ...['all', 'ending'].flatMap((scope) => {
+        const entries = rows.dnu.filter((x) => x.scope === scope);
+        return entries.length ? [h('h4', { text: SCOPES[scope] }),
+          h('ul', null, ...entries.map((x) => h('li', null, h('span', { class: 'mono', text: x.ids }), ' · ', x.why || '-')))] : [];
+      }),
       warns.length ? h('h4', { text: L.warningsTitle }) : null,
       warns.length ? h('ul', null, ...warns.map((w) => h('li', { class: 'hint warn', text: EL.warningText(w) }))) : null));
   }

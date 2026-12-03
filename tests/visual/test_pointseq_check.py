@@ -127,3 +127,20 @@ def test_prepare_sheets_renders_one_frame_per_naming_moment_and_handles_named_no
     assert len(edits) == 2 and edits[0][0] == ["m1", "m2"]
     assert res["warnings"][0]["code"] == "review_picture_mismatch"
     assert checks.vet("storyboard", res["warnings"])[0] != "ok"
+
+
+def test_shared_view_uses_labels_for_multiple_named_regions():
+    visual, timing, picks = _doc_and_timing()
+    first, second = visual["moments"][:2]
+    first["show"] = second["show"] = {"whole": True}
+    timing["words"][first["w0"]]["w"] = "Candle"
+    timing["words"][second["w0"]]["w"] = "Roundels"
+    labels = [{"region": "CANDLE", "text": "Candle", "word": first["w0"]},
+              {"region": "ROUNDELS_WOMAN", "text": "Roundels", "word": second["w0"]}]
+    for m, label in zip((first, second), labels):
+        m["say"] = [{"point": [{"region": label["region"], "word": label["word"]}]}]
+    assert any(i.get("code") == "use_labels" for i in validate(visual, timing, picks))
+    for m, label in zip((first, second), labels):
+        m["say"] = [{"labels": [label]}]
+    assert not [i for i in validate(visual, timing, picks)
+                if i.get("code") in {"use_labels", "label_needs_group", "label_word_not_name"} or i["rule"] == "shape"]

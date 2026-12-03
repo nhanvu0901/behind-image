@@ -195,7 +195,7 @@ def test_the_outline_job_makes_the_card_first_and_gets_it_after_the_sources(pain
     card = EC.current(painted)
     q = card["questions"][0]
     assert q["question"] in user and q["answer_thing"] in user and q["close_thing"] in user and q["ending"] in user
-    assert "PARAGRAPHS AN ENDING MUST NOT REST ON" in user and card["do_not_use"][0]["paragraphs"][0] in user
+    assert "DO NOT USE IN THE ANSWER OR CLOSING" in user and card["do_not_use"][0]["paragraphs"][0] in user
     o = store.load_outline(painted)
     assert o.source["ending_card"]["brief_sha"] == EC.brief_sha(build_brief(painted))
     assert "có thẻ kết" in j.chapters[-1]["message"] and "warnings" not in j.result
@@ -294,7 +294,7 @@ def test_only_the_answer_and_the_closing_chapters_get_the_card(painted):
     first = next(c["user"] for c in mock_mod.CALLS if f"Chapters to write now: {clo}" in c["user"])
     task = first.split("YOUR TASK", 1)[1]
     assert "ENDING CARD (" not in first.split("YOUR TASK", 1)[0].split("THE APPROVED OUTLINE", 1)[0]       # not in the brief of the narration
-    assert f"the closing chapter {clo}" in task and o.thesis in task and "PARAGRAPHS AN ENDING MUST NOT REST ON" in task
+    assert f"the closing chapter {clo}" in task and o.thesis in task and "DO NOT USE IN THE ANSWER OR CLOSING" in task
     whole = build_prompt("script", painted, outline=o)["user"]                              # the whole narration (copy prompt): in its task, once
     assert whole.count("THE ENDING CARD (for") == 1 and f"the answer chapter {ans} and the closing chapter {clo}" in whole
 
@@ -465,3 +465,36 @@ def test_a_card_that_cannot_be_written_never_stops_the_outline(painted, monkeypa
     monkeypatch.setattr(EC, "lookup", broken)                                                    # even reading it: the outline goes on
     j = outline_job(painted)
     assert j.state == "done" and j.result["warnings"][0]["code"] == "ending_card_failed"
+
+
+def test_card_bans_are_scoped_in_prompts_and_outline_checks(painted):
+    doc = json.loads(card_answer(painted))
+    doc["do_not_use"] = [{"paragraphs": ["PAY-01"], "why": "another work", "scope": "all"},
+                         {"paragraphs": ["PAY-02"], "why": "background"}]
+    ids = set(build_brief(painted)["paragraph_ids"])
+    card = EC.parse_card(json.dumps(doc), ids).card
+    assert [row["scope"] for row in card["do_not_use"]] == ["all", "ending"]
+    for text in (EC.render_for_outline(card), EC.render_for_narration(card, "Question", "c02", "c03")):
+        assert "DO NOT USE ANYWHERE" in text and "DO NOT USE IN THE ANSWER OR CLOSING" in text
+        assert text.index("PAY-01: another work") < text.index("DO NOT USE IN THE ANSWER OR CLOSING") < text.index("PAY-02: background")
+    outline = make_outline()
+    outline.chapters[0].facts = ["f01"]
+    outline.chapters[1].facts = ["f02"]
+    outline.chapters[-1].facts = ["f02"]
+    found = {(i["code"], i["chapter"]) for i in EC.outline_issues(outline, card)}
+    assert found == {("fact_on_do_not_use_all", "c01"), ("closing_on_do_not_use", "c03")}
+    doc["do_not_use"][0]["scope"] = "body"
+    assert EC.parse_card(json.dumps(doc), ids).problems
+
+
+def test_unscoped_card_is_stale_and_can_be_made_again(painted):
+    import hashlib
+
+    brief = build_brief(painted)
+    old_sha = hashlib.sha1(render_brief(brief).encode("utf-8")).hexdigest()
+    card = json.loads(card_answer(painted))
+    EC.store(KEY, old_sha, card, painted, model="mock", agent=None, warnings=[])
+    assert EC.state_of(painted)["state"] == "stale"
+    assert EC.current(painted, brief) is None and EJ.needs_making(painted)
+    assert outline_job(painted).state == "done"
+    assert EC.state_of(painted)["state"] == "current"

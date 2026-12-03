@@ -105,7 +105,7 @@ def test_the_outline_prompt_keeps_exact_attributions_for_the_fact_table_and_keep
     assert "A conflict is never a remark to the owner or an instruction" in t and "a remark placed there gets spoken" in t
     assert "put it on a NOTE line" in t and "the narrator never sees them" in t and "do not build a fact on it" in t
     assert "never plan a chapter as a comparison of the books" in t
-    assert "Each budget is a ceiling" in t
+    assert "Each budget you set is a ceiling" in t
     fmt = (prompting.PROMPTS / "rules_format.md").read_text(encoding="utf-8")
     assert "NOTE: one sentence for the owner" in prompting._format_section("outline", None)
     assert "NOTE lines" in fmt and "note: one short sentence" in prompting._format_section("script", None)
@@ -181,7 +181,7 @@ def test_rendered_outline_is_readable_by_the_parser():
            [(c.id, c.title, c.word_budget, c.role, c.card, c.facts) for c in o.chapters]
     assert [(f.id, f.certainty, f.sources, f.claim, f.conflict) for f in back.facts] == \
            [(f.id, f.certainty, f.sources, f.claim, f.conflict) for f in o.facts]
-    assert back.target_words == o.target_words
+    assert back.target_words == o.budget_total
 
 
 def test_templates_on_disk_have_all_sections():
@@ -243,3 +243,17 @@ def test_instruction_limits_use_placeholders(tproj):
         if phase == "script":
             assert f"More than {SOFTENERS_PER_1000} in a thousand" in text
         assert "{{" not in text
+
+
+def test_requested_length_is_an_optional_outline_note(tproj):
+    from bti.script.brief import save_options
+
+    assert "The owner asks for about" not in build_prompt("outline", tproj)["text"]
+    save_options(tproj, {"target_words": 1450})
+    text = build_prompt("outline", tproj)["text"]
+    assert text.count("The owner asks for about 1450 words.") == 1
+    o = make_outline()
+    o.target_words = 2000
+    assert f"The whole narration comes to {o.budget_total} words" in build_prompt("script", tproj, outline=o)["text"]
+    save_options(tproj, {"target_words": None})
+    assert "The owner asks for about" not in build_prompt("outline", tproj)["text"]

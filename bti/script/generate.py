@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from .brief import build_brief, load_options
+from .brief import build_brief
 from .parse import parse_outline, parse_script
 from .prompting import build_prompt, cut_note
 from .providers import ProviderError, get_provider
@@ -75,7 +75,6 @@ def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float
     A card that cannot be made never stops the outline: it is made without one, and `result.warnings` says so."""
     from . import endcard, endcard_job
     brief = build_brief(pdir)
-    opts = load_options(pdir)
     start_rev = disk_rev(script_dir(pdir) / "outline.json", "outline") if base_rev is _UNSET else base_rev
     job.chapters = [{"id": "outline", "title": "Dàn ý", "state": "running", "attempts": 0, "words": 0, "message": ""}]
     try:
@@ -90,7 +89,7 @@ def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float
         job.set_chapter("outline", attempts=attempt, state="running" if attempt == 1 else "retrying")
         p = build_prompt("outline", pdir, notes=notes, brief=brief, retry_message=retry, wps=wps, ending_card=card)
         text = call_model(spec, p["system"], p["user"], job)
-        res = parse_outline(text, set(brief["paragraph_ids"]), target_words=opts["target_words"])
+        res = parse_outline(text, set(brief["paragraph_ids"]))
         if res.ok:
             o = res.outline
             o.source = {"kind": "model", "model": spec["id"], "created_at": now_iso()}

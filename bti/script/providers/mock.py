@@ -66,7 +66,7 @@ def _mock_outline(user: str, retry: bool) -> str:
     if "[mock:badoutline]" in user and not retry:
         return "I could not work out a structure for this one. Sorry.\n\nHere are some thoughts about the painting."
     target = 2000
-    m = re.search(r"add up to about (\d+) words", user)
+    m = re.search(r"The owner asks for about (\d+) words", user)
     if m:
         target = int(m.group(1))
     if not paras:

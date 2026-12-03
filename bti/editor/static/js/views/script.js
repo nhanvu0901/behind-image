@@ -109,7 +109,7 @@ function restoreFocus(f) {
 
 // ------------------------------------------------------------------ the server's answer and the draft: reconcile
 const keyOf = (c) => (c.id !== undefined ? `${c.key}:${c.id}` : c.key);
-const NAMES = { thesis: 'Câu hỏi chính', hook_choice: 'Câu mở được chọn', target_words: 'Mục tiêu số từ', title: 'Tên', hook_options: 'Các câu mở' };
+const NAMES = { thesis: 'Câu hỏi chính', hook_choice: 'Câu mở được chọn', title: 'Tên', hook_options: 'Các câu mở' };
 function conflictLabel(c) {
   const el = c.mine || c.theirs;
   if (c.key === 'chapters') return `Chương ${c.id}${el?.title ? ' ' + el.title : ''}`;
@@ -295,13 +295,14 @@ function refreshChrome() {
 }
 
 // ------------------------------------------------------------------ number fields: whole numbers in a sensible range, or the old value comes back
-function intField({ value, min, max, label, onValid, id, style, step = 1, integer = true }) {
-  const inp = h('input', { type: 'number', id, min, max, step, value, style, 'aria-label': label });
-  inp.dataset.good = String(value);
+function intField({ value, min, max, label, onValid, id, style, step = 1, integer = true, optional = false }) {
+  const inp = h('input', { type: 'number', id, min, max, step, value: value ?? '', style, 'aria-label': label });
+  inp.dataset.good = String(value ?? '');
   inp.addEventListener('change', () => {
     const raw = inp.value.trim(), v = Number(raw);
+    if (raw === '' && optional) { inp.dataset.good = ''; onValid(null); return; }
     if (raw === '' || !Number.isFinite(v) || (integer && !Number.isInteger(v)) || v < min || v > max) {
-      toast(`${label}: nhập ${integer ? 'số nguyên' : 'một số'} từ ${min} đến ${max}. Giữ giá trị cũ ${inp.dataset.good}.`, 'warn', 6000);
+      toast(`${label}: nhập ${integer ? 'số nguyên' : 'một số'} từ ${min}${max == null ? ' trở lên' : ` đến ${max}`}. Giữ giá trị cũ.`, 'warn', 6000);
       inp.value = inp.dataset.good; return;
     }
     inp.dataset.good = String(v); onValid(v);
@@ -319,7 +320,7 @@ function srcBody() {
   if (b.no_normal_source) kids.push(h('div', { class: 'conf', text: NO_NORMAL_SOURCE }));       // every source given to the model is restored and/or low
   kids.push(h('h3', { class: 'sh', text: 'Tác phẩm' }), h('div', null, h('b', { text: p.title }), h('div', { class: 'muted', text: [p.artist, p.year].filter(Boolean).join(', ') })));
   kids.push(h('div', { class: 'fieldrow', style: { marginTop: '8px' } },
-    h('label', { text: 'Mục tiêu (từ)' }), intField({ value: b.options.target_words, min: 300, max: 20000, step: 50, label: 'Mục tiêu số từ', onValid: (v) => setOption({ target_words: v }) }),
+    h('label', { text: 'Số từ mong muốn' }), intField({ value: b.options.target_words, min: 300, max: 20000, optional: true, label: 'Số từ mong muốn (có thể để trống)', onValid: (v) => setOption({ target_words: v }) }),
     h('label', { text: 'Từ/giây' }), intField({ value: b.options.wps, min: 0.5, max: 6, step: 0.01, label: 'Số từ mỗi giây', integer: false, onValid: (v) => setOption({ wps: v }) })));
   if (b.conflicts.length) {
     kids.push(h('h3', { class: 'sh', text: 'Các nguồn không thống nhất' }));
@@ -432,8 +433,10 @@ function outBody() {
   kids.push(h('button', { class: 'small', text: '+ Thêm câu mở', onclick: () => { mutate('outline', () => { const n = Math.max(0, ...o.hook_options.map((x) => Number(x.id.replace(/\D/g, '')) || 0)) + 1; o.hook_options.push({ id: 'h' + n, text: '' }); if (!o.hook_choice) o.hook_choice = 'h' + n; }); outBody(); } }));
 
   const tw = o.chapters.reduce((a, c) => a + (Number(c.word_budget) || 0), 0);
-  kids.push(h('h3', { class: 'sh' }, 'Các chương', h('span', { class: 'muted', style: { textTransform: 'none' }, text: `ngân sách ${tw} / mục tiêu ` }),
-    intField({ id: 'out-target', value: o.target_words, min: 0, max: 20000, label: 'Mục tiêu số từ của dàn ý', style: { width: '80px', padding: '1px 5px' }, onValid: (v) => { mutate('outline', () => { o.target_words = v; }); outBody(); } })));
+  const wps = S.brief.options.wps || 2.41;
+  kids.push(h('h3', { class: 'sh', id: 'out-target' }, 'Các chương',
+    h('span', { class: 'muted', style: { textTransform: 'none' } }, `${tw} từ · `,
+      h('span', { 'data-wb': tw, text: `khoảng ${(tw / wps / 60).toFixed(1)} phút` }))));
   o.chapters.forEach((c, i) => {
     const is = issueFor('outline', (x) => x.chapter === c.id);
     kids.push(h('div', { class: 'card' + (is.some((x) => x.level === 'error') ? ' err' : ''), 'data-ocard': c.id },
@@ -445,7 +448,7 @@ function outBody() {
       h('div', { class: 'r' }, h('label', { text: 'Vai trò' }),
         fillSelect(h('select', { onchange: (e) => mutate('outline', () => { c.role = e.target.value; }) }), ['cold_open', 'ground', 'chapter', 'closing'], c.role, (r) => ({ cold_open: 'mở đầu', ground: 'Nền', chapter: 'chương', closing: 'kết' }[r] || r)),
         h('label', { class: 'chk', style: { display: 'inline-flex', gap: '4px', width: 'auto', whiteSpace: 'nowrap' }, title: 'Hiện thẻ tiêu đề chương trong video' }, h('input', { type: 'checkbox', checked: c.card, onchange: (e) => mutate('outline', () => { c.card = e.target.checked; }) }), 'thẻ chương')),
-      h('div', { class: 'r' }, h('label', { text: 'Số từ' }), intField({ value: c.word_budget, min: 0, max: 20000, label: `Số từ của chương ${c.id}`, style: { width: '110px', flex: 'none' }, onValid: (v) => { mutate('outline', () => { c.word_budget = v; }); outBody(); } }), h('span', { class: 'muted', 'data-wb': c.word_budget, text: `khoảng ${(c.word_budget / (S.brief.options.wps || 2.41) / 60).toFixed(1)} phút` })),
+      h('div', { class: 'r' }, h('label', { text: 'Số từ' }), intField({ value: c.word_budget, min: 0, label: `Số từ của chương ${c.id}`, style: { width: '110px', flex: 'none' }, onValid: (v) => { mutate('outline', () => { c.word_budget = v; }); outBody(); } }), h('span', { class: 'muted', 'data-wb': c.word_budget, text: `khoảng ${(c.word_budget / (S.brief.options.wps || 2.41) / 60).toFixed(1)} phút` })),
       h('div', { class: 'r' }, h('label', { text: 'Mục đích' }), h('textarea', { value: c.purpose, rows: 2, oninput: (e) => mutate('outline', () => { c.purpose = e.target.value; }, 'cp' + c.id) })),
       h('div', { class: 'r' }, h('label', { text: 'Dữ kiện' }), h('input', { type: 'text', value: c.facts.join(', '), onchange: (e) => { mutate('outline', () => { c.facts = ids(e.target.value); }); outBody(); } })), factChips(c.facts),
       h('div', { class: 'r' }, h('label', { text: 'Cho xem' }), h('input', { type: 'text', value: c.show.join('; '), title: 'Ngăn cách bằng dấu ;', onchange: (e) => mutate('outline', () => { c.show = e.target.value.split(';').map((x) => x.trim()).filter(Boolean); }) })),
@@ -579,13 +582,14 @@ function renderStatus() {
   if (!root) return;
   const n = D.narr, o = D.outline, wps = S.brief?.options.wps || 2.41;
   const total = n ? n.chapters.reduce((a, c) => a + chapWords(c), 0) : 0;
-  const target = o?.target_words || S.brief?.options.target_words || 0;
+  const target = o?.chapters.reduce((sum, chapter) => sum + (Number(chapter.word_budget) || 0), 0) || 0;
   $('#st-totals').innerHTML = '';
   const rep = ST.narr.issues || [];
   const measures = ST.narr.stats || {};
   $('#st-totals').append(h('div', { class: 'muted', text: `Từ rào đón trên 1.000 từ: ${measures.softeners_per_1000 ?? 0} · Từ cân đo: ${measures.ledger_words ?? 0}` }));
   $('#st-totals').append(h('div', { class: 'muted', text: `Dữ kiện nói quá hai lần: ${rep.filter(i => i.code === 'fact_said_too_often').length} · Lần nhắc lại dùng cùng lời: ${rep.filter(i => i.code === 'return_same_words').length}` }));
-  $('#st-totals').append(h('div', null, h('b', { text: `${total}` }), ` từ, khoảng `, h('b', { text: (total / wps / 60).toFixed(1) }), ' phút'), h('div', { class: 'muted', text: `mục tiêu ${target} từ (${(target / wps / 60).toFixed(1)} phút), ${wps} từ/giây` }));
+  $('#st-totals').append(h('div', null, h('b', { text: `${total}` }), ` từ, khoảng `, h('b', { text: (total / wps / 60).toFixed(1) }), ' phút'));
+  if (o) $('#st-totals').append(h('div', { class: 'muted', text: `Dàn ý ${target} từ (khoảng ${(target / wps / 60).toFixed(1)} phút), ${wps} từ/giây` }));
   const bars = [];
   for (const c of o?.chapters || []) {
     const ch = n?.chapters.find((x) => x.id === c.id), w = ch ? chapWords(ch) : 0, bud = Number(c.word_budget) || 0;
@@ -805,7 +809,7 @@ function issueTarget(kind, i) {
   if (i.chapter) return $(`[data-ocard="${i.chapter}"]`);
   if (i.code === 'no_thesis') return $('#out-thesis');
   if (i.code === 'no_hook_choice') return $('#out-hooks');
-  if (i.code === 'budget_sum') return $('#out-target');
+  if (i.code === 'outline_short') return $('#out-target');
   return $('#out-body');
 }
 const flashTimers = new WeakMap();
