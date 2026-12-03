@@ -18,7 +18,9 @@ WHAT TO DO
    - follows: the paragraph of a book whose answer or ending this one is built on, and why that one;
    - same_subject: read the question, then the last sentence: are both about the same subject? yes or no, and why.
 4. A thing the books meet on the way is a trap for an ending: how the picture was painted, the trade, a later owner, the painter's influence or death. It closes a video only when the question itself is about it. Most books end on such a thing: say so, and do not copy it.
-5. List, as do_not_use, every paragraph an ending must not rest on, with the reason: a paragraph about another work, a caption or gallery label, text the scan damaged (garbled words, wrong digits), a claim that the same book or another source contradicts (name both paragraphs), a side subject for every question you listed.
+5. List, as do_not_use, the paragraphs an ending must not rest on, each with its scope and the reason:
+   - scope "all": the paragraph is not about this painting (a box or caption about another work, a gallery label) or the scan damaged it (garbled words, wrong digits). Nothing in the video uses it.
+   - scope "ending": the paragraph is sound and the body of the video may use it freely, but the answer and the close must not rest on it: a side subject for every question you listed (how it was painted, the trade, influence), or a claim the sources disagree about (name both paragraphs). List only what would really mislead an ending; a thing on the picture that the books explain is material for the body, not a fault.
 
 ANSWER WITH ONE JSON OBJECT AND NOTHING ELSE:
 {"book_endings": [{"source": "<work id>", "last_paragraph": "<id>", "kind": "<kind of ending>", "note": "<why this is the real last paragraph, or empty>"}],
@@ -29,4 +31,4 @@ ANSWER WITH ONE JSON OBJECT AND NOTHING ELSE:
    "close_subject": "<subject>", "close_thing": "<what is seen>", "close_paragraphs": ["<id>"],
    "needs": [{"fact": "<plain fact>", "paragraphs": ["<id>"]}],
    "ending": "<70 to 100 words>", "follows": "<id and why>", "same_subject": "<yes or no, and why>"}],
- "do_not_use": [{"paragraphs": ["<id>"], "why": "<reason>"}]}
+ "do_not_use": [{"paragraphs": ["<id>"], "scope": "all|ending", "why": "<reason>"}]}
