@@ -142,6 +142,24 @@ def title_line(st: dict) -> str | None:
     return 'title: "%s" (%s, %s%s)' % (t["text"], who, t.get("state"), more)
 
 
+def card_line(st: dict) -> str | None:
+    """worker endcard: the painting's ending card as `bti status` shows it (None: the project is not made from a library painting, or an app of an
+    earlier version)."""
+    c = st.get("ending_card")
+    if not isinstance(c, dict):
+        return None
+    state = c.get("state")
+    if state == "current":
+        qs = c.get("questions") or []
+        return "ending card: current (%d question%s, %s, %s)" % (len(qs), "" if len(qs) == 1 else "s", c.get("model") or "?", c.get("made_at") or "?")
+    if state == "stale":
+        return "ending card: stale (made from other sources; ending_card.generate makes it again, the outline job makes it first)"
+    if state == "failed":
+        f = c.get("failure") or {}
+        return "ending card: refused for these sources (%s); the outline is made without one; ending_card.generate tries again" % str(f.get("error") or "")[:120]
+    return "ending card: none yet (made by itself for a new project; ending_card.generate makes it, the outline job makes it first)"
+
+
 def auto_line(st: dict) -> list[str]:
     auto = st.get("auto") or {}
     if not auto.get("enabled"):
@@ -161,6 +179,9 @@ def status_text(st: dict) -> list[str]:
     tl = title_line(st)
     if tl:
         out.append(tl)
+    cl = card_line(st)                                  # worker endcard
+    if cl:
+        out.append(cl)
     audit = st.get("screen_audit")
     if isinstance(audit, dict):
         out.append("Chưa đối chiếu được màn hình" if audit.get("error") else "Lời đối chiếu màn hình: %d chỗ cần xem" % len(audit.get("items") or []))

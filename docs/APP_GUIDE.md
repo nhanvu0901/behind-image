@@ -321,6 +321,17 @@ Trên trang Kịch bản có khung **Tựa video** (dưới thanh nút):
 
 Đổi tựa khi dự án đã có storyboard thì storyboard được áp lại ngay với tựa mới (đoạn tên kênh đổi chữ): storyboard đổi nên **duyệt storyboard cũ không còn hiệu lực**, bạn duyệt lại. **Cùng khung đó nằm ở trang Dựng hình**, ngay dưới thanh nút (cùng một mô-đun, cùng nút **Mở**, **Viết lại tựa** và ô gõ tựa riêng): bạn xem và đổi tựa ở ngay chỗ thấy đoạn tên kênh. Nếu giọng đọc vừa được làm lại và storyboard đang lệch với nó, tựa vẫn được **lưu**, nhưng storyboard chưa nhận tựa ngay: khung ghi "Storyboard đang lệch với giọng đọc nên chưa nhận tựa này" (không báo lỗi), và nút **Khớp lại với giọng đọc** nằm cạnh khung. Bấm nút đó: storyboard khớp lại với giọng đọc và đoạn tên kênh lấy đúng tựa đang lưu. (Đổi tựa bằng `PUT /api/projects/<mã>/identity` trong lúc lệch thì bị từ chối bằng mã `storyboard_off_voice`: hãy khớp lại trước.) Chưa có tựa thì đoạn tên kênh hiện tên bức tranh và trang báo một lần. Bản dựng nháp (bước Dựng hình) chờ tựa nếu agent có thể viết nó. Tựa còn là dòng đầu tiên của mô tả video (`description.txt`) và nằm trong thư mục output ở `2_script/title.md` (cùng các tựa khác và lý do của từng tựa). Tệp của dự án: `projects/<dự-án>/title.json`.
 
+### 5.10 Thẻ kết (làm từ sách, trước dàn ý)
+
+Đoạn kết của video phải quay lại chủ thể của câu hỏi (hai người trong bức chân dung, nơi chốn của bức phong cảnh...), không phải một chuyện gặp trên đường như cách vẽ hay người mua sau này. Vì vậy, trước khi lập dàn ý, một mô hình (mặc định **Sonnet 5.5 High**) đọc các nguồn sách của bức tranh và làm **thẻ kết**: với một đến ba câu hỏi video có thể đặt ra, thẻ ghi điều giữ cho phần trả lời, nhận định của sách, chủ thể và chi tiết đoạn kết quay về, các dữ kiện phần kết cần được kể trước, một đoạn kết mẫu 70 đến 100 từ, và những đoạn sách phần kết **không được dựa vào** (đoạn nói về tranh khác, chú thích ảnh, chữ bị hỏng khi quét, chuyện bên lề).
+
+- Thẻ được làm **tự động** khi bạn tạo dự án từ một bức tranh trong thư viện; nếu chưa có, bấm **Lập dàn ý** thì thẻ được làm trước rồi mới tới dàn ý (lâu hơn vài phút). Thẻ thuộc về bức tranh: mọi dự án của cùng bức tranh, cùng nguồn sách, dùng chung một thẻ. Nguồn sách đổi (ví dụ chữ sách được sửa) thì thẻ cũ không dùng nữa và được làm lại.
+- Dàn ý nhận thẻ sau các nguồn; khi viết lời dẫn, chỉ **chương trả lời** và **đoạn kết** nhận phần thẻ của câu hỏi của video. Đoạn kết mẫu chỉ là kế hoạch, không chép nguyên văn.
+- Làm thẻ lỗi (mô hình trả lời sai hai lần, agent chưa chạy được) **không bao giờ chặn dàn ý**: dàn ý vẫn được lập, chỉ không có thẻ, và thông báo nói rõ.
+- Trên trang Kịch bản có dòng **Thẻ kết** dưới thanh nút: trạng thái, agent và lúc làm, nút **Xem thẻ kết** (chỉ xem: các câu hỏi, đoạn kết mẫu, các đoạn sách bị loại và lý do; nội dung thẻ là tiếng Anh, giữ nguyên), nút **Làm lại thẻ kết**, và ô chọn **Agent thẻ kết** (ghi "Mặc định của bước này" khi đang dùng Sonnet).
+- Hai cảnh báo mới trong **Kiểm tra**: đoạn kết của dàn ý dùng dữ kiện dựa vào đoạn sách thẻ loại ra, và đoạn kết của lời dẫn dựa hoàn toàn vào những đoạn đó (khi viết lời dẫn, đoạn kết như vậy được viết lại một lần).
+- Thẻ được lưu ở `library/cache/ending_cards/<khóa bức tranh>.json`.
+
 ## 6. Bước 3 và 4: Giọng đọc và Chọn hình
 
 ### Giọng đọc

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, Body, Query
+from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse
 
 from bti.library import catalogue, config as libcfg, dossiers, extract
@@ -314,7 +314,7 @@ def make_router(projects_root: Path) -> APIRouter:
             raise ApiError(422, str(e), code="split_refused")
 
     @r.post("/projects")
-    def create(body: dict = Body(...)):
+    def create(request: Request, body: dict = Body(...)):
         wids = string_list(body.get("work_ids"), "work_ids", max_items=50, max_len=100)
         slug = body.get("slug") or None
         key = body.get("artwork_key")
@@ -324,11 +324,18 @@ def make_router(projects_root: Path) -> APIRouter:
         if key is not None and not isinstance(key, str):
             raise ApiError(422, "artwork_key must be a string", code="invalid_field", field="artwork_key")
         try:
-            return libprojects.create_project(wids, slug, projects_root, artwork_key=key, exclude=excl)
+            proj = libprojects.create_project(wids, slug, projects_root, artwork_key=key, exclude=excl)
         except libprojects.ProjectError as e:
             raise ApiError(e.status, str(e), code="project_create_refused")
         except FileNotFoundError as e:
             raise ApiError(404, str(e), code="project_source_missing")
+        # worker endcard: the painting's ending card is made by itself once its painting and sources are set (owner decision 2026-12-03), in the
+        # background, when the painting has none for these sources and the card's agent can run; it never delays or fails the creation
+        jobs = getattr(request.app.state, "script_jobs", None)
+        if jobs is not None and isinstance(proj, dict) and proj.get("id"):
+            from bti.script import endcard_job
+            endcard_job.start_auto(jobs, projects_root, proj["id"])
+        return proj
 
     return r
 

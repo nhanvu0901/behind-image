@@ -34,7 +34,7 @@ GATE_NAME = {"outline": "dàn ý", "narration": "lời dẫn", "picks": "chọn 
 GATE_ACTION = {"outline": "outline.approve", "narration": "narration.approve", "picks": "picks.approve", "storyboard": "storyboard.approve", "leftovers": "export.accept_leftovers"}
 KIND_VI = {"model": "để agent làm việc (gọi mô hình)", "machine_time": "chiếm máy chủ rất lâu", "paid": "tốn tiền"}
 JOB_KIND_VI = {"outline": "dàn ý", "narration": "lời dẫn", "voice": "giọng đọc", "draft": "dựng hình hoặc sửa bằng lời", "export": "xuất video", "picks": "chọn hình",
-               "preview": "xem thử", "title": "viết tựa video"}      # titlestep: `title`
+               "preview": "xem thử", "title": "viết tựa video", "ending_card": "làm thẻ kết"}      # titlestep: `title`; worker endcard: `ending_card`
 
 # what a gate refusal means for the owner (the codes of the four approval routes that report a problem with the document)
 REFUSAL_VI = {

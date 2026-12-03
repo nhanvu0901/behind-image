@@ -53,7 +53,8 @@ def markup_in(text: str) -> str | None:
     return None
 
 
-def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
+def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = None) -> list[dict]:
+    """`card` (worker endcard): the painting's ending card current for these sources (bti/script/endcard.py), for the warning `closing_on_do_not_use`."""
     out: list[dict] = []
     if not o.thesis.strip():
         out.append(issue("error", "no_thesis", "The thesis is empty: write the one question this video answers."))
@@ -159,6 +160,9 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
         out.append(issue("warning", "budget_sum", f"The chapter budgets add up to {total} words; the target is {o.target_words}."))
     for i, note in enumerate(o.notes, 1):
         out.append(issue("warning", "outline_note", f"Note for the owner: {note}", note=i))
+    if card:
+        from .endcard import outline_issues
+        out.extend(outline_issues(o, card))
     return out
 
 
@@ -271,7 +275,8 @@ def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict
     return out
 
 
-def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None) -> list[dict]:
+def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None, card: dict | None = None) -> list[dict]:
+    """`card` (worker endcard): the painting's ending card current for these sources, for the warning `close_on_do_not_use`."""
     out: list[dict] = []
     gate = outline_gate(outline)
     if gate:
@@ -343,6 +348,9 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     out.extend(voice_issues(n, outline))
     out.extend(repetition_issues(n, brief))
     out.extend(ground_repetition_issues(n, outline))
+    if card:                                    # worker endcard
+        from .endcard import narration_issues
+        out.extend(narration_issues(n, outline, card))
     target = outline.target_words if outline else 0
     if target:
         ratio = st["words"] / target

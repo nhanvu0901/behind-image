@@ -252,6 +252,8 @@ def _source(s: Any, kind: str = "manual") -> dict:
     for k in ("outline_sha1",):
         if s.get(k):
             out[k] = s[k]
+    if isinstance(s.get("ending_card"), dict):          # worker endcard: the ending card an outline was planned with ({brief_sha, made_at})
+        out["ending_card"] = {k: s["ending_card"].get(k) for k in ("brief_sha", "made_at") if isinstance(s["ending_card"].get(k), str)}
     return out
 
 

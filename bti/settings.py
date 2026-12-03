@@ -27,6 +27,7 @@ ROLES = (
     "picks",
     "review",
     "music",
+    "ending_card",          # worker endcard: the ending card of a painting, made from the books before the outline (bti/script/endcard.py)
 )
 AGENTIC_ROLES = {"draft", "edit.deep", "script.title", "review", "music"}
 
@@ -40,6 +41,7 @@ ROLE_LABELS = {
     "picks": "Chọn hình ảnh",
     "review": "Xem thử",
     "music": "Chọn nhạc",
+    "ending_card": "Thẻ kết (từ sách)",
 }
 
 

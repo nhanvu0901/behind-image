@@ -44,9 +44,16 @@ def wait_job(c, jid: str, timeout: float = 20.0) -> dict:
     raise AssertionError(j)
 
 
-def make_book_project(root: Path, pid: str = PID) -> Path:
-    """A project made from a book, with nothing done yet (the sample project without its script)."""
+def make_book_project(root: Path, pid: str = PID, *, painting: bool = False) -> Path:
+    """A project made from a book, with nothing done yet (the sample project without its script).
+    worker endcard: the copy has no library painting (`artwork_key` taken out) unless `painting` is true: the ending card (bti/script/endcard.py) applies only
+    to a project made from a painting of the library, so these worlds stay as they were; tests/script/test_endcard.py and tests/auto/test_endcard_run.py
+    make the card with `painting=True`."""
     shutil.copytree(SCRIPT_SRC, root / pid, ignore=shutil.ignore_patterns("script", "cache", "history"))
+    if not painting:
+        pj = json.loads((root / pid / "project.json").read_text(encoding="utf-8"))
+        pj.pop("artwork_key", None)
+        (root / pid / "project.json").write_text(json.dumps(pj, ensure_ascii=False, indent=1), encoding="utf-8")
     return root / pid
 
 
