@@ -134,6 +134,19 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   that transcends even death itself".
 - Version B (Orchestrator Neon viewer on the same plan, `c40c3a8`, before the Opus repairs): stopped at the review,
   Antigravity is signed out on the server ("Please sign in to view available models"); every Gemini agent unusable.
+  After the sign-in the account listed only Gemini 4 Hydrogen (the Orchestrators and 3.8 Flash were gone); the owner
+  chose "okay use Gemini 4 Hydrogen" (agent `hydrogen`, `127bec5`).
+- **Version B, Gemini 4 Hydrogen XHigh viewer:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 hydrogen
+  viewer).mp4` (10:46, exported 19:50; 5 parts rendered again, 6 reused). Same narration and the same plan `c40c3a8`;
+  review by Hydrogen (24 minutes, two rounds), then music and export by Opus; the review step set back to Opus after.
+  Scorecard 12 of 18 rows met, 94 shots; the six off target are the plan's, the same as version A (3 marks over 30% of
+  the frame, a borrowed-picture gap of 174 s at 6:30 to 9:24, the Virgin Mary picture not found at 7:09, 3 near-same
+  neighbouring views at 0:18, 1:18 and 5:38, 3 pointers off their word, 4 pointers not drawn).
+  The two viewers: Opus flagged 4 shots in round 1 (camera out and back at s_m014, the red bed at s_m060, the Anatolian
+  rug hidden at s_m088, the push and pull at the shoes at s_m102) and 2 in round 2; Hydrogen flagged 2 in round 1 (the
+  red bed, the ring of ten roundels dimmed but three at s_m075) and 2 in round 2 (the red bed, a near-same view at
+  s_m079). Both left the same one, s_m060 (the red bed not labelled while the line names it), which neither repair
+  fixed. Frames: the same ending on the overshoes and the dog (10:36 to 10:46), as the narration is the same.
 
 ### 2026-12-03 (night): Arnolfini, ending card, corrected book text, the calm camera
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:27, exported 03:54); the 12-02 evening video
