@@ -16051,6 +16051,16 @@
      "measured": null
     },
     {
+     "name": "spoken_timing",
+     "type": "bool",
+     "default": false,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
+     "measured": null
+    },
+    {
      "name": "avoid_regions",
      "type": "points",
      "default": [],
@@ -16074,7 +16084,7 @@
     "available": true,
     "impl": "bti.engine.techniques.explain_over.LabelsKey",
     "reason": null,
-    "notes": "Each label: EB Garamond, cap height cap_pct of the frame height (caps style: 80 percent, tracked), #F1EADB with a soft shadow, fades in over fade_s at its `at` and out over the last leave_s. The picture dims to dim_picture_to from 0.4 s before the first label; when `highlight_parts` is true, the labelled regions stay at full brightness while the rest dims. The region name or point is mapped through the base shot's camera (view.to_screen); label sizes do not follow the zoom. Multi-label groups and groups with `avoid_regions` place each auto label outside the union of labelled parts and `avoid_regions` on the side nearest its part, falling back to a sorted column beside the object when no free side exists. `leader`: none, hairline (a line from every label to the edge of its detail), auto (default: a line only from a label that is far from its detail, in the hairline colour #8D877A, fading with the label). Valid on every base whose renderer provides view()."
+    "notes": "Each label: EB Garamond, cap height cap_pct of the frame height (caps style: 80 percent, tracked), #F1EADB with a soft shadow, fades in over fade_s at its `at` and out over the last leave_s. The picture dims to dim_picture_to from 0.4 s before the first label; when `highlight_parts` is true, the labelled regions stay at full brightness while the rest dims. The region name or point is mapped through the base shot's camera (view.to_screen); label sizes do not follow the zoom. Multi-label groups and groups with `avoid_regions` place each auto label outside the union of labelled parts and `avoid_regions` on the side nearest its part, falling back to a sorted column beside the object when no free side exists. `leader`: none, hairline (a line from every label to the edge of its detail), auto (default: a line only from a label that is far from its detail, in the hairline colour #8D877A, fading with the label). `spoken_timing` (set by the composer when it joins the labels of several moments on one view): each label appears at its own `at` (the word that names it), the dim starts with the first label and every label stays to the end of the shot. Valid on every base whose renderer provides view()."
    },
    "preview": {
     "reel_start": 0,

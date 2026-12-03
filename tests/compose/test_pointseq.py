@@ -403,6 +403,9 @@ def test_one_key_overlay_joins_two_roundel_names_at_their_words_and_counts_them(
         round(timing["words"][m["say"][0]["labels"][0]["word"]]["s"], 3) for m in visual["moments"]]
     metric = pointer_metrics(sb, visual, timing, picks)[-1]
     assert metric["asked"] == metric["drawn"] == 2
+    # 12-03: the joined key passed here but the saved storyboard was refused (spoken_timing not in the registry).
+    assert overlay["params"].get("spoken_timing") is True
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
 
 
 def test_ring_ends_at_a_second_name_even_if_the_parts_are_far_apart():
