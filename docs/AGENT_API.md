@@ -157,6 +157,7 @@ loop:
 | id | step | route | gate | long job | model | cost | when it is listed, and when it is ready |
 |---|---|---|---|---|---|---|---|
 | `pipeline.set` | artwork | `PUT /api/projects/{pid}/pipeline-setting` |  |  |  |  | Choose visual or legacy with the current project revision. |
+| `sources.refresh` | artwork | `POST /api/projects/{pid}/sources/refresh` |  |  |  |  | Listed for a project made from a painting of the library (an `artwork_key` and the work ids of its dossier). Rebuilds the project's `source/` from the library's current text of the same artwork and the same works (corrections of the book text reach a project only this way), keeps the old folder in `history/sources_<time>/`, writes one batch of the change log (document `sources`) and changes nothing else (picks, regions, voice and storyboard stay). When the text changed, the outline and the narration as they are become stale by their sources (`sources_stale` in their documents, the warning `sources_changed` here): `outline.generate` and `narration.generate` then advance and their approvals do not, so the automatic run writes them again; the ending card is stale by its brief hash. Nothing is written when the library's text is the same. No model and no cost; ready unless a job of the project runs (`no_running_job`). Never advances: the owner or an agent calls it by hand. |
 | `ending_card.generate` | script | `POST /api/projects/{pid}/ending-card/generate` |  | yes | ending_card | model: a few minutes | Listed for a project made from a painting of the library (project.json `artwork_key`). A model (the agent of the step `ending_card`, by default Sonnet 5.5 High) reads the project's sources and writes the painting's ending card: for each question a video can ask, the thing kept for the answer, the view, the subject and the thing of the close, the facts the ending needs, a model ending, and the paragraphs an ending must not rest on (prompts/ending_card.md); it is kept per painting and reused by every project of that painting with the same sources (`ending_card` of this answer says whether it is current). Called by hand it always makes the card again. Advances while the painting has no card for these sources (`ending_card.state` none or stale) and the project has no outline yet; a card that was refused (`failed`) never advances: the outline is made without one. The card is also made by itself when the project is created, and the outline job makes it first when it is missing. Ready unless a model job of the project runs or the agent cannot run. |
 | `ending_card.cancel` | script | `POST /api/jobs/{job_id}/cancel` |  |  |  |  | While an ending-card job of the project runs. |
 | `outline.generate` | script | `POST /api/projects/{pid}/outline/generate` |  | yes | script.outline | model: a few minutes | A project made from a book. Ready unless a model job of the project is running or the agent cannot run. Advances while there is no outline. |
@@ -543,6 +544,9 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `source_timeout` | later | The service did not answer in time; call again in a minute. |
 | `source_unavailable` | later | The service this call needs is not answering; call again in a minute. |
 | `source_unreachable` | later | Send the call again in a minute; nothing was written. |
+| `sources_job_running` | later | A job of the project is running (`jobs` of the body): wait for it (or cancel it), then call POST /api/projects/{pid}/sources/refresh again. |
+| `sources_no_library` | no | This project is not made from a painting of the library (no artwork_key or no work ids in its dossier): its sources cannot be refreshed. |
+| `sources_work_missing` | after_fix | A work of the project is not in the library any more (`missing`): rebuild the library (python -m bti.library build) or make a new project from the painting. |
 | `span_mismatch` | after_fix | Make the first new shot start where the replaced run starts and keep every other start inside the run. |
 | `spec_invalid` | later | The model answered in the wrong shape, or with operations the server refused, even after one repair: call again with the request said more plainly. |
 | `spend_needs_human` | no | Ask the owner to start this paid call on the page: an agent never spends money, whatever the settings of automatic running. |
@@ -938,3 +942,27 @@ POST /api/projects/{pid}/ending-card/generate   {"model": "..."} (optional)  -> 
 - **Checks of the close** (warnings, let through by the automatic run): `closing_on_do_not_use` (outline: a fact of the closing's FACTS cites a paragraph of
   `do_not_use`) and `close_on_do_not_use` (narration: a fact cited by the closing rests only on such paragraphs; the narration job's repair round asks for the
   close again).
+
+## 14. Taking a project's book text from the library again (`sources.refresh`; worker srcrefresh, 2026-12-03)
+
+A project copies its sources when it is made, so a correction of the library's book text (`bti/library/textfix.py`, `library/overrides/text/`) reaches
+an existing project only through this call.
+
+```
+POST /api/projects/{pid}/sources/refresh   {"actor": "..."} (optional)
+  -> {changed, text_changed, files: {changed, added, removed}, stale: ["outline", "narration"], history, batch, brief_sha, from_brief_sha, sentence}
+```
+
+- **What it does.** Builds the dossier of the project's painting (`project.json` `artwork_key`) for the SAME work ids (those of `source/dossier.json`) with
+  `dossiers.build_one`, the way `create_project` does, and swaps it in for `source/` under the script lock (two renames; the first is undone when the
+  second fails). The old folder is kept in `history/sources_<time>/` (the last five). One batch of the change log, document `sources` (not undoable
+  there: the old folder is in history/). Nothing is written when the library's text is the same byte for byte (`changed` false). Nothing else changes:
+  project.json, picks, regions, voice, storyboard, outline and narration stay as they are.
+- **What becomes stale.** When the text the models read changed (the hash of the brief, `text_changed`), the outline and the narration as they are now
+  are stale by their sources (`script/sources_refresh.json` keeps their revisions; `sources_stale` in `GET .../outline` and `GET .../narration`; the
+  warning `sources_changed` of the state answer). `outline.generate` then advances, `outline.approve` does not; once the outline is written again and
+  approved, `narration.generate` advances and `narration.approve` does not, so the automatic run writes both again. A document is no longer stale as soon
+  as it is written again (any new revision). The approvals are not touched. The ending card is stale by its brief hash (section 13).
+- **Refusals.** `409 sources_job_running` (a job of the project runs, `jobs` lists them; retry later), `409 sources_no_library` (not made from a
+  painting of the library), `409 sources_work_missing` (a work is not in the library any more, `missing`). No model, no cost, no gate; the action never
+  advances (the automatic run does not take it).

@@ -103,6 +103,15 @@ LONGJOBS = "GET /api/longjobs/{job_id}"
 SPECS: list[Spec] = [
     Spec("pipeline.set", "artwork", "Chọn cách dựng", "PUT", P + "/pipeline-setting",
          when="Choose visual or legacy with the current project revision."),
+    # worker srcrefresh: the project's book text taken from the library again (bti/library/refresh.py)
+    Spec("sources.refresh", "artwork", "Cập nhật nguồn sách", "POST", P + "/sources/refresh",
+         when="Listed for a project made from a painting of the library (an `artwork_key` and the work ids of its dossier). Rebuilds the project's `source/` from the library's "
+              "current text of the same artwork and the same works (corrections of the book text reach a project only this way), keeps the old folder in "
+              "`history/sources_<time>/`, writes one batch of the change log (document `sources`) and changes nothing else (picks, regions, voice and storyboard stay). "
+              "When the text changed, the outline and the narration as they are become stale by their sources (`sources_stale` in their documents, the warning "
+              "`sources_changed` here): `outline.generate` and `narration.generate` then advance and their approvals do not, so the automatic run writes them again; the "
+              "ending card is stale by its brief hash. Nothing is written when the library's text is the same. No model and no cost; ready unless a job of the project runs "
+              "(`no_running_job`). Never advances: the owner or an agent calls it by hand."),
     # ---- script
     # worker endcard: the ending card of the painting (bti/script/endcard.py), made from the books before the outline
     Spec("ending_card.generate", "script", "Làm thẻ kết", "POST", P + "/ending-card/generate", long_job=True, follow=JOBS, role="ending_card",
@@ -353,6 +362,8 @@ class Ctx:
         self.title_state, self.title_rev = "none", None   # titlestep: none | done | stale of the project's title, and the revision of title.json
         self.sb_title: str | None = None                  # titlestep: the video's title the saved storyboard already carries (`identity.video_title`), if any
         self.card: dict | None = None                     # worker endcard: `endcard.state_of` (None: the project is not made from a library painting)
+        self.src_stale: dict = {"outline": False, "narration": False, "at": None}     # worker srcrefresh: documents written from older source text
+        self.from_library = False                         # worker srcrefresh: the project has an artwork key and a dossier (sources.refresh applies)
 
     # -- steps
     def page_state(self, sid: str) -> str:
@@ -446,6 +457,17 @@ def _load_title(c: Ctx) -> None:
     if problem:
         c.problem("document_corrupt", "script", "title.json cannot be read: " + problem[:160], fix="Set the title again with title.set (it writes a new file), or write it with title.generate.",
                   vi="Tệp tựa video không đọc được: hãy đặt lại tựa để ghi tệp mới.")
+
+
+def _load_sources(c: Ctx) -> None:
+    """worker srcrefresh: whether the project's sources can be taken from the library again, and which documents are stale by their sources."""
+    from bti.script import sources as srcmod
+    pj = read_json(c.d / "project.json")
+    f = c.d / "source" / "dossier.json"
+    dj = read_json(f) if f.is_file() else None
+    key = pj.get("artwork_key") if isinstance(pj, dict) else None
+    c.from_library = bool(key) and isinstance(dj, dict) and bool(dj.get("sources"))           # the rule of bti/library/refresh.py
+    c.src_stale = srcmod.stale(c.d, c.outline, c.narration)
 
 
 def _load_card(c: Ctx) -> None:
@@ -708,6 +730,13 @@ def _script_open(c: Ctx) -> bool:
     return c.open("script") and not c.imported
 
 
+def b_sources_refresh(c: Ctx):
+    """worker srcrefresh: listed for a project made from a painting of the library; never advances (called by hand)."""
+    if c.imported or not c.from_library:
+        return None
+    return E(["no_running_job"] if c.jobs else [], {})
+
+
 def b_ending_card_generate(c: Ctx):
     """worker endcard: listed for a project made from a library painting; advances while the painting has no card for these sources and no outline exists."""
     if not _script_open(c) or c.card is None:
@@ -720,7 +749,7 @@ def b_outline_generate(c: Ctx):
     if not _script_open(c):
         return None
     needs = (["documents_readable"] if c.script_error else []) + (["no_running_job"] if c.busy("script") else []) + _model_needs(c, "script.outline")
-    return E(needs, {}, advances=c.outline is None)
+    return E(needs, {}, advances=c.outline is None or c.src_stale["outline"])          # worker srcrefresh: an outline of older source text is written again
 
 
 def b_outline_import(c: Ctx):
@@ -733,7 +762,7 @@ def b_outline_approve(c: Ctx):
     if not _script_open(c) or c.outline_fresh:
         return None
     needs = ["documents_readable"] if c.script_error else (["outline"] if c.outline is None else [])
-    return E(needs, {"rev": c.outline_rev} if c.outline is not None else None, advances=True)
+    return E(needs, {"rev": c.outline_rev} if c.outline is not None else None, advances=not c.src_stale["outline"])      # worker srcrefresh
 
 
 def b_narration_generate(c: Ctx):
@@ -743,7 +772,8 @@ def b_narration_generate(c: Ctx):
     needs += (["no_running_job"] if c.busy("script") else []) + _model_needs(c, "script.narration")
     if c.locked_beats:
         needs.append("locked_beats")
-    return E(needs, {"force": True} if c.locked_beats else {}, advances=c.narration is None and c.outline_fresh)
+    stale = c.src_stale["narration"] and not c.src_stale["outline"]                 # worker srcrefresh: after the outline, a narration of older text
+    return E(needs, {"force": True} if c.locked_beats else {}, advances=(c.narration is None or stale) and c.outline_fresh)
 
 
 def b_narration_import(c: Ctx):
@@ -767,7 +797,7 @@ def b_narration_approve(c: Ctx):
         needs = ["documents_readable"]
     else:
         needs = (["narration"] if c.narration is None else []) + ([] if c.outline_fresh else ["outline_approved"])
-    return E(needs, {"rev": c.narration_rev} if c.narration is not None else None, advances=True)
+    return E(needs, {"rev": c.narration_rev} if c.narration is not None else None, advances=not (c.src_stale["narration"] or c.src_stale["outline"]))      # worker srcrefresh
 
 
 def b_title_generate(c: Ctx):
@@ -1342,6 +1372,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     # review2 supplies the public action specs; storyboard.review is the single review action shown by this state machine.
     "visual.edit": b_visual_edit,
     "ending_card.generate": b_ending_card_generate,        # worker endcard
+    "sources.refresh": b_sources_refresh,                  # worker srcrefresh
     "outline.generate": b_outline_generate, "outline.import": b_outline_import, "outline.approve": b_outline_approve,
     "narration.generate": b_narration_generate, "narration.import": b_narration_import, "narration.ops": b_narration_ops,
     "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "voice.generate": b_voice_generate,
@@ -1456,6 +1487,7 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
         _try(lambda: _load_script(c))
         _try(lambda: _load_title(c))                                 # titlestep
         _try(lambda: _load_card(c))                                  # worker endcard
+        _try(lambda: _load_sources(c))                               # worker srcrefresh
         _try(lambda: _load_picks(c))
     _try(lambda: _load_storyboard(c))
     _try(lambda: _load_changes(c))
@@ -1501,6 +1533,18 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     if not c.imported:                                               # titlestep: the video's title (state none | done | stale, the text, who chose it, how many candidates)
         from bti.title import view as title_view
         answer["title"] = title_view.summary(d)
+    if c.src_stale["outline"] or c.src_stale["narration"]:           # worker srcrefresh: documents written from the book text before the last sources.refresh
+        which = [k for k in ("outline", "narration") if c.src_stale[k]]
+        vi = " và ".join({"outline": "dàn ý", "narration": "lời dẫn"}[k] for k in which)
+        answer["warnings"] = [*answer.get("warnings", []), {
+            "code": "sources_changed", "documents": which, "since": c.src_stale["at"],
+            "detail": "The book text of the project changed (sources.refresh); the %s %s written from the old text: write %s again (%s)." % (
+                " and the ".join(which), "was" if len(which) == 1 else "were", "it" if len(which) == 1 else "them",
+                ", ".join(k + ".generate" for k in which)),
+            "sentence": "Chữ sách của dự án vừa được cập nhật; %s được viết từ chữ cũ nên cần viết lại." % vi}]
+        sc = next((x for x in answer["steps"] if x["step"] == "script"), None)
+        if sc is not None and "Chữ sách" not in (sc["detail"] or ""):
+            sc["detail"] = ((sc["detail"] or "") + " Chữ sách đã đổi: cần viết lại %s." % vi).strip()
     if c.card is not None:                                           # worker endcard: the painting's ending card (only for a project made from a library painting)
         answer["ending_card"] = {k: c.card.get(k) for k in ("state", "key", "made_at", "model", "questions", "do_not_use", "failure")}
     if output_root is not None:                                      # outfolder: a problem with the output folder is a warning with its sentence (the key is there only then)
