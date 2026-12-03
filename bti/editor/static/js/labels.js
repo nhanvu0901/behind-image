@@ -1391,3 +1391,6 @@ SCORECARD_LABELS.target.borrowed = (minS, maxGap) => `Từ ${minS} giây/hình �
 
 // worker endcheck: short ending checks.
 Object.assign(CODE, { answer_too_long: 'Phần trả lời quá dài', ending_too_long: 'Phần kết quá dài', ending_length: 'Độ dài phần kết', answer_budget_high: 'Ngân sách phần trả lời quá cao', closing_budget_high: 'Ngân sách đoạn kết quá cao' });
+
+// worker calmopen: calm opening plan checks.
+Object.assign(CODE, { opening_cut_in_sentence: 'Cắt hình giữa câu mở đầu', opening_view_short: 'Cảnh mở đầu quá ngắn' });

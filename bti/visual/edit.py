@@ -1,6 +1,8 @@
 """Scope handling for edits to a visual script."""
 from __future__ import annotations
 
+from bti.visual.helpers import timing_with_chapter_roles
+
 
 def scope_ids(visual: dict, scope: dict) -> list[str]:
     """Resolve a single explicit scope to moment ids in script order."""
@@ -297,7 +299,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seam
             maps[req['id']] = key
     visual = job.apply_maps(visual, maps)
     picks = doc.load_or_new(pdir)
-    if any(i.get('level') != 'review' for i in check.validate(visual, timing, picks)):
+    if any(i.get('level') != 'review' for i in check.validate(visual, timing_with_chapter_roles(timing, pdir), picks)):
         raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
     operations = projection.operations(projection.project(visual, timing, inp.painting.key))
     projection.send_projection(writer, operations, picks, 'Agent sửa kịch bản hình: chọn hình theo đoạn')

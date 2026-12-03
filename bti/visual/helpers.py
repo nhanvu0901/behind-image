@@ -70,3 +70,15 @@ def resolve_show(show: dict, wanted: list[dict]) -> dict:
     if row and row.get("status") == "found" and row.get("picture"):
         return {"picture": row["picture"]}
     return copy.deepcopy(show)
+
+
+OPENING_VIEW_MIN_S = 5.0
+
+
+def timing_with_chapter_roles(timing: dict, project) -> dict:
+    """Attach narration roles without changing the persisted timing or its hash."""
+    from bti.script.store import load_narration
+    narration = load_narration(project)
+    roles = {c.id: c.role for c in narration.chapters} if narration else {}
+    return {**timing, "chapters": [{**c, **({"role": roles[c.get("id")]} if c.get("id") in roles else {})}
+                                    for c in timing.get("chapters", [])]}

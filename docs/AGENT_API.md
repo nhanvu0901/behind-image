@@ -461,6 +461,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `nothing_to_say` | after_fix | The narration has no sentence to speak: write it (POST /api/projects/{pid}/narration/generate). |
 | `op_invalid` | after_fix | Correct the operation named in `detail` (GET the narration for the current beat and chapter ids), then send the ops again. |
 | `opener_repeated` | after_fix | Vary sentence openings and avoid starting with Or. |
+| `opening_cut_in_sentence` | after_fix | Keep one view for the whole opening sentence, with people together and pointers on named things. |
+| `opening_view_short` | after_fix | Keep each opening view at least five seconds; join a shorter sentence with its neighbour, showing people together and pointing to named things. |
 | `options_error` | after_fix | Correct the option named in `detail` and send the options again. |
 | `out_of_scope` | after_fix | Remove the operation from the batch, or send the batch with a wider scope. |
 | `outline_has_errors` | after_fix | Fix the errors listed in `issues` (PUT /api/projects/{pid}/outline), then approve again. |

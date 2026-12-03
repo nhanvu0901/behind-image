@@ -263,3 +263,37 @@ def test_borrowed_intro_card_names_picture_and_bad_caption_is_refused():
         doc['captions'] = {'pic': value}
         errors = [i for i in validate(doc, timing(), picks) if i.get('code') == 'picture_no_caption']
         assert errors and 'source page' in errors[0]['message']
+
+
+def test_cold_open_rejects_seven_views_and_accepts_five():
+    # Arnolfini opening: two sentences are divided across the seven views.
+    sizes = [12, 13, 9, 21, 19, 17, 19]
+    ends = {11, 33, 54, 73, 90, 109}
+    times = [0, 7.5, 11.4, 14.7, 20.5, 29.5, 32.9, 40.7]
+    words = []
+    offset = 0
+    for n, start, end in zip(sizes, times, times[1:]):
+        for i in range(n):
+            index = offset + i
+            words.append({'w': 'word.' if index in ends else 'word',
+                          's': start + (end-start)*i/n, 'e': start + (end-start)*(i+1)/n})
+        offset += n
+    timing = {'words': words, 'duration': times[-1],
+              'chapters': [{'id': 'c1', 'role': 'cold_open'}],
+              'beats': [{'id': 'b1', 'chapter': 'c1', 'w0': 0, 'w1': 55},
+                        {'id': 'b2', 'chapter': 'c1', 'w0': 55, 'w1': 110}]}
+    base = valid()['moments'][0]
+    spans = [(0, 12), (12, 25), (25, 34), (34, 55), (55, 74), (74, 91), (91, 110)]
+    def make(spans):
+        doc = valid()
+        doc['moments'] = [{**base, 'id': f'm{i}', 'line': 'b1' if a < 55 else 'b2',
+                           'w0': a, 'w1': b, 'show': {'whole': True} if i == 0 else {'region': 'RIVER'}}
+                          for i, (a, b) in enumerate(spans)]
+        return doc
+    errors = [i for i in validate(make(spans), timing) if i.get('level') != 'review']
+    assert {'opening_cut_in_sentence', 'opening_view_short'} <= {i.get('code') for i in errors}
+    good = make([(0, 12), (12, 34), (34, 55), (55, 91), (91, 110)])
+    good['moments'][3]['say'] = [{'read': {'region': 'RIVER', 'text': 'word'}}]
+    assert not [i for i in validate(good, timing) if i.get('code') in ('opening_cut_in_sentence', 'opening_view_short')]
+    timing['chapters'][0]['role'] = 'chapter'
+    assert not [i for i in validate(make(spans), timing) if i.get('code') in ('opening_cut_in_sentence', 'opening_view_short')]

@@ -6,7 +6,8 @@ def test_instructions_cover_varied_art_and_fit_the_budget():
     root = Path(__file__).resolve().parents[2] / 'skills/visual_plan'
     plan = (root / 'PLAN.template.md').read_text(encoding='utf-8')
     choose = (root / 'CHOOSE.template.md').read_text(encoding='utf-8')
-    assert len((plan + ' ' + choose).split()) <= 2000
+    # The caption and calm-opening rules bring the combined budget to 2100 words.
+    assert len((plan + ' ' + choose).split()) <= 2100
     assert all(word in plan.lower() for word in ('portrait', 'landscape', 'religious', 'still life'))
     assert 'arnolfini' not in plan.lower()
     assert not re.search(r'\b(?:MAP|LAY|DOC|KEY|NUM|HI|AN|X-ANN)-\d', plan + choose)
@@ -40,5 +41,5 @@ def test_plan_limits_are_rendered_from_style():
     cfg = load_bundle('gae').style['compose']
     for value in (cfg['shot_min_s'], cfg['borrowed_min_s'], cfg['label_max_words'], load_targets()['region_repeat_max']):
         assert str(value) in built
-    for key in ('SHOT_MIN_S', 'BORROWED_MIN_S', 'LABEL_MAX_WORDS', 'REGION_REPEAT_MAX'):
+    for key in ('SHOT_MIN_S', 'BORROWED_MIN_S', 'LABEL_MAX_WORDS', 'REGION_REPEAT_MAX', 'OPENING_VIEW_MIN_S'):
         assert '{{' + key + '}}' not in built
