@@ -37,6 +37,11 @@
       "model": "agy:gemini-pro-orchestrator-neon"
     },
     {
+      "id": "hydrogen",
+      "label": "Gemini 4 Hydrogen XHigh",
+      "model": "agy:gemini-4-hydrogen-xhigh"
+    },
+    {
       "id": "sonnet",
       "label": "Sonnet 5.5 High",
       "model": "claude:claude-sonnet-5-5@high"

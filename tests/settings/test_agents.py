@@ -62,6 +62,7 @@ def test_the_tracked_file_is_the_contract():
                                                            ("opusapi", "Opus 5.5 High · API key", "claudeapi:claude-opus-5-5@high"),
                                                            ("opusmedapi", "Opus 5.5 Medium · API key", "claudeapi:claude-opus-5-5@medium"),
                                                            ("neon", "Gemini Orchestrator Neon", "agy:gemini-pro-orchestrator-neon"),
+                                                           ("hydrogen", "Gemini 4 Hydrogen XHigh", "agy:gemini-4-hydrogen-xhigh"),   # owner 12-03: the Orchestrators left Antigravity
                                                            ("sonnet", "Sonnet 5.5 High", "claude:claude-sonnet-5-5@high")]      # worker endcard
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
                                                         "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
