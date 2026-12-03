@@ -1131,3 +1131,9 @@ Object.assign(BUILD, { picture_no_caption: () => 'Hình mượn chưa có chú t
 
 // worker endcheck: outline budget and ending information.
 Object.assign(BUILD, { answer_budget_high: () => 'Giữ ngân sách phần trả lời tối đa 60 từ.', closing_budget_high: () => 'Giữ ngân sách đoạn kết tối đa 40 từ.', ending_length: () => 'Phần trả lời và đoạn kết dài trong khoảng 70–100 từ.' });
+
+// worker calmopen: calm opening plan checks.
+Object.assign(BUILD, {
+  opening_cut_in_sentence: () => 'Giữ một cảnh cho cả câu, hiện hai người cùng nhau và dùng dấu chỉ cho các vật được nhắc đến.',
+  opening_view_short: () => 'Giữ cảnh mở đầu ít nhất 5 giây. Ghép câu ngắn với câu bên cạnh, hiện hai người cùng nhau và dùng dấu chỉ cho các vật được nhắc đến.',
+});

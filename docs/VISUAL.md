@@ -54,7 +54,8 @@ mutating its arguments. Shape errors and determinable violations have rule,
 moment, and a corrective message. V1 covers word coverage and line boundaries;
 V2 the 1.5-second minimum; V3–V5 subject depictions, wanted pictures and
 introductions; V6–V8 strips, subtitles and points; V9–V11 whole views,
-repeated regions, maps and pairs; and V12 the provenance and word limit (`label_too_long`) of on-screen text.
+opening sentence cuts (`opening_cut_in_sentence`) and views under five seconds
+(`opening_view_short`), repeated regions, maps and pairs; and V12 the provenance and word limit (`label_too_long`) of on-screen text.
 
 The current checks are **not a complete semantic validator**. Timing and picks
 alone cannot establish a term's familiarity, whether a description overstates

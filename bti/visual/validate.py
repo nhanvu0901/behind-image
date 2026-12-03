@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import cast_member, moment_words, point_is_person, show_matches
+from .helpers import OPENING_VIEW_MIN_S, cast_member, moment_words, point_is_person, sentence_for_word, show_matches
 from .schema import VALIDATOR
 
 
@@ -159,6 +159,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         return issues
     words = timing.get("words", [])
     beats = {b.get("id"): b for b in timing.get("beats", [])}
+    cold_ids = {c.get("id") for c in timing.get("chapters", []) if c.get("role") == "cold_open"}
     cursor = 0
     regions = Counter()
     intros = set()
@@ -221,6 +222,17 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 issue("V1", mid, f"{mid}: start at word {cursor} and keep the range inside line {m['line']}.")
             cursor = w1
             moment_words(m, timing)
+            if beat and beat.get("chapter") in cold_ids:
+                advice = "Use one view for the whole sentence, with the people together and pointers on the things named; join a sentence shorter than the minimum with its neighbour."
+                previous = doc["moments"][index - 1] if index else None
+                previous_beat = beats.get(previous["line"], {}) if previous else {}
+                if (previous and previous["w1"] == w0 and previous_beat.get("chapter") in cold_ids
+                        and sentence_for_word(timing, w0)[0] < w0):
+                    issue("V9", mid, f"{mid}: a cut falls inside a sentence. {advice}",
+                          code="opening_cut_in_sentence", args={"moment": mid}, fix=advice)
+                if _moment_span(m, timing) < OPENING_VIEW_MIN_S - 1e-9:
+                    issue("V9", mid, f"{mid}: opening view lasts under {OPENING_VIEW_MIN_S:g} seconds. {advice}",
+                          code="opening_view_short", args={"moment": mid, "min_seconds": OPENING_VIEW_MIN_S}, fix=advice)
             if _moment_span(m, timing) < floor_s - 1e-9:
                 issue("V2", mid, f"{mid}: extend the speech span to at least {floor_s:g} seconds.")
         show, about = m["show"], m["about"]

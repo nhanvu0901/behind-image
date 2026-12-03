@@ -405,6 +405,9 @@ HINTS.update({
 
 # worker pointseq: pointer word check.
 HINTS.update({
+    # worker calmopen: visual-plan opening checks
+    "opening_cut_in_sentence": _t("after_fix", "Keep one view for the whole opening sentence, with people together and pointers on named things."),
+    "opening_view_short": _t("after_fix", "Keep each opening view at least five seconds; join a shorter sentence with its neighbour, showing people together and pointing to named things."),
     "point_word_not_name": _t("after_fix", "Move the pointer to the spoken word that names the region (or remove the pointer on a general or idea moment), then save the visual script again."),
 })
 
