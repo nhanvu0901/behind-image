@@ -1,0 +1,9 @@
+{
+ "book_id": "brookehitching_mad",
+ "about": "Corrections of the clean text of The Madman's Gallery (Edward Brooke-Hitching), checked against the PDF on 2026-12-03 (docs/research/2026-12-03-book-text-check.md). Applied every time an entry is assembled (bti/library/textfix.py); library/clean_text is never edited. page = PDF page.",
+ "works": {
+  "brookehitching_mad/012": [
+   {"op": "replace", "page": 62, "find": "A rtworks burn in the fire of time", "replace": "Artworks burn in the fire of time", "why": "The drop cap 'A' was split from its word (print p. 60: 'Artworks burn in the fire of time')."}
+  ]
+ }
+}
