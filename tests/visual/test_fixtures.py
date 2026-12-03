@@ -24,6 +24,11 @@ def test_each_invalid_fixture_exposes_its_rule(number):
     visual = read(ROOT / "invalid" / f"V{number}.json")
     timing = read(ROOT / "landscape" / "timing.json")
     picks = read(ROOT / "landscape" / "picks.json")
+    if number == 10:
+        # Five distinct visits separated by a different picture, not one hold.
+        picks['assets']['external'] = {'caption': 'A different picture'}
+        for i, moment in enumerate(visual['moments'][:9]):
+            moment['show'] = {'region': 'VILLAGE'} if i % 2 == 0 else {'picture': 'external'}
     assert f"V{number}" in {issue["rule"] for issue in validate(visual, timing, picks)}
 
 

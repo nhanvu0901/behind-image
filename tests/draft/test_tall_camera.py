@@ -104,13 +104,13 @@ def test_tall_person_regions_travel_from_head_end_at_filling_zoom():
     assert VC.box_inside_frame(VC.region_box(asset["regions"]["WOMAN_HEAD"]), keys_woman[0]["cx"], keys_woman[0]["cy"], keys_woman[0]["zoom"])[0]
 
 
-def test_non_person_and_no_head_tall_regions_travel_top_to_bottom():
+def test_non_person_and_no_head_tall_regions_hold():
     arn = _arnolfini_asset()
     for non_person in ("BED", "TABARD", "WINDOW"):
         assert VC.find_head_region(non_person, arn["regions"][non_person], arn["regions"]) is None
         keys = CAM.build_main_camera("CAM-05", non_person, None, arn, None, None, 0.0, 8.0)
         _assert_all_filling_and_inside(keys, 3840, 5253)
-        assert keys[0]["cy"] < keys[-1]["cy"], (non_person, keys)
+        assert keys[0]["cy"] == keys[-1]["cy"], (non_person, keys)      # held, not scanned (camcalm)
 
     el = _eligius_asset()
     box = (100.0, 106.0, 3363.0, 3900.0)
@@ -162,10 +162,10 @@ def test_wide_region_on_wide_painting_travels_from_head_end_or_left():
     assert abs(keys_short[-1]["cx"] - keys_short[0]["cx"]) < 5.0
     assert VC.box_inside_frame(VC.region_box(wide["regions"]["VENUS_HEAD"]), keys_short[-1]["cx"], keys_short[-1]["cy"], keys_short[-1]["zoom"])[0]
 
-    # No head region -> defaults to left end and travels right
+    # No head region -> hold the centre instead of scanning
     keys_proc = CAM.build_main_camera("CAM-05", "PROCESSION", None, wide, None, None, 0.0, 8.0)
     _assert_all_filling_and_inside(keys_proc, 6000, 2000)
-    assert keys_proc[0]["cx"] < keys_proc[-1]["cx"]
+    assert keys_proc[0]["cx"] == keys_proc[-1]["cx"]
 
 
 def test_whole_painting_only_when_requested_and_pullback_ends_filling():
@@ -201,10 +201,16 @@ def test_continuity_naming_arrival_and_no_feet_collapse():
     travel_ref = VC.region_travel_frames(asset["regions"]["MAN_FIGURE"], 3840, 5253, regions=asset["regions"], region_name="MAN_FIGURE", dur=8.0, max_speed=CAM.MAX_TRAVEL_SPEED)
     tail_frame = travel_ref["tail"]
     keys_from_tail = CAM.build_main_camera("CAM-05", "MAN_FIGURE", None, asset, None, tail_frame, 0.0, 8.0, prev_region="DOG")
+    from bti.engine.camera_motion import turned_back
     assert len(keys_from_tail) == 3
     assert keys_from_tail[1]["cy"] < tail_frame[1] - 1000.0
     assert VC.box_inside_frame(VC.region_box(asset["regions"]["MAN_HEAD"]), keys_from_tail[1]["cx"], keys_from_tail[1]["cy"], keys_from_tail[1]["zoom"])[0]
+    assert not turned_back(keys_from_tail)          # up to the head, then it stays there (camcalm: one way)
 
-    # Same region keeps previous frame verbatim
+    # Same region: the previous view is kept only when it shows the person's head; from the feet it goes up to it.
     keys_same = CAM.build_main_camera("CAM-05", "MAN_FIGURE", None, asset, None, tail_frame, 0.0, 8.0, prev_region="MAN_FIGURE")
-    assert len(keys_same) == 2 and all(math.isclose(k["cy"], tail_frame[1], abs_tol=0.1) for k in keys_same)
+    assert not turned_back(keys_same)
+    assert VC.box_inside_frame(VC.region_box(asset["regions"]["MAN_HEAD"]), keys_same[-1]["cx"], keys_same[-1]["cy"], keys_same[-1]["zoom"])[0]
+    head_frame = travel_ref["head"]
+    keys_kept = CAM.build_main_camera("CAM-05", "MAN_FIGURE", None, asset, None, head_frame, 0.0, 8.0, prev_region="MAN_FIGURE")
+    assert len(keys_kept) == 2 and all(math.isclose(k["cy"], head_frame[1], abs_tol=0.1) for k in keys_kept)

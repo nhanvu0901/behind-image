@@ -159,7 +159,8 @@ def test_compute_metrics_legacy_storyboard_all_twelve_metrics(tmp_path: Path):
     )
     assert sc["schema"] == "bti.scorecard/1"
     m = _metric_map(sc)
-    assert len(m) == 13
+    assert len(m) == 15
+    assert {"camera_turn_backs", "camera_repeated_views"} <= set(m)
 
     # s02 full tall painting (12 s, cov ~0.21 < 0.6) -> 12/60 = 0.2 > 0.06
     assert m["small_painting_share"]["ok"] is False

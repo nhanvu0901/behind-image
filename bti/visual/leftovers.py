@@ -252,13 +252,16 @@ def publish(report, run_dir, output):
         if directory and frame.get('sheet') and isinstance(frame.get('number'), int):
             source = directory / Path(frame['sheet']).name
             if source.is_file():
-                index = (frame['number'] - 1) % 6
                 target = output / 'review_leftovers' / f'{n}_{name}.jpg'
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with Image.open(source) as sheet:
-                    x, y = (index % 2) * 640, (index // 2) * 392 + 32
+                    if frame.get('box'):
+                        x, y, w, h = frame['box']
+                    else:  # an old report: the two-column grid of 640x392 tiles, six to a sheet
+                        index = (frame['number'] - 1) % 6
+                        x, y, w, h = (index % 2) * 640, (index // 2) * 392 + 32, 640, 360
                     buffer = io.BytesIO()
-                    sheet.crop((x, y, x + 640, y + 360)).save(buffer, format='JPEG', quality=90)
+                    sheet.crop((x, y, x + w, y + h)).save(buffer, format='JPEG', quality=90)
                     if fsutil.write_bytes(target, buffer.getvalue()):
                         written.append(target.relative_to(output).as_posix())
                 item['still'] = target.relative_to(output).as_posix()

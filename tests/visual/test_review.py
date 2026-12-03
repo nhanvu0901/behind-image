@@ -88,13 +88,12 @@ def test_sheets_show_one_mark_timed_frame_and_moment_context(tmp_path):
         def timing(self): return {'words': [{'w': 'city', 's': 1.2, 'e': 1.8}]}
         def resolve(self): return {'shots': [{'id': 's1', 'moment': 'm1', '_t0': 0, '_t1': 4, 'overlays': [{'technique': 'HI-01', '_t0': 1}]}]}
         def frame_at(self, t, width):
-            assert t == 2.3
             return np.zeros((360, 640, 3), dtype=np.uint8)
     visual = {'moments': [{'id': 'm1', 'about': 'city', 'why': 'Cho thấy thành phố.'}], 'cast': [{'id': 'city', 'name': 'Bruges'}]}
     rows, sheets = prepare_sheets(Project(), visual, {'compose_notes': [{'moment': 'm1', 'what': 'note'}]}, tmp_path)
     assert rows[0]['about'] == 'Bruges' and rows[0]['words'] == 'city'
     assert rows[0]['why'] == 'Cho thấy thành phố.' and rows[0]['compose_notes'][0]['what'] == 'note'
-    assert len(rows[0]['frames']) == 1 and sheets[0].is_file()
+    assert len(rows[0]['frames']) == 3 and sheets[0].is_file()
 
 
 def test_sample_stays_inside_short_mark():

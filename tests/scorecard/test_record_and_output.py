@@ -115,7 +115,7 @@ def test_editor_scorecard_routes_and_state_action(tmp_path: Path, monkeypatch):
         assert m1.status_code == 200
         body = m1.json()
         assert body["exists"] is True
-        assert len(body["scorecard"]["metrics"]) == 13
+        assert len(body["scorecard"]["metrics"]) == 15
         assert len(body["sheets"]) == 1
 
         sheet_resp = client.get(body["sheets"][0]["url"])

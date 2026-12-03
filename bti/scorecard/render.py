@@ -15,6 +15,8 @@ METRIC_LABEL: dict[str, str] = {
     "borrowed_pictures": "Hình mượn ngoài tranh",
     "short_shots": "Cảnh thường ngắn dưới 2,5 giây",
     "repeated_regions": "Vùng tranh lặp lại nhiều nhất",
+    "camera_turn_backs": "Cảnh máy quay đổi hướng",
+    "camera_repeated_views": "Góc nhìn liên tiếp gần giống nhau",
     "subject_not_shown": "Đoạn nhắc tới chủ thể nhưng không chiếu",
     "unfilled_identity": "Mốc chương hoặc đoạn tên kênh chưa phủ kín khung",
     "loudness": "Độ lớn tiếng tổng thể",

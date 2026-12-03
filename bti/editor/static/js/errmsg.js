@@ -918,6 +918,10 @@ Object.assign(BUILD, {
   review_text_wrong: (i) => `${fdShot(i.args || {})}: Chữ trên hình chưa đúng hoặc bị lặp.`,
   review_context_missing: (i) => `${fdShot(i.args || {})}: Tên hoặc chi tiết chưa được giới thiệu rõ.`,
   review_picture_repeated: (i) => `${fdShot(i.args || {})}: Hình bị lặp ở những câu không liên quan.`,
+  // camcalm
+  review_camera_restless: (i) => `${fdShot(i.args || {})}: Máy quay chuyển động không hợp lý.`,
+  // end camcalm
+
 });
 Object.assign(STAGE_CODES.draft, {
   review_failed: 'Không xem lại được storyboard. Hãy thử lại sau khi kiểm tra cảnh và kết nối agent.',

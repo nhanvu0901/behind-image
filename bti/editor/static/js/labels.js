@@ -1068,6 +1068,10 @@ Object.assign(CODE, {
   review_text_wrong: 'Chữ trên hình chưa đúng',
   review_context_missing: 'Thiếu lời giới thiệu',
   review_picture_repeated: 'Hình bị lặp',
+  // camcalm
+  review_camera_restless: 'Máy quay chuyển động không hợp lý',
+  // end camcalm
+
 });
 // worker subjdraft: subject visibility and year label.
 Object.assign(CODE, {
@@ -1163,6 +1167,12 @@ export const SCORECARD_LABELS = {
     pause: (lo, hi) => `${lo}–${hi} dB dưới lời`,
   },
 };
+// worker opus-camera: the scorecard's two camera rows (same words as the PDF scorecard).
+Object.assign(SCORECARD_LABELS.metric, {
+  camera_turn_backs: 'Cảnh máy quay đổi hướng',
+  camera_repeated_views: 'Góc nhìn liên tiếp gần giống nhau',
+});
+// end worker opus-camera
 
 // ---- worker visualpage: Step 4 "Kịch bản hình" and Step 5 "Dựng hình" (visual path)
 export const VISUAL_PAGE_LABELS = {
