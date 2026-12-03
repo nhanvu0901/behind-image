@@ -126,3 +126,34 @@ Contact sheets rendered (stills only, `480 x 270` tiles) in `.scratch/agy_tasks/
 - `bti.ops.doc --check`: exit **0**
 - `bti.editor.hints --check`: exit **0**
 - Mac JS (`node --test tests/editor_frontend/*.test.mjs tests/picks/*.test.mjs tests/output/*.test.mjs`): **508 tests: 507 passed, 0 failed, 1 skipped** (`sbissues.test.mjs`, skipped by default in worktrees). No JS files were modified.
+
+## Calm views (camcalm, 2026-12-02)
+
+**Why.** In the video of 2026-12-02 (3:59.8 to 4:09.7) the camera showed the same room four times in ten seconds and went up,
+down, up and down: the oversized branch above arrived at a region's head end and then travelled to its tail even when that
+turned the camera back, a shot that came from the previous region started at that region's head instead of where the camera
+was, and neighbouring moments on regions showing nearly the same area were cut as separate shots.
+
+**What changed** (`bti/draft/camera.py`, `bti/engine/camera_motion.py`, `bti/visual/views.py`, `bti/compose/composer.py`):
+
+- **One rule for movement.** `camera_motion.turn_backs` measures a way back in frame units at the zoom of the turning point
+  (3% of the frame; 5% for zoom, so the 4% "arrive early, then push" step is no turn). `same_view` (about 70% of the second
+  view inside the first, zoom change under 25%) and `mean_pose` are shared by the composer, the validation, the scorecard
+  (`camera_turn_backs`, `camera_repeated_views`, target 0) and the review sheets.
+- **A big region is held, not scanned.** A region taller or wider than a covering frame, or covering 60% of the painted area or
+  more, is held at cover zoom at the pose nearest the camera's current one (its centre on a cut), with a slow 2% push. Only a
+  person's figure is travelled (head first) and only pointers along a region in spoken order move the camera along it; both
+  one way.
+- **Heads.** The heads come from the cast's people (each person's region through the head finder `find_head_region`, or the
+  region itself when it is head-sized), never from a word in a region's name. A held view never cuts a head with its edge and
+  keeps whole the heads mostly inside its region (a head that merely touches the region does not count), with 3% of the frame
+  free above them. The whole painting is held only when every covering view would cut a head.
+- **Start where the camera is.** A shot that comes from the previous view, or from the region the previous shot showed, starts at
+  the previous shot's last pose. A person's figure entered from below (the feet) is travelled up to the head, where the view
+  stays; it is travelled head to tail only when that goes on in the same direction.
+- **Keep the first view.** Neighbouring moments whose settled views are the same view (and whose pointers, labels, reading box,
+  introduced person or thing and heads lie inside the first view) become one shot; the validation counts the run as one region
+  visit, inside the same stretches between chapter marks as the composer (`bti/visual/views.py`).
+- **After the fits.** The label and number fits still run on held views; a fit that would cut a head is undone with a note. A path
+  that the fits made turn back is made one way (held where it turned, else held at its end, else straight, else held at its start),
+  keeping pointer times, heads and label sizes where it can, with a C3 note.

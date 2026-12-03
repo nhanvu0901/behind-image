@@ -499,6 +499,35 @@ def _metric_short_shots(c: VC._Ctx, tgt: dict) -> dict:
     }
 
 
+def _camera_motion_metrics(c: VC._Ctx, main: str | None) -> list[dict]:
+    """Two rows with target 0 (worker camcalm): shots on the main painting whose camera turns back on itself, and
+    neighbouring shots on it that show mostly the same view (one rule with the composer and the review:
+    `bti.engine.camera_motion`). A program shot (opening, card, channel identity) or another picture ends a run."""
+    from bti.engine.camera_motion import turn_backs, mean_pose, same_view
+    asset = c.assets.get(main) or {}
+    width, height = asset.get("width"), asset.get("height")
+    specs = getattr(c, "specs", None) or [None] * len(c.shots)
+    bundle = getattr(c, "bundle", None)
+    spans = getattr(c, "spans", None) or [None] * len(c.shots)
+    reversals, repeated = [], []
+    previous = None
+    for i, shot in enumerate(c.shots):
+        keys = (shot.get("params") or {}).get("camera") or []
+        if (c.primary(i) != main or not keys
+                or VC.is_program_shot(shot, specs[i], bundle.style if bundle is not None else None)):
+            previous = None
+            continue
+        row = {"shot": c.sid(i), "time": round(spans[i][0], 2) if spans[i] else None}
+        if any(v["count"] for v in turn_backs(keys).values()):
+            reversals.append(row)
+        current = mean_pose(keys)
+        if previous and current and width and height and same_view(previous, current, width, height)[0]:
+            repeated.append(row)
+        previous = current
+    return [{"key": key, "value": len(items), "target": 0, "ok": not items, "items": items}
+            for key, items in (("camera_turn_backs", reversals), ("camera_repeated_views", repeated))]
+
+
 def _metric_repeated_regions(c: VC._Ctx, main: str | None, vis: dict | None, tgt: dict, timing_beats: set[str] | None = None) -> dict:
     max_rep = int(tgt["region_repeat_max"])
     regs = (c.assets.get(main) or {}).get("regions") if main and isinstance(c.assets.get(main), dict) else {}
@@ -742,6 +771,7 @@ def compute_metrics(
         _metric_loudness(audio, tgt),
         _metric_pause_vs_speech(audio, tgt),
     ]
+    metrics.extend(_camera_motion_metrics(ctx, main))
     if visual is not None:
         from .pointer import pointer_metrics
         metrics.extend(pointer_metrics(sb, visual, timing or {}, picks or {}))

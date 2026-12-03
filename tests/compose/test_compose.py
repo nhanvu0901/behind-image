@@ -97,8 +97,21 @@ def test_devices_follow_intent_without_sample_data():
     assert not [issue for issue in issues if issue["level"] == "error"]
 
 
+def _distinct_views(picks, factor=10):
+    """The landscape fixture is 400 x 300 px: every region frame shows the whole picture, so its moments are one view and
+    are joined (camcalm, genuinely). Ten times larger, its regions are distinct views again, as these tests need."""
+    asset = picks["assets"][picks["main_asset"]]
+    asset["width"] *= factor
+    asset["height"] *= factor
+    for region in asset["regions"].values():
+        for axis in ("x", "y", "rx", "ry"):
+            if axis in region:
+                region[axis] *= factor
+
+
 def test_recompose_preserves_locked_shot_exactly():
     visual, timing, picks = fixture("landscape")
+    _distinct_views(picks)
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
     locked = sb["shots"][1]
     locked["locked"] = True
@@ -239,6 +252,7 @@ def test_still_life_fixture_is_engine_valid_and_repeatable():
 
 def test_late_name_gets_room_without_repeating_it_early():
     visual, timing, picks = fixture("landscape")
+    _distinct_views(picks)
     member = visual["cast"][0]
     member.update(kind="person", name="A Person", strip=True, sub="")
     visual["moments"][0]["say"] = [{"intro": member["id"], "word": 4}]
@@ -247,11 +261,13 @@ def test_late_name_gets_room_without_repeating_it_early():
     strip = next(o for o in shot["overlays"] if o["technique"] == "X-ANN-01")
     assert strip["start"]["t"] == timing["words"][4]["s"]
     assert strip["dur"] >= 1.5
+    assert sum(o["technique"] == "X-ANN-01" for s in sb["shots"] for o in s.get("overlays", [])) == 1
     assert any(n["rule"] == "C4" for n in notes)
 
 
 def test_locked_start_near_cut_does_not_create_a_flash():
     visual, timing, picks = fixture("landscape")
+    _distinct_views(picks)
     first, _ = compose(visual, timing, picks, {"id": "gae"})
     first["shots"][1]["start"] = {"t": 2.9}
     first["shots"][1]["locked"] = True
@@ -337,13 +353,21 @@ def test_caption_remains_fully_visible_through_borrowed_shot():
     assert caption["params"]["fade_out_s"] == 0
 
 
+def test_similar_small_fixture_views_are_kept():
+    visual, timing, picks = fixture("landscape")
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    assert len(sb["shots"]) == 1
+    assert any(n["rule"] == "C3" and "kept the view" in n["what"] for n in notes)
+
+
+
 def test_filled_fixture_cameras_still_target_distinct_regions():
     visual, timing, picks = fixture("landscape")
-    sb, _ = compose(visual, timing, picks, {"id": "gae"})
-    village = next(s for s in sb["shots"] if s.get("moment") == "m0001")
-    hill = next(s for s in sb["shots"] if s.get("moment") == "m0006")
-    assert village["params"]["camera"][-1]["cy"] != hill["params"]["camera"][-1]["cy"]
-
+    _distinct_views(picks)
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    village = next(s for s in sb['shots'] if s.get('moment') == 'm0001')
+    hill = next(s for s in sb['shots'] if s.get('moment') == 'm0006')
+    assert village['params']['camera'][-1]['cy'] != hill['params']['camera'][-1]['cy']
 
 def test_borrowed_picture_before_chapter_mark_keeps_its_floor():
     visual, timing, picks = fixture("landscape")
@@ -699,6 +723,7 @@ def test_late_intro_starts_earlier_in_sentence_when_next_shot_is_different_and_p
 
 def test_late_intro_never_starts_before_picture_on_screen():
     visual, timing, picks = _late_word_fixture(next_show={"picture": "OTHER"})
+    _distinct_views(picks)
     # Make m2 share the sentence of m1 (one sentence spanning 0..12), and make m2 start at 7.0..12.0
     # with word 11 at 11.3s? Actually make m2 9.5..12.0 (main region) so sentence starts at 0.0s,
     # before m2's shot start 9.5s: intro must clamp to >= shot_start (9.5s), never 0.0s.
@@ -730,6 +755,7 @@ def test_late_intro_never_starts_before_picture_on_screen():
 
 def test_late_intro_continues_into_next_shot_with_same_subject_and_validates():
     visual, timing, picks = _late_word_fixture(next_show={"picture": "EXT"}, same_subject_about="virgin_mary")
+    _distinct_views(picks)
     # m2 shows main-painting region VILLAGE and m3 shows borrowed picture EXT (both depict virgin_mary),
     # with m3 pinned at its 3.0s borrowed floor (12.0..15.0) and word 11 at 11.3s (0.7s before cut).
     visual["cast"][0]["shown_by"] = [{"region": "VILLAGE"}, {"picture": "EXT"}]
@@ -801,6 +827,7 @@ def test_compose_frames_narrow_borrowed_picture_and_matching_region():
 def test_main_picture_intro_holds_to_end_of_shot():
     visual, timing, picks = fixture('landscape')
     extend_first_shot(visual, timing)
+    _distinct_views(picks)
     visual['cast'][0].update(kind='person', name='Village', strip=True, sub='')
     visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 1}])
     sb, _ = compose(visual, timing, picks, {'id': 'gae'})
@@ -844,6 +871,7 @@ def test_pointer_under_strip_is_omitted_with_reason(monkeypatch):
 
 def test_intro_continues_when_sentence_start_is_under_three_seconds():
     visual, timing, picks = _late_word_fixture(next_show={'picture': 'EXT'}, same_subject_about='virgin_mary')
+    _distinct_views(picks)
     visual['cast'][0]['shown_by'] = [{'region': 'VILLAGE'}, {'picture': 'EXT'}]
     visual['moments'][1]['show'] = {'region': 'VILLAGE'}
     for idx in range(6, 12):

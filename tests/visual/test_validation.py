@@ -68,8 +68,12 @@ def test_proper_name_and_repeated_region():
     doc = valid()
     doc["moments"][0].update(show={"region": "RIVER"}, about="river")
     doc["cast"][0].update(kind="person", name="Bruges", strip=False)
-    doc["moments"] = [{**doc["moments"][0], "id": f"m{i}", "w0": i, "w1": i + 1} for i in range(5)]
-    rules = {i["rule"] for i in validate(doc, timing())}
+    doc["moments"] = [{**doc["moments"][0], "id": f"m{i}", "w0": i, "w1": i + 1,
+                       "show": {"region": "RIVER"} if i % 2 == 0 else {"picture": "OTHER"}}
+                      for i in range(9)]
+    tm = {"words": [{"w": "word", "s": i, "e": i + .8} for i in range(9)],
+          "beats": [{"id": "b1", "w0": 0, "w1": 9}]}
+    rules = {i["rule"] for i in validate(doc, tm)}
     assert {"V6", "V10"} <= rules
 
 
@@ -338,3 +342,48 @@ def test_cold_open_rejects_seven_views_and_accepts_five():
     assert not [i for i in validate(good, timing) if i.get('code') in ('opening_cut_in_sentence', 'opening_view_short')]
     timing['chapters'][0]['role'] = 'chapter'
     assert not [i for i in validate(make(spans), timing) if i.get('code') in ('opening_cut_in_sentence', 'opening_view_short')]
+
+
+def test_overlapping_neighbour_views_count_as_one_region_visit():
+    doc = sample()
+    doc['moments'] = [{**doc['moments'][0], 'id': f'm{i}', 'w0': i, 'w1': i+1,
+                       'about': None, 'show': {'region': 'A' if i % 2 == 0 else 'B'}, 'move': 'push' if i % 3 else 'hold'}
+                      for i in range(10)]
+    tm = {'words': [{'w': 'word', 's': i, 'e': i+.8} for i in range(10)],
+          'beats': [{'id': 'b1', 'w0': 0, 'w1': 10}]}
+    picks = {'main_asset': 'main', 'assets': {'main': {'width': 3840, 'height': 5253,
+             'regions': {'A': {'x': 1500, 'y': 2200, 'rx': 1300, 'ry': 1900},
+                         'B': {'x': 2500, 'y': 1900, 'rx': 1200, 'ry': 1600}}}}}
+    assert not [issue for issue in validate(doc, tm, picks) if issue['rule'] == 'V10']
+
+
+def test_region_visits_are_counted_like_the_composer_joins_them_within_chapters():
+    """The validation keeps a view exactly where the composer does: never across a chapter card (review item 10)."""
+    from bti.compose import compose
+    words, beats, t, lead = [], [], 0.0, None
+    for b in range(4):
+        if b == 2:
+            lead = {'kind': 'card', 'start': round(t, 3), 'end': round(t + 3.0, 3)}
+            t += 3.0
+        w0 = len(words)
+        for k in range(12):
+            words.append({'w': 'word.' if k == 11 else 'word', 's': round(t, 3), 'e': round(t + .4, 3)})
+            t += .5
+        beats.append({'id': f'b{b}', 'chapter': 'c1' if b < 2 else 'c2', 'w0': w0, 'w1': len(words)})
+    tm = {'duration': t, 'words': words, 'beats': beats,
+          'chapters': [{'id': 'c1', 'name': 'One'}, {'id': 'c2', 'name': 'Two', 'lead': lead}]}
+    picks = {'main_asset': 'A', 'assets': {'A': {'kind': 'image', 'file': 'a.png', 'width': 3840, 'height': 5253,
+             'regions': {'ROOM': {'x': 1920, 'y': 2200, 'rx': 1800, 'ry': 1900},
+                         'ROOM_LEFT': {'x': 1700, 'y': 2100, 'rx': 1600, 'ry': 1800}}}}}
+    doc = sample()
+    doc['cast'] = []
+    doc['moments'] = [{'id': f'm{i}', 'line': f'b{i}', 'w0': i * 12, 'w1': i * 12 + 12, 'about': None, 'show': show,
+                       'move': 'hold', 'from': 'previous', 'say': [], 'why': 'x'}
+                      for i, show in enumerate([{'whole': True}, {'region': 'ROOM'}, {'region': 'ROOM'}, {'region': 'ROOM_LEFT'}])]
+    sb, notes = compose(doc, tm, picks, {'id': 'gae'})
+    room_shots = [s for s in sb['shots'] if (s.get('slots') or {}).get('image', {}).get('region') == 'ROOM']
+    assert len(room_shots) == 2                                  # one view in each chapter; the last moment kept it
+    assert any(n['moment'] == 'm3' and 'kept the view' in n['what'] for n in notes)
+    strict = {'id': 'gae', 'quality': {'region_repeat_max': 1}}
+    repeats = [i for i in validate(doc, tm, picks, style=strict) if i['rule'] == 'V10']
+    assert {i['moment'] for i in repeats} == {'m1', 'm2'}       # ROOM twice (across the card); ROOM_LEFT kept the view

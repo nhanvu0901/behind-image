@@ -129,3 +129,9 @@ def test_review_aliases_share_policy_and_counts():
     issues = [{'level': 'warn', 'code': code} for code in ('review_picture_mismatch', 'review_named_not_seen')]
     result = checks.judge('storyboard', issues)
     assert [row['code'] for row in result['stopping']] == ['review_picture_mismatch'] * 2
+
+
+def test_camera_restless_review_finding_is_a_known_stop_with_a_reason():
+    result = checks.judge('storyboard', [{'level': 'warn', 'code': 'review_camera_restless'}])
+    assert [row['code'] for row in result['stopping']] == ['review_camera_restless']
+    assert result['stopping'][0]['why'] != checks.UNKNOWN_WHY[0]

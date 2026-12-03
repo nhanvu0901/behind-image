@@ -82,6 +82,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         "review_text_wrong": ("on-screen text is wrong or duplicated", "chữ trên hình chưa đúng hoặc bị lặp"),
         "review_context_missing": ("a name or detail lacks its introduction or meaning", "tên hoặc chi tiết chưa được giới thiệu rõ"),
         "review_picture_repeated": ("a picture repeats for unrelated lines", "hình bị lặp ở những câu không liên quan"),
+        "review_camera_restless": ("the camera turns back on itself, repeats a view or moves too fast to follow", "máy quay đổi hướng, lặp lại một góc nhìn hoặc chuyển động quá nhanh"),
         "audio_missing": ("the audio file does not exist", "thiếu tệp âm thanh"),
         "asset_size_mismatch": ("a picture's recorded size differs from its file: regions and camera keys are in the wrong space",
                                 "kích thước ghi của một hình khác kích thước thật"),

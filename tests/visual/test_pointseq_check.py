@@ -108,11 +108,11 @@ def test_prepare_sheets_renders_one_frame_per_naming_moment_and_handles_named_no
     sb = {"assets": picks["assets"], "compose_notes": [{"moment": "m2", "what": "joined"}]}
     rows, sheets = prepare_sheets(Project(), visual, sb, tmp_path)
     assert len(sheets) == 1
-    assert len(rows) == 1 and len(rows[0]["frames"]) == 2
+    assert len(rows) == 1 and len(rows[0]["frames"]) == 5
     assert rows[0]["moments"] == ["m1", "m2"]
-    assert rows[0]["frames"][0]["moment"] == "m1" and rows[0]["frames"][0]["thing"] == "lit candle"
-    assert rows[0]["frames"][1]["moment"] == "m2" and rows[0]["frames"][1]["thing"] == "roundels"
-    assert times == [0.6, 2.9]  # word 1 (0.3) + 0.3, word 5 (2.6) + 0.3
+    assert rows[0]["frames"][3]["moment"] == "m1" and rows[0]["frames"][3]["thing"] == "lit candle"
+    assert rows[0]["frames"][4]["moment"] == "m2" and rows[0]["frames"][4]["thing"] == "roundels"
+    assert times == [0.82, 2.75, 4.67, 0.6, 2.9]  # word 1 (0.3) + 0.3, word 5 (2.6) + 0.3
     assert rows[0]["compose_notes"] == [{"moment": "m2", "what": "joined"}]
 
     edits = []

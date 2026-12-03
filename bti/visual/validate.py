@@ -211,6 +211,33 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         if "map" in show:
             return member["kind"] == "place"
         return False
+    # Keep the view (C3), exactly as the composer decides it: within each stretch between program marks, a moment whose
+    # settled view shows mostly what the view before it shows keeps that view, and the run counts as one region visit.
+    kept_view = {}
+    if picks is not None and main in assets:
+        from bti.media.contentbox import box_of
+        from bti.visual.views import group_of, keep_view_runs, program_spans
+        try:
+            from bti.engine.registry import load_bundle
+            from bti.draft.zones import opening_span
+            spans = program_spans(timing, load_bundle(style_id).style)
+            opening = opening_span(timing.get("chapters") or [], words)
+        except (KeyError, TypeError, ValueError, IndexError):
+            spans, opening = [], None
+        cast_by_id = {c["id"]: c for c in cast if isinstance(c, dict) and "id" in c}
+        groups = {}
+        for index, m in enumerate(doc["moments"]):
+            if not (isinstance(m.get("w0"), int) and 0 <= m["w0"] < len(words)):
+                continue
+            show = m.get("show") or {}
+            if "want" in show:
+                entry = wanted.get(show["want"], {})
+                show = {"picture": entry["picture"]} if entry.get("status") == "found" and entry.get("picture") else show.get("else") or {}
+            start = (opening["dur"] if opening else 0.0) if index == 0 else float(words[m["w0"]]["s"])
+            groups.setdefault(group_of(start, spans), []).append(dict(m, show=show))
+        for items in groups.values():
+            for item, kept in zip(items, keep_view_runs(items, assets[main], box_of(assets[main]), cast_by_id)):
+                kept_view[item["id"]] = kept
     for index, m in enumerate(doc["moments"]):
         mid, w0, w1 = m["id"], m["w0"], m["w1"]
         beat = beats.get(m["line"])
@@ -279,7 +306,12 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         if "want" in show and show["want"] not in wanted:
             issue("V4", mid, f"{mid}: use a wanted id that exists.")
         if "region" in show:
-            regions[show["region"]] += 1
+            previous_show = doc["moments"][index - 1].get("show") if index else None
+            if mid in kept_view:
+                if kept_view[mid] is None:
+                    regions[show["region"]] += 1
+            elif previous_show != show:
+                regions[show["region"]] += 1   # without the painting, only equal neighbours are one view
         if "whole" in show:
             issue("V9", mid, f"{mid}: whole painting view; verify it serves the narration.", level="review")
         if "map" in show and show["map"].get("picture") and show["map"]["picture"] not in assets:
