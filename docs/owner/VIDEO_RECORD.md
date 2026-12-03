@@ -119,6 +119,19 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   leftovers (Opus): one, s_m060 at 5:51, "green dress" labelled but the red bed not, while the line names both;
   picture not found: "Virgin Mary speculum sine macula" (m073). Seen: at about 6:00 the card SAINT MARTHA sits over a
   view of Costanza's face while the label points at the carving. The close still rests on the overshoes and the dog.
+- **Owner after watching (12-03 evening):** "almost good", two critical problems. (1) The dog: "you just mentioned that
+  the dog is in her feet. That's it. What is the symbolic meaning of it? You forget it." (2) The ending: "at the end of
+  it you just add the shoes, dirty shoes, and the panel just zooms in on the shoes. It could have ended like when you
+  tell 'endless love' ... it doesn't emphasize the whole thing"; "I don't think it's the important part of the
+  painting. Why is it at the end?" **WANTS:** chapter budgets as a window ("20% less or extra is fine dont be too
+  strict").
+- Found (no code yet): the dog's meaning (f43, f44) was planned by the outline for c07 (160 words) and cut by the
+  writer under the budget ceiling (129 words on the roundels, 20 on the dog); `view_unused` is only info and the
+  repair pass never touched c07. The shoes: the close rule asks for a last sentence that is one image, not the
+  answer's thing; the ending card took Hodge's last paragraph (a list of symbols that ends on the shoes) as a book
+  ending "on a thing on the picture" and chose the overshoes as the close's thing; the outline then built chapter 9
+  to end on the mud; the plan pushed in on the shoes for the last sentence. Payne's own conclusion ends on "a love
+  that transcends even death itself".
 - Version B (Orchestrator Neon viewer on the same plan, `c40c3a8`, before the Opus repairs): stopped at the review,
   Antigravity is signed out on the server ("Please sign in to view available models"); every Gemini agent unusable.
 
