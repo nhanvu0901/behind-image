@@ -76,6 +76,41 @@ def merge_items(items: list[dict]) -> list[dict]:
     return merged
 
 
+def separate_legacy_fallbacks(report: dict) -> dict:
+    """Read older reports whose missing search results were stored as review warnings."""
+    if 'pictures_not_found' in report:
+        return report
+    prefix = 'Không tìm thấy hình cho '
+    missing = {}
+    warnings = []
+    for warning in report.get('warnings', []):
+        message = warning.get('message', '') if isinstance(warning, dict) else ''
+        if (isinstance(message, str) and message.startswith(prefix)
+                and warning.get('code') in ('review_picture_mismatch', 'review_context_missing') and warning.get('shot')):
+            missing[warning['shot']] = message[len(prefix):].removesuffix('.')
+        else:
+            warnings.append(warning)
+    if not missing:
+        return report
+
+    standing = []
+    removed_moments = set()
+    pictures = {shot: {'shot': shot, 'search': query} for shot, query in missing.items()}
+    for finding in report.get('standing', []):
+        shot = finding.get('shot')
+        if shot in missing and finding.get('code') in ('picture_mismatch', 'context_missing', 'named_not_seen'):
+            moments = _item_moments(finding)
+            removed_moments.update(moments)
+            if moments:
+                pictures[shot]['moment'] = moments[0]
+        else:
+            standing.append(finding)
+    kept_moments = {mid for finding in standing for mid in _item_moments(finding)}
+    cannot_fix = [note for note in report.get('cannot_fix', []) if note.get('moment') not in removed_moments - kept_moments]
+    return {**report, 'warnings': warnings, 'standing': standing, 'cannot_fix': cannot_fix,
+            'pictures_not_found': list(pictures.values())}
+
+
 def items_for_report(report: dict | None) -> list[dict]:
     """Return merged leftover items directly from a saved visual review report."""
     if not isinstance(report, dict):
@@ -113,7 +148,8 @@ def items_for_project(project_dir, *, report: dict | None = None, output_root=No
         if root:
             folder = root / folder_key(project_meta(d, strict=True), d.name)
             doc = json.loads((folder / 'review_leftovers.json').read_text(encoding='utf-8'))
-            if doc.get('revision') == report.get('revision') and doc.get('run_id') == report.get('run_id'):
+            if (doc.get('revision') == report.get('revision') and doc.get('run_id') == report.get('run_id')
+                    and doc.get('pictures_not_found', []) == report.get('pictures_not_found', [])):
                 return merge_items(doc.get('items', items))
     except (OSError, ValueError, UnicodeError, AttributeError, TypeError):
         pass
@@ -252,13 +288,16 @@ def publish(report, run_dir, output):
         if directory and frame.get('sheet') and isinstance(frame.get('number'), int):
             source = directory / Path(frame['sheet']).name
             if source.is_file():
-                index = (frame['number'] - 1) % 6
                 target = output / 'review_leftovers' / f'{n}_{name}.jpg'
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with Image.open(source) as sheet:
-                    x, y = (index % 2) * 640, (index // 2) * 392 + 32
+                    if frame.get('box'):
+                        x, y, w, h = frame['box']
+                    else:  # an old report: the two-column grid of 640x392 tiles, six to a sheet
+                        index = (frame['number'] - 1) % 6
+                        x, y, w, h = (index % 2) * 640, (index // 2) * 392 + 32, 640, 360
                     buffer = io.BytesIO()
-                    sheet.crop((x, y, x + 640, y + 360)).save(buffer, format='JPEG', quality=90)
+                    sheet.crop((x, y, x + w, y + h)).save(buffer, format='JPEG', quality=90)
                     if fsutil.write_bytes(target, buffer.getvalue()):
                         written.append(target.relative_to(output).as_posix())
                 item['still'] = target.relative_to(output).as_posix()
@@ -270,7 +309,8 @@ def publish(report, run_dir, output):
             name = f'review_leftovers_edit_notes_round{round_no}.md'
             if fsutil.write_bytes(output / name, original.read_bytes()):
                 written.append(name)
-    data = {'revision': report.get('revision'), 'run_id': report.get('run_id'), 'items': items, 'edit_notes': report.get('edit_notes', [])}
+    data = {'revision': report.get('revision'), 'run_id': report.get('run_id'), 'items': items, 'edit_notes': report.get('edit_notes', []),
+            'pictures_not_found': report.get('pictures_not_found', [])}
     if fsutil.write_json(output / 'review_leftovers.json', data):
         written.append('review_leftovers.json')
     lines = ['# Review leftovers', '', f"Storyboard revision: {data['revision']}", '']
@@ -294,6 +334,12 @@ def publish(report, run_dir, output):
             lines.append(f"- [Still]({item['still']})")
         elif item.get('still_missing'):
             lines.append(f"- {item['still_missing']}")
+        lines.append('')
+    if data['pictures_not_found']:
+        lines.extend(['## Pictures not found', ''])
+        for item in data['pictures_not_found']:
+            where = ' / '.join(x for x in (item.get('shot'), item.get('moment')) if x)
+            lines.append(f"- {where}: {item['search']}" if where else f"- {item['search']}")
         lines.append('')
     if fsutil.write_text(output / 'review_leftovers.md', '\n'.join(lines)):
         written.append('review_leftovers.md')

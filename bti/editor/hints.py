@@ -227,6 +227,7 @@ HINTS: dict[str, dict] = {
     "agy_busy": _t("later", "Another agent run is in progress: call again when it is finished."),
     "agy_auth": _t("after_fix", "Ask the owner to sign agy in once on the server, then call again."),
     "agy_rate_limit": _t("later", "The agy quota is used up: call again after `retry_after_seconds`, or choose the other agent (PUT /api/projects/{pid}/agent)."),
+    "agy_credit": _t("after_fix", "The Antigravity account has no credit left: top up or choose another agent (PUT /api/projects/{pid}/agent)."),
     "agy_model": _t("after_fix", "Choose another model or agent: agy does not know this model."),
     "agy_error": _t("later", "Call again, and if it repeats choose the other agent: agy reported an error."),
     "agy_no_result": _t("later", "Call again: agy stopped without an answer."),
@@ -238,6 +239,7 @@ HINTS: dict[str, dict] = {
     "claude_config": _t("no", "Claude Code on this machine cannot be used (too old or not running): choose the other agent."),
     "claude_model": _t("after_fix", "Use a Claude Code model id of the form claude:<model>@<effort>, or choose an agent."),
     "claude_rate_limit": _t("later", "The Claude Code quota is used up: call again after `retry_after_seconds`, or choose the other agent."),
+    "claude_credit": _t("after_fix", "The Claude account has no credit left: top up or choose another agent (PUT /api/projects/{pid}/agent)."),
     "claude_error": _t("later", "Claude Code reported an error: call again; if it repeats choose the other agent."),
     "claude_no_result": _t("later", "Claude Code stopped without an answer: call again."),
     "claude_timeout": _t("later", "The agent ran past its time limit and was stopped: call again, or work on fewer chapters."),
@@ -276,6 +278,12 @@ HINTS: dict[str, dict] = {
                                             "(POST /api/projects/{pid}/storyboard/retime with {\"base_rev\": <storyboard rev>}), then call this again."),
 
     # --- titlestep: the video's title (bti/title/)
+    # worker srcrefresh: the project's book text taken from the library again (sources.refresh)
+    "sources_job_running": _t("later", "A job of the project is running (`jobs` of the body): wait for it (or cancel it), then call POST /api/projects/{pid}/sources/refresh again."),
+    "sources_no_library": _t("no", "This project is not made from a painting of the library (no artwork_key or no work ids in its dossier): its sources cannot be refreshed."),
+    "sources_work_missing": _t("after_fix", "A work of the project is not in the library any more (`missing`): rebuild the library (python -m bti.library build) or make a new project from the painting."),
+    # worker endcard: the ending card of the painting
+    "ending_card_no_painting": _t("no", "This project is not made from a painting of the library (project.json has no artwork_key), so it has no ending card: make the outline without one (outline.generate)."),
     "title_invalid": _t("after_fix", "Send `text` as the title: text that is not empty (or `option`: the number, from 1, of a candidate of GET /api/projects/{pid}/title)."),
     "title_not_one_line": _t("after_fix", "Send `text` as one line: no line breaks."),
     "title_too_long": _t("after_fix", "Shorten `text` to at most 60 characters (GET /api/projects/{pid}/title `limits.person_max_chars`)."),
@@ -366,27 +374,63 @@ HINTS: dict[str, dict] = {
 # worker ground: actionable guidance for the ground chapter checks.
 HINTS.update({
     "ground_missing": _t("after_fix", "Make the second outline chapter the ground, then approve the outline again."),
-    "ground_budget": _t("after_fix", "Set the ground budget to 8–18% of the target words."),
+    "outline_short": _t("after_fix", "Check whether the sources support enough material for about 900 words."),
+    "fact_on_do_not_use_all": _t("after_fix", "Find a permitted source for the fact or remove the fact from the chapter."),
+    "ground_budget": _t("after_fix", "Set the ground budget to 8–18% of the sum of the chapter budgets."),
     "ground_fact_late": _t("after_fix", "Move the late fact into the ground chapter, then approve the outline again."),
     # worker narrcheck: observational narration measures.
     "softener_density": _t("after_fix", "Remove unnecessary softeners and state supported facts plainly."),
     "softener_stack": _t("after_fix", "Keep at most one necessary softener per sentence."),
     "ledger_words": _t("after_fix", "Replace bookkeeping language with a concrete observation."),
     "instruction_echo": _t("after_fix", "Rewrite the borrowed instruction in fresh words."),
-    "too_many_things": _t("after_fix", "Give each visible thing enough time or simplify the show hints."),
+    "too_many_things": _t("after_fix", "Name fewer things in this beat, or give each a sentence that says something about it."),
+    "beats_too_thin": _t("after_fix", "Combine or develop short beats to give the narration room to flow."),
     "opener_repeated": _t("after_fix", "Vary sentence openings and avoid starting with Or."),
-    "belief_twice": _t("after_fix", "State the narrator's belief in only one chapter."),
+    "i_too_few": _t("after_fix", "Use the narrator’s I for the available views, at most ten times."),
+    "closing_too_long": _t("after_fix", "Keep the close to one or two sentences and at most 40 words, with the last sentence at most 25 words; say the view as I or plainly, without recap or new history."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
+})
+
+# worker echofix: narrator I measures.
+HINTS.update({
+    "i_in_ground": _t("after_fix", "The ground is record: tell it plainly, without I."),
+    "i_concludes_nothing": _t("after_fix", "Make the narrator’s I say something that reaches a conclusion."),
+})
+
+# worker viewfact: views from source authors.
+HINTS.update({
+    "views_none": _t("after_fix", "Add an author's view from the sources if one exists; otherwise use no narrator I."),
+    "view_in_ground": _t("after_fix", "Move the view out of the cold open or ground."),
+    "answer_budget_high": _t("after_fix", "Keep the answer chapter budget at most 60 words."),
+    "closing_budget_high": _t("after_fix", "Keep the closing chapter budget at most 40 words."),
+    "answer_too_long": _t("after_fix", "Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again."),
+    "ending_too_long": _t("after_fix", "Keep the answer and close together to 70 to 100 words."),
+    "ending_length": _t("no", "The answer and close are within the 70 to 100 word target."),
+    "closing_no_view": _t("after_fix", "Keep a view of the whole picture for the closing."),
+    "i_without_view": _t("after_fix", "This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I."),
+    "view_unused": _t("after_fix", "Say the listed view as I in a beat citing it, or remove it from the chapter."),
 })
 
 # worker pointseq: pointer word check.
 HINTS.update({
+    # worker calmopen: visual-plan opening checks
+    "opening_cut_in_sentence": _t("after_fix", "Keep one view for the whole opening sentence, with people together and pointers on named things."),
+    "opening_view_short": _t("after_fix", "Keep each opening view at least five seconds; join a shorter sentence with its neighbour, showing people together and pointing to named things."),
     "point_word_not_name": _t("after_fix", "Move the pointer to the spoken word that names the region (or remove the pointer on a general or idea moment), then save the visual script again."),
 })
 
 # worker formrules: label word limit check.
 HINTS.update({
+    'intro_thing_not_needed': _t('after_fix', 'Remove the intro (the voice explains the word), and set strip false.'),
+    'intro_thing_not_shown': _t('after_fix', 'Show the whole thing in its region or a region containing it, or remove the intro.'),
+    'intro_place_on_painting': _t('after_fix', 'Move the intro to a pool picture of the place or work, or remove it and set strip false.'),
+})
+
+HINTS.update({
     "label_too_long": _t("after_fix", "Shorten each label to the part's own name in at most three words, then save the visual script again."),
+    "use_labels": _t("after_fix", "Use labels for two or more named parts in one view, each on its spoken word."),
+    "label_needs_group": _t("after_fix", "Use a pointer for one named part, or add labels for the other named parts in the same view."),
+    "label_word_not_name": _t("after_fix", "Move the label cue to the first word of the name in the narration."),
 })
 
 

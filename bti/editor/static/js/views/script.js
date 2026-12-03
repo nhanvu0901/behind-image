@@ -23,6 +23,9 @@ import { mountAgentPick, quotaNode } from '../agentpick.js';
 import { sourceWords, usedAgent, isQuota, STEP_SCRIPT } from '../agentlogic.js';
 import { AGENT_LABELS as AL } from '../labels.js';
 import { mountTitlePanel } from '../titlepanel.js';      // titlestep: the video's title (one line under the toolbar, a dialog for the candidates)
+import { mountEndcardPanel } from '../endcardpanel.js';  // worker endcard: the painting's ending card (one line under the toolbar, a read-only dialog)
+import { ENDCARD_LABELS } from '../labels.js';
+import { outlineWithoutCard } from '../endcardlogic.js';
 
 let root = null, scope = null, shell = null;     // the view root, its lifecycle scope and the shell (set by mount)
 const $ = (s) => root?.querySelector(s);
@@ -37,7 +40,7 @@ const hist = { outline: { past: [], future: [], key: '', at: 0 }, narr: { past: 
 const PASTE = { outline: '', narration: '' };                  // text typed in the paste dialog survives closing the dialog
 let jobPoll = null, currentJob = null, lastRun = null, Q = createQueue();
 function resetState() {
-  Object.assign(S, { pid: null, brief: null, pick: null, tab: null, search: '', hl: [], focus: 'narr', title: null });
+  Object.assign(S, { pid: null, brief: null, pick: null, tab: null, search: '', hl: [], focus: 'narr', title: null, endcard: null });
   D.outline = D.narr = null; R.outline = R.narr = null; B.outline = B.narr = null; ST.outline = {}; ST.narr = {};
   dirty.outline = dirty.narr = false;
   for (const k of ['outline', 'narr']) hist[k] = { past: [], future: [], key: '', at: 0 };
@@ -106,7 +109,7 @@ function restoreFocus(f) {
 
 // ------------------------------------------------------------------ the server's answer and the draft: reconcile
 const keyOf = (c) => (c.id !== undefined ? `${c.key}:${c.id}` : c.key);
-const NAMES = { thesis: 'Câu hỏi chính', hook_choice: 'Câu mở được chọn', target_words: 'Mục tiêu số từ', title: 'Tên', hook_options: 'Các câu mở' };
+const NAMES = { thesis: 'Câu hỏi chính', hook_choice: 'Câu mở được chọn', title: 'Tên', hook_options: 'Các câu mở' };
 function conflictLabel(c) {
   const el = c.mine || c.theirs;
   if (c.key === 'chapters') return `Chương ${c.id}${el?.title ? ' ' + el.title : ''}`;
@@ -292,13 +295,14 @@ function refreshChrome() {
 }
 
 // ------------------------------------------------------------------ number fields: whole numbers in a sensible range, or the old value comes back
-function intField({ value, min, max, label, onValid, id, style, step = 1, integer = true }) {
-  const inp = h('input', { type: 'number', id, min, max, step, value, style, 'aria-label': label });
-  inp.dataset.good = String(value);
+function intField({ value, min, max, label, onValid, id, style, step = 1, integer = true, optional = false }) {
+  const inp = h('input', { type: 'number', id, min, max, step, value: value ?? '', style, 'aria-label': label });
+  inp.dataset.good = String(value ?? '');
   inp.addEventListener('change', () => {
     const raw = inp.value.trim(), v = Number(raw);
+    if (raw === '' && optional) { inp.dataset.good = ''; onValid(null); return; }
     if (raw === '' || !Number.isFinite(v) || (integer && !Number.isInteger(v)) || v < min || v > max) {
-      toast(`${label}: nhập ${integer ? 'số nguyên' : 'một số'} từ ${min} đến ${max}. Giữ giá trị cũ ${inp.dataset.good}.`, 'warn', 6000);
+      toast(`${label}: nhập ${integer ? 'số nguyên' : 'một số'} từ ${min}${max == null ? ' trở lên' : ` đến ${max}`}. Giữ giá trị cũ.`, 'warn', 6000);
       inp.value = inp.dataset.good; return;
     }
     inp.dataset.good = String(v); onValid(v);
@@ -316,7 +320,7 @@ function srcBody() {
   if (b.no_normal_source) kids.push(h('div', { class: 'conf', text: NO_NORMAL_SOURCE }));       // every source given to the model is restored and/or low
   kids.push(h('h3', { class: 'sh', text: 'Tác phẩm' }), h('div', null, h('b', { text: p.title }), h('div', { class: 'muted', text: [p.artist, p.year].filter(Boolean).join(', ') })));
   kids.push(h('div', { class: 'fieldrow', style: { marginTop: '8px' } },
-    h('label', { text: 'Mục tiêu (từ)' }), intField({ value: b.options.target_words, min: 300, max: 20000, step: 50, label: 'Mục tiêu số từ', onValid: (v) => setOption({ target_words: v }) }),
+    h('label', { text: 'Số từ mong muốn' }), intField({ value: b.options.target_words, min: 300, max: 20000, optional: true, label: 'Số từ mong muốn (có thể để trống)', onValid: (v) => setOption({ target_words: v }) }),
     h('label', { text: 'Từ/giây' }), intField({ value: b.options.wps, min: 0.5, max: 6, step: 0.01, label: 'Số từ mỗi giây', integer: false, onValid: (v) => setOption({ wps: v }) })));
   if (b.conflicts.length) {
     kids.push(h('h3', { class: 'sh', text: 'Các nguồn không thống nhất' }));
@@ -429,8 +433,10 @@ function outBody() {
   kids.push(h('button', { class: 'small', text: '+ Thêm câu mở', onclick: () => { mutate('outline', () => { const n = Math.max(0, ...o.hook_options.map((x) => Number(x.id.replace(/\D/g, '')) || 0)) + 1; o.hook_options.push({ id: 'h' + n, text: '' }); if (!o.hook_choice) o.hook_choice = 'h' + n; }); outBody(); } }));
 
   const tw = o.chapters.reduce((a, c) => a + (Number(c.word_budget) || 0), 0);
-  kids.push(h('h3', { class: 'sh' }, 'Các chương', h('span', { class: 'muted', style: { textTransform: 'none' }, text: `ngân sách ${tw} / mục tiêu ` }),
-    intField({ id: 'out-target', value: o.target_words, min: 0, max: 20000, label: 'Mục tiêu số từ của dàn ý', style: { width: '80px', padding: '1px 5px' }, onValid: (v) => { mutate('outline', () => { o.target_words = v; }); outBody(); } })));
+  const wps = S.brief.options.wps || 2.41;
+  kids.push(h('h3', { class: 'sh', id: 'out-target' }, 'Các chương',
+    h('span', { class: 'muted', style: { textTransform: 'none' } }, `${tw} từ · `,
+      h('span', { 'data-wb': tw, text: `khoảng ${(tw / wps / 60).toFixed(1)} phút` }))));
   o.chapters.forEach((c, i) => {
     const is = issueFor('outline', (x) => x.chapter === c.id);
     kids.push(h('div', { class: 'card' + (is.some((x) => x.level === 'error') ? ' err' : ''), 'data-ocard': c.id },
@@ -442,7 +448,7 @@ function outBody() {
       h('div', { class: 'r' }, h('label', { text: 'Vai trò' }),
         fillSelect(h('select', { onchange: (e) => mutate('outline', () => { c.role = e.target.value; }) }), ['cold_open', 'ground', 'chapter', 'closing'], c.role, (r) => ({ cold_open: 'mở đầu', ground: 'Nền', chapter: 'chương', closing: 'kết' }[r] || r)),
         h('label', { class: 'chk', style: { display: 'inline-flex', gap: '4px', width: 'auto', whiteSpace: 'nowrap' }, title: 'Hiện thẻ tiêu đề chương trong video' }, h('input', { type: 'checkbox', checked: c.card, onchange: (e) => mutate('outline', () => { c.card = e.target.checked; }) }), 'thẻ chương')),
-      h('div', { class: 'r' }, h('label', { text: 'Số từ' }), intField({ value: c.word_budget, min: 0, max: 20000, label: `Số từ của chương ${c.id}`, style: { width: '110px', flex: 'none' }, onValid: (v) => { mutate('outline', () => { c.word_budget = v; }); outBody(); } }), h('span', { class: 'muted', 'data-wb': c.word_budget, text: `khoảng ${(c.word_budget / (S.brief.options.wps || 2.41) / 60).toFixed(1)} phút` })),
+      h('div', { class: 'r' }, h('label', { text: 'Số từ' }), intField({ value: c.word_budget, min: 0, label: `Số từ của chương ${c.id}`, style: { width: '110px', flex: 'none' }, onValid: (v) => { mutate('outline', () => { c.word_budget = v; }); outBody(); } }), h('span', { class: 'muted', 'data-wb': c.word_budget, text: `khoảng ${(c.word_budget / (S.brief.options.wps || 2.41) / 60).toFixed(1)} phút` })),
       h('div', { class: 'r' }, h('label', { text: 'Mục đích' }), h('textarea', { value: c.purpose, rows: 2, oninput: (e) => mutate('outline', () => { c.purpose = e.target.value; }, 'cp' + c.id) })),
       h('div', { class: 'r' }, h('label', { text: 'Dữ kiện' }), h('input', { type: 'text', value: c.facts.join(', '), onchange: (e) => { mutate('outline', () => { c.facts = ids(e.target.value); }); outBody(); } })), factChips(c.facts),
       h('div', { class: 'r' }, h('label', { text: 'Cho xem' }), h('input', { type: 'text', value: c.show.join('; '), title: 'Ngăn cách bằng dấu ;', onchange: (e) => mutate('outline', () => { c.show = e.target.value.split(';').map((x) => x.trim()).filter(Boolean); }) })),
@@ -455,7 +461,7 @@ function outBody() {
     const is = issueFor('outline', (x) => x.fact === f.id);
     kids.push(h('div', { class: 'card' + (f.certainty === 'disputed' ? ' warnc' : ''), 'data-fact': f.id },
       h('div', { class: 'r' }, h('span', { class: 'small-id mono', text: f.id }),
-        fillSelect(h('select', { style: { width: '150px', flex: 'none' }, onchange: (e) => { mutate('outline', () => { f.certainty = e.target.value; }); outBody(); } }), ['established', 'likely', 'disputed'], f.certainty, (c) => ({ established: 'chắc chắn', likely: 'nhiều khả năng', disputed: 'tranh cãi' }[c] || c)),
+        fillSelect(h('select', { style: { width: '150px', flex: 'none' }, onchange: (e) => { mutate('outline', () => { f.certainty = e.target.value; }); outBody(); } }), ['established', 'likely', 'disputed', 'view'], f.certainty, (c) => ({ established: 'chắc chắn', likely: 'nhiều khả năng', disputed: 'tranh cãi', view: 'nhận định của tác giả' }[c] || c)),
         h('input', { type: 'text', value: f.sources.join(', '), placeholder: 'mã đoạn nguồn, ví dụ PAY-07, HOD-02', onchange: (e) => { mutate('outline', () => { f.sources = ids(e.target.value).map((x) => x.toUpperCase()); }); outBody(); } }),
         h('button', { class: 'small danger', text: 'Xóa', onclick: () => { mutate('outline', () => { o.facts = o.facts.filter((x) => x !== f); }); outBody(); } })),
       srcChips(f.sources),
@@ -576,13 +582,14 @@ function renderStatus() {
   if (!root) return;
   const n = D.narr, o = D.outline, wps = S.brief?.options.wps || 2.41;
   const total = n ? n.chapters.reduce((a, c) => a + chapWords(c), 0) : 0;
-  const target = o?.target_words || S.brief?.options.target_words || 0;
+  const target = o?.chapters.reduce((sum, chapter) => sum + (Number(chapter.word_budget) || 0), 0) || 0;
   $('#st-totals').innerHTML = '';
   const rep = ST.narr.issues || [];
   const measures = ST.narr.stats || {};
   $('#st-totals').append(h('div', { class: 'muted', text: `Từ rào đón trên 1.000 từ: ${measures.softeners_per_1000 ?? 0} · Từ cân đo: ${measures.ledger_words ?? 0}` }));
   $('#st-totals').append(h('div', { class: 'muted', text: `Dữ kiện nói quá hai lần: ${rep.filter(i => i.code === 'fact_said_too_often').length} · Lần nhắc lại dùng cùng lời: ${rep.filter(i => i.code === 'return_same_words').length}` }));
-  $('#st-totals').append(h('div', null, h('b', { text: `${total}` }), ` từ, khoảng `, h('b', { text: (total / wps / 60).toFixed(1) }), ' phút'), h('div', { class: 'muted', text: `mục tiêu ${target} từ (${(target / wps / 60).toFixed(1)} phút), ${wps} từ/giây` }));
+  $('#st-totals').append(h('div', null, h('b', { text: `${total}` }), ` từ, khoảng `, h('b', { text: (total / wps / 60).toFixed(1) }), ' phút'));
+  if (o) $('#st-totals').append(h('div', { class: 'muted', text: `Dàn ý ${target} từ (khoảng ${(target / wps / 60).toFixed(1)} phút), ${wps} từ/giây` }));
   const bars = [];
   for (const c of o?.chapters || []) {
     const ch = n?.chapters.find((x) => x.id === c.id), w = ch ? chapWords(ch) : 0, bud = Number(c.word_budget) || 0;
@@ -643,7 +650,9 @@ async function jobEnded(j) {
   redraw(changed);
   if (!root) return;
   const kept = dirty.outline || dirty.narr;
-  if (j.state === 'done') toast((j.kind === 'outline' ? 'Dàn ý đã viết xong. Hãy đọc, sửa rồi duyệt.' : 'Lời dẫn đã viết xong. Hãy đọc, sửa rồi duyệt.') + (kept ? ' Chữ bạn gõ trong lúc chạy được giữ lại, chưa lưu.' : ''), 'ok', 6000);
+  if (j.state === 'done') toast((j.kind === 'outline' ? 'Dàn ý đã viết xong. Hãy đọc, sửa rồi duyệt.' : 'Lời dẫn đã viết xong. Hãy đọc, sửa rồi duyệt.') + (kept ? ' Chữ bạn gõ trong lúc chạy được giữ lại, chưa lưu.' : '')
+    + (j.kind === 'outline' && outlineWithoutCard(j) ? ' ' + ENDCARD_LABELS.outlineWithout : ''), 'ok', 6000);
+  if (j.kind === 'outline') S.endcard?.refresh();                                   // worker endcard: the outline job may have made the card first
   else if (j.state === 'cancelled') toast('Đã hủy. Phần đã viết xong được giữ lại.' + (kept ? ' Chữ bạn gõ trong lúc chạy cũng được giữ, chưa lưu.' : ''), 'warn', kept ? 7000 : 4200);
   else {
     const je = jobErrorText(j);
@@ -800,7 +809,7 @@ function issueTarget(kind, i) {
   if (i.chapter) return $(`[data-ocard="${i.chapter}"]`);
   if (i.code === 'no_thesis') return $('#out-thesis');
   if (i.code === 'no_hook_choice') return $('#out-hooks');
-  if (i.code === 'budget_sum') return $('#out-target');
+  if (i.code === 'outline_short') return $('#out-target');
   return $('#out-body');
 }
 const flashTimers = new WeakMap();
@@ -878,6 +887,7 @@ const BAR = `
     <span class="grow"></span>
     <button id="btn-next" class="primary" hidden></button>
     <div id="title-host" class="title-host"></div>
+    <div id="endcard-host" class="endcard-host"></div>
   </div>
   <main id="smain">
     <section class="col" id="col-src"><div class="col-h"><h2>Nguồn</h2><span class="muted" id="src-note"></span></div><div class="col-b" id="src-body"></div></section>
@@ -902,6 +912,7 @@ export async function mount(host, ctx) {
   S.pick = mountAgentPick($('#agent-pick-host'), { pid: S.pid, step: STEP_SCRIPT, scope, onChange: () => { if (root) { outBody(); narBody(); } } });
   S.pick.ready.then(() => { if (root) { outBody(); narBody(); } });
   S.title = mountTitlePanel($('#title-host'), { pid: S.pid, scope, narrationApproved: () => approvedFlag('narr') });      // titlestep
+  S.endcard = mountEndcardPanel($('#endcard-host'), { pid: S.pid, scope });      // worker endcard
   $('#btn-outline').onclick = () => runDialog('outline');
   $('#btn-write').onclick = () => { if (!approvedFlag('outline')) return toast('Cần duyệt dàn ý trước khi viết lời dẫn.', 'warn'); runDialog('narration'); };
   $('#btn-copy').onclick = () => copyDialog(approvedFlag('outline') && D.outline ? 'script' : 'outline');
@@ -915,7 +926,7 @@ export async function mount(host, ctx) {
   });
   await loadAll();
   const jobs = await J(`${P()}/script/jobs`).catch(() => []);
-  const run = jobs.find((j) => ['queued', 'running'].includes(j.state));
+  const run = jobs.find((j) => ['queued', 'running'].includes(j.state) && ['outline', 'narration'].includes(j.kind));      // worker endcard: a card job has its own line
   if (run) watch(run.id);
   if (ST.outline.last_paste && !D.outline) toast('Có bản dán dàn ý bị lỗi được giữ lại. Mở "Dán" để xem.', 'warn', 6000);
   if (ST.narr.last_paste) toast('Có bản dán lời dẫn bị lỗi được giữ lại. Mở "Dán" để xem.', 'warn', 6000);

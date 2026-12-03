@@ -332,25 +332,201 @@ def _tracked(draw, xy, text, fnt, fill, tracking=0, anchor="la"):
         x += w + tracking
 
 
+def _tracked_width(draw, text, fnt, tracking=0) -> float:
+    """Advance width in px of `text` rendered via `_tracked`."""
+    if not text:
+        return 0.0
+    return sum(draw.textlength(c, font=fnt) for c in text) + tracking * (len(text) - 1)
+
+
+def _wrap_words_balanced(draw, text, fnt, tracking, max_w, max_lines=2) -> list[str] | None:
+    """Return 1 or up to `max_lines` balanced whole-word lines fitting `max_w`, or None."""
+    if _tracked_width(draw, text, fnt, tracking) <= max_w:
+        return [text]
+    if max_lines < 2:
+        return None
+    words = text.split(" ")
+    if len(words) < 2:
+        return None
+    best = None
+    best_score = None
+    for k in range(1, len(words)):
+        l1 = " ".join(words[:k])
+        w1 = _tracked_width(draw, l1, fnt, tracking)
+        if w1 > max_w:
+            break
+        l2 = " ".join(words[k:])
+        w2 = _tracked_width(draw, l2, fnt, tracking)
+        if w2 > max_w:
+            continue
+        score = (abs(w1 - w2), 0 if w1 >= w2 else 1)
+        if best_score is None or score < best_score:
+            best_score = score
+            best = [l1, l2]
+    return best
+
+
+def _with_ellipsis(words: list[str], ellipsis: str = "...") -> str:
+    joined = " ".join(words).rstrip(",;:.!?- ")
+    if not joined:
+        joined = " ".join(words)
+    return joined + ellipsis
+
+
+def _shorten_to_width(draw, words, fnt, tracking, max_w, max_lines=2, ellipsis="...") -> list[str]:
+    """Shorten `words` at whole-word boundaries with `ellipsis`, never cutting mid-word."""
+    if not words:
+        return []
+    line1: list[str] = []
+    idx = 0
+    while idx < len(words):
+        cand = " ".join(line1 + [words[idx]])
+        if _tracked_width(draw, cand, fnt, tracking) <= max_w or not line1:
+            line1.append(words[idx])
+            idx += 1
+        else:
+            break
+    if max_lines >= 2 and idx < len(words):
+        line2: list[str] = []
+        j = idx
+        while j < len(words):
+            cand_str = _with_ellipsis(line2 + [words[j]], ellipsis)
+            if _tracked_width(draw, cand_str, fnt, tracking) <= max_w:
+                line2.append(words[j])
+                j += 1
+            else:
+                break
+        if line2:
+            return [" ".join(line1), _with_ellipsis(line2, ellipsis)]
+    while len(line1) > 1 and _tracked_width(draw, _with_ellipsis(line1, ellipsis), fnt, tracking) > max_w:
+        line1.pop()
+    return [_with_ellipsis(line1, ellipsis)]
+
+
+def fit_label_strip_text(draw, text, max_w, size, tracking=2, max_lines=2, min_size=None) -> tuple[list[str], int, bool]:
+    """Fit `text` into `max_w` across <= `max_lines`: wrap at word break, step down to floor, then whole-word ellipsis."""
+    clean = " ".join(str(text or "").split())
+    if not clean:
+        return [], int(size), False
+    size = int(size)
+    floor = min(size, max(20, int(round(size * 0.55)))) if min_size is None else min(size, max(12, int(min_size)))
+    ft0 = font("reg", size)
+    wrapped = _wrap_words_balanced(draw, clean, ft0, tracking, max_w, max_lines=max_lines)
+    if wrapped is not None:
+        return wrapped, size, False
+    sizes = list(range(size - 2, floor - 1, -2))
+    if not sizes or sizes[-1] != floor:
+        sizes.append(floor)
+    for s in sizes:
+        if s <= 0:
+            continue
+        fts = font("reg", s)
+        wrapped = _wrap_words_balanced(draw, clean, fts, tracking, max_w, max_lines=max_lines)
+        if wrapped is not None:
+            return wrapped, s, False
+    words = clean.split(" ")
+    if len(words) == 1:
+        for s in range(floor, 11, -2):
+            fts = font("reg", s)
+            if _tracked_width(draw, clean, fts, tracking) <= max_w:
+                return [clean], s, False
+        return [clean], 12, False
+    ft_floor = font("reg", floor)
+    return _shorten_to_width(draw, words, ft_floor, tracking, max_w, max_lines=max_lines), floor, True
+
+
+def layout_label_strip(title, sub=None, *, y0=.70, h=140, x_text=.07, w=W, hh=H,
+                       fade_frac=0.22, size=58, sub_size=32, pad=16, gap=78) -> dict:
+    """Compute wrapped/fitted lines, sizes, and vertical strip bounds for `label_layer`."""
+    x0 = int(x_text * w)
+    fade = max(0, int(w * fade_frac))
+    right_limit = (w - fade - pad) if fade > 0 else (w - pad)
+    max_w = max(1, right_limit - x0)
+    scratch = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    title_lines, eff_size, title_trunc = fit_label_strip_text(scratch, title, max_w, size, tracking=2, max_lines=2)
+    sub_clean = " ".join(str(sub or "").split()) if sub else ""
+    if sub_clean:
+        sub_init = sub_size if eff_size == size else min(sub_size, max(16, int(round(eff_size * sub_size / max(size, 1)))))
+        sub_min = max(16, int(round(sub_size * 0.6)))
+        sub_lines, eff_sub_size, sub_trunc = fit_label_strip_text(
+            scratch, sub_clean, max_w, sub_init, tracking=1, max_lines=2, min_size=sub_min,
+        )
+    else:
+        sub_lines, eff_sub_size, sub_trunc = [], int(sub_size), False
+
+    y0_px = int(y0 * hh)
+    legacy = (len(title_lines) <= 1 and eff_size == int(size)
+              and len(sub_lines) <= 1 and eff_sub_size == int(sub_size))
+    if legacy:
+        title_ys = [pad] if title_lines else []
+        sub_ys = [pad + gap] if sub_lines else []
+        strip_h = h
+        return {
+            "title_lines": title_lines, "title_size": eff_size, "title_truncated": title_trunc,
+            "sub_lines": sub_lines, "sub_size": eff_sub_size, "sub_truncated": sub_trunc,
+            "x0": x0, "y0_px": y0_px, "strip_h": strip_h, "max_w": max_w, "fade": fade,
+            "title_ys": title_ys, "sub_ys": sub_ys,
+        }
+
+    title_step = int(round(eff_size * 1.22))
+    title_ys = [pad + idx * title_step for idx in range(len(title_lines))]
+    ft_title = font("reg", eff_size)
+    content_bottom = pad
+    if title_lines:
+        try:
+            content_bottom = max(content_bottom, int(scratch.textbbox((x0, title_ys[-1]), title_lines[-1], font=ft_title)[3]))
+        except Exception:
+            content_bottom = max(content_bottom, title_ys[-1] + int(round(eff_size * 1.15)))
+    sub_ys: list[int] = []
+    if sub_lines:
+        sub_gap = max(int(round(eff_size * 1.28)), gap if eff_size == int(size) else int(round(eff_size * 1.32)))
+        sub_start_y = (title_ys[-1] + sub_gap) if title_ys else pad
+        sub_step = int(round(eff_sub_size * 1.25))
+        sub_ys = [sub_start_y + idx * sub_step for idx in range(len(sub_lines))]
+        ft_sub = font("reg", eff_sub_size)
+        try:
+            content_bottom = max(content_bottom, int(scratch.textbbox((x0, sub_ys[-1]), sub_lines[-1], font=ft_sub)[3]))
+        except Exception:
+            content_bottom = max(content_bottom, sub_ys[-1] + int(round(eff_sub_size * 1.15)))
+
+    needed_h = content_bottom + pad
+    strip_h = min(hh, max(h, needed_h))
+    if strip_h > h:
+        if y0_px + h // 2 >= hh // 2:
+            y0_px = max(0, y0_px + h - strip_h)
+        else:
+            y0_px = max(0, min(y0_px, hh - strip_h))
+    return {
+        "title_lines": title_lines, "title_size": eff_size, "title_truncated": title_trunc,
+        "sub_lines": sub_lines, "sub_size": eff_sub_size, "sub_truncated": sub_trunc,
+        "x0": x0, "y0_px": y0_px, "strip_h": strip_h, "max_w": max_w, "fade": fade,
+        "title_ys": title_ys, "sub_ys": sub_ys,
+    }
+
+
 def label_layer(title, sub=None, y0=.70, h=140, x_text=.07, w=W, hh=H, opacity=0.80, fade_frac=0.22, size=58, sub_size=32, pad=16, gap=78):
     """Channel-style detail label: dark translucent strip, white caps title, smaller 2nd line (artist, year).
     (opacity/fade_frac/size/sub_size/pad/gap are new keyword arguments; their defaults reproduce the benchmark.)"""
-    Y0 = int(y0 * hh)
     if h < 1 or w < 1:
         return Layer(np.zeros((1, 1, 4), np.uint8), 0, 0)      # a strip whose bottom edge is above its top edge: nothing to draw
-    a = np.full((h, w), opacity * 255, np.float32)
-    fade = int(w * fade_frac)
+    lay = layout_label_strip(title, sub, y0=y0, h=h, x_text=x_text, w=w, hh=hh,
+                             fade_frac=fade_frac, size=size, sub_size=sub_size, pad=pad, gap=gap)
+    strip_h, Y0, fade = lay["strip_h"], lay["y0_px"], lay["fade"]
+    a = np.full((strip_h, w), opacity * 255, np.float32)
     if fade > 0:
         a[:, w - fade:] *= np.linspace(1, 0, fade)[None, :]       # right end of the strip fades out (as in the reference)
-    strip = np.zeros((h, w, 4), np.uint8)
+    strip = np.zeros((strip_h, w, 4), np.uint8)
     strip[:, :, 3] = a.astype(np.uint8)
     strip[:, :, :3] = 8
     im = Image.fromarray(strip, "RGBA")
     d = ImageDraw.Draw(im)
-    ft = font("reg", size)
-    _tracked(d, (int(x_text * w), pad), title, ft, (255, 255, 255, 255), tracking=2)
-    if sub:
-        _tracked(d, (int(x_text * w), pad + gap), sub, font("reg", sub_size), (205, 205, 205, 255), tracking=1)
+    ft = font("reg", lay["title_size"])
+    for ln, ty in zip(lay["title_lines"], lay["title_ys"]):
+        _tracked(d, (lay["x0"], ty), ln, ft, (255, 255, 255, 255), tracking=2)
+    if lay["sub_lines"]:
+        ft_sub = font("reg", lay["sub_size"])
+        for ln, sy in zip(lay["sub_lines"], lay["sub_ys"]):
+            _tracked(d, (lay["x0"], sy), ln, ft_sub, (205, 205, 205, 255), tracking=1)
     return Layer(np.array(im), 0, Y0)
 
 

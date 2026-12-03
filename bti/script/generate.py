@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from .brief import build_brief, load_options
+from .brief import build_brief
 from .parse import parse_outline, parse_script
 from .prompting import build_prompt, cut_note
 from .providers import ProviderError, get_provider
@@ -67,22 +67,34 @@ def _retry_text(msg: str, limit: int = 1500) -> str:
 _UNSET = object()
 
 
-def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float = WPS_DEFAULT, base_rev=_UNSET) -> None:
+def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float = WPS_DEFAULT, base_rev=_UNSET, make_card: bool = False) -> None:
     """`base_rev`: the revision of outline.json (None = no file) the owner's request started from. The route fixes it BEFORE it
-    returns the job id; this thread never decides what the base was (R3B-014). Left out, it is read here (direct callers)."""
+    returns the job id; this thread never decides what the base was (R3B-014). Left out, it is read here (direct callers).
+    `make_card` (worker endcard): for a project made from a library painting, make the painting's ending card first when it has none for these
+    sources (the route sets it; `endcard_job.for_outline`); a card being made for the painting is waited for in any case, a current card is used.
+    A card that cannot be made never stops the outline: it is made without one, and `result.warnings` says so."""
+    from . import endcard, endcard_job
     brief = build_brief(pdir)
-    opts = load_options(pdir)
     start_rev = disk_rev(script_dir(pdir) / "outline.json", "outline") if base_rev is _UNSET else base_rev
     job.chapters = [{"id": "outline", "title": "Dàn ý", "state": "running", "attempts": 0, "words": 0, "message": ""}]
+    try:
+        card_entry, card_warning = endcard_job.for_outline(job, pdir, brief, make_card=make_card)
+    except JobError:
+        raise                                       # cancelled while it waited for the card
+    except Exception as e:      # noqa: BLE001 - the card never stops the outline (a damaged card file, a folder that cannot be read)
+        card_entry, card_warning = None, {"code": "ending_card_failed", "message": "The ending card could not be read or made (%s): the outline was made without one." % type(e).__name__}
+    card = card_entry["card"] if card_entry else None
     retry = None
     for attempt in (1, 2):
         job.set_chapter("outline", attempts=attempt, state="running" if attempt == 1 else "retrying")
-        p = build_prompt("outline", pdir, notes=notes, brief=brief, retry_message=retry, wps=wps)
+        p = build_prompt("outline", pdir, notes=notes, brief=brief, retry_message=retry, wps=wps, ending_card=card)
         text = call_model(spec, p["system"], p["user"], job)
-        res = parse_outline(text, set(brief["paragraph_ids"]), target_words=opts["target_words"])
+        res = parse_outline(text, set(brief["paragraph_ids"]))
         if res.ok:
             o = res.outline
             o.source = {"kind": "model", "model": spec["id"], "created_at": now_iso()}
+            if card_entry:              # worker endcard: which card the outline was planned with
+                o.source["ending_card"] = {"brief_sha": card_entry["brief_sha"], "made_at": card_entry.get("made_at")}
             with script_lock(pdir):
                 if job.stopped:
                     return
@@ -95,8 +107,11 @@ def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float
                                                "not written over it. It was kept in the paste box; import it if you want it.")
                 rev = save_outline(pdir, o, start_rev)
                 clear_paste(pdir, "outline")
-            job.set_chapter("outline", state="done", message=f"{len(o.chapters)} chương, {len(o.facts)} dữ kiện")
-            job.result = {"rev": rev, "issues": res.issues}
+            job.set_chapter("outline", state="done", message=f"{len(o.chapters)} chương, {len(o.facts)} dữ kiện"
+                            + ("; có thẻ kết" if card else "; không có thẻ kết" if card_warning else ""))
+            job.result = {"rev": rev, "issues": res.issues + endcard.outline_issues(o, card)}
+            if card_warning:
+                job.result["warnings"] = [card_warning]
             return
         retry = _retry_text(res.error or "the outline could not be read")
         job.set_chapter("outline", message="retry: " + retry.splitlines()[0][:160])
@@ -148,7 +163,7 @@ def _read_chapter(text: str, outline, oc, pdir: Path, counter_start: int):
     return res, ch, problem
 
 
-def _cut_once(job: Job, pdir: Path, spec: dict, outline, oc, narr, brief: dict, notes: str, wps: float, res, ch, calls: int):
+def _cut_once(job: Job, pdir: Path, spec: dict, outline, oc, narr, brief: dict, notes: str, wps: float, res, ch, calls: int, card=None):
     """The one rewrite of a chapter that is over its budget. -> (parse result, chapter, record of what happened); the first text is returned
     (with a record that says why) whenever the rewrite cannot be used or is not nearer to the budget."""
     words, budget = chapter_words(ch), oc.word_budget
@@ -156,7 +171,7 @@ def _cut_once(job: Job, pdir: Path, spec: dict, outline, oc, narr, brief: dict, 
     job.set_chapter(oc.id, state="retrying", attempts=calls + 1, message=f"viết lại ngắn hơn: {words} từ, ngân sách {budget}")
     try:
         p = build_prompt("script", pdir, notes=notes, chapters=[oc.id], narration=narr, outline=outline, brief=brief, wps=wps,
-                         cut_message=cut_note(words, budget, ch))
+                         cut_message=cut_note(words, budget, ch), ending_card=card)
         text = call_model(spec, p["system"], p["user"], job)
     except JobError as e:
         if e.kind == "cancelled":
@@ -194,11 +209,13 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
                   wps: float = WPS_DEFAULT, base_locked=_UNSET) -> None:
     """`base_locked`: the ids of the beats that were locked when the owner's request started (fixed by the route before the
     job id was returned); a beat locked after that, while the model ran, makes its chapter be skipped (R3B-014)."""
+    from . import endcard
     outline = load_outline(pdir)
     gate = outline_gate(outline)
     if gate:
         raise JobError("conflict", gate["message"])
     brief = build_brief(pdir)
+    card = endcard.current(pdir, brief)       # worker endcard: the painting's card for these sources (the answer and the closing chapters get it)
     narr = load_narration(pdir) or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
     want = [c.id for c in outline.chapters if (not chapters or c.id in chapters)]
     job.chapters = [{"id": c.id, "title": c.title, "state": "pending", "attempts": 0, "words": 0, "message": ""}
@@ -231,7 +248,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         for attempt in (1, 2):
             job.set_chapter(cid, state="running" if attempt == 1 else "retrying", attempts=attempt)
             p = build_prompt("script", pdir, notes=notes, chapters=[cid], narration=narr, outline=outline,
-                             brief=brief, retry_message=retry, wps=wps)
+                             brief=brief, retry_message=retry, wps=wps, ending_card=card)
             text = call_model(spec, p["system"], p["user"], job)
             res, ch, problem = _read_chapter(text, outline, oc, pdir, narr.counters["beat"])
             if problem is None:
@@ -246,7 +263,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
                                          "The chapters written so far were kept, and the last answer is in the paste box.")
         done_message = ""
         if over_budget(chapter_words(ch), oc.word_budget) and len(shortened) < MAX_CUTS and not job.cancel.is_set():
-            res, ch, rec = _cut_once(job, pdir, spec, outline, oc, narr, brief, notes, wps, res, ch, attempt)
+            res, ch, rec = _cut_once(job, pdir, spec, outline, oc, narr, brief, notes, wps, res, ch, attempt, card)
             shortened.append(rec)
             done_message = _cut_message(rec)
             job.result = result_of()
@@ -292,7 +309,12 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
 
     # worker saytwice: one repair round after all selected chapters are written.
     repairs = repetition_repairs(narr, brief, outline)
-    for problem in voice_issues(narr):
+    for problem in voice_issues(narr, outline):
+        if problem.get('level', 'warning') != 'warning' or problem['code'] in ('too_many_things', 'beats_too_thin'):
+            continue
+        cid = problem["chapter"]
+        repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
+    for problem in endcard.narration_issues(narr, outline, card):         # worker endcard: a close that rests on a paragraph the card rules out
         cid = problem["chapter"]
         repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
     repaired = []
@@ -308,7 +330,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         job.set_chapter(cid, state="retrying", message="viết lại để tránh lặp")
         try:
             prompt = build_prompt("script", pdir, notes=notes, chapters=[cid], narration=narr, outline=outline,
-                                  brief=brief, retry_message=repairs[cid], wps=wps)
+                                  brief=brief, retry_message=repairs[cid], wps=wps, ending_card=card)
             text = call_model(spec, prompt["system"], prompt["user"], job)
             res, ch, problem = _read_chapter(text, outline, oc, pdir, narr.counters["beat"])
         except JobError as e:

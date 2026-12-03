@@ -2,11 +2,17 @@
 import re
 import unicodedata
 
-_VI = re.compile(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]", re.I)
+_COMMON_VI = re.compile(
+    r"(?<!\w)(?:của|và|người|những|các|một|bức\s+tranh|chân\s+dung|chú\s+thích|hình|vợ|chồng|ông|bà|này|đây|được|là|nguoi|nhung|duoc|chan\s+dung|chu\s+thich|buc\s+tranh)(?!\w)",
+    re.IGNORECASE,
+)
+
+_VI = re.compile(r"[ăđơưảạằắẳẵặầấẩẫậẻẽẹềếểễệỉĩịỏọồốổỗộờớởỡợủũụừứửữựỷỹỵ]", re.I)
 
 def has_vietnamese(value):
     if isinstance(value, str):
-        return bool(_VI.search(unicodedata.normalize("NFC", value)))
+        text = unicodedata.normalize("NFC", value)
+        return bool(_VI.search(text) or _COMMON_VI.search(text))
     if isinstance(value, dict):
         return any(has_vietnamese(v) for v in value.values())
     if isinstance(value, list):

@@ -15,6 +15,8 @@ METRIC_LABEL: dict[str, str] = {
     "borrowed_pictures": "Hình mượn ngoài tranh",
     "short_shots": "Cảnh thường ngắn dưới 2,5 giây",
     "repeated_regions": "Vùng tranh lặp lại nhiều nhất",
+    "camera_turn_backs": "Cảnh máy quay đổi hướng",
+    "camera_repeated_views": "Góc nhìn liên tiếp gần giống nhau",
     "subject_not_shown": "Đoạn nhắc tới chủ thể nhưng không chiếu",
     "unfilled_identity": "Mốc chương hoặc đoạn tên kênh chưa phủ kín khung",
     "loudness": "Độ lớn tiếng tổng thể",
@@ -80,15 +82,16 @@ def _fmt_value(m: dict) -> str:
     if k in ("marks_on_person", "short_shots", "subject_not_shown", "unfilled_identity"):
         return "%d" % int(v)
     if k == "name_strips":
-        thing = "chưa xét" if v.get("on_thing") is None else ("%d trên vật thường" % v["on_thing"])
+        thing = "chưa xét" if v.get("on_thing") is None else ("%d nhãn vật không cần thiết" % v["on_thing"])
         return "%d nhãn (%d lặp tên, %s)" % (v.get("count") or 0, v.get("sub_repeats") or 0, thing)
     if k == "borrowed_pictures":
-        return "%d hình (%s giây, %s; khoảng trống dài nhất %s giây; %d hình < 3 giây)" % (
+        return "%d hình (%s giây, %s; khoảng trống dài nhất %s giây; %d hình < 3 giây; %d hình chưa có tên)" % (
             v.get("count") or 0,
             words.num(v.get("seconds"), 1),
             _pct(v.get("share"), 1),
             words.num(v.get("longest_gap_s"), 1),
             v.get("under_3s_count") or 0,
+            v.get("unnamed_count") or 0,
         )
     if k == "repeated_regions":
         items = m.get("items") or []
@@ -118,9 +121,9 @@ def _fmt_target(m: dict) -> str:
     if k in ("marks_on_person", "short_shots", "subject_not_shown", "unfilled_identity"):
         return "0"
     if k == "name_strips":
-        return "0 lặp tên, 0 vật thường"
+        return "0 lặp tên, 0 nhãn vật không cần thiết"
     if k == "borrowed_pictures":
-        return "Mỗi hình >= %s giây, không trống quá %s giây" % (words.num((t or {}).get("min_s"), 1), words.num((t or {}).get("max_gap_s"), 0))
+        return "Mỗi hình >= %s giây, không trống quá %s giây, 0 hình chưa có tên" % (words.num((t or {}).get("min_s"), 1), words.num((t or {}).get("max_gap_s"), 0))
     if k == "repeated_regions":
         return "Tối đa %s lần/vùng" % t
     if k == "loudness":

@@ -26,11 +26,14 @@ def timing():
 def valid():
     doc = sample()
     doc["moments"][0]["w1"] = 5
+    doc["moments"][0].update(show={"whole": True}, about=None)
     return doc
 
 
 def test_valid_document_and_shape_errors_are_reported_together():
-    assert not [i for i in validate(valid(), timing()) if i.get("level") != "review"]
+    doc = valid()
+    doc['moments'][0].update(show={'whole': True}, about=None)
+    assert not [i for i in validate(doc, timing()) if i.get("level") != "review"]
     doc = valid()
     doc["moments"][0]["move"] = "fly"
     doc["cast"][0]["strip"] = "yes"
@@ -63,9 +66,14 @@ def test_bad_pair_and_map():
 
 def test_proper_name_and_repeated_region():
     doc = valid()
+    doc["moments"][0].update(show={"region": "RIVER"}, about="river")
     doc["cast"][0].update(kind="person", name="Bruges", strip=False)
-    doc["moments"] = [{**doc["moments"][0], "id": f"m{i}", "w0": i, "w1": i + 1} for i in range(5)]
-    rules = {i["rule"] for i in validate(doc, timing())}
+    doc["moments"] = [{**doc["moments"][0], "id": f"m{i}", "w0": i, "w1": i + 1,
+                       "show": {"region": "RIVER"} if i % 2 == 0 else {"picture": "OTHER"}}
+                      for i in range(9)]
+    tm = {"words": [{"w": "word", "s": i, "e": i + .8} for i in range(9)],
+          "beats": [{"id": "b1", "w0": 0, "w1": 9}]}
+    rules = {i["rule"] for i in validate(doc, tm)}
     assert {"V6", "V10"} <= rules
 
 
@@ -111,6 +119,7 @@ def test_thing_strip_needs_familiarity_review():
 
 def test_missing_wanted_picture_checks_the_actual_fallback():
     doc = valid()
+    doc['moments'][0]['about'] = 'river'
     doc["wanted"] = [{"id": "w1", "subject": "river", "kind": "object", "search": "river", "alt": [],
                       "period": None, "status": "none", "picture": None, "tried": ["river"]}]
     doc["moments"][0]["show"] = {"want": "w1", "else": {"region": "SKY"}}
@@ -124,12 +133,53 @@ def test_point_in_main_painting_region_is_allowed():
     assert not [i for i in validate(doc, timing(), picks) if i["rule"] == "V8" and i.get("level") != "review"]
 
 
-def test_thing_strip_requires_term_statement():
+def test_thing_strip_no_longer_requires_term_statement():
     doc = valid()
     doc['cast'][0]['strip'] = True
     assert any(i['rule'] == 'V6' and i.get('level') != 'review' for i in validate(doc, timing()))
     doc['cast'][0]['term'] = True
-    assert not any(i['rule'] in ('shape', 'V6') and i.get('level') != 'review' for i in validate(doc, timing()))
+    assert any(i['rule'] == 'V6' and i.get('level') != 'review' for i in validate(doc, timing()))
+
+
+def test_namecards_require_later_chapter_and_show_the_thing():
+    doc = valid()
+    doc['cast'][0].update(strip=True, also=['stream'])
+    doc['moments'][0].update(show={'region': 'RIVER'}, say=[{'intro': 'river', 'word': 1}])
+    spoken = timing()
+    spoken['chapters'] = [{'id': 'c1'}, {'id': 'c2'}]
+    spoken['beats'] = [{'id': 'b1', 'chapter': 'c1', 'w0': 0, 'w1': 5}]
+    assert 'intro_thing_not_needed' in {i.get('code') for i in validate(doc, spoken)}
+    spoken['words'].append({'w': 'stream', 's': 4.1, 'e': 5})
+    spoken['beats'].append({'id': 'b2', 'chapter': 'c2', 'w0': 5, 'w1': 6})
+    assert not {i.get('code') for i in validate(doc, spoken)} & {'intro_thing_not_needed', 'intro_thing_not_shown'}
+    doc['moments'][0]['show'] = {'region': 'SKY'}
+    assert 'intro_thing_not_shown' in {i.get('code') for i in validate(doc, spoken)}
+
+
+def test_place_namecard_is_only_on_a_borrowed_picture():
+    doc = valid()
+    doc['cast'][0].update(kind='place', name='Bruges', strip=True, shown_by=[{'picture': 'MAP'}])
+    doc['moments'][0].update(show={'region': 'RIVER'}, say=[{'intro': 'river', 'word': 4}])
+    assert 'intro_place_on_painting' in {i.get('code') for i in validate(doc, timing())}
+    doc['moments'][0]['show'] = {'picture': 'MAP'}
+    assert 'intro_place_on_painting' not in {i.get('code') for i in validate(doc, timing())}
+
+
+def test_arnolfini_names_follow_kind_rules():
+    for name in ('settle', 'tabard', 'pattens', 'paternoster'):
+        doc, spoken = valid(), timing()
+        doc['cast'][0].update(name=name, kind='thing', strip=True, term=True)
+        spoken['words'][1]['w'] = name
+        doc['moments'][0].update(show={'region': 'RIVER'}, say=[{'intro': 'river', 'word': 1}])
+        assert 'intro_thing_not_needed' in {i.get('code') for i in validate(doc, spoken)}
+    for name in ('Giovanni di Nicolao Arnolfini', 'Costanza Trenta', 'Saint Margaret', 'Saint Martha', 'Jan van Eyck'):
+        doc, spoken = valid(), timing()
+        parts = name.split()
+        spoken['words'] = [{'w': w, 's': i, 'e': i + .9} for i, w in enumerate(parts)]
+        spoken['beats'][0]['w1'] = len(parts)
+        doc['cast'][0].update(name=name, kind='person', strip=True)
+        doc['moments'][0].update(w1=len(parts), say=[{'intro': 'river', 'word': 0}])
+        assert not [i for i in validate(doc, spoken) if i['rule'] in ('V5', 'V6') and i.get('level') != 'review']
 
 
 def test_point_requires_main_painting_region_even_if_pool_has_region():
@@ -218,3 +268,122 @@ def test_point_inside_person_region_is_person_but_partial_overlap_is_not():
     regions['DETAIL']['x'] = 75
     errors = [i for i in validate(doc, timing(), picks) if i['rule'] == 'V8' and i.get('level') != 'review']
     assert not any('person region' in i['message'] for i in errors)
+
+
+def test_first_moment_must_show_whole_painting():
+    doc = valid()
+    doc['moments'][0]['show'] = {'region': 'RIVER'}
+    errors = [i for i in validate(doc, timing()) if i.get('code') == 'first_moment_not_whole']
+    assert len(errors) == 1 and errors[0]['moment'] == 'm1'
+    doc['moments'][0]['show'] = {'whole': True}
+    assert not [i for i in validate(doc, timing()) if i.get('code') == 'first_moment_not_whole']
+
+
+def test_person_can_be_introduced_over_whole_painting():
+    doc = valid()
+    doc['cast'][0].update(kind='person', name='river', strip=True)
+    doc['moments'][0].update(show={'whole': True}, about='river', say=[{'intro': 'river', 'word': 1}])
+    assert not [i for i in validate(doc, timing()) if i.get('rule') in ('V3', 'V5')]
+
+
+def test_borrowed_pool_picture_requires_plan_caption_or_intro():
+    doc = valid()
+    doc['moments'][0]['show'] = {'picture': 'pic'}
+    picks = {'main_asset': 'main', 'assets': {'main': {}, 'pic': {'title': 'A woven tapestry'}}}
+    assert any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks))
+    doc['captions'] = {'pic': 'A woven tapestry'}
+    assert not any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks))
+    picks['assets']['pic']['title'] = 'gallerix.org'
+    assert any(i.get('code') == 'picture_unnameable' for i in validate(doc, timing(), picks))
+
+
+def test_borrowed_intro_card_names_picture_and_bad_caption_is_refused():
+    doc = valid()
+    doc['moments'][0].update(show={'picture': 'pic'}, say=[{'intro': 'river', 'word': 1}])
+    doc['cast'][0].update(kind='person', strip=True, shown_by=[{'picture': 'pic'}])
+    picks = {'main_asset': 'main', 'assets': {'main': {}, 'pic': {'title': 'A woven tapestry'}}}
+    assert not any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks))
+    doc['moments'][0]['say'] = []
+    for value in ('gallerix.org', 'image.jpg', 'pic'):
+        doc['captions'] = {'pic': value}
+        errors = [i for i in validate(doc, timing(), picks) if i.get('code') == 'picture_no_caption']
+        assert errors and 'source page' in errors[0]['message']
+
+
+def test_cold_open_rejects_seven_views_and_accepts_five():
+    # Arnolfini opening: two sentences are divided across the seven views.
+    sizes = [12, 13, 9, 21, 19, 17, 19]
+    ends = {11, 33, 54, 73, 90, 109}
+    times = [0, 7.5, 11.4, 14.7, 20.5, 29.5, 32.9, 40.7]
+    words = []
+    offset = 0
+    for n, start, end in zip(sizes, times, times[1:]):
+        for i in range(n):
+            index = offset + i
+            words.append({'w': 'word.' if index in ends else 'word',
+                          's': start + (end-start)*i/n, 'e': start + (end-start)*(i+1)/n})
+        offset += n
+    timing = {'words': words, 'duration': times[-1],
+              'chapters': [{'id': 'c1', 'role': 'cold_open'}],
+              'beats': [{'id': 'b1', 'chapter': 'c1', 'w0': 0, 'w1': 55},
+                        {'id': 'b2', 'chapter': 'c1', 'w0': 55, 'w1': 110}]}
+    base = valid()['moments'][0]
+    spans = [(0, 12), (12, 25), (25, 34), (34, 55), (55, 74), (74, 91), (91, 110)]
+    def make(spans):
+        doc = valid()
+        doc['moments'] = [{**base, 'id': f'm{i}', 'line': 'b1' if a < 55 else 'b2',
+                           'w0': a, 'w1': b, 'show': {'whole': True} if i == 0 else {'region': 'RIVER'}}
+                          for i, (a, b) in enumerate(spans)]
+        return doc
+    errors = [i for i in validate(make(spans), timing) if i.get('level') != 'review']
+    assert {'opening_cut_in_sentence', 'opening_view_short'} <= {i.get('code') for i in errors}
+    good = make([(0, 12), (12, 34), (34, 55), (55, 91), (91, 110)])
+    good['moments'][3]['say'] = [{'read': {'region': 'RIVER', 'text': 'word'}}]
+    assert not [i for i in validate(good, timing) if i.get('code') in ('opening_cut_in_sentence', 'opening_view_short')]
+    timing['chapters'][0]['role'] = 'chapter'
+    assert not [i for i in validate(make(spans), timing) if i.get('code') in ('opening_cut_in_sentence', 'opening_view_short')]
+
+
+def test_overlapping_neighbour_views_count_as_one_region_visit():
+    doc = sample()
+    doc['moments'] = [{**doc['moments'][0], 'id': f'm{i}', 'w0': i, 'w1': i+1,
+                       'about': None, 'show': {'region': 'A' if i % 2 == 0 else 'B'}, 'move': 'push' if i % 3 else 'hold'}
+                      for i in range(10)]
+    tm = {'words': [{'w': 'word', 's': i, 'e': i+.8} for i in range(10)],
+          'beats': [{'id': 'b1', 'w0': 0, 'w1': 10}]}
+    picks = {'main_asset': 'main', 'assets': {'main': {'width': 3840, 'height': 5253,
+             'regions': {'A': {'x': 1500, 'y': 2200, 'rx': 1300, 'ry': 1900},
+                         'B': {'x': 2500, 'y': 1900, 'rx': 1200, 'ry': 1600}}}}}
+    assert not [issue for issue in validate(doc, tm, picks) if issue['rule'] == 'V10']
+
+
+def test_region_visits_are_counted_like_the_composer_joins_them_within_chapters():
+    """The validation keeps a view exactly where the composer does: never across a chapter card (review item 10)."""
+    from bti.compose import compose
+    words, beats, t, lead = [], [], 0.0, None
+    for b in range(4):
+        if b == 2:
+            lead = {'kind': 'card', 'start': round(t, 3), 'end': round(t + 3.0, 3)}
+            t += 3.0
+        w0 = len(words)
+        for k in range(12):
+            words.append({'w': 'word.' if k == 11 else 'word', 's': round(t, 3), 'e': round(t + .4, 3)})
+            t += .5
+        beats.append({'id': f'b{b}', 'chapter': 'c1' if b < 2 else 'c2', 'w0': w0, 'w1': len(words)})
+    tm = {'duration': t, 'words': words, 'beats': beats,
+          'chapters': [{'id': 'c1', 'name': 'One'}, {'id': 'c2', 'name': 'Two', 'lead': lead}]}
+    picks = {'main_asset': 'A', 'assets': {'A': {'kind': 'image', 'file': 'a.png', 'width': 3840, 'height': 5253,
+             'regions': {'ROOM': {'x': 1920, 'y': 2200, 'rx': 1800, 'ry': 1900},
+                         'ROOM_LEFT': {'x': 1700, 'y': 2100, 'rx': 1600, 'ry': 1800}}}}}
+    doc = sample()
+    doc['cast'] = []
+    doc['moments'] = [{'id': f'm{i}', 'line': f'b{i}', 'w0': i * 12, 'w1': i * 12 + 12, 'about': None, 'show': show,
+                       'move': 'hold', 'from': 'previous', 'say': [], 'why': 'x'}
+                      for i, show in enumerate([{'whole': True}, {'region': 'ROOM'}, {'region': 'ROOM'}, {'region': 'ROOM_LEFT'}])]
+    sb, notes = compose(doc, tm, picks, {'id': 'gae'})
+    room_shots = [s for s in sb['shots'] if (s.get('slots') or {}).get('image', {}).get('region') == 'ROOM']
+    assert len(room_shots) == 2                                  # one view in each chapter; the last moment kept it
+    assert any(n['moment'] == 'm3' and 'kept the view' in n['what'] for n in notes)
+    strict = {'id': 'gae', 'quality': {'region_repeat_max': 1}}
+    repeats = [i for i in validate(doc, tm, picks, style=strict) if i['rule'] == 'V10']
+    assert {i['moment'] for i in repeats} == {'m1', 'm2'}       # ROOM twice (across the card); ROOM_LEFT kept the view

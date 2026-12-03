@@ -131,7 +131,7 @@ Ba cột và một thanh trạng thái.
 
 | Cột | Nội dung |
 |---|---|
-| **Nguồn** (trái) | Thẻ tác phẩm, mục tiêu số từ và tốc độ đọc, các chi tiết có tên (D1, D2, ...), chỗ các sách không thống nhất, một thẻ cho mỗi sách với các đoạn đã đánh số (`PAY-07`, `HOD-02`, ...), ô tìm kiếm. Sách dịch máy có nhãn "bản dịch máy, không dùng làm nguồn sự kiện" và một ô tick để cho phép dùng; bản khôi phục có nhãn "Bản khôi phục", được dùng sẵn (bỏ tick nếu không muốn). |
+| **Nguồn** (trái) | Thẻ tác phẩm, số từ mong muốn (có thể bỏ trống) và tốc độ đọc, các chi tiết có tên (D1, D2, ...), chỗ các sách không thống nhất, một thẻ cho mỗi sách với các đoạn đã đánh số (`PAY-07`, `HOD-02`, ...), ô tìm kiếm. Sách dịch máy có nhãn "bản dịch máy, không dùng làm nguồn sự kiện" và một ô tick để cho phép dùng; bản khôi phục có nhãn "Bản khôi phục", được dùng sẵn (bỏ tick nếu không muốn). |
 | **Dàn ý** (giữa) | Câu hỏi chính, chọn một trong các câu mở đầu, các chương (tên, vai trò, thẻ chương, số từ, mục đích, dữ kiện, cho xem), bảng dữ kiện (độ chắc chắn, mã đoạn nguồn, mâu thuẫn). |
 | **Lời dẫn** (phải) | Các chương, mỗi chương gồm nhiều dòng (beat). Mỗi dòng là một đoạn lời đọc, sửa trực tiếp được. |
 | **Thanh dưới** | Tổng số từ, số phút ước tính, thanh ngân sách từng chương, tiến độ của tác vụ đang chạy kèm nút Hủy. |
@@ -160,7 +160,7 @@ Bấm vào mã dữ kiện (`f03`) hoặc mã đoạn nguồn (`PAY-07`) ở c�
 2. **Lập dàn ý**. Đọc, sửa, đặc biệt: câu hỏi chính, chọn câu mở, bảng dữ kiện (kiểm tra các mã nguồn), ngân sách từ của chương. Chỗ nào các sách mâu thuẫn, mô hình phải ghi ở cột "Mâu thuẫn" (chỉ ghi các sách nói gì, không kèm lời nhắn hay lời dặn cho bạn: nếu có, hộp Kiểm tra cảnh báo); bạn là người quyết định, hệ thống không tự chọn.
 3. Lưu, **Duyệt dàn ý**.
 4. **Viết lời dẫn**. Thanh dưới hiện từng chương: xanh dương đang chạy, xanh lá xong, đỏ lỗi. Chương nào không qua kiểm tra (có ký hiệu trong lời đọc, dòng trống, thiếu chương) được mô hình viết lại một lần, kèm thông báo lỗi của bộ kiểm tra. Nếu vẫn lỗi, tác vụ dừng, các chương đã xong được giữ, câu trả lời lỗi nằm ở ô "Dán".
-   **Độ dài.** Số từ ngân sách của chương là mức trần: prompt dặn viết nhiều nhất bằng số đó. Chương nào xong mà dài hơn ngân sách quá 10% thì được viết lại **một lần**, kèm lời nhắn nói cần cắt bao nhiêu từ và cho mô hình xem lại bản vừa viết (tối đa 4 chương mỗi lần chạy; mỗi lần viết lại là **một lần gọi mô hình thêm**). Thanh tiến độ ghi "đã cắt từ 310 xuống 247 từ", và kết quả của tác vụ (`shortened`) liệt kê các chương đó. Bản viết lại chỉ được giữ khi dùng được và gần ngân sách hơn bản đầu; nếu không, bản đầu được giữ và cảnh báo "Lệch mục tiêu" hoặc "Chương lệch ngân sách" vẫn hiện như trước. Khi còn quá dài, bấm "Viết lại chương" cho các chương ấy với ghi chú nói rõ con số ("nhiều nhất 230 từ"), hoặc tách, gộp, bỏ dòng bằng tay.
+   **Độ dài.** Dàn ý chia số từ theo nội dung từng chương. Tổng số từ và số phút ước tính hiện trong dàn ý và bảng thống kê lời dẫn. Số từ mong muốn ở cột Nguồn được gửi như ghi chú khi lập dàn ý. Số từ ngân sách của chương là mức trần: prompt dặn viết nhiều nhất bằng số đó. Chương nào xong mà dài hơn ngân sách quá 10% thì được viết lại **một lần**, kèm lời nhắn nói cần cắt bao nhiêu từ và cho mô hình xem lại bản vừa viết (tối đa 4 chương mỗi lần chạy; mỗi lần viết lại là **một lần gọi mô hình thêm**). Thanh tiến độ ghi "đã cắt từ 310 xuống 247 từ", và kết quả của tác vụ (`shortened`) liệt kê các chương đó. Bản viết lại chỉ được giữ khi dùng được và gần ngân sách hơn bản đầu; nếu không, bản đầu được giữ và cảnh báo "Lệch dàn ý" hoặc "Chương lệch ngân sách" vẫn hiện như trước. Khi còn quá dài, bấm "Viết lại chương" cho các chương ấy với ghi chú nói rõ con số ("nhiều nhất 230 từ"), hoặc tách, gộp, bỏ dòng bằng tay.
 5. Sửa lời dẫn:
    - sửa chữ trực tiếp trong ô;
    - **Tách**: đặt con trỏ vào giữa dòng rồi bấm Tách (dòng mới có mã mới);
@@ -186,7 +186,7 @@ Nếu agent hết hạn mức, hộp thoại nêu tên agent và giờ mở lạ
 #### Cách bộ đọc hiểu văn bản (để biết nó bỏ qua gì)
 
 - Lời dẫn: lấy phần sau dòng `FINAL SCRIPT` cuối cùng (không có thì lấy hết). Bỏ: hàng rào mã, danh sách câu mở, bảng, dòng đếm từ, các khối "Fact trace", "Audit", "Notes", "Sources"... (một khối như vậy sau lời dẫn kết thúc phần đọc). Dòng `## c02 TÊN CHƯƠNG` mở một chương, khớp với dàn ý theo mã, rồi theo tên (và theo thứ tự nếu bản dán không ghi mã). Mỗi đoạn là một dòng (beat). Dòng `>> facts: f03, f07 | show: cái gương; chữ phía trên` sau đoạn là thông tin phụ, không bắt buộc. Mã dữ kiện lạ được báo nhưng không làm hỏng việc đọc.
-- Dàn ý: lấy phần sau dòng `OUTLINE` cuối cùng. Các nhãn: `THESIS:`, `HOOKS` (`h1: ...`), `HOOK CHOICE:`, `FACTS` (mỗi dòng `f01 | established | PAY-07, HOD-02 | câu khẳng định | conflict: ...`), `CHAPTERS` (mỗi chương `## c01 TÊN` rồi `ROLE:`, `CARD:`, `BUDGET:`, `PURPOSE:`, `FACTS:`, `SHOW:`), `NOTE:` (một câu nhắn cho bạn, tối đa ba dòng, ở bất cứ chỗ nào; lưu riêng, không thành dữ kiện hay mục đích chương, và mô hình viết lời dẫn không thấy), `TARGET WORDS:`. Ở lời dẫn, dòng `>>` còn nhận thêm `note: ...` (ghi chú riêng của dòng, không đọc lên).
+- Dàn ý: lấy phần sau dòng `OUTLINE` cuối cùng. Các nhãn: `THESIS:`, `HOOKS` (`h1: ...`), `HOOK CHOICE:`, `FACTS` (mỗi dòng `f01 | established | PAY-07, HOD-02 | câu khẳng định | conflict: ...`), `CHAPTERS` (mỗi chương `## c01 TÊN` rồi `ROLE:`, `CARD:`, `BUDGET:`, `PURPOSE:`, `FACTS:`, `SHOW:`), `NOTE:` (một câu nhắn cho bạn, tối đa ba dòng, ở bất cứ chỗ nào; lưu riêng, không thành dữ kiện hay mục đích chương, và mô hình viết lời dẫn không thấy). Ở lời dẫn, dòng `>>` còn nhận thêm `note: ...` (ghi chú riêng của dòng, không đọc lên).
 
 ### 5.4 Mô hình: Antigravity CLI là mặc định
 
@@ -240,7 +240,7 @@ Lỗi thường gặp (hiện tiếng Việt): chưa đăng nhập (`claude auth
 | Thiếu chương (`chapter_missing`) | Một chương của dàn ý chưa có trong lời dẫn, hoặc có tiêu đề mà không có dòng nào. Bấm "Viết các chương còn thiếu" hoặc dán chương đó. |
 | Dòng trống (`empty_beat`) | Có một dòng không có chữ (thường do "Chèn dưới" chưa điền). Điền hoặc Bỏ. |
 | Có ký hiệu trong lời đọc (`markup_in_text`) | Lời đọc có thứ không đọc được: `##`, `>>`, `**đậm**`, `[ghi chú]`, thẻ `<...>`, mã nguồn như `PAY-07` hoặc mã dữ kiện `f03`, `facts:` / `show:`, gạch đứng, dấu đầu dòng. Lời đọc chỉ chứa chữ sẽ được nói. Chuyển phần hình ảnh sang dòng "cho xem". |
-| Quá ngắn (`words_under`) | Tổng số từ dưới 70% mục tiêu. Viết thêm, hoặc hạ mục tiêu ở cột Nguồn rồi lập lại dàn ý. |
+| Quá ngắn (`words_under`) | Lời dẫn dưới 70% tổng số từ của dàn ý. Viết thêm hoặc chỉnh ngân sách của các chương. |
 | Chưa có dàn ý, chưa duyệt, đã đổi sau khi duyệt (`outline_missing`, `outline_not_approved`, `outline_stale`) | Lời dẫn đi theo dàn ý đã duyệt. Duyệt lại dàn ý trước, rồi duyệt lời dẫn. |
 | Dàn ý: Chưa có câu hỏi chính, chưa có chương, trùng mã chương, chương chưa có tên, chưa có số từ, trùng mã dữ kiện | Điền cho đủ trước khi duyệt dàn ý. |
 
@@ -253,7 +253,7 @@ Dàn ý có lỗi `fact_in_too_many_chapters` khi một dữ kiện nằm trong 
 | Dữ kiện được nói quá hai lần (`fact_said_too_often`) | Các dòng dẫn cùng dữ kiện quá hai lần; gộp hoặc cắt bớt. |
 | Lần nhắc lại dùng cùng lời (`return_same_words`) | Hai dòng dẫn cùng dữ kiện và lặp từ; viết lần sau bằng lời mới cho một lý do mới. |
 | Câu chữ bị lặp (`sentence_repeated`) | Hai dòng lặp ít nhất sáu từ liên tiếp; viết lại dòng sau. |
-| Lệch mục tiêu quá 15% (`words_off_target`) | Tổng số từ cách mục tiêu hơn 15%. |
+| Lệch dàn ý quá 15% (`words_off_target`) | Số từ lời dẫn lệch hơn 15% so với tổng số từ của dàn ý. |
 | Chương lệch ngân sách quá 30% (`chapter_off_budget`) | Một chương dài hoặc ngắn hơn ngân sách hơn 30%. Thanh ngân sách ở dưới cùng đổi sang vàng (lệch trên 15%) hoặc đỏ (trên 30%). |
 | Dòng quá dài (`beat_too_long`) | Một dòng hơn 90 từ. Nên Tách. |
 | Mã dữ kiện không có trong dàn ý (`unknown_fact`) | Dòng hoặc chương nhắc tới một mã không có ở bảng dữ kiện. |
@@ -263,7 +263,7 @@ Dàn ý có lỗi `fact_in_too_many_chapters` khi một dữ kiện nằm trong 
 | Câu quá dài (`long_sentence`) | Một dòng có câu dài hơn **25 từ**: đó là giới hạn duy nhất (prompt, bộ kiểm tra và tài liệu cùng một số). Tách câu. |
 | Lời dẫn nêu tên tác giả sách nguồn (`source_author_named`) | Một dòng có họ của người viết một trong các sách của dự án ("Payne nói", "Hodge đọc là ..."). Người xem chưa từng nghe tên họ: viết lại dòng bằng giọng người kể, hoặc bấm "Viết lại chương" với ghi chú. Chỉ tính họ viết hoa nguyên từ (không tính "hitching a ride", "Hodges"), và không tính người khác trùng họ khi trước họ có một tên khác trong câu ("Sir Thomas Hodge"). Tên đầu sách không được tìm. |
 | Lời dẫn nói về chính các nguồn (`source_talk`) | Một dòng nói "các sách", "cả hai sách", "các nguồn", "nguồn này", "đoạn ấy có thể mô tả bức tranh khác" hoặc mang lời nhắn dành cho chủ kênh ("chủ kênh nên kiểm tra"). Lời dẫn chỉ kể về bức tranh. "Quyển Exodus", "các cuốn sách trên bàn" không bị tính. |
-| Dàn ý: dữ kiện không dẫn đoạn nguồn, mã đoạn nguồn lạ, tranh cãi chưa mô tả mâu thuẫn, dữ kiện chưa chương nào dùng, chưa chọn câu mở, tổng ngân sách lệch mục tiêu | Mỗi dữ kiện nên dẫn ít nhất một mã đoạn có trong cột Nguồn. Dữ kiện "tranh cãi" cần ghi các nguồn nói gì khác nhau. |
+| Dàn ý: dữ kiện không dẫn đoạn nguồn, mã đoạn nguồn lạ, tranh cãi chưa mô tả mâu thuẫn, dữ kiện chưa chương nào dùng, chưa chọn câu mở, dàn ý dưới khoảng 900 từ | Mỗi dữ kiện nên dẫn ít nhất một mã đoạn có trong cột Nguồn. Dữ kiện "tranh cãi" cần ghi các nguồn nói gì khác nhau. |
 | Dàn ý: dữ kiện chứa lời nhắn cho bạn (`fact_for_owner`) | Chữ của một dữ kiện hoặc chỗ mâu thuẫn có lời nhắn hay lời dặn ("chủ kênh nên kiểm tra trước khi dùng", "hãy kiểm tra ..."). Lời dẫn được viết từ dữ kiện nên có thể đọc to nó: xóa câu ấy. Lời nhắn thật cho bạn thuộc dòng `NOTE:`. |
 | Dàn ý: ghi chú của mô hình cho bạn (`outline_note`) | Một dòng `NOTE:` mô hình để lại cho bạn (ví dụ một đoạn sách có vẻ mô tả bức tranh khác). Đọc nó trước khi duyệt dàn ý; nó không đi vào lời dẫn. |
 
@@ -289,7 +289,7 @@ Trong `projects/<dự-án>/script/`:
 | `outline.json`, `narration.json` | Dàn ý và lời dẫn, kèm khối `approval` (sha1 của nội dung đã duyệt). Mã dòng (`b0001`, ...) và mã chương, dữ kiện không bao giờ bị đánh số lại hay dùng lại. |
 | `outline.prev.json`, `narration.prev.json` | Bản trước của lần ghi gần nhất (một bản). |
 | `last_paste.txt`, `last_paste_outline.txt` | Bản dán lỗi gần nhất, hoặc câu trả lời lỗi của mô hình. Tự xóa khi lưu thành công. |
-| `brief_options.json` | Mục tiêu số từ, tốc độ đọc, sách dịch máy được phép dùng, ghi chú chung. |
+| `brief_options.json` | Số từ mong muốn (tùy chọn), tốc độ đọc, sách dịch máy được phép dùng, ghi chú chung. |
 
 Giai đoạn hiện ở trang chủ và ở thanh trên cùng: "Đã duyệt dàn ý" (dàn ý đã duyệt, còn khớp), "Có kịch bản" (lời dẫn đã duyệt, còn khớp). Sửa bất cứ chữ nào sau khi duyệt thì giai đoạn lùi lại.
 
@@ -304,7 +304,7 @@ Giai đoạn hiện ở trang chủ và ở thanh trên cùng: "Đã duyệt dà
 - Trong lúc một tác vụ mô hình đang ghi dàn ý (hoặc lời dẫn), phần đó **chưa lưu được** (tác vụ cũng ghi vào cùng tệp). Cứ gõ tiếp: chữ được giữ trên trang, ghép với kết quả khi tác vụ xong (hoặc bị hủy), rồi bạn bấm Lưu. Tách, gộp, bỏ, chuyển dòng chờ tác vụ xong.
 - Hai tab cùng sửa một dàn ý: lưu ở tab sau sẽ ghép phần bạn sửa vào bản mới (và lưu lại); chỉ khi trùng chỗ mới hỏi.
 - Mọi thao tác ghi (lưu, tách, gộp, chuyển, duyệt, dán, đổi tùy chọn) đi qua một hàng đợi: hai lần bấm ↑ liên tiếp là hai bước, không bao giờ báo "tệp đã đổi ở nơi khác" giả.
-- Ô số (số từ, mục tiêu): chỉ nhận số nguyên trong khoảng cho phép (0 đến 20000; mục tiêu của dự án 300 đến 20000). Giá trị sai bị từ chối kèm thông báo và ô quay về giá trị cũ.
+- Số từ mỗi chương là số nguyên từ 0 trở lên. Số từ mong muốn có thể để trống hoặc nhập từ 300 đến 20000. Giá trị sai bị từ chối kèm thông báo và ô quay về giá trị cũ.
 - Thông báo lỗi luôn bằng tiếng Việt. Văn bản gốc của máy chủ nằm dưới nút "chi tiết".
 - Hộp thoại: Tab xoay vòng trong hộp, Esc đóng hộp trên cùng, Enter trong ô chữ bấm nút chính (nút xanh). Trang phía sau bị khóa khi có hộp. Hộp có chữ bạn dán không đóng khi bấm ra ngoài.
 - Tìm kiếm (thư viện, trong sách) không phân biệt dấu và chữ hoa: "duc" khớp "Đức", "Durer" khớp "Dürer". Bộ đếm từ tính chữ của mọi bảng chữ cái, khớp với máy chủ.
@@ -320,6 +320,21 @@ Trên trang Kịch bản có khung **Tựa video** (dưới thanh nút):
 - **Viết lại tựa** (kèm ô "Điều bạn muốn", tối đa 600 ký tự): nhờ agent viết lại, ví dụ "nói về tấm gương, không phải chiếc nhẫn". Lời nhắn của bạn được đưa vào bản hướng dẫn của agent.
 
 Đổi tựa khi dự án đã có storyboard thì storyboard được áp lại ngay với tựa mới (đoạn tên kênh đổi chữ): storyboard đổi nên **duyệt storyboard cũ không còn hiệu lực**, bạn duyệt lại. **Cùng khung đó nằm ở trang Dựng hình**, ngay dưới thanh nút (cùng một mô-đun, cùng nút **Mở**, **Viết lại tựa** và ô gõ tựa riêng): bạn xem và đổi tựa ở ngay chỗ thấy đoạn tên kênh. Nếu giọng đọc vừa được làm lại và storyboard đang lệch với nó, tựa vẫn được **lưu**, nhưng storyboard chưa nhận tựa ngay: khung ghi "Storyboard đang lệch với giọng đọc nên chưa nhận tựa này" (không báo lỗi), và nút **Khớp lại với giọng đọc** nằm cạnh khung. Bấm nút đó: storyboard khớp lại với giọng đọc và đoạn tên kênh lấy đúng tựa đang lưu. (Đổi tựa bằng `PUT /api/projects/<mã>/identity` trong lúc lệch thì bị từ chối bằng mã `storyboard_off_voice`: hãy khớp lại trước.) Chưa có tựa thì đoạn tên kênh hiện tên bức tranh và trang báo một lần. Bản dựng nháp (bước Dựng hình) chờ tựa nếu agent có thể viết nó. Tựa còn là dòng đầu tiên của mô tả video (`description.txt`) và nằm trong thư mục output ở `2_script/title.md` (cùng các tựa khác và lý do của từng tựa). Tệp của dự án: `projects/<dự-án>/title.json`.
+
+### 5.10 Thẻ kết (làm từ sách, trước dàn ý)
+
+Đoạn kết của video phải quay lại chủ thể của câu hỏi (hai người trong bức chân dung, nơi chốn của bức phong cảnh...), không phải một chuyện gặp trên đường như cách vẽ hay người mua sau này. Vì vậy, trước khi lập dàn ý, một mô hình (mặc định **Sonnet 5.5 High**) đọc các nguồn sách của bức tranh và làm **thẻ kết**: với một đến ba câu hỏi video có thể đặt ra, thẻ ghi điều giữ cho phần trả lời, nhận định của sách, chủ thể và chi tiết đoạn kết quay về, các dữ kiện phần kết cần được kể trước, một đoạn kết mẫu 70 đến 100 từ, và phạm vi loại trừ của từng đoạn sách. Đoạn nói về tranh khác hoặc chữ hỏng do quét bị loại khỏi cả video. Đoạn chỉ không hợp với phần trả lời và đoạn kết vẫn có thể dùng trong thân bài.
+
+- Thẻ được làm **tự động** khi bạn tạo dự án từ một bức tranh trong thư viện; nếu chưa có, bấm **Lập dàn ý** thì thẻ được làm trước rồi mới tới dàn ý (lâu hơn vài phút). Thẻ thuộc về bức tranh: mọi dự án của cùng bức tranh, cùng nguồn sách, dùng chung một thẻ. Thẻ cần làm lại khi nguồn sách đổi hoặc thẻ cũ chưa ghi phạm vi loại trừ.
+- Dàn ý nhận thẻ sau các nguồn; khi viết lời dẫn, chỉ **chương trả lời** và **đoạn kết** nhận phần thẻ của câu hỏi của video. Đoạn kết mẫu chỉ là kế hoạch, không chép nguyên văn.
+- Làm thẻ lỗi (mô hình trả lời sai hai lần, agent chưa chạy được) **không bao giờ chặn dàn ý**: dàn ý vẫn được lập, chỉ không có thẻ, và thông báo nói rõ.
+- Trên trang Kịch bản có dòng **Thẻ kết** dưới thanh nút: trạng thái, agent và lúc làm, nút **Xem thẻ kết** (chỉ xem: các câu hỏi, đoạn kết mẫu, các đoạn sách bị loại và lý do; nội dung thẻ là tiếng Anh, giữ nguyên), nút **Làm lại thẻ kết**, và ô chọn **Agent thẻ kết** (ghi "Mặc định của bước này" khi đang dùng Sonnet).
+- Mục **Kiểm tra** báo khi một chương chỉ có nguồn bị loại khỏi cả video cho một dữ kiện, hoặc khi đoạn kết dựa vào đoạn sách thẻ loại ra. Đoạn kết của lời dẫn dựa hoàn toàn vào những đoạn đó được viết lại một lần.
+- Thẻ được lưu ở `library/cache/ending_cards/<khóa bức tranh>.json`.
+
+### 5.11 Cập nhật nguồn sách (lấy lại chữ sách đã sửa từ thư viện)
+
+Dự án chép chữ sách khi được tạo, nên chữ sách được sửa sau đó trong thư viện không tự vào dự án cũ. Lệnh **Cập nhật nguồn sách** (`sources.refresh`, gọi bằng `bti do <dự án> sources.refresh`) lấy lại chữ của đúng bức tranh và đúng các mục sách của dự án từ thư viện. Bản cũ được giữ trong `history/sources_<thời gian>/`; ảnh, vùng chọn, giọng đọc và storyboard không đổi. Nếu chữ sách thật sự đổi, dàn ý và lời dẫn được đánh dấu là viết từ chữ cũ: trạng thái dự án báo cần viết lại, chạy tự động sẽ viết lại dàn ý rồi lời dẫn, và thẻ kết được làm lại. Lệnh không tốn tiền, không cần duyệt, và bị từ chối khi dự án đang có một việc chạy.
 
 ## 6. Bước 3 và 4: Giọng đọc và Chọn hình
 
@@ -685,7 +700,7 @@ Trong `projects/<dự-án>/script/`:
 | `outline.json`, `narration.json` | Dàn ý và lời dẫn, kèm khối `approval` (sha1 của nội dung đã duyệt). Mã dòng (`b0001`, ...) và mã chương, dữ kiện không bao giờ bị đánh số lại hay dùng lại. |
 | `outline.prev.json`, `narration.prev.json` | Bản trước của lần ghi gần nhất (một bản). |
 | `last_paste.txt`, `last_paste_outline.txt` | Bản dán lỗi gần nhất, hoặc câu trả lời lỗi của mô hình. Tự xóa khi lưu thành công. |
-| `brief_options.json` | Mục tiêu số từ, tốc độ đọc, sách dịch máy được phép dùng, ghi chú chung. |
+| `brief_options.json` | Số từ mong muốn (tùy chọn), tốc độ đọc, sách dịch máy được phép dùng, ghi chú chung. |
 
 ## 12. Cho agent tự chạy dự án và lệnh `bti`
 

@@ -21,7 +21,7 @@ POINT = obj({"region": STR, "word": INDEX})
 LABEL = obj({"region": STR, "text": STR})
 KEY_LABEL = obj({"region": STR, "text": STR, "word": INDEX}, ["region", "text"])
 INTENT = {"oneOf": [obj({"intro": STR, "word": INDEX}), obj({"point": array(POINT, 1)}),
-                    obj({"read": LABEL}), obj({"labels": array(KEY_LABEL, 3)}),
+                    obj({"read": LABEL}), obj({"labels": array(KEY_LABEL, 1)}),
                     obj({"number": obj({"text": STR, "of": STR})})]}
 CAST = obj({"id": STR, "kind": {"enum": ["person", "place", "work", "thing", "idea", "text"]},
             "name": STR, "also": array(STR), "strip": {"type": "boolean"},
@@ -35,5 +35,7 @@ MOMENT = obj({"id": STR, "line": STR, "w0": INDEX, "w1": INDEX, "about": {"type"
               "say": array(INTENT), "why": STR, "about_not_shown": STR},
              ["id", "line", "w0", "w1", "about", "show", "move", "from", "say", "why"])
 SCHEMA = obj({"schema": {"const": "bti.visual/1"}, "made_from": obj({"narration": STR, "timing": STR}),
-              "cast": array(CAST), "wanted": array(WANTED), "moments": array(MOMENT)})
+              "cast": array(CAST), "wanted": array(WANTED), "moments": array(MOMENT),
+              "captions": {"type": "object", "additionalProperties": STR}},
+             ["schema", "made_from", "cast", "wanted", "moments"])
 VALIDATOR = Draft202012Validator(SCHEMA)

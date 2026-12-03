@@ -918,6 +918,10 @@ Object.assign(BUILD, {
   review_text_wrong: (i) => `${fdShot(i.args || {})}: Chữ trên hình chưa đúng hoặc bị lặp.`,
   review_context_missing: (i) => `${fdShot(i.args || {})}: Tên hoặc chi tiết chưa được giới thiệu rõ.`,
   review_picture_repeated: (i) => `${fdShot(i.args || {})}: Hình bị lặp ở những câu không liên quan.`,
+  // camcalm
+  review_camera_restless: (i) => `${fdShot(i.args || {})}: Máy quay chuyển động không hợp lý.`,
+  // end camcalm
+
 });
 Object.assign(STAGE_CODES.draft, {
   review_failed: 'Không xem lại được storyboard. Hãy thử lại sau khi kiểm tra cảnh và kết nối agent.',
@@ -1042,8 +1046,36 @@ export const NARRCHECK_SENTENCES = {
   instruction_echo: (i) => `Dòng ${w(i.beat)} lặp lời hướng dẫn “${i.found || ''}”. Hãy viết lại bằng lời mới.`,
   too_many_things: (i) => `Dòng ${w(i.beat)} có thể nhắc quá nhiều thứ quá nhanh: “${i.sentence || ''}”. Hãy tách câu hoặc giảm số hình.`,
   opener_repeated: (i) => `Dòng ${w(i.beat)} mở câu bằng So hoặc Or quá nhiều: “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
-  belief_twice: (i) => `Dòng ${w(i.beat)} nhắc điều người kể tin ở nhiều chương: “${i.sentence || ''}”. Hãy giữ ở một chương.`,
 };
+// worker ivoice: narration voice and closing measures.
+Object.assign(NARRCHECK_SENTENCES, {
+  i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi sáu đến mười lần trong toàn bài.`,
+  closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} cần tối đa 40 từ, một hoặc hai câu; câu cuối tối đa 25 từ. Nêu nhận định bằng ngôi tôi hoặc câu kể, không kể lại hay thêm lịch sử hoặc năm.`,
+});
+
+// ---- worker nochop: narration pace warnings.
+Object.assign(NARRCHECK_SENTENCES, {
+  too_many_things: (i) => `Dòng ${w(i.beat)} nhắc nhiều hình quá nhanh: “${i.sentence || ''}”. Hãy giảm số hình hoặc nói thêm về từng hình.`,
+  beats_too_thin: (i) => `Chương ${w(i.chapter)} có ${i.count} trên ${i.total} dòng chỉ gồm một câu dưới 14 từ. Hãy nối hoặc phát triển thêm các dòng ngắn.`,
+});
+
+// worker echofix: narrator I measures.
+Object.assign(NARRCHECK_SENTENCES, {
+  i_in_ground: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi trong phần bối cảnh: “${i.sentence || ''}”. Hãy kể sự việc rõ ràng, không dùng ngôi tôi.`,
+  i_concludes_nothing: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi mà không đưa ra kết luận: “${i.sentence || ''}”. Hãy nêu một nhận định rõ ràng.`,
+});
+
+// worker cardhold: conversational opinion warnings.
+Object.assign(NARRCHECK_SENTENCES, {
+  i_bookish: (i) => `Dòng ${w(i.beat)} dùng cách nói quá sách vở. Hãy viết lại dòng này như lời nói tự nhiên.`,
+  view_form_repeated: (i) => `Dòng ${w(i.beat)} mở bằng “${i.form || ''}” lần thứ ${i.count ?? 0}. Hãy đổi cách nói ở dòng này.`,
+});
+
+// worker endcheck: short ending checks.
+Object.assign(NARRCHECK_SENTENCES, {
+  answer_too_long: (i) => `Phần trả lời ${w(i.chapter)} quá 60 từ. Đi thẳng vào chi tiết đã dành cho câu trả lời rồi trả lời; đừng kể lại hai khả năng.`,
+  ending_too_long: (i) => `Phần trả lời và đoạn kết ${w(i.chapter)} dài hơn 100 từ. Hãy giữ cả hai trong khoảng 70–100 từ.`,
+});
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
 
@@ -1072,3 +1104,83 @@ BY_CODE_HTTP.review_leftovers_need_owner = LEFTOVERS_SENTENCES.review_leftovers_
 // worker unifycode: old and current review spellings describe the same family.
 const unifycodeReviewSentence = (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy rõ điều lời dẫn đang nói.`;
 Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_named_not_seen: unifycodeReviewSentence });
+
+// worker holdfix: opening painting validation.
+Object.assign(BUILD, { first_moment_not_whole: () => 'Đoạn đầu cần hiện cả bức tranh. Hãy đổi hình của đoạn đầu thành cả bức tranh.' });
+
+// worker viewfact: source authors' views.
+const VIEWFACT_SENTENCES = {
+  views_none: () => 'Bảng dữ kiện không có nhận định của tác giả; lời dẫn sẽ không dùng ngôi tôi.',
+  view_in_ground: (i) => `Nhận định ${w(i.fact)} nằm trong phần mở đầu hoặc bối cảnh ${w(i.chapter)}. Hãy chuyển sang chương khác.`,
+  closing_no_view: () => 'Đoạn kết chưa có nhận định trong danh sách dữ kiện. Hãy dành một nhận định cho đoạn kết.',
+  i_without_view: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi cho một ý không có nhận định tương ứng trong bảng dữ kiện. Hãy kể một nhận định trong bảng hoặc kể rõ sự việc mà không dùng ngôi tôi.`,
+  view_unused: (i) => `Nhận định ${w(i.fact)} đã được đưa vào dàn ý nhưng chưa có dòng nào dẫn đến.`,
+  i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi cho ${i.minimum ?? 0} nhận định có trong dàn ý.`,
+};
+export const VIEWFACT_CODES = Object.keys(VIEWFACT_SENTENCES);
+Object.assign(BUILD, VIEWFACT_SENTENCES);
+
+// worker reviewmodel
+const REVIEWMODEL_CODES = {
+  agy_credit: 'Tài khoản Antigravity đã hết hạn mức hoặc số dư. Hãy nạp thêm hoặc chọn mô hình khác.',
+  claude_credit: 'Tài khoản Claude Code đã hết số dư (credit). Hãy nạp thêm tiền hoặc chọn agent khác.',
+};
+for (const stage of ['draft', 'picks', 'title', 'script', 'settings', 'export']) {
+  if (STAGE_CODES[stage]) Object.assign(STAGE_CODES[stage], REVIEWMODEL_CODES);
+}
+for (const [k, v] of Object.entries(REVIEWMODEL_CODES)) BY_CODE_HTTP[k] = () => v;
+
+// worker capall: visual plan picture captions.
+Object.assign(BUILD, { picture_no_caption: () => 'Hình mượn chưa có chú thích. Hãy viết chú thích từ thông tin của hình.', picture_unnameable: () => 'Hình mượn thiếu thông tin để đặt tên. Hãy chọn hoặc tìm hình khác.' });
+
+// worker endcheck: outline budget and ending information.
+Object.assign(BUILD, { answer_budget_high: () => 'Giữ ngân sách phần trả lời tối đa 60 từ.', closing_budget_high: () => 'Giữ ngân sách đoạn kết tối đa 40 từ.', ending_length: () => 'Phần trả lời và đoạn kết dài trong khoảng 70–100 từ.' });
+
+// worker calmopen: calm opening plan checks.
+Object.assign(BUILD, {
+  opening_cut_in_sentence: () => 'Giữ một cảnh cho cả câu, hiện hai người cùng nhau và dùng dấu chỉ cho các vật được nhắc đến.',
+  opening_view_short: () => 'Giữ cảnh mở đầu ít nhất 5 giây. Ghép câu ngắn với câu bên cạnh, hiện hai người cùng nhau và dùng dấu chỉ cho các vật được nhắc đến.',
+});
+
+// worker namecards: name-card placement checks.
+Object.assign(BUILD, {
+  intro_thing_not_needed: () => 'Bỏ nhãn tên vật vì lời kể đã giải thích từ này, rồi tắt nhãn.',
+  intro_thing_not_shown: () => 'Hiện trọn vật hoặc bỏ nhãn tên.',
+  intro_place_on_painting: () => 'Chuyển nhãn sang hình mượn của địa điểm hoặc tác phẩm, hoặc bỏ nhãn và tắt nhãn.',
+});
+
+// worker endcard: the ending card (bti/script/endcard.py): its refusal and its two checks of the close
+BY_CODE_HTTP.ending_card_no_painting = () => 'Dự án này không làm từ một bức tranh trong thư viện nên không có thẻ kết. Lập dàn ý không cần thẻ kết.';
+Object.assign(BUILD, {
+  closing_on_do_not_use: (i) => `Đoạn kết ${i.chapter || ''} dùng dữ kiện ${i.fact || ''} dựa vào đoạn sách ${(i.paragraphs || []).join(', ')}, mà thẻ kết nói phần kết không được dựa vào. Hãy cho đoạn kết một nhận định hoặc một chi tiết nhìn thấy được của chủ thể câu hỏi, dựa vào đoạn sách khác.`,
+  close_on_do_not_use: (i) => `Đoạn kết (${i.beat || i.chapter || ''}) dựa vào dữ kiện ${i.fact || ''}, mà mọi nguồn của nó (${(i.paragraphs || []).join(', ')}) đều là đoạn sách thẻ kết loại ra. Hãy viết lại đoạn kết thành một cái nhìn cuối về chủ thể của câu hỏi.`,
+});
+
+/** worker endcard: the sentence of a failed ending-card job (a script job: `error_kind`); the card's own refusal has its own words, the rest are those of any model job. */
+export function cardJobErrorText(job) {
+  if (job?.error_kind === 'validation') return { text: 'Mô hình trả thẻ kết hai lần mà vẫn bị từ chối (mã đoạn sách không có trong nguồn, số câu hỏi hoặc độ dài đoạn kết mẫu không đúng). Dàn ý sẽ được lập không có thẻ kết.', detail: String(job?.error || '') };
+  if (job?.error_kind === 'config' && !isVietnamese(String(job?.error || ''))) return { text: 'Dự án này không làm từ một bức tranh trong thư viện nên không có thẻ kết.', detail: String(job?.error || '') };
+  return jobErrorText(job);
+}
+
+// worker srcrefresh: "Cập nhật nguồn sách" (sources.refresh, bti/library/refresh.py)
+Object.assign(BY_CODE_HTTP, {
+  sources_job_running: () => 'Dự án đang có một việc chạy. Chờ việc đó xong (hoặc dừng nó) rồi cập nhật nguồn sách.',
+  sources_no_library: () => 'Dự án này không làm từ một bức tranh trong thư viện nên không lấy lại được nguồn sách.',
+  sources_work_missing: () => 'Một nguồn sách của dự án không còn trong thư viện. Dựng lại thư viện hoặc tạo dự án mới từ bức tranh.',
+});
+
+// worker fixes5
+Object.assign(BUILD, {
+  outline_short: (i) => `Dàn ý có ${i.words} từ, dưới mức thường dùng khoảng 900 từ.`,
+  fact_on_do_not_use_all: (i) => `Chương ${i.chapter} dùng dữ kiện ${i.fact} chỉ dựa vào đoạn sách bị loại khỏi cả video (${(i.paragraphs || []).join(', ')}).`,
+  words_under: (_, raw) => {
+    const match = /Only (\d+) words, under 70% of (?:the target|the outline’s) (\d+)/i.exec(raw);
+    return match ? `Lời dẫn có ${match[1]} từ, dưới 70% số từ của dàn ý (${match[2]} từ).` : 'Lời dẫn ngắn hơn 70% số từ của dàn ý.';
+  },
+  words_off_target: (_, raw) => {
+    const match = /(\d+) words; (?:the target is|the outline budgets) (\d+)/i.exec(raw);
+    return match ? `Lời dẫn có ${match[1]} từ, lệch hơn 15% so với dàn ý (${match[2]} từ).` : 'Số từ lời dẫn lệch dàn ý hơn 15%.';
+  },
+  ground_budget: (i) => `Độ dài phần Nền ${w(i.chapter)} ngoài khoảng 8–18% tổng số từ của dàn ý.`,
+});

@@ -18,7 +18,7 @@ def test_voice_measures_find_places_and_leave_warnings():
     assert st['softeners_per_1000'] > 9 and st['ledger_words'] >= 2
 
 
-def test_echo_and_belief_identify_original_sentences():
+def test_echo_identifies_original_sentence_and_beliefs_are_allowed():
     n = make_narration()
     n.chapters[0].beats[0].text = 'I believe the paint layer shows what happened.'
     n.chapters[1].beats[0].text = 'In our view this is where the story begins.'
@@ -31,7 +31,7 @@ def test_echo_and_belief_identify_original_sentences():
     try:
         issues = voice_issues(n)
         assert any(i['code'] == 'instruction_echo' and i['found'] == 'the paint layer shows what happened' for i in issues)
-        assert {i['chapter'] for i in issues if i['code'] == 'belief_twice'} == {'c01', 'c02'}
+        assert not any('belief' in i['code'] for i in issues)
     finally:
         if previous is None:
             del index[key]
@@ -39,13 +39,44 @@ def test_echo_and_belief_identify_original_sentences():
             index[key] = previous
 
 
-def test_cold_open_three_objects_with_long_first_clause_is_flagged():
+def test_cold_open_commas_do_not_imply_too_many_things():
     n = make_narration()
-    sentence = 'But a round mirror shows two more people at the door, one candle burns in broad daylight, and two pairs of shoes lie taken off.'
-    n.chapters[0].beats[0].text = sentence
-    n.chapters[0].beats[0].show = ['mirror', 'candle', 'shoes']
-    assert any(i['code'] == 'too_many_things' and i['sentence'] == sentence for i in voice_issues(n))
+    n.chapters[0].beats[0].text = 'Inside it, two tiny visitors stand in the doorway, exactly where we stand.'
+    n.chapters[0].beats[0].show = ['mirror']
+    assert not any(i['code'] == 'too_many_things' for i in voice_issues(n))
 
+
+def test_nine_short_beats_warn_once_without_too_many_things():
+    from bti.script.store import Beat
+    n = make_narration()
+    lines = ["On the right stands a woman in a green dress.",
+             "Around them stretches a richly furnished room in a wealthy home.",
+             "A small dog stands between them.", "A chandelier hangs above the couple.",
+             "A mirror reflects the room.", "Two visitors appear in the doorway.",
+             "Shoes lie on the floor.", "The window admits daylight.", "What does this scene mean?"]
+    n.chapters[0].beats = [Beat(f'open{i}', line, [], ['painting']) for i, line in enumerate(lines)]
+    issues = voice_issues(n)
+    assert not any(i['code'] == 'too_many_things' for i in issues)
+    thin = [i for i in issues if i['code'] == 'beats_too_thin']
+    assert len(thin) == 1 and thin[0]['chapter'] == 'c01' and thin[0]['level'] == 'warning'
+    from bti.auto_run.checks import TOLERATED
+    assert 'beats_too_thin' in TOLERATED['narration']
+
+
+def test_thin_beats_strict_boundaries_and_show_parts_warning():
+    from bti.script.store import Beat
+    n = make_narration()
+    c = n.chapters[0]
+    c.beats = [Beat('a', 'One short sentence.', [], ['a', 'b']),
+               Beat('b', ' '.join(['word'] * 14) + '.', [], ['a'])]
+    issues = voice_issues(n)
+    assert not any(i['code'] == 'beats_too_thin' for i in issues)
+    warning = next(i for i in issues if i['code'] == 'too_many_things')
+    assert warning['beat'] == 'a' and 'separate sentences' not in warning['message']
+    c.beats.append(Beat('c', 'Another short sentence.', [], ['a']))
+    assert any(i['code'] == 'beats_too_thin' for i in voice_issues(n))
+    c.beats[0].text = 'One sentence. Another sentence.'
+    assert not any(i['code'] == 'beats_too_thin' for i in voice_issues(n))
 
 
 def test_softener_density_ranks_only_actual_hedges():
@@ -59,3 +90,82 @@ def test_softener_density_ranks_only_actual_hedges():
     assert [i['count'] for i in density] == [2] + [1] * 9
     assert all('appear' not in i['sentence'].lower() for i in density)
     assert narration_stats(n)['softeners_per_1000'] == round(1000 * 15 / sum(count_words(b.text) for c in n.chapters for b in c.beats), 1)
+
+
+def test_narrator_i_counts_sentences_outside_quotes_and_at_word_boundaries():
+    n = make_narration()
+    for c in n.chapters:
+        for b in c.beats:
+            b.text = ''
+    b = n.chapters[0].beats[0]
+    b.text = 'I think so. I believe so. "I agree. I see." The image is mine.'
+    from script_helpers import make_outline
+    from bti.script.store import Fact
+    o = make_outline()
+    for i in range(6):
+        fid = f"f{90+i}"
+        o.facts.append(Fact(fid, "A view", ["PAY-09"], "view"))
+        o.chapters[-1].facts.append(fid)
+    issues = voice_issues(n, o)
+    warning = next(i for i in issues if i['code'] == 'i_too_few')
+    assert warning['level'] == 'warning' and warning['count'] == 2
+    assert warning['minimum'] == 3
+    from bti.auto_run.checks import TOLERATED
+    assert {'i_too_few', 'closing_too_long', 'i_in_ground', 'i_concludes_nothing'} <= TOLERATED['narration']
+    b.text += ' I\'ve noticed this.'
+    assert not any(i['code'] == 'i_too_few' for i in voice_issues(n, o))
+
+
+def test_ending_length_boundaries_and_year():
+    n = make_narration()
+    answer, close = n.chapters[-2:]
+    close.role = 'closing'
+    for c in (answer, close):
+        for b in c.beats:
+            b.text = ''
+    def codes():
+        return {i['code']: i for i in voice_issues(n)}
+    answer.beats[0].text = ' '.join(['word'] * 60)
+    close.beats[0].text = ' '.join(['Word'] * 20) + '. ' + ' '.join(['Word'] * 20) + '.'
+    assert not {'closing_too_long', 'answer_too_long', 'ending_too_long'} & codes().keys()
+    assert codes()['ending_length']['level'] == 'info'
+    answer.beats[0].text += ' extra'
+    assert codes()['answer_too_long']['level'] == 'warning'
+    assert codes()['ending_too_long']['level'] == 'warning'
+    close.beats[0].text = 'One. Two. Three.'
+    assert 'closing_too_long' in codes()
+    close.beats[0].text = ' '.join(['word'] * 26) + '.'
+    assert 'closing_too_long' in codes()
+    close.beats[0].text = 'The year was 1434.'
+    assert 'closing_too_long' in codes()
+    answer.beats[0].text = 'Short.'
+    close.beats[0].text = 'Short.'
+    assert 'ending_length' not in codes() and 'ending_too_long' not in codes()
+
+
+def test_ground_narrator_i_and_non_conclusion_warn_on_rejected_sentence():
+    n = make_narration()
+    ground = n.chapters[1]
+    ground.role = 'ground'
+    sentence = 'I have looked at that calm, pale face for a long time, and it does not tell me which woman this is.'
+    ground.beats[0].text = sentence
+    issues = voice_issues(n)
+    for code in ('i_in_ground', 'i_concludes_nothing'):
+        warning = next(i for i in issues if i['code'] == code and i['beat'] == ground.beats[0].id)
+        assert warning['level'] == 'warning' and warning['sentence'] == sentence
+    assert 'The ground is record: tell it plainly, without I.' in next(i['message'] for i in issues if i['code'] == 'i_in_ground')
+
+
+def test_non_conclusions_and_quoted_i_are_distinguished():
+    n = make_narration()
+    chapter = n.chapters[1]
+    chapter.role = 'ground'
+    beat = chapter.beats[0]
+    for phrase in ('I cannot decide', "I can't decide", 'I am not sure', "I'm not sure", 'I cannot tell', 'I do not know', "I don't know", 'It does not tell me', 'I cannot make up my mind'):
+        beat.text = phrase + '.'
+        assert any(i['code'] == 'i_concludes_nothing' and i['beat'] == beat.id for i in voice_issues(n)), phrase
+    beat.text = 'She said "I cannot decide." The painting is vivid.'
+    assert not any(i['code'] in ('i_in_ground', 'i_concludes_nothing') and i['beat'] == beat.id for i in voice_issues(n))
+    beat.text = 'I see a red dress.'
+    chapter.role = 'chapter'
+    assert not any(i['code'] in ('i_in_ground', 'i_concludes_nothing') and i['beat'] == beat.id for i in voice_issues(n))

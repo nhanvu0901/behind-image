@@ -25,9 +25,11 @@ ROLES = (
     "edit.fast",
     "edit.deep",
     "picks",
+    "review",
     "music",
+    "ending_card",          # worker endcard: the ending card of a painting, made from the books before the outline (bti/script/endcard.py)
 )
-AGENTIC_ROLES = {"draft", "edit.deep", "script.title", "music"}
+AGENTIC_ROLES = {"draft", "edit.deep", "script.title", "review", "music"}
 
 ROLE_LABELS = {
     "script.outline": "Dàn ý kịch bản",
@@ -37,7 +39,9 @@ ROLE_LABELS = {
     "edit.fast": "Sửa storyboard nhanh (1 lượt)",
     "edit.deep": "Sửa storyboard sâu (agent)",
     "picks": "Chọn hình ảnh",
+    "review": "Xem thử",
     "music": "Chọn nhạc",
+    "ending_card": "Thẻ kết (từ sách)",
 }
 
 

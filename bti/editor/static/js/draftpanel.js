@@ -11,7 +11,7 @@ import { stageJobErrorText, stageErrorText } from './errmsg.js';
 import { DRAFT_LABELS, AGENT_LABELS as AL } from './labels.js';
 import { watchIdle, jobWatcher } from './idlewatch.js';
 import { mountAgentPick, quotaNode, loadAgents } from './agentpick.js';
-import { isQuota, STEP_STORYBOARD } from './agentlogic.js';
+import { isQuota, STEP_STORYBOARD, STEP_REVIEW } from './agentlogic.js';
 
 const TEXT = DRAFT_LABELS;
 const ACTIVE = new Set(['queued', 'waiting', 'running']);
@@ -23,6 +23,8 @@ export function mountDraftPanel(container, { pid, scope = null, onProposal = nul
   container.replaceChildren(root);
   const pickHost = h('div', { class: 'row draft-agent' });                      // kept across redraws: the select must not lose its state
   const pick = mountAgentPick(pickHost, { pid, step: STEP_STORYBOARD, scope });
+  const reviewPickHost = h('div', { class: 'row draft-review-agent' });
+  const reviewPick = mountAgentPick(reviewPickHost, { pid, step: STEP_REVIEW, scope, label: AL.reviewStep });
 
   const poll = () => { clearTimeout(timer); if (!dead) timer = setTimeout(tick, 1500); };
   scope?.add?.(() => unmount());
@@ -80,7 +82,7 @@ export function mountDraftPanel(container, { pid, scope = null, onProposal = nul
       kids.push(h('div', { class: 'row' }, h('b', { text: TEXT.running }), h('progress', { max: 1, value: job?.progress ?? 0 }), h('button', { class: 'small', text: TEXT.cancel, onclick: cancel })),
         who ? h('div', { class: 'hint draft-running-agent', text: AL.runWith(who) }) : null, ...parts);
     } else {
-      kids.push(pickHost,
+      kids.push(pickHost, reviewPickHost,
         h('div', { class: 'row' }, h('button', { class: 'primary', text: TEXT.start, disabled: !info.ready.ok, onclick: () => start('agy') }),
           h('button', { class: 'small', text: TEXT.startAuto, disabled: !info.ready.ok, onclick: () => start('auto') })),
         info.ready.ok ? null : h('div', { class: 'hint warn', text: TEXT.notReady }));
@@ -99,7 +101,7 @@ export function mountDraftPanel(container, { pid, scope = null, onProposal = nul
     }
     root.replaceChildren(...kids.filter(Boolean));
   }
-  function unmount() { dead = true; clearTimeout(timer); pick.unmount(); root.remove(); }
+  function unmount() { dead = true; clearTimeout(timer); pick.unmount(); reviewPick.unmount(); root.remove(); }
 
   load();
   // a draft started in another tab shows up here within a few seconds (one cheap GET: the list of draft jobs)

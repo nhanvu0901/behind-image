@@ -66,6 +66,10 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   competitor's video of the same painting, and 22 scorekeeping words (lean, tip, weigh, evidence). Research:
   `docs/research/2026-11-29-emotion-in-narration-corpus.md` and `-web.md`.
 
+**The narrator's "I"** (added 2026-11-30)
+- "I think" sounds human and is wanted more often; the closing is the narrator's opinion in a few words, with no
+  recap; a sentence about what document would settle the question confused the owner.
+
 **Repetition** (added 2026-11-27)
 - A fact said again and again "sound AI" ("the second wife and non is recorded we repeated this too much").
 - Who the main subject is belongs at the start, told once: a late chapter that asks "So who are these two?" and tells
@@ -97,6 +101,168 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-03 (night): Arnolfini, ending card, corrected book text, the calm camera
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:27, exported 03:54); the 12-02 evening video
+  kept as "(02-12 evening)". Code `ad99c74`. Library rebuilt with the book-text corrections (62 fixes, 0 failed, 3
+  conflicts); project sources refreshed; ending card by Sonnet 5.5 High (3 questions); every other step Opus 5.5
+  High (the review too). Narration of 02:11 (`arnolfini-narration-2026-12-03.txt`), checked by me before the voice.
+- **Owner before this render:** the 02-12 night narration's close talked about the smooth paint, not the two people
+  ("Check why the end is talking about the paint but not the two"); a book-based ending per painting, chosen by what
+  the video has already said, with a general rule that is not fitted to portraits.
+- Ending (89 words): the answer rests on his light hold of her hand ("I believe this painting is a memorial for
+  Costanza"); the close: "I see in this picture a love that carries on beyond death. And at Giovanni's side, Costanza
+  remains in her green, the whole length of her gown gathered before her and held fast in one hand."
+- Frames: the cold open has six views of 5.6 to 10 s (whole with the painter's card, the couple, the mirror, the
+  inscription, her head, the whole); the scorecard counts 0 camera turn-backs (6 before) and 3 near-same neighbours.
+  Faults: at 0:57 to 1:06 the two name cards GIOVANNI ARNOLFINI and COSTANZA TRENTA are drawn on top of each other
+  (Costanza's card starts at the start of the shot, before Giovanni's name); at 0:21 the mirror view cuts the man's
+  face at the left edge. Review leftovers (Opus): a map that shows Lucca for a line about Bruges (s_m036); rings on
+  the wrong roundel (Flagellation for Crucifixion, s_m083; Resurrection for the Harrowing, s_m087); two pictures not
+  found (the 1516 inventory, a posthumous portrait).
+- Scorecard 12/18.
+- **GOOD (owner):** "this version not gonna lie is quite good easy to understand and follow".
+- **NOT GOOD (owner):** "it misses a lot of detail ... like the orange, the chandelier, the gargoyle, and the
+  sculpture"; asks whether a longer video is the fast fix.
+- Found: not a matter of length. The three narrations before this one, at the same length (1,679 to 1,713 words), told
+  the oranges, the candle, the gargoyles, the saint, the beads, the carpet and the oil paint; this one (1,633 words)
+  tells none of them. Cause: the ending card's `do_not_use` list (23 of the 45 source paragraphs: every "side subject",
+  every conflict) was meant for the ending, but the outline instruction says "build no fact on a paragraph the card
+  lists as not to be used", so the whole video avoided them (facts cite 25 paragraphs; before, 41 to 44).
+- Found on the faults: the two name cards overlap because m008 was joined into m007 and Costanza's card, whose name
+  comes 1.9 s before the cut, was started "earlier in the sentence", which after the join is the start of the shot;
+  nothing forbids two cards at once. The Crucifixion ring was left out ("hold does not fit": its name comes 2.6 s
+  after Flagellation and each ring must show 2.5 s) and the Flagellation ring stayed; the Harrowing roundel has no
+  region and the review may not create one. The map leftover was already repaired in the final video (both towns and
+  the route are drawn): the review does not look again after its last repair.
+
+### 2026-12-02 (evening): Arnolfini, the short ending and every borrowed picture named
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:35, exported 18:39); the afternoon video kept
+  as "(02-12 afternoon)". Code `eb6b1af`. New outline and narration (16:56, `arnolfini-narration-2026-12-02-v2.txt`),
+  auto-approved ("yes deploy auto re render"); all model steps Opus 5.5 High, review on Orchestrator Neon.
+- Ending: answer 55 words (straight to his loose hold of her hand, then "I believe she is Costanza, painted as a
+  memorial by a husband who could not keep hold of her."), close 35 words (the two of them in the little round
+  mirror). 90 words in all, against 199 before; the freed words went to the body chapters.
+- Review: one round, nothing left open. Scorecard 12/16; borrowed pictures 18, **0 without a name** (seen in the
+  frames: every one has its caption or name card).
+- Faults seen in the frames: the KEY-01 label "The Agony" (about 9:00, s_m095) again sits above the mirror with its
+  leader running down across the glass to the bottom roundel (the near-side rule still allows "above" for a part at
+  the bottom); a dim on the mirror at s_m099 leaves the frame almost black; 7 dims over 30% of the frame height.
+- **NOT GOOD (owner):** "the intro change camera too much"; "the explain title in 04:46 is 'SETTLE' ?? confusing".
+- Found: the cold open (0:00 to 0:41) has seven views in 39 s; the one sentence "A pale man ... stands beside a woman
+  in a long green gown" is cut in two (the man 3.9 s, the woman 3.3 s), the inscription view lasts 3.4 s. The card
+  "SETTLE / a long carved bench" comes from the narration's own rare word ("stands a settle, a long carved bench"),
+  marked as an unfamiliar term, on a view that shows the joined hands and a ring on a gargoyle, not a bench.
+- **Owner, decisions:** name cards (rules 1-4 agreed, 5 skipped): people always; a place or another work only on a
+  picture of it; a thing has no card (the voice explains the word) unless the word comes back in a later chapter and
+  its view shows the whole thing; plain words for ordinary things in the narration. The painter's card on the first
+  sentence stays. The calm cold open agreed ("1 yes").
+- **NOT GOOD (owner):** "since 4:00 to 4:08 it literally show same stuff but camera move up then down then up and down
+  ... if it shows the same stuff, just keep the original"; the viewer model should catch camera movement that does not
+  make sense or changes too fast.
+- Found: 3:53 to 4:10 are three sentences about the room in general ("Few pictures this early show a couple ... at
+  home", "I think every object in this room was chosen to announce their wealth", "Each one fixes their place ...").
+  The plan showed the whole painting, then ROOM_FURNISHINGS (push), then ROOM_BACK (travel): two regions nearly as big
+  as the painting. Both are taller than the frame at the zoom that fills it, so the camera scans each from its top to
+  its bottom: s_m040 goes from the middle up to the top and then down to the bottom in 4.4 s; s_m041 starts at the top
+  again (a jump, because "from ROOM_FURNISHINGS" restarts at that region's top, not where the camera was) and goes down;
+  s_m042 goes on down to the rug. The review looks at one still frame per shot, so it cannot see a camera move.
+
+### 2026-12-02 (afternoon): Arnolfini, new narration with views in everyday words, cards held to the scene end
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:50, exported 14:09); the 02-12 night video
+  kept as "(02-12 night)". Code `56a203d`. Narration of 12:21 (`arnolfini-narration-2026-12-02.txt`), auto-approved
+  on the owner's word ("no need for me to duyet auto render"). Script, pictures and storyboard on Opus 5.5 High (the
+  owner first asked Medium for the pictures, then "dung hinh high as well"); review on Orchestrator Neon.
+- **Owner on the 12-02 night video:** "I read ..." is "not human at all"; the rest of the narration "is good and
+  better"; the text explaining a thing in the painting "appears really fast ... I want it to hold until we change the
+  scene". Views may also be said as "this shows", "this can be interpreted" and other common forms.
+- Narration check (mine): no "I read"; opinions mixed (to me, I'd say, it looks as if, can be seen as, for me, I
+  believe, I think, what these clothes do is); the childbirth view keeps the source's "may imply"; the answer rests on
+  his loose hold of her hand.
+- Frames: all eight name cards now last to the end of their shot. Faults: s_m72 (mirror roundels, about 6:20) the
+  "Christ praying" leader runs from above the mirror across the glass to the bottom roundel (the near-side rule did
+  not hold); s_m36 Léal Souvenir again shows an EMPTY caption strip; the same window orange gets a ring twice (s_m87,
+  s_m90). Review leftovers: the empty strip, the window glass cut out of the frame at s_m88, the bed cut off at s_m53.
+- Scorecard 11/16.
+- **GOOD (owner):** "This is the most usable version so far. We can use this."
+- **NOT GOOD (owner):** "sometimes I still see the name is missing in the searching image"; "The ending is kind of
+  lengthy. I want to stay more focused on the thing."
+- **WANTS (owner):** research how to make an ending: "look at all the book data, check the last sentence, the last
+  ending, and see how they write it and we will use it as our version" (research worker `endings` started 12-02).
+- Found on the missing names: 6 of the 17 borrowed pictures have no name. Five have a title in their picture record
+  but no caption was written (2:28 damask, 2:42 dyers, 3:01 the Virgin window, 4:51 Moses, 6:59 a web picture whose
+  title is only "gallerix.org"); the sixth (3:51 Léal Souvenir) has a caption, but the guard against Vietnamese text
+  takes the "é" of "Léal" for Vietnamese and empties the strip.
+
+### 2026-12-02 (night): Arnolfini, caption wrap, name cards, lit KEY-01 parts (owner: "when fixed auto yes deploy and re render")
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:56, exported 02:30). The 12-01 evening video
+  is kept as "(01-12 evening)". Code `b4b04ee` (workers capname on agy, keylit on Codex). Same narration and voice as
+  12-01 evening; new visual script (Opus), review on Orchestrator Neon (2 rounds, 8 moments repaired).
+- Fixed and seen in the frames: long captions wrap to two lines (death mask, triptych, mirror frame, tomb, flax);
+  the Virgin Mary card is drawn (2:46); KEY-01 roundels are lit on a readable dim with clear labels (Crucifixion,
+  Flagellation, Agony; Descent, Entombment, Harrowing, Resurrection); the candle frame is dark but readable.
+- Leftover (accepted by the gate): s_m037, the Léal Souvenir portrait, shows an EMPTY caption strip (no title, no
+  painter). New fault for code: a strip must not be drawn without text.
+- Scorecard 12/16: 4 dims over 30% of the frame height (largest 49.5%), longest stretch without a borrowed picture
+  123 s (limit 120), 3 pointers off their words, 6 asked-for pointers outside the frame.
+- Not fixed in the test sweep: DOC-01 `test_validate_draw_sweep` fails as before (region LINE_1 missing in the
+  fixture; the code was not changed).
+
+### 2026-12-01 (evening): Arnolfini, the authors' views as "I", viewer review on Orchestrator Neon
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:56, exported 21:17). The morning video is kept
+  as "(01-12 morning)". Code `fd2a9e2`. Project `arnolfini-v3`.
+- Narration of 2026-12-01 18:57 (`arnolfini-narration-2026-12-01-v3.txt` on the Desktop), approved by the owner as it
+  stood; every "I" is an opinion the books give (Payne 8, Hodge 1, Brooke-Hitching 1). Known weak points the owner
+  accepted: the childbirth "I" states more than the source's "may imply"; the answer chapter's "I believe this is a
+  memorial" gives no visible reason. Voice 20:04 (match 98.8%).
+- Models: visual script, repairs, music on Opus 5.5 High (Claude Code plan); the viewer review on Gemini Orchestrator
+  Neon (agy), the first real run of the review step on its own model. It worked: 2 rounds, 5 findings, 3 repaired
+  (pair pictures with one caption missing at 3:05 and 3:32, the robe-and-hat shot at 8:16).
+- Leftovers (accepted by the gate the owner enabled): 5:47 the caption of the round-mirror picture is cut at the right
+  edge ("...AT ITS"); 2:46 the Annunciation has no name card (the name is dropped because the word comes too near the
+  end of the sentence). Both are drawing-rule faults for code.
+- Scorecard 13/16: 3 dims over 30% of the frame height (largest 37%, the raised hand at 6:10), 4 pointers off their
+  words, 7 asked-for pointers whose part was outside the frame.
+- My frame check (29 frames): the opening holds the whole painting with the title, the painter's card is on the whole
+  painting; names, the number "10" with the mirror lit, rings on the oranges and the carved monster, dims on the
+  signature, mirror, hand and hands are all right. Faults: the two KEY-01 roundel shots (6:35, 6:44) dim the frame so
+  far that the roundels the labels name are hardly visible; at 8:16 the labels "Green gown" and "Tabard" sit on top of
+  each other at the bottom edge, faint; the candle at 4:27 sits in an almost black frame; the Annunciation at 2:46 is a
+  narrow strip in the middle of a dark frame.
+
+### 2026-12-01 (night): Arnolfini, new narration with the narrator's "I" — STOPPED before export
+- Narration of 2026-12-01 01:07 (9 chapters, 1,630 words; 10 sentences with "I", 8.0 softeners per 1,000; cold open
+  of six sentences in three beats; closing 51 words), approved by the owner ("yes"). Voice done 02:28 (match 98.8%);
+  visual script 02:48 (97 moments).
+- The viewer review (round 2) and the music step failed: "Credit balance is too low" from the Anthropic API key (the
+  project runs on Opus 5.5 High through the key). The export was then refused: the music cues are the old video's
+  (one ends at 610 s, the new video ends at 605 s), "cue must lie within the video".
+- Owner (2026-12-01): "use claude code instead" → project agent switched from `opusapi` to `opus` (Claude Code plan).
+  Music chosen again, export done 10:35 (605 s, 10 parts). The second review round was not run again (the storyboard
+  was already approved, so the app no longer lists `storyboard.review`): the video carries the first round's repairs only.
+- Frames checked (24 pointers/labels/number): rings on the shoes far back and on the sill orange, dimmed hands, skirt,
+  mirror, raised hand, gargoyle, beads, number "10 painted scenes" and the roundel labels are right. Fault at 2:33
+  (KEY-01 "Fur / Wool / Linen" on the couple's dress): the picture is not dimmed, the camera is still moving, the thin
+  italic labels are nearly unreadable on the bright green, and the "Fur" leader ends at the hands.
+- Owner's comments on this video (2026-12-01):
+  - NOT GOOD: "I have looked at that calm, pale face for a long time, and it does not tell me which woman this is"
+    — "this is not how you use I … what possible way by looking at the painting can you tell who that is when no
+    record shows". Decision: "I" is for the method, the artist's work, the overall meaning, and opinions on details
+    such as the signature or the people in the small mirror; never for a matter of record; never an I that concludes
+    nothing; none in the ground. "I believe the second" in the answer chapter stays.
+  - NOT GOOD: "the intro shows the picture but jumps right into Jan van Eyck too fast" (whole painting 1.65 s, then
+    the painter's portrait 5.8 s). Decision: the first sentence stays on the whole painting.
+  - NOT GOOD: "the highlight darkened background shows too fast, must hold so the viewer can view it" (4 of 13 last
+    1.5 s). Decision: every pointer fully shown for at least 2.5 s.
+- Narration of 2026-12-01 15:55 (after the first I rule), shown to the owner, NOT approved. Owner: "some of the I
+  do not make sense: 3 (clothes), 4, 7 … we allow the model to freely comment so it is kind of AI and not human;
+  first, in the book data, if there is a statement from the book use it as I think, since … the actual opinion of the
+  author would make more sense". Checked: of 8 I sentences 3 rest on an author's opinion (the figure in blue, the
+  light hold of the hand, the memorial belief) and 5 were made up by the model; the three books hold about 14
+  opinions of their authors. Decisions (owner: yes to all): I only from an author's opinion in the sources, none
+  when a chapter has none; the close also from an author's view of the whole picture.
+- Code faults seen: a model job that fails for credit is reported as a plain "claude_error" (the cause is only in the
+  session log); stale music cues of an older voice are not cleared or flagged when the voice changes.
+
 ### 2026-11-30 (evening): Arnolfini, pictures made again (same narration and voice), NOT exported yet
 - Code `5687fa6` (labels for lists, the number with what it counts lit, pointers in sequence, the review's one code
   and measured sizes, leftovers list and the export wait). Visual script of 17:20: 112 moments, 3 label groups (the
@@ -106,7 +272,18 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   the 4 looked at again; ONE leftover, which the edit session reported as not its to fix instead of swapping
   anything: at 5:10 the caption of a borrowed picture ("Gilded mirror frame with a small round mirror at its
   centre") runs past the frame. List: `output/eyck-the-arnolfini-portrait/review_leftovers.md`.
-- The export waits for the owner (their rule of 11-30).
+- The export waited for the owner (their rule of 11-30); the owner chose to export with the cut caption ("fine
+  choose A"), turned on the new gate "Xuất dù còn điểm chưa sửa" themselves, and I passed it. Exported 2026-11-30
+  16:08 server time: 10:43, 803,296,723 bytes, -14.1 LUFS-class loudness (peak -1.3 dB).
+- **Looked at (mine):** the number "10 / scenes of Christ's suffering" beside the whole mirror lit; the labels "The
+  Agony", "Flagellation", "Crucifixion", then "The Descent", "Entombment", "Resurrection" come one by one at their
+  words, outside the mirror with thin leaders, each roundel lit; the rest of the frame is very dark.
+- The Mac refused access to `~/Desktop` this time; the file is in the session's scratch folder
+  (`~/.claude/jobs/818cb64e/tmp/arn.mp4`) until it is copied.
+- **GOOD (owner, 2026-11-30):** "I like how we use 'I think', sound really human, need do it more."
+- **NOT GOOD (owner, 2026-11-30):** "this part confuse me: 'A single page would settle it, a letter or a contract that
+  writes down the name of the woman beside Giovanni.'"; "the closing is not good, need to be more concise on point,
+  tell a bit how we think our opinion; we are recap too much and some not make sense".
 
 ### 2026-11-30: Arnolfini, the rewritten voice (feeling, no bookkeeping), pointers in sequence
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (784,940,933 bytes, 10:43). Code with the voice

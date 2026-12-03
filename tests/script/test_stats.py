@@ -48,3 +48,15 @@ def test_sentence_profile_against_targets():
     frag = stats.sentence_profile(["No. Yes. Ok. " + S(15)] * 5)
     assert frag["share_under_4"] > 0.05 and any("shorter than 4" in x for x in frag["notes"])
     assert stats.sentence_profile([])["sentences"] == 0
+
+
+def test_legacy_length_is_ignored_in_favor_of_chapter_budgets():
+    from bti.script import validate
+
+    n, o = make_narration((100, 200, 100)), make_outline()
+    o.target_words = 2000  # A saved outline from before budgets governed length.
+    assert stats.narration_stats(n, o)["target_words"] == 400
+    assert not {"words_under", "words_off_target"} & {i["code"] for i in validate.validate_narration(n, o)}
+    assert {i["code"] for i in validate.validate_outline(o)} & {"outline_short", "budget_sum"} == {"outline_short"}
+    o.chapters[1].word_budget = 25000
+    assert not {"outline_short", "budget_sum"} & {i["code"] for i in validate.validate_outline(o)}

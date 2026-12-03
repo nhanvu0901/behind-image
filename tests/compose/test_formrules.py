@@ -128,7 +128,7 @@ def test_rule5_number_frames_counted_region_keeps_bright_sits_outside_or_omits()
     assert any(n["moment"] == "m002" and n["rule"] == "C7" and "MICRO_DOT" in n["what"] and "number omitted" in n["what"] for n in notes)
 
 
-def test_rule3_last_ring_of_list_held_at_least_1_5s_and_passes_pointer_scorecard():
+def test_rule3_last_ring_of_list_held_at_least_2_5s_and_passes_pointer_scorecard():
     regs = {
         "LEFT": {"x": 1820, "y": 1570, "rx": 180, "ry": 300, "label": "left side"},
         "R1": {"x": 1946, "y": 1800, "rx": 36, "ry": 36, "label": "one"},
@@ -148,13 +148,13 @@ def test_rule3_last_ring_of_list_held_at_least_1_5s_and_passes_pointer_scorecard
     rings = [o for o in sb["shots"][0]["overlays"] if o["technique"] == "AN-01"]
     assert len(rings) == 3
     last_ring = rings[-1]
-    assert last_ring["params"]["hold_s"] >= 1.5 - 1e-6
+    assert last_ring["params"]["hold_s"] >= 2.5 - 1e-6
     assert sb["shots"][1]["start"]["t"] > 4.0
-    assert any("last ring holds 1.5s" in n["what"] or "held past sentence" in n["what"] for n in notes)
+    assert any("last ring holds 2.5s" in n["what"] or "held past sentence" in n["what"] for n in notes)
     pm = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
     assert all(pm[k]["ok"] for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")), pm
 
-    # Tight boundary case: hard_end only leaves 1.85s after last word -> early shift keeps hold_s >= 1.5s and within 0.8s tolerance.
+    # Tight boundary: the final ring cannot hold 2.5 seconds and is omitted.
     v2, t2, p2 = _make_scene(
         [4.0, 3.0], regions=regs,
         words_list=[["Look", "at", "one", "and", "two", "and", "also", "three"], ["Short", "next", "shot", "only", "three", "seconds"]],
@@ -165,7 +165,8 @@ def test_rule3_last_ring_of_list_held_at_least_1_5s_and_passes_pointer_scorecard
     )
     sb2, _ = compose(v2, t2, p2, {"id": "gae"})
     rings2 = [o for o in sb2["shots"][0]["overlays"] if o["technique"] == "AN-01"]
-    assert len(rings2) == 3 and rings2[-1]["params"]["hold_s"] >= 1.5 - 1e-6
+    assert len(rings2) == 2
+    assert rings2[-1]["start"]["t"] + rings2[-1]["dur"] <= t2["words"][7]["s"] + 1e-6
     pm2 = {m["key"]: m for m in pointer_metrics(sb2, v2, t2, p2)}
     assert all(pm2[k]["ok"] for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")), pm2
 
@@ -231,3 +232,51 @@ def test_rule4_no_one_sided_edge_bleed_across_pull_back_and_content_box():
         hi_x = max(0.0, (cx + hw) - 3840.0) * z
         if lo_x > 0.1 or hi_x > 0.1:
             assert abs(lo_x - hi_x) < 0.2
+
+
+def test_key_precheck_omits_each_offscreen_label_with_reason(monkeypatch):
+    from importlib import import_module
+    composer = import_module('bti.compose.composer')
+    keys = [{'at': {'rel': 0}, 'cx': 1920, 'cy': 1000, 'zoom': 1.5, 'ease': 'linear'},
+            {'at': {'rel': 1}, 'cx': 1920, 'cy': 1000, 'zoom': 1.5, 'ease': 'linear'}]
+    monkeypatch.setattr(composer, 'build_main_camera', lambda *args, **kwargs: deepcopy(keys))
+    regions = {
+        'LEFT': {'x': 50, 'y': 1000, 'rx': 10, 'ry': 10},
+        'MID': {'x': 1920, 'y': 1000, 'rx': 10, 'ry': 10},
+        'RIGHT': {'x': 3790, 'y': 1000, 'rx': 10, 'ry': 10},
+    }
+    visual, timing, picks = _make_scene([8], regions=regions)
+    visual['moments'][0].update(show={'region': 'MID'}, say=[{'labels': [
+        {'region': 'LEFT', 'text': 'Left part'},
+        {'region': 'MID', 'text': 'Middle part'},
+        {'region': 'RIGHT', 'text': 'Right part'},
+    ]}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    overlay = next(o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01')
+    refs = {row['ref'] for row in overlay['params']['labels']}
+    omitted = {n.get('region') for n in notes if n.get('reason') == 'outside_frame'}
+    assert omitted
+    assert omitted.isdisjoint(refs)
+    assert omitted | refs == set(regions)
+    assert all('outside' in n['what'] for n in notes if n.get('reason') == 'outside_frame')
+
+
+def test_key_precheck_notes_every_label_without_space(monkeypatch):
+    from bti.engine.techniques import explain_over
+    original_art = explain_over.Art
+    # Oversized text forces a genuinely full frame, exercising the real solver.
+    monkeypatch.setattr(explain_over, 'Art', lambda text, kind, cap, *args: original_art(text, kind, cap * 30, *args))
+    regions = {'CENTRE': {'x': 1920, 'y': 1500, 'rx': 50, 'ry': 50}}
+    visual, timing, picks = _make_scene([8], regions=regions)
+    rows = [{'region': 'CENTRE', 'text': 'WideName%s' % index} for index in range(5)]
+    visual['moments'][0].update(show={'region': 'CENTRE'}, say=[{'labels': rows}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    keys = [o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01']
+    kept = [label['text'] for label in keys[0]['params']['labels']] if keys else []
+    dropped = [n for n in notes if n.get('reason') == 'no_space']
+    assert dropped
+    assert len(kept) + len(dropped) == len(rows)
+    for note in dropped:
+        assert 'no space inside frame' in note['what']
+        assert note['region'] == 'CENTRE'
+        assert any(row['text'] in note['what'] for row in rows if row['text'] not in kept)

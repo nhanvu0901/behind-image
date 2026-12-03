@@ -17,6 +17,7 @@ FACTS
 f01 | established | PAY-07, HOD-02 | one checkable statement
 f02 | disputed | PAY-12, MAD-03 | the statement | conflict: how the sources disagree
 f03 | likely | HOD-05 | another statement
+f04 | view | PAY-09 | an opinion an author gives in their own name, in plain words
 
 CHAPTERS
 ## c01 COLD OPEN
@@ -40,7 +41,7 @@ NOTE: one sentence for the owner, only when something has to be said that is not
 TARGET WORDS: 2000
 
 Rules:
-- A fact line has four parts separated by |, in this order: id, certainty (established, likely or disputed), the source paragraph ids separated by commas, the claim. A fifth part starting with "conflict:" is added only when sources disagree.
+- A fact line has four parts separated by |, in this order: id, certainty (established, likely, disputed, or view for an author's own opinion), the source paragraph ids separated by commas, the claim. A fifth part starting with "conflict:" is added only when sources disagree.
 - Chapter ids are c01, c02, ... in order. ROLE is cold_open, ground, chapter or closing. CARD is yes or no (yes means the video shows a chapter card). The first chapter is the cold open, the second is the ground and the last is the closing.
 - SHOW lists what the camera can point at: named details (D1, D2, ...) from the brief, or plain words.
 - Budgets are words of narration and must add up to about TARGET WORDS. A budget is a ceiling: the narration may not pass it.

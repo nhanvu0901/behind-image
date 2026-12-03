@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import cast_member, moment_words, point_is_person, show_matches
+from .helpers import OPENING_VIEW_MIN_S, borrowed_show, cast_member, moment_words, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
 from .schema import VALIDATOR
 
 
@@ -110,7 +110,7 @@ def _moment_span(moment: dict, timing: dict) -> float:
     return max(speech_end - start, slot_end - start)
 
 
-def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None) -> list[dict]:
+def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None, mark_scope: set[str] | None = None) -> list[dict]:
     """Return all determinable issues without changing the supplied documents."""
     issues = []
     cfg = _compose_cfg(style)
@@ -159,6 +159,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         return issues
     words = timing.get("words", [])
     beats = {b.get("id"): b for b in timing.get("beats", [])}
+    cold_ids = {c.get("id") for c in timing.get("chapters", []) if c.get("role") == "cold_open"}
     cursor = 0
     regions = Counter()
     intros = set()
@@ -210,6 +211,50 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         if "map" in show:
             return member["kind"] == "place"
         return False
+    # Keep the view (C3), exactly as the composer decides it: within each stretch between program marks, a moment whose
+    # settled view shows mostly what the view before it shows keeps that view, and the run counts as one region visit.
+    kept_view = {}
+    from bti.visual.views import group_of, keep_view_runs, program_spans
+    try:
+        from bti.engine.registry import load_bundle
+        from bti.draft.zones import opening_span
+        spans = program_spans(timing, load_bundle(style_id).style)
+        opening = opening_span(timing.get("chapters") or [], words)
+    except (KeyError, TypeError, ValueError, IndexError):
+        spans, opening = [], None
+    groups = {}
+    for index, m in enumerate(doc["moments"]):
+        if not 0 <= m["w0"] < len(words):
+            continue
+        show = m["show"]
+        if "want" in show:
+            entry = wanted.get(show["want"], {})
+            show = {"picture": entry["picture"]} if entry.get("status") == "found" and entry.get("picture") else show["else"]
+        start = (opening["dur"] if opening else 0.0) if index == 0 else float(words[m["w0"]]["s"])
+        groups.setdefault(group_of(start, spans), []).append(dict(m, show=show))
+    for items in groups.values():
+        if main in assets:
+            from bti.media.contentbox import box_of
+            for item, kept in zip(items, keep_view_runs(items, assets[main], box_of(assets[main]), members)):
+                kept_view[item["id"]] = kept
+        runs = []
+        for item in items:
+            if runs and (kept_view.get(item["id"]) == runs[-1][0]["id"] or item["show"] == runs[-1][0]["show"]):
+                runs[-1].append(item)
+            else:
+                runs.append([item])
+        for run in runs:
+            ids = [item["id"] for item in run]
+            if mark_scope is not None and not mark_scope.intersection(ids):
+                continue
+            points = {p["region"] for item in run for intent in item["say"] for p in intent.get("point", [])}
+            labels = {p["region"] for item in run for intent in item["say"] for p in intent.get("labels", [])}
+            if points and len(points | labels) >= 2:
+                issue("V8", ids[0], f"{', '.join(ids)}: two or more named regions in one view need labels. Use each thing’s short spoken name at its word.",
+                      code="use_labels", moments=ids)
+            elif len(labels) == 1:
+                issue("V12", ids[0], f"{', '.join(ids)}: one label needs another named region in this view. Use a single pointer for just one thing.",
+                      code="label_needs_group", moments=ids)
     for index, m in enumerate(doc["moments"]):
         mid, w0, w1 = m["id"], m["w0"], m["w1"]
         beat = beats.get(m["line"])
@@ -221,24 +266,69 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 issue("V1", mid, f"{mid}: start at word {cursor} and keep the range inside line {m['line']}.")
             cursor = w1
             moment_words(m, timing)
+            if beat and beat.get("chapter") in cold_ids:
+                advice = "Use one view for the whole sentence, with the people together and pointers on the things named; join a sentence shorter than the minimum with its neighbour."
+                previous = doc["moments"][index - 1] if index else None
+                previous_beat = beats.get(previous["line"], {}) if previous else {}
+                if (previous and previous["w1"] == w0 and previous_beat.get("chapter") in cold_ids
+                        and sentence_for_word(timing, w0)[0] < w0):
+                    issue("V9", mid, f"{mid}: a cut falls inside a sentence. {advice}",
+                          code="opening_cut_in_sentence", args={"moment": mid}, fix=advice)
+                if _moment_span(m, timing) < OPENING_VIEW_MIN_S - 1e-9:
+                    issue("V9", mid, f"{mid}: opening view lasts under {OPENING_VIEW_MIN_S:g} seconds. {advice}",
+                          code="opening_view_short", args={"moment": mid, "min_seconds": OPENING_VIEW_MIN_S}, fix=advice)
             if _moment_span(m, timing) < floor_s - 1e-9:
                 issue("V2", mid, f"{mid}: extend the speech span to at least {floor_s:g} seconds.")
         show, about = m["show"], m["about"]
+        if index == 0 and show.get("whole") is not True:
+            issue("V9", mid, f"{mid}: show the whole painting in the first moment.",
+                  code="first_moment_not_whole", args={"moment": mid},
+                  fix="Show the whole painting in the first moment.")
         if picks is not None:
             refs = [show, *show.get('pair', [])]
             refs += [ref['else'] for ref in list(refs) if 'else' in ref]
             for ref in refs:
                 if ('region' in ref and ref['region'] not in main_regions) or ('picture' in ref and ref['picture'] not in assets):
                     issue('V3', mid, f"{mid}: show an existing painting region or pool picture.")
+        if picks is not None:
+            from bti.picks.doc import caption_valid
+            from bti.compose.text_guard import has_vietnamese
+            refs = [show, *show.get("pair", [])]
+            for ref in refs:
+                key = ref.get("picture")
+                if not key or key == main or key not in assets:
+                    continue
+                asset = assets[key]
+                intro = any(
+                    (subject := members.get(intent.get("intro"), {})).get("strip")
+                    and subject.get("kind") in ("person", "place", "work")
+                    and not has_vietnamese(subject.get("name", ""))
+                    and {"picture": key} in subject.get("shown_by", [])
+                    for intent in m.get("say", [])
+                )
+                if intro:
+                    continue
+                evidence = [asset.get("title"), asset.get("description"), asset.get("caption")]
+                if not any(caption_valid(v, key) for v in evidence):
+                    issue("V3", mid, f"{mid}: picture {key} has no descriptive record; choose another picture or request one.", code="picture_unnameable", args={"asset": key})
+                    continue
+                caption = (doc.get("captions") or {}).get(key) or asset.get("caption")
+                if not caption_valid(caption, key) or forbidden_text(caption) or has_vietnamese(caption):
+                    issue("V3", mid, f"{mid}: write a short, plain English caption for picture {key} in captions, using only its record title, description or source page; never use a file name, site name or guess.", code="picture_no_caption", args={"asset": key})
         member = members.get(about)
         if about is not None and member is None:
             issue("V3", mid, f"{mid}: use a cast id for about or null.")
-        elif member and member["kind"] in ("person", "place", "work", "thing") and not m.get("about_not_shown") and not depicts(show, member):
+        elif member and member["kind"] in ("person", "place", "work", "thing") and not m.get("about_not_shown") and not depicts(show, member) and not (show.get("whole") is True and member["kind"] == "person" and any(i.get("intro") == about for i in m["say"])):
             issue("V3", mid, f"{mid}: show a listed depiction of {about} or explain about_not_shown.")
         if "want" in show and show["want"] not in wanted:
             issue("V4", mid, f"{mid}: use a wanted id that exists.")
         if "region" in show:
-            regions[show["region"]] += 1
+            previous_show = doc["moments"][index - 1].get("show") if index else None
+            if mid in kept_view:
+                if kept_view[mid] is None:
+                    regions[show["region"]] += 1
+            elif previous_show != show:
+                regions[show["region"]] += 1   # without the painting, only equal neighbours are one view
         if "whole" in show:
             issue("V9", mid, f"{mid}: whole painting view; verify it serves the narration.", level="review")
         if "map" in show and show["map"].get("picture") and show["map"]["picture"] not in assets:
@@ -257,10 +347,20 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             if "intro" in intent:
                 who, word = intent["intro"], intent["word"]
                 introduced = members.get(who)
+                if introduced and introduced['kind'] == 'thing':
+                    if not thing_repeated_later(introduced, m['line'], timing):
+                        fix = 'Remove the intro (the voice explains the word), and set strip false.'
+                        issue('V6', mid, f'{mid}: {who} is not named again in a later chapter. {fix}', subject=who, code='intro_thing_not_needed', args={'moment': mid, 'subject': who}, fix=fix)
+                    elif not thing_shown(show, introduced, main_regions):
+                        fix = 'Show the whole thing in its region or a region containing it, or remove the intro.'
+                        issue('V6', mid, f'{mid}: {who} is not shown whole. {fix}', subject=who, code='intro_thing_not_shown', args={'moment': mid, 'subject': who}, fix=fix)
+                if introduced and introduced['kind'] in ('place', 'work') and not borrowed_show(show, doc['wanted'], main):
+                    fix = 'Move the intro to a pool picture of the place or work, or remove it and set strip false.'
+                    issue('V6', mid, f'{mid}: {who} is introduced on the main painting. {fix}', subject=who, code='intro_place_on_painting', args={'moment': mid, 'subject': who}, fix=fix)
                 if who in intros:
                     issue("V5", mid, f"{mid}: remove the repeated introduction of {who}.")
                 intros.add(who)
-                if not introduced or not depicts(show, introduced):
+                if not introduced or not (depicts(show, introduced) or (introduced['kind'] == 'thing' and thing_shown(show, introduced, main_regions)) or (show.get("whole") is True and introduced["kind"] == "person")):
                     issue("V5", mid, f"{mid}: introduce {who} while showing a listed depiction.")
                 if not valid or not w0 <= word < w1:
                     issue("V5", mid, f"{mid}: put the intro word inside this moment.")
@@ -320,6 +420,17 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     texts.append(label["text"])
                     if "word" in label and (not valid or not w0 <= label["word"] < w1):
                         issue("V12", mid, f"{mid}: put label word inside the moment.")
+                    if picks is not None and label["region"] not in main_regions:
+                        issue("V12", mid, f"{mid}: use a label region present on the main painting.")
+                    if ("word" in label and valid and w0 <= label["word"] < w1
+                            and (mark_scope is None or mid in mark_scope)):
+                        name = _tokens(label["text"])
+                        moment_text = " ".join(w["w"] for w in words[w0:w1])
+                        speech = _tokens(" ".join(w["w"] for w in words[label["word"]:w1]))
+                        # A proper name in the sources can label a part the voice describes in other words.
+                        if _contains(moment_text, label["text"]) and speech[:len(name)] != name:
+                            issue("V12", mid, f"{mid}: use the short name spoken at word {label['word']} for {label['region']}.",
+                                  code="label_word_not_name", region=label["region"])
                     if label_exceeds_word_limit(label["text"], label_max_words):
                         word_count = len(label["text"].split())
                         issue(
@@ -343,10 +454,10 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         sub = member["sub"]
         if len(sub.split()) > 6 or any(_contains(sub, name) for name in [member["name"], *member["also"]]):
             issue("V7", None, f"{member['id']}: shorten sub to six words and omit the name and aliases.", subject=member["id"])
-        if member["kind"] == "thing" and member["strip"] and member.get("term") is not True:
-            issue("V6", None, f"{member['id']}: set term true for a named unfamiliar thing.", subject=member["id"])
         if member["kind"] == "thing" and member["strip"]:
-            issue("V6", None, f"{member['id']}: verify the strip is used only if the narration explains an unfamiliar term.", subject=member["id"], level="review")
+            if not any(any(i.get('intro') == member['id'] for i in m['say']) and thing_repeated_later(member, m['line'], timing) for m in doc['moments']):
+                issue('V6', None, f"{member['id']}: remove the intro (the voice explains the word), and set strip false.", subject=member['id'])
+            issue("V6", None, f"{member['id']}: verify the thing is named again in a later chapter and shown whole at its intro; otherwise remove the intro and set strip false.", subject=member["id"], level="review")
         if member["kind"] in ("person", "place", "work") and member["name"][:1].isupper() and not member["strip"]:
             issue("V6", None, f"{member['id']}: verify whether this is a proper name that needs a strip.", subject=member["id"], level="review")
         if sub:

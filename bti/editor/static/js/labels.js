@@ -1068,6 +1068,10 @@ Object.assign(CODE, {
   review_text_wrong: 'Chữ trên hình chưa đúng',
   review_context_missing: 'Thiếu lời giới thiệu',
   review_picture_repeated: 'Hình bị lặp',
+  // camcalm
+  review_camera_restless: 'Máy quay chuyển động không hợp lý',
+  // end camcalm
+
 });
 // worker subjdraft: subject visibility and year label.
 Object.assign(CODE, {
@@ -1163,6 +1167,12 @@ export const SCORECARD_LABELS = {
     pause: (lo, hi) => `${lo}–${hi} dB dưới lời`,
   },
 };
+// worker opus-camera: the scorecard's two camera rows (same words as the PDF scorecard).
+Object.assign(SCORECARD_LABELS.metric, {
+  camera_turn_backs: 'Cảnh máy quay đổi hướng',
+  camera_repeated_views: 'Góc nhìn liên tiếp gần giống nhau',
+});
+// end worker opus-camera
 
 // ---- worker visualpage: Step 4 "Kịch bản hình" and Step 5 "Dựng hình" (visual path)
 export const VISUAL_PAGE_LABELS = {
@@ -1329,7 +1339,7 @@ export const CODE_POINTSEQ = {
 };
 Object.assign(CODE, CODE_POINTSEQ);
 // worker narrcheck: observational narration measures.
-Object.assign(CODE, { softener_density: 'Mật độ từ rào đón', softener_stack: 'Nhiều từ rào đón trong câu', ledger_words: 'Từ cân đo', instruction_echo: 'Lặp lời hướng dẫn', too_many_things: 'Quá nhiều hình trong lời', opener_repeated: 'Lặp cách mở câu', belief_twice: 'Nhắc niềm tin ở nhiều chương' });
+Object.assign(CODE, { softener_density: 'Mật độ từ rào đón', softener_stack: 'Nhiều từ rào đón trong câu', ledger_words: 'Từ cân đo', instruction_echo: 'Lặp lời hướng dẫn', too_many_things: 'Quá nhiều hình trong lời', opener_repeated: 'Lặp cách mở câu' });
 
 // worker formrules: label word limit check.
 export const CODE_FORMRULES = {
@@ -1359,3 +1369,112 @@ Object.assign(CODE, { review_picture_mismatch: 'Hình chưa rõ nội dung lời
 AUTO_LABELS.gate.leftovers = 'Xuất dù còn điểm chưa sửa';
 AUTO_LABELS.gateShort.leftovers = 'xuất dù còn điểm chưa sửa';
 LEFTOVERS_LABELS.acceptedBy = (by) => `Đã cho phép xuất: ${by === 'human' ? 'chủ dự án' : by || 'không ghi người duyệt'}.`;
+
+// worker ivoice: narration voice and closing measures.
+Object.assign(CODE, { i_too_few: 'Ít lời người kể', closing_too_long: 'Đoạn kết cần rút gọn' });
+
+// ---- worker nochop: narration pace warning.
+Object.assign(CODE, { beats_too_thin: 'Nhiều dòng quá ngắn' });
+
+// worker echofix: narrator I measures.
+Object.assign(CODE, { i_in_ground: 'Ngôi tôi trong phần bối cảnh', i_concludes_nothing: 'Ngôi tôi chưa đưa ra kết luận' });
+// worker holdfix: opening painting validation.
+Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh' });
+
+// worker viewfact: source authors' views.
+Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'Nhận định trong phần mở đầu hoặc bối cảnh', closing_no_view: 'Đoạn kết thiếu nhận định', i_without_view: 'Ngôi tôi thiếu nhận định có nguồn', view_unused: 'Nhận định chưa được kể' });
+
+// worker reviewmodel
+Object.assign(SETTINGS_LABELS.role, { review: 'Xem thử' });
+AGENT_LABELS.reviewStep = 'Xem thử';
+
+// worker cardhold: conversational opinions.
+Object.assign(CODE, { i_bookish: 'Cách nói quá sách vở', view_form_repeated: 'Lặp cách mở nhận định' });
+// worker cardhold: pointer hidden by a strip.
+SCORECARD_LABELS.pointerReason.under_strip = 'Vùng cần chỉ nằm dưới dải chữ.';
+
+// worker capall: visual plan picture captions.
+Object.assign(CODE, { picture_no_caption: 'Hình mượn chưa có chú thích', picture_unnameable: 'Hình mượn thiếu thông tin để đặt tên' });
+
+// worker capall: borrowed pictures must have names.
+SCORECARD_LABELS.target.borrowed = (minS, maxGap) => `Từ ${minS} giây/hình · trống tối đa ${maxGap} giây · 0 hình chưa có tên`;
+
+// worker endcheck: short ending checks.
+Object.assign(CODE, { answer_too_long: 'Phần trả lời quá dài', ending_too_long: 'Phần kết quá dài', ending_length: 'Độ dài phần kết', answer_budget_high: 'Ngân sách phần trả lời quá cao', closing_budget_high: 'Ngân sách đoạn kết quá cao' });
+
+// worker calmopen: calm opening plan checks.
+Object.assign(CODE, { opening_cut_in_sentence: 'Cắt hình giữa câu mở đầu', opening_view_short: 'Cảnh mở đầu quá ngắn' });
+
+// worker namecards: name-card placement checks.
+Object.assign(CODE, { intro_thing_not_needed: 'Nhãn tên vật không cần thiết', intro_thing_not_shown: 'Chưa hiện trọn vật', intro_place_on_painting: 'Nhãn địa điểm hoặc tác phẩm đặt trên tranh chính' });
+SCORECARD_LABELS.target.strips = '0 lặp tên, 0 nhãn vật không cần thiết';
+
+// ---- worker endcard (2026-12-03): the ending card of the painting on the script page (endcardpanel.js; the logic is endcardlogic.js). The card's own text (the
+// questions, the model endings, the reasons) is English, as the model wrote it from the books: it is shown as it is, under these Vietnamese labels.
+AGENT_LABELS.sourceStepDefault = 'Mặc định của bước này';
+AGENT_LABELS.endingCardStep = 'Agent thẻ kết';
+Object.assign(SETTINGS_LABELS.role, { ending_card: 'Thẻ kết (từ sách)' });
+Object.assign(CODE, { closing_on_do_not_use: 'Đoạn kết dựa vào đoạn sách thẻ kết loại ra', close_on_do_not_use: 'Đoạn kết dựa vào đoạn sách thẻ kết loại ra' });
+export const ENDCARD_LABELS = {
+  name: 'Thẻ kết',
+  hint: 'Thẻ kết được làm từ sách cho bức tranh này trước khi lập dàn ý: với mỗi câu hỏi video có thể đặt ra, nó ghi điều giữ cho phần trả lời, nhận định, chủ thể và chi tiết của đoạn kết, một đoạn kết mẫu và những đoạn sách phần kết không được dựa vào. Dàn ý và hai chương cuối dùng nó.',
+  none: 'Chưa có thẻ kết cho các nguồn này.',
+  current: (n) => `Có thẻ kết: ${n} câu hỏi.`,
+  stale: 'Thẻ kết được làm từ nguồn cũ; nguồn đã đổi nên cần làm lại.',
+  failed: 'Thẻ kết bị từ chối hai lần cho các nguồn này; dàn ý được lập không có thẻ kết.',
+  making: 'Đang làm thẻ kết...',
+  madeBy: (who, when) => [who, when].filter(Boolean).join(' · '),
+  open: 'Xem thẻ kết',
+  make: 'Làm thẻ kết',
+  makeAgain: 'Làm lại thẻ kết',
+  makeHint: 'Một mô hình đọc các nguồn của dự án và làm thẻ kết (vài phút). Làm lại thì thay thẻ cũ của các nguồn này.',
+  cancel: 'Dừng',
+  started: 'Đang làm thẻ kết. Lập dàn ý lúc này sẽ chờ thẻ kết xong.',
+  done: (n) => `Thẻ kết đã xong: ${n} câu hỏi.`,
+  cancelled: 'Đã dừng làm thẻ kết.',
+  jobFail: 'Không làm được thẻ kết: ',
+  loadFail: 'Không đọc được thẻ kết: ',
+  startFail: 'Không bắt đầu làm thẻ kết được: ',
+  cancelFail: 'Không dừng được: ',
+  dialogTitle: 'Thẻ kết của bức tranh',
+  englishNote: 'Nội dung thẻ (câu hỏi, đoạn kết mẫu, lý do) là tiếng Anh, giữ nguyên như mô hình viết từ sách.',
+  staleNote: 'Đây là thẻ làm từ nguồn cũ của bức tranh. Thẻ cho nguồn hiện tại chưa có.',
+  questions: 'Các câu hỏi',
+  question: (n) => `Câu hỏi ${n}`,
+  kind: { either_or: 'hai khả năng', why: 'vì sao', what: 'cái gì', who: 'là ai' },
+  answerThing: 'Giữ cho phần trả lời',
+  view: 'Nhận định',
+  noView: 'Sách không có nhận định riêng.',
+  close: 'Đoạn kết trở lại',
+  closeThing: 'Chi tiết cho đoạn kết',
+  needs: 'Dữ kiện phần kết cần (kể trước đó)',
+  ending: 'Đoạn kết mẫu (chỉ là kế hoạch, không chép)',
+  sameSubject: 'Câu cuối cùng chủ thể với câu hỏi',
+  dnu: 'Đoạn sách phần kết không được dựa vào',
+  noDnu: 'Không có đoạn nào bị loại.',
+  warningsTitle: 'Lưu ý',
+  warning: {
+    card_close_off_subject: 'Mô hình tự nói câu cuối của một đoạn kết mẫu không cùng chủ thể với câu hỏi.',
+    card_kind_unknown: 'Một câu hỏi có loại không rõ.',
+    card_ending_has_ids: 'Một đoạn kết mẫu có mã đoạn sách hoặc dấu ngoặc.',
+    card_no_book_endings: 'Thẻ chưa nói mỗi cuốn sách kết ở đâu.',
+  },
+  warningOther: 'Có một lưu ý khác về thẻ.',
+  noCard: 'Chưa có thẻ kết.',
+  outlineWithout: 'Dàn ý được lập không có thẻ kết.',
+};
+
+
+// worker fixes5
+Object.assign(CODE, {
+  outline_short: 'Dàn ý ngắn',
+  fact_on_do_not_use_all: 'Dữ kiện chỉ dựa vào đoạn sách bị loại khỏi cả video',
+  words_under: 'Lời dẫn ngắn hơn 70% số từ của dàn ý',
+  words_off_target: 'Số từ lời dẫn lệch dàn ý hơn 15%',
+});
+export const ENDCARD_SCOPE_LABELS = {
+  hint: 'Thẻ kết ghi câu hỏi, chi tiết để trả lời và kết video, cùng những đoạn sách cần loại khỏi cả video hoặc riêng phần kết.',
+  all: 'Loại khỏi cả video',
+  ending: 'Loại khỏi phần trả lời và đoạn kết',
+  stale: 'Thẻ này cần làm lại cho nguồn hoặc quy tắc hiện tại.',
+};

@@ -47,8 +47,8 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         "fact_said_too_often": ("a fact is cited more than twice", "có dữ kiện được nhắc quá hai lần"),
         "return_same_words": ("a return repeats the original wording", "có lần nhắc lại dùng cùng lời"),
         "sentence_repeated": ("words repeat across narration lines", "có câu chữ bị lặp giữa các dòng"),
-        "words_off_target": ("the length is more than 15% away from the target: the video would not be the length that was planned",
-                             "độ dài lời dẫn lệch quá 15% so với mục tiêu"),
+        "words_off_target": ("the narration is more than 15% away from the sum of the outline’s chapter budgets",
+                             "số từ lời dẫn lệch quá 15% so với dàn ý"),
         "unknown_fact": ("a line cites a fact that is not in the outline", "có dòng nhắc dữ kiện không có trong dàn ý"),
         # worker fixscript: the voice that follows is about an hour of machine time and says every word of the line, so a name or a remark that should not be
         # spoken is cheap to take out now and an hour to take out later; the viewer has never heard of the books, and these two read like a review of three books
@@ -82,6 +82,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         "review_text_wrong": ("on-screen text is wrong or duplicated", "chữ trên hình chưa đúng hoặc bị lặp"),
         "review_context_missing": ("a name or detail lacks its introduction or meaning", "tên hoặc chi tiết chưa được giới thiệu rõ"),
         "review_picture_repeated": ("a picture repeats for unrelated lines", "hình bị lặp ở những câu không liên quan"),
+        "review_camera_restless": ("the camera turns back on itself, repeats a view or moves too fast to follow", "máy quay đổi hướng, lặp lại một góc nhìn hoặc chuyển động quá nhanh"),
         "audio_missing": ("the audio file does not exist", "thiếu tệp âm thanh"),
         "asset_size_mismatch": ("a picture's recorded size differs from its file: regions and camera keys are in the wrong space",
                                 "kích thước ghi của một hình khác kích thước thật"),
@@ -111,7 +112,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         # --- catalogue (worker catalogue, 2026-11-20): what the kinds of a line call for (bti/engine/viewchecks.py); silent on a line without `kinds`
         "device_wrong_kind": ("a device (map, time axis, large figure, lit line, perspective lines, tree, two panels) is used on a line whose kind does not call for it: the owner's first video put "
                               "maps on towns that were only mentioned and a figure over the wrong picture", "có hiệu ứng (bản đồ, trục thời gian, con số lớn...) đặt vào câu không thuộc loại cần đến nó"),
-        "device_too_little": ("a device has too little to show (a map with one place, a time axis with one or two dates, a key or a tree with fewer than three entries)",
+        "device_too_little": ("a device has too little to show (a map with one place, a time axis with one or two dates, a key with fewer than two labels, or a tree with fewer than three entries)",
                               "có hiệu ứng chỉ có một hai mục để hiện nên không có ý nghĩa"),
         "figure_on_wrong_picture": ("a large figure is laid over another picture although the picks of its line hold the picture of the thing counted (the first video laid 42 ships over the saint)",
                                     "có con số lớn nằm trên hình không phải thứ được đếm"),
@@ -151,7 +152,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
 TOLERATED: dict[str, frozenset[str]] = {
     # outline_note (worker fixscript): the model's own remark to the owner (a NOTE line, never part of a fact or of the narration). The page shows it among the checks and the
     # run log keeps it with its count; it does not stop the run, because the narration never sees it and the outline already handled the thing it talks about
-    "outline": frozenset({"fact_unused", "no_hook_choice", "budget_sum", "outline_note"}),
+    "outline": frozenset({"fact_unused", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "answer_budget_high", "closing_budget_high"}),
     "narration": frozenset({
         "spoken_chars", "beat_too_long", "long_sentence", "no_show", "chapter_off_budget",
         "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_no_early_turn", "cold_open_word_count",
@@ -173,14 +174,24 @@ SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 # worker narrcheck: measure on multiple paintings before considering a gate.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
     "softener_density", "softener_stack", "ledger_words", "instruction_echo",
-    "too_many_things", "opener_repeated", "belief_twice",
+    "too_many_things", "beats_too_thin", "opener_repeated", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "view_unused",
 })
+
+# worker echofix: observational narrator I measures remain warnings.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
 
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
 # worker ground: legacy outlines and budget deviations remain warnings.
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})
 # worker pointseq: measure named_not_seen first without blocking automatic runs.
+# worker echofix: observational narrator I measures remain warnings.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
+
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_named_not_seen"})
+# worker endcard: the close against the ending card's do-not-use list. The narration's repair round has already tried to fix `close_on_do_not_use`; both stay
+# in the run log with their counts and the page shows them (move them to STOPS once they are measured on a few paintings)
+TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"closing_on_do_not_use"})
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"close_on_do_not_use"})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
 def document_path(approve_path: str, gate: str) -> str:
@@ -320,6 +331,9 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
     return hard, other
 
 # worker unifycode: both historical spellings have the same automatic-run policy.
+# worker echofix: observational narrator I measures remain warnings.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
+
 TOLERATED["storyboard"] = TOLERATED["storyboard"] - frozenset({"review_named_not_seen"})
 TOLERATED["narration"] = TOLERATED["narration"] - frozenset({"cold_open_no_early_turn"})
 
@@ -333,3 +347,6 @@ def judge(gate: str, issues: Any, lines: int | None = None, outside: int | None 
 # worker leftgate: register the leftovers gate in STOPS and TOLERATED.
 STOPS["leftovers"] = {}
 TOLERATED["leftovers"] = frozenset()
+
+# worker cardhold: conversational narration checks are observational warnings.
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_bookish", "view_form_repeated"})

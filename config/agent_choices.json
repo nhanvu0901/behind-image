@@ -30,6 +30,16 @@
       "id": "opusmedapi",
       "label": "Opus 5.5 Medium · API key",
       "model": "claudeapi:claude-opus-5-5@medium"
+    },
+    {
+      "id": "neon",
+      "label": "Gemini Orchestrator Neon",
+      "model": "agy:gemini-pro-orchestrator-neon"
+    },
+    {
+      "id": "sonnet",
+      "label": "Sonnet 5.5 High",
+      "model": "claude:claude-sonnet-5-5@high"
     }
   ],
   "steps": {
@@ -46,8 +56,17 @@
       "edit.fast",
       "edit.deep"
     ],
+    "review": [
+      "review"
+    ],
     "music": [
       "music"
+    ],
+    "ending_card": [
+      "ending_card"
     ]
+  },
+  "step_defaults": {
+    "ending_card": "sonnet"
   }
 }

@@ -1,0 +1,118 @@
+{
+ "book_id": "hodge_aid",
+ "about": "Corrections of the clean text of Art in Detail (Susie Hodge), checked against the page images of the PDF on 2026-12-03 (docs/research/2026-12-03-book-text-check.md). Applied every time an entry is assembled (bti/library/textfix.py); library/clean_text is never edited. page = PDF page; the printed page number is the PDF page minus 4. The general layout rules (side boxes, captions, labels, call-outs, lines read from pictures) are in the code; this file holds what those rules cannot know: misread characters and cut or broken paragraphs.",
+ "works": {
+  "hodge_aid/003": [
+   {"op": "replace", "page": 25, "find": "isth-century", "replace": "15th-century", "why": "OCR: the old-style figures '15th' were read as 'isth' (print p. 21, COSTLY CLOTHES: '15th-century northern Europe')."}
+  ],
+  "hodge_aid/010": [
+   {"op": "replace", "page": 50, "find": "F’lorentine", "replace": "Florentine", "why": "OCR: a stray apostrophe inside the word (print p. 46: 'a prominent Florentine family')."}
+  ],
+  "hodge_aid/013": [
+   {"op": "replace", "page": 67, "find": "anatomy, be developed", "replace": "anatomy, he developed", "why": "OCR: 'he' read as 'be' (print p. 63)."}
+  ],
+  "hodge_aid/014": [
+   {"op": "replace", "page": 71, "find": "realism be aimed", "replace": "realism he aimed", "why": "OCR: 'he' read as 'be' (print p. 67)."}
+  ],
+  "hodge_aid/017": [
+   {"op": "replace", "page": 80, "find": "round’. This work", "replace": "‘round’. This work", "why": "OCR lost the opening quotation mark (print p. 76: 'meaning ‘round’.')."},
+   {"op": "join", "page": 80, "para": "Tondos were popular formats", "through": "touching and the baby", "why": "The box text beside the round picture of the Madonna of the Chair is one paragraph whose lines follow the curve of the picture; the clean text made each printed line a paragraph (print p. 76)."}
+  ],
+  "hodge_aid/018": [
+   {"op": "replace", "page": 87, "find": "‘. Behind him, a monster", "replace": "Behind him, a monster", "why": "The last sentence of ST ANTHONY THE ABBOT was cut off its paragraph, with a stray '‘.' left at its start (print p. 83: '... popularly known as ‘St Anthony’s fire’. Behind him, a monster ... breathes his poison.')."},
+   {"op": "mark", "page": 87, "para": "Behind him, a monster", "as": "body", "why": "It is the end of the ST ANTHONY THE ABBOT paragraph, not a call-out (print p. 83)."},
+   {"op": "join", "page": 87, "para": "Skilled in the depiction of light", "why": "The ST ANTHONY THE ABBOT paragraph goes on with 'Behind him, a monster ...' (print p. 83)."}
+  ],
+  "hodge_aid/027": [
+   {"op": "replace", "page": 123, "find": "Gentileschi, I6io,", "replace": "Gentileschi, 1610,", "why": "OCR of the old-style figures of the caption year (print p. 119: 'Susanna and the Elders, Artemisia Gentileschi, 1610')."}
+  ],
+  "hodge_aid/031": [
+   {"op": "replace", "page": 141, "find": "Later be began", "replace": "Later he began", "why": "OCR: 'he' read as 'be' (print p. 137)."}
+  ],
+  "hodge_aid/034": [
+   {"op": "replace", "page": 151, "find": "the rgth century", "replace": "the 19th century", "why": "OCR of the old-style figures '19th' (print p. 147)."},
+   {"op": "replace", "page": 152, "find": "Infanta’right", "replace": "Infanta’ right", "why": "The clean text lost the space; the print reads 'the Infanta’ right side' (print p. 148, the author's or printer's missing 's' is kept as printed)."}
+  ],
+  "hodge_aid/035": [
+   {"op": "replace", "page": 157, "find": "1658–6o,", "replace": "1658–60,", "why": "OCR of the old-style figures of the caption year (print p. 153: 'The Bedroom, Pieter de Hooch, 1658–60')."}
+  ],
+  "hodge_aid/036": [
+   {"op": "replace", "page": 163, "find": "Wattearis attraction", "replace": "Watteau’s attraction", "why": "OCR of the italic call-out (print p. 159: 'Watteau’s attraction to the curving lines of Rococo')."}
+  ],
+  "hodge_aid/038": [
+   {"op": "replace", "page": 168, "find": "set in I6th-century", "replace": "set in 16th-century", "why": "OCR of the old-style figures '16th' (print p. 164)."},
+   {"op": "replace", "page": 170, "find": "tight to the cufts", "replace": "tight to the cuffs", "why": "OCR: 'cuffs' read as 'cufts' (print p. 166)."},
+   {"op": "replace", "page": 171, "find": "a dog ina river", "replace": "a dog in a river", "why": "OCR lost the space (print p. 167: 'a halberdier and a dog in a river landscape')."}
+  ],
+  "hodge_aid/039": [
+   {"op": "replace", "page": 173, "find": "the r7th-century", "replace": "the 17th-century", "why": "OCR of the old-style figures '17th' (print p. 169)."}
+  ],
+  "hodge_aid/043": [
+   {"op": "replace", "page": 191, "find": "among 1gth-century", "replace": "among 19th-century", "why": "OCR of the old-style figures '19th' (print p. 187)."}
+  ],
+  "hodge_aid/048": [
+   {"op": "replace", "page": 211, "find": "BEST KNOWN FOR HIs", "replace": "BEST KNOWN FOR HIS", "why": "OCR of the small capitals of the opening words (print p. 207)."}
+  ],
+  "hodge_aid/052": [
+   {"op": "replace", "page": 229, "find": "and be also researched", "replace": "and he also researched", "why": "OCR: 'he' read as 'be' (print p. 225). 'Millias’s Ophelia' on the same page is printed so (an author's or printer's misspelling of Millais) and is kept."}
+  ],
+  "hodge_aid/055": [
+   {"op": "replace", "page": 241, "find": "Le Dé&jeuner sur", "replace": "Le Déjeuner sur", "why": "OCR: a stray '&' inside the caption title (print p. 237: 'Detail from Le Déjeuner sur l’Herbe, Claude Monet')."}
+  ],
+  "hodge_aid/058": [
+   {"op": "replace", "page": 253, "find": "although be also greatly", "replace": "although he also greatly", "why": "OCR: 'he' read as 'be' (print p. 249)."}
+  ],
+  "hodge_aid/061": [
+   {"op": "replace", "page": 262, "find": "of 2oth-century art", "replace": "of 20th-century art", "why": "OCR of the old-style figures '20th' (print p. 258)."}
+  ],
+  "hodge_aid/063": [
+   {"op": "replace", "page": 271, "find": "boulevards, catés,", "replace": "boulevards, cafés,", "why": "OCR: 'cafés' read as 'catés' (print p. 267)."},
+   {"op": "replace", "page": 272, "find": "the Alame-haired woman", "replace": "the flame-haired woman", "why": "OCR: 'flame-haired' read as 'Alame-haired' (print p. 268)."}
+  ],
+  "hodge_aid/065": [
+   {"op": "replace", "page": 278, "find": "fin de siécle", "replace": "fin de siècle", "why": "OCR of the accent (print p. 274: 'fin de siècle')."},
+   {"op": "replace", "page": 278, "find": "early 2oth-century movements", "replace": "early 20th-century movements", "why": "OCR of the old-style figures '20th' (print p. 274)."}
+  ],
+  "hodge_aid/069": [
+   {"op": "replace", "page": 297, "find": "(1869–1954) 1S commonly", "replace": "(1869–1954) IS commonly", "why": "OCR of the small capitals of the opening words (print p. 293: 'HENRI MATISSE (1869–1954) IS commonly regarded')."},
+   {"op": "replace", "page": 297, "find": "of the 2oth century", "replace": "of the 20th century", "why": "OCR of the old-style figures '20th' (print p. 293)."}
+  ],
+  "hodge_aid/073": [
+   {"op": "replace", "page": 313, "find": "From 1907 to Igio,", "replace": "From 1907 to 1910,", "why": "OCR of the old-style figures '1910' (print p. 309: 'From 1907 to 1910, he attended the Imperial School')."}
+  ],
+  "hodge_aid/075": [
+   {"op": "replace", "page": 323, "find": "Balla, be learnt", "replace": "Balla, he learnt", "why": "OCR: 'he' read as 'be' (print p. 319)."}
+  ],
+  "hodge_aid/077": [
+   {"op": "replace", "page": 329, "find": "In 1915, at ‘o.r0: The Last", "replace": "In 1915, at ‘0.10: The Last", "why": "OCR of the old-style figures of the exhibition's name (print p. 325: '‘0.10: The Last Futurist Exhibition’')."},
+   {"op": "replace", "page": 329, "find": "First shown in ‘o.r0: The Last", "replace": "First shown in ‘0.10: The Last", "why": "OCR of the old-style figures of the exhibition's name, in the side box (print p. 325)."},
+   {"op": "replace", "page": 329, "find": "both 2oth-century architecture", "replace": "both 20th-century architecture", "why": "OCR of the old-style figures '20th' (print p. 325)."},
+   {"op": "replace", "page": 329, "find": "zero point froin which", "replace": "zero point from which", "why": "OCR: 'from' read as 'froin' (print p. 325)."},
+   {"op": "replace", "page": 330, "find": "years of the 2oth century", "replace": "years of the 20th century", "why": "OCR of the old-style figures '20th' (print p. 326)."}
+  ],
+  "hodge_aid/080": [
+   {"op": "replace", "page": 339, "find": "Cubism, be shared", "replace": "Cubism, he shared", "why": "OCR: 'he' read as 'be' (print p. 335)."}
+  ],
+  "hodge_aid/081": [
+   {"op": "split", "page": 347, "para": "Dramatic changes From 1920", "at": "From 1920 to 1930", "as": "drop", "then": "box", "title": "Dramatic changes", "why": "A side box whose italic title 'Dramatic changes' was glued to the start of its text; the box is about the United States from 1920 to 1930, not a detail of the painting (print p. 343)."}
+  ],
+  "hodge_aid/083": [
+   {"op": "replace", "page": 355, "find": "from Lbote, Denis, I ngres and", "replace": "from Lhote, Denis, Ingres and", "why": "OCR of two names in the italic call-out (print p. 351: 'she blended influences from Lhote, Denis, Ingres and Picasso')."}
+  ],
+  "hodge_aid/084": [
+   {"op": "split", "page": 359, "para": "The Bauhaus The most", "at": "The most influential art school", "as": "drop", "then": "box", "title": "The Bauhaus", "why": "A side box whose italic title 'The Bauhaus' was glued to the start of its text (print p. 355)."}
+  ],
+  "hodge_aid/086": [
+   {"op": "split", "page": 367, "para": "Meeting Sigmund Freud Dalí", "at": "Dalí relied on the theories", "as": "drop", "then": "box", "title": "Meeting Sigmund Freud", "why": "A side box whose italic title 'Meeting Sigmund Freud' was glued to the start of its text (print p. 363)."}
+  ],
+  "hodge_aid/091": [
+   {"op": "replace", "page": 385, "find": "In the mid 190s,", "replace": "In the mid 1930s,", "why": "OCR dropped a figure of the old-style '1930s' (print p. 381, box 'The Federal Art Project': 'In the mid 1930s, the United States was in the grip of the Great Depression')."},
+   {"op": "replace", "page": 385, "find": "FEDERAL art for schools, hospitals", "replace": "art for schools, hospitals", "why": "'FEDERAL' was read from the poster in the box's picture ('... FEDERAL ART PROJECT') and glued to a line of the box text (print p. 381)."},
+   {"op": "replace", "page": 385, "find": "PROJECT and libraries.", "replace": "and libraries.", "why": "'PROJECT' was read from the poster in the box's picture and glued to the last line of the box text (print p. 381)."},
+   {"op": "join", "page": 385, "para": "In the mid 1930s", "through": "and libraries.", "why": "The box text of 'The Federal Art Project' is one paragraph that the extraction cut in three around the words read from the poster (print p. 381: '... employed artists to create art for schools, hospitals and libraries. The project sustained some 10,000 artists and ran until 1943.')."}
+  ],
+  "hodge_aid/094": [
+   {"op": "split", "page": 399, "para": "Dada Pop art originated", "at": "Pop art originated", "as": "drop", "then": "box", "title": "Dada", "why": "A side box whose italic title was glued to the start of its text (print p. 395)."}
+  ]
+ }
+}

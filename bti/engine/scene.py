@@ -92,16 +92,23 @@ class CompiledShot:
         if self.error is not None:
             raise self.error
         tid = self.shot.get("technique")
+        # A key is read against one still view, shared by the picture and labels.
+        key = next((o for _, o in self.overlays if o.tid == "KEY-01" and o.t0 <= t < o.t1), None)
+        view_time = key.t0 if key is not None else t
         try:
-            f = self.base.render(t)
+            if key is not None and hasattr(self.base, "render_at_camera"):
+                f = self.base.render_at_camera(t, view_time)
+            else:
+                f = self.base.render(view_time)
         except Exception as e:      # noqa: BLE001
             raise render_error(e, self.shot, tid, self.index) from e
         if self.overlays:
             try:
-                view = self.base.view(t)
+                view = self.base.view(view_time)
             except Exception as e:      # noqa: BLE001
                 raise render_error(e, self.shot, tid, self.index) from e
-            for j, o in self.overlays:
+            # Strips stay legible when a dim overlay is active at the same time.
+            for j, o in sorted(self.overlays, key=lambda pair: pair[1].tid in ("X-ANN-01", "X-ANN-02")):
                 try:
                     f = o.apply(f, t, view)
                 except Exception as e:      # noqa: BLE001

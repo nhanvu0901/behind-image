@@ -289,6 +289,8 @@ def quota_message(wait: int | None) -> str:
 
 _AUTH_RE = re.compile(r"not logged in|please run /login|run /login|login required|login expired|invalid api key|oauth token|authentication[_ ]failed|"
                       r"authentication_error|invalid authentication credentials|failed to authenticate|unauthenticated|\b401\b|sign in", re.I)
+_CREDIT_RE = re.compile(r"credit balance(?: is)? too low|credit balance|insufficient credit|out of credit|no credit|"
+                        r"payment required|billing[ _-]?hard[ _-]?limit|billing_error|\b402\b", re.I)
 _LIMIT_RE = re.compile(r"hit your[^.\n]{0,30}limit|usage limit|limit reached|rate[ _-]?limit|too many requests|\b429\b|quota|"
                        r"temporarily limiting|resource_exhausted|exceeded your", re.I)
 _MODEL_RE = re.compile(r"selected model|not a recognized model|model[^.\n]{0,120}(?:not found|does not exist|doesn't exist|may not exist|invalid|unknown|unsupported|not available)|"
@@ -333,6 +335,8 @@ def classify(text: str, events: list[dict] | None = None, api_status=None) -> Pr
         err = _err("config", outdated_message(*old), "claude_outdated")
         err.versions = old
         return err
+    if api_status == 402 or _CREDIT_RE.search(text):
+        return _err("rate_limit", "Tài khoản Claude Code đã hết số dư (credit). Hãy nạp thêm tiền hoặc chọn agent khác.", "claude_credit")
     limited = bool(_LIMIT_RE.search(text)) or api_status == 429
     if not limited and (api_status in (401, 403) or _AUTH_RE.search(text)):
         return _err("auth", LOGIN_HINT, "claude_auth")

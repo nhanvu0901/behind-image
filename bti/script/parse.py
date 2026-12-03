@@ -396,13 +396,13 @@ def _parse_fact_line(line: str, fallback_id: str, res: ParseResult, known_paras:
     return Fact(fid, claim, sources, cert or "likely", conflict)
 
 
-def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = None, *, target_words: int = 2000) -> ParseResult:
+def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = None) -> ParseResult:
     res = ParseResult(False)
     if not text or not text.strip():
         return _fail(res, "The text is empty.", "", "The outline could not be read.")
     known = set(known_paragraph_ids) if known_paragraph_ids else None
     body = _after_marker(text, OUTLINE_RE)
-    thesis, hooks, hook_choice, facts, chapters, target = "", [], None, [], [], None
+    thesis, hooks, hook_choice, facts, chapters = "", [], None, [], []
     notes: list[str] = []
     section, cur, last_key = None, None, None
     fact_n = 0
@@ -442,7 +442,6 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
             continue
         m = re.match(r"^(target words|target|total words)\s*[:=]\s*~?([\d,]+)", low)
         if m:
-            target = int(m.group(2).replace(",", ""))
             continue
         m = re.match(r"^(?:[-*•]\s*)?(?:owner\s+)?notes?\s*:\s*(\S.*)$", low)           # a remark of the model to the owner: kept apart, never part of a fact, a purpose or the narration
         if m:
@@ -500,13 +499,19 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
         chapters[0].role = "cold_open"
     if chapters[-1].role == "chapter" and _norm(chapters[-1].title) in ("closing", "close", "conclusion"):
         chapters[-1].role = "closing"
-    tw = target or sum(c.word_budget for c in chapters) or target_words
-    if any(c.word_budget <= 0 for c in chapters):
-        share = max(1, round(tw / len(chapters)))
-        for c in chapters:
-            if c.word_budget <= 0:
-                c.word_budget = share
-                res.add("warning", "budget_defaulted", f"chapter {c.id} had no budget; set to {share}", chapter=c.id)
+    budgets = [c.word_budget for c in chapters if c.word_budget > 0]
+    share = round(sum(budgets) / len(budgets)) if budgets else 1
+    defaulted = [c for c in chapters if c.word_budget <= 0]
+    for c in defaulted:
+        c.word_budget = share
+    # Keep the ending short without redistributing the removed words.
+    for index, chapter in enumerate(chapters):
+        if chapter.role == "closing":
+            chapter.word_budget = min(chapter.word_budget, 40)
+            if index:
+                chapters[index - 1].word_budget = min(chapters[index - 1].word_budget, 60)
+    for c in defaulted:
+        res.add("warning", "budget_defaulted", f"chapter {c.id} had no budget; set to {c.word_budget}", chapter=c.id)
     if not thesis:
         res.add("warning", "no_thesis", "the outline has no THESIS line")
     if not facts:
@@ -524,7 +529,7 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
             res.add("info", "hook_defaulted", f"no valid HOOK CHOICE; {hook_choice} was chosen")
     elif hook_choice:
         hook_choice = hook_choice.lower()
-    o = Outline(thesis, hooks, hook_choice, chapters, facts, tw, {"kind": "paste", "model": "", "created_at": now_iso()})
+    o = Outline(thesis, hooks, hook_choice, chapters, facts, sum(c.word_budget for c in chapters), {"kind": "paste", "model": "", "created_at": now_iso()})
     o.notes = notes[:MAX_NOTES]
     bad = doc_problem("outline", o.to_dict())            # ids, roles and flags the page would refuse are refused here too
     if bad:

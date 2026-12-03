@@ -32,9 +32,12 @@ def client(clean_settings, tmp_path):
     return TestClient(app)
 
 
+TRACKED = {"ending_card": "claude:claude-sonnet-5-5@high"}      # worker endcard: the ending card's own default in config/agents.json (Sonnet 5.5 High)
+
+
 def test_model_for_defaults(clean_settings):
     for r in ROLES:
-        assert model_for(r) == "agy:gemini-3.8-flash-high"
+        assert model_for(r) == TRACKED.get(r, "agy:gemini-3.8-flash-high")
 
 
 def test_user_settings_override(clean_settings):
@@ -52,11 +55,11 @@ def test_get_settings_api(client):
     assert "roles" in data
     assert "models" in data
     roles = {r["role"]: r for r in data["roles"]}
-    assert len(roles) == 8          # musicstep: music is the eighth role
+    assert len(roles) == 10         # reviewmodel: review is the ninth role; worker endcard: the ending card is the tenth
     for r in ROLES:
         assert r in roles
         assert roles[r]["label"] == ROLE_LABELS[r]
-        assert roles[r]["value"] == "agy:gemini-3.8-flash-high"
+        assert roles[r]["value"] == TRACKED.get(r, "agy:gemini-3.8-flash-high")
         assert roles[r]["source"] == "default"
 
 

@@ -325,7 +325,7 @@ def _metric_marks_on_person(marks: list[dict], person_regs: dict[str, str], tgt:
     }
 
 
-def _metric_name_strips(c: VC._Ctx, picks: dict | None, vis: dict | None, tgt: dict, timing_beats: set[str] | None = None) -> dict:
+def _metric_name_strips(c: VC._Ctx, picks: dict | None, vis: dict | None, tgt: dict, timing_beats: set[str] | None = None, timing: dict | None = None) -> dict:
     catalog = _strip_catalog(picks, vis, timing_beats=timing_beats)
     has_catalog = bool(catalog)
     items: list[dict] = []
@@ -350,7 +350,16 @@ def _metric_name_strips(c: VC._Ctx, picks: dict | None, vis: dict | None, tgt: d
             on_thing: bool | None = None
             if has_catalog:
                 if matched is not None:
-                    if matched.get("strip") is True:
+                    if matched.get("kind") == "thing" and vis is None:
+                        on_thing = True
+                    elif matched.get("kind") == "thing":
+                        from bti.visual.helpers import thing_repeated_later, thing_shown
+                        member = next((x for x in vis.get('cast', []) if x.get('id') == matched.get('id')), {})
+                        moments = [m for m in vis.get('moments', []) if (not shot.get('moment') or shot.get('moment') == m.get('id')) and any(it.get('intro') == matched.get('id') for it in m.get('say', []))]
+                        main = (picks or {}).get('main_asset')
+                        regions = ((picks or {}).get('assets', {}).get(main) or {}).get('regions', {})
+                        on_thing = not any(thing_repeated_later(member, m.get('line'), timing or {}) and thing_shown(m.get('show', {}), member, regions) for m in moments)
+                    elif matched.get("strip") is True:
                         on_thing = False
                     elif matched.get("kind") == "thing":
                         on_thing = True
@@ -409,12 +418,26 @@ def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
         if not asset:
             continue
         dur = sp[1] - sp[0]
+        overlays = c.shots[i].get("overlays") or []
+        named = any((o.get("technique") == "X-ANN-01" and str((o.get("params") or {}).get("text") or "").strip()) or (o.get("technique") == "X-ANN-02" and str((o.get("params") or {}).get("title") or "").strip()) for o in overlays)
+        shot = c.shots[i]
+        if shot.get("technique") == "MAP-01":
+            named = any(str(place.get("name") or "").strip() for place in (shot.get("params") or {}).get("places", []))
+        missing_count = int(not bool(named))
+        if shot.get("technique") == "LAY-01":
+            missing_count = sum(
+                1 for side in ("left", "right")
+                if (shot.get("slots") or {}).get(side, {}).get("asset") not in (None, main)
+                and not str((shot.get("params") or {}).get("caption_" + side) or "").strip()
+            )
         items.append({
             "shot": c.sid(i),
             "time": round(sp[0], 2),
             "end": round(sp[1], 2),
             "duration": round(dur, 2),
             "asset": asset,
+            "unnamed": missing_count > 0,
+            "unnamed_count": missing_count,
             "under_3s": dur < min_s - 1e-6,
         })
     total_borrowed = sum(x["duration"] for x in items)
@@ -431,7 +454,8 @@ def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
         gaps.append((end_t - cursor, cursor, end_t))
     longest, g0, g1 = max(gaps, key=lambda g: g[0]) if gaps else (0.0, 0.0, 0.0)
     under_3s = [it for it in items if it["under_3s"]]
-    ok = (len(under_3s) == 0) and (longest <= max_gap_s)
+    unnamed = sum(it["unnamed_count"] for it in items)
+    ok = (len(under_3s) == 0) and (longest <= max_gap_s) and unnamed == 0
     return {
         "key": "borrowed_pictures",
         "value": {
@@ -442,8 +466,9 @@ def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
             "longest_gap_from": round(g0, 1),
             "longest_gap_to": round(g1, 1),
             "under_3s_count": len(under_3s),
+            "unnamed_count": unnamed,
         },
-        "target": {"min_s": min_s, "max_gap_s": max_gap_s, "under_3s": 0},
+        "target": {"min_s": min_s, "max_gap_s": max_gap_s, "under_3s": 0, "unnamed": 0},
         "ok": ok,
         "items": items,
     }
@@ -472,6 +497,35 @@ def _metric_short_shots(c: VC._Ctx, tgt: dict) -> dict:
         "ok": len(items) <= max_n,
         "items": items,
     }
+
+
+def _camera_motion_metrics(c: VC._Ctx, main: str | None) -> list[dict]:
+    """Two rows with target 0 (worker camcalm): shots on the main painting whose camera turns back on itself, and
+    neighbouring shots on it that show mostly the same view (one rule with the composer and the review:
+    `bti.engine.camera_motion`). A program shot (opening, card, channel identity) or another picture ends a run."""
+    from bti.engine.camera_motion import turn_backs, mean_pose, same_view
+    asset = c.assets.get(main) or {}
+    width, height = asset.get("width"), asset.get("height")
+    specs = getattr(c, "specs", None) or [None] * len(c.shots)
+    bundle = getattr(c, "bundle", None)
+    spans = getattr(c, "spans", None) or [None] * len(c.shots)
+    reversals, repeated = [], []
+    previous = None
+    for i, shot in enumerate(c.shots):
+        keys = (shot.get("params") or {}).get("camera") or []
+        if (c.primary(i) != main or not keys
+                or VC.is_program_shot(shot, specs[i], bundle.style if bundle is not None else None)):
+            previous = None
+            continue
+        row = {"shot": c.sid(i), "time": round(spans[i][0], 2) if spans[i] else None}
+        if any(v["count"] for v in turn_backs(keys).values()):
+            reversals.append(row)
+        current = mean_pose(keys)
+        if previous and current and width and height and same_view(previous, current, width, height)[0]:
+            repeated.append(row)
+        previous = current
+    return [{"key": key, "value": len(items), "target": 0, "ok": not items, "items": items}
+            for key, items in (("camera_turn_backs", reversals), ("camera_repeated_views", repeated))]
 
 
 def _metric_repeated_regions(c: VC._Ctx, main: str | None, vis: dict | None, tgt: dict, timing_beats: set[str] | None = None) -> dict:
@@ -708,7 +762,7 @@ def compute_metrics(
         _metric_marks_per_min(marks, ctx.total, tgt),
         _metric_biggest_mark(marks, tgt),
         _metric_marks_on_person(marks, person_regs, tgt),
-        _metric_name_strips(ctx, picks, visual, tgt, timing_beats=timing_beats or None),
+        _metric_name_strips(ctx, picks, visual, tgt, timing_beats=timing_beats or None, timing=timing),
         _metric_borrowed_pictures(ctx, main, tgt),
         _metric_short_shots(ctx, tgt),
         _metric_repeated_regions(ctx, main, visual, tgt, timing_beats=timing_beats or None),
@@ -717,6 +771,7 @@ def compute_metrics(
         _metric_loudness(audio, tgt),
         _metric_pause_vs_speech(audio, tgt),
     ]
+    metrics.extend(_camera_motion_metrics(ctx, main))
     if visual is not None:
         from .pointer import pointer_metrics
         metrics.extend(pointer_metrics(sb, visual, timing or {}, picks or {}))

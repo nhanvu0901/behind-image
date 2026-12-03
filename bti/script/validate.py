@@ -29,6 +29,16 @@ MARKUP = [
     (re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+\S"), "a list marker"),
     (re.compile(r"\|"), "a table bar"),
 ]
+NARRATOR_I = re.compile(r"\b(?:I(?:['’](?:m|ve))?|my|me)\b", re.I)
+NON_CONCLUSIONS = (
+    r"i\s+cannot\s+decide", r"i\s+can['’]t\s+decide",
+    r"i\s+am\s+not\s+sure", r"i['’]m\s+not\s+sure",
+    r"i\s+cannot\s+tell", r"i\s+do\s+not\s+know",
+    r"i\s+don['’]t\s+know", r"does\s+not\s+tell\s+me",
+    r"cannot\s+make\s+up\s+my\s+mind",
+)
+NON_CONCLUSION_RE = re.compile(r"\b(?:" + "|".join(NON_CONCLUSIONS) + r")\b", re.I)
+
 SPOKEN_CHARS = re.compile(r"[;:()—–…]|\.\.\.")
 
 
@@ -43,7 +53,8 @@ def markup_in(text: str) -> str | None:
     return None
 
 
-def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
+def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = None) -> list[dict]:
+    """`card` (worker endcard): the painting's ending card current for these sources (bti/script/endcard.py), for the warning `closing_on_do_not_use`."""
     out: list[dict] = []
     if not o.thesis.strip():
         out.append(issue("error", "no_thesis", "The thesis is empty: write the one question this video answers."))
@@ -54,8 +65,8 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
     if ground is None:
         level = "warning" if o.approved_fresh() else "error"
         out.append(issue(level, "ground_missing", "The second chapter must be the ground chapter."))
-    elif o.target_words > 0 and not GROUND_TOLERANCE[0] <= ground.word_budget / o.target_words <= GROUND_TOLERANCE[1]:
-        out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} words of the {o.target_words} target; use {GROUND_TOLERANCE[0]:.0%}–{GROUND_TOLERANCE[1]:.0%}.", chapter=ground.id))
+    elif o.budget_total > 0 and not GROUND_TOLERANCE[0] <= ground.word_budget / o.budget_total <= GROUND_TOLERANCE[1]:
+        out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} of the outline’s {o.budget_total} words; use {GROUND_TOLERANCE[0]:.0%}–{GROUND_TOLERANCE[1]:.0%}.", chapter=ground.id))
     cold = next((c for c in o.chapters if c.role == "cold_open"), None)
     for fid in sorted(set(cold.facts) if cold else set()):
         other = [(i, c) for i, c in enumerate(o.chapters) if c is not cold and fid in c.facts]
@@ -75,6 +86,23 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
     if len(set(fids)) != len(fids):
         out.append(issue("error", "duplicate_fact", "Two facts share an id."))
     known_f = set(fids)
+    views = {f.id for f in o.facts if f.certainty == "view"}
+    if not views:
+        out.append(issue("info", "views_none", "The fact table has no views; the narration will have no narrator I."))
+    for c in o.chapters:
+        if c.role in ("cold_open", "ground"):
+            for fid in sorted(views.intersection(c.facts)):
+                out.append(issue("warning", "view_in_ground", f"View {fid} is listed in {c.id}; keep views out of the cold open and ground.", fact=fid, chapter=c.id))
+    closing = next((c for c in o.chapters if c.role == "closing"), None)
+    if views and closing and not views.intersection(closing.facts):
+        out.append(issue("warning", "closing_no_view", "The closing has no view in its FACTS; keep one view for it.", chapter=closing.id))
+    if closing:
+        idx = o.chapters.index(closing)
+        if closing.word_budget > 40:
+            out.append(issue("warning", "closing_budget_high", "Keep the closing budget at most 40 words.", chapter=closing.id))
+        if idx and o.chapters[idx - 1].word_budget > 60:
+            answer = o.chapters[idx - 1]
+            out.append(issue("warning", "answer_budget_high", "Keep the answer budget at most 60 words.", chapter=answer.id))
     active_paras: set[str] = set()
     excluded_paras: set[str] = set()
     if brief and "sources" in brief:
@@ -127,11 +155,13 @@ def validate_outline(o: Outline, brief: dict | None = None) -> list[dict]:
             out.append(issue("warning", "fact_unused", f"Fact {f.id} is not used by any chapter.", fact=f.id))
     if o.hook_options and o.hook_choice not in {h.id for h in o.hook_options}:
         out.append(issue("warning", "no_hook_choice", "No hook option is chosen."))
-    total = sum(c.word_budget for c in o.chapters)
-    if o.target_words and total and abs(total - o.target_words) > 0.15 * o.target_words:
-        out.append(issue("warning", "budget_sum", f"The chapter budgets add up to {total} words; the target is {o.target_words}."))
+    if o.chapters and o.budget_total < 900:
+        out.append(issue("warning", "outline_short", f"The chapter budgets add up to {o.budget_total} words, below the usual minimum of about 900.", words=o.budget_total))
     for i, note in enumerate(o.notes, 1):
         out.append(issue("warning", "outline_note", f"Note for the owner: {note}", note=i))
+    if card:
+        from .endcard import outline_issues
+        out.extend(outline_issues(o, card))
     return out
 
 
@@ -244,7 +274,8 @@ def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict
     return out
 
 
-def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None) -> list[dict]:
+def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None, card: dict | None = None) -> list[dict]:
+    """`card` (worker endcard): the painting's ending card current for these sources, for the warning `close_on_do_not_use`."""
     out: list[dict] = []
     gate = outline_gate(outline)
     if gate:
@@ -313,16 +344,19 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                 for f in b.facts:
                     if f not in known:
                         out.append(issue("warning", "unknown_fact", f"Beat {b.id} cites fact {f}, which is not in the outline.", **where))
-    out.extend(voice_issues(n))
+    out.extend(voice_issues(n, outline))
     out.extend(repetition_issues(n, brief))
     out.extend(ground_repetition_issues(n, outline))
-    target = outline.target_words if outline else 0
+    if card:                                    # worker endcard
+        from .endcard import narration_issues
+        out.extend(narration_issues(n, outline, card))
+    target = st["target_words"]
     if target:
         ratio = st["words"] / target
         if ratio < 0.70:
-            out.append(issue("error", "words_under", f"Only {st['words']} words, under 70% of the target {target}."))
+            out.append(issue("error", "words_under", f"Only {st['words']} words, under 70% of the outline’s {target} words."))
         elif abs(ratio - 1) > 0.15:
-            out.append(issue("warning", "words_off_target", f"{st['words']} words; the target is {target} (more than 15% away)."))
+            out.append(issue("warning", "words_off_target", f"{st['words']} words; the outline budgets {target} words (more than 15% away)."))
     for ch in st["chapters"]:
         if ch["budget"] and ch["id"] in have and ch["words"] and abs(ch["words"] / ch["budget"] - 1) > 0.30:
             out.append(issue("warning", "chapter_off_budget", f"Chapter {ch['id']} {ch['title']} has {ch['words']} words; its budget is {ch['budget']} (more than 30% away).", chapter=ch["id"]))
@@ -385,7 +419,7 @@ def blocking(issues: list[dict]) -> list[dict]:
     return [i for i in issues if i["level"] == "error"]
 
 # narrcheck: observational measures; these never block approval or automatic runs.
-def voice_issues(n: Narration) -> list[dict]:
+def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     from .stats import LEDGER_RE, WORD_RE, voice_counts
     rows = [(c, b, s) for c in n.chapters for b in c.beats for s in sentences(b.text)]
     out = []
@@ -399,8 +433,74 @@ def voice_issues(n: Narration) -> list[dict]:
             if count:
                 add('softener_density', c, b, s, f'{soft * 1000 / total:.1f} softeners per 1000 words; remove unnecessary hedges and state supported facts plainly.', count=count)
     so = [(c,b,s) for c,b,s in rows if re.match(r'^\W*so\b', s, re.I)]
-    beliefs = [(c,b,s) for c,b,s in rows if re.search(r'\b(?:i (?:think|believe|suspect)|we (?:think|believe|lean)|in our view)\b', s, re.I)]
-    belief_chapters = {c.id for c,b,s in beliefs}
+    # Count sentences, not occurrences, and discard quoted speech before splitting.
+    spoken = (cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
+              for c in n.chapters for b in c.beats)
+    i_sentences = sum(bool(NARRATOR_I.search(s)) for text in spoken for s in sentences(text))
+    views = {f.id for f in outline.facts if f.certainty == "view"} if outline else set()
+    listed_views = views.intersection(fid for c in outline.chapters for fid in c.facts) if outline else set()
+    minimum = min(3, len(listed_views))
+    if i_sentences < minimum and rows:
+        c, b, s = rows[0]
+        add('i_too_few', c, b, s, f'Only {i_sentences} sentences use the narrator’s I; use I for the {minimum} available views.', count=i_sentences, minimum=minimum)
+    for index, c in enumerate(n.chapters):
+        if c.role != 'closing' or not c.beats:
+            continue
+        text = ' '.join(b.text or '' for b in c.beats)
+        words = count_words(text)
+        parts = sentences(text)
+        if words > 40 or len(parts) > 2 or (parts and count_words(parts[-1]) > 25) or re.search(r'\b\d{4}\b', text):
+            add('closing_too_long', c, c.beats[0], text, 'Make the close one or two sentences, at most forty words, with the last sentence at most twenty-five words; say the view as I or as a plain statement, with no recap or new history.', words=words)
+        if index:
+            answer = n.chapters[index - 1]
+            answer_text = ' '.join(b.text or '' for b in answer.beats)
+            answer_words = count_words(answer_text)
+            if answer_words > 60 and answer.beats:
+                add('answer_too_long', answer, answer.beats[0], answer_text, 'Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again.', words=answer_words)
+            ending_words = answer_words + words
+            if ending_words > 100:
+                add('ending_too_long', c, c.beats[0], text, 'Keep the answer and close together to 70 to 100 words.', words=ending_words)
+            elif ending_words >= 70:
+                out.append(issue('info', 'ending_length', f'The answer and close have {ending_words} words.', chapter=c.id, words=ending_words))
+    for c in n.chapters:
+        for b in c.beats:
+            unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
+            for s in sentences(unquoted):
+                if not NARRATOR_I.search(s):
+                    continue
+                if outline is not None and not views.intersection(b.facts):
+                    add('i_without_view', c, b, s, 'This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I.')
+                if c.role == 'ground':
+                    add('i_in_ground', c, b, s, 'The ground is record: tell it plainly, without I.')
+                if NON_CONCLUSION_RE.search(s):
+                    add('i_concludes_nothing', c, b, s, 'Make the narrator’s I say something that reaches a conclusion.')
+    if outline is not None:
+        for chapter in outline.chapters:
+            used_views = set()
+            narrated = n.chapter(chapter.id)
+            if narrated:
+                for b in narrated.beats:
+                    used_views.update(views.intersection(b.facts))
+            for fid in sorted(views.intersection(chapter.facts) - used_views):
+                out.append(issue('info', 'view_unused', f'View {fid} is listed in {chapter.id} but no beat there cites it.', fact=fid, chapter=chapter.id))
+    # Match only the explicit forms; leave sentence-to-fact certainty mapping alone,
+    # since a beat can contain multiple sentences and multiple cited facts.
+    bookish = re.compile(r"\b(?:I\s+read\s+(?:this\b|[^.!?]+?\s+as\b)|my\s+reading|one\s+reads|I\s+interpret|I\s+would\s+argue|I['’]d\s+argue|I\s+contend|arguably|it\s+can\s+be\s+argued|in\s+my\s+reading)\b", re.I)
+    form = re.compile(r"^\W*(I think|I believe|to me|for me|I['’]d say|this shows|it looks like|it looks as if|this can be seen as|you could take it as|what it does is)\b", re.I)
+    form_counts = {}
+    for c in n.chapters:
+        for b in c.beats:
+            unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
+            for s in sentences(unquoted):
+                if bookish.search(s):
+                    add('i_bookish', c, b, s, 'Rewrite only this beat in the way a person talks.')
+                match = form.match(s)
+                if match and (outline is None or views.intersection(b.facts)):
+                    opening = match.group(1).lower().replace('’', "'")
+                    form_counts[opening] = form_counts.get(opening, 0) + 1
+                    count = form_counts[opening]
+                    if count > 3:
+                        add('view_form_repeated', c, b, s, f'The opening {opening!r} occurs {count} times; rewrite this beat using another allowed form.', form=opening, count=count)
     prompt_runs = _instruction_runs()
     for c,b,s in rows:
         count = voice_counts(s)[0]
@@ -423,16 +523,14 @@ def voice_issues(n: Narration) -> list[dict]:
             add('instruction_echo', c,b,s, 'Rewrite the borrowed instruction in fresh words.', found=' '.join(words[a:z]))
         if (len(so) > 4 and (c,b,s) in so) or re.match(r'^\W*or\b', s, re.I):
             add('opener_repeated', c,b,s, 'Vary sentence openings; do not start with Or.')
-        if len(belief_chapters) > 1 and (c,b,s) in beliefs:
-            add('belief_twice', c,b,s, 'State the narrator’s belief in only one chapter.')
-        clauses = s.split(',')
-        if c.role == 'cold_open' and len(clauses) >= 3 and (sum(count_words(x) < 7 for x in clauses) >= 3 or sum(count_words(x) <= WORDS_PER_THING for x in clauses) >= 2):
-            add('too_many_things', c,b,s, 'Give each visible thing enough time, in separate sentences.')
     for c in n.chapters:
+        thin = sum(len(sentences(b.text)) == 1 and count_words(b.text) < 14 for b in c.beats)
+        if thin * 2 > len(c.beats):
+            out.append(issue('warning', 'beats_too_thin', f'{c.id}: {thin} of {len(c.beats)} beats are single sentences under 14 words.', chapter=c.id, count=thin, total=len(c.beats)))
         for b in c.beats:
             parts = [part.strip() for item in b.show for part in item.split(';') if part.strip()]
             if len(parts) > len(sentences(b.text)) and count_words(b.text) < WORDS_PER_THING * len(parts):
-                add('too_many_things', c,b,b.text, 'Give the pictured things more time or simplify the show hints.', parts=len(parts))
+                add('too_many_things', c,b,b.text, 'Name fewer things in this beat, or give each a sentence that says something about it.', parts=len(parts))
     return out
 
 

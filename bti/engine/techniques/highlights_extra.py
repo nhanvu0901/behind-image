@@ -24,6 +24,7 @@ from . import _t2_common as C
 from ._t2_common import numbered_slots, slot_key, soft_region
 
 SLIDE_DIRS = ["left", "right", "top", "bottom", "none"]
+MIN_SURROUND_LIGHT = 18.0
 
 
 def _defaults(spec):
@@ -142,7 +143,14 @@ class DimIsolateRestore(OverlayRenderer):
             return f
         sx, sy = view.to_screen(*self.ctx.point(p["at"], view.asset_key))
         m = soft_region(self.ctx.h, self.ctx.w, sx, sy, float(p["rx"]) * view.z, float(p["ry"]) * view.z, p["shape"], float(p["feather"]))
-        return f * (1 - (1 - float(p["surround_floor"])) * m * a)
+        surround = m[:, :, 0] > 0.95
+        if surround.any():
+            sample = f[surround].mean(axis=0)
+            light = float(sample[0] * 0.114 + sample[1] * 0.587 + sample[2] * 0.299)
+            floor = min(1.0, max(float(p["surround_floor"]), MIN_SURROUND_LIGHT / max(light, 1e-6)))
+        else:
+            floor = float(p["surround_floor"])
+        return f * (1 - (1 - floor) * m * a)
 
     @classmethod
     def default_params(cls, tid, spec, context, bundle):

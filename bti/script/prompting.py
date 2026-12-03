@@ -56,7 +56,7 @@ def render_outline(o: Outline) -> str:
     for c in o.chapters:
         L += [f"## {c.id} {c.title}", f"ROLE: {c.role}", f"CARD: {'yes' if c.card else 'no'}", f"BUDGET: {c.word_budget}",
               f"PURPOSE: {c.purpose}", f"FACTS: {', '.join(c.facts)}", f"SHOW: {'; '.join(c.show)}", ""]
-    L.append(f"TARGET WORDS: {o.target_words}")
+    L.append(f"TARGET WORDS: {o.budget_total}")
     return "\n".join(L)
 
 
@@ -93,19 +93,33 @@ def _notes(notes: str, opt_notes: str = "") -> str:
     return f"OWNER NOTES FOR THIS RUN (follow them; they override your taste)\n{n}" if n else ""
 
 
+_CARD_AUTO = object()
+
+
 def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str] | None = None,
                  narration: Narration | None = None, outline: Outline | None = None, brief: dict | None = None,
-                 retry_message: str | None = None, cut_message: str | None = None, wps: float = WPS_DEFAULT, root: Path | None = None) -> dict:
+                 retry_message: str | None = None, cut_message: str | None = None, wps: float = WPS_DEFAULT, root: Path | None = None,
+                 ending_card=_CARD_AUTO) -> dict:
     """-> {"system", "user", "text"}; `text` is `user` (what the owner pastes into another chat). `retry_message` is the validator's sentence for a second try
-    of an answer that could not be used; `cut_message` (made by `cut_note()`) is the note of the rewrite of a chapter that is over its budget."""
+    of an answer that could not be used; `cut_message` (made by `cut_note()`) is the note of the rewrite of a chapter that is over its budget.
+    `ending_card` (worker endcard): the ending card of the painting (bti/script/endcard.py), None for none; left out, the card current for the project is used,
+    so the "copy prompt" text and the text sent to a model stay the same. The outline gets it after the sources (the ENDING CARD block); a script
+    prompt gets it in its task only when it writes the answer chapter or the closing chapter."""
     brief = brief or build_brief(pdir)
+    if ending_card is _CARD_AUTO:
+        from . import endcard
+        ending_card = endcard.current(pdir, brief)
     opts = load_options(pdir)
-    target = outline.target_words if outline else opts["target_words"]
+    if phase == "outline" and opts["target_words"] is not None:
+        notes = f"The owner asks for about {opts['target_words']} words.\n{notes}"
     limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING)}           # the one sentence limit, said by the templates through these words
-    vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(target), "WORDS_PER_SECOND": str(wps), **limits,
+    vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
             "NOTES": _notes(notes, opts["notes"]), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
     if phase == "outline":
         vals["FORMAT_OUTLINE"] = _format_section("outline", root)
+        if ending_card:                     # worker endcard: "When an ENDING CARD is given below the sources" (prompts/outline.md, point 6)
+            from . import endcard
+            vals["BRIEF"] += "\n\n" + endcard.render_for_outline(ending_card)
         text = _fill(_read("outline.md", root), vals)
     elif phase == "script":
         if outline is None:
@@ -126,6 +140,11 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
         else:
             task = "Write ONLY the chapters listed here. Do not write the others.\n"
         vals["TASK"] = f"{task}{budgets}\nChapters to write now: {', '.join(want)}"
+        if ending_card:                     # worker endcard: the answer and the closing chapters only (prompts/rules_voice.md, THE ENDING CARD)
+            from . import endcard
+            ans, clo = endcard.answer_and_closing(outline)
+            if (ans and ans in want) or (clo and clo in want):
+                vals["TASK"] += "\n\n" + endcard.render_for_narration(ending_card, outline.thesis, ans if ans in want else None, clo if clo in want else None)
         text = _fill(_read("script.md", root), vals)
     else:
         raise PromptError(f"unknown phase {phase!r}")

@@ -845,7 +845,7 @@ OUTSIDE_SMALL_SHARE = 0.8               # ... and drawn at no less than this sha
 SMALL_PICTURE_PX = 1000                 # a picture whose long side is under this is never enlarged beyond SMALL_PICTURE_MAX_ZOOM
 SMALL_PICTURE_MAX_ZOOM = 2.0
 OVERLAP_MIN_S = 1.0                     # a device belongs to a beat when they share at least this long (or half of the device, when it is shorter)
-MIN_ITEMS = {"MAP-01": ("places", 2), "TIME-01": ("items", 3), "KEY-01": ("labels", 3), "TREE-01": ("nodes", 3)}
+MIN_ITEMS = {"MAP-01": ("places", 2), "TIME-01": ("items", 3), "KEY-01": ("labels", 2), "TREE-01": ("nodes", 3)}
 
 # --- boxcam: one frame rule for a region of the main painting, and the two framing checks
 FRAME_FILL = 0.62                       # a region fills this share of the frame's width or height (whichever is reached first)
@@ -1105,7 +1105,7 @@ def _outside_small(c: _Ctx) -> list[dict]:
 
 CATALOGUE_ISSUES = {
     "device_wrong_kind": "A device (MAP-01, TIME-01, NUM-01, DOC-01, AN-03, AN-06, TREE-01, LAY-01, X-CMP-01) on a line whose `kinds` (picks.json) do not call for it (warning). Judged only on lines that carry kinds. args: shot, overlay, technique, beats, kinds, needs.",
-    "device_too_little": "A device with too little to show: MAP-01 with fewer than two places and no route, TIME-01 with fewer than three items, KEY-01 with fewer than three labels, TREE-01 with fewer than three people (warning). Judged only on lines that carry kinds. args: shot, overlay, technique, count, min, items, beats.",
+    "device_too_little": "A device with too little to show: MAP-01 with fewer than two places and no route, TIME-01 with fewer than three items, KEY-01 with fewer than two labels, TREE-01 with fewer than three people (warning). Judged only on lines that carry kinds. args: shot, overlay, technique, count, min, items, beats.",
     "outside_on_painting": ("A line of kind `outside` whose outside picture (a `context`, `document` or `video` item of its picks) is on screen for less than 45% of the line, or for less than 25% when the line has two kinds "
                             "(the picture comes when the sentence reaches the thing), or in both cases for less than 3.5 seconds (the whole line when it is shorter) (warning). "
                             "args: beat, shot, assets, seconds, beat_seconds, share, limit (the share this line needs), min_seconds, needed_seconds."),
@@ -1250,7 +1250,7 @@ def _small_detail_not_lit(c):
                         from .techniques.explain_over import plan_label_times
                         pp = {**c.bundle.param_defaults(tid), **p}
                         labels = [dict(v, at=_resolved_at(c, v.get("at"), span[0])) for v in pp.get("labels", []) if isinstance(v,dict)]
-                        starts = plan_label_times(labels, span[0], span[1]-span[0], float(pp.get("fade_s",.3)), float(pp.get("leave_s",.5)))
+                        starts = plan_label_times(labels, span[0], span[1]-span[0], float(pp.get("fade_s",.3)), float(pp.get("leave_s",.5)), spoken_timing=pp.get("spoken_timing", False))
                         refs = [v.get("ref") for v, at in zip(labels, starts) if span[0] + at < row["t1"] and span[1] > row["t0"]]
                     else:
                         refs = [p.get("at")]
@@ -1288,8 +1288,9 @@ def _text_windows(c, tid, p, span, spec):
     dur=t1-t0
     if tid == "KEY-01":
         labels=[dict(it,at=_resolved_at(c,it.get("at"),t0)) for it in p.get("labels",[]) if isinstance(it,dict)]
-        fade=float(p.get("fade_s",.3)); leave=float(p.get("leave_s",.5))
-        for it, at in zip(labels,plan_label_times(labels,t0,dur,fade,leave)):
+        fade=float(p.get("fade_s",.3)); spoken = p.get("spoken_timing", False)
+        leave=0.0 if spoken else float(p.get("leave_s",.5))
+        for it, at in zip(labels,plan_label_times(labels,t0,dur,fade,leave,spoken_timing=spoken)):
             yield str(it.get("text", "")), max(0.0,dur-leave-at-fade)
         return
     fadein=float(p.get("pop_in_s",p.get("fade_in_s",0)) or 0)
@@ -1351,50 +1352,68 @@ def _text_windows(c, tid, p, span, spec):
         yield text,max(0.0,dur-end_fade-start)
 
 
-def _label_chains(c):
-    """Contiguous seamless `ID-LABEL-01` chains crossing shot boundaries without a fade between pieces."""
-    rows=[]
+def _label_chains(c, tid="ID-LABEL-01"):
+    """Contiguous seamless `ID-LABEL-01` or `X-ANN-01` chains crossing shot boundaries without a fade between pieces."""
+    rows = []
     for i, shot in enumerate(c.shots):
-        sp=c.spans[i]
-        if not sp: continue
-        for j,ov in enumerate(shot.get("overlays") or []):
-            if ov.get("technique") != "ID-LABEL-01": continue
-            span=_overlay_span(c,ov,sp)
+        sp = c.spans[i]
+        if not sp:
+            continue
+        for j, ov in enumerate(shot.get("overlays") or []):
+            if ov.get("technique") != tid:
+                continue
+            span = _overlay_span(c, ov, sp)
             if span:
-                p={**c.bundle.param_defaults("ID-LABEL-01"),**(ov.get("params") or {})}
-                rows.append((i,j,ov,p,span,sp))
-    chains=[]; cur=[]
+                p = {**c.bundle.param_defaults(tid), **(ov.get("params") or {})}
+                rows.append((i, j, ov, p, span, sp))
+    key_fn = (lambda p: (p.get("title"), p.get("artist_year"))) if tid == "ID-LABEL-01" else (lambda p: (p.get("text"), p.get("sub")))
+    in_key = "fade_in_s" if tid == "ID-LABEL-01" else "pop_in_s"
+    chains = []
+    cur = []
     for row in rows:
         if cur:
-            pi,_,_,pp,pspan,psp=cur[-1]; ni,_,_,np_,nspan,nsp=row
-            same=(pp.get("title"),pp.get("artist_year")) == (np_.get("title"),np_.get("artist_year"))
-            abut=(ni > pi and abs(pspan[1]-psp[1]) <= 0.01 and abs(nspan[0]-nsp[0]) <= 0.01 and abs(nspan[0]-pspan[1]) <= 0.01)
-            no_blink=float(pp.get("fade_out_s",0.5) or 0) <= 1e-6 and float(np_.get("fade_in_s",0.5) or 0) <= 1e-6
+            pi, _, _, pp, pspan, psp = cur[-1]
+            ni, _, _, np_, nspan, nsp = row
+            same = key_fn(pp) == key_fn(np_)
+            abut = (ni > pi and abs(pspan[1] - psp[1]) <= 0.01 and abs(nspan[0] - nsp[0]) <= 0.01 and abs(nspan[0] - pspan[1]) <= 0.01)
+            no_blink = float(pp.get("fade_out_s", 0.5) or 0) <= 1e-6 and float(np_.get(in_key, 0.5) or 0) <= 1e-6
             if same and abut and no_blink:
                 cur.append(row)
                 continue
-        if len(cur) >= 2: chains.append(cur)
-        cur=[row]
-    if len(cur) >= 2: chains.append(cur)
+        if len(cur) >= 2:
+            chains.append(cur)
+        cur = [row]
+    if len(cur) >= 2:
+        chains.append(cur)
     return chains
 
 
 def _text_too_brief(c):
     from .techniques.explain_over import min_read_seconds
-    out=[]
-    handled=set()
-    for ch in _label_chains(c):
-        handled.update((r[0],r[1]) for r in ch)
-        i0,j0,ov0,p0,sp0,_=ch[0]; _,_,_,pm,spm,_=ch[-1]
-        d0=sp0[1]-sp0[0]; dm=spm[1]-spm[0]
-        fi=float(p0.get("fade_in_s",0) or 0)*min(1.0,d0/float(p0.get("nominal_s") or d0))
-        fo=float(pm.get("fade_out_s",0) or 0)*min(1.0,dm/float(pm.get("nominal_s") or dm))
-        got=max(0.0,(spm[1]-sp0[0])-fi-fo)
-        for text in (str(p0.get("title") or ""), str(p0.get("artist_year") or "")):
-            if not text.strip(): continue
-            need=min_read_seconds(text)
-            if got+1e-6 < need:
-                out.append(_issue("text_too_brief", "shots[%d].overlays[%d]" % (i0,j0), "Text %r is fully visible for %.2f s but needs %.2f s." % (text,got,need), shot=c.sid(i0),overlay=ov0.get("id"),text=text,seconds=_r(got,2),needed=_r(need,2)))
+    out = []
+    handled = set()
+    for tid in ("ID-LABEL-01", "X-ANN-01"):
+        in_key = "fade_in_s" if tid == "ID-LABEL-01" else "pop_in_s"
+        fields = ("title", "artist_year") if tid == "ID-LABEL-01" else ("text", "sub")
+        for ch in _label_chains(c, tid):
+            handled.update((r[0], r[1]) for r in ch)
+            i0, j0, ov0, p0, sp0, _ = ch[0]
+            _, _, _, pm, spm, _ = ch[-1]
+            if tid == "ID-LABEL-01":
+                d0 = sp0[1] - sp0[0]
+                dm = spm[1] - spm[0]
+                fi = float(p0.get(in_key, 0) or 0) * min(1.0, d0 / float(p0.get("nominal_s") or d0))
+                fo = float(pm.get("fade_out_s", 0) or 0) * min(1.0, dm / float(pm.get("nominal_s") or dm))
+            else:
+                fi = float(p0.get(in_key, 0) or 0)
+                fo = float(pm.get("fade_out_s", 0) or 0)
+            got = max(0.0, (spm[1] - sp0[0]) - fi - fo)
+            for text in (str(p0.get(fields[0]) or ""), str(p0.get(fields[1]) or "")):
+                if not text.strip():
+                    continue
+                need = min_read_seconds(text)
+                if got + 1e-6 < need:
+                    out.append(_issue("text_too_brief", "shots[%d].overlays[%d]" % (i0, j0), "Text %r is fully visible for %.2f s but needs %.2f s." % (text, got, need), shot=c.sid(i0), overlay=ov0.get("id"), text=text, seconds=_r(got, 2), needed=_r(need, 2)))
     for i, shot in enumerate(c.shots):
         sp=c.spans[i]
         if not sp: continue

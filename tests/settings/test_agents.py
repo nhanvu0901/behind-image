@@ -60,10 +60,14 @@ def test_the_tracked_file_is_the_contract():
                                                            ("argon", "Gemini Orchestrator Argon", "agy:gemini-pro-orchestrator-g1-pro"),
                                                            ("opusmed", "Opus 5.5 Medium", "claude:claude-opus-5-5@medium"),
                                                            ("opusapi", "Opus 5.5 High · API key", "claudeapi:claude-opus-5-5@high"),
-                                                           ("opusmedapi", "Opus 5.5 Medium · API key", "claudeapi:claude-opus-5-5@medium")]
+                                                           ("opusmedapi", "Opus 5.5 Medium · API key", "claudeapi:claude-opus-5-5@medium"),
+                                                           ("neon", "Gemini Orchestrator Neon", "agy:gemini-pro-orchestrator-neon"),
+                                                           ("sonnet", "Sonnet 5.5 High", "claude:claude-sonnet-5-5@high")]      # worker endcard
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
-                                                        "storyboard": ["draft", "edit.fast", "edit.deep"], "music": ["music"]}
-    assert c.step_of("edit.deep") == "storyboard" and c.step_of("library.restore") is None
+                                                        "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
+                                                        "ending_card": ["ending_card"]}                                                    # worker endcard
+    assert c.step_defaults == (("ending_card", "sonnet"),) and c.step_default("ending_card") == "sonnet" and c.step_default("script") is None
+    assert c.step_of("edit.deep") == "storyboard" and c.step_of("review") == "review" and c.step_of("library.restore") is None
 
 
 def test_an_environment_variable_replaces_the_file(mock_agents):
@@ -356,3 +360,76 @@ def test_availability_never_raises(monkeypatch):
     monkeypatch.setattr(models_mod, "agy_models", lambda refresh=False: (_ for _ in ()).throw(RuntimeError("boom")))
     a = {x["id"]: x for x in AG.public_agents()["agents"]}
     assert a["gemini"]["available"] is False and a["gemini"]["reason_code"] == "unreadable"
+
+
+def test_review_step_falls_back_to_picks_when_unset(proj, settings_file):
+    choose(proj, steps={"picks": "opus"})
+    r_review = AG.model_for_project(proj, "review")
+    assert (r_review.agent_id, r_review.model, r_review.source) == ("opus", OPUS_MODEL, "project")
+    choose(proj, steps={"picks": "opus", "review": "neon"})
+    r_neon = AG.model_for_project(proj, "review")
+    assert (r_neon.agent_id, r_neon.model, r_neon.source) == ("neon", "agy:gemini-pro-orchestrator-neon", "step")
+    assert AG.model_for_project(proj, "picks").agent_id == "opus"
+    choose(proj, agent="argon")
+    assert AG.model_for_project(proj, "review").agent_id == "argon"
+    choose(proj)
+    S.set_machine_agent("opusmed")
+    assert AG.model_for_project(proj, "review").agent_id == "opusmed"
+    S.set_machine_agent(None)
+    S.save_model_settings({"picks": "agy:gemini-pro-orchestrator-g1-pro"})
+    assert AG.model_for_project(proj, "review").model == "agy:gemini-pro-orchestrator-g1-pro"
+    S.save_model_settings({"review": "agy:gemini-pro-orchestrator-neon"})
+    assert AG.model_for_project(proj, "review").model == "agy:gemini-pro-orchestrator-neon"
+
+
+# ---------------------------------------------------------------- worker endcard: a step's own default agent (`step_defaults`)
+STEP_DEFAULT_FILE = {**MOCK_FILE, "agents": MOCK_FILE["agents"] + [{"id": "son", "label": "Sonnet giả", "model": "mock-c"}],
+                     "steps": {**MOCK_FILE["steps"], "ending_card": ["ending_card"]}, "step_defaults": {"ending_card": "son"}}
+
+
+@pytest.fixture()
+def step_default_agents(tmp_path, monkeypatch):
+    f = tmp_path / "choices-sd.json"
+    f.write_text(json.dumps(STEP_DEFAULT_FILE), encoding="utf-8")
+    monkeypatch.setenv("BTI_AGENT_CHOICES_FILE", str(f))
+    return f
+
+
+def test_the_steps_own_default_beats_the_projects_agent_and_the_machine(step_default_agents, proj):
+    choose(proj, agent="ops", steps={"script": "gem"})
+    S.set_machine_agent("gem")
+    r = AG.model_for_project(proj, "ending_card")
+    assert (r.model, r.agent_id, r.label, r.source) == ("mock-c", "son", "Sonnet giả", "step_default")
+    assert AG.model_for_project(proj, "script.outline").agent_id == "gem"                   # the other steps keep their rules
+    assert AG.model_for_project(proj, "draft").source == "project"
+
+
+def test_the_projects_choice_for_the_step_beats_the_steps_default(step_default_agents, proj):
+    choose(proj, agent="ops", steps={"ending_card": "gem"})
+    r = AG.model_for_project(proj, "ending_card")
+    assert (r.agent_id, r.source) == ("gem", "step")
+    assert AG.model_for_project(proj, "ending_card", "mock-b").source == "request"
+    v = AG.project_view(proj)
+    assert v["effective"]["ending_card"]["source"] == "step"
+    v = AG.update_project(proj, {"steps": {"ending_card": None}}, v["rev"])
+    assert v["effective"]["ending_card"] == {"id": "son", "label": "Sonnet giả", "model": "mock-c", "source": "step_default"}
+
+
+def test_a_bad_step_default_is_named_and_skipped(tmp_path, monkeypatch, proj):
+    f = tmp_path / "c.json"
+    f.write_text(json.dumps({**MOCK_FILE, "step_defaults": {"ending_card": "gem", "script": "nobody"}}), encoding="utf-8")
+    monkeypatch.setenv("BTI_AGENT_CHOICES_FILE", str(f))
+    c = AG.load_choices()
+    assert c.step_defaults == () and any("unknown step" in p for p in c.problems) and any("unknown agent" in p for p in c.problems)
+    f.write_text(json.dumps({**MOCK_FILE, "step_defaults": ["x"]}), encoding="utf-8")
+    assert any("step_defaults" in p for p in AG.load_choices().problems)
+
+
+def test_the_tracked_files_give_the_ending_card_to_sonnet(proj):
+    r = AG.model_for_project(proj, "ending_card")
+    assert (r.model, r.agent_id, r.source) == ("claude:claude-sonnet-5-5@high", "sonnet", "step_default")
+    choose(proj, agent="opus")
+    assert AG.model_for_project(proj, "ending_card").agent_id == "sonnet"                 # the project's agent does not move the card off Sonnet
+    assert AG.model_for_project(proj, "script.outline").agent_id == "opus"
+    assert "ending_card" in S.ROLES and S.ROLE_LABELS["ending_card"] and "ending_card" not in S.AGENTIC_ROLES
+

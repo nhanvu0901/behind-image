@@ -11,11 +11,12 @@ from fastapi.responses import PlainTextResponse
 
 from bti import agents as agents_mod
 from bti.script import brief as brief_mod
+from bti.script import endcard, endcard_job                # worker endcard: the ending card of the painting
 from bti.script import generate, models as models_mod, ops as ops_mod, store, validate
 from bti.script.parse import parse_outline, parse_script
 from bti.script.prompting import PromptError, build_prompt
 from bti.script.runner import BusyError, JobError, ScriptJobs
-from bti.script.stats import narration_stats
+from bti.script.stats import minutes, narration_stats
 
 from .auto_api import gate_actor        # c5cli: who may approve a gate
 from .common import ApiError, id_field, string_list, text_field, valid_pid
@@ -54,6 +55,21 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
     def wps_for(d: Path) -> float:
         return brief_mod.load_options(d)["wps"]
 
+    def sources_stale(d: Path, o, n) -> dict:
+        """worker srcrefresh: which of the documents are stale by their sources (bti/script/sources.py); never breaks the answer."""
+        try:
+            from bti.script import sources as srcmod
+            return srcmod.stale(d, o, n)
+        except Exception:       # noqa: BLE001
+            return {"outline": False, "narration": False, "at": None}
+
+    def card_for(d: Path, brief: dict | None) -> dict | None:
+        """worker endcard: the painting's ending card current for the project's sources (None: no painting, no card, or it cannot be read)."""
+        try:
+            return endcard.current(d, brief)
+        except Exception:       # noqa: BLE001 - a check that cannot be made never breaks the document's answer
+            return None
+
     def narr_payload(d: Path, n: store.Narration | None, brief: dict | None = None) -> dict:
         """The narration document with what the page needs to explain its state:
           approved         True only when the approval stands (`store.narration_approval`: same hash, outline approved and
@@ -70,7 +86,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                     "approval_reason": None, "approved_outline_rev": None, "chapter_diff": store.chapter_diff(None, o),
                     "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None}
         wps = wps_for(d)
-        issues = validate.validate_narration(n, o, wps=wps, brief=brief)
+        issues = validate.validate_narration(n, o, wps=wps, brief=brief, card=card_for(d, brief) if brief is not None else None)
         rev = n.rev()
         na = store.narration_approval(n, o)
         written_for = n.source.get("outline_sha1") if isinstance(n.source, dict) else None
@@ -79,17 +95,20 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                 "stale": bool(o is not None and written_for and written_for != o.rev()),
                 "approved_outline_rev": n.approval.get("outline_sha1") if n.approval.get("approved") else None,
                 "chapter_diff": store.chapter_diff(n, o),
+                "sources_stale": sources_stale(d, o, n)["narration"],          # worker srcrefresh: written from the book text before the last sources.refresh
                 "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None}
 
     def outline_payload(d: Path, o: store.Outline | None, brief: dict | None = None) -> dict:
         if o is None:
-            return {"outline": None, "rev": None, "issues": [], "approved": False, "stale": False,
+            return {"outline": None, "rev": None, "issues": [], "approved": False, "stale": False, "budget_minutes": None,
                     "last_paste": store.read_paste(d, "outline")}
         rev = o.rev()
         ap = o.approval
-        return {"outline": o.to_dict(), "rev": rev, "issues": validate.validate_outline(o, brief),
+        return {"outline": {**o.to_dict(), "target_words": o.budget_total}, "rev": rev,
+                "budget_minutes": minutes(o.budget_total, wps_for(d)), "issues": validate.validate_outline(o, brief, card_for(d, brief) if brief is not None else None),
                 "approved": bool(ap.get("approved")) and ap.get("sha1") == rev,
                 "stale": bool(ap.get("approved")) and ap.get("sha1") != rev,
+                "sources_stale": sources_stale(d, o, None)["outline"],          # worker srcrefresh: planned from the book text before the last sources.refresh
                 "last_paste": store.read_paste(d, "outline")}
 
     def str_field(body, key: str, required: bool = False) -> str:
@@ -145,9 +164,9 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
     def alternatives() -> list[str]:
         return [m["id"] for m in models_mod.public_models(models_path) if m["enabled"]]
 
-    def start_job(kind: str, pid: str, spec: dict, body, res: agents_mod.Resolved) -> dict:
+    def start_job(kind: str, pid: str, spec: dict, body, res: agents_mod.Resolved, **kw) -> dict:
         try:
-            job = jobs.start(kind, pid, spec["id"], body, alternatives=alternatives, exclusive=True, agent=res.public())
+            job = jobs.start(kind, pid, spec["id"], body, alternatives=alternatives, exclusive=True, agent=res.public(), **kw)
         except BusyError as e:
             raise ApiError(409, "another model job is running for this project", job_id=e.job.id, code="model_job_busy")
         return {"job_id": job.id, "model": spec["id"], "agent": res.public()}
@@ -224,7 +243,35 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         notes = str_field(body, "notes")
         wps = wps_for(d)
         base_rev = store.disk_rev(store.script_dir(d) / "outline.json", "outline")       # fixed here, before the job id is returned
-        return start_job("outline", pid, spec, lambda job: generate.run_outline(job, d, spec, notes, wps=wps, base_rev=base_rev), res)
+        # worker endcard: the outline job makes the painting's ending card first when it has none for these sources (more time for the two calls),
+        # and it may start while the card is being made: it waits for it
+        more = {"timeout": jobs.hard_timeout + endcard_job.JOB_TIMEOUT} if endcard_job.needs_making(d) else {}
+        return start_job("outline", pid, spec, lambda job: generate.run_outline(job, d, spec, notes, wps=wps, base_rev=base_rev, make_card=True), res,
+                         allow=(endcard.JOB_KIND,), **more)
+
+    # ------------------------------------------------------------ the ending card (worker endcard)
+    def card_answer(d: Path) -> dict:
+        """GET .../ending-card: what `endcard.state_of` says, with the card itself (the current one, else the painting's latest, `state` says which)."""
+        brief = brief_for(d)
+        st = endcard.state_of(d, brief)
+        if st is None:
+            return {"state": "no_painting", "key": None, "card": None}
+        entry = endcard.lookup(st["key"], st["brief_sha"], d) or endcard.latest(st["key"], d)
+        return {**st, "card": entry["card"] if entry else None}
+
+    @r.get("/projects/{pid}/ending-card")
+    def get_ending_card(pid: str):
+        return card_answer(pdir(pid))
+
+    @r.post("/projects/{pid}/ending-card/generate")
+    def ending_card_generate(pid: str, body: dict = Body(default={})):
+        d = pdir(pid)
+        if not endcard.artwork_key(d):
+            raise ApiError(409, "this project is not made from a painting of the library (project.json has no artwork_key), so it has no ending card",
+                           code="ending_card_no_painting")
+        spec, res = job_model(d, endcard.ROLE, body)
+        return start_job(endcard.JOB_KIND, pid, spec, lambda job: endcard_job.run_card(job, d, spec, force=True, agent=res.public()), res,
+                         timeout=endcard_job.JOB_TIMEOUT)
 
     @r.post("/projects/{pid}/outline/import")
     def outline_import(pid: str, body: dict = Body(...)):
@@ -232,7 +279,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         with hold(d):
             text = str_field(body, "text", True)
             brief = brief_for(d)
-            res = parse_outline(text, set(brief["paragraph_ids"]), target_words=brief["options"]["target_words"])
+            res = parse_outline(text, set(brief["paragraph_ids"]))
             if not res.ok:
                 store.keep_paste(d, "outline", text)
                 raise ApiError(422, res.error or "the outline could not be read", paragraphs=res.paragraphs, issues=res.issues,
@@ -261,6 +308,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                 raise stale_409(cur)
             old = store.load_outline(d)
             o.approval = old.approval if old else o.approval
+            o.target_words = old.target_words if old else o.budget_total
             try:
                 store.save_outline(d, o, cur)
             except store.StaleRevision as e:

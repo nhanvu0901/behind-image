@@ -10,6 +10,8 @@ export const QUOTA_CODES = new Set(['rate_limit', 'agy_rate_limit', 'claude_rate
 export const STEP_SCRIPT = 'script';
 export const STEP_PICKS = 'picks';
 export const STEP_STORYBOARD = 'storyboard';
+export const STEP_REVIEW = 'review';
+export const STEP_ENDING_CARD = 'ending_card';           // worker endcard: the ending card of the painting (default agent: Sonnet 5.5 High)
 
 /** `info` is the answer of GET /api/agents: {agents: [{id, label, model, available, reason}], default, machine_default}. */
 export const agentsOf = (info) => (Array.isArray(info?.agents) ? info.agents.filter((a) => a && typeof a.id === 'string') : []);
@@ -35,6 +37,7 @@ export function sourceView(effective) {
   if (!effective) return { key: 'loading', text: L.loading, whole: false };
   if (effective.source === 'step') return { key: 'step', text: L.sourceStep, whole: true };
   if (effective.source === 'project') return { key: 'project', text: L.sourceProject, whole: false };
+  if (effective.source === 'step_default') return { key: 'step_default', text: L.sourceStepDefault, whole: false };   // worker endcard: the step's own default agent
   return { key: 'default', text: L.sourceDefault, whole: false };            // "default" and "role": no choice was made for this project
 }
 

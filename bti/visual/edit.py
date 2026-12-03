@@ -1,6 +1,8 @@
 """Scope handling for edits to a visual script."""
 from __future__ import annotations
 
+from bti.visual.helpers import timing_with_chapter_roles
+
 
 def scope_ids(visual: dict, scope: dict) -> list[str]:
     """Resolve a single explicit scope to moment ids in script order."""
@@ -37,7 +39,13 @@ def check_scope(before: dict, after: dict, ids: list[str]) -> list[str]:
     return issues
 
 
-def build_workspace(inp, timing, visual, ids, instruction, *, root=None):
+def changed_marks(before, after):
+    """Keep older mark choices valid while enforcing the current rules for edited views."""
+    old = {m['id']: (m.get('show'), m.get('say', [])) for m in before['moments']}
+    return {m['id'] for m in after['moments'] if old.get(m['id']) != (m.get('show'), m.get('say', []))}
+
+
+def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_regions=False):
     """Prepare the same evidence and checks as planning, plus the edit request."""
     import json
     from bti.visual import workspace
@@ -46,6 +54,8 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None):
         'Edit the visual script in inputs/visual.json for inputs/scope.json. '
         'Follow the planner principles in PLAN.template.md. Write the complete '
         'script to out/visual.json and run {{CHECK_CMD}}.\n')
+    if repair_regions:
+        text = text.replace('Do not create regions here.', 'When a detail has no region, create it in out/regions.json as described in inputs/PLAN.md. Give it a new name and use that name in the repaired moments.')
     text += '\nOwner request:\n' + instruction + '\n'
     root = workspace.build_plan(inp, timing, root=root, instruction=text)
     workspace._json(root / 'inputs/visual.json', visual)
@@ -61,6 +71,7 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None):
     context_path = root / 'inputs/context.json'
     context_data = json.loads(context_path.read_text(encoding='utf-8'))
     context_data['made_from'] = visual.get('made_from')
+    context_data['repair_regions'] = repair_regions
     context_path.write_text(json.dumps(context_data, ensure_ascii=False), encoding='utf-8')
     # Keep the command the model runs identical to the programmatic gate.
     import stat
@@ -80,11 +91,12 @@ def edit_check(root):
     from pathlib import Path
     from bti.visual import check
     root = Path(root)
-    report = check.run_check(root)
+    report = {'issues': []}
     try:
         before = json.loads((root / 'inputs/visual.json').read_text(encoding='utf-8'))
         after = json.loads((root / 'out/visual.json').read_text(encoding='utf-8'))
         ids = json.loads((root / 'inputs/scope.json').read_text(encoding='utf-8'))
+        report = check.run_check(root, mark_scope=changed_marks(before, after))
         for msg in check_scope(before, after, ids):
             report['issues'].append({'rule': 'scope', 'moment': None, 'message': msg})
         old_words = {i for m in before['moments'] if m['id'] in ids for i in range(m['w0'], m['w1'])}
@@ -94,7 +106,8 @@ def edit_check(root):
                 if not set(range(m['w0'], m['w1'])) <= old_words:
                     report['issues'].append({'rule': 'scope', 'moment': m['id'], 'message': 'New or changed moments must stay inside the requested scope.'})
         old_wants = {w['id']: w for w in before.get('wanted', [])}
-        if (root / 'out/regions.json').exists():
+        context_data = json.loads((root / 'inputs/context.json').read_text(encoding='utf-8')) if (root / 'inputs/context.json').is_file() else {}
+        if (root / 'out/regions.json').exists() and not context_data.get('repair_regions'):
             report['issues'].append({'rule': 'scope', 'moment': None, 'message': 'Use an existing region or a wanted picture; new regions are not supported by this edit.'})
         if any(w.get('status') != 'open' or w.get('picture') is not None for w in after.get('wanted', []) if w['id'] not in old_wants):
             report['issues'].append({'rule': 'scope', 'moment': None, 'message': 'New wanted entries must be open with a null picture.'})
@@ -151,7 +164,7 @@ def read_cannot_fix(workspace):
     return read_cannot_fix_report(workspace)[0]
 
 
-def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seams):
+def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair_regions=False, **seams):
     """Run an edit in an existing agent job, including search, save and compose."""
     import json
     from pathlib import Path
@@ -176,7 +189,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seam
     if base_rev is not None and base_rev != rev:
         raise PartError('picks_auto_stale', 'Kịch bản hình đã thay đổi.')
     ids = scope_ids(before, scope)
-    ws = build_workspace(inp, timing, before, ids, instruction)
+    ws = build_workspace(inp, timing, before, ids, instruction, repair_regions=repair_regions)
     ctx_path = ws / 'inputs/context.json'
     ws_context = json.loads(ctx_path.read_text(encoding='utf-8'))
     ws_context['made_from'] = before.get('made_from')
@@ -199,6 +212,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seam
     invoke(ws, edit_check, 'Agent đang sửa kịch bản hình')
     cannot_fix, cannot_fix_note = read_cannot_fix_report(ws)
     visual = json.loads((ws / 'out/visual.json').read_text(encoding='utf-8'))
+    planned_regions = check.read_plan_regions(ws) if repair_regions else {}
     old_ids = {w['id'] for w in before['wanted']}
     fresh = [w for w in visual['wanted'] if w['id'] not in old_ids]
     if any(w.get('status') != 'open' or w.get('picture') is not None for w in fresh):
@@ -297,10 +311,28 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, **seam
             maps[req['id']] = key
     visual = job.apply_maps(visual, maps)
     picks = doc.load_or_new(pdir)
-    if any(i.get('level') != 'review' for i in check.validate(visual, timing, picks)):
+    from copy import deepcopy
+    key = inp.painting.key
+    keep, _ = write.final_regions({'regions': planned_regions}, {})
+    region_ops, names, _ = (write.region_ops(key, picks['assets'][key], keep, inp.painting.width, inp.painting.height)
+                            if keep else ([], {}, 0))
+    if any(name != names.get(name) for name in planned_regions):
+        raise PartError('validation_failed', 'Tên vùng trùng hoặc vùng nằm ngoài phần tranh.')
+    simulated = deepcopy(picks)
+    for op in region_ops:
+        simulated['assets'][key].setdefault('regions', {})[op['region']] = op
+    if any(i.get('level') != 'review' for i in check.validate(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
+                                                                     mark_scope=changed_marks(before, visual))):
         raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
-    operations = projection.operations(projection.project(visual, timing, inp.painting.key))
-    projection.send_projection(writer, operations, picks, 'Agent sửa kịch bản hình: chọn hình theo đoạn')
+    operations = projection.operations(projection.project(visual, timing, key))
+    note = 'Agent sửa kịch bản hình: chọn hình theo đoạn'
+    if region_ops and len(region_ops) + len(operations) <= 200:
+        writer.send(region_ops + operations, note, expected_rev=doc.revision(picks))
+    else:
+        if region_ops:
+            writer.send(region_ops, 'Agent sửa kịch bản hình: thêm vùng chi tiết', expected_rev=doc.revision(picks))
+            picks = doc.load_or_new(pdir)
+        projection.send_projection(writer, operations, picks, note)
     store.save(pdir, visual, base_rev=rev, actor='agent:' + model, compose=False)
     from bti.compose.api import compose_project
     composed = compose_project(pdir)

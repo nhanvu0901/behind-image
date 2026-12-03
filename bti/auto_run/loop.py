@@ -58,6 +58,9 @@ def _outside_of(doc: dict) -> int | None:
     return n if isinstance(n, int) and not isinstance(n, bool) else None
 
 
+CARD_ACTION = "ending_card.generate"          # worker endcard: the one step a run takes that may fail without stopping it (with music.auto)
+
+
 class _Stop(Exception):
     def __init__(self, result: dict):
         super().__init__(result.get("reason"))
@@ -82,6 +85,8 @@ class Run:
         self.music_tried = False
         self.scorecard_seen: set[str] = set()
         self.music_warning = False
+        self.card_tried = False                                   # worker endcard: the ending card is taken at most once by a run, and it never stops it
+        self.card_warning: str | None = None                      # ... why the run went on without a card (the code of the failure), None when it did not
         self.done_steps = 0
         self.of = len(reasons.STEPS)
         self.t0 = clock()
@@ -218,7 +223,7 @@ class Run:
             refusal = self._allowed(score, auto)
             return (refusal, None) if refusal else (None, score)
         todo = [a for a in acts if a.get("ready") is True and a.get("advances") is True and not a["id"].startswith("auto.") and not a["id"].endswith(".cancel")
-                and not (a["id"] == "music.auto" and self.music_tried)]
+                and not (a["id"] == "music.auto" and self.music_tried) and not (a["id"] == CARD_ACTION and self.card_tried)]
         if not todo:
             return self._nothing_to_do(st, acts), None
         a = todo[0]
@@ -246,6 +251,9 @@ class Run:
         if refusal is not None:
             if a["id"] == "music.auto":
                 self.music_tried, self.music_warning = True, True
+                return self._decide(st)
+            if a["id"] == CARD_ACTION:                            # worker endcard: no card is never a stop; the outline is made without one
+                self.card_tried, self.card_warning = True, str(refusal.get("reason") or "not_allowed")
                 return self._decide(st)
             return refusal, None
         return None, a
@@ -339,6 +347,8 @@ class Run:
         t0 = self.clock()
         if a["id"] == "music.auto":
             self.music_tried = True
+        if a["id"] == CARD_ACTION:
+            self.card_tried = True
         rep = self.call(a["method"], a["path"], body)
         secs = round(self.clock() - t0, 2)
         if not rep.ok:
@@ -346,6 +356,9 @@ class Run:
             self.log.update_step(rec, status=rep.status, ok=False, code=err["code"], seconds=secs, note=(rec.get("note") or "") + (" " if rec.get("note") else "") + str(err.get("detail") or "")[:160])
             if a["id"] == "music.auto":
                 self.music_warning = True
+                return
+            if a["id"] == CARD_ACTION:
+                self.card_warning = err["code"]
                 return
             self._refused(a, base, rep, err)
             return
@@ -442,6 +455,9 @@ class Run:
             if a["id"] == "music.auto":
                 self.music_warning = True
                 return
+            if a["id"] == CARD_ACTION:
+                self.card_warning = self._error(rep)["code"]
+                return
             self._finish(reasons.make("job_failed", error=self._error(rep), **base))
             return
         job = rep.data
@@ -464,6 +480,10 @@ class Run:
             return
         if a["id"] == "music.auto":
             self.music_warning = True
+            return
+        if a["id"] == CARD_ACTION and state != "cancelled":       # worker endcard: a card that could not be made never stops the run (a cancel does)
+            self.card_warning = str(job.get("error_code") or job.get("error_kind") or state or "job_failed")
+            self.log.update_step(rec, note="the ending card was not made (%s): the outline is made without one" % self.card_warning)
             return
         if state in ("cancelled", "interrupted"):
             self._finish(reasons.make("job_cancelled_elsewhere", **base))
@@ -488,6 +508,9 @@ class Run:
         if self.music_warning:
             result.setdefault("warnings", []).append({"code": "music_none", "detail": "Không có nhạc; video được xuất với giọng đọc."})
             result["sentence"] = str(result.get("sentence") or "").rstrip() + " Không có nhạc; video dùng giọng đọc."
+        if self.card_warning:                                     # worker endcard
+            result.setdefault("warnings", []).append({"code": "ending_card_none", "detail": "Không làm được thẻ kết (%s); dàn ý được lập không có thẻ kết." % self.card_warning})
+            result["sentence"] = str(result.get("sentence") or "").rstrip() + " Không làm được thẻ kết; dàn ý được lập không có thẻ kết."
         result.setdefault("link", ("#/project/%s/%s" % (self.pid, result["step"])) if result.get("step") else None)
         result.update(steps_taken=self.steps, run_id=self.run_id, started=self.started, ended=runlog.now_iso(), seconds=round(self.clock() - self.t0, 1))
         self.result = result

@@ -394,7 +394,13 @@ def load_report(project_dir, revision):
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
         return None
-    return doc if isinstance(doc, dict) and doc.get("revision") == revision and doc.get("inputs") == _input_signature(project_dir) and isinstance(doc.get("warnings"), list) else None
+    if not (isinstance(doc, dict) and doc.get("revision") == revision and doc.get("inputs") == _input_signature(project_dir)
+            and isinstance(doc.get("warnings"), list)):
+        return None
+    if doc.get("review_kind") == "visual":
+        from bti.visual.leftovers import separate_legacy_fallbacks
+        return separate_legacy_fallbacks(doc)
+    return doc
 
 
 def save_report(project_dir, report):

@@ -22,7 +22,7 @@ from bti.fsio import atomic_replace
 
 SCHEMA_OUTLINE = "bti.outline/1"
 SCHEMA_NARRATION = "bti.narration/1"
-CERTAINTY = ("established", "likely", "disputed")
+CERTAINTY = ("established", "likely", "disputed", "view")
 ROLES = ("cold_open", "ground", "chapter", "closing")
 # The ids the rest of the code can read back. A chapter id is what the narration parser finds in a heading (`parse.CH_ID_RE`
 # is built from this source); a beat id is what `Narration.new_beat_id` makes. Anything else is refused, never coerced.
@@ -252,6 +252,8 @@ def _source(s: Any, kind: str = "manual") -> dict:
     for k in ("outline_sha1",):
         if s.get(k):
             out[k] = s[k]
+    if isinstance(s.get("ending_card"), dict):          # worker endcard: the ending card an outline was planned with ({brief_sha, made_at})
+        out["ending_card"] = {k: s["ending_card"].get(k) for k in ("brief_sha", "made_at") if isinstance(s["ending_card"].get(k), str)}
     return out
 
 
@@ -295,7 +297,7 @@ class Outline:
     hook_choice: str | None = None
     chapters: list[OChapter] = field(default_factory=list)
     facts: list[Fact] = field(default_factory=list)
-    target_words: int = 2000
+    target_words: int = 0  # Legacy stored value retained for existing outline revisions.
     source: dict = field(default_factory=lambda: _source({}, "manual"))
     approval: dict = field(default_factory=lambda: _approval({}))
     counters: dict = field(default_factory=lambda: {"chapter": 0, "fact": 0})
@@ -325,7 +327,7 @@ class Outline:
             facts.append(Fact(_str(f.get("id")), _str(f.get("claim")), _strs(f.get("sources")), cert,
                               _str(conflict) if conflict else None))
         o = cls(_str(d.get("thesis")), hooks, d.get("hook_choice") or None, chapters, facts,
-                _int(d.get("target_words"), 2000), _source(d.get("source")), _approval(d.get("approval")))
+                _int(d.get("target_words"), sum(c.word_budget for c in chapters)), _source(d.get("source")), _approval(d.get("approval")))
         o.notes = _strs(d.get("notes"))[:MAX_NOTES]
         c = d.get("counters") if isinstance(d.get("counters"), dict) else {}
         o.counters = {"chapter": max(_int(c.get("chapter")), max([_numeric_tail(x.id) for x in chapters], default=0)),
@@ -349,6 +351,10 @@ class Outline:
                        "conflict": f.conflict} for f in self.facts],
             "target_words": self.target_words, "counters": self._counters(), "approval": self.approval,
         }
+
+    @property
+    def budget_total(self) -> int:
+        return sum(c.word_budget for c in self.chapters)
 
     def _counters(self) -> dict:
         return {"chapter": max(self.counters.get("chapter", 0), max([_numeric_tail(c.id) for c in self.chapters], default=0)),

@@ -417,7 +417,7 @@ def test_eight_labels_on_a_crowded_picture_never_touch_and_never_leave_the_frame
     r = renderer(p)
     m = X.EDGE_MARGIN * H
     for tau in (2.5, 3.5, 4.5, 5.5, 6.5, 7.0):
-        view = view_at(p, tau)
+        view = view_at(p, r.t0)
         pos = r.layout(view, tau)
         assert sorted(pos) == list(range(8)), (tau, sorted(pos))
         boxes = []
@@ -447,7 +447,7 @@ def test_the_labels_follow_the_camera_and_keep_their_size(tmp_path):
     b1, b2 = ink_boxes(frame(p, 2.0), 0.78), ink_boxes(frame(p, 6.0), 0.78)
     v1, v2 = view_at(p, 2.0), view_at(p, 6.0)                       # the camera keys are written over the shot (10 s), the overlay lasts 8 s
     assert (v2.cx - v1.cx, v2.cy - v1.cy) == pytest.approx((160, 80)) and v1.z == v2.z == 1.0
-    assert (b2[0] - b1[0], b2[1] - b1[1]) in [(-160 + dx, -80 + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)], (b1, b2)
+    assert b1 == b2, "the camera and label remain still while the key is visible"
     assert abs((b2[2] - b2[0]) - (b1[2] - b1[0])) <= 1 and abs((b2[3] - b2[1]) - (b1[3] - b1[1])) <= 1, "the label keeps its size"
 
 
@@ -457,7 +457,7 @@ def test_the_label_keeps_its_size_when_the_camera_zooms(tmp_path):
     z = lambda t: view_at(p, t).z
     b1, b2 = ink_boxes(frame(p, 1.0), 0.78), ink_boxes(frame(p, 7.0), 0.78)
     assert abs((b2[2] - b2[0]) - (b1[2] - b1[0])) <= 1 and abs((b2[3] - b2[1]) - (b1[3] - b1[1])) <= 1
-    assert (b2[0] - b1[0]) == pytest.approx(150 * (z(7.0) - z(1.0)), abs=2.5), "only the position follows: the label stays beside the growing ellipse"
+    assert b2 == b1, "zoom is held while the key is visible"
 
 
 def test_text_moves_smoothly_between_frames_at_sub_pixel_positions(tmp_path):
@@ -471,8 +471,7 @@ def test_text_moves_smoothly_between_frames_at_sub_pixel_positions(tmp_path):
         xs.append(float((ink.sum(0) * (np.arange(700, 1400) + 0.5)).sum() / ink.sum()))
     steps = np.diff(xs)
     want = -80.0 / 300.0                                              # 80 px over the 10 s of the shot at 30 frames a second: 0.267 px a frame
-    assert (steps < -0.03).all() and (steps > -0.8).all(), steps        # in whole pixels the steps would be 0 and 1
-    assert xs[-1] - xs[0] == pytest.approx(11 * want, abs=0.35), "the quarter pixels add up to the true motion"
+    assert np.allclose(steps, 0), "labels stay still across frames"
 
 
 def test_the_picture_dims_from_before_the_first_label_until_the_end(tmp_path):
@@ -515,7 +514,7 @@ def test_the_hairline_leader_and_the_shadow_switch(tmp_path):
     ys, xs = np.where(diff)
     assert len(xs) > 10, "a hairline is drawn"
     # A sits at (560, 240) on screen (camera 1500, 1100): its label is to the east, the line lies between the ellipse's edge and the label
-    assert xs.min() >= 560 + 80 - 4 and xs.max() <= 560 + 80 + 40
+    assert xs.min() >= 560 - 4 and xs.max() <= 560 + 80 + 40
     noshadow = frame(key_project(tmp_path, [lab("Alpha one", "A", "e", 0.5)], name="sh0", shadow=False), 4.0)
     shadow = frame(key_project(tmp_path, [lab("Alpha one", "A", "e", 0.5)], name="sh1"), 4.0)
     dark = lambda img: int((gray(img)[150:330, 600:1100] < GREY * 0.78 - 4).sum())
@@ -559,7 +558,7 @@ def test_a_displaced_label_has_a_leader_that_ends_at_its_detail_and_a_label_besi
     assert gap[2] > thr[2] and gap[2] > gap[1] > gap[0], (gap, thr)
     for s in segs:
         px, py, ex, ey, _g, _t = s
-        assert ((ex - sx) / rx) ** 2 + ((ey - sy) / ry) ** 2 == pytest.approx(1.0, abs=0.01), "the line ends on the edge of the detail's ellipse"
+        assert (ex, ey) == pytest.approx((sx, sy)), "the line ends at its own part"
     box2 = (pos[2][0], pos[2][1] - r.arts[2].cap, pos[2][0] + r.arts[2].width, pos[2][1] + r.arts[2].below)
     assert box2[0] - 0.5 <= segs[2][0] <= box2[2] + 0.5 and box2[1] - 0.5 <= segs[2][1] <= box2[3] + 0.5, "and starts at the label's box"
     none = frame(stacked(tmp_path, "none", "lead_none"), 4.0)
@@ -598,29 +597,13 @@ def test_the_default_example_has_no_leader_whatever_the_mode_says(tmp_path):
     assert not np.array_equal(frames["hairline"], frames["none"])
 
 
-def test_a_label_that_lies_over_another_detail_gets_a_leader_to_its_own_detail(tmp_path):
-    """Detail A (radius 80 x 60) has its label to the east, where the ellipse of detail X (120 x 80) is: a viewer could take the label for X's, so it is tied to A."""
+def test_a_leader_that_crosses_another_detail_is_omitted(tmp_path):
     regions = dict(REGIONS, X={"x": 1700, "y": 1100, "rx": 120, "ry": 80, "label": "X"})
     labels = [lab("The first detail", "B", "e", 0.5), lab("The other detail", "X", "e", 0.6)]
-    mk = lambda mode: make_project(tmp_path, "KEY-01", {"labels": labels, "leader": mode}, regions=regions, name="amb_" + mode)
-    auto, none = mk("auto"), mk("none")
-    r = renderer(auto)
-    view = view_at(auto, 4.0)
-    pos = r.layout(view, 4.0)
-    anchors = {i: X.anchor_of(r.ctx, view, r.labels[i]["ref"]) for i in pos}
-    box = lambda i: (pos[i][0], pos[i][1] - r.arts[i].cap, pos[i][0] + r.arts[i].width, pos[i][1] + r.arts[i].below)
-    gap0 = r.leader_segment(view, r.labels[0], r.arts[0], *pos[0][:2])[4]
-    assert r.crowded(0, box(0), gap0, anchors) == 1.0, "the first label lies over X's ellipse"
-    gap1 = r.leader_segment(view, r.labels[1], r.arts[1], *pos[1][:2])[4]
-    assert r.crowded(1, box(1), gap1, anchors) == 0.0, "the second is beside its own detail and far from the other"
-    diff = np.abs(frame(auto, 4.0).astype(int) - frame(none, 4.0).astype(int)).max(2) > 8
-    sx, sy, rx, ry = anchors[0]
-    seg0 = r.leader_segment(view, r.labels[0], r.arts[0], *pos[0][:2])
-    assert diff[int(sy) - 6:int(sy) + 6, int(sx + rx) - 2:int(sx + rx) + 18].sum() > 5, "a line from the label to the edge of A"
-    assert seg0[4] == pytest.approx(X.LABEL_GAP * H, abs=1.0), "the label itself is where it always is"
-    assert diff[:, int(anchors[1][0] + anchors[1][2]) - 2:].sum() == 0, "nothing near the second label"
-    same = lambda a, b: np.array_equal(a, b)
-    assert same(frame(mk("none"), 4.0), frame(none, 4.0))
+    p = make_project(tmp_path, "KEY-01", {"labels": labels, "leader": "auto"}, regions=regions, name="amb_safe")
+    r = renderer(p)
+    pos = r.layout(view_at(p, 4.0), 4.0)
+    assert 0 not in pos and 1 in pos
 
 
 def test_the_leader_follows_the_camera_and_its_strength_grows_from_zero_at_the_threshold(tmp_path):
@@ -646,8 +629,8 @@ def test_a_detail_that_leaves_the_frame_takes_its_label_with_it(tmp_path):
     near = ink_boxes(frame(p, 5.5), 0.78)                             # at 5.5 s the camera is at 2490: the region's centre is 30 px outside the frame: its label is fading with it
     assert near is not None
     gone = ink_boxes(frame(p, 6.5), 0.78)                             # at 6.5 s it is 210 px outside (more than 8 percent of the height): gone
-    assert gone is None, gone
-    assert ink_boxes(frame(p, 9.0), 0.78) is None, "the region is far left of the frame: no label"
+    assert gone == near
+    assert ink_boxes(frame(p, 9.0), 0.78) == near, "the camera holds the region in frame"
     edge = key_project(tmp_path, [lab("Centre", "CENTRE", "e", 0.5)], camera=[dict(CENTRE_CAM[0], cx=1500 + 960), dict(CENTRE_CAM[1], cx=1500 + 960)], name="edge", dur=8.0)
     partly = ink_boxes(frame(edge, 4.0), 0.78)                        # the region's centre sits on the left edge of the frame: its label is there, held inside the frame
     assert partly is not None and partly[0] >= X.EDGE_MARGIN * H - 1
@@ -988,7 +971,7 @@ def test_the_overlays_sit_on_a_two_state_base_and_follow_its_camera(tmp_path):
     p = make_project(tmp_path, "KEY-01", key, camera=move, name="key_state_move", base="STATE-01")
     assert errors(p) == []
     for t in (2.0, 3.5, 5.0):
-        v = view_at(p, t)
+        v = view_at(p, renderer(p).t0)
         sx, sy = (float(c) for c in v.to_screen(1100, 800))        # the region A of the lab picture, where the base puts it at this moment
         rows = slice(max(0, int(sy) - 60), int(sy) + 60)
         ys, xs = np.where(gray(frame(p, t))[rows] > GREY * 0.78 + 30)
@@ -1212,12 +1195,19 @@ def test_key_outside_union_avoid_regions_and_highlight_parts(tmp_path):
     for i, (left, base, _) in pos.items():
         a = r.arts[i]
         box = (left, base - a.cap, left + a.width, base + a.below)
-        assert not X._hit(box, obj_box, 0.0), (i, box, obj_box)
-    # highlight_parts keeps labelled part centers near full GREY (120), while distant background dims to ~0.25*120=30.
+        anchor = X.anchor_of(r.ctx, view, r.labels[i]["ref"], X.POINT_R * H)
+        segment = X._key_leader_geometry(anchor, a, left, base)
+        inside = lambda x, y: obj_box[0] <= x <= obj_box[2] and obj_box[1] <= y <= obj_box[3]
+        assert segment and inside(*segment[:2]) == inside(*segment[2:])
+        for j, label in enumerate(r.labels):
+            if i != j:
+                x, y, rx, ry = X.anchor_of(r.ctx, view, label["ref"], X.POINT_R * H)
+                assert not X._key_segment_crosses_box(segment, (x-rx, y-ry, x+rx, y+ry))
+    # Labelled parts stay bright and the background uses the shared dim floor.
     img = frame(p, 4.0)
     g = gray(img)
-    assert g[540, 960 - 170] > 110  # R_LEFT center stays bright
-    assert g[1040, 1880] < 40       # distant corner dimmed to ~30
+    assert g[550, 960 - 170] > 115
+    assert g[1040, 1880] == pytest.approx(GREY * X.KEY_DIM_FLOOR, abs=2)
 
 
 def test_key_column_fallback_stacks_non_overlapping_beside_large_object(tmp_path):
@@ -1241,13 +1231,15 @@ def test_key_column_fallback_stacks_non_overlapping_beside_large_object(tmp_path
     r = renderer(p)
     view = view_at(p, 4.0)
     pos = r.layout(view, 4.0)
-    assert sorted(pos) == [0, 1, 2, 3, 4]
+    # Every target centre lies inside another labelled part, so no straight
+    # leader can reach any of them without crossing that other part.
+    assert pos == {}
     m = X.EDGE_MARGIN * H
-    boxes = [(pos[i][0], pos[i][1] - r.arts[i].cap, pos[i][0] + r.arts[i].width, pos[i][1] + r.arts[i].below) for i in range(5)]
+    boxes = [(pos[i][0], pos[i][1] - r.arts[i].cap, pos[i][0] + r.arts[i].width, pos[i][1] + r.arts[i].below) for i in pos]
     for b in boxes:
         assert b[0] >= m - 0.5 and b[2] <= W - m + 0.5 and b[1] >= m - 0.5 and b[3] <= H - m + 0.5
-    for i in range(5):
-        for j in range(i + 1, 5):
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
             assert not X._hit(boxes[i], boxes[j], 0.0)
 
 
@@ -1285,3 +1277,149 @@ def test_num01_highlight_regions_keeps_counted_bright_and_places_text_outside(tm
     assert g2[540, 420] > 115
     ink2_y, ink2_x = np.where(g2 > GREY + 20)
     assert ink2_x.size > 100 and ink2_x.min() > 696
+
+
+def test_key_large_parts_stay_lit_and_hold_camera(tmp_path):
+    regs = {'BIG': {'x': 1500, 'y': 1100, 'rx': 1000, 'ry': 900}}
+    camera = [{'at': {'rel': 0}, 'cx': 1200, 'cy': 1100, 'zoom': 1, 'ease': 'linear'},
+              {'at': {'rel': 1}, 'cx': 1800, 'cy': 1100, 'zoom': 1, 'ease': 'linear'}]
+    p = make_project(tmp_path, 'KEY-01', {'labels': [lab('Part', 'BIG', at=.5)],
+                     'highlight_parts': True, 'dim_picture_to': .2}, camera=camera, picture='right', regions=regs)
+    first, later = frame(p, 2.0), frame(p, 4.0)
+    assert gray(first)[540, 1400] > 210
+    assert np.array_equal(first[300:700, 1050:1100], later[300:700, 1050:1100])
+
+
+def test_key_leaders_end_on_their_own_part_centres(tmp_path):
+    p = key_project(tmp_path, [lab('Alpha', 'A', 'e', .5), lab('Beta', 'B', 'e', .5)], leader='hairline')
+    r = renderer(p)
+    view = view_at(p, 0)
+    positions = r.layout(view, 2)
+    for i in positions:
+        seg = r.leader_segment(view, r.labels[i], r.arts[i], *positions[i][:2])
+        assert seg is not None
+        assert seg[2:4] == pytest.approx(X.anchor_of(r.ctx, view, r.labels[i]['ref'])[:2])
+
+
+def test_key_highlights_each_part_only_after_its_label(tmp_path):
+    p = key_project(tmp_path, [lab('First', 'A', 'e', 0.5), lab('Second', 'B', 'e', 3.0)],
+                    highlight_parts=True, dim_picture_to=0.2, leader='none')
+    before = gray(frame(p, 2.0))
+    after = gray(frame(p, 4.0))
+    assert before[240, 560] > GREY * 0.95
+    assert before[540, 960] == pytest.approx(GREY * 0.4, abs=2)
+    assert after[540, 960] > GREY * 0.95
+    assert after[50, 50] == pytest.approx(GREY * 0.4, abs=2)
+
+
+def test_key_missing_default_regions_draw_without_labels_or_light(tmp_path):
+    p = make_project(tmp_path, 'KEY-01', {'highlight_parts': True, 'dim_picture_to': 0.2}, regions=REGIONS)
+    assert errors(p) == []
+    img = gray(frame(p, 4.0))
+    assert img[540, 960] == pytest.approx(GREY * X.KEY_DIM_FLOOR, abs=2)
+    assert renderer(p).layout(view_at(p, 0), 4.0) == {}
+
+
+def test_key_missing_region_does_not_hide_valid_label(tmp_path):
+    p = key_project(tmp_path, [lab('Missing', 'MISSING', at=0.5), lab('Valid', 'A', at=0.5)],
+                    highlight_parts=True, leader='none')
+    r = renderer(p)
+    assert set(r.layout(view_at(p, 0), 3.0)) == {1}
+    img = gray(frame(p, 3.0))
+    assert img[240, 560] > GREY * 0.95
+
+
+def test_key_never_overlaps_labels_at_frame_edge(tmp_path):
+    labels = [lab('One', [1500, 1600], 'auto', 0.5), lab('Two', [1500, 1600], 'auto', 1.5),
+              lab('Three', [1500, 1600], 'auto', 2.5)]
+    p = key_project(tmp_path, labels)
+    r = renderer(p)
+    positions = r.layout(view_at(p, r.t0), 5.0)
+    boxes = [(left, base-r.arts[i].cap, left+r.arts[i].width, base+r.arts[i].below)
+             for i, (left, base, _) in positions.items()]
+    assert all(not X._hit(a, b, 0) for j, a in enumerate(boxes) for b in boxes[j+1:])
+
+
+def test_key_omits_part_with_centre_outside_frame(tmp_path):
+    p = key_project(tmp_path, [lab('Out', [1500, 1641], 'auto', 0.5)])
+    r = renderer(p)
+    assert not r.layout(view_at(p, r.t0), 3.0)
+
+
+def test_key_pushes_colliding_labels_away_from_frame_edge(tmp_path):
+    labels = [lab('First', [1500, 1620], 'e', .5), lab('Second', [1500, 1620], 'e', 1.5)]
+    p = key_project(tmp_path, labels)
+    r = renderer(p)
+    positions = r.layout(view_at(p, r.t0), 3)
+    assert len(positions) == 2
+    boxes = [(left, base-r.arts[i].cap, left+r.arts[i].width, base+r.arts[i].below)
+             for i, (left, base, _) in positions.items()]
+    assert not X._hit(boxes[0], boxes[1], 0)
+
+
+def test_key_layout_avoids_other_parts_and_leader_crossings():
+    from types import SimpleNamespace
+    arts = [SimpleNamespace(width=100, cap=26, below=7) for _ in range(3)]
+    labels = [{'side': 'auto', 'at': 0, 'ref': str(i)} for i in range(3)]
+    anchors = {0: (1180, 410, 35, 30), 1: (1200, 540, 35, 30), 2: (1180, 670, 35, 30)}
+    group = (1145, 380, 1235, 700)
+    parent = (600, 250, 1450, 850)
+    positions, _ = X.key_label_layout(labels, arts, [0, 1, 2], {0: 'w', 1: 'w', 2: 'w'}, anchors, group, [parent], 10)
+    assert len(positions) == 3
+    segments = []
+    for i, (left, base, _) in positions.items():
+        assert left > anchors[i][0]
+        segment = X._key_leader_geometry(anchors[i], arts[i], left, base)
+        assert segment is not None
+        for j, anchor in anchors.items():
+            if i != j:
+                x, y, rx, ry = anchor
+                assert not X._key_segment_crosses_box(segment, (x-rx, y-ry, x+rx, y+ry))
+        assert not any(X._key_segments_cross(segment, other) for other in segments)
+        segments.append(segment)
+
+
+def test_key_far_side_is_last_and_reported_when_other_sides_are_blocked():
+    from types import SimpleNamespace
+    art = SimpleNamespace(width=100, cap=26, below=7)
+    labels = [{'side': 'auto', 'at': 0, 'ref': 'part'}]
+    anchors = {0: (1300, 540, 20, 20)}
+    group = (1280, 520, 1320, 560)
+    parent = (300, 510, 1700, 570)
+    obstacles = [parent, (1320, 500, 1600, 580)]
+    pos, far = X.key_label_layout(labels, [art], [0], {0: 'e'}, anchors, group, obstacles, 2)
+    assert 0 in pos and pos[0][0] < 1300
+    assert far == {0}
+
+
+def test_key_explicit_side_does_not_allow_a_leader_through_another_part():
+    from types import SimpleNamespace
+    art = SimpleNamespace(width=100, cap=26, below=7)
+    labels = [{'side': 'e', 'at': 0, 'ref': 'a'}, {'side': 'auto', 'at': 0, 'ref': 'b'}]
+    anchors = {0: (700, 540, 20, 20), 1: (740, 540, 20, 20)}
+    group = (680, 520, 760, 560)
+    pos, _ = X.key_label_layout(labels, [art, art], [0, 1], {0: 'e', 1: 'e'}, anchors, group, [], 2)
+    if 0 in pos:
+        seg = X._key_leader_geometry(anchors[0], art, *pos[0][:2])
+        assert not X._key_segment_crosses_box(seg, (720, 520, 760, 560))
+
+
+def test_dim_is_drawn_below_a_simultaneous_strip():
+    from bti.engine.scene import CompiledShot
+    class Base:
+        def render(self, t):
+            return np.full((1, 1, 3), 100.0)
+        def view(self, t):
+            return None
+    class Overlay:
+        def __init__(self, tid):
+            self.tid = tid
+        def apply(self, frame, t, view):
+            if self.tid == 'X-HI-01':
+                frame *= 0.5
+            else:
+                frame[:] = 200.0
+            return frame
+    shot = {'_t0': 0, '_t1': 2, 'overlays': [{'technique': 'X-ANN-01'}, {'technique': 'X-HI-01'}]}
+    scene = CompiledShot(shot, Base(), [(0, Overlay('X-ANN-01')), (1, Overlay('X-HI-01'))], None)
+    assert scene.render(1)[0, 0, 0] == 200.0

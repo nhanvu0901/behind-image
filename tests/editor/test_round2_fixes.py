@@ -391,7 +391,7 @@ def test_outline_enums_and_numbers_are_checked(client):
 def test_a_model_or_pasted_outline_with_odd_ids_is_normalised_or_refused_by_the_parser(client):
     from bti.script import parse
     text = "OUTLINE\n\nTHESIS: why?\n\n## C01 COLD OPEN\n- budget: 100\n"
-    res = parse.parse_outline(text, set(), target_words=300)
+    res = parse.parse_outline(text, set())
     assert not res.ok or all(store.CHAPTER_ID_RE.fullmatch(c.id) for c in res.outline.chapters)
 
 

@@ -82,6 +82,9 @@ for line in sys.stdin:
     elif mode == "auth":
         sys.stderr.write("authentication required\n")
         sys.exit(1)
+    elif mode == "credit":
+        result("ERROR", response="", error="HTTP 402: Credit balance is too low")
+        sys.exit(1)
     elif mode == "noresult":
         sys.exit(0)
     elif mode == "exits":

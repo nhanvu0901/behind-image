@@ -201,8 +201,8 @@ def test_a_map_needs_two_places_or_a_route(tmp_path):
             assert rows[0]["args"] == {"shot": "s2", "overlay": None, "technique": "MAP-01", "count": 1, "min": 2, "items": "places", "beats": ["b0003"]}
 
 
-@pytest.mark.parametrize("tech,name,need,where", [("TIME-01", "items", 3, "base"), ("TREE-01", "nodes", 3, "base"), ("KEY-01", "labels", 3, "overlay")])
-def test_a_time_axis_a_tree_and_a_key_need_three(tmp_path, tech, name, need, where):
+@pytest.mark.parametrize("tech,name,need,where", [("TIME-01", "items", 3, "base"), ("TREE-01", "nodes", 3, "base"), ("KEY-01", "labels", 2, "overlay")])
+def test_a_time_axis_tree_and_key_require_enough_items(tmp_path, tech, name, need, where):
     def doc_with(n, sub):
         if tech == "KEY-01":
             labels = [{"text": "l%d" % k, "ref": "FACE"} for k in range(n)]

@@ -2,9 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  QUOTA_CODES, agentsOf, findAgent, agentLabel, labelForModel, effectiveOf, sourceView, selectView, unavailableNote, canChange, stepBody, projectBody,
+  QUOTA_CODES, STEP_REVIEW, agentsOf, findAgent, agentLabel, labelForModel, effectiveOf, sourceView, selectView, unavailableNote, canChange, stepBody, projectBody,
   otherAgent, usedAgent, sourceWords, spanWords, quotaSentence, quotaView, isQuota, defaultView, authorLabel, proposalLine,
 } from '../../bti/editor/static/js/agentlogic.js';
+import { SETTINGS_LABELS, AGENT_LABELS } from '../../bti/editor/static/js/labels.js';
 import { describeHttp, stageErrorText } from '../../bti/editor/static/js/errmsg.js';
 
 const GEM = { id: 'gemini', label: 'Gemini 3.8 Flash', model: 'agy:gemini-3.8-flash-high', available: true, reason: null };
@@ -236,4 +237,11 @@ test('proposals.js builds both author lines through proposalLine, and prints p.a
   const src = fs.readFileSync(new URL('../../bti/editor/static/js/proposals.js', import.meta.url), 'utf8');
   assert.equal((src.match(/proposalLine\(/g) || []).length, 2, 'the list and the opened proposal both use proposalLine');
   assert.ok(!/\.author\b/.test(src), 'no raw .author is read in proposals.js');
+});
+
+test('review step constant and Vietnamese labels are defined', () => {
+  assert.equal(STEP_REVIEW, 'review');
+  assert.equal(SETTINGS_LABELS.role.review, 'Xem thử');
+  assert.equal(AGENT_LABELS.reviewStep, 'Xem thử');
+  assert.deepEqual(stepBody(STEP_REVIEW, 'neon', 'r2'), { steps: { review: 'neon' }, base_rev: 'r2' });
 });

@@ -53,7 +53,7 @@ def test_review_notes_are_returned_without_refusing_a_save(tmp_path):
     (project / "timing.json").write_text(json.dumps(timing()), encoding="utf-8")
     client = TestClient(create_app(projects_root=tmp_path, engine_module=None, media_module=None, output_root=False))
     doc = valid()
-    doc["cast"][0].update(strip=True, term=True)
+    doc["cast"][0].update(kind="person", name="River", strip=False)
     result = client.put("/api/projects/demo/visual", json={"visual": doc, "base_rev": None, "actor": "agent:test"})
     assert result.status_code == 200
     assert any(i["rule"] == "V6" and i["level"] == "review" for i in result.json()["issues"])

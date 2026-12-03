@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from bti.compose import compose
 from bti.engine import registry
 from bti.engine import storyboard
@@ -11,6 +13,13 @@ def fixture(name):
     root = Path(__file__).parents[1] / "visual" / "fixtures" / name
     return tuple(json.loads((root / (part + ".json")).read_text(encoding="utf-8"))
                  for part in ("visual", "timing", "picks"))
+
+
+def extend_first_shot(visual, timing):
+    for word in timing["words"][visual["moments"][0]["w1"]:]:
+        word["s"] += 4.0
+        word["e"] += 4.0
+    timing["duration"] += 4.0
 
 
 def test_landscape_is_deterministic_and_engine_valid():
@@ -31,7 +40,7 @@ def test_intro_and_picture_caption_are_only_sourced_from_script_and_pool():
     for word in timing["words"][5:]:
         word["s"] += 1.5
         word["e"] += 1.5
-    visual["cast"][0].update(kind="place", name="Village", strip=True, sub="by the water")
+    visual["cast"][0].update(kind="person", name="Village", strip=True, sub="by the water")
     visual["moments"][0]["say"] = [{"intro": "village", "word": 1}]
     picks["assets"]["B"] = {"kind": "image", "file": "b.png", "width": 400, "height": 300, "caption": "A river view"}
     visual["moments"][1]["show"] = {"picture": "B"}
@@ -44,6 +53,16 @@ def test_intro_and_picture_caption_are_only_sourced_from_script_and_pool():
     assert not [issue for issue in issues if issue["level"] == "error"]
 
 
+def test_unneeded_thing_and_place_on_painting_have_no_namecard():
+    for kind, reason in [('thing', 'later chapter'), ('place', 'main painting')]:
+        visual, timing, picks = fixture('landscape')
+        visual['cast'][0].update(kind=kind, name='Village', strip=True, term=True)
+        visual['moments'][0]['say'] = [{'intro': 'village', 'word': 1}]
+        sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+        assert not any(o['technique'] == 'X-ANN-01' for s in sb['shots'] for o in s['overlays'])
+        assert any(n['rule'] == 'C4' and reason in n['what'] for n in notes)
+
+
 def test_unresolved_map_uses_declared_fallback_and_notes():
     visual, timing, picks = fixture("landscape")
     visual["moments"][0]["show"] = {"map": {"places": ["A", "B"]}, "else": {"region": "VILLAGE"}}
@@ -54,6 +73,7 @@ def test_unresolved_map_uses_declared_fallback_and_notes():
 
 def test_points_only_mark_small_non_person_targets():
     visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
     visual["moments"][0]["show"] = {"whole": True}
     visual["moments"][0]["say"] = [{"point": [{"region": "VILLAGE", "word": 0}]}]
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
@@ -77,8 +97,21 @@ def test_devices_follow_intent_without_sample_data():
     assert not [issue for issue in issues if issue["level"] == "error"]
 
 
+def _distinct_views(picks, factor=10):
+    """The landscape fixture is 400 x 300 px: every region frame shows the whole picture, so its moments are one view and
+    are joined (camcalm, genuinely). Ten times larger, its regions are distinct views again, as these tests need."""
+    asset = picks["assets"][picks["main_asset"]]
+    asset["width"] *= factor
+    asset["height"] *= factor
+    for region in asset["regions"].values():
+        for axis in ("x", "y", "rx", "ry"):
+            if axis in region:
+                region[axis] *= factor
+
+
 def test_recompose_preserves_locked_shot_exactly():
     visual, timing, picks = fixture("landscape")
+    _distinct_views(picks)
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
     locked = sb["shots"][1]
     locked["locked"] = True
@@ -190,7 +223,7 @@ def test_missing_label_region_is_noted_without_engine_error():
 def test_strip_omits_repeated_name_from_subtitle_with_note():
     visual, timing, picks = fixture("landscape")
     subject = visual["cast"][0]
-    subject.update(kind="place", name="Village", sub="the village by the river", strip=True)
+    subject.update(kind="person", name="Village", sub="the village by the river", strip=True)
     visual["moments"][0]["say"] = [{"intro": "village", "word": 0}]
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     strip = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == "X-ANN-01")
@@ -219,6 +252,7 @@ def test_still_life_fixture_is_engine_valid_and_repeatable():
 
 def test_late_name_gets_room_without_repeating_it_early():
     visual, timing, picks = fixture("landscape")
+    _distinct_views(picks)
     member = visual["cast"][0]
     member.update(kind="person", name="A Person", strip=True, sub="")
     visual["moments"][0]["say"] = [{"intro": member["id"], "word": 4}]
@@ -227,11 +261,13 @@ def test_late_name_gets_room_without_repeating_it_early():
     strip = next(o for o in shot["overlays"] if o["technique"] == "X-ANN-01")
     assert strip["start"]["t"] == timing["words"][4]["s"]
     assert strip["dur"] >= 1.5
+    assert sum(o["technique"] == "X-ANN-01" for s in sb["shots"] for o in s.get("overlays", [])) == 1
     assert any(n["rule"] == "C4" for n in notes)
 
 
 def test_locked_start_near_cut_does_not_create_a_flash():
     visual, timing, picks = fixture("landscape")
+    _distinct_views(picks)
     first, _ = compose(visual, timing, picks, {"id": "gae"})
     first["shots"][1]["start"] = {"t": 2.9}
     first["shots"][1]["locked"] = True
@@ -268,6 +304,7 @@ def test_region_shots_of_low_resolution_fixture_fill_the_frame():
 
 def test_point_inside_full_figure_can_be_marked():
     visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
     regions = picks["assets"]["A"]["regions"]
     regions["FIGURE"] = {"x": 200, "y": 150, "rx": 170, "ry": 125}
     regions["BOOK"] = {"x": 200, "y": 150, "rx": 5, "ry": 5}
@@ -280,6 +317,7 @@ def test_point_inside_full_figure_can_be_marked():
 
 def test_point_partially_overlapping_person_is_not_assumed_person():
     visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
     regions = picks["assets"]["A"]["regions"]
     regions["HEAD"] = {"x": 150, "y": 150, "rx": 12, "ry": 12}
     regions["BAND"] = {"x": 170, "y": 150, "rx": 12, "ry": 12}
@@ -315,13 +353,21 @@ def test_caption_remains_fully_visible_through_borrowed_shot():
     assert caption["params"]["fade_out_s"] == 0
 
 
+def test_similar_small_fixture_views_are_kept():
+    visual, timing, picks = fixture("landscape")
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    assert len(sb["shots"]) == 1
+    assert any(n["rule"] == "C3" and "kept the view" in n["what"] for n in notes)
+
+
+
 def test_filled_fixture_cameras_still_target_distinct_regions():
     visual, timing, picks = fixture("landscape")
-    sb, _ = compose(visual, timing, picks, {"id": "gae"})
-    village = next(s for s in sb["shots"] if s.get("moment") == "m0001")
-    hill = next(s for s in sb["shots"] if s.get("moment") == "m0006")
-    assert village["params"]["camera"][-1]["cy"] != hill["params"]["camera"][-1]["cy"]
-
+    _distinct_views(picks)
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    village = next(s for s in sb['shots'] if s.get('moment') == 'm0001')
+    hill = next(s for s in sb['shots'] if s.get('moment') == 'm0006')
+    assert village['params']['camera'][-1]['cy'] != hill['params']['camera'][-1]['cy']
 
 def test_borrowed_picture_before_chapter_mark_keeps_its_floor():
     visual, timing, picks = fixture("landscape")
@@ -429,7 +475,7 @@ def test_map_uses_resolved_script_places_and_route():
 
 def test_vietnamese_intro_is_omitted_with_note():
     visual, timing, picks = fixture("landscape")
-    visual["cast"][0].update(kind="place", name="Bản đồ", strip=True, sub="")
+    visual["cast"][0].update(kind="person", name="Bản đồ", strip=True, sub="")
     visual["moments"][0]["say"] = [{"intro": "village", "word": 1}]
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     assert not any(o["technique"] == "X-ANN-01" for o in sb["shots"][0]["overlays"])
@@ -464,7 +510,7 @@ def test_map_labels_follow_route_when_speech_mentions_origin_last():
 
 def test_vietnamese_key_label_is_removed_without_invalidating_remaining_labels():
     visual, timing, picks = fixture('landscape')
-    visual['moments'][0]['say'] = [{'labels': [{'region': 'VILLAGE', 'text': 'Ngôi làng'},
+    visual['moments'][0]['say'] = [{'labels': [{'region': 'VILLAGE', 'text': 'Người làng'},
                                                  {'region': 'RIVER', 'text': 'River'}]}]
     sb, notes = compose(visual, timing, picks, {'id': 'gae'})
     ov = next(o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01')
@@ -525,6 +571,7 @@ def test_pointer_uses_camera_at_spoken_word(monkeypatch):
     import importlib
     module = importlib.import_module("bti.compose.composer")
     visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
     visual["moments"][0].update(show={"whole": True}, say=[{"point": [{"region": "VILLAGE", "word": 0}]}])
     picks["assets"]["A"]["regions"]["VILLAGE"].update(x=200, y=150, rx=20, ry=20)
     def camera(*args, **kwargs):
@@ -576,3 +623,347 @@ def test_locked_shots_count_toward_two_pointers_per_region():
     pointers = [o for shot in sb["shots"] for o in shot.get("overlays", []) if o.get("technique") in ("AN-01", "HI-01", "X-HI-01") and o.get("params", {}).get("at") == "VILLAGE"]
     assert len(pointers) <= 2
     assert any(n.get("reason") == "repeat" for n in notes)
+
+
+def test_person_intro_on_whole_painting_draws_name_strip():
+    visual, timing, picks = fixture('landscape')
+    visual['cast'][0].update(kind='person', name='Village', strip=True, sub='')
+    visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 1}])
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(o['technique'] == 'X-ANN-01' and o['params']['text'] == 'Village'
+               for s in sb['shots'] for o in s.get('overlays', []))
+
+
+def _late_word_fixture(*, next_show, same_subject_about=None):
+    visual, timing, picks = fixture("landscape")
+    words = []
+    # Two sentences in b0001..b0003:
+    # Sentence 0: words 0..6 (0.0..5.0s); Sentence 1: words 6..12 (5.0..10.0s);
+    # Sentence 2: words 12..18 (10.0..15.0s).
+    for idx in range(18):
+        s = round(idx * (15.0 / 18.0), 4)
+        e = round((idx + 1) * (15.0 / 18.0), 4)
+        w = "word." if idx in (5, 11, 17) else "word"
+        words.append({"w": w, "s": s, "e": e})
+    timing["words"] = words
+    timing["duration"] = 15.0
+    timing["beats"] = [
+        {"id": "b1", "w0": 0, "w1": 6, "start": 0.0, "end": 5.0},
+        {"id": "b2", "w0": 6, "w1": 12, "start": 5.0, "end": 10.0},
+        {"id": "b3", "w0": 12, "w1": 18, "start": 10.0, "end": 15.0},
+    ]
+    visual["cast"] = [
+        {
+            "id": "virgin_mary",
+            "kind": "person",
+            "name": "Virgin Mary",
+            "also": [],
+            "strip": True,
+            "sub": "in Van Eyck's Annunciation, 1434",
+            "shown_by": [{"picture": "EXT"}],
+        }
+    ]
+    picks["assets"]["EXT"] = {"kind": "image", "file": "ext.jpg", "width": 1920, "height": 5065, "regions": {}}
+    picks["assets"]["OTHER"] = {"kind": "image", "file": "other.jpg", "width": 2000, "height": 1500, "regions": {}}
+    visual["moments"] = [
+        {"id": "m1", "line": "b1", "w0": 0, "w1": 6, "about": None, "show": {"whole": True}, "move": "hold", "from": "whole", "say": [], "why": "open"},
+        {"id": "m2", "line": "b2", "w0": 6, "w1": 12, "about": "virgin_mary", "show": {"picture": "EXT"}, "move": "push", "from": "previous", "say": [{"intro": "virgin_mary", "word": 11}], "why": "mary"},
+        {"id": "m3", "line": "b3", "w0": 12, "w1": 18, "about": same_subject_about, "show": next_show, "move": "hold", "from": "previous", "say": [], "why": "next"},
+    ]
+    return visual, timing, picks
+
+
+def test_late_intro_float_boundary_still_places_overlay():
+    visual, timing, picks = _late_word_fixture(next_show={"region": "RIVER"})
+    # Make word 11 start at 168.3261 and m3 start at 170.2013 so schedule extends m2 to 170.4261
+    # (170.4261 - 168.3261 == 2.0999999999999943 in IEEE-754 float, just under 2.1).
+    for idx, w in enumerate(timing["words"]):
+        w["s"] += 159.1594
+        w["e"] += 159.1594
+    timing["words"][0]["s"] = 0.0
+    timing["words"][11]["s"] = 168.3261
+    timing["words"][11]["e"] = 169.0
+    timing["words"][12]["s"] = 170.2013
+    timing["words"][12]["e"] = 171.0
+    timing["words"][17]["e"] = 175.0
+    timing["duration"] = 175.0
+    timing["beats"][0].update(start=0.0, end=164.0)
+    timing["beats"][1].update(start=164.0, end=170.2013)
+    timing["beats"][2].update(start=170.2013, end=175.0)
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m2")
+    strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
+    assert len(strips) == 1
+    assert strips[0]["start"]["t"] == pytest.approx(164.1594)
+    assert strips[0]["dur"] >= 2.099
+
+
+def test_late_intro_starts_earlier_in_sentence_when_next_shot_is_different_and_pinned():
+    visual, timing, picks = _late_word_fixture(next_show={"picture": "OTHER"})
+    # Pin m3 (borrowed picture OTHER, different subject) at its 3.0s floor (12.0..15.0)
+    # so schedule cannot extend m2 past 12.0s; word 11 starts at 11.3s, sentence starts at 5.0s.
+    for idx in range(6, 12):
+        timing["words"][idx]["s"] = 5.0 + (idx - 6) * 0.5 if idx < 11 else 11.3
+        timing["words"][idx]["e"] = timing["words"][idx]["s"] + 0.4
+    timing["words"][11]["e"] = 11.9
+    for idx in range(12, 18):
+        timing["words"][idx]["s"] = 12.0 + (idx - 12) * 0.4
+        timing["words"][idx]["e"] = timing["words"][idx]["s"] + 0.35
+    timing["words"][17]["e"] = 15.0
+    timing["beats"][1]["end"] = 12.0
+    timing["beats"][2].update(start=12.0, end=15.0)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m2")
+    strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
+    assert len(strips) == 1
+    assert 5.0 - 1e-6 <= strips[0]["start"]["t"] < 11.3
+    assert strips[0]["start"]["t"] + strips[0]["dur"] == pytest.approx(12.0, abs=1e-3)
+    assert any(n["rule"] == "C4" and n["moment"] == "m2" and "started earlier" in n["what"] for n in notes)
+
+
+def test_late_intro_never_starts_before_picture_on_screen():
+    visual, timing, picks = _late_word_fixture(next_show={"picture": "OTHER"})
+    _distinct_views(picks)
+    # Make m2 share the sentence of m1 (one sentence spanning 0..12), and make m2 start at 7.0..12.0
+    # with word 11 at 11.3s? Actually make m2 9.5..12.0 (main region) so sentence starts at 0.0s,
+    # before m2's shot start 9.5s: intro must clamp to >= shot_start (9.5s), never 0.0s.
+    visual["cast"][0]["shown_by"] = [{"region": "VILLAGE"}]
+    visual["moments"][0]["w1"] = 8
+    visual["moments"][1].update(w0=8, w1=12, show={"region": "VILLAGE"})
+    for idx in range(12):
+        timing["words"][idx]["w"] = "word." if idx == 11 else "word"
+        timing["words"][idx]["s"] = idx * 0.8
+        timing["words"][idx]["e"] = idx * 0.8 + 0.6
+    timing["words"][8]["s"] = 9.5
+    timing["words"][9]["s"] = 10.0
+    timing["words"][10]["s"] = 10.5
+    timing["words"][11]["s"] = 11.3
+    timing["words"][11]["e"] = 11.9
+    for idx in range(12, 18):
+        timing["words"][idx]["s"] = 12.0 + (idx - 12) * 0.4
+        timing["words"][idx]["e"] = timing["words"][idx]["s"] + 0.35
+    timing["words"][17]["e"] = 15.0
+    timing["beats"][0].update(w1=8, start=0.0, end=9.5)
+    timing["beats"][1].update(w0=8, w1=12, start=9.5, end=12.0)
+    timing["beats"][2].update(start=12.0, end=15.0)
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m2")
+    strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
+    assert len(strips) == 1
+    assert strips[0]["start"]["t"] >= shot["start"]["t"] - 1e-6
+
+
+def test_late_intro_continues_into_next_shot_with_same_subject_and_validates():
+    visual, timing, picks = _late_word_fixture(next_show={"picture": "EXT"}, same_subject_about="virgin_mary")
+    _distinct_views(picks)
+    # m2 shows main-painting region VILLAGE and m3 shows borrowed picture EXT (both depict virgin_mary),
+    # with m3 pinned at its 3.0s borrowed floor (12.0..15.0) and word 11 at 11.3s (0.7s before cut).
+    visual["cast"][0]["shown_by"] = [{"region": "VILLAGE"}, {"picture": "EXT"}]
+    visual["moments"][1]["show"] = {"region": "VILLAGE"}
+    for idx in range(6, 12):
+        timing["words"][idx]["s"] = 5.0 + (idx - 6) * 0.5 if idx < 11 else 11.3
+        timing["words"][idx]["e"] = timing["words"][idx]["s"] + 0.4
+    timing["words"][11]["e"] = 11.9
+    for idx in range(12, 18):
+        timing["words"][idx]["s"] = 12.0 + (idx - 12) * 0.4
+        timing["words"][idx]["e"] = timing["words"][idx]["s"] + 0.35
+    timing["words"][17]["e"] = 15.0
+    timing["beats"][1]["end"] = 12.0
+    timing["beats"][2].update(start=12.0, end=15.0)
+    timing["words"][10]["w"] = "word."
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    s2 = next(s for s in sb["shots"] if s.get("moment") == "m2")
+    s3 = next(s for s in sb["shots"] if s.get("moment") == "m3")
+    o2 = next(o for o in s2["overlays"] if o["technique"] == "X-ANN-01")
+    o3 = next(o for o in s3["overlays"] if o["technique"] == "X-ANN-01")
+    assert o2["start"]["t"] == pytest.approx(11.3)
+    assert o2["params"]["fade_out_s"] == 0.0
+    assert o3["start"]["t"] == pytest.approx(s3["start"]["t"])
+    assert o3["params"]["pop_in_s"] == 0.0
+    assert o2["dur"] + o3["dur"] == pytest.approx(15.0 - 11.3, abs=1e-2)
+    assert any(n["rule"] == "C4" and n["moment"] == "m2" and "continued into next shot" in n["what"] for n in notes)
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [i for i in issues if i["level"] == "error"]
+
+
+def test_late_intro_dropped_when_neither_fits_has_explicit_c4_note():
+    visual, timing, picks = _late_word_fixture(next_show={"picture": "OTHER"})
+    # Make sentence 1 start at word 10 (11.0s) while m2 is 8.5..12.0 and m3 (OTHER) is pinned 12.0..15.0.
+    # Only 1.0s from sentence start to cut, and required is 2.1s -> must drop with explicit C4 note.
+    timing["words"][9]["w"] = "end."
+    for idx in range(6, 12):
+        timing["words"][idx]["s"] = 8.5 + (idx - 6) * 0.4 if idx < 10 else 11.0 + (idx - 10) * 0.4
+        timing["words"][idx]["e"] = timing["words"][idx]["s"] + 0.35
+    timing["words"][11]["e"] = 11.9
+    for idx in range(12, 18):
+        timing["words"][idx]["s"] = 12.0 + (idx - 12) * 0.4
+        timing["words"][idx]["e"] = timing["words"][idx]["s"] + 0.35
+    timing["words"][17]["e"] = 15.0
+    timing["beats"][1].update(start=8.5, end=12.0)
+    timing["beats"][2].update(start=12.0, end=15.0)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m2")
+    assert not [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
+    assert any(n["rule"] == "C4" and n["moment"] == "m2" and "omitted" in n["what"] for n in notes)
+
+
+def test_compose_frames_narrow_borrowed_picture_and_matching_region():
+    visual, timing, picks = _late_word_fixture(next_show={"region": "RIVER"})
+    visual["moments"][1]["say"] = []
+    sb_tall, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot_tall = next(s for s in sb_tall["shots"] if s.get("moment") == "m2")
+    assert shot_tall["technique"] == "X-LAY-01"
+    assert shot_tall["params"]["camera"][0]["zoom"] >= 1080.0 / 5065.0 - 1e-5
+
+    # When the borrowed picture carries a region matching the subject, compose frames that part.
+    picks["assets"]["EXT"]["regions"] = {"VIRGIN_MARY": {"x": 1100, "y": 3100, "rx": 460, "ry": 650}}
+    sb_reg, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot_reg = next(s for s in sb_reg["shots"] if s.get("moment") == "m2")
+    assert shot_reg["slots"]["image"].get("region") == "VIRGIN_MARY"
+    assert shot_reg["params"]["camera"][0]["zoom"] > 1080.0 / 5065.0
+    assert any(n["rule"] == "C3" and "VIRGIN_MARY" in n["what"] for n in notes)
+
+
+def test_main_picture_intro_holds_to_end_of_shot():
+    visual, timing, picks = fixture('landscape')
+    extend_first_shot(visual, timing)
+    _distinct_views(picks)
+    visual['cast'][0].update(kind='person', name='Village', strip=True, sub='')
+    visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 1}])
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    shot, following = sb['shots'][:2]
+    strip = next(o for o in shot['overlays'] if o['technique'] == 'X-ANN-01')
+    assert strip['start']['t'] + strip['dur'] == pytest.approx(following['start']['t'], abs=0.001)
+
+
+def test_pointer_can_share_strip_when_above_it(monkeypatch):
+    import importlib
+    module = importlib.import_module('bti.compose.composer')
+    visual, timing, picks = fixture('landscape')
+    extend_first_shot(visual, timing)
+    visual['cast'][0].update(kind='person', name='Village', strip=True, sub='', shown_by=[{'whole': True}])
+    picks['assets']['A']['regions']['VILLAGE'].update(x=200, y=100, rx=5, ry=5)
+    visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 0}, {'point': [{'region': 'VILLAGE', 'word': 1}]}])
+    monkeypatch.setattr(module, 'ensure_no_one_sided_edge', lambda keys, box: (keys, False))
+    monkeypatch.setattr(module, 'build_main_camera', lambda *a, **k: [{'at': {'rel': 0}, 'cx': 200, 'cy': 150, 'zoom': 1, 'ease': 'linear'}, {'at': {'rel': 1}, 'cx': 200, 'cy': 150, 'zoom': 1, 'ease': 'linear'}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    overlays = sb['shots'][0]['overlays']
+    assert any(o['technique'] == 'X-ANN-01' for o in overlays)
+    assert any(o['technique'] == 'AN-01' for o in overlays)
+    assert not any(n.get('reason') == 'under_strip' for n in notes)
+
+
+def test_pointer_under_strip_is_omitted_with_reason(monkeypatch):
+    import importlib
+    module = importlib.import_module('bti.compose.composer')
+    visual, timing, picks = fixture('landscape')
+    extend_first_shot(visual, timing)
+    visual['cast'][0].update(kind='person', name='Village', strip=True, sub='', shown_by=[{'whole': True}])
+    picks['assets']['A']['regions']['VILLAGE'].update(x=200, y=100, rx=5, ry=5)
+    visual['moments'][0].update(show={'whole': True}, say=[{'intro': 'village', 'word': 0}, {'point': [{'region': 'VILLAGE', 'word': 1}]}])
+    monkeypatch.setattr(module, 'ensure_no_one_sided_edge', lambda keys, box: (keys, False))
+    monkeypatch.setattr(module, 'build_main_camera', lambda *a, **k: [{'at': {'rel': 0}, 'cx': 200, 'cy': -250, 'zoom': 1, 'ease': 'linear'}, {'at': {'rel': 1}, 'cx': 200, 'cy': -250, 'zoom': 1, 'ease': 'linear'}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(o['technique'] == 'X-ANN-01' for o in sb['shots'][0]['overlays'])
+    assert not any(o['technique'] in ('AN-01', 'X-HI-01') for o in sb['shots'][0]['overlays'])
+    assert any(n.get('reason') == 'under_strip' for n in notes)
+
+
+def test_intro_continues_when_sentence_start_is_under_three_seconds():
+    visual, timing, picks = _late_word_fixture(next_show={'picture': 'EXT'}, same_subject_about='virgin_mary')
+    _distinct_views(picks)
+    visual['cast'][0]['shown_by'] = [{'region': 'VILLAGE'}, {'picture': 'EXT'}]
+    visual['moments'][1]['show'] = {'region': 'VILLAGE'}
+    for idx in range(6, 12):
+        timing['words'][idx]['s'] = 5.0 + (idx - 6) * 0.5
+        timing['words'][idx]['e'] = timing['words'][idx]['s'] + 0.4
+    timing['words'][9]['w'] = 'word.'
+    timing['words'][10].update(s=9.5, e=9.9)
+    timing['words'][11].update(s=11.3, e=11.9)
+    for idx in range(12, 18):
+        timing['words'][idx].update(s=12.0 + (idx - 12) * 0.4, e=12.35 + (idx - 12) * 0.4)
+    timing['words'][17]['e'] = 15.0
+    timing['beats'][1]['end'] = 12.0
+    timing['beats'][2].update(start=12.0, end=15.0)
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    s2 = next(s for s in sb['shots'] if s.get('moment') == 'm2')
+    s3 = next(s for s in sb['shots'] if s.get('moment') == 'm3')
+    a = next(o for o in s2['overlays'] if o['technique'] == 'X-ANN-01')
+    b = next(o for o in s3['overlays'] if o['technique'] == 'X-ANN-01')
+    assert a['start']['t'] == pytest.approx(9.5)
+    assert b['start']['t'] + b['dur'] == pytest.approx(15.0)
+
+
+def test_strip_overlap_checks_the_continuous_camera_path():
+    from bti.compose.composer import _screen_y_extrema
+    low, high = _screen_y_extrema(1000.0, 0.0, 1.0, 500.0, 2.0)
+    assert low == pytest.approx(1540.0)
+    assert high > 1595.0
+
+
+def test_far_side_layout_adds_a_composer_note(monkeypatch):
+    from types import SimpleNamespace
+    from bti.engine.techniques import explain_over
+    visual, timing, picks = fixture('landscape')
+    extend_first_shot(visual, timing)
+    visual['moments'][0].update(show={'whole': True}, say=[{'labels': [{'region': 'VILLAGE', 'text': 'Village'}]}])
+    def layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, project_dir=None):
+        art = SimpleNamespace(width=100, cap=26, below=7)
+        anchors = {0: (1300, 540, 20, 20)}
+        return (labels, [art], [0], {0: 'e'}, anchors, (1280, 520, 1320, 560),
+                [(300, 510, 1700, 570), (1320, 500, 1600, 580)], duration)
+    monkeypatch.setattr(explain_over, 'key_layout_inputs', layout_inputs)
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(o['technique'] == 'KEY-01' for o in sb['shots'][0]['overlays'])
+    assert any(n.get('reason') == 'far_side' and n.get('region') == 'VILLAGE' for n in notes)
+
+
+def test_pair_caption_guard_drops_empty_text_and_keeps_other_caption():
+    visual, timing, picks = fixture("landscape")
+    for key, caption in (("B", "Chú thích"), ("C", "Woven tapestry")):
+        picks["assets"][key] = {"file": key + ".png", "kind": "image", "width": 400, "height": 300, "caption": caption}
+    visual["moments"][0]["show"] = {"pair": [{"picture": "B"}, {"picture": "C"}]}
+    visual["moments"][1]["show"] = visual["moments"][0]["show"]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["params"]["caption_left"] == ""
+    assert shot["params"]["caption_right"] == "Woven tapestry"
+    assert any("omitted" in n["what"] for n in notes)
+
+
+def test_locked_empty_strip_is_omitted_with_note():
+    visual, timing, picks = fixture("landscape")
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot = sb["shots"][0]
+    shot["locked"] = True
+    shot["overlays"] = [{"id": "empty", "technique": "X-ANN-02", "params": {"title": "", "artist_year": ""}, "start": {"t": 0}, "dur": 3}]
+    result, notes = compose(visual, timing, picks, {"id": "gae"}, sb)
+    assert not any(o.get("id") == "empty" for s in result["shots"] for o in s.get("overlays", []))
+    assert any("omitted" in n["what"] for n in notes)
+
+
+def test_joined_intro_cards_handoff_at_names_and_use_slack_after_the_cut():
+    visual, timing, picks = _late_word_fixture(next_show={"picture": "OTHER"})
+    visual["cast"] = [
+        {"id": "gio", "kind": "person", "name": "Giovanni Arnolfini", "strip": True,
+         "sub": "Probably the merchant shown here", "shown_by": [{"whole": True}]},
+        {"id": "cos", "kind": "person", "name": "Costanza Trenta", "strip": True,
+         "sub": "Probably his first wife", "shown_by": [{"whole": True}]},
+    ]
+    start_times = [0, 57.33, 58.12, 59.1, 60.08, 60.88, 61.78, 62.3, 63.12, 63.78, 64.2, 65.02,
+                   66.13, 66.6, 67.0, 67.5, 68.0, 68.7]
+    for j, (word, start) in enumerate(zip(timing["words"], start_times)):
+        word.update(w="sentence." if j in (0, 11, 17) else "word", s=start, e=start + 0.25)
+    timing["duration"] = 71.0
+    for beat, (lo, hi) in zip(timing["beats"], [(0, 6), (6, 12), (12, 18)]):
+        beat.update(start=start_times[lo], end=start_times[hi] if hi < 18 else 71.0)
+    visual["moments"][0].update(show={"whole": True}, about="gio", say=[{"intro": "gio", "word": 4}])
+    visual["moments"][1].update(show={"whole": True}, about="cos", say=[{"intro": "cos", "word": 10}])
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m1")
+    cards = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
+    assert [o["params"]["text"] for o in cards] == ["Giovanni Arnolfini", "Costanza Trenta"]
+    assert cards[0]["start"]["t"] == pytest.approx(60.08)
+    assert cards[0]["start"]["t"] + cards[0]["dur"] == pytest.approx(64.2, abs=0.001)
+    assert cards[1]["start"]["t"] == pytest.approx(64.2)
+    assert cards[1]["dur"] >= 1.8

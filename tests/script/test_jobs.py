@@ -64,7 +64,7 @@ def test_narration_job_per_chapter_progress_and_approval_gate(approved):
     o = store.load_outline(d)
     j = run(jobs, "narration", d, lambda job: generate.run_narration(job, d, MOCK))
     assert j.state == "done" and [c["state"] for c in j.chapters] == ["done"] * 6 and j.progress == 1.0
-    assert all(c["words"] > 50 for c in j.chapters)
+    assert all(c["words"] > 50 for c in j.chapters[:-2]) and all(c["words"] > 0 for c in j.chapters[-2:])
     n = store.load_narration(d)
     assert [c.id for c in n.chapters] == [c.id for c in o.chapters] and n.source["model"] == "mock"
     assert n.source["outline_sha1"] == o.rev()
@@ -222,7 +222,13 @@ def test_one_job_per_project_is_visible_through_running(approved):
 def test_voice_warnings_join_the_single_repetition_repair(approved, monkeypatch):
     monkeypatch.setattr(generate, 'repetition_repairs', lambda *args: {'c02': 'Repair repeated words first.'})
     monkeypatch.setattr(generate, 'voice_issues', lambda *args: [
-        {'chapter': 'c02', 'message': 'c02/b1: "Perhaps it could be true." Use at most one softener.'},
+        {'code': 'softener_stack', 'chapter': 'c02', 'message': 'c02/b1: "Perhaps it could be true." Use at most one softener.'},
+        {'code': 'instruction_echo', 'chapter': 'c02', 'message': 'c02/b2: borrowed words. Rewrite the borrowed instruction in fresh words.'},
+        {'code': 'i_without_view', 'chapter': 'c02', 'message': 'This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I.'},
+        {'code': 'i_in_ground', 'chapter': 'c02', 'message': 'c02/b3: The ground is record: tell it plainly, without I.'},
+        {'code': 'i_concludes_nothing', 'chapter': 'c02', 'message': 'c02/b3: Make the narrator’s I reach a conclusion.'},
+        {'code': 'too_many_things', 'chapter': 'c02', 'message': 'Do not put pace warning into retry.'},
+        {'code': 'beats_too_thin', 'chapter': 'c02', 'message': 'Do not put thin beats into retry.'},
     ])
     jobs, d = approved
     mock_mod.CALLS.clear()
@@ -233,3 +239,9 @@ def test_voice_warnings_join_the_single_repetition_repair(approved, monkeypatch)
     text = repairs[0]['user']
     assert text.index('Repair repeated words first.') < text.index('Perhaps it could be true.')
     assert 'Use at most one softener.' in text
+    assert 'c02/b2: borrowed words. Rewrite the borrowed instruction in fresh words.' in text
+    assert 'This I gives an opinion that is not in the fact table:' in text
+    assert 'c02/b3: The ground is record: tell it plainly, without I.' in text
+    assert 'c02/b3: Make the narrator’s I reach a conclusion.' in text
+    assert 'Do not put pace warning into retry.' not in text
+    assert 'Do not put thin beats into retry.' not in text

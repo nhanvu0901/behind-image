@@ -21,8 +21,9 @@ def render_plan(text: str, style: str = "gae") -> str:
     """Fill planner limits from the same style and quality targets used by checks."""
     from bti.engine.registry import load_bundle
     from bti.scorecard.targets import load_targets
+    from .helpers import OPENING_VIEW_MIN_S
     cfg = load_bundle(style).style["compose"]
-    values = {"SHOT_MIN_S": cfg["shot_min_s"], "BORROWED_MIN_S": cfg["borrowed_min_s"],
+    values = {"OPENING_VIEW_MIN_S": OPENING_VIEW_MIN_S, "SHOT_MIN_S": cfg["shot_min_s"], "BORROWED_MIN_S": cfg["borrowed_min_s"],
               "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": load_targets(style)["region_repeat_max"]}
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", str(value))
@@ -56,6 +57,8 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
         except (images.ImageError, KeyError, OSError):
             thumb = None
         catalogue.append({'key': key, 'thumbnail': thumb, 'caption': asset.get('caption', ''),
+                          'title': asset.get('title', ''), 'description': asset.get('description', ''),
+                          'source_url': asset.get('source_url') or asset.get('credit', {}).get('source_url', ''),
                           'shows': [subject_names.get(i, i) for i in asset.get('shows', [])], 'period': asset.get('period')})
     _json(root / 'inputs/catalogue.json', catalogue)
     words = timing['words']
@@ -69,7 +72,8 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
                 start = i + 1
     timing_beats = {b['id']: b for b in timing['beats']}
     _json(root / 'inputs/narration.json', {'lines': [{'id': b['id'], 'text': b['text'], 'w0': timing_beats[b['id']]['w0'], 'w1': timing_beats[b['id']]['w1']} for b in inp.beats], 'sentences': sentences})
-    _json(root / 'inputs/timing.json', timing)
+    from .helpers import timing_with_chapter_roles
+    _json(root / 'inputs/timing.json', timing_with_chapter_roles(timing, inp.pdir))
     _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']})
     _json(root / 'inputs/facts.json', inp.facts)
     _json(root / 'inputs/dossier.json', {'identity': inp.identity, 'details': inp.details})

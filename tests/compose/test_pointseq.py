@@ -106,7 +106,7 @@ def test_joined_moments_keep_both_regions_visible_via_union_or_wider_or_whole():
     v2["moments"][2]["show"] = {"whole": True}
     sb2, notes2 = compose(v2, t2, low, {"id": "gae"})
     assert not [i for i in storyboard.validate(sb2, Timing(t2), registry.load_bundle("gae")) if i["level"] == "error"]
-    assert any("whole painting view" in n["what"] or "wider recorded view" in n["what"] for n in notes2)
+    assert any("whole painting view" in n["what"] or "wider recorded view" in n["what"] or "kept the view" in n["what"] for n in notes2)
 
 
 def test_joined_mirror_dim_and_candle_ring_are_sequenced_without_overlap():
@@ -123,14 +123,10 @@ def test_joined_mirror_dim_and_candle_ring_are_sequenced_without_overlap():
     ovs = shot0["overlays"]
     dims = [o for o in ovs if o["technique"] == "X-HI-01" and o["params"]["at"] == "MIRROR"]
     rings = [o for o in ovs if o["technique"] == "AN-01" and o["params"]["at"] == "CANDLE"]
-    assert len(dims) == 1 and len(rings) == 1
-    dim_end = dims[0]["start"]["t"] + dims[0]["dur"]
-    candle_word_s = timing["words"][6]["s"]
-    assert dim_end <= candle_word_s + 1e-6
-    assert rings[0]["start"]["t"] >= dim_end - 1e-6
-    assert any("sequenced" in n["what"] for n in notes)
-    pm = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
-    assert pm["pointers_asked_vs_drawn"]["ok"] and pm["pointer_off_word"]["ok"] and pm["pointer_not_enclosing"]["ok"]
+    assert len(dims) == 1 and not rings
+    assert dims[0]['dur'] - dims[0]['params']['ramp_in_s'] - dims[0]['params']['ramp_out_s'] >= 2.5 - 1e-6
+    assert any(n.get('reason') == 'hold' and n.get('region') == 'CANDLE' for n in notes)
+
 
 
 def test_mixed_device_point_list_is_sequenced_and_passes_scorecard():
@@ -144,6 +140,8 @@ def test_mixed_device_point_list_is_sequenced_and_passes_scorecard():
     ovs = [o for o in sb["shots"][0]["overlays"] if o["technique"] in ("AN-01", "X-HI-01")]
     assert [o["params"]["at"] for o in ovs] == ["SHOE_L", "SHOE_R"]
     assert [o["technique"] for o in ovs] == ["X-HI-01", "AN-01"]
+    assert ovs[0]["dur"] < 2.5
+    assert ovs[1]["params"]["hold_s"] >= 2.5
     assert ovs[0]["start"]["t"] + ovs[0]["dur"] <= ovs[1]["start"]["t"] + 1e-6
     assert not any(n.get("reason") == "group_mixed_devices" for n in notes)
     assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
@@ -211,5 +209,213 @@ def test_travel_shot_arrives_for_early_naming_pointer():
     )
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     ovs = sb["shots"][1]["overlays"]
-    assert any(o["technique"] == "AN-01" and o["params"]["at"] == "LIT_CANDLE" for o in ovs)
+    assert not any(o["technique"] == "AN-01" and o["params"]["at"] == "LIT_CANDLE" for o in ovs)
+    assert any(n.get("reason") == "hold" for n in notes)
     assert not any("LIT_CANDLE" in n["what"] and "outside" in n["what"] for n in notes)
+
+
+def test_single_pointer_holds_fully_visible_for_two_and_half_seconds():
+    for region in ('MIRROR', 'CANDLE'):
+        visual, timing, picks = _scene([4.0, 5.0])
+        visual['moments'][0]['say'] = [{'point': [{'region': region, 'word': 6}]}]
+        sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+        pointer = next(o for s in sb['shots'] for o in s.get('overlays', [])
+                       if o['technique'] in ('AN-01', 'X-HI-01'))
+        p = pointer['params']
+        shown = (p['hold_s'] if pointer['technique'] == 'AN-01'
+                 else pointer['dur'] - p['ramp_in_s'] - p['ramp_out_s'])
+        assert shown >= 2.5 - 1e-6
+
+
+ARNOLFINI_REGIONS = {
+    'ROOM_FURNISHINGS': {'x': 1374, 'y': 2167, 'rx': 1374, 'ry': 1981},
+    'ROOM_BACK': {'x': 2622, 'y': 1744, 'rx': 1218, 'ry': 1584},
+    'RUG': {'x': 2034, 'y': 3690, 'rx': 350, 'ry': 350},
+    'MAN_HEAD': {'x': 1091, 'y': 943, 'rx': 438, 'ry': 372},
+    'WOMAN_HEAD': {'x': 3032, 'y': 1266, 'rx': 342, 'ry': 365},
+    'MIRROR': {'x': 1939, 'y': 1569, 'rx': 180, 'ry': 180},
+    'BEADS': {'x': 2400, 'y': 1500, 'rx': 40, 'ry': 90}}
+
+
+def _arnolfini_scene():
+    """The four moments of 3:53-4:15 of the video of 2026-12-02: the whole painting, the room (a name card and a pointer),
+    the back of the room (a name card and a pointer of its own), the rug."""
+    visual, timing, picks = _scene([6.8, 4.3, 5.4, 5.3], regions=deepcopy(ARNOLFINI_REGIONS))
+    picks['assets']['A'].update(width=3840, height=5253)
+    visual['cast'] = [{'id': 'jan', 'kind': 'person', 'name': 'Jan', 'also': [], 'strip': True,
+                       'sub': '', 'shown_by': [{'region': 'MAN_HEAD'}]},
+                      {'id': 'wife', 'kind': 'person', 'name': 'Wife', 'also': [], 'strip': True,
+                       'sub': '', 'shown_by': [{'region': 'WOMAN_HEAD'}]}]
+    m = visual['moments']
+    m[0].update(show={'whole': True}, move='pull')
+    m[1].update(show={'region': 'ROOM_FURNISHINGS'}, move='push', about='jan', **{'from': 'previous'},
+                say=[{'intro': 'jan', 'word': m[1]['w0']}, {'point': [{'region': 'MIRROR', 'word': m[1]['w0'] + 2}]}])
+    m[2].update(show={'region': 'ROOM_BACK'}, move='travel', about='wife', **{'from': 'ROOM_FURNISHINGS'},
+                say=[{'intro': 'wife', 'word': m[2]['w0']}, {'point': [{'region': 'BEADS', 'word': m[2]['w0'] + 3}]}])
+    m[3].update(show={'region': 'RUG'}, move='push', **{'from': 'previous'})
+    return visual, timing, picks
+
+
+def test_arnolfini_four_moments_keep_room_then_move_to_rug():
+    from bti.draft.camera import head_cut
+    from bti.engine.camera_motion import turned_back
+    from bti.engine.viewchecks import box_inside_frame, cover_zoom, region_point_box
+    visual, timing, picks = _arnolfini_scene()
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    shots = {s.get('moment'): s for s in sb['shots']}
+    assert 'm002' not in shots and any(n['moment'] == 'm002' and 'kept the view of m001' in n['what'] for n in notes)
+    room, rug = shots['m001'], shots['m003']
+    heads = [region_point_box(ARNOLFINI_REGIONS[n]) for n in ('MAN_HEAD', 'WOMAN_HEAD')]
+    for k in room['params']['camera']:
+        assert k['zoom'] >= cover_zoom(3840, 5253) - 1e-6                 # no black bars while the room is held
+        for box in heads + [region_point_box(ARNOLFINI_REGIONS[n]) for n in ('MIRROR', 'BEADS')]:
+            assert box_inside_frame(box, k['cx'], k['cy'], k['zoom'], tol=0)[0], (box, k)
+    # Both moments keep their name cards and pointers on the one held view.
+    cards = {o['params']['text'] for o in room['overlays'] if o['technique'] == 'X-ANN-01'}
+    rings = {o['params'].get('at') for o in room['overlays'] if o['technique'] in ('AN-01', 'X-HI-01', 'HI-01')}
+    assert cards == {'Jan', 'Wife'} and {'MIRROR', 'BEADS'} <= rings
+    assert not [n for n in notes if 'omitted' in n['what'] and n['moment'] in ('m001', 'm002')]
+    for shot in sb['shots']:
+        cam = shot['params'].get('camera') or []
+        assert not turned_back(cam), shot['id']
+        assert not any(head_cut(h, (k['cx'], k['cy'], k['zoom'])) for h in heads for k in cam[-1:]), shot['id']
+    assert rug['params']['camera'][-1]['cy'] > room['params']['camera'][-1]['cy']     # one push down to the rug
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle('gae')) if i['level'] == 'error']
+
+
+def test_a_moment_whose_person_is_outside_the_first_view_is_not_joined():
+    visual, timing, picks = _arnolfini_scene()
+    regions = picks['assets']['A']['regions']
+    regions['DOG_HEAD'] = {'x': 2028, 'y': 4578, 'rx': 180, 'ry': 182}
+    visual['cast'].append({'id': 'dog', 'kind': 'person', 'name': 'Dog', 'also': [], 'strip': True, 'sub': '',
+                           'shown_by': [{'region': 'DOG_HEAD'}]})
+    visual['moments'][2]['say'] = [{'intro': 'dog', 'word': visual['moments'][2]['w0']}]
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(s.get('moment') == 'm002' for s in sb['shots'])
+    assert not any(n['moment'] == 'm002' and 'kept the view' in n['what'] for n in notes)
+
+
+def test_a_thing_card_survives_on_a_kept_view(monkeypatch):
+    import importlib
+    module = importlib.import_module('bti.compose.composer')
+    monkeypatch.setattr(module, 'thing_repeated_later', lambda *a, **k: True)
+    visual, timing, picks = _arnolfini_scene()
+    visual['cast'].append({'id': 'mirror', 'kind': 'thing', 'name': 'mirror', 'also': [], 'strip': True, 'sub': '',
+                           'term': True, 'shown_by': [{'region': 'MIRROR'}]})
+    visual['moments'][1]['say'] = [{'intro': 'jan', 'word': visual['moments'][1]['w0']}]
+    visual['moments'][2]['say'] = [{'intro': 'mirror', 'word': visual['moments'][2]['w0'] + 1}]
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    room = next(s for s in sb['shots'] if s.get('moment') == 'm001')
+    assert any(n['moment'] == 'm002' and 'kept the view' in n['what'] for n in notes)
+    assert {'Jan', 'mirror'} <= {o['params']['text'] for o in room['overlays'] if o['technique'] == 'X-ANN-01'}
+
+
+def test_heads_that_cannot_share_a_view_never_bring_black_bars():
+    from bti.draft.camera import head_cut
+    from bti.engine.viewchecks import cover_zoom, region_point_box
+    regions = {'LARGE': {'x': 1920, 'y': 2626, 'rx': 1900, 'ry': 2600},
+               'FIRST_HEAD': {'x': 1000, 'y': 700, 'rx': 200, 'ry': 200},
+               'SECOND_HEAD': {'x': 2800, 'y': 4500, 'rx': 200, 'ry': 200}}
+    visual, timing, picks = _scene([8], regions=regions)
+    picks['assets']['A'].update(width=3840, height=5253)
+    visual['moments'][0].update(show={'region': 'LARGE'}, move='hold')
+    visual['cast'] = [{'id': n, 'kind': 'person', 'shown_by': [{'region': n}], 'name': n, 'strip': False, 'sub': ''} for n in ('FIRST_HEAD', 'SECOND_HEAD')]
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    cam = sb['shots'][0]['params']['camera']
+    heads = [region_point_box(regions[n]) for n in ('FIRST_HEAD', 'SECOND_HEAD')]
+    assert all(k['zoom'] >= cover_zoom(3840, 5253) - 1e-6 for k in cam)
+    assert not any(head_cut(h, (k['cx'], k['cy'], k['zoom'])) for h in heads for k in cam)
+
+
+def test_joined_view_does_not_lose_a_person_introduction():
+    regions = {'ROOM': {'x': 1920, 'y': 1800, 'rx': 1900, 'ry': 1500},
+               'JAN_FIGURE': {'x': 1800, 'y': 2000, 'rx': 700, 'ry': 1600},
+               'JAN_HEAD': {'x': 1800, 'y': 800, 'rx': 250, 'ry': 250}}
+    visual, timing, picks = _scene([5, 5], regions=regions)
+    picks['assets']['A'].update(width=3840, height=5253)
+    visual['cast'] = [{'id': 'jan', 'kind': 'person', 'name': 'Jan', 'also': [], 'strip': True,
+                       'sub': '', 'shown_by': [{'region': 'JAN_FIGURE'}]}]
+    visual['moments'][0].update(show={'region': 'ROOM'})
+    visual['moments'][1].update(show={'region': 'JAN_FIGURE'}, about='jan', say=[{'intro': 'jan', 'word': visual['moments'][1]['w0']}])
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(o['technique'] == 'X-ANN-01' and o['params']['text'] == 'Jan' for shot in sb['shots'] for o in shot.get('overlays', []))
+    assert not any('intro jan omitted: subject is not shown' in n['what'] for n in notes)
+
+
+def test_head_safe_hold_still_checks_small_label_parts():
+    regions = {'ROOM': {'x': 1920, 'y': 2100, 'rx': 1800, 'ry': 1900},
+               'JAN_HEAD': {'x': 1000, 'y': 800, 'rx': 300, 'ry': 300},
+               'DOT_A': {'x': 1700, 'y': 1400, 'rx': 8, 'ry': 8},
+               'DOT_B': {'x': 1800, 'y': 1500, 'rx': 8, 'ry': 8},
+               'DOT_C': {'x': 1900, 'y': 1600, 'rx': 8, 'ry': 8}}
+    visual, timing, picks = _scene([8], regions=regions)
+    picks['assets']['A'].update(width=3840, height=5253)
+    visual['cast'] = [{'id': 'jan', 'kind': 'person', 'shown_by': [{'region': 'JAN_HEAD'}], 'name': 'Jan', 'strip': False, 'sub': ''}]
+    visual['moments'][0].update(show={'region': 'ROOM'}, move='hold', say=[{'labels': [
+        {'region': 'DOT_A', 'text': 'A', 'word': 1}, {'region': 'DOT_B', 'text': 'B', 'word': 4},
+        {'region': 'DOT_C', 'text': 'C', 'word': 7}]}])
+    _, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert any(n['rule'] == 'C3' and 'labelled part' in n['what'] for n in notes)
+
+
+def test_a_path_that_turns_back_after_the_fits_becomes_one_way_and_keeps_its_pointer(monkeypatch):
+    """Review item 6: the repair of a turning path re-checks the pointer at its word instead of dropping keys blindly."""
+    import importlib
+    from bti.engine.camera_motion import turned_back
+    from bti.engine.viewchecks import box_inside_frame, camera_at, region_point_box
+    module = importlib.import_module('bti.compose.composer')
+    visual, timing, picks = _scene([8])
+    word = visual['moments'][0]['w0'] + 4
+    visual['moments'][0].update(show={'region': 'WALL_WIDE'}, move='hold', say=[{'point': [{'region': 'MIRROR', 'word': word}]}])
+    down_and_back = [{'at': {'rel': r}, 'cx': 2000, 'cy': y, 'zoom': 0.8, 'ease': 'linear'} for r, y in ((0, 1500), (0.5, 2400), (1, 1500))]
+    monkeypatch.setattr(module, 'build_main_camera', lambda *a, **k: deepcopy(down_and_back))
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    shot = sb['shots'][0]
+    cam = shot['params']['camera']
+    assert not turned_back(cam)
+    end = sb['shots'][1]['start']['t'] if len(sb['shots']) > 1 else timing['duration']
+    keys = [(Timing(timing).resolve(k['at'], 0.0, end), k['cx'], k['cy'], k['zoom'], k['ease']) for k in cam]
+    mirror = region_point_box(picks['assets']['A']['regions']['MIRROR'])
+    for t in (timing['words'][word]['s'], timing['words'][word]['s'] + 2.5):       # at its word and while fully shown
+        assert box_inside_frame(mirror, *camera_at(keys, t), tol=0)[0], t
+    assert any(n['rule'] == 'C3' and 'turned back after the fits' in n['what'] for n in notes)
+    assert any(o['technique'] in ('AN-01', 'X-HI-01') and o['params'].get('at') == 'MIRROR' for o in shot['overlays'])
+
+
+def test_one_key_overlay_joins_two_roundel_names_at_their_words_and_counts_them():
+    regs = {
+        "MIRROR": {"x": 2000, "y": 1500, "rx": 300, "ry": 300},
+        "FLAGELLATION": {"x": 1780, "y": 1470, "rx": 35, "ry": 40},
+        "CRUCIFIXION": {"x": 2010, "y": 1280, "rx": 40, "ry": 40},
+    }
+    visual, timing, picks = _scene([3.6, 4.0], regions=regs)
+    for moment, region, name, offset in zip(visual["moments"], ("FLAGELLATION", "CRUCIFIXION"),
+                                           ("Flagellation", "Crucifixion"), (3, 2)):
+        wi = moment["w0"] + offset
+        timing["words"][wi]["w"] = name
+        moment.update(show={"region": "MIRROR"}, say=[{"labels": [{"region": region, "word": wi, "text": name}]}])
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    overlay, = [o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "KEY-01"]
+    start = overlay["start"]["t"]
+    assert abs(start + overlay["dur"] - timing["duration"]) < 1e-6
+    assert [row["text"] for row in overlay["params"]["labels"]] == ["Flagellation", "Crucifixion"]
+    assert [round(start + row["at"], 3) for row in overlay["params"]["labels"]] == [
+        round(timing["words"][m["say"][0]["labels"][0]["word"]]["s"], 3) for m in visual["moments"]]
+    metric = pointer_metrics(sb, visual, timing, picks)[-1]
+    assert metric["asked"] == metric["drawn"] == 2
+
+
+def test_ring_ends_at_a_second_name_even_if_the_parts_are_far_apart():
+    regions = {
+        "PIN": {"x": 1550, "y": 1500, "rx": 25, "ry": 25},
+        "CLASP": {"x": 2250, "y": 1500, "rx": 25, "ry": 25},
+    }
+    cast = [{"id": "clasp", "kind": "thing", "name": "clasp", "also": [], "strip": False,
+             "sub": "", "shown_by": [{"region": "CLASP"}]}]
+    visual, timing, picks = _scene([6], regions=regions, cast=cast)
+    visual["moments"][0]["say"] = [{"point": [{"region": "PIN", "word": 0}]}]
+    timing["words"][0]["w"], timing["words"][3]["w"] = "pin", "clasp"
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    ring = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == "AN-01")
+    assert ring["start"]["t"] + ring["dur"] == timing["words"][3]["s"]
+    assert any(n["rule"] == "C6" and "ended" in n["what"] and "CLASP" in n["what"] for n in notes)

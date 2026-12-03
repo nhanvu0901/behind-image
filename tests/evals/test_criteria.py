@@ -76,8 +76,11 @@ def test_outline_no_error_issues_and_warnings_at_most():
 
 
 def test_outline_budgets():
-    assert good("outline.budget_near_target", O.outline_outputs(), tolerance=0.15)["value"] == 0.999
     o = O.outline_outputs()
+    assert good("outline.budget_at_least", o)["value"] == 1998
+    assert bad("outline.budget_near_target", o)["value"] is None
+    o["brief"]["options"] = {"target_words": 2000}
+    assert good("outline.budget_near_target", o, tolerance=0.15)["value"] == 0.999
     for c in o["outline"]["chapters"]:
         c["word_budget"] = 600
     assert bad("outline.budget_near_target", o)["value"] == 1.8

@@ -148,6 +148,8 @@ def classify(text: str, events: list | None = None, api_status=None) -> tuple[st
     err = cc.classify(text, events, api_status)
     if getattr(err, "code", None) == "claude_outdated":          # the message is the owner's sentence, with the versions the answer stated
         return "claude_outdated", err.message
+    if getattr(err, "code", None) == "claude_credit":
+        return "claude_credit", "the Claude account has no credit left"
     code = CODES.get(err.kind, "claude_error")
     if code == "claude_error":
         return code, (text or "Claude Code reported an error").strip()[:300]
@@ -284,7 +286,8 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
             res.response = text
             sub = str(r.get("subtype") or "success")
             if r.get("is_error") or sub != "success":
-                full = "%s %s %s" % (text, "" if sub == "success" else sub, S.err)
+                errs = " ".join(str(x) for x in r["errors"]) if isinstance(r.get("errors"), list) else str(r.get("errors") or "")
+                full = "%s %s %s %s %s" % (text, "" if sub == "success" else sub, errs, r.get("api_error_type") or "", S.err)
                 code, msg = classify(full, S.events, r.get("api_error_status"))
                 if code == "claude_rate_limit":
                     res.retry_after_seconds = cc.reset_from_events(S.events) or reset_seconds(full)
@@ -367,6 +370,12 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
     finally:
         done.set()
         res.stderr_tail = S.err[-2000:]
+        if res.status == "error" and res.error_code in (None, "claude_error") and S.err.strip():
+            c2, m2 = classify(S.err, S.events)
+            if c2 != "claude_error":
+                res.error_code, res.error_message = c2, m2
+                if c2 == "claude_rate_limit" and res.retry_after_seconds is None:
+                    res.retry_after_seconds = cc.reset_from_events(S.events) or reset_seconds(S.err)
         if tf is not None:
             try:
                 tf.close()

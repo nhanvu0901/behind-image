@@ -35,8 +35,9 @@ def test_missing_picture_reported_once_without_retry():
     def edit(ids, instruction):
         return {'changed': ['s1'], 'missing': {'m1': 'Bruges'}}
     result = review_and_repair(lambda: rows, review, edit)
-    assert len(calls) == 1 and result['rounds'] == 1
-    assert len(result['warnings']) == 1 and 'Bruges' in result['warnings'][0]['message']
+    assert calls == [['s1'], ['s1']] and result['rounds'] == 1
+    assert result['warnings'] == result['standing'] == []
+    assert result['pictures_not_found'][0]['search'] == 'Bruges'
 
 
 def test_short_answer_asks_again_for_missing_shot(tmp_path):
@@ -88,13 +89,12 @@ def test_sheets_show_one_mark_timed_frame_and_moment_context(tmp_path):
         def timing(self): return {'words': [{'w': 'city', 's': 1.2, 'e': 1.8}]}
         def resolve(self): return {'shots': [{'id': 's1', 'moment': 'm1', '_t0': 0, '_t1': 4, 'overlays': [{'technique': 'HI-01', '_t0': 1}]}]}
         def frame_at(self, t, width):
-            assert t == 2.3
             return np.zeros((360, 640, 3), dtype=np.uint8)
     visual = {'moments': [{'id': 'm1', 'about': 'city', 'why': 'Cho thấy thành phố.'}], 'cast': [{'id': 'city', 'name': 'Bruges'}]}
     rows, sheets = prepare_sheets(Project(), visual, {'compose_notes': [{'moment': 'm1', 'what': 'note'}]}, tmp_path)
     assert rows[0]['about'] == 'Bruges' and rows[0]['words'] == 'city'
     assert rows[0]['why'] == 'Cho thấy thành phố.' and rows[0]['compose_notes'][0]['what'] == 'note'
-    assert len(rows[0]['frames']) == 1 and sheets[0].is_file()
+    assert len(rows[0]['frames']) == 3 and sheets[0].is_file()
 
 
 def test_sample_stays_inside_short_mark():
@@ -120,8 +120,9 @@ def test_missing_picture_does_not_retry_replacement_shot():
         rows[:] = [row('s2', 'm1b', 'city')]
         return {'changed': ['s2'], 'missing': {'m1': 'Bruges', 'm1b': 'Bruges'}}
     result = review_and_repair(lambda: rows, review, edit)
-    assert reviews == [['s1']]
-    assert len(result['warnings']) == 1 and 'Bruges' in result['warnings'][0]['message']
+    assert reviews == [['s1'], ['s2']]
+    assert result['warnings'] == result['standing'] == []
+    assert result['pictures_not_found'][0]['search'] == 'Bruges'
 
 
 def test_approval_only_change_does_not_invalidate_review(tmp_path):
@@ -252,3 +253,78 @@ def test_review_frame_contains_measurements_for_named_region(tmp_path):
     assert screen['in_frame'] is True and screen['darkened'] is False
     assert screen['size_frame_height'] == round(80 / 1080, 4)
     assert screen['regions'][0]['region'] == 'CANDLE'
+
+
+def test_run_model_review_works_through_agy_runner_with_neon(tmp_path, monkeypatch):
+    import json
+    import os
+    import stat
+    import sys
+    from PIL import Image
+    from bti.draft.providers import agy
+    from bti.visual.review import run_model_review
+
+    ws = tmp_path / 'ws'
+    ws.mkdir()
+    Image.new('RGB', (640, 392), 'black').save(ws / 'sheet-001.jpg')
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    script = bin_dir / 'fake_agy.py'
+    script.write_text(
+        'import json, os, sys\n'
+        'here = os.path.dirname(os.path.abspath(__file__))\n'
+        'if sys.argv[1:2] == ["--help"]:\n'
+        '    print("Usage: agy\\n  --input-format x\\n  --output-format x\\n  --dangerously-skip-permissions x\\n  --model x")\n'
+        '    sys.exit(0)\n'
+        'open(os.path.join(here, "argv.json"), "w").write(json.dumps(sys.argv[1:]))\n'
+        'assert os.path.isfile("sheet-001.jpg")\n'
+        'assert os.path.isfile("shots.json") and os.path.isfile("TASK.md")\n'
+        'print(json.dumps({"event": "init", "conversation_id": "c-neon"}), flush=True)\n'
+        'for line in sys.stdin:\n'
+        '    os.makedirs("out", exist_ok=True)\n'
+        '    open("out/review.json", "w", encoding="utf-8").write(json.dumps({"shots": [{"id": "s1", "problems": []}]}))\n'
+        '    print(json.dumps({"event": "step_update", "step_update": {"step_index": 0, "step_type": "view_file"}}), flush=True)\n'
+        '    print(json.dumps({"event": "result", "result": {"conversation_id": "c-neon", "status": "SUCCESS", "response": "ok"}}), flush=True)\n'
+        '    break\n',
+        encoding='utf-8',
+    )
+    if os.name == 'nt':
+        exe = bin_dir / 'agy.cmd'
+        exe.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding='utf-8')
+    else:
+        exe = bin_dir / 'agy'
+        exe.write_text(f'#!{sys.executable}\n{script.read_text(encoding="utf-8")}', encoding='utf-8')
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv('BTI_AGY_BIN', str(exe))
+    monkeypatch.delenv('BTI_NO_REAL_MODELS', raising=False)
+    agy._HELP_OK.clear()
+
+    rows = [{'id': 's1', 'moment': 'm1', 'words': 'candle', 'frames': [{'number': 1, 'sheet': 'sheet-001.jpg'}]}]
+    answer = run_model_review(ws, rows, model='agy:gemini-pro-orchestrator-neon')
+    assert answer == {'shots': [{'id': 's1', 'problems': []}], 'incomplete': 0}
+    argv = json.loads((bin_dir / 'argv.json').read_text(encoding='utf-8'))
+    assert argv[argv.index('--model') + 1] == 'gemini-pro-orchestrator-neon'
+
+
+def test_clean_final_look_clears_old_repair_explanations():
+    rows = [row('s1', 'm1', 'Lucca and Bruges'), row('s2', 'm2', 'other')]
+    calls = []
+    note = {'moment': 'm1', 'finding': 'Only Lucca', 'drawn': 'Lucca', 'rule': 'map', 'tried': 'repair'}
+    def review(ids):
+        calls.append(ids)
+        problem = [{'code': 'context_missing', 'detail': 'Only Lucca'}] if len(calls) < 3 else []
+        return {'shots': [{'id': sid, 'problems': problem if sid == 's1' else []} for sid in ids]}
+    result = review_and_repair(lambda: rows, review, lambda *_: {'changed': ['s1'], 'cannot_fix': [note]})
+    assert calls == [['s1', 's2'], ['s1'], ['s1']]
+    assert result['standing'] == result['cannot_fix'] == result['warnings'] == []
+
+
+def test_preexisting_fallback_does_not_become_a_review_finding():
+    rows = [{**row('s1', 'm1', 'city'), 'pictures_not_found': [
+        {'want': 'w1', 'moment': 'm1', 'search': 'Bruges'}]}, row('s2', 'm2', 'letter')]
+    result = review_and_repair(lambda: rows, lambda ids: {'shots': [
+        {'id': 's1', 'problems': [{'code': 'context_missing', 'detail': 'City is missing'}]},
+        {'id': 's2', 'problems': [{'code': 'text_wrong', 'detail': 'Date is wrong'}]},
+    ]}, lambda ids, _: {'changed': []} if ids == ['m2'] else (_ for _ in ()).throw(AssertionError(ids)))
+    assert [item['shot'] for item in result['standing']] == ['s2']
+    assert result['pictures_not_found'] == [{'want': 'w1', 'moment': 'm1', 'search': 'Bruges', 'shot': 's1'}]

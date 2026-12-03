@@ -218,3 +218,13 @@ test('chapter_not_in_outline formats clean Vietnamese sentence with chapter id',
   assert.ok(isVietnamese(res.text) && !res.generic);
   assert.match(res.text, /c09/);
 });
+
+// worker reviewmodel
+test('agy_credit and claude_credit have clear Vietnamese sentences across stages', () => {
+  for (const code of ['agy_credit', 'claude_credit']) {
+    const j = stageJobErrorText('draft', { error_code: code });
+    const h = describeHttp(402, { code, detail: 'Credit balance is too low' });
+    assert.ok(isVietnamese(j.text) && !/claude_error|agy_error/.test(j.text), code);
+    assert.equal(h.text, j.text, code);
+  }
+});

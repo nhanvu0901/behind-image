@@ -1023,6 +1023,8 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
     app.include_router(_auto_router(pdir=pdir))
     from .state_api import make_router as _state_router              # where a project stands and what may be called next (agents)
     app.include_router(_state_router(root, pdir=pdir, script_jobs=script_jobs, preview_jobs=jobs, longjobs=longjob_manager))
+    from .sources_api import make_router as _sources_router          # worker srcrefresh: take a project's book text from the library again (sources.refresh)
+    app.include_router(_sources_router(root, pdir=pdir, script_jobs=script_jobs, preview_jobs=jobs, longjobs=longjob_manager))
     from .ops_api import make_router as _ops_router                  # typed operations for the picks and the storyboard (bti/ops/)
     app.include_router(_ops_router(root, pdir=pdir, project=project, saved_storyboard=saved_storyboard, slock=slock, forget=forget_project))
     from .pipeline_api import make_router as _pipeline_router

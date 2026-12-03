@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_warning
 
-VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen'}
+VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
 
 def canonical_code(code):
@@ -14,7 +14,8 @@ LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
           'named_not_seen': 'Không thấy rõ vật được gọi tên',
           'text_wrong': 'Chữ trên hình không đúng',
           'context_missing': 'Thiếu thông tin để theo dõi',
-          'picture_repeated': 'Hình lặp lại không có lý do'}
+          'picture_repeated': 'Hình lặp lại không có lý do',
+          'camera_restless': 'Máy quay chuyển động không hợp lý'}
 
 
 def review_and_repair(rows_now, review, edit):
@@ -31,6 +32,11 @@ def review_and_repair(rows_now, review, edit):
     repairs = []
     edit_notes = []
     rounds = 0
+    cleared_moments = set()
+    reviewed_after_repair = set()
+    missing_by_shot = {}
+    fallback_codes = {"picture_mismatch", "context_missing"}
+
     def _row_moments(row):
         mids = row.get('moments') or ([row['moment']] if row.get('moment') else [])
         return [m for m in mids if isinstance(m, str) and m]
@@ -45,8 +51,18 @@ def review_and_repair(rows_now, review, edit):
         if answer.get('incomplete'):
             warnings.append(_incomplete_warning(answer['incomplete']))
         history.append(findings)
+        unread = set(answer.get('unreviewed') or [])
         for sid in pending:
+            if sid in unread:
+                continue
             outstanding.pop(sid, None)
+            row = current[sid]
+            if rounds:
+                reviewed_after_repair.update(_row_moments(row))
+            if row.get('pictures_not_found') or sid in missing_by_shot:
+                findings[sid] = [p for p in findings[sid] if p['code'] not in fallback_codes]
+            if not findings[sid]:
+                cleared_moments.update(_row_moments(row))
             if findings[sid]:
                 problem = findings[sid][0]
                 seen = [first_moment[(mid, problem['code'])] for mid in _row_moments(current.get(sid, {}))
@@ -65,6 +81,8 @@ def review_and_repair(rows_now, review, edit):
                        'Có thể chọn vùng khác, ảnh khác trong kho, yêu cầu ảnh mới, ghép hai ảnh, '
                        'chuyển điểm cắt hoặc bỏ một ý định hiển thị. Không thêm chữ không cần thiết.\n' +
                        '\n'.join(f"{row['id']} ({', '.join(_row_moments(row))}): {LABELS[p['code']]}: {p['detail']}" for row, p in affected))
+        if any(p['code'] == 'camera_restless' for _, p in affected):
+            instruction += '\nVới máy quay chuyển động không hợp lý, giữ góc trước (cùng show, hold) hoặc đổi move.'
         result = edit(ids, instruction)
         rounds += 1
         repairs.append({'round': rounds, 'moments': ids, 'instruction': instruction, 'changes': result.get('changes', {})})
@@ -72,34 +90,50 @@ def review_and_repair(rows_now, review, edit):
             edit_notes.append({'round': rounds, 'note': result['cannot_fix_note']})
         cannot_fix.extend({**item, 'round': rounds} for item in result.get('cannot_fix', []) if isinstance(item, dict))
         missing = result.get('missing') or {}
-        for sid in list(outstanding):
-            row = current.get(sid, {})
+        previous = current
+        current = {r['id']: r for r in rows_now()}
+        changed = set(result.get('changed', []))
+        missing_by_shot = {sid: item for sid, item in missing_by_shot.items() if sid in current and sid not in changed}
+        pending = []
+        for sid, row in current.items():
             row_mids = _row_moments(row)
             subject = next((missing[mid] for mid in row_mids if mid in missing), None)
-            if subject:
-                warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[outstanding[sid]['code']], 'shot': sid,
-                                 'words': row.get('words', ''), 'message': f'Không tìm thấy hình cho {subject}.'})
-        previous = current
-        rows = rows_now()
-        current = {r['id']: r for r in rows}
-        pending = [sid for sid in result.get('changed', []) if sid in current
-                   and not (set(_row_moments(current[sid])) & set(missing))
-                   and sid not in {w.get('shot') for w in warnings}]
-        changed_moments = {mid for sid in pending for mid in _row_moments(current[sid])}
-        for sid in list(outstanding):
-            if sid not in current and (set(_row_moments(previous.get(sid, {}))) & changed_moments):
+            if subject and not row.get('pictures_not_found'):
+                missing_by_shot[sid] = {'shot': sid, 'moment': row.get('moment'), 'search': subject}
+            if sid in changed:
+                pending.append(sid)
+        for sid, problem in list(outstanding.items()):
+            row = current.get(sid)
+            if row is None:
                 del outstanding[sid]
-        if not pending:
-            break
+            elif problem['code'] in fallback_codes and (row.get('pictures_not_found') or sid in missing_by_shot):
+                del outstanding[sid]
+                cleared_moments.update(_row_moments(row))
+        for sid, row in previous.items():
+            if sid not in current:
+                cleared_moments.update(_row_moments(row))
+        # The loop makes one final look at the changed shots after the second repair.
+        # A recorded fallback can still have unrelated text or camera faults.
+    pictures_not_found = []
+    for sid, row in current.items():
+        if row.get('pictures_not_found'):
+            pictures_not_found.extend({**want, 'shot': sid} for want in row['pictures_not_found'])
+        elif sid in missing_by_shot:
+            pictures_not_found.append(missing_by_shot[sid])
+    from .leftovers import _finding_key
+    still_affected = {(mid, _finding_key(problem)) for sid, problem in outstanding.items()
+                      for mid in _row_moments(current.get(sid, {}))}
+    checked = reviewed_after_repair | cleared_moments
+    cannot_fix = [note for note in cannot_fix if note.get('moment') not in checked
+                  or (note.get('moment'), _finding_key(note)) in still_affected]
     for sid, problem in outstanding.items():
-        if sid in {w.get('shot') for w in warnings}:
-            continue
         row = current.get(sid, {})
         warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[problem['code']], 'shot': sid,
                          'words': row.get('words', ''), 'message': f"{LABELS[problem['code']]}: {problem['detail']}"})
     standing = [{**problem, 'shot': sid, 'first_round': first_round.get((sid, problem['code']), 1),
                  'row': current.get(sid, {})} for sid, problem in outstanding.items()]
-    return {'rounds': rounds, 'warnings': warnings, 'history': history, 'cannot_fix': cannot_fix, 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes}
+    return {'rounds': rounds, 'warnings': warnings, 'history': history, 'cannot_fix': cannot_fix, 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes,
+            'pictures_not_found': pictures_not_found}
 
 
 def sample_time(shot, t0, t1):
@@ -194,8 +228,62 @@ def _naming_word_for_moment(moment, words, cast, regions):
     return None
 
 
+# Movement frames are small (three in a row); a frame that names a thing keeps its full 640x360 for the checks.
+SMALL_W, SMALL_H, BIG_W, BIG_H, SHEET_W, SHEET_MAX_SHOTS, SHEET_MAX_H = 426, 272, 640, 392, 1280, 6, 2600
+
+
+def camera_line(keys, previous=None, size=None):
+    """One plain line saying how a shot's camera moves, from its keys in painting pixels."""
+    from bti.engine.camera_motion import turn_backs, mean_pose, same_view
+    keys = [k for k in keys if isinstance(k, dict) and all(isinstance(k.get(a), (int, float)) for a in ('cx', 'cy', 'zoom'))]
+    parts = []
+    if len(keys) >= 2:
+        z0, z1 = keys[0]['zoom'], keys[-1]['zoom']
+        # Positions in frame units: a share of the frame's width or height.
+        # The centre's travel in painting pixels, at the shot's mean zoom, so a pure zoom is not read as a move.
+        zm = sum(k['zoom'] for k in keys) / len(keys)
+        track = {'x': [k['cx'] * zm / 1920 for k in keys], 'y': [k['cy'] * zm / 1080 for k in keys]}
+        turned = turn_backs(keys)
+        axis = max(('x', 'y'), key=lambda a: (turned['cx' if a == 'x' else 'cy']['count'] > 0,
+                                              max(track[a]) - min(track[a])))
+        legs, last, direction = [], track[axis][0], 0
+        for v in track[axis][1:]:
+            if abs(v - last) < 0.03:
+                continue
+            d = 1 if v > last else -1
+            if d == direction:
+                legs[-1] += v - last
+            else:
+                legs.append(v - last); direction = d
+            last = v
+        names = ('left', 'right') if axis == 'x' else ('up', 'down')
+        said = [f"{names[1] if leg > 0 else names[0]} {abs(leg) * 100:.0f}%" for leg in legs]
+        back = any(v['count'] for v in turned.values())
+        if said:
+            parts.append(('moves ' if back or len(said) > 1 else 'drifts ' if abs(legs[0]) < 0.1 else 'moves ') + ' then '.join(said)
+                         + (' (turns back)' if len(said) > 1 else ''))
+        elif back:
+            parts.append('turns back')
+        zoom = (z1 / max(z0, 1e-9) - 1) * 100
+        if abs(zoom) >= 3:
+            parts.append(f"{'pushes in' if zoom > 0 else 'pulls out'} {abs(zoom):.0f}%")
+    if not parts:
+        parts.append('holds')
+    # Same view as the shot before: the mean poses (what each shot shows overall) overlap by about 70% or more
+    # and the zoom differs by less than about 25%. Not the poses at the cut: shots are chained, so a shot
+    # always starts where the last one ended, and last-against-first would read every pull out or push in as a repeat.
+    ok = lambda k: isinstance(k, dict) and all(isinstance(k.get(a), (int, float)) for a in ('cx', 'cy', 'zoom'))
+    previous = [k for k in previous or [] if ok(k)]
+    keys_ok = [k for k in keys if ok(k)]
+    if keys_ok and previous and size and size[0] and size[1]:
+        similar, overlap = same_view(mean_pose(previous), mean_pose(keys_ok), size[0], size[1])
+        if similar:
+            parts.append(f'same view as the shot before (shares {overlap * 100:.0f}%)')
+    return '; '.join(parts)
+
+
 def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancelled=lambda: False):
-    """Render one numbered frame per naming moment (or per shot otherwise)."""
+    """Render three movement frames and an additional frame for each named moment."""
     from pathlib import Path
     from PIL import Image, ImageDraw
     from bti.longjob import Cancelled
@@ -218,8 +306,9 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
     except (AttributeError, OSError, ValueError):
         picks = {}
     main = picks.get('main_asset')
-    rows, tiles, paths = [], [], []
+    rows, sheets, paths = [], [], []
     frame_no = 0
+    previous_camera = None
     for shot in resolved_shots:
         if cancelled():
             raise Cancelled()
@@ -234,53 +323,87 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         moment = moments.get(shot.get('moment'), {})
         about = cast.get(moment.get('about'), {})
         eps = min(0.05, (t1 - t0) * 0.1)
-        candidates = []
+        # Three movement frames (start, middle, end), never on a cut.
+        candidates = [(shot.get('moment'), t0 + (t1-t0)*f, spoken, None) for f in (0.15, 0.5, 0.85)]
+        if shot.get('technique') == 'MAP-01':
+            # The final frame should include all places and any route drawn late in the shot.
+            candidates[-1] = (shot.get('moment'), t1 - eps, spoken, None)
+        naming = []
         for m in covered:
-            hit = _naming_word_for_moment(m, words, cast, regions)
-            if hit is not None:
-                wi, thing = hit
+            hits = [(lb['word'], lb['text']) for intent in m.get('say', []) for lb in intent.get('labels', [])
+                    if isinstance(lb.get('word'), int) and 0 <= lb['word'] < len(words)]
+            if not hits:
+                hit = _naming_word_for_moment(m, words, cast, regions)
+                if hit is not None:
+                    hits = [hit]
+            mw0, mw1 = m.get('w0'), m.get('w1')
+            m_words = ' '.join(w['w'] for w in words[mw0:mw1]) if isinstance(mw0, int) and isinstance(mw1, int) and 0 <= mw0 < mw1 <= len(words) else spoken
+            for wi, thing in hits:
                 t = max(t0 + eps, min(t1 - eps, float(words[wi]['s']) + 0.3))
-                mw0, mw1 = m.get('w0'), m.get('w1')
-                m_words = ' '.join(w['w'] for w in words[mw0:mw1]) if isinstance(mw0, int) and isinstance(mw1, int) and 0 <= mw0 < mw1 <= len(words) else spoken
-                candidates.append((m['id'], t, m_words, thing))
-        if not candidates:
+                naming.append((m['id'], t, m_words, thing))
+        candidates += naming
+        if not naming and any(isinstance(o, dict) and isinstance(o.get('_t0'), (int, float)) and isinstance(o.get('_t1'), (int, float))
+                              for o in shot.get('overlays', [])):
+            # A shot with a timed mark keeps the frame where the mark shows, as before.
             t = sample_time(shot, t0, t1)
-            candidates.append((shot.get('moment'), t, spoken, about.get('name')))
-        shot_frames = []
-        for m_id, t, f_words, thing in candidates:
+            if all(abs(t - c[1]) > 0.4 for c in candidates):
+                candidates.append((shot.get('moment'), t, spoken, about.get('name')))
+        shot_frames, shot_tiles = [], []
+        for index, (m_id, t, f_words, thing) in enumerate(candidates):
             frame_no += 1
+            tw, th = (SMALL_W, SMALL_H) if index < 3 else (BIG_W, BIG_H)
             frame = project.frame_at(t, 640)
             if frame is None or getattr(frame, 'ndim', 0) != 3:
                 raise ReviewError('could not render shot ' + str(sid))
-            image = Image.fromarray(frame[:, :, ::-1].astype('uint8')).convert('RGB').resize((640, 360))
-            tile = Image.new('RGB', (640, 392), 'black'); tile.paste(image, (0, 32))
+            image = Image.fromarray(frame[:, :, ::-1].astype('uint8')).convert('RGB').resize((tw, th - 32))
+            tile = Image.new('RGB', (tw, th), 'black'); tile.paste(image, (0, 32))
             tag = f'#{frame_no} {sid}' + (f' ({m_id})' if m_id else '')
             ImageDraw.Draw(tile).text((8, 8), f'{tag}  {t:.2f}s', fill='white')
-            tiles.append(tile)
+            shot_tiles.append(tile)
             frame_moment = moments.get(m_id, {})
             subject = cast.get(frame_moment.get('about'), {})
             names = [entry.get('region') for entry in subject.get('shown_by', []) if entry.get('region')]
             for intent in frame_moment.get('say', []):
-                names.extend(point.get('region') for point in intent.get('point', []) if point.get('region'))
+                names.extend(mark['region'] for mark in (*intent.get('point', []), *intent.get('labels', [])) if mark.get('region'))
             facts = measure_frame(storyboard, timing, main, regions, names, t)
             facts['regions'] = [{'region': name, **measure_frame(storyboard, timing, main, regions, [name], t)}
                                 for name in dict.fromkeys(names)]
             shot_frames.append({'number': frame_no, 'moment': m_id, 'time': t, 'screen': facts,
-                                'sheet': f'sheet-{(len(tiles)-1)//6+1:03d}.jpg',
                                 'words': f_words, 'thing': thing})
         covered_ids = [m['id'] for m in covered] or ([shot['moment']] if shot.get('moment') else [])
         note_mids = set(covered_ids) | ({shot['moment']} if shot.get('moment') else set())
-        rows.append({'id': sid, 'number': shot_frames[0]['number'], 'moment': shot.get('moment'),
+        keys = (shot.get('params') or {}).get('camera') or []
+        asset_id = (((shot.get('slots') or {}).get('image') or {}).get('asset'))
+        asset = ((storyboard or {}).get('assets') or {}).get(asset_id) or {}
+        camera = camera_line(keys, previous_camera[1] if previous_camera and previous_camera[0] == asset_id else None,
+                             (asset.get('width'), asset.get('height')))
+        previous_camera = (asset_id, keys) if keys and asset_id else None
+        # A shot's row holds its three movement frames and one named-moment frame; a sheet holds six rows and never splits a shot.
+        height = SMALL_H + ((len(shot_tiles) - 3 + 1) // 2) * BIG_H
+        if not sheets or sheets[-1]['shots'] >= SHEET_MAX_SHOTS or sheets[-1]['h'] + height > SHEET_MAX_H:
+            sheets.append({'h': 0, 'shots': 0, 'placed': []})
+        sheet = sheets[-1]
+        for i, tile in enumerate(shot_tiles):
+            if i < 3:
+                x, y = i * SMALL_W, sheet['h']
+            else:
+                x, y = ((i - 3) % 2) * BIG_W, sheet['h'] + SMALL_H + ((i - 3) // 2) * BIG_H
+            sheet['placed'].append((tile, x, y))
+            shot_frames[i]['sheet'] = f'sheet-{len(sheets):03d}.jpg'
+            # Where the picture lies on its sheet (x, y, width, height), so a still can be cut out later.
+            shot_frames[i]['box'] = [x, y + 32, tile.width, tile.height - 32]
+        sheet['h'] += height
+        sheet['shots'] += 1
+        rows.append({'camera': camera, 'id': sid, 'number': shot_frames[0]['number'], 'moment': shot.get('moment'),
                      'moments': covered_ids, 'start': t0, 'end': t1,
                      'words': spoken, 'about': about.get('name'), 'why': moment.get('why'),
-                     'compose_notes': [n for n in notes if n.get('moment') in note_mids],
+                     'pictures_not_found': _missing_fallbacks(visual, covered), 'compose_notes': [n for n in notes if n.get('moment') in note_mids],
                      'frames': shot_frames})
-    for first in range(0, len(tiles), 6):
-        chunk = tiles[first:first+6]
-        sheet = Image.new('RGB', (1280, ((len(chunk)+1)//2)*392), 'black')
-        for i, tile in enumerate(chunk):
-            sheet.paste(tile, ((i % 2)*640, (i // 2)*392))
-        path = dest / f'sheet-{first//6+1:03d}.jpg'; sheet.save(path, quality=85)
+    for number, held in enumerate(sheets, start=1):
+        sheet = Image.new('RGB', (SHEET_W, held['h']), 'black')
+        for tile, x, y in held['placed']:
+            sheet.paste(tile, (x, y))
+        path = dest / f'sheet-{number:03d}.jpg'; sheet.save(path, quality=85)
         paths.append(path)
     return rows, paths
 
@@ -291,7 +414,8 @@ def write_review_workspace(root, rows):
     from bti.visual.workspace import REPO
     root = Path(root); root.mkdir(parents=True, exist_ok=True); (root / 'out').mkdir(exist_ok=True)
     template = REPO / 'skills/visual_plan/REVIEW.template.md'
-    task = template.read_text(encoding='utf-8') if template.exists() else ('Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, one id and problems list per shot, at most one finding per shot. Codes: picture_mismatch, named_not_seen, text_wrong, context_missing, picture_repeated. Details in Vietnamese.')
+    task = template.read_text(encoding='utf-8') if template.exists() else ('Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, one id and problems list per shot, at most one finding per shot. Codes: picture_mismatch, named_not_seen, text_wrong, context_missing, picture_repeated, camera_restless. Details in Vietnamese.')
+    task += '\nIf a shot lists pictures_not_found, its recorded fallback is expected. Check other visible faults as usual.\n'
     (root / 'TASK.md').write_text(task, encoding='utf-8')
     (root / 'shots.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')
     return root
@@ -307,6 +431,8 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
     from bti.draft.inputs import DraftError
     from bti.longjob import Cancelled
     root = Path(workspace)
+    if project_dir is not None and model is None:
+        model = draft_run._resolve(Path(project_dir), 'review', None).model
     provider = provider or draft_run._agent_module(model)
     kwargs = {'model': model, 'timeout': 900, 'max_repairs': 0}
     if project_dir is not None:
@@ -327,7 +453,13 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
         if result.status == 'cancelled':
             raise Cancelled()
         if result.status != 'ok':
-            raise DraftError(getattr(result, 'error_code', None) or 'agy_error', getattr(result, 'error_message', '') or 'viewer review failed')
+            code = getattr(result, 'error_code', None)
+            if not code:
+                code = ('draft_tampered' if result.status == 'tampered' else
+                        ('claude_timeout' if draft_run._is_claude(model) else 'agy_timeout') if result.status == 'timeout'
+                        else ('claude_error' if draft_run._is_claude(model) else 'agy_error'))
+            raise DraftError(code, getattr(result, 'error_message', '') or 'viewer review failed',
+                             retry_after_seconds=getattr(result, 'retry_after_seconds', None))
         try:
             if output.is_symlink() or output.parent.is_symlink() or output.stat().st_size > 2_000_000:
                 raise ReviewError('review output is not a bounded regular file')
@@ -343,7 +475,18 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
         requested = [r for r in rows if r['id'] not in found]
         if not requested:
             break
-    return {'shots': [{'id': r['id'], 'problems': found.get(r['id'], [])} for r in rows], 'incomplete': len(requested)}
+    result = {'shots': [{'id': r['id'], 'problems': found.get(r['id'], [])} for r in rows],
+              'incomplete': len(requested)}
+    if requested:
+        result['unreviewed'] = [r['id'] for r in requested]
+    return result
+
+
+def _missing_fallbacks(visual, moments):
+    missing = {w['id']: w.get('search') or w['id'] for w in (visual or {}).get('wanted', []) if w.get('status') == 'none'}
+    return [{'want': part['want'], 'moment': m['id'], 'search': missing[part['want']]}
+            for m in moments for show in [m.get('show') or {}]
+            for part in show.get('pair', [show]) if part.get('want') in missing and part.get('else')]
 
 
 def _rows(project, visual=None):
@@ -358,7 +501,8 @@ def _rows(project, visual=None):
             raise ReviewError('invalid resolved shot')
         covered = [m['id'] for m in shot_map.get(shot['id'], [])] or ([shot['moment']] if shot.get('moment') else [])
         out.append({'id': shot['id'], 'moment': shot.get('moment'), 'moments': covered,
-                    'words': ' '.join(w['w'] for w in words if start <= float(w['s']) < end)})
+                    'words': ' '.join(w['w'] for w in words if start <= float(w['s']) < end),
+                    'pictures_not_found': _missing_fallbacks(visual, shot_map.get(shot['id'], []))})
     return out
 
 
@@ -368,7 +512,7 @@ def changed_shots(before, after):
     return [shot['id'] for shot in after if previous.get(shot['id']) != shot]
 
 
-def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **seams):
+def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None, edit_fn=None, **seams):
     """Review and edit within one existing project-exclusive agent job."""
     import json
     import uuid
@@ -385,6 +529,7 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
     revision = legacy._revision(pdir)
     inputs = legacy._input_signature(pdir)
     counter = 0
+    repair_model = edit_model or model
     def current_rows():
         if ctx.cancelled():
             raise Cancelled()
@@ -414,11 +559,13 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
         old_shots = open_project(pdir).resolve().get('shots') or []
         before = {m['id']: m for m in store.load(pdir).get('moments', [])}
         fn = edit_fn or edit.run_edit
-        result = fn(pid, pdir, instruction, {'moments': ids}, model=model, ctx=ctx, **seams)
+        result = fn(pid, pdir, instruction, {'moments': ids}, model=repair_model, ctx=ctx, repair_regions=True, **seams)
         new_shots = open_project(pdir).resolve().get('shots') or []
         changed = changed_shots(old_shots, new_shots)
         revision = legacy._revision(pdir)
-        inputs = legacy._input_signature(pdir)
+        new_inputs = legacy._input_signature(pdir)
+        inputs_changed = new_inputs != inputs
+        inputs = new_inputs
         after = {m['id']: m for m in store.load(pdir).get('moments', [])}
         changes = {}
         for mid in ids:
@@ -426,6 +573,9 @@ def run_job(pid, project_dir, model, ctx, *, review_round=None, edit_fn=None, **
             fields = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
             if fields:
                 changes[mid] = {k: {'before': old.get(k), 'after': new.get(k)} for k in sorted(fields)}
+        if changes or inputs_changed:
+            changed_moments = set(changes) if not inputs_changed else set(ids)
+            changed.extend(r['id'] for r in current_rows() if changed_moments.intersection(r['moments']))
         return {'changed': changed, 'changes': changes, 'missing': result.get('missing_moments', {}),
                 'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
     result = review_and_repair(current_rows, review_shots, edit_moments)
@@ -444,13 +594,14 @@ def start(pid, project_dir, *, manager=None, run_ok=False, model=None, **seams):
     from pathlib import Path
     from bti.draft import run as draft_run
     from bti.picks.auto import inputs, session
-    from bti.longjob import Part
+    from bti.longjob import Part, PartError
     from bti.visual import store
     pdir = Path(project_dir)
     if not store.load(pdir) or not (pdir / 'storyboard.json').is_file():
         raise inputs.AutoError('validation_failed', 'Cần kịch bản hình và storyboard.', 409)
-    resolved = draft_run._resolve(pdir, 'draft', model)
-    session.check_installed(resolved.model)
+    review_resolved = draft_run._resolve(pdir, 'review', model)
+    edit_resolved = draft_run._resolve(pdir, 'picks', model)
+    session.check_installed(review_resolved.model)
     if manager is None:
         from bti.longjob import manager
     other = draft_run.other_agent_job(pid, 'draft', manager, run_ok=run_ok)
@@ -460,10 +611,20 @@ def start(pid, project_dir, *, manager=None, run_ok=False, model=None, **seams):
         # Automatic runs never spend on web search, including review repairs.
         seams['web'] = {'on': False, 'max': 0}
     def run(ctx):
-        return run_job(pid, pdir, resolved.model, ctx, **seams)
+        try:
+            return run_job(pid, pdir, review_resolved.model, ctx, edit_model=edit_resolved.model, **seams)
+        except ReviewError as exc:
+            raise PartError('review_failed', str(exc)) from exc
+        except draft_run.DraftError as exc:
+            wait = exc.extra.get('retry_after_seconds') if exc.code in draft_run.RATE_LIMIT_CODES else None
+            if hasattr(ctx, 'meta'):
+                ctx.meta.update(draft_run.rate_limit_fields(wait))
+            words = (draft_run.rate_limit_sentence(exc.code, wait) if wait is not None
+                     else draft_run.vi(exc.code, exc.message))
+            raise PartError(exc.code, words) from exc
     return manager.start(kind='draft', pid=pid, project_dir=pdir,
                          parts=[Part('review', 'Xem lại storyboard', run)],
-                         meta={'action': 'review', 'visual_action': 'review', 'model': resolved.model, 'agent': resolved.public()})
+                         meta={'action': 'review', 'visual_action': 'review', 'model': review_resolved.model, 'agent': review_resolved.public()})
 
 
 from fastapi import APIRouter, Body, Request

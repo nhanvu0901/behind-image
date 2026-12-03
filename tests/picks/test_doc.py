@@ -241,3 +241,12 @@ def test_caption_keeps_good_picture_labels(caption):
     d['assets'] = {'B': {'file': 'media/b.jpg', 'caption': caption}}
     assert doc.doc_problem(d) is None
     assert doc.normalize(d)['assets']['B']['caption'] == caption
+
+
+def test_asset_description_survives_save_and_load(tmp_path):
+    d = good()
+    d['assets']['A'].update(title='A town', description='A town in winter', caption='A town')
+    with doc.Held(tmp_path):
+        doc.save(tmp_path, d)
+    a = doc.load(tmp_path)['assets']['A']
+    assert (a['title'], a['description'], a['credit']['source_url'], a['caption']) == ('A town', 'A town in winter', 'u', 'A town')

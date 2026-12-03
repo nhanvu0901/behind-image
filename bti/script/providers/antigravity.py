@@ -142,11 +142,19 @@ def _error_lines(out: str) -> str:
     return "\n".join(ln for ln in (out or "").splitlines() if ln.strip() and (not ln.lstrip().startswith("{") or "error_code" in ln))[-3000:]
 
 
+_CREDIT_RE = re.compile(r"credit balance(?: is)? too low|credit balance|insufficient credit|out of credit|no credit|"
+                        r"payment required|billing[ _-]?hard[ _-]?limit|billing_error|\b402\b", re.I)
+
+
 def classify(text: str, status: str | None = None) -> ProviderError:
     t = (text or "").lower()
     if any(k in t for k in ("authentication required", "not logged in", "please log in", "login required", "sign in", "unauthenticated", "credentials")):
         return ProviderError("auth", "agy chưa đăng nhập. " + LOGIN_HINT)
-    if any(k in t for k in ("quota", "exhausted", "rate limit", "rate_limit", "429", "resource_exhausted", "too many requests")):
+    if _CREDIT_RE.search(t):
+        err = ProviderError("rate_limit", "Tài khoản Antigravity đã hết hạn mức hoặc số dư. Hãy nạp thêm hoặc chọn mô hình khác.")
+        err.code = "agy_credit"
+        return err
+    if any(k in t for k in ("quota", "exhausted", "rate limit", "rate_limit", "429", "resource_exhausted", "too many requests", "limit reached")):
         wait = parse_reset_seconds(text)
         msg = "Hạn mức của gói Antigravity đã dùng hết hoặc bị giới hạn lượt gọi. "
         msg += ("Thử lại sau %s (khoảng %s)." % (wait_words(wait), retry_at(wait))) if wait else "Đợi hết chu kỳ hoặc chọn mô hình khác."
