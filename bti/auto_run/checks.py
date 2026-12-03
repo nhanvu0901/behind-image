@@ -188,6 +188,10 @@ TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "grou
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
 
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_named_not_seen"})
+# worker endcard: the close against the ending card's do-not-use list. The narration's repair round has already tried to fix `close_on_do_not_use`; both stay
+# in the run log with their counts and the page shows them (move them to STOPS once they are measured on a few paintings)
+TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"closing_on_do_not_use"})
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"close_on_do_not_use"})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
 def document_path(approve_path: str, gate: str) -> str:

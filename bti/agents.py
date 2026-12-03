@@ -10,6 +10,8 @@ Contract: docs/design/2026-11-18-agent-choice.md.
 `model_for_project(project_dir, role)` is the ONE function that decides the model of a call of steps 2 to 5, first that applies:
     1. the model named by the request            source "request"
     2. the project's choice for the role's step  "step"
+    2b. the step's own default (`step_defaults` of the choices file: a step the owner gave a fixed agent, such as the ending card
+        written by Sonnet 5.5 High; worker endcard)  "step_default"
     3. the project's agent                       "project"
     4. the machine's default agent               "default"
     5. `bti.settings.model_for(role)`            "role"
@@ -36,7 +38,7 @@ from bti.script.brief import REPO_ROOT
 SCHEMA = "bti.agent/1"
 FILE = "agent.json"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
-SOURCES = ("request", "step", "project", "default", "role")
+SOURCES = ("request", "step", "step_default", "project", "default", "role")
 
 BUILTIN = {
     "default": "gemini",
@@ -44,7 +46,8 @@ BUILTIN = {
         {"id": "gemini", "label": "Gemini 3.8 Flash", "model": "agy:gemini-3.8-flash-high"},
         {"id": "opus", "label": "Opus 5.5 High", "model": "claude:claude-opus-5-5@high"},
     ],
-    "steps": {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"], "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"]},
+    "steps": {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"], "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
+              "ending_card": ["ending_card"]},
 }
 STEP_FALLBACK = {"review": "picks"}
 
@@ -71,6 +74,7 @@ class Choices:
     agents: tuple[Agent, ...]
     steps: dict                       # step id -> tuple of roles
     problems: tuple[str, ...] = ()    # what was wrong in the file (the GET answers carry them as warnings)
+    step_defaults: tuple = ()         # worker endcard: ((step id, agent id), ...): the agent a step uses when the project chose none for it
 
     def agent(self, agent_id: Any) -> Agent | None:
         return next((a for a in self.agents if a.id == agent_id), None) if isinstance(agent_id, str) else None
@@ -80,6 +84,10 @@ class Choices:
 
     def step_of(self, role: str) -> str | None:
         return next((s for s, roles in self.steps.items() if role in roles), None)
+
+    def step_default(self, step: str | None) -> str | None:
+        """The agent id the choices file fixes for `step` (`step_defaults`), or None."""
+        return dict(self.step_defaults).get(step) if step else None
 
     @property
     def ids(self) -> list[str]:
@@ -92,7 +100,7 @@ def choices_path() -> Path:
 
 def _builtin(problems: list[str]) -> Choices:
     c = parse_choices(BUILTIN)
-    return Choices(c.default, c.agents, c.steps, tuple(problems))
+    return Choices(c.default, c.agents, c.steps, tuple(problems), c.step_defaults)
 
 
 def parse_choices(raw: Any) -> Choices:
@@ -142,7 +150,19 @@ def parse_choices(raw: Any) -> Choices:
     if not steps:
         problems.append("no usable step: the built-in steps are used")
         steps = {sid: tuple(roles) for sid, roles in BUILTIN["steps"].items()}
-    return Choices(default, tuple(agents), steps, tuple(problems))
+    # worker endcard: `step_defaults` {step: agent id}: a step whose agent is fixed unless the project chooses one for it
+    defaults: list[tuple[str, str]] = []
+    raw_defaults = raw.get("step_defaults")
+    if raw_defaults is not None and not isinstance(raw_defaults, dict):
+        problems.append("step_defaults is not {step: agent id}")
+    for sid, aid in (raw_defaults.items() if isinstance(raw_defaults, dict) else []):
+        if sid not in steps:
+            problems.append("step_defaults names an unknown step %r" % (sid,))
+        elif not any(a.id == aid for a in agents):
+            problems.append("step_defaults of %s names an unknown agent %r" % (sid, aid))
+        else:
+            defaults.append((sid, aid))
+    return Choices(default, tuple(agents), steps, tuple(problems), tuple(defaults))
 
 
 def load_choices() -> Choices:
@@ -302,6 +322,7 @@ def _resolve(doc: dict, machine: str | None, ch: Choices, role: str, requested: 
         candidates: list[tuple[str, Any]] = [("step", doc["steps"].get(step))]
         if fb:
             candidates.append(("project", doc["steps"].get(fb)))
+        candidates.append(("step_default", ch.step_default(step)))         # worker endcard
         candidates.extend([("project", doc["agent"]), ("default", machine)])
         for source, wanted in candidates:
             a = ch.agent(wanted)

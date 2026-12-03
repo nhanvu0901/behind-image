@@ -104,6 +104,17 @@ SPECS: list[Spec] = [
     Spec("pipeline.set", "artwork", "Chọn cách dựng", "PUT", P + "/pipeline-setting",
          when="Choose visual or legacy with the current project revision."),
     # ---- script
+    # worker endcard: the ending card of the painting (bti/script/endcard.py), made from the books before the outline
+    Spec("ending_card.generate", "script", "Làm thẻ kết", "POST", P + "/ending-card/generate", long_job=True, follow=JOBS, role="ending_card",
+         cost=("model", "a few minutes"),
+         when="Listed for a project made from a painting of the library (project.json `artwork_key`). A model (the agent of the step `ending_card`, by default Sonnet 5.5 High) reads the "
+              "project's sources and writes the painting's ending card: for each question a video can ask, the thing kept for the answer, the view, the subject and the thing of the close, "
+              "the facts the ending needs, a model ending, and the paragraphs an ending must not rest on (prompts/ending_card.md); it is kept per painting and reused by every project of "
+              "that painting with the same sources (`ending_card` of this answer says whether it is current). Called by hand it always makes the card again. Advances while the painting "
+              "has no card for these sources (`ending_card.state` none or stale) and the project has no outline yet; a card that was refused (`failed`) never advances: the outline is "
+              "made without one. The card is also made by itself when the project is created, and the outline job makes it first when it is missing. Ready unless a model job of the "
+              "project runs or the agent cannot run."),
+    Spec("ending_card.cancel", "script", "Dừng", "POST", "/api/jobs/{job_id}/cancel", when="While an ending-card job of the project runs."),
     Spec("outline.generate", "script", "Lập dàn ý", "POST", P + "/outline/generate", long_job=True, follow=JOBS, role="script.outline",
          cost=("model", "a few minutes"),
          when="A project made from a book. Ready unless a model job of the project is running or the agent cannot run. Advances while there is no outline."),
@@ -269,10 +280,11 @@ OPEN = ("done", "current", "available", "waiting")        # page states of a ste
 BLOCKER_NEED = {"script": "narration_approved", "voice": "voice_done", "picks": "picks_approved", "edit": "storyboard_approved"}
 ACTIVE_JOB = ("queued", "waiting", "running")
 # what a running job of a kind blocks: the jobs kinds of one family run one at a time
-FAMILY = {"outline": "script", "narration": "script", "voice": "voice", "draft": "draft", "compose": "draft", "export": "export", "picks": "picks", "auto": "auto", "title": "title"}      # titlestep: `title`
+FAMILY = {"outline": "script", "narration": "script", "voice": "voice", "draft": "draft", "compose": "draft", "export": "export", "picks": "picks", "auto": "auto", "title": "title",      # titlestep: `title`
+          "ending_card": "script"}       # worker endcard
 CANCEL_ID = {"outline": "outline.cancel", "narration": "narration.cancel", "voice": "voice.cancel", "draft": "draft.cancel",
-             "export": "export.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel"}
-SCRIPT_JOB_KINDS = ("outline", "narration")
+             "export": "export.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel", "ending_card": "ending_card.cancel"}
+SCRIPT_JOB_KINDS = ("outline", "narration", "ending_card")
 
 
 # --------------------------------------------------------------------------------------------------------------------------- facts
@@ -340,6 +352,7 @@ class Ctx:
         self.output_root = None                           # outfolder: the app's output folder (None: this app has none)
         self.title_state, self.title_rev = "none", None   # titlestep: none | done | stale of the project's title, and the revision of title.json
         self.sb_title: str | None = None                  # titlestep: the video's title the saved storyboard already carries (`identity.video_title`), if any
+        self.card: dict | None = None                     # worker endcard: `endcard.state_of` (None: the project is not made from a library painting)
 
     # -- steps
     def page_state(self, sid: str) -> str:
@@ -433,6 +446,12 @@ def _load_title(c: Ctx) -> None:
     if problem:
         c.problem("document_corrupt", "script", "title.json cannot be read: " + problem[:160], fix="Set the title again with title.set (it writes a new file), or write it with title.generate.",
                   vi="Tệp tựa video không đọc được: hãy đặt lại tựa để ghi tệp mới.")
+
+
+def _load_card(c: Ctx) -> None:
+    """worker endcard: the painting's ending card (none | current | stale | failed), for the projects made from a painting of the library."""
+    from bti.script import endcard
+    c.card = endcard.state_of(c.d)
 
 
 def _load_picks(c: Ctx) -> None:
@@ -687,6 +706,14 @@ def _model_needs(c: Ctx, role: str) -> list[str]:
 
 def _script_open(c: Ctx) -> bool:
     return c.open("script") and not c.imported
+
+
+def b_ending_card_generate(c: Ctx):
+    """worker endcard: listed for a project made from a library painting; advances while the painting has no card for these sources and no outline exists."""
+    if not _script_open(c) or c.card is None:
+        return None
+    needs = (["no_running_job"] if c.busy("script") else []) + _model_needs(c, "ending_card")
+    return E(needs, {}, advances=c.card.get("state") in ("none", "stale") and c.outline is None and not c.script_error)
 
 
 def b_outline_generate(c: Ctx):
@@ -1314,6 +1341,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "pipeline.set": b_pipeline_set,
     # review2 supplies the public action specs; storyboard.review is the single review action shown by this state machine.
     "visual.edit": b_visual_edit,
+    "ending_card.generate": b_ending_card_generate,        # worker endcard
     "outline.generate": b_outline_generate, "outline.import": b_outline_import, "outline.approve": b_outline_approve,
     "narration.generate": b_narration_generate, "narration.import": b_narration_import, "narration.ops": b_narration_ops,
     "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "voice.generate": b_voice_generate,
@@ -1427,6 +1455,7 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     if not c.imported:
         _try(lambda: _load_script(c))
         _try(lambda: _load_title(c))                                 # titlestep
+        _try(lambda: _load_card(c))                                  # worker endcard
         _try(lambda: _load_picks(c))
     _try(lambda: _load_storyboard(c))
     _try(lambda: _load_changes(c))
@@ -1472,6 +1501,8 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     if not c.imported:                                               # titlestep: the video's title (state none | done | stale, the text, who chose it, how many candidates)
         from bti.title import view as title_view
         answer["title"] = title_view.summary(d)
+    if c.card is not None:                                           # worker endcard: the painting's ending card (only for a project made from a library painting)
+        answer["ending_card"] = {k: c.card.get(k) for k in ("state", "key", "made_at", "model", "questions", "do_not_use", "failure")}
     if output_root is not None:                                      # outfolder: a problem with the output folder is a warning with its sentence (the key is there only then)
         from bti.output import hooks as output_hooks
         w = _try(lambda: output_hooks.warnings_for(output_root, d), [])

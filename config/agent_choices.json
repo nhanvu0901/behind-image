@@ -35,6 +35,11 @@
       "id": "neon",
       "label": "Gemini Orchestrator Neon",
       "model": "agy:gemini-pro-orchestrator-neon"
+    },
+    {
+      "id": "sonnet",
+      "label": "Sonnet 5.5 High",
+      "model": "claude:claude-sonnet-5-5@high"
     }
   ],
   "steps": {
@@ -56,6 +61,12 @@
     ],
     "music": [
       "music"
+    ],
+    "ending_card": [
+      "ending_card"
     ]
+  },
+  "step_defaults": {
+    "ending_card": "sonnet"
   }
 }

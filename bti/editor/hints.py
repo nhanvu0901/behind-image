@@ -278,6 +278,8 @@ HINTS: dict[str, dict] = {
                                             "(POST /api/projects/{pid}/storyboard/retime with {\"base_rev\": <storyboard rev>}), then call this again."),
 
     # --- titlestep: the video's title (bti/title/)
+    # worker endcard: the ending card of the painting
+    "ending_card_no_painting": _t("no", "This project is not made from a painting of the library (project.json has no artwork_key), so it has no ending card: make the outline without one (outline.generate)."),
     "title_invalid": _t("after_fix", "Send `text` as the title: text that is not empty (or `option`: the number, from 1, of a candidate of GET /api/projects/{pid}/title)."),
     "title_not_one_line": _t("after_fix", "Send `text` as one line: no line breaks."),
     "title_too_long": _t("after_fix", "Shorten `text` to at most 60 characters (GET /api/projects/{pid}/title `limits.person_max_chars`)."),

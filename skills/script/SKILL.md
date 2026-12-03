@@ -29,6 +29,8 @@ project's book sources. A model writes both; you start the job, read the result,
 <!-- BEGIN GENERATED: actions -->
 | id | step | page button | gate | cost | long job |
 |---|---|---|---|---|---|
+| `ending_card.generate` | script | Làm thẻ kết |  | model: a few minutes | yes |
+| `ending_card.cancel` | script | Dừng |  |  |  |
 | `outline.generate` | script | Lập dàn ý |  | model: a few minutes | yes |
 | `outline.import` | script | Dán dàn ý |  |  |  |
 | `outline.approve` | script | Duyệt dàn ý | yes |  |  |

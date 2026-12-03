@@ -1148,3 +1148,17 @@ Object.assign(BUILD, {
   intro_thing_not_shown: () => 'Hiện trọn vật hoặc bỏ nhãn tên.',
   intro_place_on_painting: () => 'Chuyển nhãn sang hình mượn của địa điểm hoặc tác phẩm, hoặc bỏ nhãn và tắt nhãn.',
 });
+
+// worker endcard: the ending card (bti/script/endcard.py): its refusal and its two checks of the close
+BY_CODE_HTTP.ending_card_no_painting = () => 'Dự án này không làm từ một bức tranh trong thư viện nên không có thẻ kết. Lập dàn ý không cần thẻ kết.';
+Object.assign(BUILD, {
+  closing_on_do_not_use: (i) => `Đoạn kết ${i.chapter || ''} dùng dữ kiện ${i.fact || ''} dựa vào đoạn sách ${(i.paragraphs || []).join(', ')}, mà thẻ kết nói phần kết không được dựa vào. Hãy cho đoạn kết một nhận định hoặc một chi tiết nhìn thấy được của chủ thể câu hỏi, dựa vào đoạn sách khác.`,
+  close_on_do_not_use: (i) => `Đoạn kết (${i.beat || i.chapter || ''}) dựa vào dữ kiện ${i.fact || ''}, mà mọi nguồn của nó (${(i.paragraphs || []).join(', ')}) đều là đoạn sách thẻ kết loại ra. Hãy viết lại đoạn kết thành một cái nhìn cuối về chủ thể của câu hỏi.`,
+});
+
+/** worker endcard: the sentence of a failed ending-card job (a script job: `error_kind`); the card's own refusal has its own words, the rest are those of any model job. */
+export function cardJobErrorText(job) {
+  if (job?.error_kind === 'validation') return { text: 'Mô hình trả thẻ kết hai lần mà vẫn bị từ chối (mã đoạn sách không có trong nguồn, số câu hỏi hoặc độ dài đoạn kết mẫu không đúng). Dàn ý sẽ được lập không có thẻ kết.', detail: String(job?.error || '') };
+  if (job?.error_kind === 'config' && !isVietnamese(String(job?.error || ''))) return { text: 'Dự án này không làm từ một bức tranh trong thư viện nên không có thẻ kết.', detail: String(job?.error || '') };
+  return jobErrorText(job);
+}

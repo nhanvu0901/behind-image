@@ -23,6 +23,9 @@ import { mountAgentPick, quotaNode } from '../agentpick.js';
 import { sourceWords, usedAgent, isQuota, STEP_SCRIPT } from '../agentlogic.js';
 import { AGENT_LABELS as AL } from '../labels.js';
 import { mountTitlePanel } from '../titlepanel.js';      // titlestep: the video's title (one line under the toolbar, a dialog for the candidates)
+import { mountEndcardPanel } from '../endcardpanel.js';  // worker endcard: the painting's ending card (one line under the toolbar, a read-only dialog)
+import { ENDCARD_LABELS } from '../labels.js';
+import { outlineWithoutCard } from '../endcardlogic.js';
 
 let root = null, scope = null, shell = null;     // the view root, its lifecycle scope and the shell (set by mount)
 const $ = (s) => root?.querySelector(s);
@@ -37,7 +40,7 @@ const hist = { outline: { past: [], future: [], key: '', at: 0 }, narr: { past: 
 const PASTE = { outline: '', narration: '' };                  // text typed in the paste dialog survives closing the dialog
 let jobPoll = null, currentJob = null, lastRun = null, Q = createQueue();
 function resetState() {
-  Object.assign(S, { pid: null, brief: null, pick: null, tab: null, search: '', hl: [], focus: 'narr', title: null });
+  Object.assign(S, { pid: null, brief: null, pick: null, tab: null, search: '', hl: [], focus: 'narr', title: null, endcard: null });
   D.outline = D.narr = null; R.outline = R.narr = null; B.outline = B.narr = null; ST.outline = {}; ST.narr = {};
   dirty.outline = dirty.narr = false;
   for (const k of ['outline', 'narr']) hist[k] = { past: [], future: [], key: '', at: 0 };
@@ -643,7 +646,9 @@ async function jobEnded(j) {
   redraw(changed);
   if (!root) return;
   const kept = dirty.outline || dirty.narr;
-  if (j.state === 'done') toast((j.kind === 'outline' ? 'Dàn ý đã viết xong. Hãy đọc, sửa rồi duyệt.' : 'Lời dẫn đã viết xong. Hãy đọc, sửa rồi duyệt.') + (kept ? ' Chữ bạn gõ trong lúc chạy được giữ lại, chưa lưu.' : ''), 'ok', 6000);
+  if (j.state === 'done') toast((j.kind === 'outline' ? 'Dàn ý đã viết xong. Hãy đọc, sửa rồi duyệt.' : 'Lời dẫn đã viết xong. Hãy đọc, sửa rồi duyệt.') + (kept ? ' Chữ bạn gõ trong lúc chạy được giữ lại, chưa lưu.' : '')
+    + (j.kind === 'outline' && outlineWithoutCard(j) ? ' ' + ENDCARD_LABELS.outlineWithout : ''), 'ok', 6000);
+  if (j.kind === 'outline') S.endcard?.refresh();                                   // worker endcard: the outline job may have made the card first
   else if (j.state === 'cancelled') toast('Đã hủy. Phần đã viết xong được giữ lại.' + (kept ? ' Chữ bạn gõ trong lúc chạy cũng được giữ, chưa lưu.' : ''), 'warn', kept ? 7000 : 4200);
   else {
     const je = jobErrorText(j);
@@ -878,6 +883,7 @@ const BAR = `
     <span class="grow"></span>
     <button id="btn-next" class="primary" hidden></button>
     <div id="title-host" class="title-host"></div>
+    <div id="endcard-host" class="endcard-host"></div>
   </div>
   <main id="smain">
     <section class="col" id="col-src"><div class="col-h"><h2>Nguồn</h2><span class="muted" id="src-note"></span></div><div class="col-b" id="src-body"></div></section>
@@ -902,6 +908,7 @@ export async function mount(host, ctx) {
   S.pick = mountAgentPick($('#agent-pick-host'), { pid: S.pid, step: STEP_SCRIPT, scope, onChange: () => { if (root) { outBody(); narBody(); } } });
   S.pick.ready.then(() => { if (root) { outBody(); narBody(); } });
   S.title = mountTitlePanel($('#title-host'), { pid: S.pid, scope, narrationApproved: () => approvedFlag('narr') });      // titlestep
+  S.endcard = mountEndcardPanel($('#endcard-host'), { pid: S.pid, scope });      // worker endcard
   $('#btn-outline').onclick = () => runDialog('outline');
   $('#btn-write').onclick = () => { if (!approvedFlag('outline')) return toast('Cần duyệt dàn ý trước khi viết lời dẫn.', 'warn'); runDialog('narration'); };
   $('#btn-copy').onclick = () => copyDialog(approvedFlag('outline') && D.outline ? 'script' : 'outline');
@@ -915,7 +922,7 @@ export async function mount(host, ctx) {
   });
   await loadAll();
   const jobs = await J(`${P()}/script/jobs`).catch(() => []);
-  const run = jobs.find((j) => ['queued', 'running'].includes(j.state));
+  const run = jobs.find((j) => ['queued', 'running'].includes(j.state) && ['outline', 'narration'].includes(j.kind));      // worker endcard: a card job has its own line
   if (run) watch(run.id);
   if (ST.outline.last_paste && !D.outline) toast('Có bản dán dàn ý bị lỗi được giữ lại. Mở "Dán" để xem.', 'warn', 6000);
   if (ST.narr.last_paste) toast('Có bản dán lời dẫn bị lỗi được giữ lại. Mở "Dán" để xem.', 'warn', 6000);

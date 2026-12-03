@@ -192,15 +192,16 @@ class ScriptJobs:
 
     def start(self, kind: str, pid: str, model: str, body: Callable[[Job], None], *,
               timeout: float | None = None, alternatives: Callable[[], list[str]] | None = None,
-              exclusive: bool = False, agent: dict | None = None) -> Job:
+              exclusive: bool = False, agent: dict | None = None, allow: tuple[str, ...] = ()) -> Job:
         """`exclusive`: refuse (BusyError) when a job of the project is queued or running; the check and the registration
-        happen under one lock, so two simultaneous requests cannot both start."""
+        happen under one lock, so two simultaneous requests cannot both start. `allow` (worker endcard): the kinds of a running job
+        that do not refuse this one (the outline starts while the ending card is being made: it waits for the card itself)."""
         job = Job(kind, pid, model)
         job.agent = dict(agent) if agent else None
         job.on_change = self._persist
         with self._lock:
             if exclusive:
-                busy = self.running(pid)
+                busy = next((j for j in self._jobs.values() if j.pid == pid and j.state in ("queued", "running") and j.kind not in allow), None)
                 if busy:
                     raise BusyError(busy)
             self._jobs[job.id] = job

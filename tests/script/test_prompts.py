@@ -88,7 +88,9 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
     assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
     assert 'THE CLOSE is your last word: one or two sentences, at most forty words' in v
-    assert 'said as "I" or as a plain statement' in v and 'at most twenty-five words' in v
+    # worker endcard: the coordinator's commit 492dea8 reworded the close ("Say the view the outline kept for the close ... as "I" or as a plain statement")
+    assert 'as "I" or as a plain statement' in v and 'at most twenty-five words' in v
+    assert "one last look at the subject of the video's question" in v and "THE ENDING CARD." in v
     assert 'the two together come to 70 to 100 words' in v and 'not the two possibilities' in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
     assert "Never quote a book about the painting" in v

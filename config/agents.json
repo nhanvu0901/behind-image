@@ -8,5 +8,6 @@
   "picks": "agy:gemini-3.8-flash-high",
   "review": "agy:gemini-3.8-flash-high",
   "library.restore": "agy:gemini-3.8-flash-high",
-  "music": "agy:gemini-3.8-flash-high"
+  "music": "agy:gemini-3.8-flash-high",
+  "ending_card": "claude:claude-sonnet-5-5@high"
 }

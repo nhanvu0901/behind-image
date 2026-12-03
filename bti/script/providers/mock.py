@@ -12,6 +12,7 @@ Owner notes can steer it, which is how the page and the tests exercise the retry
   [mock:badoutline]     the first outline answer cannot be read; the retry is fine
   [mock:slow]           the call takes ~10 seconds (cancel and timeout can be tried)
   [mock:ratelimit]      the call fails with a rate-limit error
+An ending-card prompt (prompts/ending_card.md; worker endcard) is answered with a card citing the first paragraphs of the sources; its retry the same.
 """
 from __future__ import annotations
 
@@ -218,6 +219,32 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
     return "\n".join(out)
 
 
+CARD_MARK = "write an ENDING CARD"          # the ending-card prompt says it in its first paragraph
+MOCK_ENDING = ("The answer sits in the small mirror on the back wall. Two figures stand in its glass, facing the couple, and the painter "
+               "signed the wall above them as a witness would sign a record. So the picture keeps a meeting that someone saw. "
+               "I think the room was painted to remember that day. The man's raised hand stays open toward the woman, and her hand "
+               "rests in his, palm up, at the centre of the room.")
+
+
+def _mock_card(user: str) -> str:
+    """A card that the checks accept: the paragraph ids are those of the sources in the prompt (the first ones for the answer and the close, the
+    last one ruled out)."""
+    import json as _json
+    ids = [p[0] for p in _paras(user)] or ["PAY-01"]
+    first, second, last = ids[0], ids[min(1, len(ids) - 1)], ids[-1]
+    code = first.split("-")[0]
+    q = {"question": "Who are the two people standing in this room, and why were they painted?", "kind": "who",
+         "answer_thing": "the two figures in the mirror", "answer_paragraphs": [first],
+         "view": {"text": "The picture may record a promise made in front of witnesses.", "paragraphs": [second]},
+         "close_subject": "the couple", "close_thing": "their joined hands", "close_paragraphs": [second],
+         "needs": [{"fact": "The mirror shows two people who are not in front of us.", "paragraphs": [first]}],
+         "ending": MOCK_ENDING, "follows": f"{first}: the book answers the question there", "same_subject": "yes: both are about the couple"}
+    card = {"book_endings": [{"source": code, "last_paragraph": last, "kind": "a thing on the picture", "note": ""}],
+            "book_answers": [{"source": code, "question": q["question"], "paragraphs": [first], "open": False}],
+            "questions": [q], "do_not_use": [{"paragraphs": [last], "why": "a side subject for every question listed"}]}
+    return "```json\n" + _json.dumps(card, ensure_ascii=False, indent=1) + "\n```"
+
+
 def complete(spec: dict, system: str, user: str, *, timeout: float = 60, on_progress=None, cancel=None) -> str:
     from ..prompting import CUT_MARK, RETRY_MARK
     CALLS.append({"model": spec.get("id"), "user_len": len(user), "retry": RETRY_MARK in user, "cut": CUT_MARK in user,
@@ -241,6 +268,8 @@ def complete(spec: dict, system: str, user: str, *, timeout: float = 60, on_prog
         text = _mock_outline(user, retry)
     elif "PHASE: script" in user[:40]:
         text = _mock_script(user, retry, CUT_MARK in user)
+    elif CARD_MARK in user[:2000]:
+        text = _mock_card(user)
     else:
         text = "mock response"
     if on_progress:
