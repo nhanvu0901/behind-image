@@ -21,7 +21,7 @@ export function formatMetricValue(m) {
   if (k === 'biggest_mark') return `${comma(Number(v) * 100, 1)}% (${m.over_30_count || 0} dấu > 30%)`;
   if (['marks_on_person', 'short_shots', 'subject_not_shown', 'unfilled_identity'].includes(k)) return String(v);
   if (k === 'name_strips') {
-    const thing = v.on_thing === null || v.on_thing === undefined ? 'chưa xét' : `${v.on_thing} trên vật thường`;
+    const thing = v.on_thing === null || v.on_thing === undefined ? 'chưa xét' : `${v.on_thing} nhãn vật không cần thiết`;
     return `${v.count || 0} nhãn (${v.sub_repeats || 0} lặp tên, ${thing})`;
   }
   if (k === 'borrowed_pictures') {

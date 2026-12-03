@@ -129,12 +129,53 @@ def test_point_in_main_painting_region_is_allowed():
     assert not [i for i in validate(doc, timing(), picks) if i["rule"] == "V8" and i.get("level") != "review"]
 
 
-def test_thing_strip_requires_term_statement():
+def test_thing_strip_no_longer_requires_term_statement():
     doc = valid()
     doc['cast'][0]['strip'] = True
     assert any(i['rule'] == 'V6' and i.get('level') != 'review' for i in validate(doc, timing()))
     doc['cast'][0]['term'] = True
-    assert not any(i['rule'] in ('shape', 'V6') and i.get('level') != 'review' for i in validate(doc, timing()))
+    assert any(i['rule'] == 'V6' and i.get('level') != 'review' for i in validate(doc, timing()))
+
+
+def test_namecards_require_later_chapter_and_show_the_thing():
+    doc = valid()
+    doc['cast'][0].update(strip=True, also=['stream'])
+    doc['moments'][0].update(show={'region': 'RIVER'}, say=[{'intro': 'river', 'word': 1}])
+    spoken = timing()
+    spoken['chapters'] = [{'id': 'c1'}, {'id': 'c2'}]
+    spoken['beats'] = [{'id': 'b1', 'chapter': 'c1', 'w0': 0, 'w1': 5}]
+    assert 'intro_thing_not_needed' in {i.get('code') for i in validate(doc, spoken)}
+    spoken['words'].append({'w': 'stream', 's': 4.1, 'e': 5})
+    spoken['beats'].append({'id': 'b2', 'chapter': 'c2', 'w0': 5, 'w1': 6})
+    assert not {i.get('code') for i in validate(doc, spoken)} & {'intro_thing_not_needed', 'intro_thing_not_shown'}
+    doc['moments'][0]['show'] = {'region': 'SKY'}
+    assert 'intro_thing_not_shown' in {i.get('code') for i in validate(doc, spoken)}
+
+
+def test_place_namecard_is_only_on_a_borrowed_picture():
+    doc = valid()
+    doc['cast'][0].update(kind='place', name='Bruges', strip=True, shown_by=[{'picture': 'MAP'}])
+    doc['moments'][0].update(show={'region': 'RIVER'}, say=[{'intro': 'river', 'word': 4}])
+    assert 'intro_place_on_painting' in {i.get('code') for i in validate(doc, timing())}
+    doc['moments'][0]['show'] = {'picture': 'MAP'}
+    assert 'intro_place_on_painting' not in {i.get('code') for i in validate(doc, timing())}
+
+
+def test_arnolfini_names_follow_kind_rules():
+    for name in ('settle', 'tabard', 'pattens', 'paternoster'):
+        doc, spoken = valid(), timing()
+        doc['cast'][0].update(name=name, kind='thing', strip=True, term=True)
+        spoken['words'][1]['w'] = name
+        doc['moments'][0].update(show={'region': 'RIVER'}, say=[{'intro': 'river', 'word': 1}])
+        assert 'intro_thing_not_needed' in {i.get('code') for i in validate(doc, spoken)}
+    for name in ('Giovanni di Nicolao Arnolfini', 'Costanza Trenta', 'Saint Margaret', 'Saint Martha', 'Jan van Eyck'):
+        doc, spoken = valid(), timing()
+        parts = name.split()
+        spoken['words'] = [{'w': w, 's': i, 'e': i + .9} for i, w in enumerate(parts)]
+        spoken['beats'][0]['w1'] = len(parts)
+        doc['cast'][0].update(name=name, kind='person', strip=True)
+        doc['moments'][0].update(w1=len(parts), say=[{'intro': 'river', 'word': 0}])
+        assert not [i for i in validate(doc, spoken) if i['rule'] in ('V5', 'V6') and i.get('level') != 'review']
 
 
 def test_point_requires_main_painting_region_even_if_pool_has_region():

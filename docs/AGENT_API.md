@@ -410,6 +410,9 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `instruction_echo` | after_fix | Rewrite the borrowed instruction in fresh words. |
 | `internal_error` | no | This is a bug of the server, not of your input: do not repeat the call; report `detail`. |
 | `interrupted` | later | The server restarted while the job ran: start the same job again; finished parts are kept. |
+| `intro_place_on_painting` | after_fix | Move the intro to a pool picture of the place or work, or remove it and set strip false. |
+| `intro_thing_not_needed` | after_fix | Remove the intro (the voice explains the word), and set strip false. |
+| `intro_thing_not_shown` | after_fix | Show the whole thing in its region or a region containing it, or remove the intro. |
 | `invalid` | after_fix | Correct the request as `detail` says and send it again. |
 | `invalid_field` | after_fix | Correct the fields listed in `fields` and send the call again. |
 | `invalid_model` | after_fix | Send each role's model as a non-empty model id string. |

@@ -55,6 +55,53 @@ def show_matches(show: dict, member: dict) -> bool:
     return show in member.get("shown_by", [])
 
 
+def thing_repeated_later(member: dict, line: str, timing: dict) -> bool:
+    """Whether a name or alias occurs in a subsequent chapter's speech."""
+    chapters = [c.get('id') for c in timing.get('chapters', [])]
+    beats = timing.get('beats', [])
+    current = next((b.get('chapter') for b in beats if b.get('id') == line), None)
+    if current not in chapters:
+        return False
+    later = set(chapters[chapters.index(current) + 1:])
+    words = timing.get('words', [])
+    names = [n for n in [member.get('name', ''), *(member.get('also') or [])] if n]
+    for beat in beats:
+        if beat.get('chapter') not in later:
+            continue
+        spoken = ' '.join(w.get('w', '') for w in words[beat.get('w0', 0):beat.get('w1', 0)])
+        for name in names:
+            if re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', spoken, re.IGNORECASE):
+                return True
+    return False
+
+
+def thing_shown(show: dict, member: dict, regions: dict) -> bool:
+    """A region must contain the whole recorded region of the thing."""
+    from bti.engine.viewchecks import region_point_box
+    view = show.get('region')
+    if not view:
+        return False
+    outer = region_point_box(regions.get(view))
+    for where in member.get('shown_by', []):
+        name = where.get('region')
+        if name == view:
+            return True
+        inner = region_point_box(regions.get(name))
+        if outer and inner and outer[0] <= inner[0] <= inner[2] <= outer[2] and outer[1] <= inner[1] <= inner[3] <= outer[3]:
+            return True
+    return False
+
+
+def borrowed_show(show: dict, wanted: list, main: str | None) -> bool:
+    """True only for a pool picture (including a resolved wanted picture)."""
+    show = resolve_show(show, wanted)
+    if 'pair' in show:
+        return any(borrowed_show(part, wanted, main) for part in show['pair'])
+    if 'want' in show:
+        return True
+    return bool(show.get('picture') and show['picture'] != main)
+
+
 def pool_shows(picks: dict) -> dict[str, list[str]]:
     """Return each non-main asset and the cast ids recorded for it."""
     return {key: list(asset.get("shows", [])) for key, asset in picks.get("assets", {}).items()

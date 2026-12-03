@@ -20,7 +20,7 @@ from bti.engine.techniques.explain_over import min_read_seconds
 from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at, sharp_limit
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
-from bti.visual.helpers import sentence_for_word
+from bti.visual.helpers import borrowed_show, sentence_for_word, thing_repeated_later, thing_shown
 from bti.visual.validate import label_exceeds_word_limit
 
 from .schedule import schedule
@@ -550,7 +550,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 for item in members(moment):
                     for intent in item.get("say", []):
                         subject = cast.get(intent.get("intro"), {})
-                        eligible = subject.get("kind") in ("person", "place", "work") or (subject.get("kind") == "thing" and subject.get("term") is True)
+                        eligible = subject.get("kind") in ("person", "place", "work")
                         if subject.get("strip") and eligible and {"picture": picture} in subject.get("shown_by", []):
                             text, sub = subject["name"], safe_sub(subject, item["id"])
                 params["caption_" + side], params["caption_" + side + "_sub"] = text, sub
@@ -930,6 +930,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     if not subject:
                         notes.append({"moment": item["id"], "rule": "C4", "what": "intro omitted because its cast member is missing"})
                         continue
+                    if subject.get('kind') == 'thing':
+                        if not thing_repeated_later(subject, item['line'], timing):
+                            notes.append({'moment': item['id'], 'rule': 'C4', 'what': 'intro %s omitted: thing is not named again in a later chapter' % intent['intro']})
+                            continue
+                        if not thing_shown(show, subject, assets[main].get('regions', {})):
+                            notes.append({'moment': item['id'], 'rule': 'C4', 'what': 'intro %s omitted: the whole thing is not shown' % intent['intro']})
+                            continue
+                        cameras = shot.get('params', {}).get('camera') or []
+                        boxes = [region_point_box(assets[main].get('regions', {}).get(where.get('region'))) for where in subject.get('shown_by', []) if where.get('region')]
+                        if cameras and not any(box and all(box_inside_frame(box, cam['cx'], cam['cy'], cam['zoom'])[0] for cam in cameras) for box in boxes):
+                            notes.append({'moment': item['id'], 'rule': 'C4', 'what': 'intro %s omitted: the whole thing is outside the camera frame' % intent['intro']})
+                            continue
+                    if subject.get('kind') in ('place', 'work') and not borrowed_show(show, visual.get('wanted', []), main):
+                        notes.append({'moment': item['id'], 'rule': 'C4', 'what': 'intro %s omitted: place or work is on the main painting' % intent['intro']})
+                        continue
                     spoken_at = words[intent["word"]]["s"]
                     if spoken_at < start - 1e-6:
                         notes.append({"moment": item["id"], "rule": "C4", "what": "intro omitted because its spoken word precedes the shot"})
@@ -943,7 +958,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                             if box and box_inside_frame(box, last["cx"], last["cy"], last["zoom"])[0]:
                                 matches = True
                                 break
-                    eligible = subject.get("strip") and (subject.get("kind") not in ("idea", "text", "thing") or (subject.get("kind") == "thing" and subject.get("term") is True))
+                    eligible = subject.get("strip") and subject.get("kind") not in ("idea", "text")
                     if not eligible:
                         notes.append({"moment": item["id"], "rule": "C4", "what": "intro %s omitted: cast member has no strip" % intent["intro"]})
                         continue

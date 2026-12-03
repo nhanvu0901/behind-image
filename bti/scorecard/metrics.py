@@ -325,7 +325,7 @@ def _metric_marks_on_person(marks: list[dict], person_regs: dict[str, str], tgt:
     }
 
 
-def _metric_name_strips(c: VC._Ctx, picks: dict | None, vis: dict | None, tgt: dict, timing_beats: set[str] | None = None) -> dict:
+def _metric_name_strips(c: VC._Ctx, picks: dict | None, vis: dict | None, tgt: dict, timing_beats: set[str] | None = None, timing: dict | None = None) -> dict:
     catalog = _strip_catalog(picks, vis, timing_beats=timing_beats)
     has_catalog = bool(catalog)
     items: list[dict] = []
@@ -350,7 +350,16 @@ def _metric_name_strips(c: VC._Ctx, picks: dict | None, vis: dict | None, tgt: d
             on_thing: bool | None = None
             if has_catalog:
                 if matched is not None:
-                    if matched.get("strip") is True:
+                    if matched.get("kind") == "thing" and vis is None:
+                        on_thing = True
+                    elif matched.get("kind") == "thing":
+                        from bti.visual.helpers import thing_repeated_later, thing_shown
+                        member = next((x for x in vis.get('cast', []) if x.get('id') == matched.get('id')), {})
+                        moments = [m for m in vis.get('moments', []) if (not shot.get('moment') or shot.get('moment') == m.get('id')) and any(it.get('intro') == matched.get('id') for it in m.get('say', []))]
+                        main = (picks or {}).get('main_asset')
+                        regions = ((picks or {}).get('assets', {}).get(main) or {}).get('regions', {})
+                        on_thing = not any(thing_repeated_later(member, m.get('line'), timing or {}) and thing_shown(m.get('show', {}), member, regions) for m in moments)
+                    elif matched.get("strip") is True:
                         on_thing = False
                     elif matched.get("kind") == "thing":
                         on_thing = True
@@ -724,7 +733,7 @@ def compute_metrics(
         _metric_marks_per_min(marks, ctx.total, tgt),
         _metric_biggest_mark(marks, tgt),
         _metric_marks_on_person(marks, person_regs, tgt),
-        _metric_name_strips(ctx, picks, visual, tgt, timing_beats=timing_beats or None),
+        _metric_name_strips(ctx, picks, visual, tgt, timing_beats=timing_beats or None, timing=timing),
         _metric_borrowed_pictures(ctx, main, tgt),
         _metric_short_shots(ctx, tgt),
         _metric_repeated_regions(ctx, main, visual, tgt, timing_beats=timing_beats or None),

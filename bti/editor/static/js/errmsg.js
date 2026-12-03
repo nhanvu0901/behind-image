@@ -1137,3 +1137,10 @@ Object.assign(BUILD, {
   opening_cut_in_sentence: () => 'Giữ một cảnh cho cả câu, hiện hai người cùng nhau và dùng dấu chỉ cho các vật được nhắc đến.',
   opening_view_short: () => 'Giữ cảnh mở đầu ít nhất 5 giây. Ghép câu ngắn với câu bên cạnh, hiện hai người cùng nhau và dùng dấu chỉ cho các vật được nhắc đến.',
 });
+
+// worker namecards: name-card placement checks.
+Object.assign(BUILD, {
+  intro_thing_not_needed: () => 'Bỏ nhãn tên vật vì lời kể đã giải thích từ này, rồi tắt nhãn.',
+  intro_thing_not_shown: () => 'Hiện trọn vật hoặc bỏ nhãn tên.',
+  intro_place_on_painting: () => 'Chuyển nhãn sang hình mượn của địa điểm hoặc tác phẩm, hoặc bỏ nhãn và tắt nhãn.',
+});
