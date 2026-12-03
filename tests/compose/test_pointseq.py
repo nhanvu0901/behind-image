@@ -380,3 +380,42 @@ def test_a_path_that_turns_back_after_the_fits_becomes_one_way_and_keeps_its_poi
         assert box_inside_frame(mirror, *camera_at(keys, t), tol=0)[0], t
     assert any(n['rule'] == 'C3' and 'turned back after the fits' in n['what'] for n in notes)
     assert any(o['technique'] in ('AN-01', 'X-HI-01') and o['params'].get('at') == 'MIRROR' for o in shot['overlays'])
+
+
+def test_one_key_overlay_joins_two_roundel_names_at_their_words_and_counts_them():
+    regs = {
+        "MIRROR": {"x": 2000, "y": 1500, "rx": 300, "ry": 300},
+        "FLAGELLATION": {"x": 1780, "y": 1470, "rx": 35, "ry": 40},
+        "CRUCIFIXION": {"x": 2010, "y": 1280, "rx": 40, "ry": 40},
+    }
+    visual, timing, picks = _scene([3.6, 4.0], regions=regs)
+    for moment, region, name, offset in zip(visual["moments"], ("FLAGELLATION", "CRUCIFIXION"),
+                                           ("Flagellation", "Crucifixion"), (3, 2)):
+        wi = moment["w0"] + offset
+        timing["words"][wi]["w"] = name
+        moment.update(show={"region": "MIRROR"}, say=[{"labels": [{"region": region, "word": wi, "text": name}]}])
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    overlay, = [o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "KEY-01"]
+    start = overlay["start"]["t"]
+    assert abs(start + overlay["dur"] - timing["duration"]) < 1e-6
+    assert [row["text"] for row in overlay["params"]["labels"]] == ["Flagellation", "Crucifixion"]
+    assert [round(start + row["at"], 3) for row in overlay["params"]["labels"]] == [
+        round(timing["words"][m["say"][0]["labels"][0]["word"]]["s"], 3) for m in visual["moments"]]
+    metric = pointer_metrics(sb, visual, timing, picks)[-1]
+    assert metric["asked"] == metric["drawn"] == 2
+
+
+def test_ring_ends_at_a_second_name_even_if_the_parts_are_far_apart():
+    regions = {
+        "PIN": {"x": 1550, "y": 1500, "rx": 25, "ry": 25},
+        "CLASP": {"x": 2250, "y": 1500, "rx": 25, "ry": 25},
+    }
+    cast = [{"id": "clasp", "kind": "thing", "name": "clasp", "also": [], "strip": False,
+             "sub": "", "shown_by": [{"region": "CLASP"}]}]
+    visual, timing, picks = _scene([6], regions=regions, cast=cast)
+    visual["moments"][0]["say"] = [{"point": [{"region": "PIN", "word": 0}]}]
+    timing["words"][0]["w"], timing["words"][3]["w"] = "pin", "clasp"
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    ring = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == "AN-01")
+    assert ring["start"]["t"] + ring["dur"] == timing["words"][3]["s"]
+    assert any(n["rule"] == "C6" and "ended" in n["what"] and "CLASP" in n["what"] for n in notes)

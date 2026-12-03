@@ -137,3 +137,52 @@ def test_edit_rejects_visual_script_from_old_narration_and_cleans_stale_picks_on
     result = manager.wait(rec['id'], 60)
     assert result['state'] == 'done', result
     assert 'b0130' not in doc.load(pdir)['beats']
+
+
+def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch):
+    from bti.compose import api
+    from bti.draft.guard import Guard
+    from bti.picks import context, doc
+    from bti.picks.auto import session
+    from bti.visual import edit, store
+
+    root = tmp_path / 'projects'
+    root.mkdir()
+    pdir = make_auto_project(root)
+    words, beats, moments = [], [], []
+    for chapter in context.narration_view(pdir)['chapters']:
+        for line in chapter['beats']:
+            start = len(words)
+            for word in line['text'].split():
+                i = len(words)
+                words.append({'w': word, 's': i * .8, 'e': (i + 1) * .8})
+            beats.append({'id': line['id'], 'w0': start, 'w1': len(words)})
+            moments.append({'id': f'm{len(moments)}', 'line': line['id'], 'w0': start, 'w1': len(words),
+                            'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'})
+    (pdir / 'timing.json').write_text(json.dumps({'words': words, 'beats': beats}), encoding='utf-8')
+    visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'},
+              'cast': [], 'wanted': [], 'moments': moments}
+    store.save(pdir, visual, base_rev=None, compose=False)
+
+    class Agent:
+        def run(self, ws, *, check, **kwargs):
+            edited = json.loads((ws / 'inputs/visual.json').read_text(encoding='utf-8'))
+            edited['moments'][1]['show'] = {'region': 'HARROWING'}
+            (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
+            assert check(1)
+            region_file = ws / 'out/regions.json'
+            region_file.write_text(json.dumps({'HARROWING': {'box': [0.5, 0.3, 0.6, 0.4], 'what': 'Harrowing roundel'}}), encoding='utf-8')
+            assert check(2) is None
+            return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
+
+    monkeypatch.setattr(session, 'agent_module', lambda _: Agent())
+    composed = []
+    monkeypatch.setattr(api, 'compose_project', lambda folder: composed.append(folder) or {})
+    ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *_: None, run_process=None)
+    edit.run_edit(pdir.name, pdir, 'Show the Harrowing roundel', {'moments': ['m1']}, model='fake', ctx=ctx,
+                  repair_regions=True, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
+                  python=sys.executable)
+    picks = doc.load(pdir)
+    assert picks['assets'][picks['main_asset']]['regions']['HARROWING']['label'] == 'Harrowing roundel'
+    assert store.load(pdir)['moments'][1]['show'] == {'region': 'HARROWING'}
+    assert composed == [pdir]

@@ -374,7 +374,9 @@ HINTS: dict[str, dict] = {
 # worker ground: actionable guidance for the ground chapter checks.
 HINTS.update({
     "ground_missing": _t("after_fix", "Make the second outline chapter the ground, then approve the outline again."),
-    "ground_budget": _t("after_fix", "Set the ground budget to 8–18% of the target words."),
+    "outline_short": _t("after_fix", "Check whether the sources support enough material for about 900 words."),
+    "fact_on_do_not_use_all": _t("after_fix", "Find a permitted source for the fact or remove the fact from the chapter."),
+    "ground_budget": _t("after_fix", "Set the ground budget to 8–18% of the sum of the chapter budgets."),
     "ground_fact_late": _t("after_fix", "Move the late fact into the ground chapter, then approve the outline again."),
     # worker narrcheck: observational narration measures.
     "softener_density": _t("after_fix", "Remove unnecessary softeners and state supported facts plainly."),
@@ -426,6 +428,9 @@ HINTS.update({
 
 HINTS.update({
     "label_too_long": _t("after_fix", "Shorten each label to the part's own name in at most three words, then save the visual script again."),
+    "use_labels": _t("after_fix", "Use labels for two or more named parts in one view, each on its spoken word."),
+    "label_needs_group": _t("after_fix", "Use a pointer for one named part, or add labels for the other named parts in the same view."),
+    "label_word_not_name": _t("after_fix", "Move the label cue to the first word of the name in the narration."),
 })
 
 

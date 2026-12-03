@@ -26,12 +26,15 @@ def heads_of(region_name, regions, asset, box=None) -> list[tuple]:
     if not rbox:
         return []
     out = []
+    found = VC.find_head_region(region_name, reg, regions)
+    # A cast region may also include the person's shoulders or torso. When the
+    # head finder locates a head well above its lower edge, protect that head.
+    extends_below_head = found and rbox[3] - found[1][3] > 0.35 * (found[1][3] - found[1][1])
     w, h = float(asset.get("width") or 0), float(asset.get("height") or 0)
-    if w > 0 and h > 0:
+    if w > 0 and h > 0 and not extends_below_head:
         z_cov = VC.cover_zoom(w, h, box)
         if (rbox[2] - rbox[0]) * (rbox[3] - rbox[1]) <= HEAD_SIZE_SHARE * (1920.0 / z_cov) * (1080.0 / z_cov):
             out.append(tuple(rbox))
-    found = VC.find_head_region(region_name, reg, regions)
     if found and tuple(found[1]) not in out:
         out.append(tuple(found[1]))
     return out

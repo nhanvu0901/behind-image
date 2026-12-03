@@ -1169,3 +1169,18 @@ Object.assign(BY_CODE_HTTP, {
   sources_no_library: () => 'Dự án này không làm từ một bức tranh trong thư viện nên không lấy lại được nguồn sách.',
   sources_work_missing: () => 'Một nguồn sách của dự án không còn trong thư viện. Dựng lại thư viện hoặc tạo dự án mới từ bức tranh.',
 });
+
+// worker fixes5
+Object.assign(BUILD, {
+  outline_short: (i) => `Dàn ý có ${i.words} từ, dưới mức thường dùng khoảng 900 từ.`,
+  fact_on_do_not_use_all: (i) => `Chương ${i.chapter} dùng dữ kiện ${i.fact} chỉ dựa vào đoạn sách bị loại khỏi cả video (${(i.paragraphs || []).join(', ')}).`,
+  words_under: (_, raw) => {
+    const match = /Only (\d+) words, under 70% of (?:the target|the outline’s) (\d+)/i.exec(raw);
+    return match ? `Lời dẫn có ${match[1]} từ, dưới 70% số từ của dàn ý (${match[2]} từ).` : 'Lời dẫn ngắn hơn 70% số từ của dàn ý.';
+  },
+  words_off_target: (_, raw) => {
+    const match = /(\d+) words; (?:the target is|the outline budgets) (\d+)/i.exec(raw);
+    return match ? `Lời dẫn có ${match[1]} từ, lệch hơn 15% so với dàn ý (${match[2]} từ).` : 'Số từ lời dẫn lệch dàn ý hơn 15%.';
+  },
+  ground_budget: (i) => `Độ dài phần Nền ${w(i.chapter)} ngoài khoảng 8–18% tổng số từ của dàn ý.`,
+});

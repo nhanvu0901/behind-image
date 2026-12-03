@@ -153,7 +153,7 @@ def card_line(st: dict) -> str | None:
         qs = c.get("questions") or []
         return "ending card: current (%d question%s, %s, %s)" % (len(qs), "" if len(qs) == 1 else "s", c.get("model") or "?", c.get("made_at") or "?")
     if state == "stale":
-        return "ending card: stale (made from other sources; ending_card.generate makes it again, the outline job makes it first)"
+        return "ending card: stale (sources or card rules changed; ending_card.generate or the outline job makes it again)"
     if state == "failed":
         f = c.get("failure") or {}
         return "ending card: refused for these sources (%s); the outline is made without one; ending_card.generate tries again" % str(f.get("error") or "")[:120]

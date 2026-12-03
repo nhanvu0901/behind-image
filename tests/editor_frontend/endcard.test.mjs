@@ -47,7 +47,7 @@ test('the dialog rows keep the English text of the card and the paragraph ids', 
   assert.equal(q.answerIds, 'PAY-01');
   assert.equal(q.view, 'It may be a promise.');
   assert.deepEqual(q.needs, [{ fact: 'The mirror shows two people.', ids: 'PAY-01' }]);
-  assert.deepEqual(r.dnu, [{ ids: 'PAY-09, HOD-03', why: 'a caption' }]);
+  assert.deepEqual(r.dnu, [{ ids: 'PAY-09, HOD-03', why: 'a caption', scope: 'ending' }]);
   assert.deepEqual(cardRows(null), { questions: [], dnu: [] });
   assert.equal(cardRows({ questions: [{ question: 'q', view: null }] }).questions[0].view, '');
 });

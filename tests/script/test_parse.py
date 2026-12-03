@@ -213,7 +213,7 @@ def test_outline_parse():
     r = parse_outline(OUTLINE_TEXT, {"PAY-01", "PAY-02", "PAY-09", "HOD-05"})
     assert r.ok
     o = r.outline
-    assert o.thesis.startswith("What is the mirror") and o.target_words == 2000
+    assert o.thesis.startswith("What is the mirror") and o.target_words == o.budget_total
     assert [(h.id, h.text) for h in o.hook_options] == [("h1", "Look at the mirror."), ("h2", "A wedding?"), ("h3", "Who signed above it?")]
     assert o.hook_choice == "h2"
     f = {x.id: x for x in o.facts}
@@ -285,7 +285,7 @@ def test_note_lines_are_kept_apart_from_facts_and_purposes():
     assert o.notes == ["Paragraph HOD-04 seems to describe another painting, so no fact is built on its inscription.",
                        "The restored source is used as one reading only.", "A third remark, with a colon: inside."]
     assert o.chapters[0].purpose == "Open on a puzzle the viewer can see."          # a NOTE line ends the purpose, it never joins it
-    assert o.chapters[0].facts == ["f01", "f02"] and o.chapters[0].show == ["D2"] and o.target_words == 340
+    assert o.chapters[0].facts == ["f01", "f02"] and o.chapters[0].show == ["D2"] and o.target_words == o.budget_total
     assert all("NOTE" not in f.claim and "NOTE" not in (f.conflict or "") for f in o.facts)
     assert o.to_dict()["notes"] == o.notes and Outline.from_dict(o.to_dict()).notes == o.notes
 

@@ -16,7 +16,7 @@ from bti.script import generate, models as models_mod, ops as ops_mod, store, va
 from bti.script.parse import parse_outline, parse_script
 from bti.script.prompting import PromptError, build_prompt
 from bti.script.runner import BusyError, JobError, ScriptJobs
-from bti.script.stats import narration_stats
+from bti.script.stats import minutes, narration_stats
 
 from .auto_api import gate_actor        # c5cli: who may approve a gate
 from .common import ApiError, id_field, string_list, text_field, valid_pid
@@ -100,11 +100,12 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
 
     def outline_payload(d: Path, o: store.Outline | None, brief: dict | None = None) -> dict:
         if o is None:
-            return {"outline": None, "rev": None, "issues": [], "approved": False, "stale": False,
+            return {"outline": None, "rev": None, "issues": [], "approved": False, "stale": False, "budget_minutes": None,
                     "last_paste": store.read_paste(d, "outline")}
         rev = o.rev()
         ap = o.approval
-        return {"outline": o.to_dict(), "rev": rev, "issues": validate.validate_outline(o, brief, card_for(d, brief) if brief is not None else None),
+        return {"outline": {**o.to_dict(), "target_words": o.budget_total}, "rev": rev,
+                "budget_minutes": minutes(o.budget_total, wps_for(d)), "issues": validate.validate_outline(o, brief, card_for(d, brief) if brief is not None else None),
                 "approved": bool(ap.get("approved")) and ap.get("sha1") == rev,
                 "stale": bool(ap.get("approved")) and ap.get("sha1") != rev,
                 "sources_stale": sources_stale(d, o, None)["outline"],          # worker srcrefresh: planned from the book text before the last sources.refresh
@@ -278,7 +279,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         with hold(d):
             text = str_field(body, "text", True)
             brief = brief_for(d)
-            res = parse_outline(text, set(brief["paragraph_ids"]), target_words=brief["options"]["target_words"])
+            res = parse_outline(text, set(brief["paragraph_ids"]))
             if not res.ok:
                 store.keep_paste(d, "outline", text)
                 raise ApiError(422, res.error or "the outline could not be read", paragraphs=res.paragraphs, issues=res.issues,
@@ -307,6 +308,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                 raise stale_409(cur)
             old = store.load_outline(d)
             o.approval = old.approval if old else o.approval
+            o.target_words = old.target_words if old else o.budget_total
             try:
                 store.save_outline(d, o, cur)
             except store.StaleRevision as e:

@@ -72,8 +72,8 @@ def card_path(key: str, pdir: Path) -> Path:
 
 
 def brief_sha(brief: dict) -> str:
-    """The hash of the source text a model is given (the brief block of the prompts); the card is current while it is the same."""
-    return hashlib.sha1(render_brief(brief).encode("utf-8")).hexdigest()
+    """Hash the source text and card format, so older unscoped entries stay readable but stale."""
+    return hashlib.sha1(("scoped ending card\n" + render_brief(brief)).encode("utf-8")).hexdigest()
 
 
 _LOCKS: dict[str, threading.Lock] = {}
@@ -307,8 +307,11 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
         if isinstance(x, dict):
             ps = cite(f"do_not_use {k + 1}", x.get("paragraphs"))
             mention(f"do_not_use {k + 1}", _str(x.get("why")))
-            if ps:
-                dnu.append({"paragraphs": ps, "why": _str(x.get("why"))})
+            scope = x.get("scope", "ending")
+            if scope not in ("all", "ending"):
+                out.problems.append(f"do_not_use {k + 1}: scope must be all or ending")
+            elif ps:
+                dnu.append({"paragraphs": ps, "why": _str(x.get("why")), "scope": scope})
     endings, answers = [], []
     for k, x in enumerate(d.get("book_endings") or [] if isinstance(d.get("book_endings"), list) else []):
         if isinstance(x, dict):
@@ -334,11 +337,11 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
 
 
 # ------------------------------------------------------------------------------------------------------------- what the prompts get
-def do_not_use(card: dict | None) -> dict[str, str]:
+def do_not_use(card: dict | None, *, scope: str | None = None) -> dict[str, str]:
     """paragraph id -> why an ending must not rest on it."""
     out: dict[str, str] = {}
     for x in (card or {}).get("do_not_use") or []:
-        if isinstance(x, dict):
+        if isinstance(x, dict) and (scope is None or x.get("scope", "ending") == scope):
             for p in x.get("paragraphs") or []:
                 out.setdefault(str(p), _str(x.get("why")))
     return out
@@ -362,10 +365,17 @@ def _entry_lines(q: dict, head: str) -> list[str]:
 
 
 def _dnu_lines(card: dict) -> list[str]:
-    rows = [x for x in card.get("do_not_use") or [] if isinstance(x, dict)]
-    if not rows:
-        return ["PARAGRAPHS AN ENDING MUST NOT REST ON: none listed."]
-    return ["PARAGRAPHS AN ENDING MUST NOT REST ON (build no fact on them):"] + [f"- {', '.join(x['paragraphs'])}: {x.get('why') or '-'}" for x in rows]
+    lines = []
+    globally_excluded = do_not_use(card, scope="all")
+    ending_excluded = {p: why for p, why in do_not_use(card, scope="ending").items() if p not in globally_excluded}
+    for entries, heading in ((globally_excluded, "DO NOT USE ANYWHERE"), (ending_excluded, "DO NOT USE IN THE ANSWER OR CLOSING")):
+        if lines:
+            lines.append("")
+        lines.append(heading)
+        lines.extend(f"- {paragraph}: {why or '-'}" for paragraph, why in entries.items())
+        if not entries:
+            lines.append("- None listed.")
+    return lines
 
 
 def render_for_outline(card: dict) -> str:
@@ -435,13 +445,21 @@ def _issue(code: str, message: str, **where) -> dict:
 def outline_issues(o, card: dict | None) -> list[dict]:
     """`closing_on_do_not_use`: a fact in the closing chapter's FACTS cites a paragraph the card lists as not to be used."""
     dnu = do_not_use(card)
-    _, closing_id = answer_and_closing(o)
-    if not dnu or not closing_id:
+    if not dnu:
         return []
-    closing = o.chapter(closing_id)
+    excluded = do_not_use(card, scope="all")
     facts = {f.id: f for f in o.facts}
     out = []
-    for fid in closing.facts:
+    for chapter in o.chapters:
+        for fid in dict.fromkeys(chapter.facts):
+            f = facts.get(fid)
+            if f and f.sources and all(p in excluded for p in f.sources):
+                out.append(_issue("fact_on_do_not_use_all",
+                                  f"Chapter {chapter.id} uses fact {fid}, supported only by paragraphs excluded from the whole video.",
+                                  chapter=chapter.id, fact=fid, paragraphs=list(f.sources)))
+    _, closing_id = answer_and_closing(o)
+    closing = o.chapter(closing_id)
+    for fid in closing.facts if closing else []:
         f = facts.get(fid)
         bad = [p for p in (f.sources if f else []) if p in dnu]
         if bad:

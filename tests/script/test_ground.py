@@ -31,7 +31,7 @@ def test_missing_budget_and_late_fact():
     o.approval = {'approved': True, 'sha1': o.rev()}
     assert next(i for i in validate_outline(o) if i['code'] == 'ground_missing')['level'] == 'warning'
     o.chapters[1].role = 'ground'
-    o.chapters[1].word_budget = 79
+    o.chapters[1].word_budget = 78
     assert any(i['code'] == 'ground_budget' for i in validate_outline(o))
 
 
@@ -59,8 +59,10 @@ def test_ground_budget_limits_and_fact_return_rule():
     o = outline()
     for budget in (80, 180):
         o.chapters[1].word_budget = budget
+        o.chapters[2].word_budget = 400 - budget
         assert not any(i['code'] == 'ground_budget' for i in validate_outline(o))
     o.chapters[1].word_budget = 181
+    o.chapters[2].word_budget = 219
     assert any(i['code'] == 'ground_budget' for i in validate_outline(o))
     o.chapters[1].facts = []
     o.chapters[2].facts = ['f1']

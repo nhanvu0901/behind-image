@@ -65,7 +65,7 @@ def make(job: Job, pdir: Path, spec: dict, brief: dict, *, key: str, sha: str, a
                 raise JobError("cancelled", "cancelled")
             entry = EC.store(key, sha, res.card, pdir, model=spec["id"], agent=agent, warnings=res.warnings,
                              painting={k: v for k, v in (brief.get("painting") or {}).items() if k != "meta"})
-            job.set_chapter(ROW, state="done", message="%d câu hỏi, %d đoạn không dùng cho phần kết" % (len(res.card["questions"]), len(EC.do_not_use(res.card))))
+            job.set_chapter(ROW, state="done", message="%d câu hỏi, %d đoạn bị loại" % (len(res.card["questions"]), len(EC.do_not_use(res.card))))
             return entry
         problems = res.problems
         job.set_chapter(ROW, message="retry: " + "; ".join(problems)[:160])

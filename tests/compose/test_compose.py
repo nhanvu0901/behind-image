@@ -940,3 +940,30 @@ def test_locked_empty_strip_is_omitted_with_note():
     result, notes = compose(visual, timing, picks, {"id": "gae"}, sb)
     assert not any(o.get("id") == "empty" for s in result["shots"] for o in s.get("overlays", []))
     assert any("omitted" in n["what"] for n in notes)
+
+
+def test_joined_intro_cards_handoff_at_names_and_use_slack_after_the_cut():
+    visual, timing, picks = _late_word_fixture(next_show={"picture": "OTHER"})
+    visual["cast"] = [
+        {"id": "gio", "kind": "person", "name": "Giovanni Arnolfini", "strip": True,
+         "sub": "Probably the merchant shown here", "shown_by": [{"whole": True}]},
+        {"id": "cos", "kind": "person", "name": "Costanza Trenta", "strip": True,
+         "sub": "Probably his first wife", "shown_by": [{"whole": True}]},
+    ]
+    start_times = [0, 57.33, 58.12, 59.1, 60.08, 60.88, 61.78, 62.3, 63.12, 63.78, 64.2, 65.02,
+                   66.13, 66.6, 67.0, 67.5, 68.0, 68.7]
+    for j, (word, start) in enumerate(zip(timing["words"], start_times)):
+        word.update(w="sentence." if j in (0, 11, 17) else "word", s=start, e=start + 0.25)
+    timing["duration"] = 71.0
+    for beat, (lo, hi) in zip(timing["beats"], [(0, 6), (6, 12), (12, 18)]):
+        beat.update(start=start_times[lo], end=start_times[hi] if hi < 18 else 71.0)
+    visual["moments"][0].update(show={"whole": True}, about="gio", say=[{"intro": "gio", "word": 4}])
+    visual["moments"][1].update(show={"whole": True}, about="cos", say=[{"intro": "cos", "word": 10}])
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m1")
+    cards = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
+    assert [o["params"]["text"] for o in cards] == ["Giovanni Arnolfini", "Costanza Trenta"]
+    assert cards[0]["start"]["t"] == pytest.approx(60.08)
+    assert cards[0]["start"]["t"] + cards[0]["dur"] == pytest.approx(64.2, abs=0.001)
+    assert cards[1]["start"]["t"] == pytest.approx(64.2)
+    assert cards[1]["dur"] >= 1.8

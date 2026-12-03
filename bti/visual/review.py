@@ -32,6 +32,11 @@ def review_and_repair(rows_now, review, edit):
     repairs = []
     edit_notes = []
     rounds = 0
+    cleared_moments = set()
+    reviewed_after_repair = set()
+    missing_by_shot = {}
+    fallback_codes = {"picture_mismatch", "context_missing"}
+
     def _row_moments(row):
         mids = row.get('moments') or ([row['moment']] if row.get('moment') else [])
         return [m for m in mids if isinstance(m, str) and m]
@@ -46,8 +51,18 @@ def review_and_repair(rows_now, review, edit):
         if answer.get('incomplete'):
             warnings.append(_incomplete_warning(answer['incomplete']))
         history.append(findings)
+        unread = set(answer.get('unreviewed') or [])
         for sid in pending:
+            if sid in unread:
+                continue
             outstanding.pop(sid, None)
+            row = current[sid]
+            if rounds:
+                reviewed_after_repair.update(_row_moments(row))
+            if row.get('pictures_not_found') or sid in missing_by_shot:
+                findings[sid] = [p for p in findings[sid] if p['code'] not in fallback_codes]
+            if not findings[sid]:
+                cleared_moments.update(_row_moments(row))
             if findings[sid]:
                 problem = findings[sid][0]
                 seen = [first_moment[(mid, problem['code'])] for mid in _row_moments(current.get(sid, {}))
@@ -75,34 +90,50 @@ def review_and_repair(rows_now, review, edit):
             edit_notes.append({'round': rounds, 'note': result['cannot_fix_note']})
         cannot_fix.extend({**item, 'round': rounds} for item in result.get('cannot_fix', []) if isinstance(item, dict))
         missing = result.get('missing') or {}
-        for sid in list(outstanding):
-            row = current.get(sid, {})
+        previous = current
+        current = {r['id']: r for r in rows_now()}
+        changed = set(result.get('changed', []))
+        missing_by_shot = {sid: item for sid, item in missing_by_shot.items() if sid in current and sid not in changed}
+        pending = []
+        for sid, row in current.items():
             row_mids = _row_moments(row)
             subject = next((missing[mid] for mid in row_mids if mid in missing), None)
-            if subject:
-                warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[outstanding[sid]['code']], 'shot': sid,
-                                 'words': row.get('words', ''), 'message': f'Không tìm thấy hình cho {subject}.'})
-        previous = current
-        rows = rows_now()
-        current = {r['id']: r for r in rows}
-        pending = [sid for sid in result.get('changed', []) if sid in current
-                   and not (set(_row_moments(current[sid])) & set(missing))
-                   and sid not in {w.get('shot') for w in warnings}]
-        changed_moments = {mid for sid in pending for mid in _row_moments(current[sid])}
-        for sid in list(outstanding):
-            if sid not in current and (set(_row_moments(previous.get(sid, {}))) & changed_moments):
+            if subject and not row.get('pictures_not_found'):
+                missing_by_shot[sid] = {'shot': sid, 'moment': row.get('moment'), 'search': subject}
+            if sid in changed:
+                pending.append(sid)
+        for sid, problem in list(outstanding.items()):
+            row = current.get(sid)
+            if row is None:
                 del outstanding[sid]
-        if not pending:
-            break
+            elif problem['code'] in fallback_codes and (row.get('pictures_not_found') or sid in missing_by_shot):
+                del outstanding[sid]
+                cleared_moments.update(_row_moments(row))
+        for sid, row in previous.items():
+            if sid not in current:
+                cleared_moments.update(_row_moments(row))
+        # The loop makes one final look at the changed shots after the second repair.
+        # A recorded fallback can still have unrelated text or camera faults.
+    pictures_not_found = []
+    for sid, row in current.items():
+        if row.get('pictures_not_found'):
+            pictures_not_found.extend({**want, 'shot': sid} for want in row['pictures_not_found'])
+        elif sid in missing_by_shot:
+            pictures_not_found.append(missing_by_shot[sid])
+    from .leftovers import _finding_key
+    still_affected = {(mid, _finding_key(problem)) for sid, problem in outstanding.items()
+                      for mid in _row_moments(current.get(sid, {}))}
+    checked = reviewed_after_repair | cleared_moments
+    cannot_fix = [note for note in cannot_fix if note.get('moment') not in checked
+                  or (note.get('moment'), _finding_key(note)) in still_affected]
     for sid, problem in outstanding.items():
-        if sid in {w.get('shot') for w in warnings}:
-            continue
         row = current.get(sid, {})
         warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[problem['code']], 'shot': sid,
                          'words': row.get('words', ''), 'message': f"{LABELS[problem['code']]}: {problem['detail']}"})
     standing = [{**problem, 'shot': sid, 'first_round': first_round.get((sid, problem['code']), 1),
                  'row': current.get(sid, {})} for sid, problem in outstanding.items()]
-    return {'rounds': rounds, 'warnings': warnings, 'history': history, 'cannot_fix': cannot_fix, 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes}
+    return {'rounds': rounds, 'warnings': warnings, 'history': history, 'cannot_fix': cannot_fix, 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes,
+            'pictures_not_found': pictures_not_found}
 
 
 def sample_time(shot, t0, t1):
@@ -294,14 +325,21 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         eps = min(0.05, (t1 - t0) * 0.1)
         # Three movement frames (start, middle, end), never on a cut.
         candidates = [(shot.get('moment'), t0 + (t1-t0)*f, spoken, None) for f in (0.15, 0.5, 0.85)]
+        if shot.get('technique') == 'MAP-01':
+            # The final frame should include all places and any route drawn late in the shot.
+            candidates[-1] = (shot.get('moment'), t1 - eps, spoken, None)
         naming = []
         for m in covered:
-            hit = _naming_word_for_moment(m, words, cast, regions)
-            if hit is not None:
-                wi, thing = hit
+            hits = [(lb['word'], lb['text']) for intent in m.get('say', []) for lb in intent.get('labels', [])
+                    if isinstance(lb.get('word'), int) and 0 <= lb['word'] < len(words)]
+            if not hits:
+                hit = _naming_word_for_moment(m, words, cast, regions)
+                if hit is not None:
+                    hits = [hit]
+            mw0, mw1 = m.get('w0'), m.get('w1')
+            m_words = ' '.join(w['w'] for w in words[mw0:mw1]) if isinstance(mw0, int) and isinstance(mw1, int) and 0 <= mw0 < mw1 <= len(words) else spoken
+            for wi, thing in hits:
                 t = max(t0 + eps, min(t1 - eps, float(words[wi]['s']) + 0.3))
-                mw0, mw1 = m.get('w0'), m.get('w1')
-                m_words = ' '.join(w['w'] for w in words[mw0:mw1]) if isinstance(mw0, int) and isinstance(mw1, int) and 0 <= mw0 < mw1 <= len(words) else spoken
                 naming.append((m['id'], t, m_words, thing))
         candidates += naming
         if not naming and any(isinstance(o, dict) and isinstance(o.get('_t0'), (int, float)) and isinstance(o.get('_t1'), (int, float))
@@ -326,7 +364,7 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             subject = cast.get(frame_moment.get('about'), {})
             names = [entry.get('region') for entry in subject.get('shown_by', []) if entry.get('region')]
             for intent in frame_moment.get('say', []):
-                names.extend(point.get('region') for point in intent.get('point', []) if point.get('region'))
+                names.extend(mark['region'] for mark in (*intent.get('point', []), *intent.get('labels', [])) if mark.get('region'))
             facts = measure_frame(storyboard, timing, main, regions, names, t)
             facts['regions'] = [{'region': name, **measure_frame(storyboard, timing, main, regions, [name], t)}
                                 for name in dict.fromkeys(names)]
@@ -359,7 +397,7 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         rows.append({'camera': camera, 'id': sid, 'number': shot_frames[0]['number'], 'moment': shot.get('moment'),
                      'moments': covered_ids, 'start': t0, 'end': t1,
                      'words': spoken, 'about': about.get('name'), 'why': moment.get('why'),
-                     'compose_notes': [n for n in notes if n.get('moment') in note_mids],
+                     'pictures_not_found': _missing_fallbacks(visual, covered), 'compose_notes': [n for n in notes if n.get('moment') in note_mids],
                      'frames': shot_frames})
     for number, held in enumerate(sheets, start=1):
         sheet = Image.new('RGB', (SHEET_W, held['h']), 'black')
@@ -377,6 +415,7 @@ def write_review_workspace(root, rows):
     root = Path(root); root.mkdir(parents=True, exist_ok=True); (root / 'out').mkdir(exist_ok=True)
     template = REPO / 'skills/visual_plan/REVIEW.template.md'
     task = template.read_text(encoding='utf-8') if template.exists() else ('Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, one id and problems list per shot, at most one finding per shot. Codes: picture_mismatch, named_not_seen, text_wrong, context_missing, picture_repeated, camera_restless. Details in Vietnamese.')
+    task += '\nIf a shot lists pictures_not_found, its recorded fallback is expected. Check other visible faults as usual.\n'
     (root / 'TASK.md').write_text(task, encoding='utf-8')
     (root / 'shots.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')
     return root
@@ -436,7 +475,18 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
         requested = [r for r in rows if r['id'] not in found]
         if not requested:
             break
-    return {'shots': [{'id': r['id'], 'problems': found.get(r['id'], [])} for r in rows], 'incomplete': len(requested)}
+    result = {'shots': [{'id': r['id'], 'problems': found.get(r['id'], [])} for r in rows],
+              'incomplete': len(requested)}
+    if requested:
+        result['unreviewed'] = [r['id'] for r in requested]
+    return result
+
+
+def _missing_fallbacks(visual, moments):
+    missing = {w['id']: w.get('search') or w['id'] for w in (visual or {}).get('wanted', []) if w.get('status') == 'none'}
+    return [{'want': part['want'], 'moment': m['id'], 'search': missing[part['want']]}
+            for m in moments for show in [m.get('show') or {}]
+            for part in show.get('pair', [show]) if part.get('want') in missing and part.get('else')]
 
 
 def _rows(project, visual=None):
@@ -451,7 +501,8 @@ def _rows(project, visual=None):
             raise ReviewError('invalid resolved shot')
         covered = [m['id'] for m in shot_map.get(shot['id'], [])] or ([shot['moment']] if shot.get('moment') else [])
         out.append({'id': shot['id'], 'moment': shot.get('moment'), 'moments': covered,
-                    'words': ' '.join(w['w'] for w in words if start <= float(w['s']) < end)})
+                    'words': ' '.join(w['w'] for w in words if start <= float(w['s']) < end),
+                    'pictures_not_found': _missing_fallbacks(visual, shot_map.get(shot['id'], []))})
     return out
 
 
@@ -508,11 +559,13 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
         old_shots = open_project(pdir).resolve().get('shots') or []
         before = {m['id']: m for m in store.load(pdir).get('moments', [])}
         fn = edit_fn or edit.run_edit
-        result = fn(pid, pdir, instruction, {'moments': ids}, model=repair_model, ctx=ctx, **seams)
+        result = fn(pid, pdir, instruction, {'moments': ids}, model=repair_model, ctx=ctx, repair_regions=True, **seams)
         new_shots = open_project(pdir).resolve().get('shots') or []
         changed = changed_shots(old_shots, new_shots)
         revision = legacy._revision(pdir)
-        inputs = legacy._input_signature(pdir)
+        new_inputs = legacy._input_signature(pdir)
+        inputs_changed = new_inputs != inputs
+        inputs = new_inputs
         after = {m['id']: m for m in store.load(pdir).get('moments', [])}
         changes = {}
         for mid in ids:
@@ -520,6 +573,9 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
             fields = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
             if fields:
                 changes[mid] = {k: {'before': old.get(k), 'after': new.get(k)} for k in sorted(fields)}
+        if changes or inputs_changed:
+            changed_moments = set(changes) if not inputs_changed else set(ids)
+            changed.extend(r['id'] for r in current_rows() if changed_moments.intersection(r['moments']))
         return {'changed': changed, 'changes': changes, 'missing': result.get('missing_moments', {}),
                 'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
     result = review_and_repair(current_rows, review_shots, edit_moments)

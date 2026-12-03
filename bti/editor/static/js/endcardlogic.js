@@ -1,7 +1,7 @@
 // worker endcard: the pure parts of the ending card on the script page (endcardpanel.js draws them): what the strip says, the rows of the read-only dialog,
 // the words of a finished job. No DOM, no network. Tested in tests/editor_frontend/endcard.test.mjs. The words are in labels.js (ENDCARD_LABELS).
 // The answer read here is GET /api/projects/{pid}/ending-card: {state: current | stale | failed | none | no_painting, made_at, model, agent, questions, card, ...}.
-import { ENDCARD_LABELS as L } from './labels.js';
+import { ENDCARD_LABELS as L, ENDCARD_SCOPE_LABELS as SCOPES } from './labels.js';
 
 export const jobRunning = (j) => !!j && ['queued', 'running'].includes(j.state);
 
@@ -17,7 +17,7 @@ export function stripView(data, { job = null, busy = false } = {}) {
   const running = jobRunning(job);
   const state = data.state || 'none';
   const n = Array.isArray(data.questions) ? data.questions.length : 0;
-  const text = running ? L.making : state === 'current' ? L.current(n) : state === 'stale' ? L.stale : state === 'failed' ? L.failed : L.none;
+  const text = running ? L.making : state === 'current' ? L.current(n) : state === 'stale' ? SCOPES.stale : state === 'failed' ? L.failed : L.none;
   const who = (data.agent && data.agent.label) || '';
   return {
     visible: true, running, state, text,
@@ -46,7 +46,7 @@ export function cardRows(card) {
     sameSubject: String(q.same_subject || ''),
   }));
   const dnu = (Array.isArray(card?.do_not_use) ? card.do_not_use : []).filter((x) => x && ids(x.paragraphs).length)
-    .map((x) => ({ ids: ids(x.paragraphs).join(', '), why: String(x.why || '') }));
+    .map((x) => ({ ids: ids(x.paragraphs).join(', '), why: String(x.why || ''), scope: x.scope === 'all' ? 'all' : 'ending' }));
   return { questions, dnu };
 }
 

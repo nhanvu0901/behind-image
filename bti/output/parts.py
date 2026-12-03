@@ -119,7 +119,14 @@ def sha_of(path: Path) -> str | None:
 # ------------------------------------------------------------------------------------------------ 2_script
 def write_outline(f, folder: Path) -> dict:
     d = folder / PARTS["script"]
-    fsutil.write_text(d / "outline.md", render.outline_md(f, dossier_details(f.pdir)))
+    from bti.script.brief import load_options
+    from bti.script.stats import WPS_DEFAULT
+    from bti.script.store import DocumentCorrupt
+    try:
+        wps = load_options(f.pdir)["wps"]
+    except (OSError, DocumentCorrupt):
+        wps = WPS_DEFAULT
+    fsutil.write_text(d / "outline.md", render.outline_md(f, dossier_details(f.pdir), wps))
     fsutil.put_file(f.pdir / "script" / "outline.json", d / "outline.json", link=False)
     return {"rev": f.outline_rev, "files": [rel(folder, d / "outline.md"), rel(folder, d / "outline.json")],
             "counts": {"chapters": len(f.outline.chapters), "facts": len(f.outline.facts)}}

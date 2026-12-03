@@ -10,6 +10,7 @@ import re
 from typing import Any, Callable
 
 from . import words
+from bti.script.stats import minutes, WPS_DEFAULT
 
 ROLE_WORD = {"cold_open": "mở đầu", "ground": "Nền", "chapter": "chương", "closing": "kết"}
 CERTAINTY_WORD = {"established": "chắc chắn", "likely": "có thể đúng", "disputed": "còn tranh cãi", "view": "nhận định của tác giả"}
@@ -39,14 +40,14 @@ def _approval_line(approval: dict | None, stands: bool) -> str:
     return base if stands else base + " (nay không còn đúng: tài liệu đã đổi sau đó)"
 
 
-def outline_md(f, details: dict[str, str]) -> str:
+def outline_md(f, details: dict[str, str], wps: float = WPS_DEFAULT) -> str:
     o = f.outline
     if o is None:
         return ""
     L = ["# Dàn ý — %s" % (f.title or f.pid), "",
          "- Tình trạng: %s" % _approval_line(f.approvals.get("outline"), f.outline_ok),
          "- Phiên bản: `%s`" % (f.outline_rev or "")[:12],
-         "- %d chương · %d dữ kiện · mục tiêu khoảng %d từ" % (len(o.chapters), len(o.facts), o.target_words), "",
+         "- %d chương · %d dữ kiện · %d từ, khoảng %.1f phút" % (len(o.chapters), len(o.facts), o.budget_total, minutes(o.budget_total, wps)), "",
          "## Luận điểm", "", o.thesis or "(chưa có)", ""]
     if o.hook_options:
         L += ["## Câu mở đầu (hook)", ""]

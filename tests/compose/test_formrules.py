@@ -165,7 +165,8 @@ def test_rule3_last_ring_of_list_held_at_least_2_5s_and_passes_pointer_scorecard
     )
     sb2, _ = compose(v2, t2, p2, {"id": "gae"})
     rings2 = [o for o in sb2["shots"][0]["overlays"] if o["technique"] == "AN-01"]
-    assert len(rings2) == 2 and rings2[-1]["params"]["hold_s"] >= 2.5 - 1e-6
+    assert len(rings2) == 2
+    assert rings2[-1]["start"]["t"] + rings2[-1]["dur"] <= t2["words"][7]["s"] + 1e-6
     pm2 = {m["key"]: m for m in pointer_metrics(sb2, v2, t2, p2)}
     assert all(pm2[k]["ok"] for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")), pm2
 

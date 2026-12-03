@@ -163,7 +163,11 @@ def test_outline_import_good_and_bad_paste_is_kept(c):
 
 def test_narration_flow_generate_ops_rewrite_approve(c):
     n = narration_ready(c)
-    assert n["stats"]["words"] > 1200 and len(n["narration"]["chapters"]) == 6 and not n["approved"]
+    outlined = c.get(P + "/outline").json()
+    budget = sum(ch["word_budget"] for ch in outlined["outline"]["chapters"])
+    assert outlined["outline"]["target_words"] == n["stats"]["target_words"] == budget
+    assert outlined["budget_minutes"] == n["stats"]["target_minutes"]
+    assert n["stats"]["words"] >= 0.7 * budget and len(n["narration"]["chapters"]) == 6 and not n["approved"]
     assert n["stats"]["minutes"] > 5 and all(ch["words"] > 0 for ch in n["stats"]["chapters"])
     rev = n["rev"]
     ch2 = n["narration"]["chapters"][1]

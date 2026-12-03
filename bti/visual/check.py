@@ -16,7 +16,24 @@ def sync_tighten(root: Path) -> None:
         atomic_replace(part, destination)
 
 
-def run_check(root: Path) -> dict:
+def read_plan_regions(root: Path) -> dict:
+    regions_file = root / 'out/regions.json'
+    if not regions_file.exists():
+        return {}
+    regions = json.loads(regions_file.read_text(encoding='utf-8'))
+    if not isinstance(regions, dict):
+        raise ValueError('out/regions.json must be an object')
+    from bti.picks.auto.shapes import clean_box, NAME_RE
+    for name, row in regions.items():
+        if not NAME_RE.fullmatch(name) or not isinstance(row, dict) or not isinstance(row.get('what'), str) or not row['what'].strip():
+            raise ValueError(f'{name}: supply a region name, box and description')
+        _, problem = clean_box(row.get('box'), name)
+        if problem:
+            raise ValueError(problem)
+    return regions
+
+
+def run_check(root: Path, *, mark_scope: set[str] | None = None) -> dict:
     root = Path(root)
     try:
         context = root / 'inputs/context.json'
@@ -68,32 +85,27 @@ def run_check(root: Path) -> dict:
         doc = json.loads((root / 'out/visual.json').read_text(encoding='utf-8'))
         timing = json.loads((root / 'inputs/timing.json').read_text(encoding='utf-8'))
         picks = json.loads((root / 'inputs/picks.json').read_text(encoding='utf-8'))
-        regions_file = root / 'out/regions.json'
-        if regions_file.exists():
-            regions = json.loads(regions_file.read_text(encoding='utf-8'))
-            if not isinstance(regions, dict):
-                raise ValueError('out/regions.json must be an object')
-            from bti.picks.auto.shapes import clean_box, NAME_RE
-            for name, row in regions.items():
-                if not isinstance(name, str) or not NAME_RE.fullmatch(name) or not isinstance(row, dict) or not isinstance(row.get('what'), str) or not row['what'].strip():
-                    raise ValueError(f'{name}: supply a region name, box and description')
-                _, problem = clean_box(row.get('box'), name)
-                if problem:
-                    raise ValueError(problem)
+        regions = read_plan_regions(root)
+        if regions:
             main = picks['assets'][picks['main_asset']]
             from bti.picks.doc import MAX_REGIONS
             existing = main.setdefault('regions', {})
-            from bti.visual.regions import cleanup_names
-            removable = cleanup_names(existing, doc, context_data.get('storyboard'), context_data.get('agent_regions', []))
-            from bti.visual.regions import _strings
-            timing_lines = {b.get('id') for b in (timing.get('beats') or []) if isinstance(b, dict) and isinstance(b.get('id'), str)}
-            legacy_names = [n for n in context_data.get('legacy_names', []) if not timing_lines or (isinstance(n, dict) and n.get('line') in timing_lines)]
-            removable -= set(_strings(legacy_names))
-            moments = doc.get('moments', []) if isinstance(doc, dict) else []
-            lines = {m.get('line') for m in moments if isinstance(m, dict)} if isinstance(moments, list) else set()
-            for bid, beat in context_data.get('old_beats', {}).items():
-                if (not timing_lines or bid in timing_lines) and bid not in lines:
-                    removable -= set(_strings(beat))
+            if context_data.get('repair_regions'):
+                if existing.keys() & regions.keys():
+                    raise ValueError('Use a new region name; regions already on the painting cannot be changed in a repair.')
+                removable = set()
+            else:
+                from bti.visual.regions import cleanup_names
+                removable = cleanup_names(existing, doc, context_data.get('storyboard'), context_data.get('agent_regions', []))
+                from bti.visual.regions import _strings
+                timing_lines = {b.get('id') for b in (timing.get('beats') or []) if isinstance(b, dict) and isinstance(b.get('id'), str)}
+                legacy_names = [n for n in context_data.get('legacy_names', []) if not timing_lines or (isinstance(n, dict) and n.get('line') in timing_lines)]
+                removable -= set(_strings(legacy_names))
+                moments = doc.get('moments', []) if isinstance(doc, dict) else []
+                lines = {m.get('line') for m in moments if isinstance(m, dict)} if isinstance(moments, list) else set()
+                for bid, beat in context_data.get('old_beats', {}).items():
+                    if (not timing_lines or bid in timing_lines) and bid not in lines:
+                        removable -= set(_strings(beat))
             kept = len(existing) - len(removable)
             new = len(set(regions) - (set(existing) - removable))
             if kept + new > MAX_REGIONS:
@@ -101,7 +113,7 @@ def run_check(root: Path) -> dict:
             existing.update(regions)
         facts_file = root / 'inputs/facts.json'
         facts = json.loads(facts_file.read_text(encoding='utf-8')) if facts_file.is_file() else None
-        issues = validate(doc, timing, picks, style=context_data.get('style'), facts=facts)
+        issues = validate(doc, timing, picks, style=context_data.get('style'), facts=facts, mark_scope=mark_scope)
         if context_data.get('made_from') and doc.get('made_from') != context_data['made_from']:
             issues.append({'rule': 'shape', 'moment': None, 'message': 'Copy made_from from inputs/context.json.'})
     except (OSError, ValueError, TypeError, KeyError) as e:

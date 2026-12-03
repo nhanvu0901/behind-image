@@ -65,8 +65,8 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
     if ground is None:
         level = "warning" if o.approved_fresh() else "error"
         out.append(issue(level, "ground_missing", "The second chapter must be the ground chapter."))
-    elif o.target_words > 0 and not GROUND_TOLERANCE[0] <= ground.word_budget / o.target_words <= GROUND_TOLERANCE[1]:
-        out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} words of the {o.target_words} target; use {GROUND_TOLERANCE[0]:.0%}–{GROUND_TOLERANCE[1]:.0%}.", chapter=ground.id))
+    elif o.budget_total > 0 and not GROUND_TOLERANCE[0] <= ground.word_budget / o.budget_total <= GROUND_TOLERANCE[1]:
+        out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} of the outline’s {o.budget_total} words; use {GROUND_TOLERANCE[0]:.0%}–{GROUND_TOLERANCE[1]:.0%}.", chapter=ground.id))
     cold = next((c for c in o.chapters if c.role == "cold_open"), None)
     for fid in sorted(set(cold.facts) if cold else set()):
         other = [(i, c) for i, c in enumerate(o.chapters) if c is not cold and fid in c.facts]
@@ -155,9 +155,8 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
             out.append(issue("warning", "fact_unused", f"Fact {f.id} is not used by any chapter.", fact=f.id))
     if o.hook_options and o.hook_choice not in {h.id for h in o.hook_options}:
         out.append(issue("warning", "no_hook_choice", "No hook option is chosen."))
-    total = sum(c.word_budget for c in o.chapters)
-    if o.target_words and total and abs(total - o.target_words) > 0.15 * o.target_words:
-        out.append(issue("warning", "budget_sum", f"The chapter budgets add up to {total} words; the target is {o.target_words}."))
+    if o.chapters and o.budget_total < 900:
+        out.append(issue("warning", "outline_short", f"The chapter budgets add up to {o.budget_total} words, below the usual minimum of about 900.", words=o.budget_total))
     for i, note in enumerate(o.notes, 1):
         out.append(issue("warning", "outline_note", f"Note for the owner: {note}", note=i))
     if card:
@@ -351,13 +350,13 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     if card:                                    # worker endcard
         from .endcard import narration_issues
         out.extend(narration_issues(n, outline, card))
-    target = outline.target_words if outline else 0
+    target = st["target_words"]
     if target:
         ratio = st["words"] / target
         if ratio < 0.70:
-            out.append(issue("error", "words_under", f"Only {st['words']} words, under 70% of the target {target}."))
+            out.append(issue("error", "words_under", f"Only {st['words']} words, under 70% of the outline’s {target} words."))
         elif abs(ratio - 1) > 0.15:
-            out.append(issue("warning", "words_off_target", f"{st['words']} words; the target is {target} (more than 15% away)."))
+            out.append(issue("warning", "words_off_target", f"{st['words']} words; the outline budgets {target} words (more than 15% away)."))
     for ch in st["chapters"]:
         if ch["budget"] and ch["id"] in have and ch["words"] and abs(ch["words"] / ch["budget"] - 1) > 0.30:
             out.append(issue("warning", "chapter_off_budget", f"Chapter {ch['id']} {ch['title']} has {ch['words']} words; its budget is {ch['budget']} (more than 30% away).", chapter=ch["id"]))

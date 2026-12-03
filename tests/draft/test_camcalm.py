@@ -70,3 +70,29 @@ def test_heads_that_cannot_share_a_covering_view_keep_cover_zoom_and_are_never_c
     assert all(k['zoom'] >= cover_zoom(W, H) - 1e-6 for k in keys)
     assert not any(head_cut(h, kpose(k)) for h in heads for k in keys)
     assert any(box_inside_frame(h, *kpose(keys[-1]))[0] for h in heads)
+
+
+def test_mirror_pose_keeps_the_mirror_and_does_not_cut_cast_heads():
+    from bti.draft.camera import head_safe_pose
+    from bti.visual.views import cast_heads
+
+    asset = {**ARNOLFINI, 'regions': {**ARNOLFINI['regions'],
+                                     'MIRROR': {'x': 1940, 'y': 1558, 'rx': 298, 'ry': 296}}}
+    cast = {'man': {'kind': 'person', 'shown_by': [{'region': 'MAN_HEAD'}]},
+            'woman': {'kind': 'person', 'shown_by': [{'region': 'WOMAN_HEAD'}]}}
+    painting = (0, 0, W, H)
+    heads = cast_heads(cast, asset, painting)
+    mirror = region_point_box(asset['regions']['MIRROR'])
+    pose = (1940, 1558, 1.13108)
+    assert any(head_cut(h, pose) for h in heads)
+    safe = head_safe_pose(pose, painting, heads, [mirror])
+    assert safe is not None and box_inside_frame(mirror, *safe, tol=0)[0]
+    assert not any(head_cut(h, safe) for h in heads)
+    assert head_safe_pose(safe, painting, heads, [mirror]) == safe
+
+
+def test_head_clearance_can_refuse_a_change_that_would_break_an_overlay_fit():
+    from bti.draft.camera import head_safe_pose
+
+    pose = (1940, 1558, 1.13108)
+    assert head_safe_pose(pose, (0, 0, W, H), HEADS, [], accept=lambda candidate: candidate == pose) is None

@@ -12,6 +12,7 @@ REASONS = {
     "outside": "Vùng nằm ngoài khung hình.", "person": "Vùng là người hoặc một phần cơ thể.",
     "fills": "Vùng chiếm khung hình; camera đã chỉ vào vùng này.",
     "read": "Hộp đọc đã chỉ vào vùng này.", "repeat": "Vùng đã được chỉ hai lần.",
+    "outside_frame": "Nhãn nằm ngoài khung hình.", "no_space": "Không có chỗ đặt nhãn.",
     "timing": "Không đủ thời gian trong ranh giới cảnh.", "group": "Một vùng khác trong cùng danh sách không thể hiện.",
     "under_strip": "Vùng cần chỉ nằm dưới dải chữ.",
     "device_overlap": "Dấu chỉ trùng thời gian với một thiết bị khác.",
@@ -25,10 +26,11 @@ def pointer_metrics(sb, visual, timing, picks):
     requests = []
     for moment in visual.get("moments") or []:
         for intent in moment.get("say") or []:
-            for point in intent.get("point") or []:
+            for point in (*intent.get("point", []), *intent.get("labels", [])):
                 wi = point.get("word")
                 if isinstance(wi, int) and 0 <= wi < len(words):
                     requests.append({"moment": moment.get("id"), "region": point.get("region"), "word": wi, "time": float(words[wi]["s"])})
+    requested_regions = {req["region"] for req in requests}
     tm = Timing(timing)
     config = load_bundle(sb.get("style", "gae")).style["compose"]
     tolerance = config["pointer_word_tolerance_s"]
@@ -42,7 +44,7 @@ def pointer_metrics(sb, visual, timing, picks):
         except (ValueError, KeyError, TypeError):
             continue
         for ov in shot.get("overlays") or []:
-            if ov.get("technique") not in ("AN-01", "HI-01", "X-HI-01", "DOC-01"):
+            if ov.get("technique") not in ("AN-01", "HI-01", "X-HI-01", "DOC-01", "KEY-01"):
                 continue
             try:
                 at = tm.resolve(ov.get("start", {"t": left}), left, right)
@@ -52,6 +54,17 @@ def pointer_metrics(sb, visual, timing, picks):
                 for lit in (ov.get("params") or {}).get("lit") or []:
                     if isinstance(lit, dict) and isinstance(lit.get("ref"), str):
                         readings.append((lit["ref"], at, min(right, at + float(ov.get("dur") or 0))))
+                continue
+            if ov["technique"] == "KEY-01":
+                from bti.engine.techniques.explain_over import plan_label_times
+                params = ov.get("params") or {}
+                stop = min(right, at + float(ov.get("dur") or right - at))
+                labels = params.get("labels") or []
+                starts = plan_label_times(labels, at, stop - at, params.get("fade_s", 0.3),
+                                          params.get("leave_s", 0.5), spoken_timing=params.get("spoken_timing", False))
+                marks.extend({"shot": shot.get("id"), "region": label["ref"], "time": at + rel,
+                              "end": stop, "overlay": ov, "used": False}
+                             for label, rel in zip(labels, starts) if isinstance(label.get("ref"), str) and label["ref"] in requested_regions)
                 continue
             marks.append({"shot": shot.get("id"), "region": (ov.get("params") or {}).get("at"), "time": at, "overlay": ov, "used": False})
     # A manually positioned ring can still be audited against the script's
@@ -116,6 +129,9 @@ def pointer_metrics(sb, visual, timing, picks):
             if abs(m["time"] - req["time"]) > tolerance + 1e-6:
                 off.append({**req, "shot": m["shot"], "drawn_time": m["time"], "message": "Dấu chỉ lệch quá 0,8 giây so với từ được đọc."})
             continue
+        if any(m["region"] == req["region"] and m["time"] <= req["time"] < m.get("end", m["time"]) for m in marks):
+            drawn += 1
+            continue
         candidates = [n for n in notes if n.get("moment") == req["moment"] and n.get("region") == req["region"] and n.get("reason")]
         reason = candidates[0]["reason"] if candidates else "unknown"
         if reason == "read" and any(region == req["region"] and left <= req["time"] < right for region, left, right in readings):
@@ -129,7 +145,7 @@ def pointer_metrics(sb, visual, timing, picks):
     for m in marks:
         if not m["used"]:
             off.append({"shot": m["shot"], "region": m["region"], "time": m["time"], "message": "Dấu chỉ không có từ tương ứng trong kịch bản."})
-    counted_reasons = {"outside", "timing", "group", "device_overlap", "group_mixed_devices", "under_strip"}
+    counted_reasons = {"outside", "outside_frame", "no_space", "timing", "group", "device_overlap", "group_mixed_devices", "under_strip"}
     split = {reason: sum(item["reason"] == reason for item in omitted) for reason in sorted(counted_reasons)}
     failures = sum(split.values())
     return [

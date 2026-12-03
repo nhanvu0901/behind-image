@@ -28,7 +28,6 @@ RESTORED_NOTE = ("restored and reviewed rendering of a machine-translated book: 
 CARE_NOTE = ("NO FULLY TRUSTED SOURCE: none of the sources given below is a normal source (they are restored or low trust), so every "
              "fact of this painting needs care. Call a fact \"established\" only when it is a plain description of what the picture "
              "shows; any other fact is \"likely\" at most, and the narration states it cautiously as a possibility, not as an established fact.")
-DEFAULT_TARGET = 2000
 DEFAULT_WPS = 2.41
 PARA_ID_RE = re.compile(r"\b([A-Z]{3})-(\d{2,3})\b")
 _TAGGED = re.compile(r"^\[(meta|caption|credit|note|page-type|continues)\]", re.I)
@@ -138,7 +137,7 @@ def _options_from(o: dict) -> dict:
     exc = o.get("exclude")
     return {"include_low": [str(x) for x in low if isinstance(x, (str, int))] if isinstance(low, list) else [],
             "exclude": [str(x) for x in exc if isinstance(x, (str, int))] if isinstance(exc, list) else [],
-            "target_words": int(tw) if isinstance(tw, (int, float)) and not isinstance(tw, bool) and math.isfinite(tw) and tw > 0 else DEFAULT_TARGET,
+            "target_words": int(tw) if isinstance(tw, (int, float)) and not isinstance(tw, bool) and math.isfinite(tw) and tw > 0 else None,
             "notes": str(o.get("notes") or ""),
             "wps": float(o["wps"]) if isinstance(o.get("wps"), (int, float)) and 0.5 <= o["wps"] <= 6 else DEFAULT_WPS}
 
@@ -167,9 +166,9 @@ def check_options(opts: dict) -> dict:
         out["exclude"] = sorted(set(v))
     if "target_words" in opts:
         v = opts["target_words"]
-        if not (num(v) and 300 <= v <= 20000):
-            raise OptionsError("target_words must be a number from 300 to 20000")
-        out["target_words"] = int(v)
+        if v is not None and not (num(v) and 300 <= v <= 20000):
+            raise OptionsError("target_words must be null or a number from 300 to 20000")
+        out["target_words"] = int(v) if v is not None else None
     if "notes" in opts:
         v = opts["notes"]
         if not isinstance(v, str):

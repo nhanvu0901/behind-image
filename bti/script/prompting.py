@@ -56,7 +56,7 @@ def render_outline(o: Outline) -> str:
     for c in o.chapters:
         L += [f"## {c.id} {c.title}", f"ROLE: {c.role}", f"CARD: {'yes' if c.card else 'no'}", f"BUDGET: {c.word_budget}",
               f"PURPOSE: {c.purpose}", f"FACTS: {', '.join(c.facts)}", f"SHOW: {'; '.join(c.show)}", ""]
-    L.append(f"TARGET WORDS: {o.target_words}")
+    L.append(f"TARGET WORDS: {o.budget_total}")
     return "\n".join(L)
 
 
@@ -110,9 +110,10 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
         from . import endcard
         ending_card = endcard.current(pdir, brief)
     opts = load_options(pdir)
-    target = outline.target_words if outline else opts["target_words"]
+    if phase == "outline" and opts["target_words"] is not None:
+        notes = f"The owner asks for about {opts['target_words']} words.\n{notes}"
     limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING)}           # the one sentence limit, said by the templates through these words
-    vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(target), "WORDS_PER_SECOND": str(wps), **limits,
+    vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
             "NOTES": _notes(notes, opts["notes"]), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
     if phase == "outline":
         vals["FORMAT_OUTLINE"] = _format_section("outline", root)

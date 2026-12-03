@@ -33,3 +33,8 @@ def test_required_reading_time_counts_words_and_caps_at_four_seconds():
     assert explain_over.min_read_seconds('one two three') == pytest.approx(1.5)
     assert explain_over.min_read_seconds('one two three four five') == pytest.approx(2.1)
     assert explain_over.min_read_seconds(' '.join(['word'] * 20)) == pytest.approx(4.0)
+
+
+def test_composed_label_timing_keeps_a_late_spoken_cue():
+    labels = [{'text': 'Flagellation', 'at': 0}, {'text': 'Crucifixion', 'at': 4}]
+    assert explain_over.plan_label_times(labels, 500, 5, .3, .5, spoken_timing=True) == [0, 4]
