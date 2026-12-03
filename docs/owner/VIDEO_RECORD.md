@@ -101,6 +101,26 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-03 (night): Arnolfini, ending card, corrected book text, the calm camera
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:27, exported 03:54); the 12-02 evening video
+  kept as "(02-12 evening)". Code `ad99c74`. Library rebuilt with the book-text corrections (62 fixes, 0 failed, 3
+  conflicts); project sources refreshed; ending card by Sonnet 5.5 High (3 questions); every other step Opus 5.5
+  High (the review too). Narration of 02:11 (`arnolfini-narration-2026-12-03.txt`), checked by me before the voice.
+- **Owner before this render:** the 02-12 night narration's close talked about the smooth paint, not the two people
+  ("Check why the end is talking about the paint but not the two"); a book-based ending per painting, chosen by what
+  the video has already said, with a general rule that is not fitted to portraits.
+- Ending (89 words): the answer rests on his light hold of her hand ("I believe this painting is a memorial for
+  Costanza"); the close: "I see in this picture a love that carries on beyond death. And at Giovanni's side, Costanza
+  remains in her green, the whole length of her gown gathered before her and held fast in one hand."
+- Frames: the cold open has six views of 5.6 to 10 s (whole with the painter's card, the couple, the mirror, the
+  inscription, her head, the whole); the scorecard counts 0 camera turn-backs (6 before) and 3 near-same neighbours.
+  Faults: at 0:57 to 1:06 the two name cards GIOVANNI ARNOLFINI and COSTANZA TRENTA are drawn on top of each other
+  (Costanza's card starts at the start of the shot, before Giovanni's name); at 0:21 the mirror view cuts the man's
+  face at the left edge. Review leftovers (Opus): a map that shows Lucca for a line about Bruges (s_m036); rings on
+  the wrong roundel (Flagellation for Crucifixion, s_m083; Resurrection for the Harrowing, s_m087); two pictures not
+  found (the 1516 inventory, a posthumous portrait).
+- Scorecard 12/18.
+
 ### 2026-12-02 (evening): Arnolfini, the short ending and every borrowed picture named
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:35, exported 18:39); the afternoon video kept
   as "(02-12 afternoon)". Code `eb6b1af`. New outline and narration (16:56, `arnolfini-narration-2026-12-02-v2.txt`),
