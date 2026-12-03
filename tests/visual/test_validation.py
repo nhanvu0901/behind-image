@@ -329,19 +329,43 @@ def test_cold_open_rejects_seven_views_and_accepts_five():
                         {'id': 'b2', 'chapter': 'c1', 'w0': 55, 'w1': 110}]}
     base = valid()['moments'][0]
     spans = [(0, 12), (12, 25), (25, 34), (34, 55), (55, 74), (74, 91), (91, 110)]
-    def make(spans):
+    def make(spans, alternate=False):
         doc = valid()
-        doc['moments'] = [{**base, 'id': f'm{i}', 'line': 'b1' if a < 55 else 'b2',
-                           'w0': a, 'w1': b, 'show': {'whole': True} if i == 0 else {'region': 'RIVER'}}
+        doc['moments'] = [{**base, 'id': f'm{i}', 'line': 'b1' if a < 55 else 'b2', 'w0': a, 'w1': b,
+                           'show': {'whole': True} if i == 0 or (alternate and i % 2 == 0) else {'region': 'RIVER'}}
                           for i, (a, b) in enumerate(spans)]
         return doc
-    errors = [i for i in validate(make(spans), timing) if i.get('level') != 'review']
+    errors = [i for i in validate(make(spans, alternate=True), timing) if i.get('level') != 'review']
     assert {'opening_cut_in_sentence', 'opening_view_short'} <= {i.get('code') for i in errors}
+    # The same seven moments on one view are one shot: the cuts are still wrong, the view is not short.
+    codes = {i.get('code') for i in validate(make(spans), timing)}
+    assert 'opening_cut_in_sentence' in codes and 'opening_view_short' not in codes
     good = make([(0, 12), (12, 34), (34, 55), (55, 91), (91, 110)])
     good['moments'][3]['say'] = [{'read': {'region': 'RIVER', 'text': 'word'}}]
     assert not [i for i in validate(good, timing) if i.get('code') in ('opening_cut_in_sentence', 'opening_view_short')]
     timing['chapters'][0]['role'] = 'chapter'
     assert not [i for i in validate(make(spans), timing) if i.get('code') in ('opening_cut_in_sentence', 'opening_view_short')]
+
+
+def test_cold_open_short_line_that_keeps_the_view_is_not_short():
+    # Arnolfini 12-03: the last line of the cold open is one sentence of 4.35 s ("So is this a wedding portrait, or a
+    # memorial ...?"); a moment cannot leave its line, so it keeps the view of the sentence before and joins its shot.
+    words = [{'w': 'word.' if i in (14, 29) else 'word', 's': i * 0.6, 'e': i * 0.6 + 0.5} for i in range(15)]
+    words += [{'w': 'word?' if i == 14 else 'word', 's': 9.0 + i * 0.29, 'e': 9.0 + i * 0.29 + 0.25} for i in range(15)]
+    timing = {'words': words, 'duration': 13.35,
+              'chapters': [{'id': 'c1', 'role': 'cold_open'}],
+              'beats': [{'id': 'b1', 'chapter': 'c1', 'w0': 0, 'w1': 15},
+                        {'id': 'b2', 'chapter': 'c1', 'w0': 15, 'w1': 30}]}
+    base = valid()['moments'][0]
+    def make(second_show):
+        doc = valid()
+        doc['moments'] = [{**base, 'id': 'm1', 'line': 'b1', 'w0': 0, 'w1': 15, 'show': {'whole': True}},
+                          {**base, 'id': 'm2', 'line': 'b2', 'w0': 15, 'w1': 30, 'show': second_show}]
+        return doc
+    short = lambda doc: [i for i in validate(doc, timing) if i.get('code') == 'opening_view_short']
+    assert not short(make({'whole': True}))
+    errors = short(make({'region': 'RIVER'}))
+    assert [e['args']['moment'] for e in errors] == ['m2']
 
 
 def test_overlapping_neighbour_views_count_as_one_region_visit():

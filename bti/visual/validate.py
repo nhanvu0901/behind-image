@@ -214,6 +214,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     # Keep the view (C3), exactly as the composer decides it: within each stretch between program marks, a moment whose
     # settled view shows mostly what the view before it shows keeps that view, and the run counts as one region visit.
     kept_view = {}
+    # The words each moment's view lasts over: the composer joins a run of moments on one view into one shot.
+    view_run = {}
     from bti.visual.views import group_of, keep_view_runs, program_spans
     try:
         from bti.engine.registry import load_bundle
@@ -245,6 +247,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 runs.append([item])
         for run in runs:
             ids = [item["id"] for item in run]
+            for item in run:
+                view_run[item["id"]] = {"w0": run[0]["w0"], "w1": run[-1]["w1"]}
             if mark_scope is not None and not mark_scope.intersection(ids):
                 continue
             points = {p["region"] for item in run for intent in item["say"] for p in intent.get("point", [])}
@@ -274,7 +278,11 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                         and sentence_for_word(timing, w0)[0] < w0):
                     issue("V9", mid, f"{mid}: a cut falls inside a sentence. {advice}",
                           code="opening_cut_in_sentence", args={"moment": mid}, fix=advice)
-                if _moment_span(m, timing) < OPENING_VIEW_MIN_S - 1e-9:
+                # Measure the view, not the moment: a short sentence that keeps the view before it is part of that shot.
+                view_words = view_run.get(mid, m)
+                if not 0 <= view_words["w0"] < view_words["w1"] <= len(words):
+                    view_words = m
+                if _moment_span(view_words, timing) < OPENING_VIEW_MIN_S - 1e-9:
                     issue("V9", mid, f"{mid}: opening view lasts under {OPENING_VIEW_MIN_S:g} seconds. {advice}",
                           code="opening_view_short", args={"moment": mid, "min_seconds": OPENING_VIEW_MIN_S}, fix=advice)
             if _moment_span(m, timing) < floor_s - 1e-9:
