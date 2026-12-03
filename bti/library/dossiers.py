@@ -7,7 +7,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from . import catalogue, clean, config, extract
+from . import catalogue, clean, config, extract, textfix
 
 PRIORITY = ["payne_gae", "hodge_aid", "brookehitching_mad", "hagen_wgps", "grovier_nws", "dasal_artcurious"]
 YEAR_TOLERANCE = 5
@@ -53,8 +53,11 @@ def _identity(works: list[dict]) -> dict:
     return {"identity": ident, "variants": variants, "conflicts": conflicts}
 
 
-def build_one(key: str, art: dict, out_dir: Path | None = None) -> dict:
-    """Write the dossier of `art` (`{"works": [ids]}`) into `out_dir` (default library/dossiers/<key>)."""
+def build_one(key: str, art: dict, out_dir: Path | None = None, log=None) -> dict:
+    """Write the dossier of `art` (`{"works": [ids]}`) into `out_dir` (default library/dossiers/<key>).
+    Each source records what the text corrections did (`text_fixes`: applied, failed, roles; see textfix.py); a correction that
+    failed is also written to `log` when one is given. The recorded disagreements of the books (library/overrides/text/conflicts.json)
+    that concern two or more of the works are added to `conflicts`."""
     d = out_dir or (dossiers_dir() / key)
     works = []
     for wid in art["works"]:
@@ -77,13 +80,18 @@ def build_one(key: str, art: dict, out_dir: Path | None = None) -> dict:
         s = {"work_id": w["id"], "book_id": bid, "n": w["n"], "pdf_pages": w["pdf_pages"], "words": e["words"],
              "text_source": e["text_source"], "ocr": e["ocr"], "title": w["title"], "artist": w.get("artist"),
              "year": w.get("year"), "file": f"sources/{base}.txt", **tr, "outline": e["outline"],
-             "pages_clean": sum(1 for p in e["pages"] if p["source"] in ("clean", "restored")), "pages_total": len(e["pages"])}
+             "pages_clean": sum(1 for p in e["pages"] if p["source"] in ("clean", "restored")), "pages_total": len(e["pages"]),
+             "text_fixes": {"applied": len(e["fixes"]["applied"]), "failed": e["fixes"]["failed"], "roles": e["fixes"]["roles"]}}
         if w.get("headline"):
             s["headline"] = w["headline"]
+        for f in e["fixes"]["failed"]:
+            if log:
+                log(f"[text-fix] {w['id']} page {f.get('page')}: {f.get('op')} {f.get('para') or f.get('find') or ''!r} not applied: {f['error']}")
         sources.append(s)
         for im in extract.images(bid, *w["pdf_pages"]):
             images.append({"work_id": w["id"], **im})
     ident = _identity(works)
+    ident["conflicts"] += textfix.dossier_conflicts([w["id"] for w in works])
     srcs = {s["text_source"] for s in sources}
     doc = {"artwork_key": key, "kind": "theme" if key.startswith("theme-") else "artwork", **ident, "sources": sources,
            "totals": {"books": len({s["book_id"] for s in sources}), "sources": len(sources),
@@ -111,7 +119,7 @@ def build_all(keys: list[str] | None = None, log=print) -> dict:
     done = {}
     for k in todo:
         if k in arts:
-            done[k] = build_one(k, arts[k])
+            done[k] = build_one(k, arts[k], log=log)
     if keys is None:  # drop dossiers of artworks that no longer exist (after a merge or split)
         root = dossiers_dir()
         if root.is_dir():
@@ -178,6 +186,9 @@ def summary(done: dict) -> dict:
     return {"artworks": len(done), "with_2plus_sources": len(multi),
             "largest": [(d["artwork_key"], d["totals"]["words"], d["totals"]["sources"]) for d in top],
             "conflicts": sum(len(d["conflicts"]) for d in done.values()),
+            "text_conflicts": sum(1 for d in done.values() for c in d["conflicts"] if str(c.get("field", "")).startswith("text")),
+            "text_fixes_applied": sum((s.get("text_fixes") or {}).get("applied", 0) for d in done.values() for s in d["sources"]),
+            "text_fixes_failed": sum(len((s.get("text_fixes") or {}).get("failed") or []) for d in done.values() for s in d["sources"]),
             "artworks_with_conflicts": sum(1 for d in done.values() if d["conflicts"]),
             "sources_by_text": {k: srcs.count(k) for k in ("clean", "mixed", "layer", "restored")},
             "sources_by_trust": {k: sum(1 for d in done.values() for s in d["sources"] if s["trust"] == k) for k in catalogue.TRUST_LEVELS},

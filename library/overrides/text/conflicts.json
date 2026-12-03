@@ -1,0 +1,32 @@
+{
+ "about": "Disagreements of the books that are in the print (checked on the page images, 2026-12-03; docs/research/2026-12-03-book-text-check.md). They are not errors to correct: the text of each book is kept, and every dossier that holds two or more of the passages lists the point in its `conflicts`, so that the outline treats it as disputed and does not pick a side. page = PDF page.",
+ "conflicts": [
+  {
+   "topic": "the saint carved on the chair (Arnolfini Portrait)",
+   "kind": "between_books",
+   "values": [
+    {"work_id": "payne_gae/002", "page": 28, "value": "possibly St Martha ('St Martha the Dragonslayer'), patron saint of housewives, as the hanging brush, her emblem, suggests"},
+    {"work_id": "hodge_aid/003", "page": 24, "value": "St Margaret, the patron saint of pregnant women and childbirth"}
+   ],
+   "why": "Payne (PDF p. 28) and Hodge (PDF p. 24, printed p. 20, SYMBOLS OF FERTILITY) each print their own reading of the carved figure; both books say it as printed. Say that the figure is a saint whose identity is disputed, or give both readings, never one as fact."
+  },
+  {
+   "topic": "the time of day (Rain, Steam and Speed)",
+   "kind": "within_book",
+   "values": [
+    {"work_id": "hodge_aid/050", "page": 220, "value": "an early morning train travelling westwards from London (THE TRAIN)"},
+    {"work_id": "hodge_aid/050", "page": 221, "value": "it appears to be the early evening, because a lamp glows on the front of the train and the carriages have their gas lamps lit (METHOD)"}
+   ],
+   "why": "Two details of the same Hodge entry (printed pp. 216 and 217) disagree, as printed. The direction is not in dispute: the view looks east towards London and the train travels west, away from London, so it comes towards the viewer."
+  },
+  {
+   "topic": "the support of the painting: paper or canvas (Still Life with Plaster Cupid)",
+   "kind": "within_book",
+   "values": [
+    {"work_id": "hodge_aid/067", "page": 289, "value": "Cézanne used paper primed with a cream-coloured ground (BUILDING UP)"},
+    {"work_id": "hodge_aid/067", "page": 289, "value": "he applied wet-in-wet paint across the canvas (BUILDING UP, two sentences later)"}
+   ],
+   "why": "One paragraph of the Hodge entry (printed p. 285) names both supports, as printed. Do not state the support as fact from this book alone."
+  }
+ ]
+}

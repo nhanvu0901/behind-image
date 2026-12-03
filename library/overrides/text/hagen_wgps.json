@@ -1,0 +1,33 @@
+{
+ "book_id": "hagen_wgps",
+ "about": "Corrections of the clean text of What Great Paintings Say, Vol. 2 (Rose-Marie and Rainer Hagen), checked against the page images of the PDF on 2026-12-03 (docs/research/2026-12-03-book-text-check.md). Applied every time an entry is assembled (bti/library/textfix.py); library/clean_text is never edited. page = PDF page; the printed page number is the PDF page minus 4. Most of these repair the reading order of pages where a picture spans two columns: the text above the picture runs from column to column before the text below it, and the clean text read each column top to bottom.",
+ "works": {
+  "hagen_wgps/003": [
+   {"op": "replace", "page": 24, "find": "why the Book of Flours, which", "replace": "why the Book of Hours, which", "why": "OCR: 'Hours' read as 'Flours' (print p. 20: 'why the Book of Hours, which was intended for private devotion')."}
+  ],
+  "hagen_wgps/013": [
+   {"op": "replace", "page": 89, "find": "O nly one early anecdote", "replace": "Only one early anecdote", "why": "The drop cap 'O' was split from its word (print p. 85: 'Only one early anecdote about Botticelli')."}
+  ],
+  "hagen_wgps/017": [
+   {"op": "replace", "page": 108, "find": "all his life.JHe saw", "replace": "all his life. He saw", "why": "OCR read a mark at the full stop as 'J' (print p. 104: 'lived in Florence all his life. He saw the High Renaissance'). The sentence goes on on the next page ('... the city’s flowering under its Medici ruler Lorenzo the Magnificent'), after the headline printed there; the assembly joins it."}
+  ],
+  "hagen_wgps/019": [
+   {"op": "replace", "page": 120, "find": "in the former Vatican dining room,", "replace": "in the former Vatican dining room, measures 6.97 metres.", "why": "The last line of the text above the picture was lost (print p. 116: 'The base of the fresco, in the former Vatican dining room, measures 6.97 metres.')."}
+  ],
+  "hagen_wgps/022": [
+   {"op": "replace", "page": 142, "find": "old Roman Catholic standpoints. storeyed cupboard displays a large number of books and instruments. It is almost as if Holbein wished to indicate that the bachelors’ friendship was based on a common interest in natural science.", "replace": "old Roman Catholic standpoints.", "why": "Reading order (print p. 138): 'storeyed cupboard ... natural science.' is the end of the paragraph under 'Central role of mathematics' (below the picture), not the end of the hymnal paragraph (above it)."},
+   {"op": "replace", "page": 142, "find": "Between them, a plain, two of the Church. In all probability, De Selve was France’s delegate at the Diet of Speyer in 1529, holding a great speech there in favour of confessional re-unification.", "replace": "Between them, a plain, two-storeyed cupboard displays a large number of books and instruments. It is almost as if Holbein wished to indicate that the bachelors’ friendship was based on a common interest in natural science.", "why": "Reading order (print p. 138): the word 'two-' ends column 1 below the picture and goes on with 'storeyed cupboard' in column 2 below it; 'of the Church ...' is the top of column 2, above the picture."},
+   {"op": "replace", "page": 142, "find": "he nevertheless opposed the division", "replace": "he nevertheless opposed the division of the Church. In all probability, De Selve was France’s delegate at the Diet of Speyer in 1529, holding a great speech there in favour of confessional re-unification.", "why": "Reading order (print p. 138): column 1 above the picture ends 'opposed the division' and column 2 above the picture goes on 'of the Church. In all probability ...'."},
+   {"op": "move", "page": 142, "para": "Holbein refers to the notion of re-unification", "before": "Central role of mathematics", "why": "Reading order (print p. 138): the hymnal paragraph is in column 2 above the picture, before the heading 'Central role of mathematics' printed below it."}
+  ],
+  "hagen_wgps/058": [
+   {"op": "replace", "page": 356, "find": "well-proportioned, with (“salty”): ready to answer a risqué compliment with a snappy, equally brazen comeback. Her face should give nothing away, her bearing should be proud, with her head held high. This was the correct Spanish pose - whether for a backstreet maja or for a noble duchess.", "replace": "well-proportioned, with huge eyes under thick eyebrows and lush dark hair.", "why": "Reading order (print p. 352): below the picture, 'In Goya’s painting she appears petite and well-proportioned, with' goes on in the next column with 'huge eyes under thick eyebrows and lush dark hair.'"},
+   {"op": "replace", "page": 356, "find": "For a maja had to be salada", "replace": "For a maja had to be salada (“salty”): ready to answer a risqué compliment with a snappy, equally brazen comeback. Her face should give nothing away, her bearing should be proud, with her head held high. This was the correct Spanish pose - whether for a backstreet maja or for a noble duchess.", "why": "Reading order (print p. 352): above the picture, column 1 ends 'For a maja had to be salada' and column 2 goes on '(“salty”): ready to answer a risqué compliment ...'."},
+   {"op": "drop", "page": 356, "para": "huge eyes under thick eyebrows and lush dark hair.", "why": "Moved to the end of its sentence by the correction above (print p. 352)."}
+  ],
+  "hagen_wgps/071": [
+   {"op": "replace", "page": 434, "find": "oppressive prison walls to hurst.", "replace": "oppressive prison walls to burst.", "why": "OCR: 'burst' read as 'hurst' (print p. 430, the quoted poem)."},
+   {"op": "replace", "page": 436, "find": "later known as the Social Democratic Party of Germany", "replace": "later known as the Social Democratic Party of Germany (SPD).", "why": "The last line '(SPD).' of the paragraph was lost (print p. 432)."}
+  ]
+ }
+}
