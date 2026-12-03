@@ -98,16 +98,16 @@ To change something, run the generator again with a note (`bti do arn outline.ge
 replace text with `outline.import` / `narration.import` (`--set text=...`; for the narration `--set merge=true` replaces only the chapters that are in the pasted text).
 
 The `notes` of `narration.generate` (and of `outline.generate`) are the owner's instruction for THIS run, put at the top of the prompt where they override the model's taste: what to
-shorten, which object to dwell on, which dispute to drop. They do not change the rules of the prompt (no author names, a budget is a ceiling, one sentence limit), so do not repeat those
+shorten, which object to dwell on, which dispute to drop. They do not change the rules of the prompt (no author names, the budget window, one sentence limit), so do not repeat those
 rules there, and never put in a note a remark meant for the owner: whatever is in the note may end up in the narration. When a note names a number, name the number ("at most 230 words").
 
-A narration that is too long. Each chapter's budget is a ceiling in the prompt. A chapter that still comes out more than 10% over its budget is written again by the job itself, once, with a
+A narration that is too long. Each chapter's budget is a guide with a window: the prompt lets a chapter run up to 20% under or over it. A chapter that still comes out more than 20% over its budget is written again by the job itself, once, with a
 note that says how many words to cut and shows the model its own text (at most 4 chapters per job; each one is **one model call more**, so a whole narration is 6 to 8 calls and at most 4 more).
-The job says so: the chapter's line in the progress reads `đã cắt từ 310 xuống 247 từ (ngân sách 250)`, and the job's `result` carries `"shortened": [{"chapter": "c02", "words": 310,
-"budget": 250, "after": 247, "kept": "rewrite"}]`; `"kept": "first"` with a `why` means the rewrite failed, could not be used or was not nearer to the budget, and the first text stayed. What is
-still over then is the ordinary warning (`chapter_off_budget` at 30% off, `words_off_target` at 15% off the target). Then, in this order: (1) `narration.generate` again for only the chapters
+The job says so: the chapter's line in the progress reads `đã cắt từ 310 xuống 252 từ (ngân sách 250)`, and the job's `result` carries `"shortened": [{"chapter": "c02", "words": 310,
+"budget": 250, "after": 252, "kept": "rewrite"}]`; `"kept": "first"` with a `why` means the rewrite failed, could not be used or was not nearer to the budget, and the first text stayed. What is
+still over then is the ordinary warning (`chapter_off_budget` and `words_off_target`, each at 20% off). Then, in this order: (1) `narration.generate` again for only the chapters
 that are over, with a note that names the number; (2) `narration.ops` (`drop` a line, `merge` two) for the last few words; (3) only when the target itself was wrong, change the target of words in the brief options and
-make the outline again. Do not approve a narration more than 15% over its target: the voice is about an hour of machine time and reads every word.
+make the outline again. Do not approve a narration more than 20% over its target: the voice is about an hour of machine time and reads every word.
 
 ## What a good result is
 
