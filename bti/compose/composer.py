@@ -15,14 +15,13 @@ from bti.draft.camera import (
     ensure_no_one_sided_edge,
     head_cut,
     head_safe_pose,
-    strict_inside_or_matte,
 )
 from bti.draft.inputs import canon_hash, normalize_timing
 from bti.draft import zones, assetmerge
 from bti.engine import registry
 from bti.engine import techniques  # noqa: F401 - registers renderers
 from bti.engine.techniques.explain_over import min_read_seconds
-from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at, sharp_limit, whole_painting_frame, region_oversized_axis
+from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at, cover_zoom, sharp_limit, region_oversized_axis
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
 from bti.visual.helpers import (
@@ -30,13 +29,13 @@ from bti.visual.helpers import (
     thing_shown, visible_pair_parts,
 )
 from bti.visual.views import (
-    DETAIL_FRAME_FILL, cast_heads, fitted_push_pose, heads_of, keep_view_runs, needed_boxes,
-    person_figure, pointed_detail, program_spans,
+    cast_heads, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
 )
 from bti.visual.validate import label_exceeds_word_limit
+from bti.scorecard.targets import load_targets
 
 from .schedule import schedule
-from .pointer import classify, window, dim_contains_box, ring_hits_box, box_inside_box
+from .pointer import classify, window, dim_contains_box, ring_hits_box, box_inside_box, tight_pointer
 
 
 def _mark_is_person(name, cast, regions):
@@ -380,6 +379,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
 
     # Reserve space for each point group or KEY-01 labels by moving the
     # following cut only within the next shot's floor and program segment.
+    mark_height_cap = load_targets(style_id)["mark_max_height_pct"]
     ring_defaults = bundle.param_defaults("AN-01")
     list_member_s = POINTER_SHOWN_MIN_S + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
     pointer_config = {**config, "pointer_min_s": POINTER_SHOWN_MIN_S + 0.2, "pointer_early_s": 1.0}
@@ -407,7 +407,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     sent_end_t = float(words[sentence_end - 1]["e"])
                     span = window(
                         times, entry["start"], end_now, sent_end_t, hard_end,
-                        detail_pointer_config if pointed_detail(member, assets[main], main_box, cast) else pointer_config,
+                        detail_pointer_config if tight_pointer(member, assets[main], cast) else pointer_config,
                         list_member_s=list_member_s if len(points) > 1 else None,
                     )
                     if span and span[1] > end_now + 1e-9:
@@ -693,14 +693,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     return None
                 return [{"technique": "AN-01", "params": {"at": target_reg}, "start": {"t": min(times)}}]
 
-            # A fitted push or a measured detail keeps its framing. Only people
-            # the shot is about can influence its head clearance.
-            same_region = [item for item in all_members if item["show"].get("region") == region] if region else []
-            detail = next((detail for item in same_region if (detail := pointed_detail(item, asset, main_box, cast))), None)
-            focus_region = region if detail or any(fitted_push_pose(item, asset, main_box) for item in same_region) else None
-            shot_cast = cast
-            if focus_region:
-                shot_cast = {subject: cast[subject] for item in all_members if (subject := item.get("about")) in cast}
+            shot_cast = {subject: cast[subject] for item in all_members if (subject := item.get("about")) in cast}
             shot_heads = cast_heads(shot_cast, asset, main_box)
 
             def _people(cam_region):
@@ -713,38 +706,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 figure = bool(cam_region) and cam_region != "_compose_union" and person_figure(cam_region, shot_cast, asset, shot_heads)
                 return {"heads": shot_heads, "keep": [b for b in keep_boxes if b in shot_heads] or None,
                         "person": figure, "points": [(n, t) for n in point_names for t in point_word_times.get(n, [])],
-                        "finish_on_region": bool(focus_region and focus_region == cam_region),
-                        "frame_fill": DETAIL_FRAME_FILL if detail and focus_region == cam_region else None}
-
-            def _is_whole(cam_keys):
-                whole = whole_painting_frame(float(asset.get("width") or 1920), float(asset.get("height") or 1080), main_box)
-                return bool(cam_keys) and all(abs(k["zoom"] - whole[2]) < 1e-4 and abs(k["cx"] - whole[0]) < 1
-                                              and abs(k["cy"] - whole[1]) < 1 for k in cam_keys)
-
-            def _apply_fill_raise(cam_keys, cam_asset, cam_region):
-                if cam_region and asset.get("width") and asset.get("height"):
-                    w, h = float(asset["width"]), float(asset["height"])
-                    box = main_box or box_of(asset) or (0, 0, w, h)
-                    fill_zoom = max(1920 / (box[2] - box[0]), 1080 / (box[3] - box[1]))
-                    # Preserve the whole-painting fallback for head clearance and the sharpness cap for a fitted push.
-                    if (shot_heads and _is_whole(cam_keys)
-                            or cam_region == focus_region and fill_zoom > sharp_limit(w, h)):
-                        return cam_keys
-                    raised = False
-                    # A frame below the filling zoom is raised over where the camera is going (the first filling key),
-                    # so a move from the whole painting becomes a cut to that view, not a cut elsewhere and a pan back
-                    # (camcalm); with no filling key, over the region's centre.
-                    goal = next((k for k in cam_keys if k["zoom"] >= fill_zoom - 1e-6), None)
-                    for frame in cam_keys:
-                        if frame["zoom"] < fill_zoom:
-                            target = ({"x": goal["cx"], "y": goal["cy"]} if goal is not None
-                                      else cam_asset.get("regions", {}).get(cam_region, {}))
-                            cx, cy, zoom = fit_frame_to_box(target.get("x", frame["cx"]), target.get("y", frame["cy"]), fill_zoom, w, h, box, z_cap=fill_zoom)
-                            frame.update(cx=cx, cy=cy, zoom=zoom)
-                            raised = True
-                    if raised:
-                        notes.append({"moment": moment["id"], "rule": "C3", "what": "raised region zoom to fill the frame; a small source may look softer"})
-                return cam_keys
+                        "fit_region": True}
 
             def _camera_holds_regions(cam_keys, target_regions, check_times):
                 if not cam_keys:
@@ -908,7 +870,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     if cam_reg != region:
                         slots["image"]["region"] = cam_reg
                     cam_keys = build_main_camera(tid, cam_reg, moment.get("from"), asset, main_box, prev, start, end, overlays=_naming_hints(cam_reg), tm=tm, prev_region=prev_region, **_people(cam_reg))
-                    params["camera"] = _apply_fill_raise(cam_keys, asset, cam_reg)
+                    params["camera"] = cam_keys
                     chosen_region = cam_reg
                 elif len(needed) > 1:
                     boxes = [regions[name] for name in needed]
@@ -924,7 +886,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     cam_ok = False
                     for try_prev in (prev, None):
                         cand_keys = build_main_camera(tid, "_compose_union", None, union_asset, main_box, try_prev, start, end, overlays=_naming_hints("_compose_union"), tm=tm, prev_region=None, **_people("_compose_union"))
-                        cand_keys = _apply_fill_raise(cand_keys, union_asset, "_compose_union")
                         if _camera_holds_regions(cand_keys, needed, check_times):
                             params["camera"] = cand_keys
                             chosen_region = None
@@ -949,7 +910,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                         for cand in candidates:
                             for try_prev in (prev, None):
                                 cand_keys = build_main_camera(tid, cand, None, asset, main_box, try_prev, start, end, overlays=_naming_hints(cand), tm=tm, prev_region=prev_region if try_prev is not None else None, **_people(cand))
-                                cand_keys = _apply_fill_raise(cand_keys, asset, cand)
                                 if _camera_holds_regions(cand_keys, needed, check_times):
                                     params["camera"] = cand_keys
                                     chosen_region = cand
@@ -974,12 +934,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     if cam_reg and cam_reg != region:
                         slots["image"]["region"] = cam_reg
                     cam_keys = build_main_camera(tid, cam_reg, moment.get("from"), asset, main_box, prev, start, end, overlays=_naming_hints(cam_reg), tm=tm, prev_region=prev_region, **_people(cam_reg))
-                    params["camera"] = _apply_fill_raise(cam_keys, asset, cam_reg)
+                    params["camera"] = cam_keys
                     chosen_region = cam_reg
             else:
                 camera_asset, camera_region, camera_from = asset, region, moment.get("from")
                 union_targets = list(dict.fromkeys(point_names + label_names))
                 if len(union_targets) > 1 and all(name in regions for name in union_targets):
+                    if region in regions and region not in union_targets:
+                        union_targets.append(region)
                     boxes = [regions[name] for name in union_targets]
                     x0 = min(r["x"] - r.get("rx", 0) for r in boxes)
                     x1 = max(r["x"] + r.get("rx", 0) for r in boxes)
@@ -989,16 +951,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     camera_asset.setdefault("regions", {})["_compose_union"] = {"x": (x0+x1)/2, "y": (y0+y1)/2,
                                                                                  "rx": max(1, (x1-x0)/2), "ry": max(1, (y1-y0)/2)}
                     camera_region = "_compose_union"
-                    focus_region = None
-                    camera_from = moment.get("from") if label_names and not point_names else None
+                    if tid != "CAM-03" and point_names:
+                        camera_from = None
                     notes.append({"moment": moment["id"], "rule": "C3", "what": "framed the union of labelled parts" if label_names else "framed the union of listed point targets"})
                 cam_keys = build_main_camera(tid, camera_region, camera_from, camera_asset, main_box, prev, start, end, overlays=_naming_hints(camera_region), tm=tm, prev_region=prev_region, **_people(camera_region))
-                params["camera"] = _apply_fill_raise(cam_keys, camera_asset, camera_region)
+                params["camera"] = cam_keys
                 chosen_region = region
-            if shot_heads and chosen_region is not None and _is_whole(params["camera"]):
-                chosen_region = None
-                slots["image"].pop("region", None)
-                notes.append({"moment": moment["id"], "rule": "C3", "what": "held the whole painting: every covering view of the region would cut a head"})
 
             def _cut_count(cam_keys):
                 return sum(head_cut(hb, (k["cx"], k["cy"], k["zoom"])) for k in cam_keys for hb in shot_heads)
@@ -1007,7 +965,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 if names:
                     params["camera"] = fit(deepcopy(params["camera"]))
 
-            focus_box = region_point_box(regions.get(focus_region)) if focus_region == chosen_region else None
+            focus_box = region_point_box(regions.get(slots["image"].get("region")))
 
             def _one_way_path(cam_keys, pbox_e):
                 """A path the fits made turn back becomes one way (C3): follow it to where it turns and hold there, else hold
@@ -1048,7 +1006,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                               + ("" if not best[0] else " (some pointer, label or head could not be kept)")})
                 return best[3]
 
-            pbox_edge = main_box or (0.0, 0.0, float(asset.get("width") or 1920), float(asset.get("height") or 1080))
+            w, h = float(asset.get("width") or 1920), float(asset.get("height") or 1080)
+            pbox_edge = main_box or (0.0, 0.0, w, h)
+            region_floor = cover_zoom(w, h, pbox_edge) if focus_box else 0.0
             if params.get("camera") and asset.get("width") and asset.get("height"):
                 cam_clean, edge_fixed = ensure_no_one_sided_edge(params["camera"], pbox_edge)
                 if edge_fixed:
@@ -1087,11 +1047,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     def keeps_devices(test_pose):
                         if index != len(before) - 1:
                             return True
-                        if focus_box:
-                            x0, y0, x1, y1 = focus_box
-                            centred = strict_inside_or_matte((x0 + x1) / 2, (y0 + y1) / 2, test_pose[2], pbox_edge)
-                            if test_pose != centred or not box_inside_frame(focus_box, *test_pose, tol=0.02)[0]:
-                                return False
                         for name in label_names + number_names:
                             box = device_boxes[name]
                             if not box:
@@ -1103,7 +1058,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                                 return False
                         return True
 
-                    safe = head_safe_pose(pose, pbox_edge, shot_heads, keep, accept=keeps_devices)
+                    center = None
+                    if (tid == "STATIC-01" or index == len(before) - 1) and focus_box and box_inside_frame(focus_box, *pose, tol=0.02)[0]:
+                        x0, y0, x1, y1 = focus_box
+                        center = ((x0 + x1) / 2, (y0 + y1) / 2)
+                    safe = head_safe_pose(pose, pbox_edge, shot_heads, keep, accept=keeps_devices, center=center,
+                                          min_zoom=region_floor)
                     if safe is None:
                         blocked = True
                     elif safe != pose:
@@ -1487,7 +1447,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
         valid_groups = []
         group_seq = 0
         for item in all_shot_members:
-            measured = pointed_detail(item, assets[main], main_box, cast) if resolved else None
+            tight = tight_pointer(item, assets[main], cast) if resolved else None
             for intent in item.get("say", []):
                 points = intent.get("point") or []
                 if not points:
@@ -1510,8 +1470,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     pose = camera_at(resolved, word_s)
                     box = region_point_box(main_regs.get(name, {}))
                     on_person = _mark_is_person(name, list(cast.values()), main_regs)
-                    is_measured = bool(measured and name == measured[0])
-                    form, size = classify(box, pose, on_person, config, measured_detail=is_measured)
+                    form, size = classify(box, pose, on_person, config)
                     if form in ("outside", "person", "fills"):
                         notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: " + form, "region": name, "reason": form, "size": size})
                         group_failed = True
@@ -1529,7 +1488,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     item_info = {
                         "moment_id": item["id"], "group_id": group_seq, "region": name,
                         "word_s": word_s, "sent_end": float(words[sent_end_idx - 1]["e"]),
-                        "box": box, "center": (cx, cy), "form": form, "measured_detail": is_measured,
+                        "box": box, "center": (cx, cy), "form": form, "tight": name == tight,
                     }
                     if form == "ring":
                         item_info["radius"] = max(5.0, config["ring_min_frame_width"] * 1920.0 / pose[2], config["pointer_ring_margin"] * math.hypot(rx, ry))
@@ -1600,7 +1559,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             w0 = min(p["word_s"] for p in step)
             w_last = max(p["word_s"] for p in step)
             sent_end = max(p["sent_end"] for p in step)
-            step_early = detail_pointer_config["pointer_early_s"] if step[0]["measured_detail"] else early
+            step_early = detail_pointer_config["pointer_early_s"] if step[0]["tight"] else early
             lower = max(cursor, start, w0 - step_early)
             req_min = seq_min_s if len(step) == 1 and step[0]["list_short"] else min_s
             if resolved and any(not box_inside_frame(p["box"], *camera_at(resolved, lower), tol=0)[0] for p in step):
@@ -1716,6 +1675,17 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 if under_strip:
                     notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: under strip", "region": p["region"], "reason": "under_strip"})
                     continue
+                peak_zoom = max(camera_at(resolved, at)[2], camera_at(resolved, mark_end)[2],
+                                *(k[3] for k in resolved if at < k[0] < mark_end))
+                max_ry = 540 * mark_height_cap / peak_zoom
+                ring_too_large = p["form"] == "ring" and p["radius"] > max_ry
+                spotlight_fills_frame = p["form"] == "dim" and (
+                    p["dim_ry"] * peak_zoom >= 540 or p["dim_rx"] * peak_zoom >= 960
+                )
+                if ring_too_large or spotlight_fills_frame:
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: fills",
+                                  "region": p["region"], "reason": "fills"})
+                    continue
                 if p["form"] == "ring":
                     defaults = bundle.param_defaults("AN-01")
                     draw, fade, hold = _ring_times_for_dur(dur, float(defaults["draw_s"]), float(defaults["fade_s"]), POINTER_SHOWN_MIN_S, keep_min=len(step) > 1 or not p["list_short"])
@@ -1723,7 +1693,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 else:
                     rin = round(max(0.1, min(0.5, (dur - POINTER_SHOWN_MIN_S) / 2 if not p["list_short"] else dur / 4)), 3)
                     rout = rin
-                    made = overlay("X-HI-01", {"at": p["region"], "rx": p["dim_rx"], "ry": p["dim_ry"], "shape": p["shape"],
+                    # A spotlight can indicate the centre of a long detail.
+                    # Rings must keep their radius so they still enclose the box.
+                    made = overlay("X-HI-01", {"at": p["region"], "rx": p["dim_rx"], "ry": min(p["dim_ry"], max_ry), "shape": p["shape"],
                                                "surround_floor": base_floor,
                                                "ramp_in_s": rin, "ramp_out_s": rout, "hold_s": None}, at, dur)
                 if made:

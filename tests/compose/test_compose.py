@@ -291,15 +291,14 @@ def test_caption_comes_from_pool_after_recompose():
     assert any(o["technique"] == "X-ANN-02" and o["params"]["title"] == "Pool caption" for o in picture["overlays"])
 
 
-def test_region_shots_of_low_resolution_fixture_fill_the_frame():
+def test_low_resolution_region_frames_use_the_minimum_filling_zoom():
+    from bti.engine.viewchecks import cover_zoom
+
     visual, timing, picks = fixture("landscape")
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
-    for shot in sb["shots"]:
-        slot = shot.get("slots", {}).get("image", {})
-        if slot.get("region"):
-            for key in shot["params"]["camera"]:
-                assert key["zoom"] * 400 >= 1920 - 0.1
-                assert key["zoom"] * 300 >= 1080 - 0.1
+    region_shots = [shot for shot in sb["shots"] if shot["slots"].get("image", {}).get("region")]
+    assert region_shots
+    assert all(key["zoom"] == cover_zoom(400, 300) for shot in region_shots for key in shot["params"]["camera"])
 
 
 def test_point_inside_person_shown_region_is_protected_regardless_of_name():
@@ -429,7 +428,7 @@ def test_caption_remains_fully_visible_through_borrowed_shot():
 def test_similar_small_fixture_views_are_kept():
     visual, timing, picks = fixture("landscape")
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
-    assert len(sb["shots"]) == 1
+    assert [s["slots"]["image"]["region"] for s in sb["shots"]] == ["VILLAGE", "CLOUD"]
     assert any(n["rule"] == "C3" and "kept the view" in n["what"] for n in notes)
 
 

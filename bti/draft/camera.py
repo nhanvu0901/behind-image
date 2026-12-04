@@ -104,8 +104,8 @@ def _view_search(desired, z: float, w: float, h: float, pbox, rbox, heads, keep,
     return (best, best_score[0]) if best is not None else (None, None)
 
 
-def head_safe_pose(pose, painting, heads, boxes, *, accept=lambda pose: True):
-    """Find a nearby settled pose with each head wholly in or wholly out of frame."""
+def head_safe_pose(pose, painting, heads, boxes, *, accept=lambda pose: True, center=None, min_zoom=0.0):
+    """Find a nearby pose with every head whole or outside, keeping a required centre when given."""
     def cuts(head, candidate):
         return (_share_inside(head, _pose_rect(candidate)) > 1e-9
                 and not VC.box_inside_frame(head, *candidate, tol=0.02)[0])
@@ -114,7 +114,7 @@ def head_safe_pose(pose, painting, heads, boxes, *, accept=lambda pose: True):
         return pose
 
     x0, y0, x1, y1 = painting
-    lo = min(pose[2], 1920 / (x1 - x0), 1080 / (y1 - y0))
+    lo = max(min_zoom, min(pose[2], 1920 / (x1 - x0), 1080 / (y1 - y0)))
     hi = max(pose[2], VC.sharp_limit(x1 - x0, y1 - y0))
     # A required box cannot fit beyond this zoom.
     for left, top, right, bottom in boxes:
@@ -124,18 +124,23 @@ def head_safe_pose(pose, painting, heads, boxes, *, accept=lambda pose: True):
 
     def at_zoom(zoom):
         zoom = round(zoom, 5)
-        hw, hh = 960 / zoom, 540 / zoom
-        xs, ys = {pose[0]}, {pose[1]}
-        for left, top, right, bottom in [*heads, *boxes]:
-            xs.update((right - hw + 0.04, left + hw - 0.04))
-            ys.update((bottom - hh + 0.04, top + hh - 0.04))
-        for left, top, right, bottom in heads:
-            xs.update((left - hw - 0.04, right + hw + 0.04))
-            ys.update((top - hh - 0.04, bottom + hh + 0.04))
-        # The nearest legal centre is either the old centre or on one of these edges.
+        if center is not None:
+            candidates = [strict_inside_or_matte(*center, zoom, painting)]
+        else:
+            hw, hh = 960 / zoom, 540 / zoom
+            xs, ys = {pose[0]}, {pose[1]}
+            for left, top, right, bottom in [*heads, *boxes]:
+                xs.update((right - hw + 0.04, left + hw - 0.04))
+                ys.update((bottom - hh + 0.04, top + hh - 0.04))
+            for left, top, right, bottom in heads:
+                xs.update((left - hw - 0.04, right + hw + 0.04))
+                ys.update((top - hh - 0.04, bottom + hh + 0.04))
+            # The nearest legal centre is either the old centre or on one of these edges.
+            candidates = {strict_inside_or_matte(x, y, zoom, painting) for x in xs for y in ys}
+
         def distance(candidate):
             return math.hypot((candidate[0] - pose[0]) / 1920, (candidate[1] - pose[1]) / 1080)
-        candidates = {strict_inside_or_matte(x, y, zoom, painting) for x in xs for y in ys}
+
         for candidate in sorted(candidates, key=lambda c: (distance(c), c)):
             if (all(VC.box_inside_frame(box, *candidate, tol=0.02)[0] for box in boxes)
                     and not any(cuts(head, candidate) for head in heads) and accept(candidate)):
@@ -197,6 +202,24 @@ def strict_inside_or_matte(cx: float, cy: float, z: float, pbox: tuple[float, fl
     nx = _clamp_axis(cx, hw, x0, x1, cx_mid, bw)
     ny = _clamp_axis(cy, hh, y0, y1, cy_mid, bh)
     return (nx, ny, round(zf, 5))
+
+
+def region_view_pose(bounds, painting, sharp_zoom, cover, heads=()):
+    """Centre a fitting region, or favour its subject's head when a filling frame must crop it."""
+    left, top, right, bottom = bounds
+    fit_zoom = min(1920 / max(1.0, right - left), 1080 / max(1.0, bottom - top))
+    zoom = round(max(cover, min(sharp_zoom, 0.90 * fit_zoom)), 5)
+    cx, cy = (left + right) / 2, (top + bottom) / 2
+    if fit_zoom < cover:
+        own_heads = heads_in_region(heads, bounds)
+        if own_heads:
+            left, top, right, bottom = own_heads[0]
+            hw, hh = 960 / zoom, 540 / zoom
+            top = max(painting[1], top - HEAD_ROOM * 2 * hh)
+            # Stay as near the region centre as the subject's head and headroom allow.
+            cx = min(max(cx, right - hw), left + hw) if right - left <= 2 * hw else (left + right) / 2
+            cy = min(max(cy, bottom - hh), top + hh) if bottom - top <= 2 * hh else (top + bottom) / 2
+    return strict_inside_or_matte(cx, cy, zoom, painting)
 
 
 def _invert_ease(ease_name: str, target_p: float) -> float:
@@ -350,7 +373,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
                        overlays: list | None = None, tm: Timing | None = None, *,
                        fit_pct: float = VC.WHOLE_FIT_PCT, frame_fill: float | None = None,
                        sharp_zoom: float | None = None, heads=None, person: bool | None = None,
-                       keep=None, points=None, finish_on_region: bool = False) -> list[dict]:
+                       keep=None, points=None, fit_region: bool = False) -> list[dict]:
     """Compute `[key, ...]` camera keys for an offered main-painting camera shot (`CAM-01/03/04/05`, `STATIC-01`)."""
     w = float(asset.get("width") or 1920.0)
     h = float(asset.get("height") or 1080.0)
@@ -358,12 +381,13 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
     regs = asset.get("regions") or {}
     reg = regs.get(region_name) if isinstance(region_name, str) else None
     rbox = VC.region_point_box(reg)
+    fitted = fit_region and rbox is not None
 
     whole = VC.whole_painting_frame(w, h, pbox, fit_pct=fit_pct)
     z_cap = VC.sharp_limit(w, h, sharp_zoom=sharp_zoom)
     z_cov = VC.cover_zoom(w, h, pbox)
     can_fill = z_cov <= z_cap + 1e-9
-    z_floor = max(whole[2], z_cov) if (reg is not None and can_fill) else whole[2]
+    z_floor = max(whole[2], z_cov) if (reg is not None and can_fill and not fitted) else whole[2]
     dur = max(0.2, float(t1) - float(t0))
 
     travel = (
@@ -371,33 +395,45 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
             reg, w, h, pbox, fit_pct=fit_pct, frame_fill=frame_fill, sharp_zoom=sharp_zoom,
             regions=regs, region_name=region_name, dur=dur, max_speed=MAX_TRAVEL_SPEED,
         )
-        if reg is not None else None
+        if reg is not None and not fitted else None
     )
     end = (
-        travel["head"]
-        if travel is not None
+        travel["head"] if travel is not None
         else VC.region_frame(reg, w, h, pbox, fit_pct=fit_pct, frame_fill=frame_fill,
                              sharp_zoom=sharp_zoom, regions=regs, region_name=region_name)
     )
+    if fitted:
+        end = region_view_pose(rbox, pbox, z_cap, z_cov, heads or ())
+        z_floor = z_cov
+        z_cap = max(z_cap, z_cov)
     t_name = naming_overlay_time(overlays, region_name, tm, t0, t1) if (region_name and tm is not None) else None
     t_arr = _arrive_time(dur, t0, t_name)
 
     def clamp(cx: float, cy: float, z: float) -> tuple[float, float, float]:
         z_eff = max(z_floor, float(z)) if reg is not None else float(z)
+        if fitted:
+            return strict_inside_or_matte(cx, cy, round(min(z_cap, z_eff), 5), pbox)
         return VC.fit_frame_to_box(cx, cy, z_eff, w, h, pbox, fit_pct=fit_pct, z_cap=z_cap)
 
     def filling_default() -> tuple[float, float, float]:
+        if fitted:
+            return strict_inside_or_matte(end[0], end[1], z_cov, pbox)
         if reg is not None and can_fill:
             return VC.fit_frame_to_box(end[0], end[1], z_cov, w, h, pbox, fit_pct=fit_pct, z_cap=z_cap)
         return whole
 
     def resolve_from(ref: str | None) -> tuple[float, float, float]:
         if ref == "whole":
-            return whole
+            return filling_default() if fitted else whole
         if ref in (None, "previous"):
-            return prev_frame if prev_frame is not None else filling_default()
+            if prev_frame is None or (fitted and prev_frame[2] < z_floor):
+                return filling_default()
+            return prev_frame
         target_reg = regs.get(ref) if isinstance(ref, str) else None
         if target_reg is not None:
+            target_box = VC.region_point_box(target_reg)
+            if fit_region and target_box:
+                return region_view_pose(target_box, pbox, z_cap, z_cov, heads or ())
             return VC.region_frame(target_reg, w, h, pbox, fit_pct=fit_pct, frame_fill=frame_fill,
                                    sharp_zoom=sharp_zoom, regions=regs, region_name=ref)
         return prev_frame if prev_frame is not None else filling_default()
@@ -416,7 +452,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
         z0 = max(z_floor, end[2] / (1.0 + pct))
         start = ensure_rbox(clamp(end[0], end[1], z0), end)
         # If zoom was already near whole/cover floor so z0 == end[2], try a tiny inward push without exceeding sharp limit.
-        if abs(end[2] - start[2]) < 1e-4 and end[2] * (1.0 + 0.03) <= z_cap + 1e-6:
+        if not fitted and abs(end[2] - start[2]) < 1e-4 and end[2] * (1.0 + 0.03) <= z_cap + 1e-6:
             end_pushed = ensure_rbox(clamp(end[0], end[1], min(z_cap, end[2] * 1.03)), end)
             return [_key(0.0, start, ease), _key(1.0, end_pushed, "linear")]
         return [_key(0.0, start, ease), _key(1.0, end, "linear")]
@@ -454,7 +490,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
         p_box = VC.region_point_box(regs.get(p_name))
         if p_box and not (point_rows and point_rows[-1][0] == p_name):
             point_rows.append((p_name, tuple(p_box), float(p_at)))
-    big = (reg is not None and can_fill and not is_person and not finish_on_region
+    big = (reg is not None and can_fill and not is_person and not fit_region
            and (travel is not None or area_share >= LARGE_REGION_SHARE))
 
     def continuity_start(target: tuple[float, float, float]) -> tuple[float, float, float] | None:
@@ -686,7 +722,8 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
     if tid == "CAM-01":
         if from_ref is not None:
             return travel_to_end(resolve_from(from_ref), "inout_sine")
-        if prev_frame is not None and rbox is not None and VC.box_inside_frame(rbox, *prev_frame)[0] and prev_frame[2] <= end[2] * 1.02:
+        if (prev_frame is not None and rbox is not None and VC.box_inside_frame(rbox, *prev_frame)[0]
+                and prev_frame[2] <= end[2] * 1.02 and (not fitted or prev_frame[2] >= z_floor)):
             return travel_to_end(prev_frame, "inout_sine")
         return push_on_end(SAME_REGION_PUSH_PCT, "inout_sine")
 
@@ -718,6 +755,9 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
             if rbox is not None and not VC.box_inside_frame(rbox, *arr)[0]:
                 arr = end
             return [_key(0.0, start, "inout_cubic"), _key(arrive_rel, arr, "linear"), _key(1.0, end, "linear")]
+        if fitted and from_ref not in (None, "whole", "previous") and from_ref in regs:
+            if _travel_speed_fw(start, end, dur) <= MAX_TRAVEL_SPEED and _zoom_rate(start, end, dur) <= ZOOM_RATE_MAX:
+                return [_key(0.0, start, "inout_sine"), _key(1.0, end, "linear")]
         gentle_start = clamp(end[0], end[1], min(z_cap, end[2] * 1.08))
         if rbox is not None and VC.box_inside_frame(rbox, *gentle_start)[0]:
             return [_key(0.0, gentle_start, "inout_sine"), _key(1.0, end, "linear")]
@@ -808,19 +848,19 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
                       fit_pct: float = VC.WHOLE_FIT_PCT, frame_fill: float | None = None,
                       sharp_zoom: float | None = None, prev_region=_UNSET_REGION,
                       heads=None, person: bool | None = None, keep=None, points=None,
-                      finish_on_region: bool = False) -> list[dict]:
+                      fit_region: bool = False) -> list[dict]:
     """Camera keys for a main-painting shot, continuing from `prev_frame` (the previous shot's last pose) when given.
 
     `heads`: the boxes of the people's heads on the painting (from the cast), which no view may cut; None lets the head
     finder find the head of a figure region. `person`: whether the region is a person's figure (None: the head finder
     decides). `keep`: boxes the view keeps whole (default: the heads mostly inside the region). `points`: `(region, t)`
-    pointer targets with their word times, in any order. `finish_on_region`: for a fitted push, keep its target pose
-    when deciding whether to continue from the previous frame."""
+    pointer targets with their word times, in any order. `fit_region` fills the frame at named endpoints, including
+    the starting region of a pull, and keeps the region whole whenever it fits."""
     if prev_frame is not None and prev_region is not _UNSET_REGION and from_ref is not None and from_ref == prev_region:
         from_ref = "previous"       # the region the camera already shows: start from where it actually is
     keys = _build_main_camera(tid, region_name, from_ref, asset, box, prev_frame, t0, t1,
                               overlays, tm, fit_pct=fit_pct, frame_fill=frame_fill, sharp_zoom=sharp_zoom,
-                              heads=heads, person=person, keep=keep, points=points, finish_on_region=finish_on_region)
+                              heads=heads, person=person, keep=keep, points=points, fit_region=fit_region)
     if prev_frame is None or not keys:
         return keys
 
@@ -849,15 +889,16 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
     prev_ok = (not any(head_cut(hb, prev_frame) for hb in known)
                and all(_keeps(b, prev_frame, room, pbox[1]) for b in wanted)
                and all(b and VC.box_inside_frame(b, *prev_frame, tol=0)[0] for b in point_boxes))
-    may_hold_previous = not finish_on_region or prev_frame == frame(keys[-1])
+    may_hold_previous = not (fit_region and (rbox_in or from_ref in regs)) or prev_frame == frame(keys[-1])
     if (may_hold_previous and prev_region is not _UNSET_REGION and prev_region == region_name and prev_ok
             and not (big and prev_frame[2] > z_cov * 1.02)):
         return [_key(0.0, prev_frame), _key(1.0, prev_frame)]
     if (may_hold_previous and prev_ok and close(prev_frame, frame(keys[-1]), 0.03)
             and not (is_oversized and any(not close(frame(k), frame(keys[-1]), 0.05) for k in keys))):
         return [_key(0.0, prev_frame), _key(1.0, prev_frame)]
-    if (prev_ok and close(prev_frame, frame(keys[0]), 0.12)
-            and (reg is None or not can_fill or prev_frame[2] >= z_cov - 1e-5)):
+    fixed_start = fit_region and (from_ref in regs or tid == "STATIC-01" and rbox_in is not None)
+    if (prev_ok and not fixed_start and close(prev_frame, frame(keys[0]), 0.12)
+            and (reg is None or (not fit_region and not can_fill) or prev_frame[2] >= z_cov)):
         snapped = [dict(k, at=dict(k["at"])) for k in keys]
         snapped[0].update(cx=prev_frame[0], cy=prev_frame[1], zoom=prev_frame[2])
         if not turned_back(snapped):
