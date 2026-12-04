@@ -138,6 +138,10 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   **current file** `eyck-the-arnolfini-portrait.mp4` (9:46, 79 shots), scorecard 15 of 18, one leftover: m42 4:11 the beads, a HOLD
   on a small region without a pointer still drifts to her face; and the spotlight on `RUG` at 3:21 is as tall as the frame. Both
   given to Codex as `holdframe`.
+  (3) `17bf125` (one framing rule for every region view: small regions whole and centred, regions taller than the frame fill it;
+  no mark that fills the frame): **current file** `eyck-the-arnolfini-portrait.mp4` (9:46, 79 shots, exported 18:48), the one
+  before kept as `(04-12 captions fix)`. Scorecard 16 of 18; NO review leftovers. Off target: 4 lines name a thing not shown,
+  7 near-same neighbouring views.
 
 ### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
