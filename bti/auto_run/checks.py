@@ -23,6 +23,10 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from ..script.limits import BUDGET_WINDOW
+
+_WINDOW_PCT = round(BUDGET_WINDOW * 100)
+
 ERROR_LEVELS = ("error",)
 WARN_LEVELS = ("warning", "warn")           # the script documents say `warning`, the storyboard engine says `warn`
 
@@ -47,8 +51,10 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         "fact_said_too_often": ("a fact is cited more than twice", "có dữ kiện được nhắc quá hai lần"),
         "return_same_words": ("a return repeats the original wording", "có lần nhắc lại dùng cùng lời"),
         "sentence_repeated": ("words repeat across narration lines", "có câu chữ bị lặp giữa các dòng"),
-        "words_off_target": ("the narration is more than 15% away from the sum of the outline’s chapter budgets",
-                             "số từ lời dẫn lệch quá 15% so với dàn ý"),
+        "words_off_target": (f"the narration is more than {_WINDOW_PCT}% away from the sum of the outline’s chapter budgets",
+                             f"số từ lời dẫn lệch quá {_WINDOW_PCT}% so với dàn ý"),
+        # owner 2026-12-03: the video ends on the meaning of the whole picture; a close that ends elsewhere is cheap to fix now and an hour of voice later
+        "closing_last_not_view": ("the video does not end on the view kept for the close", "video không kết ở ý nghĩa của cả bức tranh"),
         "unknown_fact": ("a line cites a fact that is not in the outline", "có dòng nhắc dữ kiện không có trong dàn ý"),
         # worker fixscript: the voice that follows is about an hour of machine time and says every word of the line, so a name or a remark that should not be
         # spoken is cheap to take out now and an hour to take out later; the viewer has never heard of the books, and these two read like a review of three books
@@ -152,7 +158,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
 TOLERATED: dict[str, frozenset[str]] = {
     # outline_note (worker fixscript): the model's own remark to the owner (a NOTE line, never part of a fact or of the narration). The page shows it among the checks and the
     # run log keeps it with its count; it does not stop the run, because the narration never sees it and the outline already handled the thing it talks about
-    "outline": frozenset({"fact_unused", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "answer_budget_high", "closing_budget_high"}),
+    "outline": frozenset({"fact_unused", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "closing_extra_facts", "answer_budget_high", "closing_budget_high"}),
     "narration": frozenset({
         "spoken_chars", "beat_too_long", "long_sentence", "no_show", "chapter_off_budget",
         "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_no_early_turn", "cold_open_word_count",
@@ -174,7 +180,7 @@ SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 # worker narrcheck: measure on multiple paintings before considering a gate.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
     "softener_density", "softener_stack", "ledger_words", "instruction_echo",
-    "too_many_things", "beats_too_thin", "opener_repeated", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "view_unused",
+    "too_many_things", "beats_too_thin", "opener_repeated", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "view_unused", "fact_untold",
 })
 
 # worker echofix: observational narrator I measures remain warnings.

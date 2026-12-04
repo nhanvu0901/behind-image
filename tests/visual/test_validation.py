@@ -205,10 +205,17 @@ def test_v12_rejects_asset_keys_and_camera_ids():
         assert any(i['rule'] == 'V12' and i.get('level') != 'review' for i in validate(doc, timing(), {'assets': {'A123': {}}})), text
 
 
-def test_whole_view_is_reported_even_at_start():
+def three_moments():
     doc = valid()
-    doc['moments'][0].update(about=None, show={'whole': True})
-    assert any(i['rule'] == 'V9' and i.get('level') == 'review' for i in validate(doc, timing()))
+    first = doc['moments'][0]
+    first.update(w1=2)
+    doc['moments'] = [first, {**first, 'id': 'm2', 'w0': 2, 'w1': 4}, {**first, 'id': 'm3', 'w0': 4, 'w1': 5}]
+    return doc
+
+
+def test_whole_view_is_reported_in_the_middle_but_not_at_the_start_or_the_end():
+    reviewed = [i['moment'] for i in validate(three_moments(), timing()) if i['rule'] == 'V9' and i.get('level') == 'review' and 'whole painting view' in i['message']]
+    assert reviewed == ['m2']                                     # the first and the last moment are the whole painting by rule
 
 
 def test_map_requires_fallback_and_accepts_pool_picture():
@@ -277,6 +284,17 @@ def test_first_moment_must_show_whole_painting():
     assert len(errors) == 1 and errors[0]['moment'] == 'm1'
     doc['moments'][0]['show'] = {'whole': True}
     assert not [i for i in validate(doc, timing()) if i.get('code') == 'first_moment_not_whole']
+
+
+def test_last_moment_must_show_whole_painting():
+    doc = three_moments()
+    doc['moments'][-1]['show'] = {'region': 'RIVER'}
+    errors = [i for i in validate(doc, timing()) if i.get('code') == 'last_moment_not_whole']
+    assert len(errors) == 1 and errors[0]['moment'] == 'm3' and errors[0]['rule'] == 'V9' and 'level' not in errors[0]   # an error, as the first moment's
+    assert errors[0]['message'] == 'm3: show the whole painting in the last moment.'
+    assert errors[0]['fix'] == 'End the video on the whole painting: give the last moment the whole view; when its sentence names a detail, point at it there.'
+    doc['moments'][-1]['show'] = {'whole': True}
+    assert not [i for i in validate(doc, timing()) if i.get('code') == 'last_moment_not_whole']
 
 
 def test_person_can_be_introduced_over_whole_painting():

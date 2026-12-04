@@ -54,7 +54,7 @@ export const noNormalSource = (levels) => levels.length > 0 && levels.every((v) 
 export const CODE = {
   chapter_missing: 'Thiếu chương', empty_chapter: 'Chương chưa có chữ', chapter_order: 'Chương xếp sai thứ tự', empty_beat: 'Dòng trống', markup_in_text: 'Có ký hiệu trong lời đọc', words_under: 'Quá ngắn (dưới 70% mục tiêu)',
   outline_stale: 'Dàn ý đã đổi sau khi duyệt', outline_not_approved: 'Dàn ý chưa duyệt', outline_missing: 'Chưa có dàn ý',
-  words_off_target: 'Lệch mục tiêu quá 15%', chapter_off_budget: 'Chương lệch ngân sách quá 30%', beat_too_long: 'Dòng quá dài (trên 90 từ)',
+  words_off_target: 'Lệch mục tiêu quá 20%', chapter_off_budget: 'Chương lệch ngân sách quá 20%', beat_too_long: 'Dòng quá dài (trên 90 từ)',
   unknown_fact: 'Mã dữ kiện không có trong dàn ý', no_show: 'Dòng chưa có gợi ý hình', unknown_chapter: 'Chương không có trong dàn ý',
   spoken_chars: 'Dấu câu giọng đọc không ngắt được', length: 'Độ dài', sentence_profile: 'Nhịp câu', source_share: 'Phần nguồn đã dùng',
   overlap: 'Trùng với văn bản nguồn', no_thesis: 'Chưa có câu hỏi chính', no_chapters: 'Chưa có chương', duplicate_chapter: 'Trùng mã chương',
@@ -1379,10 +1379,10 @@ Object.assign(CODE, { beats_too_thin: 'Nhiều dòng quá ngắn' });
 // worker echofix: narrator I measures.
 Object.assign(CODE, { i_in_ground: 'Ngôi tôi trong phần bối cảnh', i_concludes_nothing: 'Ngôi tôi chưa đưa ra kết luận' });
 // worker holdfix: opening painting validation.
-Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh' });
+Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh', last_moment_not_whole: 'Đoạn cuối chưa hiện cả bức tranh' });
 
 // worker viewfact: source authors' views.
-Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'Nhận định trong phần mở đầu hoặc bối cảnh', closing_no_view: 'Đoạn kết thiếu nhận định', i_without_view: 'Ngôi tôi thiếu nhận định có nguồn', view_unused: 'Nhận định chưa được kể' });
+Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'Nhận định trong phần mở đầu hoặc bối cảnh', closing_no_view: 'Đoạn kết thiếu nhận định', i_without_view: 'Ngôi tôi thiếu nhận định có nguồn', view_unused: 'Nhận định chưa được kể', fact_untold: 'Dữ kiện chưa được kể', closing_extra_facts: 'Đoạn kết ghi quá một dữ kiện', closing_last_not_view: 'Video chưa kết bằng nhận định' });
 
 // worker reviewmodel
 Object.assign(SETTINGS_LABELS.role, { review: 'Xem thử' });
@@ -1446,7 +1446,9 @@ export const ENDCARD_LABELS = {
   view: 'Nhận định',
   noView: 'Sách không có nhận định riêng.',
   close: 'Đoạn kết trở lại',
-  closeThing: 'Chi tiết cho đoạn kết',
+  closeView: 'Ý kết (câu cuối của video)',
+  noCloseView: 'Sách không có nhận định về cả bức tranh.',
+  closeLook: 'Hình cuối',
   needs: 'Dữ kiện phần kết cần (kể trước đó)',
   ending: 'Đoạn kết mẫu (chỉ là kế hoạch, không chép)',
   sameSubject: 'Câu cuối cùng chủ thể với câu hỏi',
@@ -1458,6 +1460,9 @@ export const ENDCARD_LABELS = {
     card_kind_unknown: 'Một câu hỏi có loại không rõ.',
     card_ending_has_ids: 'Một đoạn kết mẫu có mã đoạn sách hoặc dấu ngoặc.',
     card_no_book_endings: 'Thẻ chưa nói mỗi cuốn sách kết ở đâu.',
+    card_close_no_view: 'Một đoạn kết chưa có nhận định về cả bức tranh; câu cuối sẽ chỉ tả điều nhìn thấy.',
+    card_close_look_missing: 'Một đoạn kết chưa nói hình cuối cho thấy gì.',
+    card_no_book_answers: 'Thẻ chưa nói mỗi cuốn sách trả lời câu hỏi ở đâu.',
   },
   warningOther: 'Có một lưu ý khác về thẻ.',
   noCard: 'Chưa có thẻ kết.',
@@ -1470,7 +1475,7 @@ Object.assign(CODE, {
   outline_short: 'Dàn ý ngắn',
   fact_on_do_not_use_all: 'Dữ kiện chỉ dựa vào đoạn sách bị loại khỏi cả video',
   words_under: 'Lời dẫn ngắn hơn 70% số từ của dàn ý',
-  words_off_target: 'Số từ lời dẫn lệch dàn ý hơn 15%',
+  words_off_target: 'Số từ lời dẫn lệch dàn ý hơn 20%',
 });
 export const ENDCARD_SCOPE_LABELS = {
   hint: 'Thẻ kết ghi câu hỏi, chi tiết để trả lời và kết video, cùng những đoạn sách cần loại khỏi cả video hoặc riêng phần kết.',

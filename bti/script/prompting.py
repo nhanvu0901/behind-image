@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .brief import REPO_ROOT, build_brief, load_options, render_brief
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT
-from .limits import GROUND_TARGET, SOFTENERS_PER_1000, WORDS_PER_THING
+from .limits import BUDGET_WINDOW, GROUND_TARGET, SOFTENERS_PER_1000, WORDS_PER_THING
 from .store import NChapter, Narration, Outline
 
 PROMPTS = REPO_ROOT / "prompts"
@@ -76,12 +76,49 @@ def render_chapter(c: NChapter) -> str:
     return "\n".join(out).strip()
 
 
-def cut_note(words: int, budget: int, written: NChapter) -> str:
-    """The note of the rewrite of a chapter that is over its budget: how many words to cut, what to cut first, and the text to cut."""
-    aim = max(1, round(budget * 0.95))
-    return (f"{CUT_MARK} It has {words} words and the budget of this chapter is {budget}, a ceiling. Write the chapter again with at most {budget} words "
-            f"(aim for {aim}): that is {words - aim} words fewer. Keep its order, its best lines and the facts it rests on; cut the least necessary detail first: "
-            "a second example, a repeated explanation, a side note on a minor point. Add nothing new. Here is your previous answer:\n\n" + render_chapter(written))
+ANSWER_MAX_WORDS = 60               # the answer chapter keeps its own limit, whatever its budget (prompts/script.md)
+CLOSING_MAX_WORDS = 40              # and so does the closing
+
+
+def word_range(outline: Outline, chapter) -> tuple[int, int]:
+    """(lo, hi): the words a chapter of the outline may have. A body chapter may run BUDGET_WINDOW under or over its budget; the cold open
+    keeps that window clipped to its own limits; the answer (the chapter right before the closing) and the closing have only a top."""
+    budget = chapter.word_budget
+    lo, hi = round(budget * (1 - BUDGET_WINDOW)), round(budget * (1 + BUDGET_WINDOW))
+    if chapter.role == "closing":
+        return 0, min(CLOSING_MAX_WORDS, hi)
+    if chapter.role == "cold_open":
+        from .cold_open import MAX_WORDS, MIN_WORDS
+        clip = lambda x: min(max(x, MIN_WORDS), MAX_WORDS)
+        return clip(lo), clip(hi)
+    if chapter.id == answer_id(outline):
+        return 0, min(ANSWER_MAX_WORDS, hi)
+    return lo, hi
+
+
+def answer_id(outline: Outline) -> str | None:
+    """The answer chapter: the chapter right before the closing (as `validate.validate_outline` finds it)."""
+    chs = list(outline.chapters)
+    idx = next((i for i, c in enumerate(chs) if c.role == "closing"), None)
+    return chs[idx - 1].id if idx else None
+
+
+def is_body(outline: Outline, chapter) -> bool:
+    """A chapter with the budget window: not the cold open, the answer or the closing (they keep their own limits)."""
+    return chapter.role not in ("cold_open", "closing") and chapter.id != answer_id(outline)
+
+
+def task_line(outline: Outline, chapter) -> str:
+    """The line of the script prompt's task that gives a chapter its length."""
+    lo, hi = word_range(outline, chapter)
+    if chapter.role == "cold_open" or is_body(outline, chapter):
+        return f"- {chapter.id} {chapter.title}: about {chapter.word_budget} words ({lo} to {hi})"
+    return f"- {chapter.id} {chapter.title}: at most {hi} words"
+
+
+def cut_note(words: int, budget: int, top: int, written: NChapter) -> str:
+    """The note of the rewrite of a chapter that is over the top of its window (`word_range`): how many words to cut, what to cut first, and the text to cut."""
+    return (f"{CUT_MARK} It has {words} words. The budget of this chapter is {budget}, and it may run to {top} at most. Write the chapter again with about {budget} words: that is at least {words - top} words fewer. Keep its order, its best lines, every fact it cites and what each thing it names is or meant; cut the least necessary wording first: a second example, a repeated explanation, a side note on a minor point. Add nothing new. Here is your previous answer:\n\n" + render_chapter(written))
 
 
 def _fill(template: str, values: dict[str, str]) -> str:
@@ -112,7 +149,8 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
     opts = load_options(pdir)
     if phase == "outline" and opts["target_words"] is not None:
         notes = f"The owner asks for about {opts['target_words']} words.\n{notes}"
-    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING)}           # the one sentence limit, said by the templates through these words
+    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),
+              "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100))}           # the one sentence limit, said by the templates through these words
     vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
             "NOTES": _notes(notes, opts["notes"]), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
     if phase == "outline":
@@ -133,8 +171,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
         vals["OUTLINE"] = render_outline(outline)
         vals["FORMAT_SCRIPT"] = _format_section("script", root)
         vals["PREVIOUS"] = ("THE CHAPTERS ALREADY WRITTEN (context only; do not repeat them, do not rewrite them)\n" + prev + "\n") if prev else ""
-        budgets = "\n".join(f"- {c.id} {c.title}: at most {c.word_budget} words (aim for {max(1, round(c.word_budget * 0.9))} to {c.word_budget})"
-                            for c in outline.chapters if c.id in want)
+        budgets = "\n".join(task_line(outline, c) for c in outline.chapters if c.id in want)
         if len(want) == len(outline.chapters):
             task = "Write the whole narration, every chapter, in outline order.\n"
         else:

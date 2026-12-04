@@ -26,29 +26,118 @@ def test_view_round_trip_and_outline_checks():
 def test_i_requires_a_cited_view_and_tracks_unused():
     o = make_outline()
     o.facts.append(Fact('f99', 'A reading', ['PAY-09'], 'view'))
-    o.chapters[-1].facts.append('f99')
+    o.chapters[1].facts.append('f99')
     n = make_narration()
-    b = n.chapters[-1].beats[0]
+    b = n.chapters[1].beats[0]
     b.text = 'I read that fold of green as the way a small child is held.'
-    b.facts = [o.facts[0].id]
+    b.facts = [o.facts[0].id, 'f02']
     issues = voice_issues(n, o)
     assert any(x['code'] == 'i_without_view' and x['beat'] == b.id for x in issues)
-    assert any(x['code'] == 'view_unused' for x in issues)
+    unused = [x for x in issues if x['code'] == 'view_unused']
+    assert len(unused) == 1 and unused[0]['level'] == 'warning' and (unused[0]['chapter'], unused[0]['fact']) == ('c02', 'f99')
+    assert unused[0]['message'] == ('c02: view f99 is listed for this chapter but no beat says it. Say it there once, in one sentence, as the opinion it is '
+                                    'and at its author\'s own distance: "A reading"')
     b.facts.append('f99')
     issues = voice_issues(n, o)
     assert not any(x['code'] in ('i_without_view', 'view_unused', 'i_too_few') for x in issues)
 
 
-def test_view_unused_is_measured_per_chapter():
+def test_view_unused_is_measured_per_chapter_and_never_for_the_closing():
     o = make_outline()
     o.facts.append(Fact('f99', 'A reading', ['PAY-09'], 'view'))
+    o.chapters[0].facts.append('f99')
     o.chapters[1].facts.append('f99')
-    o.chapters[2].facts.append('f99')
+    o.chapters[2].facts.append('f98')
+    o.facts.append(Fact('f98', 'What the picture holds', ['PAY-09'], 'view'))
     n = make_narration()
     n.chapters[1].beats[0].text = 'I think the image is tender.'
-    n.chapters[1].beats[0].facts = ['f99']
+    n.chapters[1].beats[0].facts = ['f99', 'f02']
     unused = [i for i in voice_issues(n, o) if i['code'] == 'view_unused']
-    assert [(i['chapter'], i['fact']) for i in unused] == [('c03', 'f99')]
+    assert [(i['chapter'], i['fact']) for i in unused] == [('c01', 'f99')]        # the closing's view is checked by closing_last_not_view
+
+
+def test_a_listed_fact_no_beat_of_its_chapter_cites_is_untold():
+    o = make_outline()
+    n = make_narration()                                       # every beat cites f01; c02 lists f02
+    untold = [i for i in voice_issues(n, o) if i['code'] == 'fact_untold']
+    assert [(i['chapter'], i['fact'], i['level']) for i in untold] == [('c02', 'f02', 'warning')]
+    assert untold[0]['message'] == ('c02: fact f02 is listed for this chapter but no beat cites it. Tell it there, the thing together with what it is or meant, '
+                                    'or cite it in the beat that already tells it: "The couple may be the Arnolfinis."')
+    n.chapters[1].beats[1].facts = ['f02']
+    assert not [i for i in voice_issues(n, o) if i['code'] == 'fact_untold']
+    o.chapters[2].facts.append('f02')                          # never for the closing
+    n.chapters[1].beats[0].facts = ['f02']
+    assert not [i for i in voice_issues(n, o) if i['code'] == 'fact_untold']
+    n.chapters[1].beats.clear()                                # a chapter with no beats has its own error
+    assert not [i for i in voice_issues(n, o) if i['code'] == 'fact_untold' and i['chapter'] == 'c02']
+
+
+def test_the_closing_lists_one_view_and_nothing_else():
+    o = make_outline()
+    o.facts.append(Fact('f99', 'The room keeps a promise.', ['PAY-09'], 'view'))
+    o.chapters[2].facts = ['f99']
+    assert not [i for i in validate_outline(o) if i['code'] == 'closing_extra_facts']
+    o.chapters[2].facts = ['f99', 'f01']
+    extra = [i for i in validate_outline(o) if i['code'] == 'closing_extra_facts']
+    assert len(extra) == 1 and extra[0]['level'] == 'warning' and extra[0]['chapter'] == 'c03'
+    assert extra[0]['message'] == 'The closing lists 2 facts; keep one view and nothing else: the closing returns to no object.'
+
+
+def test_the_video_ends_on_the_view_kept_for_the_close():
+    o = make_outline()
+    o.facts.append(Fact('f99', 'The room keeps a promise.', ['PAY-09'], 'view'))
+    o.chapters[2].facts = ['f99']
+    n = make_narration()
+    first, last = n.chapters[2].beats
+    first.facts, last.facts = ['f99'], ['f01']                 # the view is said, but not last
+    found = [i for i in voice_issues(n, o) if i['code'] == 'closing_last_not_view']
+    assert len(found) == 1 and found[0]['level'] == 'warning'
+    assert (found[0]['chapter'], found[0]['beat'], found[0]['fact']) == ('c03', last.id, 'f99')
+    assert found[0]['message'] == ('c03: the video must end on the view kept for the close (f99). Make it the last sentence, in a beat that cites it, '
+                                   'and put nothing after it: "The room keeps a promise."')
+    last.facts = ['f99']
+    assert not [i for i in voice_issues(n, o) if i['code'] == 'closing_last_not_view']
+    o.chapters[2].facts = ['f01']                              # no view kept for the close: nothing to check
+    last.facts = ['f01']
+    assert not [i for i in voice_issues(n, o) if i['code'] == 'closing_last_not_view']
+
+
+def test_the_gate_stops_on_a_close_that_does_not_end_on_its_view_and_tolerates_the_rest():
+    from bti.auto_run.checks import STOPS, TOLERATED
+    assert STOPS['narration']['closing_last_not_view'] == ('the video does not end on the view kept for the close', 'video không kết ở ý nghĩa của cả bức tranh')
+    assert 'closing_last_not_view' not in TOLERATED['narration']
+    assert {'view_unused', 'fact_untold'} <= TOLERATED['narration'] and 'closing_extra_facts' in TOLERATED['outline']
+    assert '20%' in STOPS['narration']['words_off_target'][0] and 'lệch quá 20%' in STOPS['narration']['words_off_target'][1]
+
+
+def test_a_listed_fact_and_view_left_untold_reach_the_repair_round(tproj):
+    import time
+    from bti.script import generate, store
+    from bti.script.providers import mock
+    from bti.script.runner import ScriptJobs
+    spec = {'id': 'mock', 'provider': 'mock', 'model': 'mock', 'key_env': None}
+    jobs = ScriptJobs()
+
+    def wait(job):
+        deadline = time.time() + 30
+        while job.state not in ('done', 'error', 'cancelled') and time.time() < deadline:
+            time.sleep(.02)
+        assert job.state == 'done', job.error
+        return job
+    wait(jobs.start('outline', tproj.name, 'mock', lambda j: generate.run_outline(j, tproj, spec)))
+    o = store.load_outline(tproj)
+    src = o.facts[0].sources
+    o.facts += [Fact('f90', 'The picture may keep a promise.', src, 'view'), Fact('f91', 'The mirror is convex.', src, 'established')]
+    answer = o.chapters[-2]                                    # the answer chapter: the mock writes one beat citing its first two facts
+    answer.facts += ['f90', 'f91']
+    store.save_outline(tproj, o)
+    o = store.load_outline(tproj)
+    store.approve(tproj, 'outline', o.rev())
+    mock.CALLS.clear()
+    wait(jobs.start('narration', tproj.name, 'mock', lambda j: generate.run_narration(j, tproj, spec)))
+    retries = [c['user'] for c in mock.CALLS if c['retry'] and f'Chapters to write now: {answer.id}' in c['user']]
+    assert any(f'{answer.id}: view f90 is listed for this chapter but no beat says it.' in t and f'{answer.id}: fact f91 is listed for this chapter but no beat cites it.' in t
+               for t in retries)
 
 
 def test_plain_cited_view_counts_and_bookish_form_is_flagged():

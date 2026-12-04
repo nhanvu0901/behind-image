@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .brief import build_brief
 from .parse import parse_outline, parse_script
-from .prompting import build_prompt, cut_note
+from .prompting import build_prompt, cut_note, word_range
 from .providers import ProviderError, get_provider
 from .runner import Job, JobError
 from .stats import WPS_DEFAULT, count_words
@@ -22,11 +22,11 @@ from .validate import markup_in, outline_gate, repetition_issues, ground_repetit
 
 PER_CALL_TIMEOUT = 300.0
 
-# THE length rule of the narration job: the budget of a chapter is a ceiling. A chapter that comes out more than CUT_OVER_SHARE over its budget is written
-# again ONCE, with a note that says how many words to cut (`prompting.cut_note`); at most MAX_CUTS chapters of one job get that second call (each one is a model
-# call more); the rewrite is kept only when it can be used and is nearer to the budget, otherwise the first text stays and the checks warn as before
+# THE length rule of the narration job: the budget of a chapter is a guide with a window (`prompting.word_range`: limits.BUDGET_WINDOW under or over it;
+# the cold open, the answer and the closing keep their own limits). A chapter that comes out over the top of its window is written again ONCE, with a
+# note that says how many words to cut (`prompting.cut_note`); at most MAX_CUTS chapters of one job get that second call (each one is a model call more);
+# the rewrite is kept only when it can be used and is nearer to the budget, otherwise the first text stays and the checks warn as before
 # (`chapter_off_budget`, `words_off_target`). The job says what happened in the chapter's message and in `result["shortened"]`.
-CUT_OVER_SHARE = 0.10
 MAX_CUTS = 4
 
 
@@ -142,9 +142,9 @@ def chapter_words(ch: NChapter) -> int:
     return sum(count_words(b.text) for b in ch.beats)
 
 
-def over_budget(words: int, budget: int) -> bool:
-    """True when `words` is more than CUT_OVER_SHARE over a (known) budget."""
-    return budget > 0 and words > budget * (1 + CUT_OVER_SHARE)
+def over_budget(words: int, outline, oc) -> bool:
+    """True when `words` is over the top of the window of the chapter `oc` (`prompting.word_range`), for a (known) budget."""
+    return oc.word_budget > 0 and words > word_range(outline, oc)[1]
 
 
 def _read_chapter(text: str, outline, oc, pdir: Path, counter_start: int):
@@ -167,11 +167,12 @@ def _cut_once(job: Job, pdir: Path, spec: dict, outline, oc, narr, brief: dict, 
     """The one rewrite of a chapter that is over its budget. -> (parse result, chapter, record of what happened); the first text is returned
     (with a record that says why) whenever the rewrite cannot be used or is not nearer to the budget."""
     words, budget = chapter_words(ch), oc.word_budget
+    top = word_range(outline, oc)[1]
     rec = {"chapter": oc.id, "words": words, "budget": budget}
     job.set_chapter(oc.id, state="retrying", attempts=calls + 1, message=f"viết lại ngắn hơn: {words} từ, ngân sách {budget}")
     try:
         p = build_prompt("script", pdir, notes=notes, chapters=[oc.id], narration=narr, outline=outline, brief=brief, wps=wps,
-                         cut_message=cut_note(words, budget, ch), ending_card=card)
+                         cut_message=cut_note(words, budget, top, ch), ending_card=card)
         text = call_model(spec, p["system"], p["user"], job)
     except JobError as e:
         if e.kind == "cancelled":
@@ -226,7 +227,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
     written: list[str] = []
     skipped: list[dict] = []
     removed: list[str] = []
-    shortened: list[dict] = []          # the chapters that came out over their budget and were written again (see CUT_OVER_SHARE)
+    shortened: list[dict] = []          # the chapters that came out over their budget and were written again (see MAX_CUTS)
 
     def result_of(rev: str | None = None) -> dict:
         out = {"written": written, "skipped": skipped}
@@ -262,7 +263,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
             raise JobError("validation", f"Chapter {cid} failed validation twice ({retry.splitlines()[0][:200]}). "
                                          "The chapters written so far were kept, and the last answer is in the paste box.")
         done_message = ""
-        if over_budget(chapter_words(ch), oc.word_budget) and len(shortened) < MAX_CUTS and not job.cancel.is_set():
+        if over_budget(chapter_words(ch), outline, oc) and len(shortened) < MAX_CUTS and not job.cancel.is_set():
             res, ch, rec = _cut_once(job, pdir, spec, outline, oc, narr, brief, notes, wps, res, ch, attempt, card)
             shortened.append(rec)
             done_message = _cut_message(rec)
@@ -341,7 +342,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         if problem:
             job.set_chapter(cid, state="done", message="giữ bản trước: bản viết lại không hợp lệ")
             continue
-        if over_budget(chapter_words(ch), oc.word_budget) and chapter_words(ch) > chapter_words(old):
+        if over_budget(chapter_words(ch), outline, oc) and chapter_words(ch) > chapter_words(old):
             job.set_chapter(cid, state="done", message=(prior_message + "; " if prior_message else "") + "giữ bản trước: bản viết lại quá dài")
             continue
         with script_lock(pdir):

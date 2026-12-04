@@ -562,8 +562,8 @@ const BUILD = {
   long_sentence: (i, r) => { const m = /with (\d+) words/i.exec(r), lim = /more than (\d+)/i.exec(r); return `Dòng ${w(i.beat)} có câu dài ${m ? m[1] + ' từ' : 'quá'} (trên ${lim ? lim[1] : 25} từ); nên tách ra.`; },
   no_show: (i) => `Dòng ${w(i.beat)} chưa có gợi ý hình sẽ hiện.`,
   words_under: (i, r) => { const m = /Only (\d+) words, under 70% of the target (\d+)/i.exec(r); return m ? `Mới có ${m[1]} từ, dưới 70% mục tiêu ${m[2]} từ.` : 'Lời dẫn quá ngắn so với mục tiêu.'; },
-  words_off_target: (i, r) => { const m = /(\d+) words; the target is (\d+)/i.exec(r); return m ? `Có ${m[1]} từ, mục tiêu ${m[2]} từ (lệch hơn 15%).` : 'Số từ lệch mục tiêu quá 15%.'; },
-  chapter_off_budget: (i, r) => { const m = /has (\d+) words; its budget is (\d+)/i.exec(r); return m ? `Chương ${w(i.chapter)} có ${m[1]} từ, ngân sách ${m[2]} từ (lệch hơn 30%).` : `Chương ${w(i.chapter)} lệch ngân sách quá 30%.`; },
+  words_off_target: (i, r) => { const m = /(\d+) words; the target is (\d+)/i.exec(r); return m ? `Có ${m[1]} từ, mục tiêu ${m[2]} từ (lệch hơn 20%).` : 'Số từ lệch mục tiêu quá 20%.'; },
+  chapter_off_budget: (i, r) => { const m = /has (\d+) words; its budget is (\d+)/i.exec(r), k = /outside (\d+) to (\d+)/i.exec(r); return m ? `Chương ${w(i.chapter)} có ${m[1]} từ, ngân sách ${m[2]} từ (${k ? `ngoài khoảng ${k[1]} đến ${k[2]} từ` : 'lệch hơn 20%'}).` : `Chương ${w(i.chapter)} lệch ngân sách quá 20%.`; },
   length: (i, r) => { const m = /(\d+) words, about ([\d.]+) minutes at ([\d.]+)/i.exec(r); return m ? `${m[1]} từ, khoảng ${m[2]} phút ở ${m[3]} từ/giây.` : 'Độ dài lời dẫn.'; },
   /* worker dscript */
   sentence_median: (i, r) => { const m = /Median sentence length: ([\d.]+) words/i.exec(r); return `Độ dài câu trung vị của kịch bản: ${m ? m[1] + ' từ' : 'đạt yêu cầu'}.`; },
@@ -1107,6 +1107,8 @@ Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_
 
 // worker holdfix: opening painting validation.
 Object.assign(BUILD, { first_moment_not_whole: () => 'Đoạn đầu cần hiện cả bức tranh. Hãy đổi hình của đoạn đầu thành cả bức tranh.' });
+// owner 2026-12-03: the video ends on the whole painting.
+Object.assign(BUILD, { last_moment_not_whole: () => 'Đoạn cuối cần hiện cả bức tranh. Hãy đổi hình của đoạn cuối thành cả bức tranh.' });
 
 // worker viewfact: source authors' views.
 const VIEWFACT_SENTENCES = {
@@ -1115,6 +1117,9 @@ const VIEWFACT_SENTENCES = {
   closing_no_view: () => 'Đoạn kết chưa có nhận định trong danh sách dữ kiện. Hãy dành một nhận định cho đoạn kết.',
   i_without_view: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi cho một ý không có nhận định tương ứng trong bảng dữ kiện. Hãy kể một nhận định trong bảng hoặc kể rõ sự việc mà không dùng ngôi tôi.`,
   view_unused: (i) => `Nhận định ${w(i.fact)} đã được đưa vào dàn ý nhưng chưa có dòng nào dẫn đến.`,
+  fact_untold: (i) => `Dữ kiện ${w(i.fact)} được ghi cho chương ${w(i.chapter)} nhưng chưa có dòng nào của chương đó kể.`,
+  closing_extra_facts: () => 'Đoạn kết ghi nhiều hơn một dữ kiện. Chỉ giữ một nhận định cho đoạn kết, không trở lại đồ vật nào.',
+  closing_last_not_view: (i) => `Video chưa kết bằng nhận định dành cho đoạn kết (${w(i.fact)}). Hãy để nhận định ấy là câu cuối, không thêm gì sau nó.`,
   i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi cho ${i.minimum ?? 0} nhận định có trong dàn ý.`,
 };
 export const VIEWFACT_CODES = Object.keys(VIEWFACT_SENTENCES);
@@ -1180,7 +1185,7 @@ Object.assign(BUILD, {
   },
   words_off_target: (_, raw) => {
     const match = /(\d+) words; (?:the target is|the outline budgets) (\d+)/i.exec(raw);
-    return match ? `Lời dẫn có ${match[1]} từ, lệch hơn 15% so với dàn ý (${match[2]} từ).` : 'Số từ lời dẫn lệch dàn ý hơn 15%.';
+    return match ? `Lời dẫn có ${match[1]} từ, lệch hơn 20% so với dàn ý (${match[2]} từ).` : 'Số từ lời dẫn lệch dàn ý hơn 20%.';
   },
   ground_budget: (i) => `Độ dài phần Nền ${w(i.chapter)} ngoài khoảng 8–18% tổng số từ của dàn ý.`,
 });

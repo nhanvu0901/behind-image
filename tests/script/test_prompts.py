@@ -105,17 +105,47 @@ def test_the_outline_prompt_keeps_exact_attributions_for_the_fact_table_and_keep
     assert "A conflict is never a remark to the owner or an instruction" in t and "a remark placed there gets spoken" in t
     assert "put it on a NOTE line" in t and "the narrator never sees them" in t and "do not build a fact on it" in t
     assert "never plan a chapter as a comparison of the books" in t
-    assert "Each budget you set is a ceiling" in t
+    assert "A budget is your estimate, and the narration may run up to 20 percent under or over it" in t and "ceiling" not in t
     fmt = (prompting.PROMPTS / "rules_format.md").read_text(encoding="utf-8")
     assert "NOTE: one sentence for the owner" in prompting._format_section("outline", None)
     assert "NOTE lines" in fmt and "note: one short sentence" in prompting._format_section("script", None)
 
 
-def test_the_chapter_budget_is_a_ceiling_in_the_task_and_in_the_rules(tproj):
-    t = build_prompt("script", tproj, outline=make_outline(approved=True), chapters=["c02"])["text"]
-    assert "- c02 THE ROOM: at most 200 words (aim for 180 to 200)" in t and "about 200 words" not in t
-    assert "Each chapter's budget is a CEILING: do not go over it" in t and "Aim for 90 to 100 percent of it" in t
-    assert "comes to 400 words or fewer" in t
+def test_the_chapter_budget_is_a_window_in_the_task_and_in_the_rules(tproj):
+    o = make_outline(approved=True)                                  # c01 cold open 100, c02 the answer 200 (right before the closing), c03 closing 100
+    t = build_prompt("script", tproj, outline=o)["text"]
+    assert "- c01 COLD OPEN: about 100 words (80 to 120)" in t
+    assert "- c02 THE ROOM: at most 60 words" in t and "- c03 CLOSING: at most 40 words" in t     # the answer and the close keep their own limits
+    assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 20 percent under or over it" in t
+    assert "comes to about 400 words" in t and "{{" not in t and "aim for" not in t and "CEILING" not in t
+    o.chapters[2].role = "chapter"                                   # no closing: c02 is a body chapter
+    t = build_prompt("script", tproj, outline=o, chapters=["c02"])["text"]
+    assert "- c02 THE ROOM: about 200 words (160 to 240)" in t
+
+
+def test_the_budget_window_is_filled_in_both_prompts_and_no_placeholder_is_left(tproj):
+    for t in (build_prompt("outline", tproj)["text"], build_prompt("script", tproj, outline=make_outline(approved=True))["text"]):
+        assert "{{" not in t and "}}" not in t and "20 percent under or over" in t
+
+
+def test_the_window_of_each_kind_of_chapter():
+    from bti.script.prompting import word_range
+    o = make_outline()
+    cold, answer, closing = o.chapters
+    assert word_range(o, cold) == (80, 120)
+    cold.word_budget = 40
+    assert word_range(o, cold) == (60, 60)                           # clipped to the cold open's own limits, 60 to 145
+    cold.word_budget = 200
+    assert word_range(o, cold) == (145, 145)
+    assert word_range(o, answer) == (0, 60)                          # the answer: at most 60
+    answer.word_budget = 30
+    assert word_range(o, answer) == (0, 36)
+    assert word_range(o, closing) == (0, 40)                         # the closing: at most 40
+    closing.word_budget = 30
+    assert word_range(o, closing) == (0, 36)
+    closing.role = "chapter"
+    answer.word_budget = 250
+    assert word_range(o, answer) == (200, 300) and word_range(o, closing) == (24, 36)
 
 
 def test_one_sentence_limit_in_the_prompts_and_the_checks(tproj):
@@ -254,6 +284,6 @@ def test_requested_length_is_an_optional_outline_note(tproj):
     assert text.count("The owner asks for about 1450 words.") == 1
     o = make_outline()
     o.target_words = 2000
-    assert f"The whole narration comes to {o.budget_total} words" in build_prompt("script", tproj, outline=o)["text"]
+    assert f"The whole narration comes to about {o.budget_total} words" in build_prompt("script", tproj, outline=o)["text"]
     save_options(tproj, {"target_words": None})
     assert "The owner asks for about" not in build_prompt("outline", tproj)["text"]

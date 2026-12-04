@@ -87,8 +87,10 @@ def _mock_outline(user: str, retry: bool) -> str:
         facts.append(line)
     b0 = min(130, max(70, round(target * 0.06))) if target >= 700 else round(target * 0.10)
     rem = max(target - b0, 1)
-    weights = (0.13, 0.21, 0.22, 0.23, 0.21)
-    budgets = [b0] + [round(rem * w) for w in weights]
+    # the ground, two body chapters, the answer (at most 60 words) and the closing (at most 40): the answer and the closing keep their own limits
+    ground, answer, closing = round(rem * 0.13), min(60, round(rem * 0.23)), min(40, round(rem * 0.21))
+    body = max(rem - ground - answer - closing, 2)
+    budgets = [b0, ground, round(body * 0.21 / 0.43), body - round(body * 0.21 / 0.43), answer, closing]
     L = ["Here is the outline.", "", "```", "OUTLINE", "", f"THESIS: What is {title} really showing, and how much of it can the sources prove?", "",
          "HOOKS", f"h1: Look at the mirror on the back wall of {title}, and ask who is standing in it.",
          "h2: Most people call this a wedding portrait, but almost nothing in the room says so.",
@@ -138,7 +140,7 @@ def _cold_open_beats(budget: int, claims: list[str], bad: bool, factor: float, t
 
 
 def _chapter_beats(cid: str, title: str, budget: int, claims: list[str], bad: bool, factor: float = 1.0) -> list[str]:
-    """Beats that add up to `budget` words and never pass it (the budget is a ceiling); `factor` > 1 is a chapter that is too long."""
+    """Beats that add up to `budget` words and never pass it (inside the window of the budget, prompting.word_range); `factor` > 1 is a chapter that is too long."""
     out, words = [], 0
     pool = claims or ["The picture rewards a long look."]
     ceiling = budget * factor
@@ -159,6 +161,10 @@ def _chapter_beats(cid: str, title: str, budget: int, claims: list[str], bad: bo
     if bad and out:
         out[0] = "[PAUSE] **" + out[0] + "** <b>"
     return out
+
+
+MOCK_ANSWER = "The answer sits in the small mirror on the back wall, where two more figures stand in the glass. So the room keeps a meeting that someone saw."
+MOCK_CLOSE = "The two of them stand together in the quiet room, and the picture keeps that day."
 
 
 _ATTRIBUTION_REWRITES: tuple[tuple[str, str], ...] = (
@@ -200,6 +206,8 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
     title = (re.search(r"^Title:\s*(.+)$", user, re.M) or [0, "The Test Painting"])[1].strip()
     artist = (re.search(r"^Artist:\s*(.+)$", user, re.M) or [0, "A. Painter"])[1].strip()
     facts = {f.id: f for f in (o.facts if o else [])}
+    from ..prompting import answer_id
+    ending = {c.id for c in (o.chapters if o else []) if c.role == "closing"} | ({answer_id(o)} if o else set())
     out = ["Sure, here is the narration.", "", "HOOK OPTIONS", "1. Look at the mirror.", "2. A wedding?", "", "FINAL SCRIPT", ""]
     for c in (o.chapters if o else []):
         if c.id not in want:
@@ -208,9 +216,14 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
         long_ = (f"[mock:alwayslong {c.id}]" in user) or (not cut and any(f"[mock:{k} {c.id}]" in user for k in ("long", "cutbad", "cutfail")))
         claims = [_deattribute(facts[f].claim) for f in c.facts if f in facts]
         out.append(f"## {c.id} {c.title}")
-        beats = (_cold_open_beats(c.word_budget, claims, bad, 1.5 if long_ else 1.0, title, artist)
-                 if c.role == "cold_open"
-                 else _chapter_beats(c.id, c.title, c.word_budget, claims, bad, 1.5 if long_ else 1.0))
+        if c.role == "cold_open":
+            beats = _cold_open_beats(c.word_budget, claims, bad, 1.5 if long_ else 1.0, title, artist)
+        elif c.id in ending and not long_:          # the answer and the closing keep their own word limits (prompting.word_range)
+            beats = [MOCK_CLOSE if c.role == "closing" else MOCK_ANSWER]
+            if bad:
+                beats[0] = "[PAUSE] **" + beats[0] + "** <b>"
+        else:
+            beats = _chapter_beats(c.id, c.title, c.word_budget, claims, bad, 1.5 if long_ else 1.0)
         for k, t in enumerate(beats):
             fs = ", ".join(c.facts[k % max(1, len(c.facts)):][:2]) if c.facts else ""
             show = (c.show[k % len(c.show)] if c.show else "the whole painting")
@@ -236,11 +249,14 @@ def _mock_card(user: str) -> str:
     q = {"question": "Who are the two people standing in this room, and why were they painted?", "kind": "who",
          "answer_thing": "the two figures in the mirror", "answer_paragraphs": [first],
          "view": {"text": "The picture may record a promise made in front of witnesses.", "paragraphs": [second]},
-         "close_subject": "the couple", "close_thing": "their joined hands", "close_paragraphs": [second],
+         "close_subject": "the couple",
+         "close_view": {"text": "The room may have been painted to remember the day of a promise.", "paragraphs": [second]},
+         "close_look": "the two of them standing together",
          "needs": [{"fact": "The mirror shows two people who are not in front of us.", "paragraphs": [first]}],
          "ending": MOCK_ENDING, "follows": f"{first}: the book answers the question there", "same_subject": "yes: both are about the couple"}
     card = {"book_endings": [{"source": code, "last_paragraph": last, "kind": "a thing on the picture", "note": ""}],
-            "book_answers": [{"source": code, "question": q["question"], "paragraphs": [first], "open": False}],
+            "book_answers": [{"source": code, "question": q["question"], "paragraphs": [first], "open": False,
+                              "last_thought": "the picture keeps a meeting that someone saw"}],
             "questions": [q], "do_not_use": [{"paragraphs": [last], "why": "a side subject for every question listed"}]}
     return "```json\n" + _json.dumps(card, ensure_ascii=False, indent=1) + "\n```"
 

@@ -19,6 +19,7 @@ def good():
     # Keep test_validate's synthetic c01 (100 words across 4 beats of 25 words) satisfying the cold-open structure checks.
     n.chapters[0].beats[1].text = "But " + n.chapters[0].beats[1].text[5:]
     n.chapters[0].beats[-1].text = n.chapters[0].beats[-1].text[:-1] + "?"
+    n.chapters[1].beats[-1].facts = ["f02"]                         # every fact a chapter lists is told there
     return n, make_outline(approved=True)
 
 
@@ -68,9 +69,12 @@ def test_error_words_under_70_percent_and_warning_off_target():
     o = make_outline(approved=True)                                 # target 400
     n = make_narration((60, 120, 60))                               # 240 words = 60%
     assert "words_under" in codes(validate.validate_narration(n, o), "error")
-    n = make_narration((80, 160, 80))                               # 320 = 80%: no error, but off target
+    n = make_narration((76, 152, 76))                               # 304 = 76%: no error, but more than 20% off target
     iss = validate.validate_narration(n, o)
     assert "words_under" not in codes(iss, "error") and "words_off_target" in codes(iss, "warning")
+    assert next(i for i in iss if i["code"] == "words_off_target")["message"] == "304 words; the outline budgets 400 words (more than 20% away)."
+    n = make_narration((80, 160, 80))                               # 320 = 80%: inside the window
+    assert "words_off_target" not in codes(validate.validate_narration(n, o))
     n = make_narration((100, 200, 100))
     assert "words_off_target" not in codes(validate.validate_narration(n, o))
     n = make_narration((140, 280, 140))                             # 560 = 140%
@@ -88,14 +92,20 @@ def test_error_stale_outline_approval():
     assert "outline_missing" in codes(validate.validate_narration(n, None), "error")
 
 
-def test_warning_chapter_off_budget():
-    o = make_outline(approved=True)
+def test_warning_chapter_off_budget_only_for_body_chapters_outside_the_window():
+    o = make_outline(approved=True)                                  # c01 cold open, c02 the answer (right before the closing), c03 closing
+    n = make_narration((40, 100, 160))                               # far off every budget: the three have their own checks
+    assert "chapter_off_budget" not in codes(validate.validate_narration(n, o))
+    o.chapters[2].role = "chapter"                                   # no closing: c02 and c03 are body chapters
     n = make_narration((100, 100, 100))                              # c02 budget 200, has 100 = 50%
     iss = validate.validate_narration(n, o)
     w = [i for i in iss if i["code"] == "chapter_off_budget"]
     assert [i["chapter"] for i in w] == ["c02"]
-    n = make_narration((100, 240, 100))                              # +20% is inside +-30%
-    assert "chapter_off_budget" not in codes(validate.validate_narration(n, o))
+    assert w[0]["message"] == "Chapter c02 THE ROOM has 100 words; its budget is 200 (outside 160 to 240)."
+    for size in (160, 240):                                          # -20% and +20% are inside the window
+        assert "chapter_off_budget" not in codes(validate.validate_narration(make_narration((100, size, 100)), o))
+    for size in (156, 248):
+        assert "chapter_off_budget" in codes(validate.validate_narration(make_narration((100, size, 100)), o))
 
 
 def test_warning_beat_over_90_words():

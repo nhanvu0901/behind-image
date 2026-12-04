@@ -2,6 +2,7 @@
 asked again, a card refused twice), where it is kept and when it is stale, the outline job that makes it first or waits for it and never stops for it, the blocks
 the outline and the two last chapters of the narration receive, the two checks of the close, the routes, the state answer and the card started when a project
 is made. No real model is called."""
+import hashlib
 import json
 import re
 import threading
@@ -194,7 +195,9 @@ def test_the_outline_job_makes_the_card_first_and_gets_it_after_the_sources(pain
     assert user.rindex("=== SOURCE") < block < user.index("THE JOB")                       # after the sources, before the instructions
     card = EC.current(painted)
     q = card["questions"][0]
-    assert q["question"] in user and q["answer_thing"] in user and q["close_thing"] in user and q["ending"] in user
+    assert q["question"] in user and q["answer_thing"] in user and q["close_view"]["text"] in user and q["close_look"] in user and q["ending"] in user
+    assert (f"- The close: one last look at {q['close_subject']} as a whole ({q['close_look']}). The last sentence of the video is this view: "
+            f"{q['close_view']['text']} ({', '.join(q['close_view']['paragraphs'])})") in user
     assert "DO NOT USE IN THE ANSWER OR CLOSING" in user and card["do_not_use"][0]["paragraphs"][0] in user
     o = store.load_outline(painted)
     assert o.source["ending_card"]["brief_sha"] == EC.brief_sha(build_brief(painted))
@@ -498,3 +501,54 @@ def test_unscoped_card_is_stale_and_can_be_made_again(painted):
     assert EC.current(painted, brief) is None and EJ.needs_making(painted)
     assert outline_job(painted).state == "done"
     assert EC.state_of(painted)["state"] == "current"
+
+
+def test_the_close_of_a_card_is_a_view_of_the_whole_picture_and_a_last_look(painted):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    r = EC.parse_card(card_answer(painted), ids)
+    q = r.card["questions"][0]
+    assert q["close_view"]["text"] and q["close_view"]["paragraphs"] and q["close_look"] == "the two of them standing together"
+    assert "close_thing" not in q and "close_paragraphs" not in q                       # new cards never carry the old fields
+    assert r.card["book_answers"][0]["last_thought"] and r.card["book_answers"][0]["paragraphs"]
+    assert not {w["code"] for w in r.warnings} & {"card_close_no_view", "card_close_look_missing", "card_no_book_answers"}
+    bad = EC.parse_card(card_answer(painted, close_view={"text": "v", "paragraphs": ["PAY-77"]}), ids)
+    assert bad.card is None and any("PAY-77" in p and "question 1 close view" in p for p in bad.problems)   # its ids are cited like the view's
+    doc = json.loads(card_answer(painted, close_view=None, close_look=""))
+    doc["book_answers"] = []
+    kept = EC.parse_card(json.dumps(doc), ids)
+    assert kept.card is not None and kept.card["questions"][0]["close_view"] is None    # kept with warnings, never refused
+    msgs = {w["code"]: w["message"] for w in kept.warnings}
+    assert msgs["card_close_no_view"] == "The ending of question 1 has no view of the whole picture; the close will be one plain sentence of what is seen."
+    assert msgs["card_close_look_missing"] == "The ending of question 1 does not say what the last look shows."
+    assert msgs["card_no_book_answers"] == "The card does not say where each book answers its question."
+    del doc["book_answers"]
+    assert "card_no_book_answers" in {w["code"] for w in EC.parse_card(json.dumps(doc), ids).warnings}
+
+
+def test_the_close_line_the_prompts_get_with_and_without_a_view():
+    q = {"question": "Who?", "kind": "who", "answer_thing": "the mirror", "view": None, "needs": [], "ending": "e", "close_subject": "the couple",
+         "close_view": {"text": "The room keeps a promise.", "paragraphs": ["PAY-02"]}, "close_look": "the two of them standing together"}
+    lines = EC._entry_lines(q, "Question")
+    assert ("- The close: one last look at the couple as a whole (the two of them standing together). The last sentence of the video is this view: "
+            "The room keeps a promise. (PAY-02)") in lines
+    q["close_view"] = None
+    assert ("- The close: one plain sentence of what is seen of the couple as a whole (the two of them standing together); the sources give no view for it"
+            in EC._entry_lines(q, "Question"))
+    q["close_look"] = ""
+    assert "- The close: one plain sentence of what is seen of the couple as a whole; the sources give no view for it" in EC._entry_lines(q, "Question")
+    old = {"question": "Who?", "close_subject": "the couple", "close_thing": "their hands", "close_paragraphs": ["PAY-02"], "ending": "e"}    # a stored older card
+    assert any(x.startswith("- The close: one plain sentence") for x in EC._entry_lines(old, "Question"))
+
+
+def test_a_card_made_before_the_close_view_is_stale_and_made_again(painted):
+    brief = build_brief(painted)
+    old_sha = hashlib.sha1(("scoped ending card\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    assert EC.brief_sha(brief) != old_sha and EC.brief_sha(brief) == hashlib.sha1(("ending card: close view\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    card = json.loads(card_answer(painted))
+    for q in card["questions"]:
+        q.pop("close_view"), q.pop("close_look")
+        q.update(close_thing="their joined hands", close_paragraphs=["PAY-01"])
+    EC.store(KEY, old_sha, card, painted, model="mock", agent=None, warnings=[])
+    st = EC.state_of(painted)
+    assert st["state"] == "stale" and st["questions"]                                       # an older card is read without a crash
+    assert EC.render_for_outline(card) and EC.current(painted, brief) is None and EJ.needs_making(painted)

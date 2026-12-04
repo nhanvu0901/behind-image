@@ -408,7 +408,11 @@ HINTS.update({
     "ending_length": _t("no", "The answer and close are within the 70 to 100 word target."),
     "closing_no_view": _t("after_fix", "Keep a view of the whole picture for the closing."),
     "i_without_view": _t("after_fix", "This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I."),
-    "view_unused": _t("after_fix", "Say the listed view as I in a beat citing it, or remove it from the chapter."),
+    "view_unused": _t("after_fix", "Say the listed view once in a beat of that chapter that cites it, or remove it from the chapter's FACTS."),
+    # owner 2026-12-03: a listed fact is told; the video ends on the view kept for the close
+    "fact_untold": _t("after_fix", "Tell the listed fact in a beat of that chapter that cites it (the thing with what it is or meant), or remove it from the chapter's FACTS."),
+    "closing_extra_facts": _t("after_fix", "List one view in the closing's FACTS and nothing else; the closing returns to no object."),
+    "closing_last_not_view": _t("after_fix", "End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it."),
 })
 
 # worker pointseq: pointer word check.

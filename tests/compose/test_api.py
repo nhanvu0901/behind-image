@@ -15,6 +15,7 @@ def no_frame_render(monkeypatch):
 
 def valid_opening(visual):
     visual["moments"][0].update(show={"whole": True}, about=None, say=[])
+    visual["moments"][-1].update(show={"whole": True}, about=None, say=[])          # and the video ends on the whole painting (last_moment_not_whole)
     return visual
 
 

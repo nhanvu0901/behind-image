@@ -1,5 +1,5 @@
-"""The length of the narration binds: the budget of a chapter is a ceiling, and a chapter that comes out more than 10% over it is written again ONCE by the
-job itself, with a note that says how many words to cut. Bounded (one retry per chapter, a few chapters per job), visible (the chapter's line and the job's
+"""The length of the narration binds: the budget of a chapter is a guide with a window (20% under or over; the cold open, the answer and the closing keep
+their own limits), and a chapter that comes out over the top of its window is written again ONCE by the job itself, with a note that says how many words to cut. Bounded (one retry per chapter, a few chapters per job), visible (the chapter's line and the job's
 result), counted (one model call more each), and a retry that cannot be used leaves the first text and the warning."""
 import time
 
@@ -62,18 +62,19 @@ def test_a_normal_run_stays_under_every_budget_and_asks_for_no_cut(approved):
     assert j.state == "done" and "shortened" not in j.result and "shortened" not in j.public()["result"]
     assert not [c for c in mock_mod.CALLS if c["cut"]] and len(script_calls()) == 6          # one call per chapter, nothing more
     w, b = words_of(d), budgets_of(d)
-    assert all(w[c] <= b[c] for c in b) and all(w[c] >= 0.8 * b[c] for c in b if c not in ("c05", "c06"))                # the budget is a ceiling, and the chapters come near it
+    assert all(w[c] <= b[c] for c in b) and all(w[c] >= 0.8 * b[c] for c in b if c not in ("c05", "c06"))                # inside the window, and the chapters come near it
     assert all(c["attempts"] == 1 and c["message"] == "" for c in j.chapters)
     assert not [i for i in codes(d, "chapter_off_budget") if i["chapter"] not in ("c05", "c06")]
     assert bool(codes(d, "words_under")) == (sum(w.values()) < 0.7 * store.load_outline(d).budget_total)
 
 
-def test_the_prompt_of_the_first_call_states_the_budget_as_a_ceiling(approved):
+def test_the_prompt_of_the_first_call_states_the_budget_and_its_window(approved):
     jobs, d = approved
     narrate(jobs, d, chapters=["c02"])
     u = script_calls()[0]["user"]
     b = budgets_of(d)["c02"]
-    assert f"at most {b} words (aim for {round(b * 0.9)} to {b})" in u and "Each chapter's budget is a CEILING" in u and "none over 25" in u
+    assert f"- c02 THE GROUND: about {b} words ({round(b * 0.8)} to {round(b * 1.2)})" in u and "none over 25" in u
+    assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 20 percent under or over it" in u and "{{" not in u
 
 
 def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_how_many_words_to_cut(approved):
@@ -85,11 +86,12 @@ def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_h
     rec = j.result["shortened"]
     assert len(rec) == 1 and rec[0]["chapter"] == "c02" and rec[0]["kept"] == "rewrite"
     b = budgets_of(d)["c02"]
-    assert rec[0]["budget"] == b and rec[0]["words"] > b * (1 + generate.CUT_OVER_SHARE) and rec[0]["after"] <= b
+    top = round(b * 1.2)
+    assert rec[0]["budget"] == b and rec[0]["words"] > top and rec[0]["after"] <= b
     u = cuts[0]["user"]
     assert "Chapters to write now: c02" in u and CUT_MARK in u and RETRY_MARK not in u
-    assert f"It has {rec[0]['words']} words and the budget of this chapter is {b}" in u and f"at most {b} words" in u
-    assert f"{rec[0]['words'] - round(b * 0.95)} words fewer" in u                           # how many words to cut
+    assert f"It has {rec[0]['words']} words. The budget of this chapter is {b}, and it may run to {top} at most." in u
+    assert f"Write the chapter again with about {b} words: that is at least {rec[0]['words'] - top} words fewer." in u   # how many words to cut
     assert "## c02 THE GROUND" in u.split("Here is your previous answer:")[1] and ">> facts:" in u.split("Here is your previous answer:")[1]   # its own text, to be cut
     assert words_of(d)["c02"] == rec[0]["after"]                                             # the rewrite is what was saved
     c02 = next(c for c in j.chapters if c["id"] == "c02")
@@ -99,10 +101,21 @@ def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_h
     assert not [i for i in codes(d, "chapter_off_budget") if i["chapter"] not in ("c05", "c06")]
 
 
-def test_only_the_chapters_over_the_share_are_retried_and_the_share_is_ten_percent():
-    assert generate.CUT_OVER_SHARE == 0.10
-    assert not generate.over_budget(110, 100) and generate.over_budget(111, 100)
-    assert not generate.over_budget(500, 0) and not generate.over_budget(50, 100)             # no budget, or under it: never
+def test_only_the_chapters_over_the_top_of_their_window_are_retried_and_the_window_is_twenty_percent():
+    from bti.script.limits import BUDGET_WINDOW
+    from script_helpers import make_outline
+    assert not hasattr(generate, "CUT_OVER_SHARE") and BUDGET_WINDOW == 0.20
+    o = make_outline(True)
+    answer, closing = o.chapters[1], o.chapters[2]                                            # the chapter right before the closing is the answer
+    answer.word_budget = closing.word_budget = 100
+    assert generate.over_budget(61, o, answer) and not generate.over_budget(60, o, answer)    # the answer keeps its own limit: at most 60
+    assert generate.over_budget(41, o, closing) and not generate.over_budget(40, o, closing)  # the closing: at most 40
+    closing.role = "chapter"                                                                  # no closing: c02 and c03 are body chapters
+    body = o.chapters[1]
+    assert not generate.over_budget(120, o, body) and generate.over_budget(121, o, body)
+    assert not generate.over_budget(50, o, body)                                              # under it: never (the warning says so)
+    body.word_budget = 0
+    assert not generate.over_budget(500, o, body)                                             # no budget: never
 
 
 def test_at_most_a_few_chapters_per_job_get_the_second_call(approved, monkeypatch):
@@ -115,7 +128,7 @@ def test_at_most_a_few_chapters_per_job_get_the_second_call(approved, monkeypatc
     c04 = next(c for c in j.chapters if c["id"] == "c04")
     assert c04["attempts"] == 1 and c04["message"] == ""
     w, b = words_of(d), budgets_of(d)
-    assert w["c04"] > b["c04"] * 1.3 and codes(d, "chapter_off_budget") and [i["chapter"] for i in codes(d, "chapter_off_budget") if i["chapter"] not in ("c05", "c06")] == ["c04"]   # the warning stays
+    assert w["c04"] > b["c04"] * 1.2 and codes(d, "chapter_off_budget") and [i["chapter"] for i in codes(d, "chapter_off_budget") if i["chapter"] not in ("c05", "c06")] == ["c04"]   # the warning stays
 
 
 def test_a_retry_that_is_not_shorter_leaves_the_first_text_and_the_warning(approved):
@@ -182,7 +195,9 @@ def test_the_cut_note_is_in_the_prompt_builder_and_the_layout_is_the_models_own(
     ch = n.chapters[1]
     text = render_chapter(ch)
     assert text.startswith("## c02 THE ROOM") and ">> facts: f01 | show: the mirror" in text
-    note = cut_note(260, 200, ch)
-    assert note.startswith(CUT_MARK) and "It has 260 words and the budget of this chapter is 200" in note and "70 words fewer" in note and text in note
+    note = cut_note(260, 200, 240, ch)
+    assert note.startswith(CUT_MARK) and "It has 260 words. The budget of this chapter is 200, and it may run to 240 at most." in note
+    assert "Write the chapter again with about 200 words: that is at least 20 words fewer." in note and text in note
+    assert "every fact it cites and what each thing it names is or meant" in note
     p = build_prompt("script", tproj, outline=make_outline(True), chapters=["c02"], cut_message=note)["text"]
     assert p.rstrip().endswith("Write the answer again, complete, in the exact layout above.") and CUT_MARK in p and RETRY_MARK not in p

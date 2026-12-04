@@ -292,6 +292,10 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V9", mid, f"{mid}: show the whole painting in the first moment.",
                   code="first_moment_not_whole", args={"moment": mid},
                   fix="Show the whole painting in the first moment.")
+        if index == len(doc["moments"]) - 1 and show.get("whole") is not True:      # owner 2026-12-03: the video ends on the whole painting
+            issue("V9", mid, f"{mid}: show the whole painting in the last moment.",
+                  code="last_moment_not_whole", args={"moment": mid},
+                  fix="End the video on the whole painting: give the last moment the whole view; when its sentence names a detail, point at it there.")
         if picks is not None:
             refs = [show, *show.get('pair', [])]
             refs += [ref['else'] for ref in list(refs) if 'else' in ref]
@@ -337,7 +341,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     regions[show["region"]] += 1
             elif previous_show != show:
                 regions[show["region"]] += 1   # without the painting, only equal neighbours are one view
-        if "whole" in show:
+        if "whole" in show and 0 < index < len(doc["moments"]) - 1:      # the first and the last moment are the whole painting by rule
             issue("V9", mid, f"{mid}: whole painting view; verify it serves the narration.", level="review")
         if "map" in show and show["map"].get("picture") and show["map"]["picture"] not in assets:
             issue("V11", mid, f"{mid}: map picture must exist in the pool.")

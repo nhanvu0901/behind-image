@@ -9,7 +9,8 @@ import { issueText, cardJobErrorText } from '../../bti/editor/static/js/errmsg.j
 const VI = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
 const CARD = {
   questions: [{ question: 'Who are the two people?', kind: 'who', answer_thing: 'the mirror', answer_paragraphs: ['PAY-01'], view: { text: 'It may be a promise.', paragraphs: ['PAY-02'] },
-    close_subject: 'the couple', close_thing: 'their hands', close_paragraphs: ['PAY-02'], needs: [{ fact: 'The mirror shows two people.', paragraphs: ['PAY-01'] }],
+    close_subject: 'the couple', close_view: { text: 'The room keeps a promise.', paragraphs: ['PAY-03'] }, close_look: 'the two of them standing together',
+    needs: [{ fact: 'The mirror shows two people.', paragraphs: ['PAY-01'] }],
     ending: 'An ending of seventy words.', same_subject: 'yes' }],
   do_not_use: [{ paragraphs: ['PAY-09', 'HOD-03'], why: 'a caption' }],
 };
@@ -46,10 +47,31 @@ test('the dialog rows keep the English text of the card and the paragraph ids', 
   assert.equal(q.head, 'Câu hỏi 1 (là ai)');
   assert.equal(q.answerIds, 'PAY-01');
   assert.equal(q.view, 'It may be a promise.');
+  assert.equal(q.closeView, 'The room keeps a promise.');
+  assert.equal(q.closeViewIds, 'PAY-03');
+  assert.equal(q.closeLook, 'the two of them standing together');
+  assert.equal('closeThing' in q, false);
+  const none = cardRows({ questions: [{ question: 'q', close_view: null }] }).questions[0];
+  assert.equal(none.closeView, '');
+  assert.equal(none.closeLook, '');
+  const older = cardRows({ questions: [{ question: 'q', close_thing: 'their hands', close_paragraphs: ['PAY-02'] }] }).questions[0];       // a stored older card
+  assert.equal(older.closeView, '');
   assert.deepEqual(q.needs, [{ fact: 'The mirror shows two people.', ids: 'PAY-01' }]);
   assert.deepEqual(r.dnu, [{ ids: 'PAY-09, HOD-03', why: 'a caption', scope: 'ending' }]);
   assert.deepEqual(cardRows(null), { questions: [], dnu: [] });
   assert.equal(cardRows({ questions: [{ question: 'q', view: null }] }).questions[0].view, '');
+});
+
+test('the close is shown as the view of the whole picture and the last look, in Vietnamese labels', () => {
+  assert.equal(L.closeView, 'Ý kết (câu cuối của video)');
+  assert.equal(L.noCloseView, 'Sách không có nhận định về cả bức tranh.');
+  assert.equal(L.closeLook, 'Hình cuối');
+  assert.equal(L.closeThing, undefined);
+  for (const code of ['card_close_no_view', 'card_close_look_missing', 'card_no_book_answers']) {
+    assert.ok(L.warning[code], code);
+    assert.notEqual(warningText({ code }), L.warningOther, code);
+    assert.match(warningText({ code, message: 'English' }), VI, code);
+  }
 });
 
 test('warnings, toasts and failures are Vietnamese sentences, never the server text', () => {
@@ -65,7 +87,7 @@ test('warnings, toasts and failures are Vietnamese sentences, never the server t
 });
 
 test('the two checks of the close have a title and a sentence', () => {
-  for (const code of ['closing_on_do_not_use', 'close_on_do_not_use']) {
+  for (const code of ['closing_on_do_not_use', 'close_on_do_not_use', 'closing_extra_facts', 'closing_last_not_view', 'fact_untold']) {
     assert.ok(CODE[code], code);
     const t = issueText({ level: 'warning', code, message: 'English text', chapter: 'c07', fact: 'f12', paragraphs: ['PAY-30'], beat: 'b0040' }).text;
     assert.match(t, VI, code);

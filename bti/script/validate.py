@@ -10,7 +10,8 @@ from functools import lru_cache
 
 from . import cold_open, sourcenames
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
-from .limits import GROUND_TOLERANCE, SOFTENERS_PER_1000, WORDS_PER_THING
+from .limits import BUDGET_WINDOW, GROUND_TOLERANCE, SOFTENERS_PER_1000, WORDS_PER_THING
+from .prompting import is_body, word_range
 from .store import Narration, Outline, chapter_order_differs
 from .. import textfold
 
@@ -96,6 +97,9 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
     closing = next((c for c in o.chapters if c.role == "closing"), None)
     if views and closing and not views.intersection(closing.facts):
         out.append(issue("warning", "closing_no_view", "The closing has no view in its FACTS; keep one view for it.", chapter=closing.id))
+    if closing and len(set(closing.facts)) > 1:
+        n = len(set(closing.facts))
+        out.append(issue("warning", "closing_extra_facts", f"The closing lists {n} facts; keep one view and nothing else: the closing returns to no object.", chapter=closing.id))
     if closing:
         idx = o.chapters.index(closing)
         if closing.word_budget > 40:
@@ -355,11 +359,16 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
         ratio = st["words"] / target
         if ratio < 0.70:
             out.append(issue("error", "words_under", f"Only {st['words']} words, under 70% of the outline’s {target} words."))
-        elif abs(ratio - 1) > 0.15:
-            out.append(issue("warning", "words_off_target", f"{st['words']} words; the outline budgets {target} words (more than 15% away)."))
+        elif abs(ratio - 1) > BUDGET_WINDOW:
+            pct = round(BUDGET_WINDOW * 100)
+            out.append(issue("warning", "words_off_target", f"{st['words']} words; the outline budgets {target} words (more than {pct}% away)."))
     for ch in st["chapters"]:
-        if ch["budget"] and ch["id"] in have and ch["words"] and abs(ch["words"] / ch["budget"] - 1) > 0.30:
-            out.append(issue("warning", "chapter_off_budget", f"Chapter {ch['id']} {ch['title']} has {ch['words']} words; its budget is {ch['budget']} (more than 30% away).", chapter=ch["id"]))
+        oc = outline.chapter(ch["id"]) if outline else None
+        if not (oc and ch["budget"] and ch["id"] in have and ch["words"] and is_body(outline, oc)):
+            continue                            # the cold open, the answer and the closing have their own checks
+        lo, hi = word_range(outline, oc)
+        if not lo <= ch["words"] <= hi:
+            out.append(issue("warning", "chapter_off_budget", f"Chapter {ch['id']} {ch['title']} has {ch['words']} words; its budget is {ch['budget']} (outside {lo} to {hi}).", chapter=ch["id"]))
     co = cold_open.inspect(cold_open.find_cold_open(n, outline), brief)
     if co["present"]:
         cid = co["chapter"]
@@ -418,7 +427,8 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
 def blocking(issues: list[dict]) -> list[dict]:
     return [i for i in issues if i["level"] == "error"]
 
-# narrcheck: observational measures; these never block approval or automatic runs.
+# narrcheck: observational measures; these never block approval. An automatic run tolerates them, except `closing_last_not_view`, which stops it at the
+# narration gate (bti/auto_run/checks.py). The narration job's repair round writes a chapter again for most of these warnings (generate.run_narration).
 def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     from .stats import LEDGER_RE, WORD_RE, voice_counts
     rows = [(c, b, s) for c in n.chapters for b in c.beats for s in sentences(b.text)]
@@ -475,14 +485,24 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
                 if NON_CONCLUSION_RE.search(s):
                     add('i_concludes_nothing', c, b, s, 'Make the narrator’s I say something that reaches a conclusion.')
     if outline is not None:
+        claims = {f.id: f.claim for f in outline.facts}
         for chapter in outline.chapters:
-            used_views = set()
             narrated = n.chapter(chapter.id)
-            if narrated:
-                for b in narrated.beats:
-                    used_views.update(views.intersection(b.facts))
-            for fid in sorted(views.intersection(chapter.facts) - used_views):
-                out.append(issue('info', 'view_unused', f'View {fid} is listed in {chapter.id} but no beat there cites it.', fact=fid, chapter=chapter.id))
+            if chapter.role == 'closing' or not narrated or not narrated.beats:
+                continue                        # the closing's view is checked by closing_last_not_view below
+            cited = {fid for b in narrated.beats for fid in b.facts}
+            for fid in dict.fromkeys(f for f in chapter.facts if f not in cited and f in claims):
+                claim = claims[fid]
+                if fid in views:
+                    out.append(issue('warning', 'view_unused', f'{chapter.id}: view {fid} is listed for this chapter but no beat says it. Say it there once, in one sentence, as the opinion it is and at its author\'s own distance: "{claim}"', fact=fid, chapter=chapter.id))
+                else:
+                    out.append(issue('warning', 'fact_untold', f'{chapter.id}: fact {fid} is listed for this chapter but no beat cites it. Tell it there, the thing together with what it is or meant, or cite it in the beat that already tells it: "{claim}"', fact=fid, chapter=chapter.id))
+        closing = next((oc for oc in outline.chapters if oc.role == 'closing'), None)
+        c = n.chapter(closing.id) if closing else None
+        kept = [fid for fid in closing.facts if fid in views] if closing else []
+        if kept and c and c.beats and not set(kept).intersection(c.beats[-1].facts):
+            fid, claim = kept[0], claims.get(kept[0], '')
+            out.append(issue('warning', 'closing_last_not_view', f'{c.id}: the video must end on the view kept for the close ({fid}). Make it the last sentence, in a beat that cites it, and put nothing after it: "{claim}"', chapter=c.id, beat=c.beats[-1].id, fact=fid))
     # Match only the explicit forms; leave sentence-to-fact certainty mapping alone,
     # since a beat can contain multiple sentences and multiple cited facts.
     bookish = re.compile(r"\b(?:I\s+read\s+(?:this\b|[^.!?]+?\s+as\b)|my\s+reading|one\s+reads|I\s+interpret|I\s+would\s+argue|I['’]d\s+argue|I\s+contend|arguably|it\s+can\s+be\s+argued|in\s+my\s+reading)\b", re.I)

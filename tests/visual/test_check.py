@@ -16,7 +16,12 @@ def test_check_refuses_errors_but_reports_whole_without_refusal(tmp_path):
     assert {'V1', 'V2', 'V3', 'V6'} <= {i['rule'] for i in report['issues']}
     assert not report['ok']
     doc = valid()
-    doc['moments'][0].update(about=None, show={'whole': True})
+    first = doc['moments'][0]
+    first.update(about=None, show={'whole': True}, w1=4)
+    doc['moments'] = [first, {**first, 'id': 'm2', 'w0': 4, 'w1': 8}, {**first, 'id': 'm3', 'w0': 8, 'w1': 12}]    # a whole view in the middle is a review note
+    long = {"words": [{"w": w, "s": i * .8, "e": (i + 1) * .8} for i, w in enumerate(["A", "river", "flows", "towards", "Bruges", "and", "the", "sea", "under", "a", "grey", "sky."])],
+            "beats": [{"id": "b1", "w0": 0, "w1": 12}]}
+    (tmp_path / 'inputs/timing.json').write_text(json.dumps(long), encoding='utf-8')
     (tmp_path / 'out/visual.json').write_text(json.dumps(doc), encoding='utf-8')
     report = run_check(tmp_path)
     assert report['ok'] and any(i['rule'] == 'V9' for i in report['issues'])
