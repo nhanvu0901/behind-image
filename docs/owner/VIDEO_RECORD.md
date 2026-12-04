@@ -111,6 +111,26 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-04 (afternoon): Arnolfini, the line of the narration, the details back, all Opus 5.5 High
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (9:46, 80 shots). The 12-03 late night video was kept as
+  `eyck-the-arnolfini-portrait (03-12 late night).mp4`. Code `b1064af` (trial-line merged as `9109c45`: fact marks, two-question card,
+  the first-time reader, asides at most a third, details with a meaning always told, marks only where needed; then the fixes of the
+  run below). Owner: "yes deploy then gen me the first video with these new fix all with opus high in the step", "fix it I need it
+  run end to end", and the standing rule "from now on when error not related to the writting and logic of the pipeline then auto fix
+  it using codex".
+- Every step Opus 5.5 High, the ending card too (was Sonnet). Card Q1 "a wedding picture, or a portrait of a wife who was already
+  dead?"; Q2 "why so many costly things, yet nothing lordly?". Outline: the first one stopped on `disputed_no_conflict` (f15, the
+  1934 marriage-record idea) and was written again; 8 chapters, 68 facts. Narration 1,569 words (`Claude Render/arnolfini-2026-12-04/`),
+  the reader rewrote c03 to c05, final reader follows yes, asides 29%. Title "A Bride or a Wife Already Dead?".
+- Stops on the way, each fixed by Codex and deployed with the owner's "yes deploy": the run did not rewrite a narration made for an
+  older outline (`20ffddd`); `ground_told_again` stopped a short planned return of "no recorded children" at the turn (`7dbb421`);
+  the composer crashed on a pair with a wanted picture (`b1064af`).
+- Scorecard 14 of 18. Off target: one mark 32% of the frame; one borrowed picture without a name (the Rogier van der Weyden
+  Annunciation at 5:51); 2 lines name a thing not shown; 6 near-same neighbouring views. Review leftovers after two rounds, accepted by
+  the automatic run (the leftovers gate is allowed): m42 4:11 beads, m61 5:57 carved saint, m72 7:02 inside the mirror, m74 7:13 the
+  figure in blue: the camera drifts to the woman's face instead of arriving at the small thing (the same composer fault, given to
+  Codex as `facedrift`); m60 5:51 the Annunciation without its caption.
+
 ### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
   Code `07014c0` (prompts `291ca96`: the last sentence of the video is the view kept for the close and the last view
