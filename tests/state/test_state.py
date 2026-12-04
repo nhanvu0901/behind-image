@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from state_helpers import DEMO_SRC, PID, STAGES, action, build, ids, make_book_project, route_ok, wait_job
+from state_helpers import DEMO_SRC, PID, STAGES, action, approve_replacement_outline, build, ids, make_book_project, route_ok, wait_job
 
 SCRIPT_REDO = ["outline.generate", "outline.import", "narration.generate", "narration.import", "narration.ops"]
 PICKS_OPEN = ["picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.edit", "picks.ops"]
@@ -120,6 +120,50 @@ def test_costs_and_models_are_declared(at):
     c, pid, st = at("storyboard_approved")
     assert action(st, "voice.generate")["cost"] == {"kind": "machine_time", "about": "about 1 hour"}
     assert action(st, "export.start")["cost"] == {"kind": "machine_time", "about": "about 25 minutes"}
+
+
+@pytest.mark.parametrize("replace_chapter,locked,has_approval,has_source", [
+    (True, False, True, True),
+    (True, True, True, True),
+    (False, False, False, True),
+    (True, False, False, False),
+])
+def test_a_new_approved_outline_advances_narration_generation(at, replace_chapter, locked, has_approval, has_source):
+    from bti.script import store
+
+    c, pid, before = at("narration_approved")
+    assert before["approvals"]["narration"]["stands"]
+    project = c.root / pid
+    narration = store.load_narration(project)
+    if locked:
+        narration.chapters[0].beats[0].locked = True
+        store.save_narration(project, narration)
+        store.approve(project, "narration", narration.rev())
+    if not has_approval:
+        store.unapprove(project, "narration")
+    if not has_source:
+        narration = store.load_narration(project)
+        narration.source.pop("outline_sha1")
+        store.save_narration(project, narration)
+    approve_replacement_outline(c, pid, replace_chapter=replace_chapter)
+    after = c.get(f"/api/projects/{pid}/state").json()
+
+    generate = action(after, "narration.generate")
+    assert generate["advances"] is True
+    assert generate["body"] == ({"force": True} if locked else {})
+    assert action(after, "narration.approve")["advances"] is False
+
+
+def test_a_stale_title_advances_even_with_an_existing_storyboard(at):
+    from bti.title import store
+
+    c, pid, _ = at("drafted")
+    store.write_generated(c.root / pid, [{"text": "The Old Title"}], by="agent:mock",
+                          narration_rev_="old-narration", written={})
+    state = c.get(f"/api/projects/{pid}/state").json()
+
+    assert state["title"]["state"] == "stale"
+    assert action(state, "title.generate")["advances"] is True
 
 
 def test_export_cost_mentions_incremental_parts_when_parts_exist(at, tmp_path):
@@ -634,6 +678,45 @@ def test_stale_visual_script_and_music_against_new_timing_advance_in_state(at, t
     mctx = SimpleNamespace(sb_exists=True, sb_corrupt=False, d=p, has_timing=True,
                            actor=lambda role: "agent:mock", agent_busy=lambda kind: False)
     assert state_api.b_music_auto(mctx)["advances"] is True
+
+
+def test_maps_wait_for_a_visual_plan_covering_the_new_narration(at):
+    c, pid, st = at("picks_approved")
+    project = c.root / pid
+    shutil.copy(DEMO_SRC / "timing.json", project / "timing.json")
+    (project / "visual.json").write_text(json.dumps({"moments": [
+        {"line": "b9999", "show": {"map": {"places": ["Bruges", "Ghent"]}}},
+    ]}), encoding="utf-8")
+    path = f"/api/projects/{pid}"
+    assert c.put(path + "/pipeline-setting", json={"pipeline": "visual", "base_rev": st["pipeline"]["rev"]}).status_code == 200
+    rows = c.get(path + "/state").json()
+
+    assert action(rows, "visual.plan")["advances"] is True
+    assert action(rows, "visual.resolve_maps")["advances"] is False
+
+
+def test_music_from_earlier_voice_timing_advances_even_when_cues_still_fit(at, monkeypatch):
+    import os
+
+    from bti.music import library
+    from bti.script import store
+
+    c, pid, _ = at("drafted")
+    project = c.root / pid
+    monkeypatch.setattr(library, "index", lambda: {"rec1": {"duration": 120}})
+    music = project / "music.json"
+    music.write_text(json.dumps({"cues": [
+        {"recording": "rec1", "start": {"t": 0.0}, "end": {"t": 1.0}, "offset": 0.0,
+         "level": "normal", "fade_in": 0.0, "fade_out": 0.0, "role": "bed", "why": "Old music."},
+    ]}), encoding="utf-8")
+    store.write_json_atomic(project / "voice" / "voice.json", {"narration_rev": store.load_narration(project).rev()})
+    narration_time = (project / "script" / "narration.json").stat().st_mtime
+    os.utime(music, (narration_time - 60, narration_time - 60))
+
+    path = f"/api/projects/{pid}/state"
+    assert action(c.get(path).json(), "music.auto")["advances"] is True
+    os.utime(music, (narration_time + 60, narration_time + 60))
+    assert action(c.get(path).json(), "music.auto")["advances"] is False
 
 
 def test_visual_export_waits_for_review_owner_decision(at, monkeypatch):

@@ -328,6 +328,7 @@ class Ctx:
         self.outline = self.narration = None
         self.outline_rev = self.narration_rev = None
         self.outline_fresh = self.narration_ok = self.locked_beats = False
+        self.narration_other_outline = False
         self.picks = None
         self.picks_error: str | None = None
         self.picks_rev: str | None = None
@@ -444,7 +445,17 @@ def _load_script(c: Ctx) -> None:
     c.outline_rev = o.rev() if o is not None else None
     c.outline_fresh = bool(o is not None and o.approved_fresh())
     c.narration_rev = n.rev() if n is not None else None
-    c.narration_ok = bool(sstore.narration_approval(n, o)["approved"])
+    approval = sstore.narration_approval(n, o)
+    c.narration_ok = bool(approval["approved"])
+    if n is not None and c.outline_fresh and not c.narration_ok:
+        written_for = n.source.get("outline_sha1")
+        chapters = sstore.chapter_diff(n, o)
+        c.narration_other_outline = bool(
+            approval["reason"] == "outline_changed"
+            or (written_for and written_for != c.outline_rev)
+            or chapters["not_in_outline"]
+            or chapters["missing_in_narration"]
+        )
     c.locked_beats = bool(n is not None and any(b.locked for ch in n.chapters for b in ch.beats))
 
 
@@ -770,10 +781,10 @@ def b_narration_generate(c: Ctx):
         return None
     needs = ["documents_readable"] if c.script_error else ([] if c.outline_fresh else ["outline_approved"])
     needs += (["no_running_job"] if c.busy("script") else []) + _model_needs(c, "script.narration")
-    if c.locked_beats:
+    if c.locked_beats and not c.narration_other_outline:
         needs.append("locked_beats")
-    stale = c.src_stale["narration"] and not c.src_stale["outline"]                 # worker srcrefresh: after the outline, a narration of older text
-    return E(needs, {"force": True} if c.locked_beats else {}, advances=(c.narration is None or stale) and c.outline_fresh)
+    rewrite = c.narration is None or c.src_stale["narration"] or c.narration_other_outline
+    return E(needs, {"force": True} if c.locked_beats else {}, advances=rewrite and c.outline_fresh and not c.src_stale["outline"])
 
 
 def b_narration_import(c: Ctx):
@@ -797,7 +808,8 @@ def b_narration_approve(c: Ctx):
         needs = ["documents_readable"]
     else:
         needs = (["narration"] if c.narration is None else []) + ([] if c.outline_fresh else ["outline_approved"])
-    return E(needs, {"rev": c.narration_rev} if c.narration is not None else None, advances=not (c.src_stale["narration"] or c.src_stale["outline"]))      # worker srcrefresh
+    stale = c.src_stale["narration"] or c.src_stale["outline"] or c.narration_other_outline
+    return E(needs, {"rev": c.narration_rev} if c.narration is not None else None, advances=not stale)
 
 
 def b_title_generate(c: Ctx):
@@ -808,7 +820,8 @@ def b_title_generate(c: Ctx):
     if c.agent_busy("title"):
         needs.append("no_running_job")
     needs += _model_needs(c, "script.title")
-    return E(list(dict.fromkeys(needs)), {"note": None, "actor": c.actor("script.title")}, advances=c.title_state in ("none", "stale") and not c.sb_exists)
+    advances = c.title_state == "stale" or (c.title_state == "none" and not c.sb_exists)
+    return E(list(dict.fromkeys(needs)), {"note": None, "actor": c.actor("script.title")}, advances=advances)
 
 
 def b_title_set(c: Ctx):
@@ -839,6 +852,15 @@ def b_music_auto(c: Ctx):
             tm = Timing.load(c.d / "timing.json")
             duration = tm.resolve(sb["end"])
             validate_music(music_doc, idx, tm, duration, landmarks(sb, tm))
+            # Valid absolute-time cues can still belong to the previous narration.
+            from bti.voice.files import read_manifest
+            narration_rev = getattr(c, "narration_rev", None)
+            voice = read_manifest(c.d) if narration_rev else None
+            if voice and voice.get("narration_rev") == narration_rev:
+                music_time = (c.d / "music.json").stat().st_mtime_ns
+                narration_time = (sstore.script_dir(c.d) / "narration.json").stat().st_mtime_ns
+                timing_time = (c.d / "timing.json").stat().st_mtime_ns
+                has_document = music_time >= min(narration_time, timing_time)
         except MusicError:
             has_document = False
         except Exception:
@@ -847,7 +869,8 @@ def b_music_auto(c: Ctx):
     if c.agent_busy("title"):
         needs.append("no_running_job")
     needs += _model_needs(c, "music")
-    return E(needs, {"actor": c.actor("music")}, advances=has_library and not has_document)
+    advances = has_library and not has_document and not getattr(c, "sb_old_narration", False)
+    return E(needs, {"actor": c.actor("music")}, advances=advances)
 
 
 def b_music_set(c: Ctx):
@@ -925,6 +948,13 @@ def b_visual_resolve_maps(c: Ctx):
     if not visual or not list(maps.unresolved(visual, picks)):
         return None
     needs = ["no_running_job"] if c.agent_busy("picks") else []
+    narration = getattr(c, "narration", None)
+    if narration is not None:
+        if not c.narration_ok:
+            needs.append("narration_approved")
+        line_ids = {beat.id for chapter in narration.chapters for beat in chapter.beats}
+        if any(moment.get("line") not in line_ids for moment in visual.get("moments", [])):
+            needs.append("visual_script_valid")
     return E(needs, {"actor": c.actor("picks")}, advances=True)
 
 
@@ -934,6 +964,8 @@ def b_visual_plan(c: Ctx):
     needs = [] if c.narration_ok else ["narration_approved"]
     if not c.has_timing:
         needs.append("timing")
+    elif c.work("voice") == "stale":
+        needs.append("voice_done")
     if c.picks_error:
         needs.append("documents_readable")
     elif not c.picks_main:
@@ -1227,7 +1259,8 @@ def b_export_accept_leftovers(c: Ctx):
     from bti.visual.leftovers import wait_reason
     if not wait_reason(c.d):
         return None
-    return E([], {'base_rev': c.sb_rev, 'actor': c.actor('draft')}, advances=c.open("export") and c.work("export") != "done")
+    advances = c.open("export") and c.work("export") != "done" and not c.sb_old_narration
+    return E([], {'base_rev': c.sb_rev, 'actor': c.actor('draft')}, advances=advances)
 
 
 # c6auto: the actions of a person's own content or choice that are never taken by the automatic run (so they are not part of its cost)

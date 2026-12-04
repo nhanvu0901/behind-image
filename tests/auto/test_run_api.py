@@ -8,6 +8,7 @@ import pytest
 
 from bti.auto_run import checks, loop, reasons, runlog
 from run_helpers import (P, PID, STAGES, World, act, actions_of, finish_run, run_to_end, set_auto, start_run, state, wait_longjob)
+from state_helpers import approve_replacement_outline
 
 EXPECTED = {
     "new": (["outline.generate", "outline.approve", "narration.generate", "narration.approve", "voice.generate"], "nothing_to_do"),
@@ -39,6 +40,19 @@ def result_of(job: dict) -> dict:
 # --------------------------------------------------------------------------------------------------------------- from each stage
 def test_the_stages_are_the_ones_expected_here():
     assert set(EXPECTED) == set(STAGES)
+
+
+def test_the_run_writes_narration_again_for_a_new_approved_outline(client, world, saytwice_fake_writer):
+    world.build("narration_approved")
+    approve_replacement_outline(client)
+    set_auto(client, enabled=True)
+
+    _, run = run_to_end(client, until="script")
+
+    assert actions_of(run) == ["narration.generate", "narration.approve"], run["result"]
+    narration = client.get(P + "/narration").json()
+    assert narration["approved"]
+    assert narration["narration"]["source"]["outline_sha1"] == narration["outline_rev"]
 
 
 @pytest.mark.parametrize("stage", STAGES)

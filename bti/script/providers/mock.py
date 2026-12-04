@@ -205,6 +205,7 @@ def _deattribute(text: str) -> str:
 
 def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
     sec = user.split("THE APPROVED OUTLINE", 1)[-1].split("YOUR TASK", 1)[0]
+    sec = sec.split("\nTHE CHAPTERS ALREADY WRITTEN (context only;", 1)[0]
     from ..parse import parse_outline
     o = parse_outline(sec).outline
     m = re.search(r"Chapters to write now: ([\w, ]+)", user)
