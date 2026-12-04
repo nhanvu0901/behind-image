@@ -219,6 +219,19 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   narration merged to one home each; pointers and labels by the viewer's need; the review's `mark_unneeded`; a first-time reader
   (`prompts/reader.md`). Two work plans for the code: script stage (Codex) and visual stage (agy). Code not started.
 
+- **Owner (12-04):** the details the line left out (oranges, chandelier) "were actually left by the painter to interpret some kind of
+  Meaning ... Yes I want it to come back." Prompt `13a7738`: a thing the books give a meaning is always told, on the line where the
+  meaning fits a reading, otherwise as an aside.
+- **Code of A, B (reader, eyes) and C (12-04, branch `trial-line`, not deployed):** Codex `gpt-6.2-sol` high (script stage: fact
+  marks, one third, outline and narration gates, two-question card with material, the first-time reader that rewrites up to three
+  chapters once) and agy Gemini 4 Hydrogen High (`mark_unneeded`, the person guard by geometry). Tests on the server snapshot:
+  script 495, visual 220, compose 111, auto 338, output 84 passed; page 498.
+- **Text trial with the real code (12-04):** Arnolfini 1,429 words, 66 facts, oranges, shoes, beads, chandelier, carvings back;
+  Guernica 1,152 words, question "why no warplanes". The reader rewrote three chapters in each. Blind comparison with the current
+  code: the new one is more on point, easier to follow and the one to watch in 4 of 4. Words beside the answer about 50% (Arnolfini)
+  and 45% (Guernica) against 61 to 75% now. Left: the reader also flags the close as "adds nothing" (noise); Guernica's soldier
+  chapter is still a tour stop after its rewrite. Files: Desktop "Claude Render/trial-A/ma-that".
+
 ### 2026-12-03 (evening): Arnolfini, details back in the body, labels for named things, version A (Opus viewer)
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 opus viewer).mp4` (10:46, exported 18:13); the
   03:54 video kept as "(03-12 early)". Code `f9f07d2` (fixes5 merge `3664123`, plus `3fa1039` cold-open view measured
