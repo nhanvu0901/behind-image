@@ -328,3 +328,60 @@ def test_preexisting_fallback_does_not_become_a_review_finding():
     ]}, lambda ids, _: {'changed': []} if ids == ['m2'] else (_ for _ in ()).throw(AssertionError(ids)))
     assert [item['shot'] for item in result['standing']] == ['s2']
     assert result['pictures_not_found'] == [{'want': 'w1', 'moment': 'm1', 'search': 'Bruges', 'shot': 's1'}]
+
+
+def test_mark_unneeded_accepted_repaired_and_leftover_as_review_mark_unneeded():
+    rows = [{**row('s1', 'm1', 'two joined hands'), 'pictures_not_found': [{'want': 'w1', 'moment': 'm1', 'search': 'Bruges'}]}]
+    edits = []
+    def review(ids):
+        return {'shots': [{'id': 's1', 'problems': [{'code': 'mark_unneeded', 'detail': 'Vòng tròn thừa ở đôi tay.'}]}]}
+    def edit(ids, instruction):
+        edits.append((ids, instruction))
+        return {'changed': ['s1'], 'missing': {}}
+    result = review_and_repair(lambda: rows, review, edit)
+    assert len(edits) == 2 and edits[0][0] == ['m1']
+    assert 'Dấu chỉ không cần thiết' in edits[0][1] and 'Vòng tròn thừa ở đôi tay.' in edits[0][1]
+    assert result['standing'][0]['code'] == 'mark_unneeded'
+    assert result['warnings'][0]['code'] == 'review_mark_unneeded'
+
+
+def test_prepare_sheets_lists_drawn_marks_in_shots_json(tmp_path):
+    import numpy as np
+    from bti.visual.review import prepare_sheets
+    words = [
+        {'w': 'Look', 's': 0.0, 'e': 0.4},
+        {'w': 'at', 's': 0.4, 'e': 0.7},
+        {'w': 'candle,', 's': 0.7, 'e': 1.2},
+        {'w': 'mirror', 's': 1.2, 'e': 1.8},
+        {'w': 'and', 's': 1.8, 'e': 2.1},
+        {'w': 'window.', 's': 2.1, 'e': 2.8},
+    ]
+    overlays = [
+        {'technique': 'AN-01', '_t0': 0.6, '_t1': 1.5, 'params': {'at': 'CANDLE'}},
+        {'technique': 'X-HI-01', '_t0': 1.1, '_t1': 2.0, 'params': {'at': 'MIRROR'}},
+        {'technique': 'KEY-01', '_t0': 1.2, '_t1': 2.8, 'params': {
+            'labels': [{'ref': 'MIRROR', 'text': 'Convex mirror', 'at': 0.0},
+                       {'ref': 'WINDOW', 'text': 'Glass window', 'at': 0.9}]}},
+    ]
+    class Project:
+        def timing(self):
+            return {'words': words}
+        def resolve(self):
+            return {'shots': [{'id': 's1', 'moment': 'm1', '_t0': 0.0, '_t1': 3.0, 'overlays': overlays}]}
+        def frame_at(self, t, width):
+            return np.zeros((360, 640, 3), dtype=np.uint8)
+    visual = {
+        'moments': [{'id': 'm1', 'w0': 0, 'w1': 6, 'say': [
+            {'point': [{'region': 'CANDLE', 'word': 2}, {'region': 'MIRROR', 'word': 3}]},
+            {'labels': [{'region': 'MIRROR', 'text': 'Convex mirror', 'word': 3},
+                        {'region': 'WINDOW', 'text': 'Glass window', 'word': 5}]},
+        ]}],
+        'cast': [],
+    }
+    rows, _ = prepare_sheets(Project(), visual, {}, tmp_path)
+    assert rows[0]['marks'] == [
+        {'kind': 'ring', 'region': 'CANDLE', 'word': 'candle,'},
+        {'kind': 'dim', 'region': 'MIRROR', 'word': 'mirror'},
+        {'kind': 'label', 'region': 'MIRROR', 'text': 'Convex mirror', 'word': 'mirror'},
+        {'kind': 'label', 'region': 'WINDOW', 'text': 'Glass window', 'word': 'window.'},
+    ]

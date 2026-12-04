@@ -29,17 +29,24 @@ def test_late_pointer_uses_early_allowance_before_extending_cut():
     assert starts == [9.8] and end == 11.3
 
 
-def test_named_hand_is_person_even_if_cast_only_names_figure():
+def test_person_mark_guard_ignores_region_names_and_protects_cast_head_geometry():
     from bti.compose.composer import _mark_is_person
-    regions = {"WOMAN_FIGURE": {"x": 500, "y": 500, "rx": 200, "ry": 300},
-               "WOMAN_HAND": {"x": 500, "y": 500, "rx": 10, "ry": 10}}
-    cast = [{"kind": "person", "shown_by": [{"region": "WOMAN_FIGURE"}]}]
-    assert _mark_is_person("WOMAN_HAND", cast, regions)
-
-
-def test_named_person_part_is_protected_even_without_cast_entry():
-    from bti.compose.composer import _mark_is_person
-    assert _mark_is_person("WOMAN_HAND", [], {"WOMAN_HAND": {"x": 1, "y": 1, "rx": 1, "ry": 1}})
+    regions = {
+        "WOMAN_HEAD": {"x": 500, "y": 200, "rx": 60, "ry": 80},
+        "HEAD_DETAIL": {"x": 500, "y": 200, "rx": 10, "ry": 10},
+        "woman_hand": {"x": 500, "y": 500, "rx": 10, "ry": 10},
+        "FINGERS_REST": {"x": 500, "y": 500, "rx": 10, "ry": 10},
+    }
+    cast = [{"kind": "person", "shown_by": [{"region": "WOMAN_HEAD"}]}]
+    assert _mark_is_person("HEAD_DETAIL", cast, regions)
+    assert _mark_is_person("woman_hand", cast, regions) is False
+    assert _mark_is_person("FINGERS_REST", cast, regions) is False
+    assert _mark_is_person("woman_hand", [], regions) is False
+    assert _mark_is_person("FINGERS_REST", [], regions) is False
+    figure_cast = [{"kind": "person", "shown_by": [{"region": "WOMAN_FIGURE"}]}]
+    regions["WOMAN_FIGURE"] = {"x": 500, "y": 500, "rx": 200, "ry": 300}
+    assert _mark_is_person("woman_hand", figure_cast, regions) is True
+    assert _mark_is_person("FINGERS_REST", figure_cast, regions) is True
 
 
 def test_tall_narrow_bed_counts_as_full_by_the_size_threshold():
