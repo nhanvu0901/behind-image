@@ -5,19 +5,26 @@ import re
 
 
 def point_is_person(region: str, cast: list, regions: dict) -> bool:
-    """A point target is a person when its region is or lies inside a person's region."""
+    """A point target is a person when its region is or lies mostly inside a cast person's region."""
     from bti.engine.viewchecks import region_point_box
     target = region_point_box(regions.get(region))
+    target_area = (target[2] - target[0]) * (target[3] - target[1]) if target else 0.0
     for member in cast:
-        if member.get("kind") != "person":
+        if not isinstance(member, dict) or member.get("kind") != "person":
             continue
-        for where in member.get("shown_by", []):
+        for where in member.get("shown_by") or []:
+            if not isinstance(where, dict):
+                continue
             name = where.get("region")
             if name == region:
                 return True
+            if not name:
+                continue
             outer = region_point_box(regions.get(name))
-            if target and outer and outer[0] <= target[0] <= target[2] <= outer[2] and outer[1] <= target[1] <= target[3] <= outer[3]:
-                return True
+            if target and outer and target_area > 0:
+                overlap = max(0.0, min(target[2], outer[2]) - max(target[0], outer[0])) * max(0.0, min(target[3], outer[3]) - max(target[1], outer[1]))
+                if overlap > target_area / 2:
+                    return True
     return False
 
 

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_warning
 
-VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless'}
+VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless',
+                      'mark_unneeded': 'review_mark_unneeded'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
 
 def canonical_code(code):
@@ -15,7 +16,8 @@ LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
           'text_wrong': 'Chữ trên hình không đúng',
           'context_missing': 'Thiếu thông tin để theo dõi',
           'picture_repeated': 'Hình lặp lại không có lý do',
-          'camera_restless': 'Máy quay chuyển động không hợp lý'}
+          'camera_restless': 'Máy quay chuyển động không hợp lý',
+          'mark_unneeded': 'Dấu chỉ không cần thiết'}
 
 
 def review_and_repair(rows_now, review, edit):
@@ -282,6 +284,78 @@ def camera_line(keys, previous=None, size=None):
     return '; '.join(parts)
 
 
+def _shot_marks(shot, covered, words):
+    """List marks drawn on `shot` (`ring`, `dim`, `label`) with region, label text, and spoken word."""
+    point_words = []
+    label_words = []
+    for m in covered:
+        for intent in m.get('say') or []:
+            if not isinstance(intent, dict):
+                continue
+            for pt in intent.get('point') or []:
+                if isinstance(pt, dict) and isinstance(pt.get('region'), str) and isinstance(pt.get('word'), int) and 0 <= pt['word'] < len(words):
+                    point_words.append([pt['region'], pt['word'], False])
+            for lb in intent.get('labels') or []:
+                if isinstance(lb, dict) and isinstance(lb.get('region'), str) and isinstance(lb.get('word'), int) and 0 <= lb['word'] < len(words):
+                    label_words.append([lb['region'], lb.get('text'), lb['word'], False])
+
+    def _word_at(t):
+        if not isinstance(t, (int, float)) or not words:
+            return None
+        for w in words:
+            s, e = w.get('s'), w.get('e')
+            if isinstance(s, (int, float)) and isinstance(e, (int, float)) and s <= t < e:
+                return w.get('w')
+        best = min((w for w in words if isinstance(w.get('s'), (int, float))),
+                   key=lambda w: abs(float(w['s']) - t), default=None)
+        return best.get('w') if best else None
+
+    def _take_point_word(region, t):
+        candidates = [entry for entry in point_words if not entry[2] and entry[0] == region]
+        if candidates:
+            chosen = (min(candidates, key=lambda e: abs(float(words[e[1]]['s']) - t))
+                      if isinstance(t, (int, float)) and isinstance(words[candidates[0][1]].get('s'), (int, float))
+                      else candidates[0])
+            chosen[2] = True
+            return words[chosen[1]].get('w')
+        return _word_at(t)
+
+    def _take_label_word(region, text, t):
+        candidates = [entry for entry in label_words if not entry[3] and entry[0] == region and entry[1] == text]
+        if not candidates:
+            candidates = [entry for entry in label_words if not entry[3] and entry[0] == region]
+        if candidates:
+            chosen = candidates[0]
+            chosen[3] = True
+            return words[chosen[2]].get('w')
+        return _word_at(t)
+
+    out = []
+    for ov in shot.get('overlays') or []:
+        if not isinstance(ov, dict):
+            continue
+        tid = ov.get('technique')
+        params = ov.get('params') or {}
+        if tid == 'AN-01':
+            at = params.get('at')
+            region = at if isinstance(at, str) else None
+            out.append({'kind': 'ring', 'region': region, 'word': _take_point_word(region, ov.get('_t0'))})
+        elif tid in ('HI-01', 'X-HI-01'):
+            at = params.get('at')
+            region = at if isinstance(at, str) else None
+            out.append({'kind': 'dim', 'region': region, 'word': _take_point_word(region, ov.get('_t0'))})
+        elif tid == 'KEY-01':
+            ov_t0 = ov.get('_t0')
+            for lb in params.get('labels') or []:
+                if not isinstance(lb, dict):
+                    continue
+                region = lb.get('ref') if isinstance(lb.get('ref'), str) else None
+                text = lb.get('text')
+                t = (float(ov_t0) + float(lb.get('at') or 0.0)) if isinstance(ov_t0, (int, float)) else None
+                out.append({'kind': 'label', 'region': region, 'text': text, 'word': _take_label_word(region, text, t)})
+    return out
+
+
 def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancelled=lambda: False):
     """Render three movement frames and an additional frame for each named moment."""
     from pathlib import Path
@@ -397,6 +471,7 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         rows.append({'camera': camera, 'id': sid, 'number': shot_frames[0]['number'], 'moment': shot.get('moment'),
                      'moments': covered_ids, 'start': t0, 'end': t1,
                      'words': spoken, 'about': about.get('name'), 'why': moment.get('why'),
+                     'marks': _shot_marks(shot, covered, words),
                      'pictures_not_found': _missing_fallbacks(visual, covered), 'compose_notes': [n for n in notes if n.get('moment') in note_mids],
                      'frames': shot_frames})
     for number, held in enumerate(sheets, start=1):
@@ -414,7 +489,7 @@ def write_review_workspace(root, rows):
     from bti.visual.workspace import REPO
     root = Path(root); root.mkdir(parents=True, exist_ok=True); (root / 'out').mkdir(exist_ok=True)
     template = REPO / 'skills/visual_plan/REVIEW.template.md'
-    task = template.read_text(encoding='utf-8') if template.exists() else ('Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, one id and problems list per shot, at most one finding per shot. Codes: picture_mismatch, named_not_seen, text_wrong, context_missing, picture_repeated, camera_restless. Details in Vietnamese.')
+    task = template.read_text(encoding='utf-8') if template.exists() else ('Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, one id and problems list per shot, at most one finding per shot. Codes: picture_mismatch, named_not_seen, text_wrong, context_missing, picture_repeated, mark_unneeded, camera_restless. Details in Vietnamese.')
     task += '\nIf a shot lists pictures_not_found, its recorded fallback is expected. Check other visible faults as usual.\n'
     (root / 'TASK.md').write_text(task, encoding='utf-8')
     (root / 'shots.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')
