@@ -1,4 +1,5 @@
 import json
+import re
 import time
 
 import httpx
@@ -102,6 +103,17 @@ def test_a_clean_outline_makes_one_call(tproj):
     j = outline_job_with(tproj, [good])
     assert j.state == "done" and j.chapters[0]["attempts"] == 1 and "repaired" not in j.result
     assert len(mock_mod.CALLS) == 1
+
+
+def test_outline_line_errors_reach_the_existing_second_attempt(tproj):
+    good, _ = outline_answers(tproj)
+    marked = re.sub(r"^(f\d+) \| ", r"\1 | step | ", good, flags=re.M)
+    missing = marked.replace("f03 | step |", "f03 |", 1)
+    j = outline_job_with(tproj, [missing, marked])
+    assert j.state == "done" and j.result["repaired"]
+    assert len(mock_mod.CALLS) == 2
+    assert "Fact f03 does not say what it does for the question." in mock_mod.CALLS[1]["user"]
+    assert all(f.does == "step" for f in store.load_outline(tproj).facts)
 
 
 def test_a_second_outline_that_keeps_the_error_is_saved_with_its_error(tproj):

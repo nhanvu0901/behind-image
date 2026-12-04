@@ -14,6 +14,7 @@ from bti.script.stats import minutes, WPS_DEFAULT
 
 ROLE_WORD = {"cold_open": "mở đầu", "ground": "Nền", "chapter": "chương", "closing": "kết"}
 CERTAINTY_WORD = {"established": "chắc chắn", "likely": "có thể đúng", "disputed": "còn tranh cãi", "view": "nhận định của tác giả"}
+FACT_MARK_WORD = {"ground": "nền", "step": "bước", "other": "phía kia", "aside": "bên lề", "background": "bối cảnh"}
 
 
 def show_words(show: list, details: dict[str, str]) -> str:
@@ -75,7 +76,10 @@ def outline_md(f, details: dict[str, str], wps: float = WPS_DEFAULT) -> str:
         claim = words.md_cell(x.claim)
         if x.conflict:
             claim += " (mâu thuẫn: %s)" % words.md_cell(x.conflict)
-        L.append("| `%s` | %s | %s | %s |" % (x.id, claim, words.md_cell(", ".join(x.sources)), CERTAINTY_WORD.get(x.certainty, x.certainty)))
+        certainty = CERTAINTY_WORD.get(x.certainty, x.certainty)
+        if x.does in FACT_MARK_WORD:
+            certainty += " · " + FACT_MARK_WORD[x.does]
+        L.append("| `%s` | %s | %s | %s |" % (x.id, claim, words.md_cell(", ".join(x.sources)), certainty))
     used = {fid for c in o.chapters for fid in c.facts}
     unused = [x.id for x in o.facts if x.id not in used]
     if unused:

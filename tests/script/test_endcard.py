@@ -94,10 +94,11 @@ def test_a_good_card_is_kept_per_painting_with_the_hash_of_its_brief(painted, tm
     assert doc["schema"] == EC.SCHEMA and doc["artwork_key"] == KEY and len(doc["cards"]) == 1
     entry = doc["cards"][0]
     assert entry["brief_sha"] == EC.brief_sha(brief) and entry["model"] == "mock" and entry["project"] == painted.name
-    assert len(entry["card"]["questions"]) == 1 and entry["card"]["do_not_use"]
+    assert len(entry["card"]["questions"]) == 2 and entry["card"]["do_not_use"]
+    assert all(q["material"] for q in entry["card"]["questions"])
     st = EC.state_of(painted)
-    assert st["state"] == "current" and st["questions"] == [entry["card"]["questions"][0]["question"]]
-    assert j.result["questions"] == 1 and j.chapters[0]["id"] == EJ.ROW and j.chapters[0]["state"] == "done"
+    assert st["state"] == "current" and st["questions"] == [q["question"] for q in entry["card"]["questions"]]
+    assert j.result["questions"] == 2 and j.chapters[0]["id"] == EJ.ROW and j.chapters[0]["state"] == "done"
     # the prompt is prompts/ending_card.md with the SAME source block as the outline's (the same paragraph ids)
     user = mock_mod.CALLS[-1]["user"]
     assert render_brief(brief) in user and "{{" not in user and "ANSWER WITH ONE JSON OBJECT" in user
@@ -131,7 +132,7 @@ def test_a_card_refused_twice_is_recorded_and_the_outline_goes_on_without_one(pa
 
 
 @pytest.mark.parametrize("change, problem", [
-    ({"questions": []}, "1 to 3 questions"),
+    ({"questions": []}, "1 to 2 questions"),
     ({"questions": "x"}, "must be a list"),
     ({"do_not_use": [{"paragraphs": ["ZZZ-01"], "why": "x"}]}, "ZZZ-01"),
 ])
@@ -142,11 +143,11 @@ def test_the_checks_of_a_card(painted, change, problem):
     assert r.card is None and any(problem in p for p in r.problems), r.problems
 
 
-def test_four_questions_a_long_ending_and_a_view_with_a_bad_id_are_refused(painted):
+def test_three_questions_a_long_ending_and_a_view_with_a_bad_id_are_refused(painted):
     ids = set(build_brief(painted)["paragraph_ids"])
     card = json.loads(card_answer(painted))
-    card["questions"] = card["questions"] * 4
-    assert any("1 to 3" in p for p in EC.parse_card(json.dumps(card), ids).problems)
+    card["questions"].append(card["questions"][0])
+    assert any("1 to 2" in p for p in EC.parse_card(json.dumps(card), ids).problems)
     long = card_answer(painted, ending=" ".join(["word"] * 120) + ".")
     assert any("120 words" in p for p in EC.parse_card(long, ids).problems)
     view = card_answer(painted, view={"text": "v", "paragraphs": ["PAY-77"]}, follows="PAY-78 and why")
@@ -290,6 +291,8 @@ def test_only_the_answer_and_the_closing_chapters_get_the_card(painted):
     assert j.state == "done", j.error
     seen = {}
     for c in mock_mod.CALLS:
+        if not c["user"].startswith("PHASE: script"):
+            continue
         cid = re.search(r"Chapters to write now: ([\w, ]+)", c["user"]).group(1)
         seen.setdefault(cid, set()).add("THE ENDING CARD (for" in c["user"])
     assert seen[ans] == {True} and seen[clo] == {True}
@@ -385,7 +388,7 @@ def test_the_routes_and_the_state_answer(client, tproj):
     card_act = next(x for x in st["next_actions"] if x["id"] == "ending_card.generate")
     assert st["ending_card"]["state"] == "current" and card_act["ready"] and not card_act["advances"]
     from bti.cli.render import card_line
-    assert card_line(st).startswith("ending card: current (1 question")
+    assert card_line(st).startswith("ending card: current (2 questions")
 
 
 def test_a_card_refused_does_not_advance_and_the_state_says_so(client, painted):
@@ -543,7 +546,7 @@ def test_the_close_line_the_prompts_get_with_and_without_a_view():
 def test_a_card_made_before_the_close_view_is_stale_and_made_again(painted):
     brief = build_brief(painted)
     old_sha = hashlib.sha1(("scoped ending card\n" + render_brief(brief)).encode("utf-8")).hexdigest()
-    assert EC.brief_sha(brief) != old_sha and EC.brief_sha(brief) == hashlib.sha1(("ending card: close view\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    assert EC.brief_sha(brief) != old_sha
     card = json.loads(card_answer(painted))
     for q in card["questions"]:
         q.pop("close_view"), q.pop("close_look")
@@ -552,3 +555,30 @@ def test_a_card_made_before_the_close_view_is_stale_and_made_again(painted):
     st = EC.state_of(painted)
     assert st["state"] == "stale" and st["questions"]                                       # an older card is read without a crash
     assert EC.render_for_outline(card) and EC.current(painted, brief) is None and EJ.needs_making(painted)
+
+
+def test_material_keeps_only_known_paragraphs_and_is_only_for_the_outline(painted):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    known = sorted(ids)[:2]
+    parsed = EC.parse_card(card_answer(painted, material=[known[0], "PAY-99", known[1]]), ids)
+    assert parsed.card["questions"][0]["material"] == known
+    line = "- The paragraphs that help to answer it: " + ", ".join(known)
+    assert line in EC.render_for_outline(parsed.card)
+    assert line not in EC.render_for_narration(parsed.card, "", "c05", "c06")
+
+
+def test_three_question_card_without_material_is_readable_but_replaced(painted):
+    brief = build_brief(painted)
+    old_sha = hashlib.sha1(("ending card: close view\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    card = json.loads(card_answer(painted))
+    card["questions"].append(dict(card["questions"][0]))
+    for q in card["questions"]:
+        q.pop("material", None)
+    EC.store(KEY, old_sha, card, painted, model="mock", agent=None, warnings=[])
+    assert EC.lookup(KEY, old_sha, painted)["card"] == card
+    assert EC.state_of(painted)["state"] == "stale"
+    assert EC.current(painted, brief) is None
+    assert "Question 3" in EC.render_for_outline(card)
+    j = outline_job(painted)
+    assert j.state == "done", j.error
+    assert len(EC.current(painted, brief)["questions"]) == 2

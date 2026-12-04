@@ -8,11 +8,11 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from . import cold_open, sourcenames
+from . import cold_open, reader, sourcenames
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
-from .limits import BUDGET_WINDOW, GROUND_TOLERANCE, SOFTENERS_PER_1000, WORDS_PER_THING
+from .limits import BUDGET_WINDOW, GROUND_TOLERANCE, OFF_LINE_MAX, OFF_LINE_TOLERANCE, SOFTENERS_PER_1000, WORDS_PER_THING
 from .prompting import is_body, word_range
-from .store import Narration, Outline, chapter_order_differs
+from .store import FACT_MARKS, Narration, Outline, chapter_order_differs
 from .. import textfold
 
 MARKUP = [
@@ -41,6 +41,7 @@ NON_CONCLUSIONS = (
 NON_CONCLUSION_RE = re.compile(r"\b(?:" + "|".join(NON_CONCLUSIONS) + r")\b", re.I)
 
 SPOKEN_CHARS = re.compile(r"[;:()—–…]|\.\.\.")
+OFF_LINE_MARKS = {"aside", "background"}
 
 
 def issue(level: str, code: str, message: str, **where) -> dict:
@@ -52,6 +53,66 @@ def markup_in(text: str) -> str | None:
         if rx.search(text):
             return label
     return None
+
+
+def _outline_line_issues(o: Outline) -> list[dict]:
+    marks = {f.id: f.does for f in o.facts}
+    ground = {fid for c in o.chapters if c.role in ("cold_open", "ground") for fid in c.facts}
+    out = []
+    for f in o.facts:
+        if not f.does:
+            out.append(issue("error", "fact_no_mark",
+                             f"Fact {f.id} does not say what it does for the question. Give every fact line its second part: ground, step, other, aside or background.",
+                             fact=f.id))
+        elif f.does == "ground" and f.id not in ground:
+            out.append(issue("warning", "ground_mark_elsewhere",
+                             f"Fact {f.id} is marked ground, but the ground chapter does not list it.", fact=f.id))
+
+    off_line_words = []
+    for c in o.chapters:
+        chapter_marks = [marks.get(fid, "") for fid in set(c.facts)]
+        if c.role == "chapter" and not {"step", "other"}.intersection(chapter_marks):
+            out.append(issue("error", "chapter_no_step",
+                             f"Chapter {c.id} has no fact marked step or other, so it is not a step toward the answer. An aside or background fact has no chapter of its own: "
+                             "move these facts into the step whose things stand beside them, or leave them out.", chapter=c.id))
+        if c.word_budget > 0 and chapter_marks:
+            count = sum(mark in OFF_LINE_MARKS for mark in chapter_marks)
+            if count:
+                off_line_words.append((c.id, c.word_budget * count / len(chapter_marks)))
+    budget = sum(max(c.word_budget, 0) for c in o.chapters)
+    share = sum(words for _, words in off_line_words) / budget if budget else 0
+    if share > OFF_LINE_MAX:
+        level = "error" if share > OFF_LINE_MAX + OFF_LINE_TOLERANCE else "warning"
+        chapters = [cid for cid, _ in sorted(off_line_words, key=lambda item: -item[1])[:2]]
+        pct, limit = round(share * 100), round(OFF_LINE_MAX * 100)
+        out.append(issue(level, "off_line_share",
+                         f"About {pct} percent of the planned words go to facts marked aside or background; the limit is {limit} percent. "
+                         "Leave out the asides a viewer will least wonder about, or give their words to the steps. "
+                         f"Most of it is in {', '.join(chapters)}.", chapters=chapters, args={"pct": pct, "limit": limit}))
+    return out
+
+
+def _narration_line_issues(n: Narration, outline: Outline) -> list[dict]:
+    marks = {f.id: f.does or "unmarked" for f in outline.facts}
+    counts = dict.fromkeys((*FACT_MARKS, "unmarked"), 0.0)
+    total = 0
+    for c in n.chapters:
+        for b in c.beats:
+            cited = [marks.get(fid, "unmarked") for fid in dict.fromkeys(b.facts)] or ["unmarked"]
+            words = count_words(b.text)
+            total += words
+            for mark in cited:
+                counts[mark] += words / len(cited)
+    shares = {mark: round(words * 100 / total, 2) if total else 0 for mark, words in counts.items()}
+    summary = ", ".join(f"{mark} {pct:g}%" for mark, pct in shares.items())
+    out = [issue("info", "line_share", f"Share of narration words by fact mark: {summary}.", args={"shares": shares})]
+    off_line = sum(counts[mark] for mark in OFF_LINE_MARKS) / total if total else 0
+    if off_line > OFF_LINE_MAX + OFF_LINE_TOLERANCE:
+        pct, limit = round(off_line * 100), round(OFF_LINE_MAX * 100)
+        out.append(issue("warning", "off_line_over",
+                         f"About {pct} percent of the words are spent on asides and background; the outline's limit is {limit} percent.",
+                         args={"pct": pct, "limit": limit}))
+    return out
 
 
 def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = None) -> list[dict]:
@@ -166,6 +227,8 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
     if card:
         from .endcard import outline_issues
         out.extend(outline_issues(o, card))
+    if any(f.does for f in o.facts):
+        out.extend(_outline_line_issues(o))
     return out
 
 
@@ -351,6 +414,9 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     out.extend(voice_issues(n, outline))
     out.extend(repetition_issues(n, brief))
     out.extend(ground_repetition_issues(n, outline))
+    if outline and any(f.does for f in outline.facts):
+        out.extend(_narration_line_issues(n, outline))
+    out.extend(reader.review_issues(n))
     if card:                                    # worker endcard
         from .endcard import narration_issues
         out.extend(narration_issues(n, outline, card))
