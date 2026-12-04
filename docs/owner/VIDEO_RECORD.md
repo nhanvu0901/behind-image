@@ -177,6 +177,19 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
     narration side from 4,200 to 9,800 words for a script of 1,800; about ten decisions are written in three to six
     places each (when to point, a named thing's meaning, each point twice, the ending, the cold open, the views,
     disputes: the outline says tell both sides, the voice rules say choose one).
+- **Owner, decisions (12-04) on the proposal** (A the line of the narration; B three final gates: ears, a cold
+  reader, eyes; C pointers and labels by need; D one home per decision and trials on text first; 5 no name for a
+  disputed thing that is off the question): "Try not to overfit this painting only B dont need Tai C agree D yes 5
+  recommend, but before do anything tell me how you make the A now easy to understand short important ... how we
+  have the question ? the model still have to extract question from data of the book which can have more than once
+  right check other book 10 of them random". Read as: no ears gate; C, D and 5 agreed; A to be explained first.
+- Checked for that (12-04): ten library entries drawn at random (seed 20261204) and the whole library. Of 297
+  entries, 255 (86%) have one trusted book, 13 (4%, Arnolfini among them) two or more, 29 (10%) only the low-trust
+  book. In the ten: six books carry their own question and line (Hagen: St Nicholas of Bari, The Burial of Count
+  Orgaz, The Death of Procris; Brooke-Hitching: the kusozu, Typus Religionis, The Nightmare), three are lists of
+  annotated details with no question (Hodge: Guernica, Fêtes Vénitiennes, The King's Death), one has only the
+  low-trust book (The Large Bathers). One of the ten is an either-or like Arnolfini (Procris: a wedding panel or an
+  alchemist's picture); the others are a why or a what with one answer; every one allows more than one question.
 
 ### 2026-12-03 (evening): Arnolfini, details back in the body, labels for named things, version A (Opus viewer)
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 opus viewer).mp4` (10:46, exported 18:13); the
