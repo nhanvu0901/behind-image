@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from bti.script import generate, prompting, store
+from bti.script import generate, prompting, reader, store
 from bti.script.providers import mock
 from bti.script.runner import JobError
 from bti.script.validate import validate_narration
@@ -39,6 +39,12 @@ def test_reader_parser_rejects_broken_json():
 
     with pytest.raises(ValueError):
         parse_reader("I could not answer. {", {"c02"}, 2)
+
+
+def test_reader_does_not_warn_when_cold_open_and_closing_add_nothing():
+    n = make_narration()
+    n.reader_review = {"rev": n.rev(), "answer": {"follows": True, "chapters": {"c01": "nothing", "c03": "nothing"}}}
+    assert [i["chapter"] for i in reader.review_issues(n) if i["code"] == "reader_chapter_adds_nothing"] == []
 
 
 def _read_job(approved):

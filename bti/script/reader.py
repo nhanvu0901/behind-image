@@ -107,7 +107,7 @@ def review_issues(narration: Narration) -> list[dict]:
     adds = answer.get("chapters")
     if isinstance(adds, dict):
         for chapter in narration.chapters:
-            if _text(adds.get(chapter.id)).lower() == "nothing":
+            if chapter.role == "chapter" and _text(adds.get(chapter.id)).lower() == "nothing":
                 out.append(issue("warning", "reader_chapter_adds_nothing",
                                  f"The first-time viewer found that chapter {chapter.id} tells them nothing the answer needs.", chapter=chapter.id))
     lost = {v for v in _items(answer.get("lost")) if type(v) is int}
