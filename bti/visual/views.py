@@ -10,6 +10,7 @@ from __future__ import annotations
 from bisect import bisect_right
 
 HEAD_SIZE_SHARE = 0.25      # a person's region no bigger than this share of a covering frame is their head or bust
+DETAIL_FRAME_FILL = 0.90
 
 
 def _box(regions, name):
@@ -30,6 +31,33 @@ def fitted_push_pose(item, asset, box) -> tuple[float, float, float] | None:
         pose = region_frame(regions[name], w, h, box)
         if box_inside_frame(target, *pose, tol=0.02)[0]:
             return pose
+    return None
+
+
+def pointed_detail(item, asset, box, cast) -> tuple[str, tuple[float, float, float]] | None:
+    """A close view of a named thing whose single measured point and requested region both fit."""
+    from bti.engine.viewchecks import box_inside_frame, region_frame
+    from bti.visual.helpers import point_is_person
+
+    if item.get("move") not in ("hold", "push") or cast.get(item.get("about"), {}).get("kind") != "thing":
+        return None
+    points = [point.get("region") for intent in item.get("say", []) for point in intent.get("point", [])]
+    if len(points) != 1:
+        return None
+    regions = asset.get("regions") or {}
+    name = points[0]
+    detail = regions.get(name) or {}
+    detail_box = _box(regions, name)
+    region = (item.get("show") or {}).get("region")
+    target = _box(regions, region)
+    w, h = asset.get("width"), asset.get("height")
+    if (not detail_box or not detail.get("tight") or not target or not w or not h
+            or not (target[0] <= detail["x"] <= target[2] and target[1] <= detail["y"] <= target[3])
+            or point_is_person(name, cast.values(), regions)):
+        return None
+    pose = region_frame(regions[region], w, h, box, frame_fill=DETAIL_FRAME_FILL)
+    if all(box_inside_frame(bounds, *pose, tol=0)[0] for bounds in (target, detail_box)):
+        return name, pose
     return None
 
 
@@ -139,14 +167,16 @@ def keep_view_runs(items, asset, box, cast) -> list:
         if first is not None and show == first[1]:
             out.append(first[0])
             continue
-        # A fitted push settles on its own region even if a neighbouring view overlaps it.
+        # A fitted push or a pointed detail keeps its framing even if a neighbouring view overlaps it.
         push_pose = fitted_push_pose(item, asset, box)
-        pose = push_pose
+        detail = pointed_detail(item, asset, box, cast)
+        focus_pose = detail[1] if detail else push_pose
+        pose = focus_pose
         if pose is None and w and h:
             region = show.get("region") if show.get("region") in regions else None
             pose = settled_view(region, asset, box, heads=heads,
                                 person=person_figure(region, cast, asset, heads) if region else None)
-        if push_pose is None and first is not None and pose is not None and first[2] is not None and same_view(first[2], pose, w, h)[0]:
+        if focus_pose is None and first is not None and pose is not None and first[2] is not None and same_view(first[2], pose, w, h)[0]:
             needs = needed_boxes(item, cast, asset, heads)
             if all(any(box_inside_frame(b, *first[2], tol=1.0)[0] for b in options) for options in needs):
                 out.append(first[0])

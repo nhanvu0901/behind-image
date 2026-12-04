@@ -4,7 +4,7 @@ from __future__ import annotations
 from bti.engine.viewchecks import box_inside_frame
 
 
-def classify(box, pose, person, config):
+def classify(box, pose, person, config, *, measured_detail=False):
     """Return (ladder step, longer side as a fraction of frame height)."""
     cx, cy, zoom = pose
     if not box or not box_inside_frame(box, cx, cy, zoom, tol=0)[0]:
@@ -15,7 +15,9 @@ def classify(box, pose, person, config):
     size = max(width, height) * zoom / 1080
     if person:
         return "person", size
-    if size >= config["pointer_fills"]:
+    # A measured detail can span much of one axis and still leave room for a mark.
+    fill = (width * height / (1920 * 1080)) ** 0.5 * zoom if measured_detail else size
+    if fill >= config["pointer_fills"]:
         return "fills", size
     if size <= config["pointer_ring"]:
         return "ring", size

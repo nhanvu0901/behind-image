@@ -1,0 +1,166 @@
+"""Arnolfini review regressions using the paintings' recorded geometry and captions."""
+
+import pytest
+
+from bti.compose import compose
+from bti.engine.viewchecks import box_inside_frame, region_point_box, sharp_limit
+
+
+ROGIER = "rogier_van_der"
+BELLINI = "gentile_bellini_madonna"
+ANNUNCIATION = "Rogier van der Weyden, The Annunciation"
+MADONNA = "Enthroned Madonna and Child above an oriental carpet"
+
+
+@pytest.fixture
+def arnolfini():
+    regions = {
+        "MAN_HEAD": {"x": 1091, "y": 943, "rx": 438, "ry": 372},
+        "WOMAN_HEAD": {"x": 3032, "y": 1266, "rx": 342, "ry": 365},
+        "RUG_CLOSE": {"x": 2131, "y": 3730, "rx": 326, "ry": 447},
+        "RUG": {"x": 2034, "y": 3690, "rx": 186, "ry": 432, "tight": True},
+        "CHERRY_TREE": {"x": 315, "y": 1378, "rx": 24, "ry": 108, "tight": True},
+    }
+    picks = {
+        "main_asset": "arnolfini",
+        "assets": {
+            "arnolfini": {"file": "arnolfini.jpg", "width": 3840, "height": 5253, "regions": regions},
+            ROGIER: {"file": "annunciation.jpg", "width": 500, "height": 472},
+            BELLINI: {"file": "madonna.jpg", "width": 500, "height": 733, "caption": MADONNA},
+        },
+    }
+    cast = [
+        {"id": name, "kind": kind, "shown_by": [{"region": region}]}
+        for name, kind, region in (
+            ("giovanni", "person", "MAN_HEAD"), ("costanza", "person", "WOMAN_HEAD"),
+            ("rug", "thing", "RUG_CLOSE"), ("cherry_tree", "thing", "CHERRY_TREE"),
+        )
+    ]
+    return {"cast": cast, "captions": {ROGIER: ANNUNCIATION}, "moments": []}, picks
+
+
+def compose_moments(arnolfini, *moments, spacing=5.0):
+    visual, picks = arnolfini
+    words, beats = [], []
+    for i, moment in enumerate(moments):
+        w0 = len(words)
+        start = i * spacing
+        words.extend({"w": token, "s": start + j * spacing / 4, "e": start + (j + 0.9) * spacing / 4}
+                     for j, token in enumerate(("Look", "at", "this", "detail.")))
+        w1 = len(words)
+        mid = moment["id"]
+        beats.append({"id": mid, "w0": w0, "w1": w1})
+        visual["moments"].append({"move": "hold", "from": "previous", "say": [], "line": mid,
+                                  "w0": w0, "w1": w1, **moment})
+    timing = {"words": words, "beats": beats, "duration": len(moments) * spacing}
+    doc, notes = compose(visual, timing, picks, {"id": "gae"})
+    return {shot["moment"]: shot for shot in doc["shots"]}, notes
+
+
+def artwork_caption(shot):
+    return next(ov for ov in shot["overlays"] if ov["technique"] == "X-ANN-02")
+
+
+def test_borrowed_hold_uses_visual_caption_for_joined_moments(arnolfini):
+    shots, notes = compose_moments(arnolfini, {"id": "m60", "show": {"picture": ROGIER}},
+                                   {"id": "next", "show": {"picture": ROGIER}})
+    assert set(shots) == {"m60"}
+    assert any(n["moment"] == "next" and n["what"] == "joined into m60" for n in notes)
+    caption = artwork_caption(shots["m60"])
+    assert caption["params"]["title"] == ANNUNCIATION
+    assert caption["start"] == shots["m60"]["start"]
+    assert caption["dur"] == 10.0
+
+
+def test_pair_uses_visual_caption_before_record_and_keeps_fallback(arnolfini):
+    _, picks = arnolfini
+    picks["assets"][ROGIER]["caption"] = "Old record caption"
+    shots, _ = compose_moments(arnolfini, {"id": "pair", "show": {"pair": [
+        {"picture": ROGIER}, {"picture": BELLINI},
+    ]}})
+    assert shots["pair"]["params"]["caption_left"] == ANNUNCIATION
+    assert shots["pair"]["params"]["caption_right"] == MADONNA
+
+
+def test_joining_a_short_picture_into_main_time_keeps_its_caption(arnolfini):
+    shots, notes = compose_moments(arnolfini, {"id": "main", "show": {"whole": True}},
+                                   {"id": "m60", "show": {"picture": ROGIER}}, spacing=2.5)
+    assert set(shots) == {"m60"}
+    assert any(n["moment"] == "main" and "to keep the picture" in n["what"] for n in notes)
+    assert artwork_caption(shots["m60"])["params"]["title"] == ANNUNCIATION
+
+
+def test_picture_stays_named_even_when_the_whole_segment_is_short(arnolfini):
+    shots, _ = compose_moments(arnolfini, {"id": "m60", "show": {"picture": ROGIER}}, spacing=1.25)
+    assert artwork_caption(shots["m60"])["dur"] == 1.25
+
+
+def test_picture_title_stays_visible_with_a_spoken_subject_strip(arnolfini):
+    visual, _ = arnolfini
+    visual["cast"].append({"id": "display_bed", "kind": "work", "name": "The Annunciation",
+                           "strip": True, "shown_by": [{"picture": ROGIER}]})
+    shots, _ = compose_moments(arnolfini, {"id": "m60", "show": {"picture": ROGIER},
+                                          "say": [{"intro": "display_bed", "word": 1}]})
+    shot = shots["m60"]
+    title = artwork_caption(shot)
+    intro = next(ov for ov in shot["overlays"] if ov["technique"] == "X-ANN-01")
+    assert title["params"]["title"] == ANNUNCIATION
+    assert title["dur"] == 5.0
+    assert intro["params"]["strip_y_bottom_pct"] <= title["params"]["strip_y_top_pct"]
+
+
+def test_bellini_frame_keeps_the_whole_picture_above_its_caption(arnolfini):
+    shots, _ = compose_moments(arnolfini, {"id": "m34", "show": {"picture": BELLINI}})
+    shot = shots["m34"]
+    caption = artwork_caption(shot)
+    assert caption["params"]["title"] == MADONNA
+    strip_top = caption["params"]["strip_y_top_pct"] * 10.8
+    for key in shot["params"]["camera"]:
+        left = 960 - key["cx"] * key["zoom"]
+        right = 960 + (500 - key["cx"]) * key["zoom"]
+        top = 540 - key["cy"] * key["zoom"]
+        bottom = 540 + (733 - key["cy"]) * key["zoom"]
+        assert 0 <= left < right <= 1920
+        assert 0 <= top < bottom < strip_top
+
+
+def test_rug_push_fills_more_of_the_frame_and_marks_the_narrow_rug(arnolfini):
+    _, picks = arnolfini
+    shots, _ = compose_moments(arnolfini, {"id": "m33", "move": "push", "show": {"region": "RUG_CLOSE"},
+                                          "about": "rug", "say": [{"point": [{"region": "RUG", "word": 1}]}]})
+    shot = shots["m33"]
+    end = shot["params"]["camera"][-1]
+    assert (end["cx"], end["cy"]) == (2131, 3730)
+    assert end["zoom"] > 1.0
+    regions = picks["assets"]["arnolfini"]["regions"]
+    for name in ("RUG_CLOSE", "RUG"):
+        assert box_inside_frame(region_point_box(regions[name]), end["cx"], end["cy"], end["zoom"], tol=0)[0]
+    assert any(o["technique"] in ("AN-01", "X-HI-01") and o["params"]["at"] == "RUG" for o in shot["overlays"])
+
+
+def test_cherry_hold_gives_the_tree_its_own_sharp_edge_view(arnolfini):
+    _, picks = arnolfini
+    previous = {"id": "couple", "show": {"region": "MAN_HEAD"}, "about": "giovanni"}
+    cherry = {"id": "m40", "show": {"region": "CHERRY_TREE"}, "about": "cherry_tree",
+              "say": [{"point": [{"region": "CHERRY_TREE", "word": 5}]}]}
+    shots, _ = compose_moments(arnolfini, previous, cherry)
+    shot = shots["m40"]
+    asset = picks["assets"]["arnolfini"]
+    cap = sharp_limit(asset["width"], asset["height"])
+    for key in shot["params"]["camera"]:
+        assert key["cx"] == pytest.approx(960 / key["zoom"], abs=0.02)
+        assert key["cy"] == 1378
+        assert 0.97 * cap <= key["zoom"] <= cap
+    assert shot["params"]["camera"][-1]["zoom"] == cap
+    assert any(o["technique"] in ("AN-01", "X-HI-01") and o["params"]["at"] == "CHERRY_TREE" for o in shot["overlays"])
+
+
+def test_nearby_hold_does_not_absorb_the_pointed_detail_view(arnolfini):
+    visual, picks = arnolfini
+    visual["cast"] = [c for c in visual["cast"] if c["kind"] == "thing"]
+    picks["assets"]["arnolfini"]["regions"]["WINDOW"] = {"x": 440, "y": 1460, "rx": 120, "ry": 160}
+    shots, notes = compose_moments(arnolfini, {"id": "window", "show": {"region": "WINDOW"}},
+                                   {"id": "m40", "show": {"region": "CHERRY_TREE"}, "about": "cherry_tree",
+                                    "say": [{"point": [{"region": "CHERRY_TREE", "word": 5}]}]})
+    assert not any(n["moment"] == "m40" and "kept the view" in n["what"] for n in notes)
+    assert shots["m40"]["slots"]["image"]["region"] == "CHERRY_TREE"

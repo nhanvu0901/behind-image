@@ -29,7 +29,10 @@ from bti.visual.helpers import (
     borrowed_show, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
     thing_shown, visible_pair_parts,
 )
-from bti.visual.views import cast_heads, fitted_push_pose, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans
+from bti.visual.views import (
+    DETAIL_FRAME_FILL, cast_heads, fitted_push_pose, heads_of, keep_view_runs, needed_boxes,
+    person_figure, pointed_detail, program_spans,
+)
 from bti.visual.validate import label_exceeds_word_limit
 
 from .schedule import schedule
@@ -226,6 +229,19 @@ def _match_asset_region(asset_regions: dict, subject_terms: list[str]) -> str | 
     return None
 
 
+def _fit_picture_above_strips(params, asset, strips):
+    """Fit the full source picture into the matte above the uppermost strip."""
+    w, h = asset.get("width"), asset.get("height")
+    if not w or not h or not strips:
+        return
+    strip_top = min(o["params"]["strip_y_top_pct"] for o in strips) * 10.8
+    # Keep the image edge clear of the strip and pixel rounding at export.
+    cap = min(1916 / w, (strip_top - 4) / h, sharp_limit(w, h))
+    for key in params.get("camera", []):
+        zoom = round(min(key["zoom"], cap), 5)
+        key.update(cx=w / 2, cy=round(h / 2 + (540 - strip_top / 2) / zoom, 2), zoom=zoom)
+
+
 def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     """Compose a storyboard and its notes from in-memory documents."""
     style_id = style.get("id", "gae") if isinstance(style, dict) else style
@@ -236,10 +252,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     words = timing["words"]
     wanted = {w["id"]: w for w in visual.get("wanted", [])}
     cast = {c["id"]: c for c in visual.get("cast", [])}
+    captions = visual.get("captions") or {}
     main = picks["main_asset"]
     assets = assetmerge.merged_assets(picks["assets"], (current or {}).get("assets"), edit=False)
     for asset in assets.values():
         asset.setdefault("kind", "image")
+
+    def picture_caption(key):
+        from bti.compose.text_guard import has_vietnamese
+        from bti.engine.viewchecks import usable_picture_title
+        record = picks["assets"].get(key) or assets[key]
+        for text in (captions.get(key), record.get("caption")):
+            if text and usable_picture_title({"caption": text}, key) and not has_vietnamese(text):
+                return text.strip()
+        return ""
+
     main_box = box_of(assets[main], project_dir)
     entries = []
     initial_notes = []
@@ -356,6 +383,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     ring_defaults = bundle.param_defaults("AN-01")
     list_member_s = POINTER_SHOWN_MIN_S + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
     pointer_config = {**config, "pointer_min_s": POINTER_SHOWN_MIN_S + 0.2, "pointer_early_s": 1.0}
+    detail_pointer_config = {**pointer_config, "pointer_early_s": min(1.0, config["pointer_word_tolerance_s"])}
     main_regions_early = assets[main].get("regions", {})
     label_max_words = int(config.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
     for i, entry in enumerate(entries):
@@ -378,7 +406,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     _, sentence_end = sentence_for_word(timing, points[0]["word"])
                     sent_end_t = float(words[sentence_end - 1]["e"])
                     span = window(
-                        times, entry["start"], end_now, sent_end_t, hard_end, pointer_config,
+                        times, entry["start"], end_now, sent_end_t, hard_end,
+                        detail_pointer_config if pointed_detail(member, assets[main], main_box, cast) else pointer_config,
                         list_member_s=list_member_s if len(points) > 1 else None,
                     )
                     if span and span[1] > end_now + 1e-9:
@@ -587,13 +616,16 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             params["entrance"] = "together"
             for side in ("left", "right"):
                 picture = slots[side]["asset"]
-                text, sub = picks["assets"].get(picture, {}).get("caption", ""), ""
+                caption = picture_caption(picture)
+                text, sub = caption, ""
                 for item in members(moment):
                     for intent in item.get("say", []):
                         subject = cast.get(intent.get("intro"), {})
                         eligible = subject.get("kind") in ("person", "place", "work")
                         if subject.get("strip") and eligible and {"picture": picture} in subject.get("shown_by", []):
-                            text, sub = subject["name"], safe_sub(subject, item["id"])
+                            name, description = subject["name"], safe_sub(subject, item["id"])
+                            sub = " — ".join(part for part in (name if caption and name != caption else "", description) if part)
+                            text = caption or name
                 params["caption_" + side], params["caption_" + side + "_sub"] = text, sub
                 if not text:
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "pair picture has no caption"})
@@ -661,11 +693,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     return None
                 return [{"technique": "AN-01", "params": {"at": target_reg}, "start": {"t": min(times)}}]
 
-            # A fitted push frames its detail. Only people the shot is about can influence its head clearance.
-            focus_region = None
-            if region and any(item["show"].get("region") == region and fitted_push_pose(item, asset, main_box)
-                              for item in all_members):
-                focus_region = region
+            # A fitted push or a measured detail keeps its framing. Only people
+            # the shot is about can influence its head clearance.
+            same_region = [item for item in all_members if item["show"].get("region") == region] if region else []
+            detail = next((detail for item in same_region if (detail := pointed_detail(item, asset, main_box, cast))), None)
+            focus_region = region if detail or any(fitted_push_pose(item, asset, main_box) for item in same_region) else None
             shot_cast = cast
             if focus_region:
                 shot_cast = {subject: cast[subject] for item in all_members if (subject := item.get("about")) in cast}
@@ -681,7 +713,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 figure = bool(cam_region) and cam_region != "_compose_union" and person_figure(cam_region, shot_cast, asset, shot_heads)
                 return {"heads": shot_heads, "keep": [b for b in keep_boxes if b in shot_heads] or None,
                         "person": figure, "points": [(n, t) for n in point_names for t in point_word_times.get(n, [])],
-                        "finish_on_region": bool(focus_region and focus_region == cam_region)}
+                        "finish_on_region": bool(focus_region and focus_region == cam_region),
+                        "frame_fill": DETAIL_FRAME_FILL if detail and focus_region == cam_region else None}
 
             def _is_whole(cam_keys):
                 whole = whole_painting_frame(float(asset.get("width") or 1920), float(asset.get("height") or 1080), main_box)
@@ -1162,7 +1195,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             shot["overlays"].append({"id": "o%d" % (len(shot["overlays"]) + 1),
                                      "technique": tid, "intent": spec["intents"][0],
                                      "slots": {}, "params": values, "start": {"t": at},
-                                     "dur": round(duration, 6 if tid in ("X-ANN-01", "KEY-01") else 3), "locked": False, "source": "agent", "note": ""})
+                                     "dur": round(duration, 6 if tid in ("X-ANN-01", "X-ANN-02", "KEY-01") else 3), "locked": False, "source": "agent", "note": ""})
             return True
 
         for cont_params, cont_at, cont_dur in pending_intro_continuations.pop(i, []):
@@ -1454,6 +1487,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
         valid_groups = []
         group_seq = 0
         for item in all_shot_members:
+            measured = pointed_detail(item, assets[main], main_box, cast) if resolved else None
             for intent in item.get("say", []):
                 points = intent.get("point") or []
                 if not points:
@@ -1476,7 +1510,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     pose = camera_at(resolved, word_s)
                     box = region_point_box(main_regs.get(name, {}))
                     on_person = _mark_is_person(name, list(cast.values()), main_regs)
-                    form, size = classify(box, pose, on_person, config)
+                    is_measured = bool(measured and name == measured[0])
+                    form, size = classify(box, pose, on_person, config, measured_detail=is_measured)
                     if form in ("outside", "person", "fills"):
                         notes.append({"moment": item["id"], "rule": "C6", "what": "point " + name + " omitted: " + form, "region": name, "reason": form, "size": size})
                         group_failed = True
@@ -1494,7 +1529,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     item_info = {
                         "moment_id": item["id"], "group_id": group_seq, "region": name,
                         "word_s": word_s, "sent_end": float(words[sent_end_idx - 1]["e"]),
-                        "box": box, "center": (cx, cy), "form": form,
+                        "box": box, "center": (cx, cy), "form": form, "measured_detail": is_measured,
                     }
                     if form == "ring":
                         item_info["radius"] = max(5.0, config["ring_min_frame_width"] * 1920.0 / pose[2], config["pointer_ring_margin"] * math.hypot(rx, ry))
@@ -1555,7 +1590,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     return when, region_name
             return limit, None
 
-        early = 1.0
+        early = pointer_config["pointer_early_s"]
         tol = config["pointer_word_tolerance_s"]
         min_s = POINTER_SHOWN_MIN_S + 0.2
         max_s = config["pointer_max_s"]
@@ -1565,7 +1600,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             w0 = min(p["word_s"] for p in step)
             w_last = max(p["word_s"] for p in step)
             sent_end = max(p["sent_end"] for p in step)
-            lower = max(cursor, start, w0 - early)
+            step_early = detail_pointer_config["pointer_early_s"] if step[0]["measured_detail"] else early
+            lower = max(cursor, start, w0 - step_early)
             req_min = seq_min_s if len(step) == 1 and step[0]["list_short"] else min_s
             if resolved and any(not box_inside_frame(p["box"], *camera_at(resolved, lower), tol=0)[0] for p in step):
                 lower = max(cursor, start, w0)
@@ -1701,13 +1737,25 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             if len(step) > 1 and fu > sent_end + 1e-6:
                 notes.append({"moment": step[-1]["moment_id"], "rule": "C6", "what": "list pointer group held past sentence to %.2fs so the last ring holds %.1fs" % (fu, POINTER_SHOWN_MIN_S)})
             cursor = max(cursor, fu)
-        if key != main and tid == "X-LAY-01" and not any(o["technique"] == "X-ANN-01" for o in shot["overlays"]):
-            caption = picks["assets"].get(key, {}).get("caption")
+        if key != main and tid == "X-LAY-01":
+            strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
+            caption = picture_caption(key)
             if caption:
-                if not overlay("X-ANN-02", {"title": caption, "artist_year": ""}, start, end - start):
+                options = {"title": caption, "artist_year": "", "strip_y_top_pct": 82.0}
+                if strips:
+                    # The artwork name stays in a smaller, separate line while
+                    # the introduction keeps its spoken cue and reading time.
+                    for strip in strips:
+                        strip["params"].update(strip_y_top_pct=82.0, strip_y_bottom_pct=93.3)
+                    options.update(strip_y_top_pct=94.0, strip_y_bottom_pct=100.0, size_px=34)
+                if overlay("X-ANN-02", {**options, "pop_in_s": 0.0, "fade_out_s": 0.0},
+                           start, end - start, allow_short=True):
+                    strips.append(shot["overlays"][-1])
+                else:
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
-            else:
+            elif not strips:
                 notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
+            _fit_picture_above_strips(params, asset, strips)
         # Composed strips are painted last, above any dimming overlay.
         shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
         shots.append(shot)
@@ -1753,7 +1801,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     op["ramp_out_s"] = round(max(0.1, min(float(op.get("ramp_out_s", 0.5)), ov["dur"] * 0.25)), 3)
                 required = ((bundle.spec(ov["technique"]) or {}).get("timing") or {}).get("min_s") or 0
                 eff_dur = _xann01_chain_dur(shots, i, ov, tm) if ov["technique"] == "X-ANN-01" else ov["dur"]
-                if ov["technique"] not in ("AN-01", "X-HI-01") and eff_dur + 1e-6 < required:
+                if ov["technique"] not in ("AN-01", "X-HI-01", "X-ANN-02") and eff_dur + 1e-6 < required:
                     notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": ov["technique"] + " removed at chapter boundary because it no longer fits"})
                 else:
                     kept.append(ov)
@@ -1834,7 +1882,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     notes.append({"moment": left.get("moment", "program"), "rule": "C8", "what": "overlay shortened or omitted at a locked boundary"})
                     op = ov.get("params", {})
                     fades = (float(op.get("draw_s", 0)) + float(op.get("fade_s", 0)) if ov["technique"] == "AN-01" else float(op.get("ramp_in_s", 0)) + float(op.get("ramp_out_s", 0)))
-                    if remaining + 1e-6 < required or (ov["technique"] in ("AN-01", "X-HI-01") and remaining - fades < POINTER_SHOWN_MIN_S - 1e-6):
+                    if (remaining <= 0 or (ov["technique"] != "X-ANN-02" and remaining + 1e-6 < required)
+                            or (ov["technique"] in ("AN-01", "X-HI-01") and remaining - fades < POINTER_SHOWN_MIN_S - 1e-6)):
                         continue
                     ov["dur"] = remaining
                     if ov["technique"] == "AN-01":
