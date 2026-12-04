@@ -142,6 +142,24 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   no mark that fills the frame): **current file** `eyck-the-arnolfini-portrait.mp4` (9:46, 79 shots, exported 18:48), the one
   before kept as `(04-12 captions fix)`. Scorecard 16 of 18; NO review leftovers. Off target: 4 lines name a thing not shown,
   7 near-same neighbouring views.
+- **Owner after watching (12-04 evening):** "06:04 to 06:12 the title is overlapse and the intro is weird where it get the idea
+  I will reveal why it weird but give me the logic first, miss some search image (example the dog) check why have less search
+  image than usual no code". **NOT GOOD:** the name card and the caption strip overlap on the two saints (6:04 to 6:14); the intro;
+  fewer searched pictures, the tomb dog missing.
+- What the check found (no code changed): (a) 6:04: the name card "SAINT MARGARET / watched over women in childbirth" and the
+  caption "SAINT MARGARET OF ANTIOCH" are both drawn and the caption lies over the card's second line; same for Saint Martha. It
+  comes from today's fix `58ae4e0` (the caption of the visual script is always drawn); before it a picture with a name card had no
+  caption. (b) The intro: the outline's hooks were the dress, the signature, the muddy overshoes; the cold open took the dress (f33)
+  and the overshoes (f16), both marked `other` (signs of the wedding reading). The new rule lets the two strange things be only
+  `step` or `other` facts, so the death date (1433 against 1434, `ground`) and the signature (`ground`) could not be used, the hand
+  was kept for the answer, and nothing in the opening points to death before the question asks about it. The sentence "Everything
+  else in this bright room stands neatly in its place, except that one dirty pair" has no fact behind it: it was invented in the
+  outline's PURPOSE to make the shoes odd and was spoken. (c) Pictures: the automatic run turns the web search off for the visual
+  plan and for the review's repairs (`bti/visual/job.py` `if by_run`, `bti/visual/review.py` "Automatic runs never spend on web
+  search"), though the owner's switch is on; earlier videos ran `visual.plan` by hand with the web on. Today: 3 pictures asked, 1
+  found, the search took 13 seconds. The tomb effigy WAS in the plan (pool picture `tomb_effigy_lady`, the one of the 12-03 video);
+  the viewer review said no dog can be seen on it, the repair replaced it with a new request, that search (no web) found nothing,
+  and the shot fell back to the dog in the painting. The effigy does have two small dogs at her feet.
 
 ### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
