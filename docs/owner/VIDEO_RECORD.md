@@ -130,6 +130,14 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   the automatic run (the leftovers gate is allowed): m42 4:11 beads, m61 5:57 carved saint, m72 7:02 inside the mirror, m74 7:13 the
   figure in blue: the camera drifts to the woman's face instead of arriving at the small thing (the same composer fault, given to
   Codex as `facedrift`); m60 5:51 the Annunciation without its caption.
+- Re-renders the same evening, voice and narration kept, each after a Codex fix deployed on the owner's "yes deploy":
+  (1) `b09c299` (a push to a small region ends on it; head clearance only for the person the shot is about): the four drift
+  leftovers gone; 4 new leftovers (rug 3:20, caption over the rug in the Bellini 3:25, cherry tree a dot 3:59, Annunciation without
+  caption 5:51); kept as `eyck-the-arnolfini-portrait (04-12 drift fix).mp4` (the first one as `(04-12 afternoon)`).
+  (2) `58ae4e0` (borrowed pictures always named and fitted above their caption; small things framed close with their pointer):
+  **current file** `eyck-the-arnolfini-portrait.mp4` (9:46, 79 shots), scorecard 15 of 18, one leftover: m42 4:11 the beads, a HOLD
+  on a small region without a pointer still drifts to her face; and the spotlight on `RUG` at 3:21 is as tall as the frame. Both
+  given to Codex as `holdframe`.
 
 ### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
