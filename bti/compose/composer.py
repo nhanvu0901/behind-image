@@ -24,7 +24,7 @@ from bti.engine.techniques.explain_over import min_read_seconds
 from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at, sharp_limit, whole_painting_frame, region_oversized_axis
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
-from bti.visual.helpers import borrowed_show, sentence_for_word, thing_repeated_later, thing_shown
+from bti.visual.helpers import borrowed_show, point_is_person, sentence_for_word, thing_repeated_later, thing_shown
 from bti.visual.views import cast_heads, heads_of, keep_view_runs, person_figure, program_spans
 from bti.visual.validate import label_exceeds_word_limit
 
@@ -33,31 +33,8 @@ from .pointer import classify, window, dim_contains_box, ring_hits_box, box_insi
 
 
 def _mark_is_person(name, cast, regions):
-    """Protect named people and targets mostly overlapping a head, face or bust."""
-    target = region_point_box(regions.get(name))
-    body = re.search(r"(?:^|_)(?:head|face|bust|hand|hands|figure)(?:_|$)", name, re.I)
-    named_person = re.search(r"(?:^|_)(?:man|woman|person|human|girl|boy|child|people)(?:_|$)", name, re.I)
-    if body and (named_person or name.lower() in ("head", "face", "bust", "hand", "hands", "figure")):
-        return True
-    for member in cast:
-        if member.get("kind") != "person":
-            continue
-        for where in member.get("shown_by", []):
-            person_region = where.get("region")
-            if name == person_region:
-                return True
-            if not person_region:
-                continue
-            named_body_part = re.search(r"(?:^|_)(?:head|face|bust|hand|hands|figure)(?:_|$)", name, re.I)
-            if not named_body_part and not re.search(r"(?:^|_)(?:head|face|bust|hand|hands)(?:_|$)", person_region, re.I):
-                continue
-            outer = region_point_box(regions.get(person_region))
-            if target and outer:
-                area = (target[2] - target[0]) * (target[3] - target[1])
-                overlap = max(0, min(target[2], outer[2]) - max(target[0], outer[0])) * max(0, min(target[3], outer[3]) - max(target[1], outer[1]))
-                if area > 0 and overlap > area / 2:
-                    return True
-    return False
+    """Protect cast people and targets mostly overlapping a cast person's region."""
+    return point_is_person(name, cast, regions)
 
 
 def _label_word_indices(labels_spec, w0_bound: int, w1_bound: int, words: list[dict]) -> list[int | None]:

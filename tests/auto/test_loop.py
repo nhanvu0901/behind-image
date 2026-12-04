@@ -424,7 +424,8 @@ def test_the_codes_of_the_lists_are_codes_the_checks_really_make():
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parents[2] / "bti"
-    script = (root / "script" / "validate.py").read_text(encoding="utf-8") + (root / "script" / "endcard.py").read_text(encoding="utf-8")      # worker endcard: the close against the ending card
+    script = "".join((root / "script" / name).read_text(encoding="utf-8")
+                     for name in ("validate.py", "endcard.py", "reader.py"))
     src = {"outline": script, "narration": script,
            "picks": (root / "picks" / "doc.py").read_text(encoding="utf-8"),
            "storyboard": (root / "engine" / "storyboard.py").read_text(encoding="utf-8") + (root / "engine" / "registry.py").read_text(encoding="utf-8")

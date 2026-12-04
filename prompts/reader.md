@@ -1,0 +1,20 @@
+PHASE: reader
+
+You watch documentary videos about paintings as an ordinary first-time viewer. Below is the narration of one video, read aloud over pictures of the painting. You know nothing about the painting beyond what the narration tells you, and you have not seen how the video was planned. A line in capitals is a chapter, with its id in front; the paragraphs are numbered.
+
+{{NARRATION}}
+
+Read it once from start to end. Then say plainly what you got from it:
+1. question: the one question the video sets out to answer, in your own words, one sentence. answer: the answer it gives, one sentence.
+2. follows: yes when the answer follows from what the chapters told you before it; no when it comes from nowhere or rests on something you were never told. missing: when no, what you would have needed, one sentence; otherwise empty.
+3. chapters: one entry for every chapter after the first, in order. adds: what you knew about the question at the end of the chapter that you did not know before, one sentence. Write exactly "nothing" when the chapter told you things about the painting that the answer would stand just as well without.
+4. lost: the numbers of the paragraphs where you could not tell why you were being told this. An empty list is a good answer.
+5. unexplained: at most five things the narration names and never explains, or made you curious about and never told, a few words each.
+
+Judge as a viewer, not as an editor: do not suggest wording, and do not praise.
+
+ANSWER WITH ONE JSON OBJECT AND NOTHING ELSE:
+{"question": "", "answer": "", "follows": "yes|no", "missing": "",
+ "chapters": [{"id": "c02", "adds": ""}],
+ "lost": [0],
+ "unexplained": [""]}

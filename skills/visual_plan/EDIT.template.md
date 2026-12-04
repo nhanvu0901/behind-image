@@ -12,5 +12,5 @@ When a finding is about how something is drawn (too small, not close enough, too
 
 `{"items":[{"moment":"m061","finding":"the finding in its own words","drawn":"what the program drew that is wrong, in one sentence","rule":"which drawing rule would have to change, in one sentence","tried":"what you changed, or nothing"}]}`
 
-Write that file every time, with an empty list when every finding was yours to fix. Never replace labels by pointers, a number by nothing, or a dim by a ring because of a finding about placement or size.
+Write that file every time, with an empty list when every finding was yours to fix. Never replace labels by pointers, a number by nothing, or a dim by a ring because of a finding about placement or size. A mark the review calls unneeded (`mark_unneeded`) is yours to fix: take that pointer or label out of the moment and put nothing in its place.
 

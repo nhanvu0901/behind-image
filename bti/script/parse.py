@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from .stats import count_words
 from .. import textfold
-from .store import (CERTAINTY, CHAPTER_ID_SRC, MAX_NOTE_CHARS, MAX_NOTES, Beat, Fact, Hook, NChapter, Narration, OChapter, Outline, doc_problem,
+from .store import (CERTAINTY, CHAPTER_ID_SRC, FACT_MARKS, MAX_NOTE_CHARS, MAX_NOTES, Beat, Fact, Hook, NChapter, Narration, OChapter, Outline, doc_problem,
                     now_iso)
 
 FINAL_RE = re.compile(r"^(?:_|[^\w\n])*FINAL\s+SCRIPT(?:_|[^\w\n])*$", re.I | re.M)       # never across lines: [\W_] used to eat the newlines
@@ -374,15 +374,20 @@ def _parse_fact_line(line: str, fallback_id: str, res: ParseResult, known_paras:
     fid = fallback_id
     if FACT_ID_RE.fullmatch(fields[0]):
         fid = fields.pop(0).lower()
+    mark = fields.pop(0).lower() if len(fields) >= 4 and fields[0].lower() in FACT_MARKS else ""
+    # In the marked layout the claim starts after certainty and sources, and may itself contain bars.
+    claim_fields = fields[2:] if mark else []
+    if mark:
+        fields = fields[:2]
     cert, sources, rest = None, [], []
     for f in fields:
         if f.lower() in CERTAINTY and cert is None:
             cert = f.lower()
         elif PARA_ID_RE.search(f) and len(PARA_ID_RE.sub("", f).strip(" ,;/&and")) < 4:
             sources += PARA_ID_RE.findall(f)
-        else:
+        elif f:
             rest.append(f)
-    claim = " | ".join(rest).strip()
+    claim = " | ".join(rest + claim_fields).strip()
     if not claim:
         return None
     if conflict and conflict.lower() in ("none", "null", "-", "no"):
@@ -393,7 +398,7 @@ def _parse_fact_line(line: str, fallback_id: str, res: ParseResult, known_paras:
                 res.add("warning", "unknown_source_id", f"fact {fid} cites {s}, which is not a paragraph of the brief", fact=fid)
     if not sources:
         res.add("warning", "fact_no_source", f"fact {fid} cites no source paragraph", fact=fid)
-    return Fact(fid, claim, sources, cert or "likely", conflict)
+    return Fact(fid, claim, sources, cert or "likely", conflict, mark)
 
 
 def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = None) -> ParseResult:

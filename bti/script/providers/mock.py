@@ -16,6 +16,7 @@ An ending-card prompt (prompts/ending_card.md; worker endcard) is answered with 
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 
@@ -23,6 +24,7 @@ from . import ProviderError
 
 CALLS: list[dict] = []           # what the mock was asked, for tests (prompts only, never keys)
 _CANNED: list[str] = []
+_READER_CANNED: list[str] = []
 DELAY = 0.05
 
 
@@ -34,6 +36,10 @@ def set_canned(answers: list[str]) -> None:
 def clear_canned() -> None:
     global _CANNED
     _CANNED = []
+
+
+def set_reader_canned(answers: list[str]) -> None:
+    _READER_CANNED[:] = answers
 
 
 def _sleep(seconds: float, cancel) -> None:
@@ -242,11 +248,11 @@ MOCK_ENDING = ("The answer sits in the small mirror on the back wall. Two figure
 def _mock_card(user: str) -> str:
     """A card that the checks accept: the paragraph ids are those of the sources in the prompt (the first ones for the answer and the close, the
     last one ruled out)."""
-    import json as _json
     ids = [p[0] for p in _paras(user)] or ["PAY-01"]
     first, second, last = ids[0], ids[min(1, len(ids) - 1)], ids[-1]
     code = first.split("-")[0]
     q = {"question": "Who are the two people standing in this room, and why were they painted?", "kind": "who",
+         "material": list(dict.fromkeys([first, second])),
          "answer_thing": "the two figures in the mirror", "answer_paragraphs": [first],
          "view": {"text": "The picture may record a promise made in front of witnesses.", "paragraphs": [second]},
          "close_subject": "the couple",
@@ -257,8 +263,19 @@ def _mock_card(user: str) -> str:
     card = {"book_endings": [{"source": code, "last_paragraph": last, "kind": "a thing on the picture", "note": ""}],
             "book_answers": [{"source": code, "question": q["question"], "paragraphs": [first], "open": False,
                               "last_thought": "the picture keeps a meeting that someone saw"}],
-            "questions": [q], "do_not_use": [{"paragraphs": [last], "why": "a side subject for every question listed"}]}
-    return "```json\n" + _json.dumps(card, ensure_ascii=False, indent=1) + "\n```"
+            "questions": [q, {**q, "question": "What did the painter use the mirror to show?", "kind": "what",
+                              "material": [first]}],
+            "do_not_use": [{"paragraphs": [last], "why": "a side subject for every question listed"}]}
+    return "```json\n" + json.dumps(card, ensure_ascii=False, indent=1) + "\n```"
+
+
+def _mock_reader(user: str) -> str:
+    if _READER_CANNED:
+        return _READER_CANNED.pop(0)
+    chapters = re.findall(r"^(c\d+) [^\n]*\n\[\d+\] ", user, re.M)
+    return json.dumps({"question": "What is shown in the painting?", "answer": "The details explain the scene.",
+                       "follows": "yes", "chapters": [{"id": cid, "adds": "Another detail explains the scene."} for cid in chapters[1:]],
+                       "lost": [], "unexplained": []})
 
 
 def complete(spec: dict, system: str, user: str, *, timeout: float = 60, on_progress=None, cancel=None) -> str:
@@ -284,6 +301,8 @@ def complete(spec: dict, system: str, user: str, *, timeout: float = 60, on_prog
         text = _mock_outline(user, retry)
     elif "PHASE: script" in user[:40]:
         text = _mock_script(user, retry, CUT_MARK in user)
+    elif user.startswith("PHASE: reader"):
+        text = _mock_reader(user)
     elif CARD_MARK in user[:2000]:
         text = _mock_card(user)
     else:

@@ -9,7 +9,7 @@ from bti.compose.pointer import classify
 from bti.compose.composer import _mark_is_person
 
 REASONS = {
-    "outside": "Vùng nằm ngoài khung hình.", "person": "Vùng là người hoặc một phần cơ thể.",
+    "outside": "Vùng nằm ngoài khung hình.", "person": "Vùng là người.",
     "fills": "Vùng chiếm khung hình; camera đã chỉ vào vùng này.",
     "read": "Hộp đọc đã chỉ vào vùng này.", "repeat": "Vùng đã được chỉ hai lần.",
     "outside_frame": "Nhãn nằm ngoài khung hình.", "no_space": "Không có chỗ đặt nhãn.",

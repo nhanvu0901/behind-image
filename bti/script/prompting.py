@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .brief import REPO_ROOT, build_brief, load_options, render_brief
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT
-from .limits import BUDGET_WINDOW, GROUND_TARGET, SOFTENERS_PER_1000, WORDS_PER_THING
+from .limits import BUDGET_WINDOW, GROUND_TARGET, OFF_LINE_MAX, SOFTENERS_PER_1000, WORDS_PER_THING
 from .store import NChapter, Narration, Outline
 
 PROMPTS = REPO_ROOT / "prompts"
@@ -48,7 +48,8 @@ def render_outline(o: Outline) -> str:
         L.append(f"HOOK CHOICE: {o.hook_choice}")
     L += ["", "FACTS"]
     for f in o.facts:
-        line = f"{f.id} | {f.certainty} | {', '.join(f.sources)} | {f.claim}"
+        mark = f" | {f.does}" if f.does else ""
+        line = f"{f.id}{mark} | {f.certainty} | {', '.join(f.sources)} | {f.claim}"
         if f.conflict:
             line += f" | conflict: {f.conflict}"
         L.append(line)
@@ -142,6 +143,12 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
     `ending_card` (worker endcard): the ending card of the painting (bti/script/endcard.py), None for none; left out, the card current for the project is used,
     so the "copy prompt" text and the text sent to a model stay the same. The outline gets it after the sources (the ENDING CARD block); a script
     prompt gets it in its task only when it writes the answer chapter or the closing chapter."""
+    if phase == "reader":
+        from .reader import SYSTEM as READER_SYSTEM, render_for_reader
+        if narration is None:
+            raise PromptError("the reader prompt needs a narration")
+        text = _fill(_read("reader.md", root), {"NARRATION": render_for_reader(narration)}) + "\n"
+        return {"system": READER_SYSTEM, "user": text, "text": text}
     brief = brief or build_brief(pdir)
     if ending_card is _CARD_AUTO:
         from . import endcard
@@ -150,7 +157,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
     if phase == "outline" and opts["target_words"] is not None:
         notes = f"The owner asks for about {opts['target_words']} words.\n{notes}"
     limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),
-              "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100))}           # the one sentence limit, said by the templates through these words
+              "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100)), "OFF_LINE_PERCENT": str(round(OFF_LINE_MAX * 100))}
     vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
             "NOTES": _notes(notes, opts["notes"]), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
     if phase == "outline":

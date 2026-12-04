@@ -22,7 +22,9 @@ from bti.fsio import atomic_replace
 
 SCHEMA_OUTLINE = "bti.outline/1"
 SCHEMA_NARRATION = "bti.narration/1"
+NARRATION_READER_FILE = "narration.reader.json"
 CERTAINTY = ("established", "likely", "disputed", "view")
+FACT_MARKS = ("ground", "step", "other", "aside", "background")
 ROLES = ("cold_open", "ground", "chapter", "closing")
 # The ids the rest of the code can read back. A chapter id is what the narration parser finds in a heading (`parse.CH_ID_RE`
 # is built from this source); a beat id is what `Narration.new_beat_id` makes. Anything else is refused, never coerced.
@@ -276,6 +278,7 @@ class Fact:
     sources: list[str] = field(default_factory=list)
     certainty: str = "likely"
     conflict: str | None = None
+    does: str = ""
 
 
 @dataclass
@@ -324,8 +327,9 @@ class Outline:
                 continue
             cert = f.get("certainty") if f.get("certainty") in CERTAINTY else "likely"
             conflict = f.get("conflict")
+            mark = f.get("does")
             facts.append(Fact(_str(f.get("id")), _str(f.get("claim")), _strs(f.get("sources")), cert,
-                              _str(conflict) if conflict else None))
+                              _str(conflict) if conflict else None, mark if mark in FACT_MARKS else ""))
         o = cls(_str(d.get("thesis")), hooks, d.get("hook_choice") or None, chapters, facts,
                 _int(d.get("target_words"), sum(c.word_budget for c in chapters)), _source(d.get("source")), _approval(d.get("approval")))
         o.notes = _strs(d.get("notes"))[:MAX_NOTES]
@@ -348,7 +352,7 @@ class Outline:
             "chapters": [{"id": c.id, "role": c.role, "title": c.title, "card": c.card, "purpose": c.purpose,
                           "word_budget": c.word_budget, "facts": c.facts, "show": c.show} for c in self.chapters],
             "facts": [{"id": f.id, "claim": f.claim, "sources": f.sources, "certainty": f.certainty,
-                       "conflict": f.conflict} for f in self.facts],
+                       "conflict": f.conflict, **({"does": f.does} if f.does else {})} for f in self.facts],
             "target_words": self.target_words, "counters": self._counters(), "approval": self.approval,
         }
 
@@ -402,6 +406,7 @@ class Narration:
     chapters: list[NChapter] = field(default_factory=list)
     approval: dict = field(default_factory=lambda: _approval({}))
     counters: dict = field(default_factory=lambda: {"beat": 0})
+    reader_review: dict | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Narration":
@@ -601,6 +606,8 @@ def doc_problem(kind: str, d) -> str | None:
                 return f"{fp}.sources must be a list of strings"
             if "certainty" in f and f["certainty"] not in CERTAINTY:
                 return f"{fp}.certainty must be one of {', '.join(CERTAINTY)}"
+            if "does" in f and f["does"] not in ("", *FACT_MARKS):
+                return f"{fp}.does must be empty or one of {', '.join(FACT_MARKS)}"
             if "conflict" in f and f["conflict"] is not None and not isinstance(f["conflict"], str):
                 return f"{fp}.conflict must be a string or null"
         for i, h in enumerate(d.get("hook_options") or []):
@@ -634,7 +641,14 @@ def load_outline(pdir: Path) -> Outline | None:
 
 def load_narration(pdir: Path) -> Narration | None:
     d = _load(script_dir(pdir) / "narration.json")
-    return None if d is None else Narration.from_dict(d)
+    if d is None:
+        return None
+    n = Narration.from_dict(d)
+    try:
+        n.reader_review = _load(script_dir(pdir) / NARRATION_READER_FILE)
+    except DocumentCorrupt:
+        pass  # Optional feedback must not prevent reading the narration.
+    return n
 
 
 def _save(path: Path, obj, base_rev: str | None, *, backup: bool = True) -> str:

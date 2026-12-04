@@ -14,17 +14,17 @@ h3: third option
 HOOK CHOICE: h1
 
 FACTS
-f01 | established | PAY-07, HOD-02 | one checkable statement
-f02 | disputed | PAY-12, MAD-03 | the statement | conflict: how the sources disagree
-f03 | likely | HOD-05 | another statement
-f04 | view | PAY-09 | an opinion an author gives in their own name, in plain words
+f01 | ground | established | PAY-07, HOD-02 | one checkable statement
+f02 | step | disputed | PAY-12, MAD-03 | the statement | conflict: how the sources disagree
+f03 | aside | likely | HOD-05 | another statement
+f04 | step | view | PAY-09 | an opinion an author gives in their own name, in plain words
 
 CHAPTERS
 ## c01 COLD OPEN
 ROLE: cold_open
 CARD: no
 BUDGET: 120
-PURPOSE: what this chapter does for the argument
+PURPOSE: what this chapter does for the question
 FACTS: f01, f03
 SHOW: D2; the distant mountain peaks
 
@@ -41,7 +41,7 @@ NOTE: one sentence for the owner, only when something has to be said that is not
 TARGET WORDS: 1840
 
 Rules:
-- A fact line has four parts separated by |, in this order: id, certainty (established, likely, disputed, or view for an author's own opinion), the source paragraph ids separated by commas, the claim. A fifth part starting with "conflict:" is added only when sources disagree.
+- A fact line has five parts separated by |, in this order: id, what the fact does for the question (ground, step, other, aside or background), certainty (established, likely, disputed, or view for an author's own opinion), the source paragraph ids separated by commas, the claim. A sixth part starting with "conflict:" is added only when sources disagree.
 - Chapter ids are c01, c02, ... in order. ROLE is cold_open, ground, chapter or closing. CARD is yes or no (yes means the video shows a chapter card). The first chapter is the cold open, the second is the ground and the last is the closing.
 - SHOW lists what the camera can point at: named details (D1, D2, ...) from the brief, or plain words.
 - Budgets are words of narration, set by what each chapter has to tell (the instructions say how). TARGET WORDS is their sum and nothing more: there is no length to reach.

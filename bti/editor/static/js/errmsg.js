@@ -5,6 +5,7 @@
 // jobErrorText(job) does it for a failed model job. Pure; tested in tests/editor_frontend/errmsg.test.mjs.
 
 import { storyboardIssueText } from './sbissues.js';
+import { FACT_MARK } from './labels.js';
 
 const VI = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
 export const isVietnamese = (s) => VI.test(String(s || ''));
@@ -920,6 +921,7 @@ Object.assign(BUILD, {
   review_picture_repeated: (i) => `${fdShot(i.args || {})}: Hình bị lặp ở những câu không liên quan.`,
   // camcalm
   review_camera_restless: (i) => `${fdShot(i.args || {})}: Máy quay chuyển động không hợp lý.`,
+  review_mark_unneeded: (i) => `${fdShot(i.args || {})}: Vòng tròn, vùng làm tối hoặc nhãn chữ mà người xem không cần.`,
   // end camcalm
 
 });
@@ -1188,4 +1190,20 @@ Object.assign(BUILD, {
     return match ? `Lời dẫn có ${match[1]} từ, lệch hơn 20% so với dàn ý (${match[2]} từ).` : 'Số từ lời dẫn lệch dàn ý hơn 20%.';
   },
   ground_budget: (i) => `Độ dài phần Nền ${w(i.chapter)} ngoài khoảng 8–18% tổng số từ của dàn ý.`,
+});
+
+// worker linescript
+Object.assign(BUILD, {
+  fact_no_mark: (i) => `Dữ kiện ${i.fact} chưa có vai trò. Hãy thêm một dấu vào phần thứ hai của dòng dữ kiện.`,
+  chapter_no_step: (i) => `Chương ${i.chapter} chưa dùng dữ kiện đánh dấu “bước” hoặc “phía kia”. Hãy chuyển phần bên lề và bối cảnh vào chương có bước phù hợp, hoặc bỏ đi.`,
+  off_line_share: (i) => `Dàn ý dự kiến dành khoảng ${i.args?.pct}% số từ cho phần bên lề và bối cảnh, vượt mức ${i.args?.limit}%. Phần lớn nằm ở ${(i.chapters || []).join(', ')}.`,
+  ground_mark_elsewhere: (i) => `Dữ kiện ${i.fact} đánh dấu “nền” nhưng vắng ở cả phần mở đầu và phần Nền.`,
+  line_share: (i) => Object.entries(i.args?.shares || {}).map(([mark, pct]) => `${FACT_MARK[mark]} ${pct}%`).join(', '),
+  off_line_over: (i) => `Lời dẫn dành khoảng ${i.args?.pct}% số từ cho phần bên lề và bối cảnh. Mức của dàn ý là ${i.args?.limit}%.`,
+  reader_chapter_adds_nothing: (i) => `Người xem lần đầu thấy chương ${i.chapter} chưa cho họ biết điều gì cần để trả lời câu hỏi.`,
+  reader_lost: (i) => `Người xem lần đầu chưa hiểu vì sao họ được nghe đoạn ${i.args?.paragraph} (${i.beat}).`,
+  reader_answer_unprepared: (i) => i.args?.missing ? `Để hiểu câu trả lời, người xem lần đầu cần biết thêm “${i.args.missing}”.` : 'Người xem lần đầu chưa thấy câu trả lời bắt nguồn từ những gì họ đã nghe.',
+  reader_unexplained: (i) => 'Người xem lần đầu muốn biết thêm về ' + (i.args?.unexplained || []).join(', ') + '.',
+  reader_question: (i) => `Người xem lần đầu hiểu câu hỏi là “${i.args?.question || 'chưa rõ'}” và câu trả lời là “${i.args?.answer || 'chưa rõ'}”.`,
+  reader_skipped: () => 'Chưa có nhận xét của người xem lần đầu.',
 });

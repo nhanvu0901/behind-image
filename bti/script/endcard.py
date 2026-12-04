@@ -41,7 +41,7 @@ ENV_DIR = "BTI_ENDING_CARDS_DIR"
 KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
 KEEP_CARDS = 4
 KEEP_FAILURES = 4
-QUESTIONS = (1, 3)                    # how many questions a card has
+QUESTIONS = (1, 2)                    # how many questions a card has
 ENDING_WORDS = (70, 100)              # the model ending of each question
 KINDS = ("either_or", "why", "what", "who")
 ANSWER_KEPT = 20000                   # characters of a refused answer kept in the failure record (for the owner to read)
@@ -72,8 +72,8 @@ def card_path(key: str, pdir: Path) -> Path:
 
 
 def brief_sha(brief: dict) -> str:
-    """Hash the source text and card format, so older entries (a close thing instead of a close view) stay readable but stale."""
-    return hashlib.sha1(("ending card: close view\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    """Hash the source text and card format. Cards from older formats stay readable but stale."""
+    return hashlib.sha1(("ending card: two questions with material\n" + render_brief(brief)).encode("utf-8")).hexdigest()
 
 
 _LOCKS: dict[str, threading.Lock] = {}
@@ -171,7 +171,7 @@ def state_of(pdir: Path, brief: dict | None = None) -> dict | None:
     """What the state answer, `bti status` and the page say about the card; None for a project without a library painting.
         {state: current | stale | failed | none, key, brief_sha, made_at, model, agent, questions: [text], do_not_use: n, warnings,
          failure: {at, kind, error} | null, problem: sentence | null}
-    `stale`: the painting has a card, made from other sources than the project's now. `failed`: no card of these sources, and the last try was refused."""
+    `stale`: the painting has a card for other sources or an older format. `failed`: no current card and the last try was refused."""
     key = artwork_key(pdir)
     if not key:
         return None
@@ -238,7 +238,7 @@ def _str(v: Any) -> str:
 
 
 def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
-    """Read and check the model's JSON. Refused (problems): not one JSON object, no 1 to 3 questions, a question without its text or its model
+    """Read and check the model's JSON. Refused (problems): not one JSON object, an invalid question count, a question without its text or its model
     ending, an ending outside 70 to 100 words, a paragraph id that is not in the brief. Kept with a warning: a kind outside the four, a missing
     book list or list of where the books answer, an ending whose last sentence is not about the subject of its question (the model's own
     `same_subject` says no), a question with no view of the whole picture for the close (`close_view`) or no last look (`close_look`)."""
@@ -306,6 +306,7 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
         follows = _str(q.get("follows"))
         mention(f"{w} follows", follows)
         questions.append({"question": text_q, "kind": kind, "answer_thing": _str(q.get("answer_thing")),
+                          "material": [pid for pid in _ids(q.get("material")) if pid in paragraph_ids],
                           "answer_paragraphs": cite(w + " answer", q.get("answer_paragraphs")), "view": view_out,
                           "close_subject": _str(q.get("close_subject")), "close_view": close_view_out, "close_look": close_look,
                           "needs": needs, "ending": ending,
@@ -410,7 +411,11 @@ def render_for_outline(card: dict) -> str:
     (its view of the whole picture and the last look), the needs and the model ending; then the do-not-use list)."""
     L = ["ENDING CARD (made from these books for this painting before this outline; see \"The ending card\" in THE JOB)"]
     for n, q in enumerate(card.get("questions") or [], 1):
-        L += [""] + _entry_lines(q, f"Question {n}")
+        entry = _entry_lines(q, f"Question {n}")
+        material = _ids(q.get("material"))
+        if material:
+            entry.insert(1, "- The paragraphs that help to answer it: " + ", ".join(material))
+        L += [""] + entry
     L += [""] + _dnu_lines(card)
     return "\n".join(L)
 

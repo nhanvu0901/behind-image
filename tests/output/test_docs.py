@@ -4,6 +4,7 @@ import re
 
 from bti.output import parts as P, publish
 from bti.output import shotwords
+from bti.script import store
 from output_helpers import KEY, PID, TITLE
 
 RAW_ID = re.compile(r"\b[A-Z]{1,6}-[A-Z0-9]{1,3}(?:-\d+)?\b")
@@ -31,6 +32,16 @@ def test_outline_md_carries_the_outline(proj):
     assert "(đã chọn)" in md and "đã duyệt bởi Lệnh bti (test)" in md
     assert "the pearl" in md and not re.search(r"\bD\d\b", md), "a detail called D2 by the dossier is written by its own name"
     assert "the mirror" in md
+
+
+def test_outline_md_shows_fact_mark_next_to_certainty(proj):
+    proj.stage("outline")
+    outline = store.load_outline(proj.d)
+    outline.facts[0].does = "background"
+    store.save_outline(proj.d, outline)
+    proj.approve_outline()
+    publish.sync(proj.d, proj.out, moment="outline approved", sheets=False)
+    assert "chắc chắn · bối cảnh" in proj.text("2_script/outline.md")
 
 
 def test_narration_md_carries_the_narration(proj):

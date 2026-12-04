@@ -1070,6 +1070,7 @@ Object.assign(CODE, {
   review_picture_repeated: 'Hình bị lặp',
   // camcalm
   review_camera_restless: 'Máy quay chuyển động không hợp lý',
+  review_mark_unneeded: 'Dấu chỉ không cần thiết',
   // end camcalm
 
 });
@@ -1127,7 +1128,7 @@ export const SCORECARD_LABELS = {
   // pointrule: requested versus drawn pointer counts.
   pointerCounts: (asked, drawn, missed) => `${asked} yêu cầu, ${drawn} đã vẽ, ${missed} chưa đạt`,
   pointerReason: {
-    outside: 'Vùng nằm ngoài khung hình.', person: 'Vùng là người hoặc một phần cơ thể.',
+    outside: 'Vùng nằm ngoài khung hình.', person: 'Vùng là người.',
     fills: 'Vùng chiếm khung hình; camera đã chỉ vào vùng này.', read: 'Hộp đọc đã chỉ vào vùng này.',
     repeat: 'Vùng đã được chỉ hai lần.', timing: 'Không đủ thời gian trong ranh giới cảnh.',
     group: 'Một vùng khác trong cùng danh sách không thể hiện.', device_overlap: 'Dấu chỉ trùng thời gian với một thiết bị khác.',
@@ -1483,3 +1484,22 @@ export const ENDCARD_SCOPE_LABELS = {
   ending: 'Loại khỏi phần trả lời và đoạn kết',
   stale: 'Thẻ này cần làm lại cho nguồn hoặc quy tắc hiện tại.',
 };
+
+// worker linescript
+export const FACT_MARK = {
+  ground: 'nền', step: 'bước', other: 'phía kia', aside: 'bên lề', background: 'bối cảnh', unmarked: 'chưa đánh dấu',
+};
+Object.assign(CODE, {
+  fact_no_mark: 'Dữ kiện chưa có vai trò',
+  chapter_no_step: 'Chương chưa có bước trả lời',
+  off_line_share: 'Tỷ lệ từ dự kiến cho phần bên lề và bối cảnh',
+  ground_mark_elsewhere: 'Dữ kiện nền ở ngoài phần Nền',
+  line_share: 'Tỷ lệ từ theo vai trò dữ kiện',
+  off_line_over: 'Lời dẫn dành nhiều từ cho phần bên lề và bối cảnh',
+  reader_chapter_adds_nothing: 'Chương chưa giúp trả lời câu hỏi',
+  reader_lost: 'Đoạn làm người xem mất mạch',
+  reader_answer_unprepared: 'Người xem chưa thấy câu trả lời bắt nguồn từ đâu',
+  reader_unexplained: 'Điều người xem còn thắc mắc',
+  reader_question: 'Câu hỏi và câu trả lời theo cách người xem hiểu',
+  reader_skipped: 'Chưa có nhận xét của người xem lần đầu',
+});

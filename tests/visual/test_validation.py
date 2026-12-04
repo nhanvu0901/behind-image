@@ -429,3 +429,22 @@ def test_region_visits_are_counted_like_the_composer_joins_them_within_chapters(
     strict = {'id': 'gae', 'quality': {'region_repeat_max': 1}}
     repeats = [i for i in validate(doc, tm, picks, style=strict) if i['rule'] == 'V10']
     assert {i['moment'] for i in repeats} == {'m1', 'm2'}       # ROOM twice (across the card); ROOM_LEFT kept the view
+
+
+def test_v8_treats_region_names_with_same_box_identically_and_protects_cast_head():
+    doc = valid()
+    doc['cast'][0].update(kind='person', shown_by=[{'region': 'WOMAN_HEAD'}])
+    regions = {
+        'WOMAN_HEAD': {'x': 50, 'y': 20, 'rx': 10, 'ry': 10},
+        'HAT_PIN': {'x': 50, 'y': 20, 'rx': 4, 'ry': 4},
+        'woman_hand': {'x': 50, 'y': 70, 'rx': 5, 'ry': 5},
+        'FINGERS_REST': {'x': 50, 'y': 70, 'rx': 5, 'ry': 5},
+    }
+    picks = {'main_asset': 'A', 'assets': {'A': {'regions': regions}}}
+    for region_name in ('woman_hand', 'FINGERS_REST'):
+        doc['moments'][0]['say'] = [{'point': [{'region': region_name, 'word': 1}]}]
+        errors = [i for i in validate(doc, timing(), picks) if i['rule'] == 'V8' and i.get('level') != 'review']
+        assert not any('person region' in i['message'] for i in errors)
+    doc['moments'][0]['say'] = [{'point': [{'region': 'HAT_PIN', 'word': 1}]}]
+    errors = [i for i in validate(doc, timing(), picks) if i['rule'] == 'V8' and i.get('level') != 'review']
+    assert any('person region' in i['message'] for i in errors)
