@@ -319,7 +319,7 @@ def repetition_issues(n: Narration, brief: dict | None = None) -> list[dict]:
 
 
 def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict]:
-    """Flag later beats citing ground facts alone, or with over 30 words."""
+    """Flag long ground returns and allow short ground-only returns when first and planned."""
     chapters = outline.chapters if outline else n.chapters
     if len(chapters) < 2 or chapters[1].role != "ground":
         return []
@@ -329,15 +329,21 @@ def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict
     facts = {f for b in ground.beats for f in b.facts}
     if outline:
         facts.update(chapters[1].facts)
-    later = {c.id for c in chapters[2:]}
+    later = {c.id: set(c.facts) if outline else set() for c in chapters[2:]}
+    returned: set[str] = set()
     out = []
     for c in n.chapters:
         if c.id not in later:
             continue
         for b in c.beats:
-            shared = facts.intersection(b.facts)
-            if shared and (set(b.facts) <= facts or count_words(b.text) > 30):
+            beat_facts = set(b.facts)
+            shared = facts & beat_facts
+            if not shared:
+                continue
+            planned_first_return = shared <= later[c.id] and shared.isdisjoint(returned)
+            if count_words(b.text) > 30 or (shared == beat_facts and not planned_first_return):
                 out.append(issue("warning", "ground_told_again", f"Beat {b.id} in {c.id} retells ground facts {', '.join(sorted(shared))}; keep only a short return serving a new point.", chapter=c.id, beat=b.id, facts=sorted(shared), chapters=[ground.id, c.id]))
+            returned.update(shared)
     return out
 
 

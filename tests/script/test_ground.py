@@ -1,3 +1,5 @@
+import pytest
+
 from bti.script.store import Outline, OChapter, NChapter, Narration, Beat
 from bti.script.validate import validate_outline, validate_narration
 from bti.script.parse import parse_outline
@@ -42,6 +44,49 @@ def test_ground_return_and_repair():
     issues = [i for i in validate_narration(n, o) if i['code'] == 'ground_told_again']
     assert [i['beat'] for i in issues] == ['b2']
     assert 'c03' in repetition_repairs(n, None, o)
+
+
+@pytest.fixture
+def planned_ground_return():
+    o = outline()
+    o.chapters[1].facts = ['f07']
+    o.chapters[3].facts = ['f07']
+    n = Narration(chapters=[
+        NChapter('c02', 'ground', 'Ground', True, [
+            Beat('b1', 'Giovanni and Costanza had no recorded children.', ['f07'], []),
+        ]),
+        NChapter('c04', 'chapter', 'Later', True, [
+            Beat('b1424', 'Yet the records name no child ever born to Giovanni and Costanza. '
+                 'What came of all that hope for one?', ['f07'], []),
+        ]),
+    ])
+    return o, n
+
+
+def test_planned_short_ground_return_is_allowed(planned_ground_return):
+    o, n = planned_ground_return
+    assert not any(i['code'] == 'ground_told_again' for i in validate_narration(n, o))
+
+
+def test_unplanned_short_ground_return_warns(planned_ground_return):
+    o, n = planned_ground_return
+    o.chapters[3].facts = []
+    assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b1424']
+
+
+def test_planned_ground_return_over_thirty_words_warns(planned_ground_return):
+    o, n = planned_ground_return
+    n.chapters[1].beats[0].text = ' '.join(['word'] * 31)
+    assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b1424']
+
+
+def test_second_planned_ground_return_in_a_later_chapter_warns(planned_ground_return):
+    o, n = planned_ground_return
+    o.chapters[4].facts = ['f07']
+    n.chapters.append(NChapter('c05', 'closing', 'End', True, [
+        Beat('b1425', 'Their hope for an heir went unanswered.', ['f07'], []),
+    ]))
+    assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b1425']
 
 
 def test_ground_return_boundaries_and_unrelated_facts():
