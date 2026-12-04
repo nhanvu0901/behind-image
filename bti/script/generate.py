@@ -18,7 +18,8 @@ from .runner import Job, JobError
 from .stats import WPS_DEFAULT, count_words
 from .store import (NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
                     save_narration, save_outline, script_dir, script_lock)
-from .validate import markup_in, outline_gate, repetition_issues, ground_repetition_issues, voice_issues
+from .validate import (blocking, markup_in, outline_gate, repetition_issues, ground_repetition_issues, validate_outline,
+                       voice_issues)
 
 PER_CALL_TIMEOUT = 300.0
 
@@ -85,11 +86,24 @@ def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float
         card_entry, card_warning = None, {"code": "ending_card_failed", "message": "The ending card could not be read or made (%s): the outline was made without one." % type(e).__name__}
     card = card_entry["card"] if card_entry else None
     retry = None
+    first = None        # attempt 1 when it was read but the approve gate's check refused it: (parse result, text)
     for attempt in (1, 2):
         job.set_chapter("outline", attempts=attempt, state="running" if attempt == 1 else "retrying")
         p = build_prompt("outline", pdir, notes=notes, brief=brief, retry_message=retry, wps=wps, ending_card=card)
         text = call_model(spec, p["system"], p["user"], job)
         res = parse_outline(text, set(brief["paragraph_ids"]))
+        if res.ok and attempt == 1:
+            # the same check as the approve route (`outline_has_errors`): the model sees its errors once and fixes them
+            errs = blocking(validate_outline(res.outline, brief, card))
+            if errs:
+                first = (res, text)
+                errors = " ".join(e["message"] for e in errs)
+                retry = (f"The check refused this outline: {errors} Fix exactly that and keep the rest of your plan: the same question, "
+                         f"the same facts and ids, the same chapters wherever the fix allows. Here is your previous answer:\n\n{text}")
+                job.set_chapter("outline", state="retrying", message="retry: " + errs[0]["message"][:160])
+                continue
+        if not res.ok and first is not None:
+            res, text = first           # the second answer cannot be read: keep the first outline; its errors stay for the gate
         if res.ok:
             o = res.outline
             o.source = {"kind": "model", "model": spec["id"], "created_at": now_iso()}
@@ -109,7 +123,9 @@ def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float
                 clear_paste(pdir, "outline")
             job.set_chapter("outline", state="done", message=f"{len(o.chapters)} chương, {len(o.facts)} dữ kiện"
                             + ("; có thẻ kết" if card else "; không có thẻ kết" if card_warning else ""))
-            job.result = {"rev": rev, "issues": res.issues + endcard.outline_issues(o, card)}
+            job.result = {"rev": rev, "issues": res.issues + endcard.outline_issues(o, card) + blocking(validate_outline(o, brief, card))}
+            if first is not None and res is not first[0]:
+                job.result["repaired"] = True        # a second attempt made because of the gate's errors
             if card_warning:
                 job.result["warnings"] = [card_warning]
             return

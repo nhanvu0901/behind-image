@@ -59,6 +59,68 @@ def test_outline_retry_when_the_first_answer_cannot_be_read(tproj):
     assert store.read_paste(tproj, "outline") == ""                                                 # success clears the kept paste
 
 
+LATE = "Fact f01 appears in the cold open and only returns late in c05; tell it in the ground."
+REPAIR = ("The check refused this outline: " + LATE + " Fix exactly that and keep the rest of your plan: the same question, "
+          "the same facts and ids, the same chapters wherever the fix allows. Here is your previous answer:\n\n")
+
+
+def outline_answers(pdir):
+    """(a clean outline answer of the mock, the same answer with f01 of the cold open returning only in c05: `ground_fact_late`)."""
+    from bti.script.brief import build_brief
+    from bti.script.prompting import build_prompt
+    good = mock_mod._mock_outline(build_prompt("outline", pdir, brief=build_brief(pdir))["user"], False)
+    assert good.count("FACTS: f05, f06") == 1
+    return good, good.replace("FACTS: f05, f06", "FACTS: f05, f01")
+
+
+def outline_job_with(pdir, answers):
+    mock_mod.set_canned(answers)
+    try:
+        return make_outline_job(ScriptJobs(), pdir)
+    finally:
+        mock_mod.clear_canned()
+
+
+def late_codes(o):
+    from bti.script.validate import blocking, validate_outline
+    return [i["code"] for i in blocking(validate_outline(o))]
+
+
+def test_outline_with_gate_errors_is_given_back_to_the_model_once(tproj):
+    good, late = outline_answers(tproj)
+    j = outline_job_with(tproj, [late, good])
+    assert j.state == "done" and j.chapters[0]["attempts"] == 2 and j.result["repaired"] is True
+    assert len(mock_mod.CALLS) == 2 and not mock_mod.CALLS[0]["retry"] and mock_mod.CALLS[1]["retry"]
+    assert REPAIR + late in mock_mod.CALLS[1]["user"]                   # the sentence, the error and the whole previous answer
+    o = store.load_outline(tproj)
+    assert late_codes(o) == [] and "f01" not in o.chapter("c05").facts
+    assert not any(i["level"] == "error" for i in j.result["issues"])
+
+
+def test_a_clean_outline_makes_one_call(tproj):
+    good, _ = outline_answers(tproj)
+    j = outline_job_with(tproj, [good])
+    assert j.state == "done" and j.chapters[0]["attempts"] == 1 and "repaired" not in j.result
+    assert len(mock_mod.CALLS) == 1
+
+
+def test_a_second_outline_that_keeps_the_error_is_saved_with_its_error(tproj):
+    _, late = outline_answers(tproj)
+    j = outline_job_with(tproj, [late, late])
+    assert j.state == "done" and j.chapters[0]["attempts"] == 2 and j.result["repaired"] is True
+    assert late_codes(store.load_outline(tproj)) == ["ground_fact_late"]
+    assert [i["message"] for i in j.result["issues"] if i["code"] == "ground_fact_late"] == [LATE]
+
+
+def test_an_unreadable_second_answer_keeps_the_first_outline(tproj):
+    _, late = outline_answers(tproj)
+    j = outline_job_with(tproj, [late, "I could not do it."])
+    assert j.state == "done" and j.chapters[0]["attempts"] == 2 and "repaired" not in j.result
+    o = store.load_outline(tproj)
+    assert "f01" in o.chapter("c05").facts and late_codes(o) == ["ground_fact_late"]
+    assert any(i["code"] == "ground_fact_late" for i in j.result["issues"]) and store.read_paste(tproj, "outline") == ""
+
+
 def test_narration_job_per_chapter_progress_and_approval_gate(approved):
     jobs, d = approved
     o = store.load_outline(d)
