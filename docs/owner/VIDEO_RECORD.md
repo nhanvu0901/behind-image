@@ -93,7 +93,17 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   choose the classical", 11-26); placed consistently by the pipeline, not by hand in an editor.
 - Nothing that looks like an AI slide: no card-like title layouts; motion with a meaning (11-18, 11-26).
 
+**The narration's line** (added 2026-12-04)
+- On point, straight and logical comes before covering every detail: the 12-03 night video, which cut details, "is
+  actually pretty good. Because it's on point, It has straightforward narration. Logic" (12-04). Earlier the owner had
+  missed its details (the orange, the chandelier, the gargoyle, the sculpture, 12-03); how the two go together is the
+  open design question of 12-04.
+- A word must be heard as written: "under a wide hat" was heard as "white hat" over a black hat (12-04).
+- No circle on a hand while the people are presented in the opening ("why circle the hand", 12-04).
+
 **How the work is done**
+- Once and for all (12-04): find every error from the record already held and fix them together, with no overlap
+  between the prompts, the pipeline and the rules, instead of one complaint at a time.
 - Permanent fixes in the pipeline, never a hand edit of one video ("never sua tay everything need permanent", 11-22).
 - General rules, not rules fitted to one painting ("I don't want it to be overfit", 11-22).
 - A change re-renders only the scenes it touches (11-21).
@@ -130,6 +140,43 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - Found on the way, fixed with the owner's yes, not yet deployed (`c2ceda8`, `2280e5d`): the outline prompt now says a
   cold-open fact's other mention comes in the ground or the first half; the outline job shows the model the gate's
   errors once and lets it fix its outline. Owner: "use codex to fix code next time".
+- **Owner after watching (12-04, night):** "Why did the narration say 'white hat'? do the model viewer catch this
+  error"; "the intro not perfect why circle the hand". **WANTS:** "we have been doing this: fixing and pointing out
+  the error. Quite some time now ... You already have the data of the error so I want to do once and for all. Try to
+  find all the errors and fix all of them. Not overlap the prompt or the pipeline, the rules." **GOOD (looking back at
+  the 12-03 night video):** "The last time we had a video that actually cut some of the detail away, that version is
+  actually pretty good. Because it's on point, It has straightforward narration. Logic". The owner's own reading: "we
+  are gathering data from other books with a different point of view from a different author, a different way of
+  explaining the meaning in the painting. That's why the model is, right now, hard to write a straight concise
+  narration. Think deep, optimize our project. no code".
+- Found (no code, 12-04):
+  - *White hat.* The script says "wide hat" four times and never "white hat". The aligner's recogniser, run again on
+    the finished voice in two passes, hears "under a white hat" at 0:12 and "under the white hat" at 0:55 (the other
+    two places are heard right). No step keeps what the recogniser hears: the voice step stores one number (98.15% of
+    the words matched). The viewer review reads the script's words and looks at stills, so it cannot catch it.
+  - *The ring on the hands (0:15 to 0:18).* The plan asked for it (m002, `point` FINGERS_REST, "chỉ vào đôi bàn tay
+    khi được nhắc"), following two sentences of the plan instruction: "a thing named inside a view gets a pointer, not
+    a view of its own" (the calm cold open of 12-02) and "Give it whenever a sentence names one particular thing".
+    The guard against marks on people is a pattern on region names (`_mark_is_person`: hand, hands, face ... together
+    with man, woman ...), which FINGERS_REST and RAISED_HAND pass. The review has no code for a mark nobody needs.
+  - *All fifteen pointing marks looked at.* Five sit on hands (0:15 ring; 5:56 label "joined hands"; 10:13 dim on the
+    raised hand; 10:21 dim on the joined hands; 10:24 label "hands"). Labels in everyday words on things anyone sees
+    ("hands", "mirror", "chandelier", "headdress", "reflection"). At 6:08 the card SAINT MARTHA lies under the
+    painter's signature, which fills the view, while the carving stands unmarked at the right. At 7:00 a ring on a
+    cherry tree too small to see. At 0:26 the inscription is too small to read. Right: the ring on the lit candle,
+    the reading of the inscription at 8:07, the number 10 with the mirror lit, the labels Descent and Resurrection.
+  - *The narration's line.* 84 facts from 40 of the 45 source paragraphs (PAY 26/28, HOD 10/13, MAD 4/4), sorted by
+    place (what they wear 16 facts, the room 11, the window 7, the mirror 13, the making 6); what bears on the
+    question is scattered as "also stood for" notes, and a chapter on oil paint stands between the mirror and the
+    hands. The 12-03 night narration used 25 paragraphs (PAY 19, HOD 4, MAD 2: one author's argument, because the
+    ending card's ban had removed the others), and its last three chapters before the answer were all on the
+    question (the scenes on her side, the dog, the hand). The cold open's question carries its key fact in a clause
+    ("dead a year before its date").
+  - *Why the same kinds of fault return.* Of about ten owner complaints on the last five videos, the review and the
+    scorecard had flagged one. The voice rules grew from 1,757 words (11-26) to 5,305; the instructions on the
+    narration side from 4,200 to 9,800 words for a script of 1,800; about ten decisions are written in three to six
+    places each (when to point, a named thing's meaning, each point twice, the ending, the cold open, the views,
+    disputes: the outline says tell both sides, the voice rules say choose one).
 
 ### 2026-12-03 (evening): Arnolfini, details back in the body, labels for named things, version A (Opus viewer)
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 opus viewer).mp4` (10:46, exported 18:13); the
