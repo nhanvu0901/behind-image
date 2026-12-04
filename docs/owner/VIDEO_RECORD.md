@@ -191,6 +191,25 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   low-trust book (The Large Bathers). One of the ten is an either-or like Arnolfini (Procris: a wedding panel or an
   alchemist's picture); the others are a why or a what with one answer; every one allows more than one question.
 
+- **Owner (12-04, after the explanation of A):** "allow 2 question only , shorten the question will push the model to choose
+  the best ones increase the percentage of the more likely we want, Thử A trên chữ, chưa dựng video, spawn agent to test".
+- **Trial A on text (12-04 night, no video, nothing deployed).** Branch `trial-line` (prompts only): the ending card lists the
+  two best questions, the stronger puzzle first; the outline takes the first, marks every fact with what it does for the
+  question (ground, step, other, aside, background), plans the chapters as steps, and keeps asides and background to a fifth
+  of the words. Run with the app's own script jobs and models (Sonnet 5.5 High for the card, Opus 5.5 High for outline and
+  narration) on four paintings, current prompts against trial prompts; ten blind readings of the narration pairs.
+  - Words, current to trial: Arnolfini 1,807 to 1,073; Burial of Count Orgaz 2,048 to 1,503; Guernica 1,472 to 969; Typus
+    Religionis 1,016 to 783. Facts: 102 to 42, 63 to 42, 53 to 33, 36 to 30.
+  - Blind readers: the trial is "more on point" in 10 of 10, easier to follow in 9, the one they would rather watch in 8.
+    Words the answer does not need: Arnolfini about 60% to 24%, Orgaz 62% to 50%, Guernica 74% to 61%, Typus 36% to 30%.
+  - Found on the way: ranking the two questions by the amount of text put "why so many costly things" first for Arnolfini
+    (20 paragraphs against 12), so the rule became the stronger puzzle first. For a list book (Guernica) the first question
+    changes from run to run and the body stays mostly a tour of the figures. The current prompts make a tour by area for a
+    one-author essay too (Orgaz), so the fault is not special to Arnolfini.
+  - Left out by the trial for Arnolfini: the oranges, the shoes, the beads, the chandelier, the bench carvings.
+  - The run used up the Claude plan's session limit for about an hour (01:23 to 02:19).
+  - Outputs: Mac Desktop, folder "Claude Render/trial-A" (outlines, narrations, the readers' answers).
+
 ### 2026-12-03 (evening): Arnolfini, details back in the body, labels for named things, version A (Opus viewer)
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 opus viewer).mp4` (10:46, exported 18:13); the
   03:54 video kept as "(03-12 early)". Code `f9f07d2` (fixes5 merge `3664123`, plus `3fa1039` cold-open view measured
