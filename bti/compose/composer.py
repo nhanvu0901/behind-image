@@ -15,6 +15,7 @@ from bti.draft.camera import (
     ensure_no_one_sided_edge,
     head_cut,
     head_safe_pose,
+    strict_inside_or_matte,
 )
 from bti.draft.inputs import canon_hash, normalize_timing
 from bti.draft import zones, assetmerge
@@ -28,7 +29,7 @@ from bti.visual.helpers import (
     borrowed_show, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
     thing_shown, visible_pair_parts,
 )
-from bti.visual.views import cast_heads, heads_of, keep_view_runs, person_figure, program_spans
+from bti.visual.views import cast_heads, fitted_push_pose, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans
 from bti.visual.validate import label_exceeds_word_limit
 
 from .schedule import schedule
@@ -660,22 +661,27 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     return None
                 return [{"technique": "AN-01", "params": {"at": target_reg}, "start": {"t": min(times)}}]
 
-            # People (C3): the cast's heads, which no view cuts; the heads and introduced people this shot keeps whole
-            # (those of every joined moment's own region); whether the camera region is a person's figure; the
-            # pointer targets with their word times, which a held view keeps and a view along a region visits in order.
-            shot_heads = cast_heads(cast, asset, main_box)
-            from bti.visual.views import needed_boxes as _needed_boxes
+            # A fitted push frames its detail. Only people the shot is about can influence its head clearance.
+            focus_region = None
+            if region and any(item["show"].get("region") == region and fitted_push_pose(item, asset, main_box)
+                              for item in all_members):
+                focus_region = region
+            shot_cast = cast
+            if focus_region:
+                shot_cast = {subject: cast[subject] for item in all_members if (subject := item.get("about")) in cast}
+            shot_heads = cast_heads(shot_cast, asset, main_box)
 
             def _people(cam_region):
                 keep_boxes = []
                 for item in all_members:
                     own = dict(item, show=item.get("_original_show", item.get("show")))
-                    for options in _needed_boxes(own, cast, asset, shot_heads):
+                    for options in needed_boxes(own, cast, asset, shot_heads):
                         if len(options) == 1 and tuple(options[0]) not in keep_boxes:
                             keep_boxes.append(tuple(options[0]))
-                figure = bool(cam_region) and cam_region != "_compose_union" and person_figure(cam_region, cast, asset, shot_heads)
+                figure = bool(cam_region) and cam_region != "_compose_union" and person_figure(cam_region, shot_cast, asset, shot_heads)
                 return {"heads": shot_heads, "keep": [b for b in keep_boxes if b in shot_heads] or None,
-                        "person": figure, "points": [(n, t) for n in point_names for t in point_word_times.get(n, [])]}
+                        "person": figure, "points": [(n, t) for n in point_names for t in point_word_times.get(n, [])],
+                        "finish_on_region": bool(focus_region and focus_region == cam_region)}
 
             def _is_whole(cam_keys):
                 whole = whole_painting_frame(float(asset.get("width") or 1920), float(asset.get("height") or 1080), main_box)
@@ -687,9 +693,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     w, h = float(asset["width"]), float(asset["height"])
                     box = main_box or box_of(asset) or (0, 0, w, h)
                     fill_zoom = max(1920 / (box[2] - box[0]), 1080 / (box[3] - box[1]))
-                    # The whole painting is the camera's last resort when every covering view of a big region would
-                    # cut a head: raising it to fill the frame would cut that head again.
-                    if shot_heads and _is_whole(cam_keys):
+                    # Preserve the whole-painting fallback for head clearance and the sharpness cap for a fitted push.
+                    if (shot_heads and _is_whole(cam_keys)
+                            or cam_region == focus_region and fill_zoom > sharp_limit(w, h)):
                         return cam_keys
                     raised = False
                     # A frame below the filling zoom is raised over where the camera is going (the first filling key),
@@ -950,6 +956,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     camera_asset.setdefault("regions", {})["_compose_union"] = {"x": (x0+x1)/2, "y": (y0+y1)/2,
                                                                                  "rx": max(1, (x1-x0)/2), "ry": max(1, (y1-y0)/2)}
                     camera_region = "_compose_union"
+                    focus_region = None
                     camera_from = moment.get("from") if label_names and not point_names else None
                     notes.append({"moment": moment["id"], "rule": "C3", "what": "framed the union of labelled parts" if label_names else "framed the union of listed point targets"})
                 cam_keys = build_main_camera(tid, camera_region, camera_from, camera_asset, main_box, prev, start, end, overlays=_naming_hints(camera_region), tm=tm, prev_region=prev_region, **_people(camera_region))
@@ -967,6 +974,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 if names:
                     params["camera"] = fit(deepcopy(params["camera"]))
 
+            focus_box = region_point_box(regions.get(focus_region)) if focus_region == chosen_region else None
+
             def _one_way_path(cam_keys, pbox_e):
                 """A path the fits made turn back becomes one way (C3): follow it to where it turns and hold there, else hold
                 its end, else go straight from its start to its end, else hold its start; the first that still keeps the
@@ -976,10 +985,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 j = len(cam_keys)
                 while j > 2 and turned_back(cam_keys[:j]):
                     j -= 1
-                options = [("held where the path turned", cam_keys[:j] + [at(1.0, cam_keys[j - 1])]),
-                           ("held its end view", [at(0.0, cam_keys[-1]), at(1.0, cam_keys[-1])]),
-                           ("went straight from its start to its end", [cam_keys[0], at(1.0, cam_keys[-1])]),
-                           ("held its start view", [at(0.0, cam_keys[0]), at(1.0, cam_keys[0])])]
+                options = [("held its end view", [at(0.0, cam_keys[-1]), at(1.0, cam_keys[-1])]),
+                           ("went straight from its start to its end", [cam_keys[0], at(1.0, cam_keys[-1])])]
+                if not focus_box:
+                    options.insert(0, ("held where the path turned", cam_keys[:j] + [at(1.0, cam_keys[j - 1])]))
+                    options.append(("held its start view", [at(0.0, cam_keys[0]), at(1.0, cam_keys[0])]))
                 # A pointer's target stays in view from its word for as long as the pointer is fully shown.
                 checks = {name: [t for at in point_word_times.get(name) or [(start + end) / 2.0]
                                  for t in (at, min(end - 0.01, at + POINTER_SHOWN_MIN_S))] for name in point_names}
@@ -1044,6 +1054,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     def keeps_devices(test_pose):
                         if index != len(before) - 1:
                             return True
+                        if focus_box:
+                            x0, y0, x1, y1 = focus_box
+                            centred = strict_inside_or_matte((x0 + x1) / 2, (y0 + y1) / 2, test_pose[2], pbox_edge)
+                            if test_pose != centred or not box_inside_frame(focus_box, *test_pose, tol=0.02)[0]:
+                                return False
                         for name in label_names + number_names:
                             box = device_boxes[name]
                             if not box:

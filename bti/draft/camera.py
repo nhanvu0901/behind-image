@@ -350,7 +350,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
                        overlays: list | None = None, tm: Timing | None = None, *,
                        fit_pct: float = VC.WHOLE_FIT_PCT, frame_fill: float | None = None,
                        sharp_zoom: float | None = None, heads=None, person: bool | None = None,
-                       keep=None, points=None) -> list[dict]:
+                       keep=None, points=None, finish_on_region: bool = False) -> list[dict]:
     """Compute `[key, ...]` camera keys for an offered main-painting camera shot (`CAM-01/03/04/05`, `STATIC-01`)."""
     w = float(asset.get("width") or 1920.0)
     h = float(asset.get("height") or 1080.0)
@@ -454,7 +454,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
         p_box = VC.region_point_box(regs.get(p_name))
         if p_box and not (point_rows and point_rows[-1][0] == p_name):
             point_rows.append((p_name, tuple(p_box), float(p_at)))
-    big = (reg is not None and can_fill and not is_person
+    big = (reg is not None and can_fill and not is_person and not finish_on_region
            and (travel is not None or area_share >= LARGE_REGION_SHARE))
 
     def continuity_start(target: tuple[float, float, float]) -> tuple[float, float, float] | None:
@@ -807,18 +807,20 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
                       overlays: list | None = None, tm: Timing | None = None, *,
                       fit_pct: float = VC.WHOLE_FIT_PCT, frame_fill: float | None = None,
                       sharp_zoom: float | None = None, prev_region=_UNSET_REGION,
-                      heads=None, person: bool | None = None, keep=None, points=None) -> list[dict]:
+                      heads=None, person: bool | None = None, keep=None, points=None,
+                      finish_on_region: bool = False) -> list[dict]:
     """Camera keys for a main-painting shot, continuing from `prev_frame` (the previous shot's last pose) when given.
 
     `heads`: the boxes of the people's heads on the painting (from the cast), which no view may cut; None lets the head
     finder find the head of a figure region. `person`: whether the region is a person's figure (None: the head finder
     decides). `keep`: boxes the view keeps whole (default: the heads mostly inside the region). `points`: `(region, t)`
-    pointer targets with their word times, in any order."""
+    pointer targets with their word times, in any order. `finish_on_region`: for a fitted push, keep its target pose
+    when deciding whether to continue from the previous frame."""
     if prev_frame is not None and prev_region is not _UNSET_REGION and from_ref is not None and from_ref == prev_region:
         from_ref = "previous"       # the region the camera already shows: start from where it actually is
     keys = _build_main_camera(tid, region_name, from_ref, asset, box, prev_frame, t0, t1,
                               overlays, tm, fit_pct=fit_pct, frame_fill=frame_fill, sharp_zoom=sharp_zoom,
-                              heads=heads, person=person, keep=keep, points=points)
+                              heads=heads, person=person, keep=keep, points=points, finish_on_region=finish_on_region)
     if prev_frame is None or not keys:
         return keys
 
@@ -847,10 +849,11 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
     prev_ok = (not any(head_cut(hb, prev_frame) for hb in known)
                and all(_keeps(b, prev_frame, room, pbox[1]) for b in wanted)
                and all(b and VC.box_inside_frame(b, *prev_frame, tol=0)[0] for b in point_boxes))
-    if (prev_region is not _UNSET_REGION and prev_region == region_name and prev_ok
+    may_hold_previous = not finish_on_region or prev_frame == frame(keys[-1])
+    if (may_hold_previous and prev_region is not _UNSET_REGION and prev_region == region_name and prev_ok
             and not (big and prev_frame[2] > z_cov * 1.02)):
         return [_key(0.0, prev_frame), _key(1.0, prev_frame)]
-    if (prev_ok and close(prev_frame, frame(keys[-1]), 0.03)
+    if (may_hold_previous and prev_ok and close(prev_frame, frame(keys[-1]), 0.03)
             and not (is_oversized and any(not close(frame(k), frame(keys[-1]), 0.05) for k in keys))):
         return [_key(0.0, prev_frame), _key(1.0, prev_frame)]
     if (prev_ok and close(prev_frame, frame(keys[0]), 0.12)

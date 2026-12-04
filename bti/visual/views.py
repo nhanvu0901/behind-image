@@ -17,6 +17,22 @@ def _box(regions, name):
     return region_point_box(regions.get(name)) if isinstance(name, str) else None
 
 
+def fitted_push_pose(item, asset, box) -> tuple[float, float, float] | None:
+    """The centred pose of a push that can fit its whole region in one frame."""
+    from bti.engine.viewchecks import box_inside_frame, region_frame
+    if item.get("move") != "push":
+        return None
+    regions = asset.get("regions") or {}
+    name = (item.get("show") or {}).get("region")
+    target = _box(regions, name)
+    w, h = asset.get("width"), asset.get("height")
+    if target and w and h:
+        pose = region_frame(regions[name], w, h, box)
+        if box_inside_frame(target, *pose, tol=0.02)[0]:
+            return pose
+    return None
+
+
 def heads_of(region_name, regions, asset, box=None) -> list[tuple]:
     """The head boxes of a person shown by `region_name`: the region itself when it is head-sized (no bigger than a quarter
     of a covering frame: a head with its hat or headdress, a face, a bust), and the head the head finder finds inside it."""
@@ -123,12 +139,14 @@ def keep_view_runs(items, asset, box, cast) -> list:
         if first is not None and show == first[1]:
             out.append(first[0])
             continue
-        pose = None
-        if w and h:
+        # A fitted push settles on its own region even if a neighbouring view overlaps it.
+        push_pose = fitted_push_pose(item, asset, box)
+        pose = push_pose
+        if pose is None and w and h:
             region = show.get("region") if show.get("region") in regions else None
             pose = settled_view(region, asset, box, heads=heads,
                                 person=person_figure(region, cast, asset, heads) if region else None)
-        if first is not None and pose is not None and first[2] is not None and same_view(first[2], pose, w, h)[0]:
+        if push_pose is None and first is not None and pose is not None and first[2] is not None and same_view(first[2], pose, w, h)[0]:
             needs = needed_boxes(item, cast, asset, heads)
             if all(any(box_inside_frame(b, *first[2], tol=1.0)[0] for b in options) for options in needs):
                 out.append(first[0])
