@@ -267,7 +267,7 @@ def test_arnolfini_four_moments_keep_room_then_move_to_rug():
     room, rug = shots['m001'], shots['m003']
     heads = [region_point_box(ARNOLFINI_REGIONS[n]) for n in ('MAN_HEAD', 'WOMAN_HEAD')]
     for k in room['params']['camera']:
-        assert k['zoom'] >= cover_zoom(3840, 5253) - 1e-6                 # no black bars while the room is held
+        assert k['zoom'] >= cover_zoom(3840, 5253)
         for box in heads + [region_point_box(ARNOLFINI_REGIONS[n]) for n in ('MIRROR', 'BEADS')]:
             assert box_inside_frame(box, k['cx'], k['cy'], k['zoom'], tol=0)[0], (box, k)
     # Both moments keep their name cards and pointers on the one held view.
@@ -310,7 +310,7 @@ def test_a_thing_card_survives_on_a_kept_view(monkeypatch):
     assert {'Jan', 'mirror'} <= {o['params']['text'] for o in room['overlays'] if o['technique'] == 'X-ANN-01'}
 
 
-def test_heads_that_cannot_share_a_view_never_bring_black_bars():
+def test_large_region_with_two_unrelated_heads_still_fills_the_frame():
     from bti.draft.camera import head_cut
     from bti.engine.viewchecks import cover_zoom, region_point_box
     regions = {'LARGE': {'x': 1920, 'y': 2626, 'rx': 1900, 'ry': 2600},
@@ -323,7 +323,8 @@ def test_heads_that_cannot_share_a_view_never_bring_black_bars():
     sb, _ = compose(visual, timing, picks, {'id': 'gae'})
     cam = sb['shots'][0]['params']['camera']
     heads = [region_point_box(regions[n]) for n in ('FIRST_HEAD', 'SECOND_HEAD')]
-    assert all(k['zoom'] >= cover_zoom(3840, 5253) - 1e-6 for k in cam)
+    assert all(k['zoom'] >= cover_zoom(3840, 5253) for k in cam)
+    assert cam[-1]['cy'] == regions['LARGE']['y']
     assert not any(head_cut(h, (k['cx'], k['cy'], k['zoom'])) for h in heads for k in cam)
 
 

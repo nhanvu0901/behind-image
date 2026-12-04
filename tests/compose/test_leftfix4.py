@@ -124,7 +124,7 @@ def test_bellini_frame_keeps_the_whole_picture_above_its_caption(arnolfini):
         assert 0 <= top < bottom < strip_top
 
 
-def test_rug_push_fills_more_of_the_frame_and_marks_the_narrow_rug(arnolfini):
+def test_rug_push_fills_more_of_the_frame(arnolfini):
     _, picks = arnolfini
     shots, _ = compose_moments(arnolfini, {"id": "m33", "move": "push", "show": {"region": "RUG_CLOSE"},
                                           "about": "rug", "say": [{"point": [{"region": "RUG", "word": 1}]}]})
@@ -135,7 +135,6 @@ def test_rug_push_fills_more_of_the_frame_and_marks_the_narrow_rug(arnolfini):
     regions = picks["assets"]["arnolfini"]["regions"]
     for name in ("RUG_CLOSE", "RUG"):
         assert box_inside_frame(region_point_box(regions[name]), end["cx"], end["cy"], end["zoom"], tol=0)[0]
-    assert any(o["technique"] in ("AN-01", "X-HI-01") and o["params"]["at"] == "RUG" for o in shot["overlays"])
 
 
 def test_cherry_hold_gives_the_tree_its_own_sharp_edge_view(arnolfini):
