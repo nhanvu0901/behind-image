@@ -210,6 +210,15 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   - The run used up the Claude plan's session limit for about an hour (01:23 to 02:19).
   - Outputs: Mac Desktop, folder "Claude Render/trial-A" (outlines, narrations, the readers' answers).
 
+- **Owner (12-04, after the trial's report):** "1 yes, 2 use 1/3, 3 spawn 1 agent to do that, fix prompt only then write plan for agent to do";
+  "and what about the fix above this A test"; "fix the prompt only then stop use codex and agy model to fix code".
+  Read as: build the line into the pipeline; asides and background up to a third of the words; one agent tries the question of
+  list books; the main agent changes the prompts only and writes the plans; Codex and agy write the code.
+- **Done for that (12-04, branch `trial-line`, prompts only, nothing deployed):** asides up to a third and never at the start or end
+  of a chapter; the turn of an either-or named; the card's question for a book that is a list of things; duplicated rules of the
+  narration merged to one home each; pointers and labels by the viewer's need; the review's `mark_unneeded`; a first-time reader
+  (`prompts/reader.md`). Two work plans for the code: script stage (Codex) and visual stage (agy). Code not started.
+
 ### 2026-12-03 (evening): Arnolfini, details back in the body, labels for named things, version A (Opus viewer)
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 opus viewer).mp4` (10:46, exported 18:13); the
   03:54 video kept as "(03-12 early)". Code `f9f07d2` (fixes5 merge `3664123`, plus `3fa1039` cold-open view measured
