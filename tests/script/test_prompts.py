@@ -85,6 +85,8 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
                       "6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT."):
         assert principle in v, principle
     assert "every one you give is a fact the table marks `view`" in v
+    own_voice = v.split("2. ONE NARRATOR,", 1)[1].split("3. THE FIRST TIME", 1)[0]
+    assert "NEVER speak the name of an author of a source" in own_voice
     assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
     assert 'THE CLOSE is your last word: one or two sentences, at most forty words' in v
@@ -126,6 +128,14 @@ def test_the_chapter_budget_is_a_window_in_the_task_and_in_the_rules(tproj):
 def test_the_budget_window_is_filled_in_both_prompts_and_no_placeholder_is_left(tproj):
     for t in (build_prompt("outline", tproj)["text"], build_prompt("script", tproj, outline=make_outline(approved=True))["text"]):
         assert "{{" not in t and "}}" not in t and "20 percent under or over" in t
+
+
+def test_off_line_limit_is_in_the_outline_prompt(tproj):
+    from bti.script.limits import OFF_LINE_MAX
+
+    assert OFF_LINE_MAX == 1 / 3
+    text = build_prompt("outline", tproj)["text"]
+    assert f"at most {round(OFF_LINE_MAX * 100)} percent of the words" in text
 
 
 def test_the_window_of_each_kind_of_chapter():
@@ -199,18 +209,21 @@ def test_errors(tproj):
 
 def test_rendered_outline_is_readable_by_the_parser():
     o = make_outline()
+    o.facts[0].does = "ground"
     o.hook_options = [store.Hook("h1", "Look at it."), store.Hook("h2", "Or this.")]
     o.hook_choice = "h2"
     o.chapters[-2].word_budget = 60
     o.chapters[-1].word_budget = 40
-    r = parse_outline(render_outline(o))
+    text = render_outline(o)
+    assert "f01 | ground | established | PAY-01" in text
+    assert "f02 | disputed | PAY-02" in text
+    r = parse_outline(text)
     assert r.ok
     back = r.outline
     assert back.thesis == o.thesis and back.hook_choice == "h2" and [h.text for h in back.hook_options] == ["Look at it.", "Or this."]
     assert [(c.id, c.title, c.word_budget, c.role, c.card, c.facts) for c in back.chapters] == \
            [(c.id, c.title, c.word_budget, c.role, c.card, c.facts) for c in o.chapters]
-    assert [(f.id, f.certainty, f.sources, f.claim, f.conflict) for f in back.facts] == \
-           [(f.id, f.certainty, f.sources, f.claim, f.conflict) for f in o.facts]
+    assert back.facts == o.facts
     assert back.target_words == o.budget_total
 
 
@@ -241,11 +254,12 @@ def test_sentence_length_targets_and_split_examples(tproj):
 
 def test_ground_prompt_contract():
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
-    script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
+    voice = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
     fmt = (prompting.PROMPTS / "rules_format.md").read_text(encoding="utf-8")
     assert "second chapter is the ground" in outline and "{{GROUND_MIN}} to {{GROUND_MAX}} percent" in outline
-    assert "never in a late chapter" in outline and "ROLE: ground" in script
-    assert "use them in a clause, never tell them again" in script
+    assert "never in a late chapter" in outline
+    assert "THE GROUND comes straight after the cold open (ROLE: ground" in voice
+    assert "Later chapters use the ground in a clause, never tell it again" in voice
     assert "cold_open, ground, chapter or closing" in fmt
 
 

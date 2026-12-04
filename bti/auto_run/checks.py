@@ -43,6 +43,10 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         # to end); taking it out is a ten-second edit before the gate, finding it after the voice is an hour of machine time
         "fact_for_owner": ("a fact's text holds a remark for the owner or an instruction, and the narration is written from it: it would be spoken",
                            "có dữ kiện chứa lời nhắn cho bạn, lời dẫn viết từ đó có thể đọc to lời nhắn ấy"),
+        "off_line_share": ("the outline plans too many words for asides and background",
+                           "dàn ý dành quá nhiều từ cho phần bên lề và bối cảnh"),
+        "ground_mark_elsewhere": ("a fact marked as ground is outside the cold open and ground",
+                                  "có dữ kiện nền nằm ngoài phần mở đầu và phần Nền"),
     },
     "narration": {
         # worker ground: a ground fact must not be retold before voice generation.
@@ -198,6 +202,9 @@ TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_named_not
 # in the run log with their counts and the page shows them (move them to STOPS once they are measured on a few paintings)
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"closing_on_do_not_use"})
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"close_on_do_not_use"})
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
+    "off_line_over", "reader_chapter_adds_nothing", "reader_lost", "reader_answer_unprepared",
+})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
 def document_path(approve_path: str, gate: str) -> str:

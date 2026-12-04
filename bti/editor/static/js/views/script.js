@@ -11,7 +11,7 @@
 import { api } from '../api.js';
 import { chapterDiffItems, headerRole } from '../chapdiff.js';
 import { h, kids, toast, errorToast, errorInto, detailFold, fillSelect, modal as uiModal, confirmDialog, modalOpen, setStatus } from '../util.js';
-import { LEVEL, NO_NORMAL_SOURCE, RESTORED_TEXT, trustOf, trustLabel, trustNote } from '../labels.js';
+import { FACT_MARK, LEVEL, NO_NORMAL_SOURCE, RESTORED_TEXT, trustOf, trustLabel, trustNote } from '../labels.js';
 import { restoredTag } from '../trust.js';
 import { nextOpenable } from '../stepper.js';
 import { projectHash } from '../router.js';
@@ -462,6 +462,7 @@ function outBody() {
     kids.push(h('div', { class: 'card' + (f.certainty === 'disputed' ? ' warnc' : ''), 'data-fact': f.id },
       h('div', { class: 'r' }, h('span', { class: 'small-id mono', text: f.id }),
         fillSelect(h('select', { style: { width: '150px', flex: 'none' }, onchange: (e) => { mutate('outline', () => { f.certainty = e.target.value; }); outBody(); } }), ['established', 'likely', 'disputed', 'view'], f.certainty, (c) => ({ established: 'chắc chắn', likely: 'nhiều khả năng', disputed: 'tranh cãi', view: 'nhận định của tác giả' }[c] || c)),
+        f.does ? h('span', { text: FACT_MARK[f.does] }) : null,
         h('input', { type: 'text', value: f.sources.join(', '), placeholder: 'mã đoạn nguồn, ví dụ PAY-07, HOD-02', onchange: (e) => { mutate('outline', () => { f.sources = ids(e.target.value).map((x) => x.toUpperCase()); }); outBody(); } }),
         h('button', { class: 'small danger', text: 'Xóa', onclick: () => { mutate('outline', () => { o.facts = o.facts.filter((x) => x !== f); }); outBody(); } })),
       srcChips(f.sources),

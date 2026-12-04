@@ -1,9 +1,17 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from bti.script import store
 from script_helpers import make_narration, make_outline
+
+
+def test_legacy_fixture_outline_keeps_its_revision():
+    path = Path(__file__).parent / "fixtures" / "arnrun" / "outline.json"
+    outline = store.Outline.from_dict(json.loads(path.read_text(encoding="utf-8")))
+    assert outline.rev() == "b04f37e50b5562d8c33840c0555e385046efb8b4"
+    assert all("does" not in f for f in outline.to_dict()["facts"])
 
 
 def test_revision_ignores_approval_only():

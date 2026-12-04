@@ -1483,3 +1483,22 @@ export const ENDCARD_SCOPE_LABELS = {
   ending: 'Loại khỏi phần trả lời và đoạn kết',
   stale: 'Thẻ này cần làm lại cho nguồn hoặc quy tắc hiện tại.',
 };
+
+// worker linescript
+export const FACT_MARK = {
+  ground: 'nền', step: 'bước', other: 'phía kia', aside: 'bên lề', background: 'bối cảnh', unmarked: 'chưa đánh dấu',
+};
+Object.assign(CODE, {
+  fact_no_mark: 'Dữ kiện chưa có vai trò',
+  chapter_no_step: 'Chương chưa có bước trả lời',
+  off_line_share: 'Tỷ lệ từ dự kiến cho phần bên lề và bối cảnh',
+  ground_mark_elsewhere: 'Dữ kiện nền ở ngoài phần Nền',
+  line_share: 'Tỷ lệ từ theo vai trò dữ kiện',
+  off_line_over: 'Lời dẫn dành nhiều từ cho phần bên lề và bối cảnh',
+  reader_chapter_adds_nothing: 'Chương chưa giúp trả lời câu hỏi',
+  reader_lost: 'Đoạn làm người xem mất mạch',
+  reader_answer_unprepared: 'Người xem chưa thấy câu trả lời bắt nguồn từ đâu',
+  reader_unexplained: 'Điều người xem còn thắc mắc',
+  reader_question: 'Câu hỏi và câu trả lời theo cách người xem hiểu',
+  reader_skipped: 'Chưa có nhận xét của người xem lần đầu',
+});

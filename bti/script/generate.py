@@ -6,22 +6,26 @@ complete, so a failure, a cancel or a timeout keeps what was written.
 from __future__ import annotations
 
 import copy
+import logging
 import threading
 import time
 from pathlib import Path
 
+from . import reader
 from .brief import build_brief
 from .parse import parse_outline, parse_script
 from .prompting import build_prompt, cut_note, word_range
 from .providers import ProviderError, get_provider
 from .runner import Job, JobError
 from .stats import WPS_DEFAULT, count_words
-from .store import (NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
-                    save_narration, save_outline, script_dir, script_lock)
+from .store import (NARRATION_READER_FILE, DocumentCorrupt, NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
+                    save_narration, save_outline, script_dir, script_lock, write_json_atomic)
 from .validate import (blocking, markup_in, outline_gate, repetition_issues, ground_repetition_issues, validate_outline,
                        voice_issues)
 
 PER_CALL_TIMEOUT = 300.0
+MAX_READER_REWRITES = 3
+log = logging.getLogger("bti.script")
 
 # THE length rule of the narration job: the budget of a chapter is a guide with a window (`prompting.word_range`: limits.BUDGET_WINDOW under or over it;
 # the cold open, the answer and the closing keep their own limits). A chapter that comes out over the top of its window is written again ONCE, with a
@@ -222,6 +226,21 @@ def repetition_repairs(narr: Narration, brief: dict | None, outline: Outline | N
             for cid, items in plan.items()}
 
 
+def _read_as_viewer(job: Job, pdir: Path, spec: dict, narr: Narration) -> dict:
+    """Review this revision, or record that the optional check could not be completed."""
+    rev = narr.rev()
+    try:
+        p = build_prompt("reader", pdir, narration=narr)
+        text = call_model(spec, p["system"], p["user"], job)
+        answer = reader.parse_reader(text, {c.id for c in narr.chapters}, sum(len(c.beats) for c in narr.chapters))
+    except Exception as e:      # The optional reader must never fail the narration.
+        if job.cancel.is_set():
+            raise JobError("cancelled", "cancelled") from e
+        log.warning("first-time viewer check skipped for %s (%s)", pdir.name, getattr(e, "kind", type(e).__name__))
+        return {"rev": rev, "skipped": True}
+    return {"rev": rev, "answer": answer}
+
+
 def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None = None, notes: str = "", *,
                   wps: float = WPS_DEFAULT, base_locked=_UNSET) -> None:
     """`base_locked`: the ids of the beats that were locked when the owner's request started (fixed by the route before the
@@ -244,6 +263,8 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
     skipped: list[dict] = []
     removed: list[str] = []
     shortened: list[dict] = []          # the chapters that came out over their budget and were written again (see MAX_CUTS)
+    repaired: list[str] = []
+    reader_repaired: list[str] = []
 
     def result_of(rev: str | None = None) -> dict:
         out = {"written": written, "skipped": skipped}
@@ -251,6 +272,10 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
             out["removed"] = removed
         if shortened:
             out["shortened"] = shortened
+        if repaired:
+            out["repetition_repaired"] = repaired
+        if reader_repaired:
+            out["reader_repaired"] = reader_repaired
         if rev is not None:
             out["rev"] = rev
         return out
@@ -334,41 +359,51 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
     for problem in endcard.narration_issues(narr, outline, card):         # worker endcard: a close that rests on a paragraph the card rules out
         cid = problem["chapter"]
         repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
-    repaired = []
-    for cid in [c.id for c in outline.chapters if c.id in repairs and c.id in want]:
+    def repair_chapter(cid: str, retry_message: str, *, viewer: bool = False) -> str | None:
+        nonlocal narr
         if job.cancel.is_set():
             raise JobError("cancelled", "cancelled")
         old = narr.chapter(cid)
         if old is None or any(b.locked for b in old.beats):
-            continue
+            return None
         before = narr.rev()
         oc = outline.chapter(cid)
-        prior_message = next((c.get("message", "") for c in job.chapters if c["id"] == cid), "")
-        job.set_chapter(cid, state="retrying", message="viết lại để tránh lặp")
+        row = next((c for c in job.chapters if c["id"] == cid), None)
+        if row is None:
+            row = {"id": cid, "title": oc.title, "attempts": 0, "words": chapter_words(old), "message": ""}
+            job.chapters.append(row)
+        prior_message = row["message"]
+        reason = "theo nhận xét của người xem lần đầu" if viewer else "để tránh lặp"
+        job.set_chapter(cid, state="retrying", message="viết lại " + reason,
+                        attempts=row["attempts"] + int(viewer))
         try:
             prompt = build_prompt("script", pdir, notes=notes, chapters=[cid], narration=narr, outline=outline,
-                                  brief=brief, retry_message=repairs[cid], wps=wps, ending_card=card)
+                                  brief=brief, retry_message=retry_message, wps=wps, ending_card=card)
             text = call_model(spec, prompt["system"], prompt["user"], job)
             res, ch, problem = _read_chapter(text, outline, oc, pdir, narr.counters["beat"])
-        except JobError as e:
-            if e.kind == "cancelled":
+        except Exception as e:
+            if job.cancel.is_set() or (isinstance(e, JobError) and e.kind == "cancelled"):
                 raise
+            if not viewer and not isinstance(e, JobError):
+                raise
+            if viewer:
+                log.warning("first-time viewer rewrite skipped for %s/%s (%s)", pdir.name, cid, getattr(e, "kind", type(e).__name__))
             job.set_chapter(cid, state="done", message="giữ bản trước: không viết lại được")
-            continue
+            return None
         if problem:
             job.set_chapter(cid, state="done", message="giữ bản trước: bản viết lại không hợp lệ")
-            continue
+            return None
         if over_budget(chapter_words(ch), outline, oc) and chapter_words(ch) > chapter_words(old):
             job.set_chapter(cid, state="done", message=(prior_message + "; " if prior_message else "") + "giữ bản trước: bản viết lại quá dài")
-            continue
+            return None
         with script_lock(pdir):
             if job.stopped:
-                return
+                return None
             cur = load_narration(pdir)
             if cur is None or cur.rev() != before:
                 narr = cur or narr
                 job.set_chapter(cid, state="done", message="giữ bản đã thay đổi trong lúc viết lại")
-                continue
+                return None
             taken = {b.id for c in cur.chapters if c.id != cid for b in c.beats}
             for b in ch.beats:
                 if not b.id or b.id in taken:
@@ -378,6 +413,60 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
             cur.chapters = [NChapter(cid, oc.role, oc.title, oc.card, ch.beats) if c.id == cid else c for c in cur.chapters]
             rev = save_narration(pdir, cur, backup=False)
             narr = cur
-        repaired.append(cid)
-        job.result = {**result_of(rev), "repetition_repaired": repaired}
-        job.set_chapter(cid, state="done", words=chapter_words(ch), message=(prior_message + "; " if prior_message else "") + "đã viết lại để tránh lặp")
+        job.set_chapter(cid, state="done", words=chapter_words(ch),
+                        message=(prior_message + "; " if prior_message else "") + "đã viết lại " + reason)
+        return rev
+
+    for cid in [c.id for c in outline.chapters if c.id in repairs and c.id in want]:
+        if (rev := repair_chapter(cid, repairs[cid])) is not None:
+            repaired.append(cid)
+            job.result = result_of(rev)
+
+    def complete(n: Narration) -> bool:
+        return bool(outline.chapters) and all(
+            (c := n.chapter(oc.id)) is not None and any(b.text.strip() for b in c.beats) for oc in outline.chapters
+        )
+
+    if job.stopped or not complete(narr):
+        return
+    review = _read_as_viewer(job, pdir, spec, narr)
+    if "answer" in review:
+        targets = reader.rewrite_notes(review["answer"], narr, outline)
+        reviewed_rev = review["rev"]
+        attempted = 0
+        for cid, message in targets.items():
+            if job.stopped or narr.rev() != reviewed_rev or attempted == MAX_READER_REWRITES:
+                break
+            chapter = narr.chapter(cid)
+            if any(b.locked for b in chapter.beats):
+                continue
+            attempted += 1
+            try:
+                rev = repair_chapter(cid, message, viewer=True)
+            except (DocumentCorrupt, OSError, JobError) as e:
+                if job.stopped:
+                    raise
+                log.warning("first-time viewer rewrite skipped for %s/%s (%s)", pdir.name, cid, getattr(e, "kind", type(e).__name__))
+                job.set_chapter(cid, state="done", message="giữ bản trước: không lưu được bản viết lại")
+                break
+            if rev is not None:
+                reviewed_rev = rev
+                reader_repaired.append(cid)
+                job.result = result_of(rev)
+        if reader_repaired and not job.stopped and complete(narr):
+            review = _read_as_viewer(job, pdir, spec, narr)
+
+    with script_lock(pdir):
+        if job.stopped:
+            return
+        try:
+            if disk_rev(script_dir(pdir) / "narration.json") != review["rev"]:
+                return
+            write_json_atomic(script_dir(pdir) / NARRATION_READER_FILE, review)
+        except (DocumentCorrupt, OSError) as e:
+            log.warning("could not save first-time viewer check for %s (%s)", pdir.name, type(e).__name__)
+            review = {"rev": review["rev"], "skipped": True}
+        narr.reader_review = review
+    job.result = {**result_of(review["rev"]), "issues": reader.review_issues(narr)}
+    if "answer" in narr.reader_review:
+        job.result["reader"] = narr.reader_review["answer"]
