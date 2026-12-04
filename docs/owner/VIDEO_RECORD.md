@@ -101,6 +101,36 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 
 ## 2. Renders
 
+### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
+  Code `07014c0` (prompts `291ca96`: the last sentence of the video is the view kept for the close and the last view
+  is the whole painting; a named thing keeps the meaning the fact table gives it, seen and meaning as two facts;
+  budgets are a window of 20% under or over; the code for them: `fact_untold`, `view_unused` as a warning that is
+  repaired, `closing_last_not_view` stops the run, `last_moment_not_whole`, ending card with `close_view` and
+  `close_look`). Owner: "a yes , b yes c yes before code make sure no overlap on prompt and rules check that first",
+  then "auto yes deploy and re render video".
+- New ending card (Sonnet 5.5 High): answer thing the dog at Costanza's feet (tomb dogs, PAY-07); close view "a love
+  that transcends even death itself" (PAY-26); last look the couple hand in hand. Outline by Opus: refused twice at
+  the gate on `ground_fact_late` (a cold-open fact that returns only in chapter 8 of 11), passed on the third try.
+  Narration 1,831 words (`arnolfini-narration-2026-12-03-v3.txt`), read by me before the voice: the answer tells the
+  dog with the tomb meaning; the close is "The two of them stand side by side in their room, hand in hand, with the
+  little dog at her feet. This painting can be seen to hold a love that reaches beyond death itself."; the overshoes
+  sit in chapter 6 with their meaning; every chapter inside its window (83% to 113%).
+- Seen in the narration and left for the owner: the chair carving is told as "probably Saint Martha" (Payne says
+  "possibly", Hodge says St Margaret, patron of childbirth: a dispute settled silently and said surer than the book);
+  the two readings of the shoes are merged into one sentence.
+- Scorecard 13 of 18 rows met, 93 shots. Off target: 2 marks over 30% of the frame; 2 wanted pictures not found
+  (merchants trading at 2:21, ladies holding up gowns at 3:30); 2 near-same neighbouring views (5:17, 8:35); 4
+  pointers off their word; pointers asked and not drawn. Review leftover (Opus, two rounds): s_m077 at 8:36, a cut to
+  a view 84% the same as the one before it, then a push.
+- Frames: the answer shows the dog, then a medieval tomb effigy of a lady (captioned), then the dog close; the close
+  pulls back from the couple's hands and the dog to the whole painting, and the video ends on the whole painting.
+- Version B of the evening (Hydrogen viewer) was opened for the owner by mistake as "the latest" while this one was
+  still rendering; the owner: "I asked for the latest. Why Hydrogen where is opus?"
+- Found on the way, fixed with the owner's yes, not yet deployed (`c2ceda8`, `2280e5d`): the outline prompt now says a
+  cold-open fact's other mention comes in the ground or the first half; the outline job shows the model the gate's
+  errors once and lets it fix its outline. Owner: "use codex to fix code next time".
+
 ### 2026-12-03 (evening): Arnolfini, details back in the body, labels for named things, version A (Opus viewer)
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 opus viewer).mp4` (10:46, exported 18:13); the
   03:54 video kept as "(03-12 early)". Code `f9f07d2` (fixes5 merge `3664123`, plus `3fa1039` cold-open view measured
