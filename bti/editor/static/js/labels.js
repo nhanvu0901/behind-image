@@ -1070,6 +1070,7 @@ Object.assign(CODE, {
   review_picture_repeated: 'Hình bị lặp',
   // camcalm
   review_camera_restless: 'Máy quay chuyển động không hợp lý',
+  review_mark_unneeded: 'Dấu chỉ không cần thiết',
   // end camcalm
 
 });
@@ -1127,7 +1128,7 @@ export const SCORECARD_LABELS = {
   // pointrule: requested versus drawn pointer counts.
   pointerCounts: (asked, drawn, missed) => `${asked} yêu cầu, ${drawn} đã vẽ, ${missed} chưa đạt`,
   pointerReason: {
-    outside: 'Vùng nằm ngoài khung hình.', person: 'Vùng là người hoặc một phần cơ thể.',
+    outside: 'Vùng nằm ngoài khung hình.', person: 'Vùng là người.',
     fills: 'Vùng chiếm khung hình; camera đã chỉ vào vùng này.', read: 'Hộp đọc đã chỉ vào vùng này.',
     repeat: 'Vùng đã được chỉ hai lần.', timing: 'Không đủ thời gian trong ranh giới cảnh.',
     group: 'Một vùng khác trong cùng danh sách không thể hiện.', device_overlap: 'Dấu chỉ trùng thời gian với một thiết bị khác.',

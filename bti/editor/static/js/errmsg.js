@@ -921,6 +921,7 @@ Object.assign(BUILD, {
   review_picture_repeated: (i) => `${fdShot(i.args || {})}: Hình bị lặp ở những câu không liên quan.`,
   // camcalm
   review_camera_restless: (i) => `${fdShot(i.args || {})}: Máy quay chuyển động không hợp lý.`,
+  review_mark_unneeded: (i) => `${fdShot(i.args || {})}: Vòng tròn, vùng làm tối hoặc nhãn chữ mà người xem không cần.`,
   // end camcalm
 
 });
