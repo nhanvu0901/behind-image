@@ -126,6 +126,25 @@ def resolve_show(show: dict, wanted: list[dict]) -> dict:
     return copy.deepcopy(show)
 
 
+def resolve_want(show: dict, wanted: dict[str, dict]) -> dict:
+    """Resolve a want for composition, using its fallback whenever no picture is ready."""
+    if "want" not in show:
+        return show
+    row = wanted.get(show["want"], {})
+    if row.get("status") == "found" and row.get("picture"):
+        return {"picture": row["picture"]}
+    fallback = show.get("else")
+    return fallback if isinstance(fallback, dict) else {}
+
+
+def visible_pair_parts(pair: list[dict], wanted: dict[str, dict]) -> list[tuple[dict, dict]]:
+    """Return the original and resolved parts kept by the composer for a pair."""
+    parts = [(part, resolve_want(part, wanted)) for part in pair]
+    pictures = [(part, resolved) for part, resolved in parts if "picture" in resolved]
+    # LAY-01 takes picture slots. When neither picture was found, keep the first painting fallback.
+    return pictures or parts[:1]
+
+
 OPENING_VIEW_MIN_S = 5.0
 
 

@@ -24,7 +24,10 @@ from bti.engine.techniques.explain_over import min_read_seconds
 from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at, sharp_limit, whole_painting_frame, region_oversized_axis
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
-from bti.visual.helpers import borrowed_show, point_is_person, sentence_for_word, thing_repeated_later, thing_shown
+from bti.visual.helpers import (
+    borrowed_show, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
+    thing_shown, visible_pair_parts,
+)
 from bti.visual.views import cast_heads, heads_of, keep_view_runs, person_figure, program_spans
 from bti.visual.validate import label_exceeds_word_limit
 
@@ -241,11 +244,22 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     initial_notes = []
     for m in visual["moments"]:
         show = deepcopy(m["show"])
-        if "want" in show:
-            want = wanted.get(show["want"], {})
-            if not want:
+        for part in show.get("pair", [show]):
+            if "want" in part and part["want"] not in wanted:
                 initial_notes.append({"moment": m["id"], "rule": "C1", "what": "unknown wanted picture; used its recorded fallback"})
-            show = {"picture": want["picture"]} if want.get("status") == "found" and want.get("picture") else show["else"]
+        pair_fallback = False
+        if "pair" in show:
+            views = [resolved for _, resolved in visible_pair_parts(show["pair"], wanted)]
+            if len(views) == 2:
+                show = {"pair": views}
+            else:
+                show = views[0]
+                pair_fallback = True
+                choice = "held the remaining picture" if "picture" in show else "used the first recorded fallback"
+                initial_notes.append({"moment": m["id"], "rule": "C7",
+                                      "what": "LAY-01 does not support the painting fallback. The composer " + choice})
+        else:
+            show = resolve_want(show, wanted)
         if "map" in show:
             map_key = show["map"].get("picture")
             record = picks["assets"].get(map_key, {})
@@ -289,7 +303,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 word_s = words[intent["word"]]["s"]
                 intro_start = word_s if intro_start is None else min(intro_start, word_s)
                 intro_end = max(intro_end, word_s + required)
-        entries.append({**deepcopy(m), "show": show, "start": words[m["w0"]]["s"], "orig_start": words[m["w0"]]["s"],
+        entries.append({**deepcopy(m), "show": show, "_pair_fallback": pair_fallback,
+                        "move": "hold" if pair_fallback else m.get("move"),
+                        "start": words[m["w0"]]["s"], "orig_start": words[m["w0"]]["s"],
                         "sentence_start": words[sentence_start]["s"], "sentence_end": words[sentence_end - 1]["e"],
                         "intro_start": intro_start, "intro_end": intro_end,
                         "min_duration": config["device_min_s"] if any("read" in it or "number" in it for it in m.get("say", [])) else config["shot_min_s"]})
@@ -564,6 +580,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             context["asset_right"] = {"w": right.get("width"), "h": right.get("height")}
         entry = registry.RENDERERS.get(tid)
         params = deepcopy(entry[0].default_params(tid, bundle.spec(tid), context, bundle) if entry else bundle.param_defaults(tid))
+        if tid == "X-LAY-01" and moment["_pair_fallback"] and params.get("camera"):
+            params["camera"] = params["camera"][:1]
         if tid == "LAY-01":
             params["entrance"] = "together"
             for side in ("left", "right"):

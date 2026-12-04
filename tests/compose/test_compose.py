@@ -346,6 +346,74 @@ def test_pair_uses_simultaneous_panels_and_captions():
     assert shot["params"]["caption_right"] == "C caption"
 
 
+def test_pair_resolves_found_want_to_picture_slot():
+    visual, timing, picks = fixture("landscape")
+    for key in ("B", "C"):
+        picks["assets"][key] = {"file": key + ".png", "kind": "image", "width": 400, "height": 300, "caption": key + " caption"}
+    visual["wanted"] = [{"id": "w1", "status": "found", "picture": "B"}]
+    visual["moments"][0]["show"] = {"pair": [{"want": "w1", "else": {"region": "VILLAGE"}}, {"picture": "C"}]}
+    visual["moments"][1]["show"] = visual["moments"][0]["show"]
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "LAY-01"
+    assert shot["slots"] == {"left": {"asset": "B"}, "right": {"asset": "C"}}
+    assert shot["params"]["caption_left"] == "B caption"
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
+
+
+@pytest.mark.parametrize(("fallback", "want_first"), [({"region": "VILLAGE"}, True), ({"whole": True}, False)],
+                         ids=["region", "whole"])
+def test_pair_holds_remaining_picture_when_want_not_found(fallback, want_first):
+    visual, timing, picks = fixture("landscape")
+    picks["assets"]["B"] = {"file": "B.png", "kind": "image", "width": 400, "height": 300, "caption": "B caption"}
+    visual["wanted"] = [{"id": "w1", "status": "none", "picture": None}]
+    want, picture = {"want": "w1", "else": fallback}, {"picture": "B"}
+    visual["moments"][0]["show"] = {"pair": [want, picture] if want_first else [picture, want]}
+    visual["moments"][1]["show"] = visual["moments"][0]["show"]
+
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "X-LAY-01"
+    assert shot["slots"] == {"image": {"asset": "B"}}
+    assert len({(key["cx"], key["cy"], key["zoom"]) for key in shot["params"]["camera"]}) == 1
+    assert any(n["moment"] == "m0001" and "LAY-01" in n["what"] and "fallback" in n["what"] for n in notes)
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
+
+
+def test_scorecard_recognizes_found_wanted_subject_in_pair():
+    from bti.scorecard.visual import moments_subject_not_shown
+
+    visual, timing, _ = fixture("landscape")
+    visual["moments"] = visual["moments"][:1]
+    visual["cast"][0]["shown_by"] = []
+    visual["wanted"] = [{"id": "w1", "subject": "village", "status": "found", "picture": "B"}]
+    visual["moments"][0].update(about="village", show={"pair": [
+        {"picture": "C"}, {"want": "w1", "else": {"whole": True}},
+    ]})
+
+    assert moments_subject_not_shown(visual, timing) == []
+
+
+def test_pair_uses_first_painting_fallback_when_both_wants_are_missing():
+    visual, timing, picks = fixture("landscape")
+    _distinct_views(picks)
+    visual["wanted"] = [{"id": key, "status": "none", "picture": None} for key in ("w1", "w2")]
+    visual["moments"][0].update(move="push", show={"pair": [
+        {"want": "w1", "else": {"region": "VILLAGE"}},
+        {"want": "w2", "else": {"whole": True}},
+    ]})
+
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "STATIC-01"
+    assert shot["slots"] == {"image": {"asset": "A", "region": "VILLAGE"}}
+    assert any(n["moment"] == "m0001" and "first recorded fallback" in n["what"] for n in notes)
+
+
 def test_caption_remains_fully_visible_through_borrowed_shot():
     visual, timing, picks = fixture("landscape")
     picks["assets"]["B"] = {"kind": "image", "file": "b.png", "width": 400, "height": 300, "caption": "A caption"}
