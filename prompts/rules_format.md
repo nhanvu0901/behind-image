@@ -42,7 +42,7 @@ TARGET WORDS: 1840
 
 Rules:
 - A fact line has five parts separated by |, in this order: id, what the fact does for the question (ground, step, other, aside or background), certainty (established, likely, disputed, or view for an author's own opinion), the source paragraph ids separated by commas, the claim. A sixth part starting with "conflict:" is added only when sources disagree.
-- Chapter ids are c01, c02, ... in order. ROLE is cold_open, ground, chapter or closing. CARD is yes or no (yes means the video shows a chapter card). The first chapter is the cold open, the second is the ground and the last is the closing.
+- Chapter ids are c01, c02, ... in order. ROLE is cold_open, ground, chapter or closing. CARD is yes or no (yes means the video shows a chapter card); the cold open, the answer chapter and the closing have no. The first chapter is the cold open, the second is the ground and the last is the closing.
 - SHOW lists what the camera can point at: named details (D1, D2, ...) from the brief, or plain words.
 - Budgets are words of narration, set by what each chapter has to tell (the instructions say how). TARGET WORDS is their sum and nothing more: there is no length to reach.
 - NOTE lines (none, or at most three, each one sentence, written after the last chapter) are for the owner and nobody else: the owner reads them with the checks of the outline, and the narrator never sees them. A fact, a conflict and a purpose hold no remark to the owner and no instruction.
