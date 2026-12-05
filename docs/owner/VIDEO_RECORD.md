@@ -160,6 +160,12 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   found, the search took 13 seconds. The tomb effigy WAS in the plan (pool picture `tomb_effigy_lady`, the one of the 12-03 video);
   the viewer review said no dog can be seen on it, the repair replaced it with a new request, that search (no web) found nothing,
   and the shot fell back to the dog in the painting. The effigy does have two small dogs at her feet.
+- **Owner's decisions on these (12-04 evening):** "muc 1 yes fix it, muc 3 auto run use web cost credit and yes if not found keep
+  the original muc 2 the shoes is not needed there and where zoom too munch to that things , we need to do the intro right concise
+  make the audience want to stay , no critical zoom like that deep think give me option first". **WANTS:** a card and a caption never
+  overlap; the automatic run searches the web on the owner's switch; a repair keeps the earlier picture when its new one is not found
+  (all three to Codex, task `webkeep`); the intro: no minor object such as the shoes, no extreme close-up, concise, makes the viewer
+  stay; options first.
 
 ### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
