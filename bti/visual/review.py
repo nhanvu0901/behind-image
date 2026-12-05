@@ -13,18 +13,35 @@ def canonical_code(code):
 
 LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
           'named_not_seen': 'Không thấy rõ vật được gọi tên',
-          'text_wrong': 'Chữ trên hình không đúng',
+          'text_wrong': 'Chữ trên hình sai, lặp hoặc không thêm thông tin',
           'context_missing': 'Thiếu thông tin để theo dõi',
           'picture_repeated': 'Hình lặp lại không có lý do',
           'camera_restless': 'Máy quay chuyển động không hợp lý',
           'mark_unneeded': 'Dấu chỉ không cần thiết'}
 
 
-def review_and_repair(rows_now, review, edit):
+def _with_neighbours(ids, changed):
+    """Include the preceding and following shot for camera and cut context."""
+    return {sid for i, sid in enumerate(ids) if changed.intersection(ids[max(0, i - 1):i + 2])}
+
+
+def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_run_id=None):
     """Review once, then edit the affected moments at most twice."""
     rows = rows_now()
-    pending = [r['id'] for r in rows]
     current = {r['id']: r for r in rows}
+    ids = list(current)
+    fingerprints = (previous_report or {}).get('shot_fingerprints', {})
+    old_order = (previous_report or {}).get('shot_order', [])
+    removed = set(old_order) - current.keys()
+    changed = {sid for sid in ids if sid not in fingerprints or current[sid].get('fingerprint') != fingerprints[sid]}
+    if len(changed) + len(removed) > len(ids) / 2:
+        pending = ids
+    else:
+        affected = _with_neighbours(ids, changed) | _with_neighbours(old_order, removed)
+        pending = [sid for sid in ids if sid in affected]
+    carried = set(ids) - set(pending)
+    incremental = bool(carried)
+    verified = set(carried)
     outstanding = {}
     first_round = {}
     first_moment = {}
@@ -57,6 +74,7 @@ def review_and_repair(rows_now, review, edit):
         for sid in pending:
             if sid in unread:
                 continue
+            verified.add(sid)
             outstanding.pop(sid, None)
             row = current[sid]
             if rounds:
@@ -96,7 +114,17 @@ def review_and_repair(rows_now, review, edit):
         missing = result.get('missing') or {}
         previous = current
         current = {r['id']: r for r in rows_now()}
-        changed = set(result.get('changed', []))
+        removed = previous.keys() - current.keys()
+        changed = set(result.get('changed', [])) | {
+            sid for sid, row in current.items()
+            if sid not in previous or row.get('fingerprint') != previous[sid].get('fingerprint')
+        }
+        affected = changed
+        if incremental:
+            affected = _with_neighbours(list(current), changed) | _with_neighbours(list(previous), removed)
+        verified.intersection_update(current)
+        verified.difference_update(affected)
+        carried.intersection_update(verified)
         missing_by_shot = {sid: item for sid, item in missing_by_shot.items() if sid in current and sid not in changed}
         pending = []
         for sid, row in current.items():
@@ -104,7 +132,7 @@ def review_and_repair(rows_now, review, edit):
             subject = next((missing[mid] for mid in row_mids if mid in missing), None)
             if subject and not row.get('pictures_not_found'):
                 missing_by_shot[sid] = {'shot': sid, 'moment': row.get('moment'), 'search': subject}
-            if sid in changed:
+            if sid in affected:
                 pending.append(sid)
         for sid, problem in list(outstanding.items()):
             row = current.get(sid)
@@ -135,9 +163,30 @@ def review_and_repair(rows_now, review, edit):
         warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[problem['code']], 'shot': sid,
                          'words': row.get('words', ''), 'message': f"{LABELS[problem['code']]}: {problem['detail']}"})
     standing = [{**problem, 'shot': sid, 'first_round': first_round.get((sid, problem['code']), 1),
-                 'row': current.get(sid, {})} for sid, problem in outstanding.items()]
+                 'row': current.get(sid, {}), **({'evidence_run_id': evidence_run_id} if evidence_run_id else {})}
+                for sid, problem in outstanding.items()]
+    # Older findings stay publishable with their original evidence and cannot trigger another repair.
+    baseline = previous_report or {}
+    for finding in baseline.get('standing', []):
+        if finding.get('shot') in carried:
+            mid = current[finding['shot']].get('moment')
+            attempts = [r for r in baseline.get('repairs', []) if mid in r.get('moments', [])]
+            standing.append({**finding, 'evidence_run_id': finding.get('evidence_run_id') or baseline.get('run_id'),
+                             'repair_attempts': finding.get('repair_attempts', attempts)})
+    warnings.extend(w for w in baseline.get('warnings', []) if w.get('shot') in carried)
+    carried_moments = {mid for sid in carried for mid in _row_moments(current[sid])}
+    cannot_fix.extend(note for note in baseline.get('cannot_fix', []) if note.get('moment') in carried_moments)
+    reported_missing = {item.get('shot') for item in pictures_not_found}
+    pictures_not_found.extend(item for item in baseline.get('pictures_not_found', [])
+                              if item.get('shot') in carried and item.get('shot') not in reported_missing)
+    if evidence_run_id is not None:
+        verified_fingerprints = {sid: row['fingerprint'] for sid, row in current.items()
+                                 if sid in verified and 'fingerprint' in row}
+    else:
+        verified_fingerprints = {}
     return {'rounds': rounds, 'warnings': warnings, 'history': history, 'cannot_fix': cannot_fix, 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes,
-            'pictures_not_found': pictures_not_found}
+            'pictures_not_found': pictures_not_found, 'carried_over_shots': len(carried),
+            'shot_order': list(current), 'shot_fingerprints': verified_fingerprints}
 
 
 def sample_time(shot, t0, t1):
@@ -389,6 +438,10 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         if cancelled():
             raise Cancelled()
         sid = shot.get('id')
+        keys = (shot.get('params') or {}).get('camera') or []
+        asset_id = (((shot.get('slots') or {}).get('image') or {}).get('asset'))
+        previous_keys = previous_camera[1] if previous_camera and previous_camera[0] == asset_id else None
+        previous_camera = (asset_id, keys) if keys and asset_id else None
         if wanted is not None and sid not in wanted:
             continue
         t0, t1 = shot.get('_t0'), shot.get('_t1')
@@ -448,12 +501,8 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
                                 'words': f_words, 'thing': thing})
         covered_ids = [m['id'] for m in covered] or ([shot['moment']] if shot.get('moment') else [])
         note_mids = set(covered_ids) | ({shot['moment']} if shot.get('moment') else set())
-        keys = (shot.get('params') or {}).get('camera') or []
-        asset_id = (((shot.get('slots') or {}).get('image') or {}).get('asset'))
         asset = ((storyboard or {}).get('assets') or {}).get(asset_id) or {}
-        camera = camera_line(keys, previous_camera[1] if previous_camera and previous_camera[0] == asset_id else None,
-                             (asset.get('width'), asset.get('height')))
-        previous_camera = (asset_id, keys) if keys and asset_id else None
+        camera = camera_line(keys, previous_keys, (asset.get('width'), asset.get('height')))
         # A shot's row holds its three movement frames and one named-moment frame; a sheet holds six rows and never splits a shot.
         height = SMALL_H + ((len(shot_tiles) - 3 + 1) // 2) * BIG_H
         if not sheets or sheets[-1]['shots'] >= SHEET_MAX_SHOTS or sheets[-1]['h'] + height > SHEET_MAX_H:
@@ -567,9 +616,13 @@ def _missing_fallbacks(visual, moments):
 
 
 def _rows(project, visual=None):
+    from bti.draft.inputs import canon_hash
+    from bti.visual.regions import _strings
     timing = project.timing() or {}
     words = timing.get('words') or []
-    shots = project.resolve().get('shots') or []
+    resolved = project.resolve()
+    shots = resolved.get('shots') or []
+    assets = resolved.get('assets') or {}
     shot_map, _ = _shot_moments(shots, visual, timing) if visual else ({}, {})
     out = []
     for shot in shots:
@@ -577,9 +630,18 @@ def _rows(project, visual=None):
         if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
             raise ReviewError('invalid resolved shot')
         covered = [m['id'] for m in shot_map.get(shot['id'], [])] or ([shot['moment']] if shot.get('moment') else [])
+        spoken = [w for w in words if start <= float(w['s']) < end]
+        missing = _missing_fallbacks(visual, shot_map.get(shot['id'], []))
+        referenced = set(_strings(shot))
+        pictures = {}
+        for key in sorted(assets.keys() & referenced):
+            asset = assets[key]
+            regions = asset.get('regions') or {}
+            pictures[key] = {**asset, 'regions': {name: regions[name] for name in sorted(regions.keys() & referenced)}}
+        fingerprint = canon_hash([resolved.get('style'), resolved.get('canvas'), shot, spoken, pictures, missing])
         out.append({'id': shot['id'], 'moment': shot.get('moment'), 'moments': covered,
-                    'words': ' '.join(w['w'] for w in words if start <= float(w['s']) < end),
-                    'pictures_not_found': _missing_fallbacks(visual, shot_map.get(shot['id'], []))})
+                    'words': ' '.join(w['w'] for w in spoken),
+                    'pictures_not_found': missing, 'fingerprint': fingerprint})
     return out
 
 
@@ -587,6 +649,45 @@ def changed_shots(before, after):
     """Detect changes in resolved shot timing as well as shot content."""
     previous = {shot['id']: shot for shot in before}
     return [shot['id'] for shot in after if previous.get(shot['id']) != shot]
+
+
+def _previous_review(pdir, revision):
+    """Read the latest visual review even when the saved storyboard has since changed."""
+    import json
+    from bti.draft.review import _report_path
+    folder = _report_path(pdir, revision).parent
+    reports = []
+    for path in folder.glob('*.json'):
+        try:
+            doc = json.loads(path.read_text(encoding='utf-8'))
+            if (isinstance(doc, dict) and doc.get('review_kind') == 'visual'
+                    and isinstance(doc.get('shot_fingerprints'), dict)
+                    and isinstance(doc.get('shot_order'), list)):
+                reports.append((doc.get('reviewed_at') or '', path.name, doc))
+        except (OSError, ValueError):
+            continue
+    return max(reports, default=('', '', None))[2]
+
+
+def capture_review_baseline(pdir, *, visual=None):
+    """Upgrade a complete, still-current review before an edit changes its source revision."""
+    from bti.draft import review as legacy
+    from bti.editor.common import save_lock
+    from bti.engine.api import open_project
+    from bti.visual import store
+
+    if not (pdir / 'storyboard.json').is_file():
+        return
+    with save_lock(pdir):
+        revision = legacy._revision(pdir)
+        report = legacy.load_report(pdir, revision)
+        if (not report or report.get('review_kind') != 'visual' or 'shot_fingerprints' in report
+                or any(w.get('code') == 'review_incomplete' for w in report['warnings'])):
+            return
+        rows = _rows(open_project(pdir), visual if visual is not None else store.load(pdir))
+        seen = {sid for findings in report.get('history', []) for sid in findings}
+        legacy.save_report(pdir, {**report, 'shot_order': [r['id'] for r in rows],
+                                  'shot_fingerprints': {r['id']: r['fingerprint'] for r in rows if r['id'] in seen}})
 
 
 def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None, edit_fn=None, **seams):
@@ -609,6 +710,8 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
     root.mkdir(parents=True, exist_ok=True)
     revision = legacy._revision(pdir)
     inputs = legacy._input_signature(pdir)
+    capture_review_baseline(pdir)
+    previous = _previous_review(pdir, revision)
     counter = 0
     repair_model = edit_model or model
     def current_rows():
@@ -661,11 +764,12 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
         return {'changed': changed, 'changes': changes, 'missing': result.get('missing_moments', {}),
                 'kept_pictures': result.get('kept_pictures', []),
                 'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
-    result = review_and_repair(current_rows, review_shots, edit_moments)
+    result = review_and_repair(current_rows, review_shots, edit_moments, previous_report=previous, evidence_run_id=root.name)
+    snapshot = {key: result.pop(key) for key in ('shot_order', 'shot_fingerprints')}
     result['web'] = web_budget.public()
     with save_lock(pdir):
         check_current()
-        legacy.save_report(pdir, {**result, 'revision': revision, 'inputs': inputs, 'review_kind': 'visual', 'run_id': root.name,
+        legacy.save_report(pdir, {**result, **snapshot, 'revision': revision, 'inputs': inputs, 'review_kind': 'visual', 'run_id': root.name,
                                   'reviewed_at': datetime.now(timezone.utc).isoformat()})
     from bti.output import hooks
     hooks.notify(pdir.parent, pid, 'visual review done', force=True)

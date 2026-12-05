@@ -17,6 +17,20 @@ def _json(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
+def source_text(project: Path) -> str:
+    """Give visual agents the same source block and paragraph IDs as the outline agent."""
+    from bti.script.brief import build_brief, render_brief
+    brief = build_brief(project)
+    return render_brief(brief) + '\n' if brief['sources'] else 'No sources for this project.\n'
+
+
+def project_evidence(project: Path) -> dict:
+    from bti.script.store import load_outline
+    outline = load_outline(project)
+    return {'facts': {fact.id: fact.claim for fact in outline.facts} if outline is not None else None,
+            'sources': source_text(project)}
+
+
 def render_plan(text: str, style: str = "gae") -> str:
     """Fill planner limits from the same style and quality targets used by checks."""
     from bti.engine.registry import load_bundle
@@ -76,6 +90,7 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
     _json(root / 'inputs/timing.json', timing_with_chapter_roles(timing, inp.pdir))
     _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']})
     _json(root / 'inputs/facts.json', inp.facts)
+    (root / 'inputs/sources.md').write_text(source_text(inp.pdir), encoding='utf-8')
     _json(root / 'inputs/dossier.json', {'identity': inp.identity, 'details': inp.details})
     narration_file = inp.pdir / 'script/narration.json'
     if not narration_file.is_file():

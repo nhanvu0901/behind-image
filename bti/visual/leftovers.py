@@ -261,8 +261,22 @@ def publish(report, run_dir, output):
     written = []
     for finding in report.get('standing', []):
         row, directory = rows.get(finding.get('shot'), (finding.get('row') or {}, None))
+        run_id = finding.get('evidence_run_id')
+        if directory is None and isinstance(run_id, str) and re.fullmatch(r'[0-9a-f]{32}', run_id):
+            original_run = run_dir.parent / run_id
+            if original_run.is_dir():
+                for part in sorted((p for p in original_run.iterdir() if p.is_dir() and p.name.isdigit()),
+                                   key=lambda p: int(p.name), reverse=True):
+                    try:
+                        records = json.loads((part / 'shots.json').read_text(encoding='utf-8'))
+                    except (OSError, ValueError, UnicodeError):
+                        continue
+                    original = next((r for r in records if isinstance(r, dict) and r.get('id') == finding.get('shot')), None)
+                    if original is not None:
+                        row, directory = original, part
+                        break
         mid = row.get('moment') or finding.get('moment')
-        attempts = [r for r in report.get('repairs', []) if mid in r.get('moments', [])]
+        attempts = finding.get('repair_attempts') or [r for r in report.get('repairs', []) if mid in r.get('moments', [])]
         tried = [{'round': r.get('round'), 'request': r.get('instruction'),
                   'changes': r.get('changes', {}).get(mid) or 'No moment change recorded'} for r in attempts]
         items.append({**finding, 'kind': 'finding', 'moment': mid, 'words': row.get('words', ''), 'tried': tried or 'Repair details unavailable', '_row': row, '_dir': directory})
@@ -310,10 +324,12 @@ def publish(report, run_dir, output):
             if fsutil.write_bytes(output / name, original.read_bytes()):
                 written.append(name)
     data = {'revision': report.get('revision'), 'run_id': report.get('run_id'), 'items': items, 'edit_notes': report.get('edit_notes', []),
+            'carried_over_shots': report.get('carried_over_shots', 0),
             'pictures_not_found': report.get('pictures_not_found', [])}
     if fsutil.write_json(output / 'review_leftovers.json', data):
         written.append('review_leftovers.json')
-    lines = ['# Review leftovers', '', f"Storyboard revision: {data['revision']}", '']
+    lines = ['# Review leftovers', '', f"Storyboard revision: {data['revision']}",
+             f"Reviewed shots carried over: {data['carried_over_shots']}", '']
     for note in data['edit_notes']:
         moment = f" ({note['moment']})" if note.get('moment') else ''
         lines.extend([f"- Edit round {note['round']}{moment}: {note['note']}", ''])

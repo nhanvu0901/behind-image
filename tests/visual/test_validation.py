@@ -495,3 +495,18 @@ def test_v8_treats_region_names_with_same_box_identically_and_protects_cast_head
     doc['moments'][0]['say'] = [{'point': [{'region': 'HAT_PIN', 'word': 1}]}]
     errors = [i for i in validate(doc, timing(), picks) if i['rule'] == 'V8' and i.get('level') != 'review']
     assert any('person region' in i['message'] for i in errors)
+
+
+def test_name_subtitle_years_use_outline_source_paragraphs():
+    doc = valid()
+    member = doc['cast'][0]
+    member.update(id='jan_van_eyck', kind='person', name='Jan van Eyck',
+                  sub='About 1390 to 1441, court painter in Bruges', shown_by=[])
+    evidence = '[HA-01] Jan van Eyck (c. 1390–1441) was court painter.'
+    assert not [i for i in validate(doc, timing(), sources=evidence) if i.get('subject') == member['id'] and i['rule'] in ('V7', 'V12')]
+    issues = validate(doc, timing(), sources=evidence.replace('1441', '14410'))
+    issue = next(i for i in issues if i.get('subject') == member['id'] and '1441' in i['message'])
+    assert issue.get('level') != 'review'
+    assert issue['fix'] == 'take the years from inputs/sources.md or the fact table, or leave the second line empty'
+    member['sub'] += ' then'
+    assert any('8 words' in i['message'] for i in validate(doc, timing(), sources=evidence))

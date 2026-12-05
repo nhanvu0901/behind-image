@@ -126,6 +126,8 @@ def generated_parts() -> dict[str, dict[str, str]]:
     out["skills/title/SKILL.md"] = {"actions": "\n".join(_actions_rows([s for s in state_api.SPECS if s.id.startswith("title.")]))}
     # musicstep: the optional music document has its own skill and action list.
     out["skills/music/SKILL.md"] = {"actions": "\n".join(_actions_rows([s for s in state_api.SPECS if s.id.startswith("music.")]))}
+    from bti.editor import hints
+    out["docs/AGENT_API.md"] = hints.generated_parts()
     return out
 
 

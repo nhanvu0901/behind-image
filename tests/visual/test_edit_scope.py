@@ -92,3 +92,19 @@ def test_missing_picture_maps_split_moment_to_original_scope():
            'moments': [{'id': 'm1a', 'line': 'b1', 'w0': 0, 'w1': 4, 'show': {'whole': True}},
                        {'id': 'm1b', 'line': 'b1', 'w0': 4, 'w1': 8, 'show': {'want': 'w1', 'else': {'whole': True}}}]}
     assert missing_by_moment(new, ['m1'], before=old) == {'m1': 'Bruges'}
+
+
+def test_opening_subtitle_can_change_when_the_painter_is_only_mentioned_later():
+    before = {'moments': [{'id': 'm01', 'say': [{'intro': 'jan_van_eyck', 'word': 7}]},
+                          {'id': 'm55', 'about': 'jan_van_eyck', 'say': []}],
+              'cast': [{'id': 'jan_van_eyck', 'name': 'Jan van Eyck', 'strip': True,
+                        'sub': 'who painted this panel'}]}
+    after = copy.deepcopy(before)
+    after['cast'][0]['sub'] = 'About 1390 to 1441, court painter in Bruges'
+    assert check_scope(before, after, ['m01']) == []
+    after['cast'][0]['name'] = 'A different painter'
+    assert check_scope(before, after, ['m01'])
+    before['moments'][1]['say'] = [{'intro': 'jan_van_eyck', 'word': 928}]
+    after['moments'][1] = copy.deepcopy(before['moments'][1])
+    after['cast'][0]['name'] = 'Jan van Eyck'
+    assert check_scope(before, after, ['m01'])

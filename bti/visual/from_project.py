@@ -215,7 +215,8 @@ def main(argv=None):
     if args.pool_out:
         args.pool_out.parent.mkdir(parents=True, exist_ok=True)
         args.pool_out.write_text(json.dumps(pool, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    issues = validate(visual, _read(timing_path), pool)
+    from bti.visual.workspace import project_evidence
+    issues = validate(visual, _read(timing_path), pool, **project_evidence(project))
     counts = Counter(i["rule"] for i in issues)
     covered = set()
     for moment in visual["moments"]:

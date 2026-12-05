@@ -7,6 +7,7 @@ from bisect import bisect_right
 import re
 
 from bti import identity
+from bti.identity.apply import opening_strip_floor
 from bti.style_defaults import DEFAULT_STYLE, POINTER_SHOWN_MIN_S
 from bti.engine.camera_motion import turned_back
 from bti.draft.camera import (
@@ -32,11 +33,13 @@ from bti.visual.helpers import (
 from bti.visual.views import (
     cast_heads, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
 )
-from bti.visual.validate import label_exceeds_word_limit
+from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
 
 from .schedule import schedule
 from .pointer import classify, window, dim_contains_box, ring_hits_box, box_inside_box, tight_pointer
+
+OPENING_STRIP_CONTINUATION_S = 1.5
 
 
 def _mark_is_person(name, cast, regions):
@@ -317,6 +320,19 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
         return ""
 
     main_box = box_of(assets[main], project_dir)
+    chapters = timing.get("chapters") or []
+    opening = zones.opening_span(chapters, words)
+    cfg = identity.read(bundle.style)
+    selected = identity.chosen_style(current, bundle.style) or cfg.default_style
+    first_sentence_end = sentence_for_word(timing, 0)[1] if words else 0
+    first_lead = (chapters[0].get("lead") or {}) if chapters else {}
+    has_opening = opening or first_lead.get("kind") == "plain"
+    label_until = opening_strip_floor(cfg.style(selected), bundle.param_defaults) if has_opening else None
+    if label_until is not None and not any(
+        cast.get(intent.get("intro"), {}).get("strip") and intent["word"] < first_sentence_end
+        for m in visual["moments"] if m["w0"] < first_sentence_end for intent in m.get("say", [])
+    ):
+        label_until = None
     entries = []
     initial_notes = []
     for m in visual["moments"]:
@@ -379,18 +395,17 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 required = min(config["strip_max_s"], config["strip_line_min_s"] + config["strip_extra_word_s"] * max(0, words_per_line - config["strip_base_words"]))
                 word_s = words[intent["word"]]["s"]
                 intro_start = word_s if intro_start is None else min(intro_start, word_s)
-                intro_end = max(intro_end, word_s + required)
+                if label_until is None or intent["word"] >= first_sentence_end:
+                    intro_end = max(intro_end, word_s + required)
         entries.append({**deepcopy(m), "show": show, "_pair_fallback": pair_fallback,
                         "move": "hold" if pair_fallback else m.get("move"),
                         "start": words[m["w0"]]["s"], "orig_start": words[m["w0"]]["s"],
                         "sentence_start": words[sentence_start]["s"], "sentence_end": words[sentence_end - 1]["e"],
                         "intro_start": intro_start, "intro_end": intro_end,
                         "min_duration": config["device_min_s"] if any("read" in it or "number" in it for it in m.get("say", [])) else config["shot_min_s"]})
-    opening = zones.opening_span(timing.get("chapters") or [], words)
     if entries:
         entries[0]["start"] = opening["dur"] if opening else 0.0
     normalized = normalize_timing(timing)
-    cfg = identity.read(bundle.style)
     placement = zones.place(normalized["chapters"], words, zones.brand_length(cfg, cfg.default_style))
     mark_spans = program_spans(timing, bundle.style)     # the same marks the validation groups moments by
     for item in entries:
@@ -491,8 +506,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
     def safe_sub(subject, moment_id):
         sub = subject.get("sub", "")
         aliases = [subject.get("name", ""), *subject.get("also", [])]
-        if len(sub.split()) > 6 or any(a and re.search(r"(?<!\w)" + re.escape(a) + r"(?!\w)", sub, re.IGNORECASE) for a in aliases):
-            notes.append({"moment": moment_id, "rule": "C4", "what": "subtitle omitted because it repeats the name or exceeds six words"})
+        if len(sub.split()) > SUBTITLE_MAX_WORDS or any(a and re.search(r"(?<!\w)" + re.escape(a) + r"(?!\w)", sub, re.IGNORECASE) for a in aliases):
+            notes.append({"moment": moment_id, "rule": "C4", "what": f"subtitle omitted because it repeats the name or exceeds {SUBTITLE_MAX_WORDS} words"})
             return ""
         return sub
 
@@ -514,21 +529,29 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             continue
         intents = [(wi, cast[intent["intro"]]) for wi, _, intent in intro_intents(entry)
                    if _entry_shows_subject(entry, cast[intent["intro"]], main_regions_early, members)]
-        if len(intents) < 2:
+        opening_names = label_until is not None and any(wi < first_sentence_end for wi, _ in intents)
+        if len(intents) < 2 and not opening_names:
             continue
         ready = entry["start"]
         for wi, subject in intents:
-            ready = max(ready, words[wi]["s"]) + intro_minimum(subject["name"], subject.get("sub", ""))
+            if opening_names and wi < first_sentence_end:
+                ready = max(ready, label_until, words[0]["s"])
+            else:
+                ready = max(ready, words[wi]["s"])
+            ready += intro_minimum(subject["name"], subject.get("sub", ""))
         after = entries[i + 2]["start"] if i + 2 < len(entries) else timing["duration"]
         floor = max(next_entry["min_duration"], config["borrowed_min_s"] if any(
             kind in next_entry["show"] for kind in ("picture", "pair", "map")) else config["shot_min_s"])
         limit = min(after, next_entry.get("_segment_end", after)) - floor
         if next_entry.get("intro_start") is not None:
             limit = min(limit, next_entry["intro_start"])
+        if opening_names:
+            limit = min(limit, words[next_entry["w0"]]["s"])
         cut_later = min(ready, limit)
         if cut_later > cut + 1e-6:
             next_entry["start"] = cut_later
-            notes.append({"moment": entry["id"], "rule": "C4", "what": "following cut moved later for consecutive introductions"})
+            what = "following cut moved later within the pause for the opening name" if opening_names else "following cut moved later for consecutive introductions"
+            notes.append({"moment": entry["id"], "rule": "C4", "what": what})
 
     tm = Timing(timing)
     cast = {c["id"]: c for c in visual.get("cast", [])}
@@ -1282,7 +1305,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                     text, sub = subject["name"], safe_sub(subject, item["id"])
                     required = intro_minimum(text, sub)
                     sent_w0, _ = sentence_for_word(timing, intent["word"])
-                    intro_cards.append((spoken_at, float(words[sent_w0]["s"]), required, text, sub, item["id"], subject))
+                    first_name = label_until is not None and intent["word"] < first_sentence_end
+                    intro_cards.append((spoken_at, float(words[sent_w0]["s"]), required, text, sub, item["id"], subject, first_name))
                 elif "point" in intent:
                     continue
                 elif "read" in intent and key == main and tid not in ("LAY-01", "MAP-01"):
@@ -1450,27 +1474,43 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
 
         intro_cards.sort(key=lambda row: row[0])
         card_end = max((o["start"]["t"] + o["dur"] for o in shot["overlays"] if o["technique"] == "X-ANN-01"), default=start)
-        for j, (spoken, sentence, required, text, sub, mid, subject) in enumerate(intro_cards):
+        for j, (spoken, sentence, required, text, sub, mid, subject, first_name) in enumerate(intro_cards):
             earliest = max(start, sentence, card_end)
+            if label_until is not None:
+                earliest = max(earliest, label_until)
             at = max(spoken, earliest)
             last_card = j == len(intro_cards) - 1
             stop = end if last_card else min(end, max(intro_cards[j + 1][0], at + required))
             next_entry = entries[i + 1] if i + 1 < len(entries) else None
             same_next = (last_card and next_entry is not None and abs(end - next_entry["start"]) < 1e-6
-                         and end < moment.get("_segment_end", timing["duration"]) - 1e-6
-                         and _entry_shows_subject(next_entry, subject, main_regions_all, members))
+                         and end < moment.get("_segment_end", timing["duration"]) - 1e-6)
+            if first_name and same_next:
+                next_show = next_entry["show"]
+                same_next = not any(k in next_show for k in ("pair", "map")) and next_show.get("picture", main) == key
+            elif same_next:
+                same_next = _entry_shows_subject(next_entry, subject, main_regions_all, members)
             next_end = end
             if same_next:
                 following = entries[i + 2]["start"] if i + 2 < len(entries) else timing["duration"]
                 next_end = min(following, next_entry.get("_segment_end", following))
                 next_names = intro_intents(next_entry)
-                if next_names:
+                if first_name:
+                    next_end = min(next_end, end + OPENING_STRIP_CONTINUATION_S)
+                    if next_names:
+                        next_end = min(next_end, words[next_names[0][0]]["s"])
+                elif next_names:
                     next_end = min(next_end, max(words[next_names[0][0]]["s"], at + required))
 
             # A solo card may fill its own sentence as before. Once another card
             # has preceded it, keep the name's cue unless the reading time needs an earlier start.
             preferred = max(required, config["strip_main_s"]) if len(intro_cards) == 1 and j == 0 and card_end == start else required
-            if stop - at + 1e-6 < preferred:
+            if first_name:
+                if not last_card:
+                    stop = min(stop, intro_cards[j + 1][0])
+                if stop - earliest + 1e-6 < required and same_next:
+                    stop = min(next_end, earliest + required)
+                at = max(earliest, min(at, stop - required))
+            elif stop - at + 1e-6 < preferred:
                 if same_next and at < end and next_end - at + 1e-6 >= required and stop - at + 1e-6 < required:
                     at, stop = (earliest if len(intro_cards) == 1 and card_end == start else at), next_end
                 elif stop - earliest + 1e-6 >= preferred:
@@ -1927,11 +1967,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
         for field in ("project", "title", "audio", "timing", "approvals", "identity"):
             if field in current:
                 doc[field] = deepcopy(current[field])
-    identity_config = identity.read(bundle.style)
-    if identity_config:
-        selected = identity.chosen_style(current, bundle.style) or identity_config.default_style
+    if cfg:
         doc, _ = identity.apply_identity(doc, selected, bundle.style, tm,
-                                         {"main_asset": main, "picks": picks, "title": (current or {}).get("title") or assets[main].get("title"), "artist": assets[main].get("artist"), "year": assets[main].get("year")}, defaults=bundle.param_defaults)
+                                         {"main_asset": main, "picks": picks, "visual": visual,
+                                          "opening_strip_floor": label_until,
+                                          "title": (current or {}).get("title") or assets[main].get("title"), "artist": assets[main].get("artist"), "year": assets[main].get("year")}, defaults=bundle.param_defaults)
     from bti.compose.text_guard import text_fields, has_vietnamese
     for index, shot in enumerate(doc["shots"]):
         if shot.get("technique") == "MAP-01" and any(has_vietnamese(place.get("name", "")) for place in shot.get("params", {}).get("places", [])):

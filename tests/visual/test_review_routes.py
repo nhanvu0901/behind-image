@@ -161,3 +161,60 @@ def test_visual_review_credit_and_quota_stop_with_part_error(tmp_path, monkeypat
         review.start('p1', p, manager=Manager())
     assert exc.value.code == code
     assert expected_word in exc.value.message
+
+
+@pytest.mark.parametrize('old_report', [False, True])
+def test_review_reuses_distant_verdicts_after_a_small_revision(tmp_path, monkeypatch, old_report):
+    import json
+    from types import SimpleNamespace
+    from bti.visual import review, store
+    from bti.visual.leftovers import publish
+    from bti.draft.review import _revision, load_report, save_report
+
+    p = tmp_path
+    shots = [{'id': f's{i}', 'moment': f'm{i}', '_t0': i, '_t1': i + 1} for i in range(7)]
+    timed_words = [{'w': f'word{i}', 's': i + .3, 'e': i + .7} for i in range(7)]
+    monkeypatch.setattr(store, 'load', lambda p: {'moments': []})
+    monkeypatch.setattr('bti.engine.api.open_project', lambda p: SimpleNamespace(
+        resolve=lambda: {'shots': shots}, timing=lambda: {'words': timed_words}))
+    monkeypatch.setattr('bti.output.hooks.notify', lambda *a, **k: None)
+    calls = []
+    edits = []
+    def fake_review(ids, directory):
+        calls.append(ids)
+        return {'shots': [{'id': sid, 'problems': [{'code': 'text_wrong', 'detail': 'Duplicate text'}]
+                          if sid == 's6' else []} for sid in ids]}
+    def fake_edit(*args, **kwargs):
+        edits.append(args[3]['moments'])
+        return {}
+    ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *a: None)
+    def run():
+        (p / 'storyboard.json').write_text(json.dumps({'shots': shots}), encoding='utf-8')
+        return review.run_job('p', p, 'fake', ctx, review_round=fake_review, edit_fn=fake_edit,
+                              web={'on': False, 'max': 0})
+
+    assert run()['standing'][0]['shot'] == 's6'
+    assert calls[0] == [s['id'] for s in shots]
+    if old_report:
+        report = load_report(p, _revision(p))
+        del report['shot_fingerprints'], report['shot_order']
+        save_report(p, report)
+        review.capture_review_baseline(p)
+    calls.clear()
+    edits.clear()
+    shots[1]['params'] = {'sub': 'About 1390 to 1441, court painter in Bruges'}
+    result = run()
+    assert calls == [['s0', 's1', 's2']]
+    assert edits == []
+    assert result['carried_over_shots'] == 4
+    assert result['standing'][0]['shot'] == 's6'
+    report = load_report(p, _revision(p))
+    assert report['carried_over_shots'] == 4
+    publish(report, p / 'cache' / 'visual_review' / report['run_id'], p / 'output')
+    leftovers = json.loads((p / 'output' / 'review_leftovers.json').read_text(encoding='utf-8'))
+    assert leftovers['carried_over_shots'] == 4
+    calls.clear()
+    for i in range(4):
+        timed_words[i]['w'] = f'changed{i}'
+    assert run()['carried_over_shots'] == 0
+    assert calls[0] == [s['id'] for s in shots]

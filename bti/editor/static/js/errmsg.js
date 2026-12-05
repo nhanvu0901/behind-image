@@ -914,7 +914,6 @@ Object.assign(BUILD, VOICEPLAIN_ISSUES);
 // worker viewreview: remaining findings after the viewer review.
 Object.assign(BUILD, {
   review_picture_mismatch: (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy điều lời dẫn đang nói.`,
-  review_text_wrong: (i) => `${fdShot(i.args || {})}: Chữ trên hình chưa đúng hoặc bị lặp.`,
   review_context_missing: (i) => `${fdShot(i.args || {})}: Tên hoặc chi tiết chưa được giới thiệu rõ.`,
   review_picture_repeated: (i) => `${fdShot(i.args || {})}: Hình bị lặp ở những câu không liên quan.`,
   // camcalm
@@ -922,6 +921,10 @@ Object.assign(BUILD, {
   review_mark_unneeded: (i) => `${fdShot(i.args || {})}: Vòng tròn, vùng làm tối hoặc nhãn chữ mà người xem không cần.`,
   // end camcalm
 
+});
+// worker introfix: redundant on-screen text is a viewer review finding.
+Object.assign(BUILD, {
+  review_text_wrong: (i) => `${fdShot(i.args || {})}: Chữ trên hình sai, lặp hoặc không bổ sung gì cho lời dẫn và hình ảnh.`,
 });
 Object.assign(STAGE_CODES.draft, {
   review_failed: 'Không xem lại được storyboard. Hãy thử lại sau khi kiểm tra cảnh và kết nối agent.',
