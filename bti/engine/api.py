@@ -182,9 +182,11 @@ class Project:
         """BGR uint8 frame, 16:9, `width` px wide."""
         return self._scene().frame_at(float(t), int(width))
 
-    def render_range(self, t0: float, t1: float, out_path: Path, width: int = 640, fps: int = 15, on_progress=None, quality: str = "preview", threads: int | None = None) -> Path:
+    def render_range(self, t0: float, t1: float, out_path: Path, width: int = 640, fps: int = 15, on_progress=None,
+                     quality: str = "preview", threads: int | None = None, *, encoder: str = "x264", ffmpeg: str = "ffmpeg") -> Path:
         """Silent H.264 of [t0, t1) written to out_path."""
-        return self._scene().render_range(float(t0), float(t1), Path(out_path), int(width), int(fps), on_progress, quality, threads)
+        return self._scene().render_range(float(t0), float(t1), Path(out_path), int(width), int(fps), on_progress, quality, threads,
+                                          encoder=encoder, ffmpeg=ffmpeg)
 
     def draw_check(self, storyboard: dict | None = None, width: int = 320, threads: int | None = None) -> list[dict]:
         """The whole check in one call (see `draw_check_iter` for the step by step form)."""

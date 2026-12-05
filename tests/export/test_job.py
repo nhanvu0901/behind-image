@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -22,6 +23,7 @@ def test_full_export_writes_every_file_and_a_manifest(patch_run, project, settin
     assert sorted(f.name for f in edir.iterdir()) == ["arnolfini.mp4", "chapters.txt", "description.txt", "export.json"]
     assert not list((project / "cache" / "export").glob("*.srt"))
     m = run.read_manifest(project)
+    assert m["encoder"] == "x264"
     assert m["frames"] == 24625 and m["duration"] == 820.833 and m["fps"] == 30 and m["chapters"] == 8
     assert m["report_status"] == "ok", [i for i in m["report"] if i["status"] != "ok"]
     assert len(m["parts"]) == len(specs)
@@ -65,6 +67,49 @@ def test_plan_counts_parts_that_already_exist(patch_run, project, settings):
     run.start(project, settings=settings)
     p1 = run.plan_for(project, settings)
     assert p1["parts_done"] == p1["parts"] and p1["estimate_seconds"] == 0
+
+
+def test_amf_failure_retries_and_replaces_earlier_amf_parts(patch_run, project, settings, fake_tools, monkeypatch):
+    specs = specs_of(project, settings)
+    inp = run.load_inputs(project)
+    x264_keys = run.part_keys_for(project, inp, specs, settings)
+    monkeypatch.setattr(run, "select_encoder", lambda s: ("amf", None))
+    fake_tools.env["FAKE_AMF_FAIL_T0"] = "%.6f" % specs[1].t0
+
+    job = run.start(project, settings=replace(settings, encoder="amf"))
+    assert job["state"] == "done", job["error"]
+    manifest = run.read_manifest(project)
+    assert manifest["encoder"] == "x264"
+    assert manifest["encoder_fallback"]["part"] == 2
+    assert [p["key"] for p in manifest["parts"]] == x264_keys
+    encoders = [c["argv"][c["argv"].index("--encoder") + 1] for c in fake_tools.calls("engine")]
+    assert encoders == ["amf", "amf"] + ["x264"] * len(specs)
+    assert len([line for line in job["log"] if "h264_amf" in line]) == 1
+
+
+def test_probe_fallback_is_logged_once(patch_run, project, settings, fake_tools, monkeypatch):
+    monkeypatch.setattr(run, "select_encoder", lambda s: ("x264", "ffmpeg does not list h264_amf"))
+    job = run.start(project, settings=replace(settings, encoder=None), timeline=lambda d, rev: ([0.0], 5.0))
+    assert job["state"] == "done", job["error"]
+    manifest = run.read_manifest(project)
+    assert manifest["encoder"] == "x264"
+    assert len([line for line in job["log"] if "ffmpeg does not list h264_amf" in line]) == 1
+
+
+def test_amf_export_uses_its_own_cache(patch_run, project, settings, fake_tools, monkeypatch):
+    timeline = lambda d, rev: ([0.0], 5.0)
+    run.start(project, settings=settings, timeline=timeline)
+    monkeypatch.setattr(run, "select_encoder", lambda s: ("amf", None))
+    amf = replace(settings, encoder="amf")
+    job = run.start(project, settings=amf, timeline=timeline)
+    assert job["state"] == "done", job["error"]
+    assert run.read_manifest(project)["encoder"] == "amf"
+    assert run.read_manifest(project)["parts_reused"] == 0
+
+    job = run.start(project, settings=amf, timeline=timeline)
+    assert job["state"] == "done", job["error"]
+    assert run.read_manifest(project)["parts_reused"] == 1
+    assert len(fake_tools.calls("engine")) == 2
 
 
 def test_frame_count_mismatch_stops_the_job(patch_run, project, settings, fake_tools):

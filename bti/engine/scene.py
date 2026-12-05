@@ -15,11 +15,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from bti.export.settings import AMF_VIDEO_ARGS
+
 from . import registry as R
 from . import techniques  # noqa: F401  (registers every renderer)
 from .base import BaseRenderer, Ctx, OverlayRenderer, TransitionRenderer
 from . import guard
-from .errors import RenderError
+from .errors import EncodeError, RenderError
 from .guard import BufferTooLarge
 from .storyboard import missing_of
 from .vfx import ramp, to_u8
@@ -202,18 +204,15 @@ class Scene:
             f = to_u8(self.frame_float(t))
         return resize_frame(f, width)
 
-    def render_range(self, t0: float, t1: float, out_path: Path, width: int = 640, fps: int = 15, on_progress=None, quality: str = "preview", threads: int | None = None) -> Path:
+    def render_range(self, t0: float, t1: float, out_path: Path, width: int = 640, fps: int = 15, on_progress=None,
+                     quality: str = "preview", threads: int | None = None, *, encoder: str = "x264", ffmpeg: str = "ffmpeg") -> Path:
         out_path = Path(out_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         w, h = even_size(width)
-        if quality not in ("preview", "final"):
-            raise ValueError("quality must be 'preview' or 'final'")
-        crf, preset = ("15", "medium") if quality == "final" else ("27", "veryfast")
+        cmd = encode_command(ffmpeg, w, h, fps, out_path, quality, threads, encoder)
         if threads:
             cv2.setNumThreads(int(threads))
-        p = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "%dx%d" % (w, h), "-r", str(fps),
-                              "-i", "-", "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-g", "60",
-                              "-threads", str(int(threads) if threads else 4), "-movflags", "+faststart", str(out_path)], stdin=subprocess.PIPE)
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
         i0 = int(round(t0 * fps))
         n = max(1, int(round((t1 - t0) * fps)))       # the length, not two rounded ends: 3.0 s at 15 fps is always 45 frames
         i1 = i0 + n
@@ -241,10 +240,26 @@ class Scene:
             if not ok or rc != 0:
                 out_path.unlink(missing_ok=True)       # never leave a partial clip behind
         if rc != 0 or broken_pipe:
-            raise RuntimeError("ffmpeg failed with exit code %d" % rc)
+            raise EncodeError(encoder if quality == "final" else "x264", rc)
         if on_progress:
             on_progress(1.0)
         return out_path
+
+
+def encode_command(ffmpeg: str, w: int, h: int, fps: int, out_path: Path, quality: str,
+                   threads: int | None, encoder: str) -> list[str]:
+    if quality not in ("preview", "final"):
+        raise ValueError("quality must be 'preview' or 'final'")
+    if encoder not in ("amf", "x264"):
+        raise ValueError("encoder must be 'amf' or 'x264'")
+    if quality == "final" and encoder == "amf":
+        video_args = AMF_VIDEO_ARGS
+    else:
+        crf, preset = ("15", "medium") if quality == "final" else ("27", "veryfast")
+        video_args = ("-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-g", "60",
+                      "-threads", str(int(threads) if threads else 4))
+    return [ffmpeg, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(fps),
+            "-i", "-", *video_args, "-movflags", "+faststart", str(out_path)]
 
 
 def even_size(width: int):

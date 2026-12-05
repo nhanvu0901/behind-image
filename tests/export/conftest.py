@@ -50,7 +50,8 @@ def fake_tools(tmp_path):
     env = {"FAKE_LOG": str(log)}
     t = render.Tools(ffmpeg=[sys.executable, FAKE, "ffmpeg"], ffprobe=[sys.executable, FAKE, "ffprobe"],
                      engine=lambda project_dir, spec, out, settings: [sys.executable, FAKE, "engine", "render", str(project_dir), "--t0", "%.6f" % spec.t0,
-                                                                      "--t1", "%.6f" % spec.t1, "--fps", str(spec.fps), "-o", str(out)],
+                                                                      "--t1", "%.6f" % spec.t1, "--fps", str(spec.fps),
+                                                                      "--encoder", settings.encoder, "-o", str(out)],
                      cwd=tmp_path, env=env)
     t.log = log
     t.calls = lambda prog=None: [json.loads(x) for x in (log.read_text().splitlines() if log.exists() else []) if prog is None or json.loads(x)["prog"] == prog]
@@ -59,7 +60,7 @@ def fake_tools(tmp_path):
 
 @pytest.fixture()
 def settings():
-    return Settings(render_threads=2, part_seconds=60.0, render_speed=2.0)
+    return Settings(render_threads=2, part_seconds=60.0, render_speed=2.0, encoder="x264")
 
 
 @pytest.fixture()
@@ -99,9 +100,12 @@ def real_timeline(d: Path):
 @pytest.fixture()
 def patch_run(monkeypatch, fake_tools, manager):
     """Makes `bti.export.run` use the fake tools, the fake runner and the Part class of the fake runner."""
+    from bti.editor import export_api
     from bti.export import run
     monkeypatch.setattr(run, "get_manager", lambda: manager)
     monkeypatch.setattr(run, "_part_cls", lambda pc: fakelongjob.Part)
     monkeypatch.setattr(run.render.Tools, "from_settings", classmethod(lambda cls, s: fake_tools))
     monkeypatch.setattr(run, "engine_timeline", lambda d, rev: real_timeline(Path(d)))
+    monkeypatch.setattr(run, "load_settings", lambda: Settings(encoder="x264"))
+    monkeypatch.setattr(export_api, "load_settings", run.load_settings)
     return run

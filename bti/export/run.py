@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from bti.editor.common import compute_rev, file_signature, read_json, storyboard_approval
@@ -15,7 +15,7 @@ from bti.script import store
 
 from . import check, describe, mux, partkey, plan, render
 from .errors import ExportError, part_error
-from .settings import Settings, load_settings
+from .settings import Settings, load_settings, select_encoder
 from bti.fsio import atomic_replace
 
 KIND = "export"
@@ -133,7 +133,9 @@ def _part_ready(path: Path) -> bool:
 
 
 def part_keys_for(project_dir: Path, inp: Inputs, specs, settings: Settings) -> list[str]:
-    return partkey.part_keys(project_dir, inp.storyboard, inp.timing, specs, width=settings.width)
+    encoder = settings.encoder or select_encoder(settings)[0]
+    return partkey.part_keys(project_dir, inp.storyboard, inp.timing, specs, width=settings.width,
+                             encoder=encoder)
 
 
 def _plan_note_vi(to_render: int, reused: int, total: int) -> str:
@@ -174,8 +176,9 @@ def plan_for(project_dir: Path, settings: Settings | None = None, timeline=None,
     inp = inputs or load_inputs(project_dir)
     starts, end = (timeline or engine_timeline)(project_dir, inp.rev)
     parts = plan.plan_parts(starts, end, settings.fps, settings.part_seconds)
+    encoder, _ = select_encoder(settings)
     pdir = cache_dir(project_dir) / "parts"
-    keys = part_keys_for(project_dir, inp, parts, settings)
+    keys = part_keys_for(project_dir, inp, parts, replace(settings, encoder=encoder))
     have = [p for p, k in zip(parts, keys) if _part_ready(pdir / plan.part_filename(p, k))]
     todo = sum(p.seconds for p in parts if p not in have)
     assets = inp.storyboard.get("assets") or {}
@@ -258,10 +261,12 @@ def start(project_dir: Path, *, manager=None, tools: render.Tools | None = None,
     except Exception as exc:
         raise ExportError("music_invalid", "music cannot be prepared: %s" % exc, 409) from exc
     specs = plan.plan_parts(starts, end, settings.fps, settings.part_seconds)
+    encoder, fallback_reason = select_encoder(settings)
+    settings = replace(settings, encoder=encoder)
     keys = part_keys_for(project_dir, inp, specs, settings)
     pdir = cache_dir(project_dir) / "parts"
     reused = sum(1 for s, k in zip(specs, keys) if _part_ready(pdir / plan.part_filename(s, k)))
-    job_parts = build_parts(project_dir, inp, specs, end, tools, settings, part_cls, keys=keys)
+    job_parts = build_parts(project_dir, inp, specs, end, tools, settings, part_cls, keys=keys, fallback_reason=fallback_reason)
     mgr = manager or get_manager()
     try:
         return mgr.start(kind=KIND, pid=pid, project_dir=project_dir, parts=job_parts,
@@ -280,8 +285,12 @@ def _part_cls(part_cls):
     return Part
 
 
-def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render.Tools, settings: Settings, part_cls=None, *, keys: list[str] | None = None) -> list:
+def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render.Tools, settings: Settings, part_cls=None, *,
+                keys: list[str] | None = None, fallback_reason: str | None = None) -> list:
     """The parts of the job. They share `st`, a dict of what the earlier parts made."""
+    if settings.encoder is None:
+        encoder, fallback_reason = select_encoder(settings)
+        settings = replace(settings, encoder=encoder)
     Part = _part_cls(part_cls)
     pid = Path(project_dir).name
     cdir, pdir = cache_dir(project_dir), cache_dir(project_dir) / "parts"
@@ -295,6 +304,8 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
 
     def prepare(ctx):
         ctx.progress(0.1)
+        if fallback_reason:
+            ctx.log(f"Dùng x264 vì {fallback_reason}")
         from bti.title import chosen_text                  # titlestep: the first line of the description is the video's title
         d = describe.build_description(inp.storyboard, inp.timing, inp.project_meta, duration=end, titles=describe.library_titles(), video_title=chosen_text(project_dir))
         if inp.music and inp.music["credits"]:
@@ -306,16 +317,33 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
         ctx.progress(1.0, _plan_note_vi(initial_todo, initial_reused, n))
         return {"chapters": len(st["marks"]), "parts_total": n, "parts_to_render": initial_todo, "parts_reused": initial_reused}
 
-    def make_render(spec, key):
+    def render_spec(ctx, spec, *, force=False):
+        result = render.render_part(ctx, tools, settings, project_dir, spec, keys[spec.index], pdir, force=force)
+        if not result.get("cancelled") and not result["skipped"]:
+            st["did_render"].add(spec.index)
+        return result
+
+    def make_render(spec):
         def run(ctx):
+            nonlocal settings, keys
             if ctx.cancelled():
                 return None
-            r = render.render_part(ctx, tools, settings, project_dir, spec, key, pdir)
-            if r.get("cancelled"):
-                return None
-            if not r["skipped"]:
-                st["did_render"].add(spec.index)
-            return r
+            try:
+                result = render_spec(ctx, spec)
+            except ExportError as exc:
+                if settings.encoder != "amf" or not (exc.extra.get("amf_failed") or exc.code == "frames_mismatch"):
+                    raise
+                st["encoder_fallback"] = {"from": "amf", "part": spec.index + 1, "reason": exc.message}
+                ctx.log(f"h264_amf gặp lỗi ở đoạn {spec.index + 1}, chuyển sang x264 cho cả video: {exc.message}")
+                settings = replace(settings, encoder="x264")
+                keys = part_keys_for(project_dir, inp, specs, settings)
+                st["did_render"].clear()
+                result = render_spec(ctx, spec, force=True)
+                # Earlier rows may have rendered or reused AMF. Fill their x264 slots while this part holds the heavy slot.
+                for earlier in specs[:spec.index]:
+                    if ctx.cancelled() or render_spec(ctx, earlier).get("cancelled"):
+                        return None
+            return None if result.get("cancelled") else result
         return run
 
     def join(ctx):
@@ -410,12 +438,16 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
         reused_n = st["parts_reused"]
         manifest = {"schema": SCHEMA, "pid": pid, "slug": pid, "storyboard_rev": inp.rev, "audio_sig": inp.audio_sig,
                     "audio_file": inp.storyboard.get("audio") or "audio/mix.m4a", "duration": round(end, 3), "frames": frames, "fps": settings.fps,
-                    "width": settings.width, "chapters": len(st["marks"]), "chapters_merged": st.get("merged", 0),
+                    "width": settings.width, "encoder": settings.encoder, "chapters": len(st["marks"]), "chapters_merged": st.get("merged", 0),
                     "parts": parts_info, "parts_total": len(parts_info), "parts_rendered": rendered_n, "parts_reused": reused_n,
                     "files": names, "report": card, "report_status": check.worst(card), "loudness": loud,
                     "credits": d["credits"], "notes": d["notes"], "created": store.now_iso(), "seconds": round(time.time() - st["t0"], 1)}
         if inp.music is not None:
             manifest["music_sig"] = inp.music["signature"]
+        if "encoder_fallback" in st:
+            manifest["encoder_fallback"] = st["encoder_fallback"]
+        elif fallback_reason:
+            manifest["encoder_fallback"] = {"from": "amf", "reason": fallback_reason}
         edir = export_dir(project_dir)
         with store.script_lock(project_dir):
             if not Path(project_dir).is_dir():
@@ -445,14 +477,14 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
                 raise part_error(e) from e
         return wrapped
 
-    def render_done(spec, key):
+    def render_done(spec):
         def is_done(ctx):             # asked before the heavy slot is taken: a current file means no waiting for the machine
-            return _part_ready(pdir / plan.part_filename(spec, key))
+            return _part_ready(pdir / plan.part_filename(spec, keys[spec.index]))
         return is_done
 
     est = lambda s: max(1, int(plan.estimate_seconds(s.seconds, settings.render_speed)))   # noqa: E731
     parts = [Part(key="prepare", title="Làm mô tả và mục lục", run=guard(prepare), heavy=False, est_seconds=5)]
-    parts += [Part(key="render-%d" % (s.index + 1), title="Dựng đoạn %d/%d" % (s.index + 1, n), run=guard(make_render(s, k)), heavy=True, est_seconds=est(s), is_done=render_done(s, k)) for s, k in zip(specs, keys)]
+    parts += [Part(key="render-%d" % (s.index + 1), title="Dựng đoạn %d/%d" % (s.index + 1, n), run=guard(make_render(s)), heavy=True, est_seconds=est(s), is_done=render_done(s)) for s in specs]
     parts += [Part(key="join", title="Ghép các đoạn", run=guard(join), heavy=False, est_seconds=30),
               Part(key="mux", title="Ghép tiếng và mục lục", run=guard(do_mux), heavy=False, est_seconds=60),
               Part(key="finish", title="Kiểm tra và lưu tệp", run=guard(finish), heavy=False, est_seconds=60)]

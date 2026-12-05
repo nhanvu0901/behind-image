@@ -78,7 +78,18 @@ def test_part_key_depends_on_everything():
     assert k != plan.part_key("rev2", a)
     assert k != plan.part_key("rev1", PartSpec(0, 0, 101, 30))
     assert k != plan.part_key("rev1", a, width=1280)
+    assert k != plan.part_key("rev1", a, encoder="amf")
     assert plan.part_filename(a, k) == "part_01_%s.mp4" % k
+
+
+def test_encoder_changes_the_storyboard_part_key():
+    from bti.export import partkey
+
+    spec = PartSpec(0, 0, 100, 30)
+    sb = {"shots": [], "end": {"t": 10}}
+    assert partkey.part_keys(None, sb, None, [spec], encoder="amf") != partkey.part_keys(
+        None, sb, None, [spec], encoder="x264",
+    )
 
 
 def test_part_key_is_purely_content_based_and_scoped_per_part(tmp_path):

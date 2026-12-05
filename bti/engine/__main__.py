@@ -2,7 +2,8 @@
 
 Exit codes: 0 success; 1 run-time failure (missing project, unreadable storyboard, cannot write the output, ffmpeg failed, a
 technique cannot draw, `validate` found errors); 2 usage error (an argument is out of range).  A failure prints one line on
-stderr; the Python traceback appears only with `--debug`.  No output file is left behind after a failure.
+stderr; exit 3 is an AMF encode failure (the exporter can retry it). The Python traceback appears only with `--debug`.
+No output file is left behind after a failure.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import traceback
 from pathlib import Path
 
 from . import limits as L
+from .errors import AMF_FAILED_EXIT, EncodeError
 
 
 class UsageError(Exception):
@@ -47,6 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--width", type=int, default=None, help="%d..%d (default 640; 1920 for --quality final)" % (L.FRAME_WIDTH_MIN, L.FRAME_WIDTH_MAX))
     r.add_argument("--fps", type=int, default=None, help="%d..%d (default 15; 30 for --quality final)" % (L.FPS_MIN, L.FPS_MAX))
     r.add_argument("--quality", choices=("preview", "final"), default="preview")
+    r.add_argument("--encoder", choices=("amf", "x264"), help="override the encoder for a final render")
+    r.add_argument("--ffmpeg", help="FFmpeg executable")
     r.add_argument("--threads", type=int, default=None, help="0 = automatic (the default), else 1..%d" % L.THREADS_MAX)
     v = sub.add_parser("validate", help="print validation issues; exit 1 when there are errors", parents=[common])
     v.add_argument("project_dir")
@@ -114,7 +118,19 @@ def _run(a) -> int:
             if k != last[0]:
                 last[0] = k
                 print("progress %d%%" % (k * 5), flush=True)
-        p.render_range(a.t0, t1, Path(a.out), a.width, a.fps, on_progress=prog, quality=a.quality, threads=a.threads or None)
+        encoder, ffmpeg = a.encoder or "x264", a.ffmpeg or "ffmpeg"
+        if a.quality == "final" and (a.encoder is None or a.ffmpeg is None):
+            from dataclasses import replace
+            from bti.export.settings import load_settings, select_encoder
+
+            settings = load_settings()
+            ffmpeg = a.ffmpeg or settings.ffmpeg
+            if a.encoder is None:
+                encoder, reason = select_encoder(replace(settings, ffmpeg=ffmpeg))
+                if reason:
+                    print(f"Using x264: {reason}", file=sys.stderr)
+        p.render_range(a.t0, t1, Path(a.out), a.width, a.fps, on_progress=prog, quality=a.quality, threads=a.threads or None,
+                       encoder=encoder, ffmpeg=ffmpeg)
         print("\nwrote %s in %.1fs" % (a.out, time.time() - t0))
     else:
         issues = p.validate()
@@ -148,7 +164,7 @@ def main(argv=None) -> int:
         if isinstance(e, FileNotFoundError) and not str(e):
             msg = "file not found"
         print("error: %s" % msg, file=sys.stderr)
-        return 1
+        return AMF_FAILED_EXIT if isinstance(e, EncodeError) and e.encoder == "amf" else 1
 
 
 if __name__ == "__main__":
