@@ -687,4 +687,9 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   the couple, back to the whole painting; no close view. The card's opening was `clash` (PAY-05, HOD-03, HOD-06).
 - Seen by me: the narration and the name card say "identified as his first wife" where the fact table says "most likely".
 - Web search was on: the visual plan asked for one new picture (Lucca, found on Commons, 0 web searches); the review used 2.
-- Owner's comments: (to come)
+- **NOT GOOD (owner, 2026-12-05):** "the titile card right in the first scene Jane van .... below 'who painted this ...' sound
+  stupid at least have basic info like dead born"; "the intro in 0:35 zoom in the dress rule for this one is that background show
+  the whole painting and the light is on main object".
+- **WANTS (owner):** a name card's second line gives basic information (born, died, ...), never what the voice has just said; the
+  channel-name card shows the whole painting behind it with the light on the main subject; "Take a deep look at the prom rules
+  pipeline. Point out all the stupid errors like this."
