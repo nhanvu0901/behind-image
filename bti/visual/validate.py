@@ -6,10 +6,23 @@ claims that cannot be decided from these inputs remain a matter for review.
 from __future__ import annotations
 
 from collections import Counter
+from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import OPENING_VIEW_MIN_S, borrowed_show, cast_member, moment_words, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
+from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S, borrowed_show, cast_member, moment_words, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
 from .schema import VALIDATOR
+
+
+def _opening_region_too_small(region: dict, asset: dict) -> bool:
+    if "box" in region:      # A new region in out/regions.json is already in fractions of the painting.
+        box, _ = clean_box(region["box"], "opening region")
+    else:
+        box = region_to_box(region, asset.get("width"), asset.get("height"))
+        if box is None:
+            from bti.engine.viewchecks import region_point_box
+            point = region_point_box(region)
+            return bool(point and point[:2] == point[2:] and not region.get("rx"))
+    return bool(box and (box[2] - box[0]) * (box[3] - box[1]) < OPENING_REGION_MIN_AREA)
 
 
 def _tokens(text):
@@ -168,7 +181,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     wanted = {w["id"]: w for w in doc["wanted"]}
     assets = (picks or {}).get("assets", {})
     main = (picks or {}).get("main_asset")
-    main_regions = (assets.get(main) or {}).get("regions", {})
+    main_picture = assets.get(main) or {}
+    main_regions = main_picture.get("regions", {})
     narration = " ".join(w.get("w", "") for w in words)
     fact_claims = _facts_text(facts)
     def forbidden_text(text):
@@ -302,6 +316,12 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             for ref in refs:
                 if ('region' in ref and ref['region'] not in main_regions) or ('picture' in ref and ref['picture'] not in assets):
                     issue('V3', mid, f"{mid}: show an existing painting region or pool picture.")
+            if valid and beat and beat.get("chapter") in cold_ids:
+                for region in dict.fromkeys(ref.get("region") for ref in refs):
+                    if region in main_regions and _opening_region_too_small(main_regions[region], main_picture):
+                        fix = "Phần mở đầu chỉ dùng toàn tranh, cả nhóm người hoặc trọn một nhân vật; chỉ vật nhỏ bằng `point` trong khung rộng."
+                        issue("V9", mid, f"{mid}: region {region} is too small for an opening view. {fix}",
+                              code="opening_close_view", args={"moment": mid, "region": region}, fix=fix)
         if picks is not None:
             from bti.picks.doc import caption_valid
             from bti.compose.text_guard import has_vietnamese

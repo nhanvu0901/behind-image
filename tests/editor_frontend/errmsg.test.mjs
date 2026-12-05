@@ -187,10 +187,13 @@ test('cold-open check issues format clean Vietnamese sentences', () => {
     ['cold_open_missing_name', { chapter: 'c01', missing: ['title', 'artist'] }],
     ['cold_open_late_name', { chapter: 'c01', late: ['artist'], max_words: 72 }],
     ['cold_open_first_line_long', { chapter: 'c01', beat: 'b0001', words: 36, max: 25 }],
-    ['cold_open_no_early_turn', { chapter: 'c01', max_words: 72 }],
     ['cold_open_no_closing_question', { chapter: 'c01', beat: 'b0005' }],
     ['cold_open_roadmap', { chapter: 'c01', beat: 'b0001', found: ['in this video'] }],
-    ['cold_open_word_count', { chapter: 'c01', words: 149, min: 60, max: 145 }],
+    ['cold_open_word_count', { chapter: 'c01', words: 91, min: 35, max: 90 }],
+    ['cold_open_too_many_facts', { chapter: 'c01', count: 4, max: 3 }],
+    ['cold_open_side_fact', { chapter: 'c01', fact: 'f04' }],
+    ['cold_open_budget', { chapter: 'c01', words: 91, max: 90 }],
+    ['opening_close_view', { moment: 'm02', region: 'BEADS' }],
   ];
   for (const [code, args] of cases) {
     const res = issueText({ level: 'warning', code, chapter: args.chapter, beat: args.beat, args });

@@ -140,14 +140,14 @@ def test_first_line_length_boundary_25_vs_26_words():
     assert "cold_open_first_line_long" in _warn_codes(n_bad, o_bad)
 
 
-def test_no_early_turn_warning_and_closing_question_check():
+def test_closing_question_check_with_and_without_a_turn():
     no_turn = [
         ("b0001", "Look closely at the round mirror hanging behind them."),
         ("b0002", "In The Arnolfini Portrait of 1434, Jan van Eyck placed a chandelier above the centre of this quiet Netherlandish interior room."),
         ("b0003", "Every texture on the panel draws our eye back to the inscriptions above the silvered glass. Is this a wedding or a memory?"),
     ]
     n1, o1 = _cold_doc(no_turn)
-    assert "cold_open_no_early_turn" not in _warn_codes(n1, o1) and "cold_open_no_closing_question" not in _warn_codes(n1, o1)
+    assert "cold_open_no_closing_question" not in _warn_codes(n1, o1)
 
     no_q = [
         ("b0001", "Look closely at the mirror on the back wall."),
@@ -155,7 +155,7 @@ def test_no_early_turn_warning_and_closing_question_check():
         ("b0003", "Every object around them sharpens the tension between the ledger entry and the Latin writing above the convex mirror on the back wall."),
     ]
     n2, o2 = _cold_doc(no_q)
-    assert "cold_open_no_closing_question" in _warn_codes(n2, o2) and "cold_open_no_early_turn" not in _warn_codes(n2, o2)
+    assert "cold_open_no_closing_question" in _warn_codes(n2, o2)
 
 
 def test_roadmap_phrase_check():
@@ -169,21 +169,10 @@ def test_roadmap_phrase_check():
     assert len(iss) == 2 and iss[0]["beat"] == "b0001" and iss[1]["beat"] == "b0003"
 
 
-def test_word_count_bounds_60_to_145():
-    too_short = [
-        ("b0001", "Look at The Arnolfini Portrait."),
-        ("b0002", "Jan van Eyck signed 1434, yet Costanza died earlier. Why?"),
-    ]
-    n_short, o_short = _cold_doc(too_short)
-    assert "cold_open_word_count" in _warn_codes(n_short, o_short)
-
-    too_long = [
-        ("b0001", "Look closely at the mirror on the back wall."),
-        ("b0002", "In The Arnolfini Portrait, Jan van Eyck added writing above it, yet one date fails to match."),
-        ("b0003", " ".join(["Every carved detail matters in this painted room now."] * 16) + " Is this a wedding?"),
-    ]
-    n_long, o_long = _cold_doc(too_long)
-    assert "cold_open_word_count" in _warn_codes(n_long, o_long)
+def test_word_count_bounds_35_to_90():
+    for words, warns in ((34, True), (35, False), (90, False), (91, True)):
+        n, o = _cold_doc([("b0001", " ".join(["word"] * words) + "?")])
+        assert ("cold_open_word_count" in _warn_codes(n, o)) is warns
 
 
 def test_no_cold_open_chapter_in_outline_skips_cold_open_checks():
@@ -224,10 +213,8 @@ def test_narration_api_surfaces_cold_open_issues(tmp_path):
 
 def test_new_open_and_first_sentence_name_checks():
     text = ("This is the Arnolfini Portrait, painted by Jan van Eyck in 1434. "
-            "The man is thought to be Giovanni Arnolfini, an Italian merchant in Bruges. "
-            "The woman beside him is usually named as his wife, Costanza. But Costanza died in 1433. "
-            "And above the mirror, Van Eyck wrote the date he was here: 1434. "
-            "A mirror that shows two more people, a single candle burning, a pair of shoes left on the floor: every object here seems to carry a message. "
+            "It seems to show Giovanni Arnolfini, an Italian merchant, standing beside his wife Costanza. "
+            "But Costanza died in 1433, the year before the date on the wall. "
             "So is this a wedding, or a memory of a woman already gone?")
     n, o = _cold_doc([("b0001", text)])
     assert _warn_codes(n, o) == []

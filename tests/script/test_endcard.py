@@ -96,6 +96,12 @@ def test_a_good_card_is_kept_per_painting_with_the_hash_of_its_brief(painted, tm
     assert entry["brief_sha"] == EC.brief_sha(brief) and entry["model"] == "mock" and entry["project"] == painted.name
     assert len(entry["card"]["questions"]) == 2 and entry["card"]["do_not_use"]
     assert all(q["material"] for q in entry["card"]["questions"])
+    opening, no_turn = entry["card"]["questions"]
+    assert opening["first_sight"] and opening["opening"]["kind"] in EC.OPENING_KINDS[:-1]
+    assert opening["opening"]["fact"] and set(opening["opening"]["paragraphs"]) <= set(brief["paragraph_ids"])
+    assert opening["opening"]["paragraphs"] and no_turn["first_sight"]
+    assert no_turn["opening"] == {"kind": "none", "fact": "", "paragraphs": []}
+    assert not entry["warnings"]
     st = EC.state_of(painted)
     assert st["state"] == "current" and st["questions"] == [q["question"] for q in entry["card"]["questions"]]
     assert j.result["questions"] == 2 and j.chapters[0]["id"] == EJ.ROW and j.chapters[0]["state"] == "done"
@@ -565,6 +571,62 @@ def test_material_keeps_only_known_paragraphs_and_is_only_for_the_outline(painte
     line = "- The paragraphs that help to answer it: " + ", ".join(known)
     assert line in EC.render_for_outline(parsed.card)
     assert line not in EC.render_for_narration(parsed.card, "", "c05", "c06")
+
+
+def test_card_keeps_first_sight_and_opening_in_both_prompts(painted):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    data = json.loads(card_answer(painted, first_sight=" Two people stand in a room. ",
+                                 opening={"kind": "clash", "fact": " The dates do not fit. ", "paragraphs": ["[PAY-01]"]}))
+    data["questions"][1].update(first_sight="The room looks quiet.", opening={"kind": "none", "fact": "", "paragraphs": []})
+    result = EC.parse_card(json.dumps(data), ids)
+    assert not result.problems and not result.warnings
+    q = result.card["questions"][0]
+    assert q["first_sight"] == "Two people stand in a room."
+    assert q["opening"] == {"kind": "clash", "fact": "The dates do not fit.", "paragraphs": ["PAY-01"]}
+    opening_lines = ["- What a viewer sees at first: Two people stand in a room.",
+                     "- The fact that opens the video (clash): The dates do not fit. (PAY-01)"]
+    assert EC._entry_lines(q, "Question")[1:3] == opening_lines
+    for prompt in (EC.render_for_outline(result.card),
+                   EC.render_for_narration(result.card, q["question"], "c05", "c06")):
+        assert all(line in prompt for line in opening_lines)
+    assert "- The fact that opens the video: none in the sources; the cold open has no turn" in EC.render_for_outline(result.card)
+
+
+@pytest.mark.parametrize(("change", "code"), [
+    ({"first_sight": "  "}, "card_first_sight_missing"),
+    ({"opening": {"kind": "odd", "fact": "The dates differ.", "paragraphs": ["PAY-01"]}}, "card_opening_kind_unknown"),
+    ({"opening": {"kind": "none", "fact": "The dates differ.", "paragraphs": []}}, "card_opening_none_has_fact"),
+    ({"opening": {"kind": "clash", "fact": "", "paragraphs": ["PAY-01"]}}, "card_opening_missing_evidence"),
+    ({"opening": {"kind": "hidden", "fact": "The glass is convex.", "paragraphs": []}}, "card_opening_missing_evidence"),
+    ({"opening": {"kind": "unknown", "fact": "No record gives a name.", "paragraphs": ["PAY-99"]}}, "card_opening_unknown_paragraph"),
+    ({"answer_thing": "the mirror", "opening": {"kind": "hidden", "fact": "A Mirror!", "paragraphs": ["PAY-01"]}}, "card_opening_is_answer"),
+])
+def test_card_opening_problems_are_warnings(painted, change, code):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    data = json.loads(card_answer(painted, first_sight="Two people stand in a room.",
+                                 opening={"kind": "none", "fact": "", "paragraphs": []}))
+    data["questions"][0].update(change)
+    result = EC.parse_card(json.dumps(data), ids)
+    assert result.card and not result.problems
+    assert any(w["code"] == code and w["question"] == 1 for w in result.warnings)
+    if code == "card_opening_unknown_paragraph":
+        assert result.card["questions"][0]["opening"]["paragraphs"] == []
+
+
+def test_older_card_without_openings_is_readable_and_stale(painted):
+    brief = build_brief(painted)
+    old_sha = hashlib.sha1(("ending card: two questions with material\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    card = json.loads(card_answer(painted))
+    for q in card["questions"]:
+        q.pop("first_sight", None)
+        q.pop("opening", None)
+    EC.store(KEY, old_sha, card, painted, model="mock", agent=None, warnings=[])
+    assert EC.brief_sha(brief) != old_sha
+    assert EC.state_of(painted)["state"] == "stale" and EC.current(painted, brief) is None and EJ.needs_making(painted)
+    q = card["questions"][0]
+    assert EC._entry_lines(q, "Question")[1].startswith("- The thing kept for the answer:")
+    assert q["question"] in EC.render_for_outline(card)
+    assert q["question"] in EC.render_for_narration(card, q["question"], "c05", "c06")
 
 
 def test_three_question_card_without_material_is_readable_but_replaced(painted):

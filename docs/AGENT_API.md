@@ -890,7 +890,14 @@ POST /api/projects/{pid}/storyboard/retime   {"base_rev": "...", "actor": "cli:n
 - **The guard.** `POST /api/projects/{pid}/approve` and `POST /api/projects/{pid}/export/start` refuse with `409 storyboard_off_voice` (`problems` lists them; retry after the fix: call `storyboard.retime`) while the storyboard does not fit the voice. In the state answer `storyboard.approve` and `export.start` then carry the need `storyboard_fits_voice`. The automatic run takes `storyboard.retime` itself before the storyboard gate.
 - **To get the new opening on a video made before this change** (what the coordinator does): `PUT .../voice/settings {"lead": 2.0, "title": 10.2}`; `voice.generate` (scope `changed`: no sentence is spoken again) and wait; `storyboard.retime` (`bti do <project> storyboard.retime`; it also writes the project's title onto the beat); then, if the title is not the one in `title.json` yet, `title.set` (or `PUT .../identity {"video_title": "..."}`, which is refused with `storyboard_off_voice` until the retime is done); approve the storyboard again; export.
 
-Cold-open script validation (`bti/script/validate.py`, `bti/script/cold_open.py`) emits warnings on the `cold_open` chapter: `cold_open_missing_name`, `cold_open_no_closing_question`, and `cold_open_roadmap` stop `auto.run`, while `cold_open_late_name`, `cold_open_first_line_long`, `cold_open_no_early_turn`, and `cold_open_word_count` are tolerated.
+Cold-open narration is 35 to 90 words. `cold_open_missing_name`, `cold_open_no_closing_question`, and `cold_open_roadmap` stop automatic approval.
+The run logs and tolerates `cold_open_late_name`, `cold_open_first_sentence_names`, `cold_open_first_line_long`, and `cold_open_word_count`.
+
+The outline warns when the cold open lists more than three facts (`cold_open_too_many_facts`), uses an `aside` or `background` fact (`cold_open_side_fact`),
+or budgets more than 90 words (`cold_open_budget`). A side fact stops automatic approval at the outline gate. The run logs and tolerates the other two warnings.
+
+The visual plan's V9 check reports `opening_close_view` when a cold-open view uses a main-painting region covering less than one quarter of the image area.
+The planner receives the error in its repair round and can use the whole painting, the group, or a whole figure, with `point` for a small detail in that wider view.
 
 ## 12. The video's title (`title.generate`, `title.set`)
 
@@ -927,10 +934,11 @@ For `X-ANN-01` overlays, `params.sub` is an optional smaller second line; leavin
 
 Before the outline, a model (the agent of the step `ending_card`: by default **Sonnet 5.5 High**, `claude:claude-sonnet-5-5@high`, fixed by `step_defaults` of
 `config/agent_choices.json`; a project's own choice for the step wins over it, the project's agent does not) reads the project's sources and writes the painting's
-**ending card** (`prompts/ending_card.md`, `{{BRIEF}}` filled with the same source block, so with the same paragraph ids, as the outline's): for each of one to
-three questions a video can ask, the thing kept for the answer, the view, the subject and the thing of the close, the facts the ending needs, a model ending of
-70 to 100 words, and the paragraphs an ending must not rest on (`do_not_use`). Only a project made from a painting of the library has one (`project.json`
-`artwork_key`).
+**ending card** (`prompts/ending_card.md`, `{{BRIEF}}` filled with the same source block as the outline). The card gives one or two questions.
+Each entry includes `first_sight` (what a viewer sees first) and `opening` with `kind`, `fact`, and `paragraphs`. The kinds are
+`clash`, `hidden`, `consequence`, `unknown`, and `none`. Use an empty fact and paragraph list when the sources give no turn (`none`).
+The entry also gives the thing kept for the answer, the view of the answer, the subject and view of the close, the facts the ending needs, and a
+model ending of 70 to 100 words. `do_not_use` lists paragraphs to exclude. The card belongs to a library painting (`project.json` `artwork_key`).
 
 ```
 GET  /api/projects/{pid}/ending-card            -> {state, key, brief_sha, made_at, model, agent, questions, do_not_use, warnings, failure, problem, card}
@@ -939,9 +947,11 @@ POST /api/projects/{pid}/ending-card/generate   {"model": "..."} (optional)  -> 
 ```
 
 - **Kept per painting**, in `library/cache/ending_cards/<artwork key>.json` of the library beside the projects folder (git-ignored: a card cites copyrighted
-  books), with the sha1 of the source block it was made from; every project of that painting with the same sources uses it. A change of the sources makes it
-  `stale`. The file keeps the last four cards (by sources) and the last four refusals.
-- **Checks.** The answer is one JSON object; every paragraph id must be in the sources; one to three questions; each model ending 70 to 100 words. A refused
+  books). The sha1 covers the source block and the card format. A change to either makes the card `stale`. The file keeps the last four cards and the last four refusals.
+- **Checks.** The answer is one JSON object with one or two questions and model endings of 70 to 100 words. Ending citations must be in the sources.
+  Opening problems raise warnings and the card is kept. It warns about missing first sight, an invalid kind, a fact supplied with `none`,
+  a missing fact or citation for a turn, an unknown opening paragraph id, or a fact that repeats the thing kept for the answer.
+  Unknown opening paragraph ids are dropped from the card. A refused
   answer is asked for once more with the problems listed; refused twice, the job fails (`error_kind` `validation`), the refusal is recorded (`state` `failed`)
   and nothing automatic asks again for these sources (the action by hand does).
 - **Made by itself**: when a project is made from the library (in the background, when the agent can run), and by the outline job, which waits for a card of
@@ -951,8 +961,9 @@ POST /api/projects/{pid}/ending-card/generate   {"model": "..."} (optional)  -> 
 - **In the state answer** the key `ending_card` ({state, key, made_at, model, questions, do_not_use, failure}) and the action `ending_card.generate`, which advances
   while the card is `none` or `stale` and the project has no outline. The automatic run takes it once, before the outline; if it fails the run goes on and its
   result carries the warning `ending_card_none`.
-- **What the prompts get.** The outline: an `ENDING CARD` block after the sources. The narration: only the answer chapter (the one before the closing) and the
-  closing chapter, in their task: the card's entry whose question is the outline's thesis, or the whole card with the thesis when the match is unsure.
+- **What the prompts get.** The outline receives an `ENDING CARD` block after the sources, including the first sight and opening for each question.
+  Those lines also appear in the card entry given to the answer and closing chapters of narration. When the thesis cannot be matched to a question, both
+  chapters receive the whole card with the thesis.
 - **Checks of the close** (warnings, let through by the automatic run): `closing_on_do_not_use` (outline: a fact of the closing's FACTS cites a paragraph of
   `do_not_use`) and `close_on_do_not_use` (narration: a fact cited by the closing rests only on such paragraphs; the narration job's repair round asks for the
   close again).

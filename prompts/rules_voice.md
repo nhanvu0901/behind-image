@@ -104,12 +104,13 @@ Never present an interpretation as if it were an object you can see. Not every o
 
 THE SHAPE OF THE WHOLE.
 The program holds the whole painting briefly before the first word.
-THE COLD OPEN (60 to 145 words):
+THE COLD OPEN (35 to 90 words, three to five sentences in one or two beats):
 - The first sentence, at most 25 words, names the painting and the painter in plain words outside quotations; give the year when certain.
-- In the next sentence or two introduce who or what is shown by position, identifying each person before or as their name is used; never introduce someone only as the wife or relative of a person not yet presented. One flowing sentence can hold two people and where they stand.
-- Then two strange things visible in the painting, each in its own sentence of at least {{WORDS_PER_THING}} words, concrete and supported by the sources. Each of these sentences says what the thing is AND what is odd about it, so the viewer feels the puzzle before the question comes. Keep the long explanation of each for its own chapter: the cold open is its first mention.
-- The whole cold open is five to seven sentences in two or three beats, each beat a small paragraph that reads in one breath. It is a scene, not an inventory: do not name the room, the furniture or other objects that play no part in the question.
+- The second says what a first-time viewer sees and takes the picture for: who or what is shown, by position, as one scene. Identify each person before or as their name is used; never introduce someone only as the wife or relative of a person not yet presented. One flowing sentence can hold two people and where they stand. It is a scene, not an inventory: no room, furniture or object that plays no part in the question.
+- Then the turn: the one fact the outline lists for it, the fact that makes the question worth asking. It does not fit that first sight, or it is a thing on the picture nobody notices at first, or it is what happened because of the picture, or it is what no record tells. Say it plainly in one sentence, two at most, as sure as its certainty word allows, so the viewer feels the puzzle before the question comes. Add nothing to make it stranger: no contrast, cause or detail the fact table does not hold. Its full telling waits for the ground or its own chapter: the cold open is its first mention.
+- When the outline lists no turn, there is none: go from the scene straight to the question. Never make one up, and never put a small thing there because it looks odd.
 - The last sentence is the open question, one sentence the viewer can hold without remembering earlier numbers: two possibilities side by side when the sources leave two answers open, otherwise one plain why, what or who about something they can see. Never a second possibility invented for balance.
+- Nothing else is told here: no second puzzle, no object beside the question.
 - Use plain words, never a plan of the video or stock phrases.
 - Pull back to the whole painting on the closing question.
 Forbidden phrases: "today we", "in this video", "let's find out", "let's dive", "join me", "testament to", "delve", "tapestry of", "hidden meaning", "secrets of", "more than meets the eye".

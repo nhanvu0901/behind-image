@@ -98,12 +98,13 @@ def test_multiple_phrases_count_each_line_once_and_narrator_voice_passes():
 def test_prompt_cold_open_examples_pass_all_cold_open_and_voice_checks():
     script_tpl = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
     blocks = re.findall(r"```\n## c01 COLD OPEN\n(.+?)\n```", script_tpl, re.S)
-    assert len(blocks) == 2
 
     specs = [
         ("Hunters in the Snow", "Pieter Bruegel the Elder", "1565"),
         ("The Feast in the House of Levi", "Paolo Veronese", "1573"),
+        ("The Milkmaid", "Johannes Vermeer", "1658"),
     ]
+    assert len(blocks) == len(specs)
     for text, (title, artist, year) in zip(blocks, specs):
         w = len(text.split())
         o = Outline(
@@ -111,11 +112,11 @@ def test_prompt_cold_open_examples_pass_all_cold_open_and_voice_checks():
             [],
             None,
             [
-                OChapter("c01", "cold_open", "COLD OPEN", False, "Open.", max(100, w), ["f01"]),
+                OChapter("c01", "cold_open", "COLD OPEN", False, "Open.", w, ["f01"]),
                 OChapter("c02", "chapter", "BODY", True, "Body.", 200, ["f01"]),
             ],
             [Fact("f01", "Supported fact.", ["PAY-01"], "established")],
-            max(100, w) + 200,
+            w + 200,
         )
         o.approval = {"approved": True, "sha1": o.rev(), "approved_at": "2026-11-22T00:00:00"}
         n = Narration("t", title, "en")

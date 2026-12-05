@@ -1,3 +1,6 @@
+import json
+
+from bti.visual.check import run_check
 from bti.visual.validate import validate
 
 
@@ -384,6 +387,50 @@ def test_cold_open_short_line_that_keeps_the_view_is_not_short():
     assert not short(make({'whole': True}))
     errors = short(make({'region': 'RIVER'}))
     assert [e['args']['moment'] for e in errors] == ['m2']
+
+
+def test_cold_open_refuses_detail_crops_and_allows_figures_or_whole(tmp_path):
+    base = valid()['moments'][0]
+    doc = valid()
+    doc['cast'] = []
+    doc['moments'] = [{**base, 'id': f'm{i}', 'line': f'b{i}', 'w0': i * 5, 'w1': (i + 1) * 5} for i in range(3)]
+    timing = {'words': [{'w': 'word.' if i % 5 == 4 else 'word', 's': i, 'e': i + 1} for i in range(15)],
+              'chapters': [{'id': 'c1', 'role': 'cold_open'}],
+              'beats': [{'id': f'b{i}', 'chapter': 'c1', 'w0': i * 5, 'w1': (i + 1) * 5} for i in range(3)]}
+    # The saved Arnolfini boxes, using the project's region names.
+    bounds = {'MAN_FIGURE': (1238, 2662, 992, 2108), 'WOMAN_FIGURE': (2926, 3025, 912, 2111),
+              'COUPLE_DRESS': (1978, 2004, 1640, 1444), 'TABARD': (1108, 2714, 844, 1414),
+              'BED': (3304, 2209, 536, 2209), 'LOWER_GOWN': (2939, 3849, 896, 1314),
+              'FLOOR_SHOES': (1082, 4206, 1082, 969), 'PATTENS': (298, 4836, 294, 328),
+              'GOWN_FOLDS': (2936, 4590, 884, 560), 'BEADS': (1594, 1528, 36, 218)}
+    asset = {'width': 3840, 'height': 5253,
+             'regions': {name: dict(zip(('x', 'y', 'rx', 'ry'), box)) for name, box in bounds.items()}}
+    picks = {'main_asset': 'A', 'assets': {'A': asset}}
+    middle = doc['moments'][1]
+    for name in ('MAN_FIGURE', 'WOMAN_FIGURE', 'COUPLE_DRESS'):
+        middle['show'] = {'region': name}
+        assert not [i for i in validate(doc, timing, picks) if i.get('level') != 'review']
+    for name in ('TABARD', 'BED', 'LOWER_GOWN', 'FLOOR_SHOES', 'GOWN_FOLDS', 'PATTENS', 'BEADS'):
+        middle['show'] = {'region': name}
+        errors = [i for i in validate(doc, timing, picks) if i.get('level') != 'review']
+        assert [(i.get('code'), i['rule'], i['moment']) for i in errors] == [('opening_close_view', 'V9', 'm1')]
+        assert errors[0]['fix'] == 'Phần mở đầu chỉ dùng toàn tranh, cả nhóm người hoặc trọn một nhân vật; chỉ vật nhỏ bằng `point` trong khung rộng.'
+    timing['words'][5]['w'] = 'beads'
+    middle.update(show={'whole': True}, say=[{'point': [{'region': 'BEADS', 'word': 5}]}])
+    assert not [i for i in validate(doc, timing, picks) if i.get('level') != 'review']
+
+    # The planner's repair check also sees a crop declared in out/regions.json, before picks store it.
+    middle.update(show={'region': 'NEW_DETAIL'}, say=[])
+    (tmp_path / 'inputs').mkdir()
+    (tmp_path / 'out').mkdir()
+    for path, obj in (('inputs/timing.json', timing), ('inputs/picks.json', picks), ('out/visual.json', doc),
+                      ('out/regions.json', {'NEW_DETAIL': {'box': [0.1, 0.1, 0.2, 0.2], 'what': 'A shoe'}})):
+        (tmp_path / path).write_text(json.dumps(obj), encoding='utf-8')
+    report = run_check(tmp_path)
+    assert not report['ok'] and any(i.get('code') == 'opening_close_view' for i in report['issues'])
+    (tmp_path / 'out/regions.json').write_text(
+        json.dumps({'NEW_DETAIL': {'box': [0.25, 0.25, 0.75, 0.75], 'what': 'A whole figure'}}), encoding='utf-8')
+    assert run_check(tmp_path)['ok']
 
 
 def test_overlapping_neighbour_views_count_as_one_region_visit():

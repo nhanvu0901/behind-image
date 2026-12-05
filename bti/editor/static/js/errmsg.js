@@ -868,10 +868,6 @@ export const INTRORULES_ISSUES = {
     const a = i.args || {};
     return `Câu mở đầu (${w(a.beat ?? i.beat)}) dài ${a.words ?? '?'} từ (nên tối đa ${a.max ?? 25} từ) và cần nêu tên tranh cùng họa sĩ.`;
   },
-  cold_open_no_early_turn: (i) => {
-    const a = i.args || {};
-    return `Phần mở đầu (${a.chapter ?? i.chapter ?? 'c01'}) chưa có bước ngoặt mâu thuẫn ("but" hoặc "yet") trong ${a.max_words ?? 72} từ đầu tiên.`;
-  },
   cold_open_no_closing_question: (i) => {
     const a = i.args || {};
     return `Phần mở đầu chưa kết thúc bằng một câu hỏi mở (thiếu dấu ? ở ${w(a.beat ?? i.beat)}).`;
@@ -883,7 +879,9 @@ export const INTRORULES_ISSUES = {
   },
   cold_open_word_count: (i) => {
     const a = i.args || {};
-    return `Phần mở đầu dài ${a.words ?? '?'} từ (nên giữ trong khoảng ${a.min ?? 60} đến ${a.max ?? 145} từ).`;
+    return a.min != null && a.max != null
+      ? `Phần mở đầu dài ${a.words ?? '?'} từ (nên giữ trong khoảng ${a.min} đến ${a.max} từ).`
+      : 'Độ dài phần mở đầu chưa phù hợp.';
   },
 };
 Object.assign(BUILD, INTRORULES_ISSUES);
@@ -1190,6 +1188,20 @@ Object.assign(BUILD, {
     return match ? `Lời dẫn có ${match[1]} từ, lệch hơn 20% so với dàn ý (${match[2]} từ).` : 'Số từ lời dẫn lệch dàn ý hơn 20%.';
   },
   ground_budget: (i) => `Độ dài phần Nền ${w(i.chapter)} ngoài khoảng 8–18% tổng số từ của dàn ý.`,
+});
+
+// worker coldopen
+Object.assign(BUILD, {
+  cold_open_too_many_facts: (i) => `Phần mở đầu (${w(i.chapter ?? i.args?.chapter)}) có quá nhiều dữ kiện. Chỉ giữ tối đa ${i.args?.max ?? 3} dữ kiện.`,
+  cold_open_side_fact: (i) => `Dữ kiện ${w(i.fact ?? i.args?.fact)} thuộc phần bên lề hoặc bối cảnh. Hãy bỏ khỏi phần mở đầu.`,
+  cold_open_budget: (i) => `Phần mở đầu dự kiến ${i.args?.words ?? '?'} từ. Hãy giảm xuống tối đa ${i.args?.max ?? 90} từ.`,
+  opening_close_view: () => 'Phần mở đầu chỉ dùng toàn tranh, cả nhóm người hoặc trọn một nhân vật; chỉ vật nhỏ bằng dấu chỉ trong khung rộng.',
+  card_first_sight_missing: (i) => `Câu hỏi ${i.question} chưa nói người xem thấy gì đầu tiên.`,
+  card_opening_kind_unknown: (i) => `Câu hỏi ${i.question} có loại dữ kiện mở đầu không rõ.`,
+  card_opening_none_has_fact: (i) => `Câu hỏi ${i.question} chọn “không có” nhưng vẫn ghi dữ kiện mở đầu.`,
+  card_opening_missing_evidence: (i) => `Câu hỏi ${i.question} thiếu dữ kiện mở đầu hoặc đoạn sách làm nguồn.`,
+  card_opening_unknown_paragraph: (i) => `Dữ kiện mở đầu của câu hỏi ${i.question} dẫn đoạn sách ngoài nguồn: ${(i.paragraphs || []).join(', ')}.`,
+  card_opening_is_answer: (i) => `Dữ kiện mở đầu của câu hỏi ${i.question} tiết lộ điều dành cho phần trả lời.`,
 });
 
 // worker linescript

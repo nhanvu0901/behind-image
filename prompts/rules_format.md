@@ -8,9 +8,9 @@ OUTLINE
 THESIS: one sentence, the question this video answers
 
 HOOKS
-h1: first opening line, concrete, something the viewer can look at
-h2: second option
-h3: third option
+h1: the turn of the cold open, one concrete sentence (the fact that makes the question worth asking)
+h2: the same fact, said another way
+h3: a third way
 HOOK CHOICE: h1
 
 FACTS

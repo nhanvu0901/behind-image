@@ -116,7 +116,7 @@ def test_the_outline_prompt_keeps_exact_attributions_for_the_fact_table_and_keep
 def test_the_chapter_budget_is_a_window_in_the_task_and_in_the_rules(tproj):
     o = make_outline(approved=True)                                  # c01 cold open 100, c02 the answer 200 (right before the closing), c03 closing 100
     t = build_prompt("script", tproj, outline=o)["text"]
-    assert "- c01 COLD OPEN: about 100 words (80 to 120)" in t
+    assert "- c01 COLD OPEN: about 100 words (80 to 90)" in t
     assert "- c02 THE ROOM: at most 60 words" in t and "- c03 CLOSING: at most 40 words" in t     # the answer and the close keep their own limits
     assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 20 percent under or over it" in t
     assert "comes to about 400 words" in t and "{{" not in t and "aim for" not in t and "CEILING" not in t
@@ -142,11 +142,13 @@ def test_the_window_of_each_kind_of_chapter():
     from bti.script.prompting import word_range
     o = make_outline()
     cold, answer, closing = o.chapters
-    assert word_range(o, cold) == (80, 120)
+    assert word_range(o, cold) == (80, 90)
     cold.word_budget = 40
-    assert word_range(o, cold) == (60, 60)                           # clipped to the cold open's own limits, 60 to 145
+    assert word_range(o, cold) == (35, 48)
+    cold.word_budget = 20
+    assert word_range(o, cold) == (35, 35)                           # clipped to the cold open's own limits
     cold.word_budget = 200
-    assert word_range(o, cold) == (145, 145)
+    assert word_range(o, cold) == (90, 90)
     assert word_range(o, answer) == (0, 60)                          # the answer: at most 60
     answer.word_budget = 30
     assert word_range(o, answer) == (0, 36)
@@ -267,10 +269,12 @@ def test_unified_cold_open_and_answer_rules_are_in_one_place():
     voice = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
     script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
-    assert "each in its own sentence" in voice and "open question" in voice
+    card = (prompting.PROMPTS / "ending_card.md").read_text(encoding="utf-8")
+    assert "THE COLD OPEN (35 to 90 words" in voice and "Then the turn" in voice and "open question" in voice
     assert "{{RULES_VOICE}}" in outline and "{{RULES_VOICE}}" in script
     assert "either-or" in voice and "why, a what or a who" in voice
-    assert "Then two strange things" not in outline and "Then two strange things" not in script
+    assert all("Then two strange things" not in text for text in (voice, outline, script, card))
+    assert '"first_sight"' in card and '"opening"' in card
 
 
 def test_instruction_limits_use_placeholders(tproj):

@@ -6,8 +6,8 @@ def test_instructions_cover_varied_art_and_fit_the_budget():
     root = Path(__file__).resolve().parents[2] / 'skills/visual_plan'
     plan = (root / 'PLAN.template.md').read_text(encoding='utf-8')
     choose = (root / 'CHOOSE.template.md').read_text(encoding='utf-8')
-    # The caption, calm-opening and last-view (the video ends on the whole painting) rules bring the combined budget to 2115 words.
-    assert len((plan + ' ' + choose).split()) <= 2115
+    # The whole-figure opening rule added 47 words to the combined template budget.
+    assert len((plan + ' ' + choose).split()) <= 2162
     assert all(word in plan.lower() for word in ('portrait', 'landscape', 'religious', 'still life'))
     assert 'arnolfini' not in plan.lower()
     assert not re.search(r'\b(?:MAP|LAY|DOC|KEY|NUM|HI|AN|X-ANN)-\d', plan + choose)

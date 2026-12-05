@@ -1,6 +1,6 @@
 import pytest
 
-from bti.script.store import Outline, OChapter, NChapter, Narration, Beat
+from bti.script.store import Outline, OChapter, NChapter, Narration, Beat, Fact
 from bti.script.validate import validate_outline, validate_narration
 from bti.script.parse import parse_outline
 from bti.script.generate import repetition_repairs
@@ -35,6 +35,23 @@ def test_missing_budget_and_late_fact():
     o.chapters[1].role = 'ground'
     o.chapters[1].word_budget = 78
     assert any(i['code'] == 'ground_budget' for i in validate_outline(o))
+
+
+def test_cold_open_outline_limits_are_warnings():
+    o = outline()
+    o.facts = [Fact(f'f{i}', 'A fact.', [], 'established', does=mark)
+               for i, mark in enumerate(('ground', 'step', 'other', 'aside', 'background'), 1)]
+    cold = o.chapters[0]
+    cold.facts = ['f1', 'f2', 'f3']
+    cold.word_budget = 90
+    assert not [i for i in validate_outline(o) if i['code'].startswith('cold_open_')]
+
+    cold.facts += ['f4', 'f5']
+    cold.word_budget = 91
+    warnings = [i for i in validate_outline(o) if i['code'].startswith('cold_open_')]
+    assert all(i['level'] == 'warning' and i['chapter'] == cold.id for i in warnings)
+    assert {i['code'] for i in warnings} == {'cold_open_too_many_facts', 'cold_open_side_fact', 'cold_open_budget'}
+    assert [i['fact'] for i in warnings if i['code'] == 'cold_open_side_fact'] == ['f4', 'f5']
 
 
 def test_ground_return_and_repair():

@@ -130,6 +130,20 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
     elif o.budget_total > 0 and not GROUND_TOLERANCE[0] <= ground.word_budget / o.budget_total <= GROUND_TOLERANCE[1]:
         out.append(issue("warning", "ground_budget", f"Ground {ground.id} has {ground.word_budget} of the outline’s {o.budget_total} words; use {GROUND_TOLERANCE[0]:.0%}–{GROUND_TOLERANCE[1]:.0%}.", chapter=ground.id))
     cold = next((c for c in o.chapters if c.role == "cold_open"), None)
+    if cold:
+        if len(cold.facts) > 3:
+            out.append(issue("warning", "cold_open_too_many_facts",
+                             f"Cold open {cold.id} lists {len(cold.facts)} facts; keep at most three.",
+                             chapter=cold.id, args={"count": len(cold.facts), "max": 3}))
+        for f in o.facts:
+            if f.id in cold.facts and f.does in OFF_LINE_MARKS:
+                out.append(issue("warning", "cold_open_side_fact",
+                                 f"Cold open {cold.id} lists fact {f.id}, marked {f.does}; leave it out of the opening.",
+                                 chapter=cold.id, fact=f.id))
+        if cold.word_budget > cold_open.MAX_WORDS:
+            out.append(issue("warning", "cold_open_budget",
+                             f"Cold open {cold.id} budgets {cold.word_budget} words; use at most {cold_open.MAX_WORDS}.",
+                             chapter=cold.id, args={"words": cold.word_budget, "max": cold_open.MAX_WORDS}))
     for fid in sorted(set(cold.facts) if cold else set()):
         other = [(i, c) for i, c in enumerate(o.chapters) if c is not cold and fid in c.facts]
         if len(other) == 1 and other[0][0] >= 0.6 * len(o.chapters) and (ground is None or fid not in ground.facts):

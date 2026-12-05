@@ -9,6 +9,7 @@ import { issueText, cardJobErrorText } from '../../bti/editor/static/js/errmsg.j
 const VI = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
 const CARD = {
   questions: [{ question: 'Who are the two people?', kind: 'who', answer_thing: 'the mirror', answer_paragraphs: ['PAY-01'], view: { text: 'It may be a promise.', paragraphs: ['PAY-02'] },
+    first_sight: 'Two people stand in a room.', opening: { kind: 'clash', fact: 'The dates do not fit.', paragraphs: ['PAY-01'] },
     close_subject: 'the couple', close_view: { text: 'The room keeps a promise.', paragraphs: ['PAY-03'] }, close_look: 'the two of them standing together',
     needs: [{ fact: 'The mirror shows two people.', paragraphs: ['PAY-01'] }],
     ending: 'An ending of seventy words.', same_subject: 'yes' }],
@@ -71,6 +72,31 @@ test('the close is shown as the view of the whole picture and the last look, in 
     assert.ok(L.warning[code], code);
     assert.notEqual(warningText({ code }), L.warningOther, code);
     assert.match(warningText({ code, message: 'English' }), VI, code);
+  }
+});
+
+test('the dialog shows the first sight, opening kind and evidence', () => {
+  const q = cardRows(CARD).questions[0];
+  assert.equal(q.firstSight, 'Two people stand in a room.');
+  assert.equal(q.openingFact, 'The dates do not fit.');
+  assert.equal(q.openingIds, 'PAY-01');
+  assert.equal(q.openingKind, 'không khớp');
+  assert.equal(L.firstSight, 'Người xem thấy đầu tiên');
+  assert.equal(L.opening, 'Dữ kiện mở đầu');
+  assert.deepEqual(L.openingKind, { clash: 'không khớp', hidden: 'nhìn lại', consequence: 'hệ quả', unknown: 'khoảng trống', none: 'không có' });
+  assert.equal(cardRows({ questions: [{ opening: { kind: 'none' } }] }).questions[0].openingKind, 'không có');
+  assert.equal(cardRows({ questions: [{ question: 'old' }] }).questions[0].openingKind, '');
+});
+
+test('opening card warnings have Vietnamese titles and messages', () => {
+  for (const code of ['card_first_sight_missing', 'card_opening_kind_unknown', 'card_opening_none_has_fact',
+    'card_opening_missing_evidence', 'card_opening_unknown_paragraph', 'card_opening_is_answer']) {
+    const warning = { code, question: 1, paragraphs: ['PAY-99'], message: 'English' };
+    assert.match(CODE[code], VI, code);
+    const result = issueText(warning);
+    assert.equal(result.generic, undefined, code);
+    assert.match(result.text, VI, code);
+    assert.equal(warningText(warning), result.text, code);
   }
 });
 

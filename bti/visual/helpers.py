@@ -146,6 +146,7 @@ def visible_pair_parts(pair: list[dict], wanted: dict[str, dict]) -> list[tuple[
 
 
 OPENING_VIEW_MIN_S = 5.0
+OPENING_REGION_MIN_AREA = 1 / 4  # A figure or group in a crowded painting may cover only a quarter of the image.
 
 
 def timing_with_chapter_roles(timing: dict, project) -> dict:
