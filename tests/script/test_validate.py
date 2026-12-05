@@ -15,9 +15,8 @@ def codes(issues, level=None):
 
 
 def good():
-    n = make_narration((100, 200, 100))
-    # Keep test_validate's synthetic c01 (100 words across 4 beats of 25 words) satisfying the cold-open structure checks.
-    n.chapters[0].beats[1].text = "But " + n.chapters[0].beats[1].text[5:]
+    n = make_narration((84, 200, 100))
+    # The synthetic opening is within 35–90 words and ends on a question.
     n.chapters[0].beats[-1].text = n.chapters[0].beats[-1].text[:-1] + "?"
     n.chapters[1].beats[-1].facts = ["f02"]                         # every fact a chapter lists is told there
     return n, make_outline(approved=True)

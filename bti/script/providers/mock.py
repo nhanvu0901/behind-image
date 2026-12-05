@@ -19,7 +19,10 @@ from __future__ import annotations
 import json
 import re
 import time
+from itertools import cycle, islice
 
+from .. import cold_open
+from ..stats import count_words
 from . import ProviderError
 
 CALLS: list[dict] = []           # what the mock was asked, for tests (prompts only, never keys)
@@ -91,7 +94,8 @@ def _mock_outline(user: str, retry: bool) -> str:
         if cert == "disputed":
             line += f" | conflict: the sources frame this differently ({sel[0][0]} against {sel[-1][0]})"
         facts.append(line)
-    b0 = min(130, max(70, round(target * 0.06))) if target >= 700 else round(target * 0.10)
+    b0 = max(70, round(target * 0.06)) if target >= 700 else round(target * 0.10)
+    b0 = min(cold_open.MAX_WORDS, max(cold_open.MIN_WORDS, b0))
     rem = max(target - b0, 1)
     # the ground, two body chapters, the answer (at most 60 words) and the closing (at most 40): the answer and the closing keep their own limits
     ground, answer, closing = round(rem * 0.13), min(60, round(rem * 0.23)), min(40, round(rem * 0.21))
@@ -112,37 +116,29 @@ def _mock_outline(user: str, retry: bool) -> str:
     return "\n".join(L)
 
 
-def _cold_open_beats(budget: int, claims: list[str], bad: bool, factor: float, title: str, artist: str) -> list[str]:
-    """Cold-open beats satisfying cold_open checks when not `bad`/`long`, respecting `budget * factor`."""
-    ceiling = budget * factor
-    b1 = "Look closely at the mirror hanging on the back wall of this quiet painted room."
-    b2 = f"In {title}, {artist} places every figure carefully, but one detail refuses to fit the record."
-    close = "Wait until you compare these objects side by side. What does this painting actually show?"
-    out = [b1, b2]
-    words = len(b1.split()) + len(b2.split()) + len(close.split())
-    pool = [
-        " ".join(p.split()[:22]).rstrip(" ,.") + "." if len(p.split()) > 22 else p
-        for p in (claims or ["Look closely at the surface of the painted wood."])
-    ]
-    i = 0
-    while (words < max(65, budget * 0.85) or factor > 1.0) and i < 20:
-        cand = f"Notice how the light falls across the panel. {pool[i % len(pool)]}"
-        cw = len(cand.split())
-        if words + cw > ceiling:
-            filler = "Look at that surface detail again before you decide what it means."
-            if words + len(filler.split()) <= ceiling and words < max(62, budget * 0.82):
-                out.append(filler)
-                words += len(filler.split())
-                i += 1
-                continue
+def _cold_open_beats(target: int, bad: bool, title: str, artist: str) -> list[str]:
+    """Fit the mock spoken opening to the requested word count, including a closing question."""
+    first = _clean(f"This is {title}, painted by {artist}.")
+    first = " ".join(first.split()[:cold_open.MAX_FIRST_LINE_WORDS]).rstrip(",.!?") + "."
+    question = "What does this painting actually show?"
+    remaining = target - count_words(first) - count_words(question)
+    scene = (
+        "Two figures stand together in a quiet room as light falls across the wall.",
+        "At first the two people seem to be alone and at ease with each other.",
+        "Yet the light at the back of the room suggests more space beyond what they can see.",
+        "The room seems still enough to hold a single moment while the people wait beside each other.",
+        "The painter lets our eyes rest on the people before we look around the room.",
+    )
+    middle = []
+    for line in islice(cycle(scene), 20):
+        if remaining <= 0:
             break
-        out.append(cand)
-        words += cw
-        i += 1
-    out.append(close)
-    if bad and out:
-        out[0] = "[PAUSE] **" + out[0] + "** <b>"
-    return out
+        words = line.split()[:remaining]
+        middle.append(" ".join(words).rstrip(",.") + ".")
+        remaining -= len(words)
+    if bad:
+        first = f"[PAUSE] **{first}** <b>"
+    return [first, " ".join([*middle, question])]
 
 
 def _chapter_beats(cid: str, title: str, budget: int, claims: list[str], bad: bool, factor: float = 1.0) -> list[str]:
@@ -213,7 +209,7 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
     title = (re.search(r"^Title:\s*(.+)$", user, re.M) or [0, "The Test Painting"])[1].strip()
     artist = (re.search(r"^Artist:\s*(.+)$", user, re.M) or [0, "A. Painter"])[1].strip()
     facts = {f.id: f for f in (o.facts if o else [])}
-    from ..prompting import answer_id
+    from ..prompting import answer_id, word_range
     ending = {c.id for c in (o.chapters if o else []) if c.role == "closing"} | ({answer_id(o)} if o else set())
     out = ["Sure, here is the narration.", "", "HOOK OPTIONS", "1. Look at the mirror.", "2. A wedding?", "", "FINAL SCRIPT", ""]
     for c in (o.chapters if o else []):
@@ -221,15 +217,17 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
             continue
         bad = (f"[mock:alwaysbad {c.id}]" in user) or (f"[mock:bad {c.id}]" in user and not retry) or (f"[mock:cutbad {c.id}]" in user and cut)
         long_ = (f"[mock:alwayslong {c.id}]" in user) or (not cut and any(f"[mock:{k} {c.id}]" in user for k in ("long", "cutbad", "cutfail")))
-        claims = [_deattribute(facts[f].claim) for f in c.facts if f in facts]
         out.append(f"## {c.id} {c.title}")
         if c.role == "cold_open":
-            beats = _cold_open_beats(c.word_budget, claims, bad, 1.5 if long_ else 1.0, title, artist)
+            lo, hi = word_range(o, c)
+            target = max(hi, c.word_budget) * 3 // 2 if long_ else min(hi, max(lo, c.word_budget))
+            beats = _cold_open_beats(target, bad, title, artist)
         elif c.id in ending and not long_:          # the answer and the closing keep their own word limits (prompting.word_range)
             beats = [MOCK_CLOSE if c.role == "closing" else MOCK_ANSWER]
             if bad:
                 beats[0] = "[PAUSE] **" + beats[0] + "** <b>"
         else:
+            claims = [_deattribute(facts[f].claim) for f in c.facts if f in facts]
             beats = _chapter_beats(c.id, c.title, c.word_budget, claims, bad, 1.5 if long_ else 1.0)
         for k, t in enumerate(beats):
             fs = ", ".join(c.facts[k % max(1, len(c.facts)):][:2]) if c.facts else ""
@@ -254,6 +252,8 @@ def _mock_card(user: str) -> str:
     code = first.split("-")[0]
     q = {"question": "Who are the two people standing in this room, and why were they painted?", "kind": "who",
          "material": list(dict.fromkeys([first, second])),
+         "first_sight": "Two people stand together in a quiet room.",
+         "opening": {"kind": "hidden", "fact": "The reflection reveals more of the room than we see at first.", "paragraphs": [first]},
          "answer_thing": "the two figures in the mirror", "answer_paragraphs": [first],
          "view": {"text": "The picture may record a promise made in front of witnesses.", "paragraphs": [second]},
          "close_subject": "the couple",
@@ -265,6 +265,8 @@ def _mock_card(user: str) -> str:
             "book_answers": [{"source": code, "question": q["question"], "paragraphs": [first], "open": False,
                               "last_thought": "the picture keeps a meeting that someone saw"}],
             "questions": [q, {**q, "question": "What did the painter use the mirror to show?", "kind": "what",
+                              "first_sight": "The two people seem to be alone in the room.",
+                              "opening": {"kind": "none", "fact": "", "paragraphs": []},
                               "material": [first]}],
             "do_not_use": [{"paragraphs": [last], "why": "a side subject for every question listed"}]}
     return "```json\n" + json.dumps(card, ensure_ascii=False, indent=1) + "\n```"

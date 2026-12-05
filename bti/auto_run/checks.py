@@ -47,6 +47,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
                            "dàn ý dành quá nhiều từ cho phần bên lề và bối cảnh"),
         "ground_mark_elsewhere": ("a fact marked as ground is outside the cold open and ground",
                                   "có dữ kiện nền nằm ngoài phần mở đầu và phần Nền"),
+        "cold_open_side_fact": ("the cold open uses an aside or background fact", "phần mở đầu có dữ kiện bên lề hoặc bối cảnh"),
     },
     "narration": {
         # worker ground: a ground fact must not be retold before voice generation.
@@ -163,10 +164,11 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
 TOLERATED: dict[str, frozenset[str]] = {
     # outline_note (worker fixscript): the model's own remark to the owner (a NOTE line, never part of a fact or of the narration). The page shows it among the checks and the
     # run log keeps it with its count; it does not stop the run, because the narration never sees it and the outline already handled the thing it talks about
-    "outline": frozenset({"fact_unused", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "closing_extra_facts", "answer_budget_high", "closing_budget_high"}),
+    "outline": frozenset({"fact_unused", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "closing_extra_facts", "answer_budget_high", "closing_budget_high",
+                          "cold_open_too_many_facts", "cold_open_budget"}),
     "narration": frozenset({
         "spoken_chars", "beat_too_long", "long_sentence", "no_show", "chapter_off_budget",
-        "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_no_early_turn", "cold_open_word_count",
+        "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_word_count",
     }),
     # a flagged picture (size, licence or the like) is not a reason to stop: the owner said copyright is not a blocker, and a picture from the owner's own books always carries
     # the flag "unknown". The run goes on and writes the count into its log.
@@ -349,7 +351,6 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
 
 TOLERATED["storyboard"] = TOLERATED["storyboard"] - frozenset({"review_named_not_seen"})
-TOLERATED["narration"] = TOLERATED["narration"] - frozenset({"cold_open_no_early_turn"})
 
 # worker unifycode: combine the historical spelling in automatic-run counts.
 _unifycode_judge = judge

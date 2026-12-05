@@ -59,26 +59,34 @@ def test_the_length_warnings_keep_their_place():
 
 
 def test_the_new_codes_are_sorted_and_described_on_the_page():
-    codes_7 = {
+    codes = {
         "cold_open_missing_name",
         "cold_open_late_name",
         "cold_open_first_line_long",
-        "cold_open_no_early_turn",
         "cold_open_no_closing_question",
         "cold_open_roadmap",
         "cold_open_word_count",
     }
     assert {"cold_open_missing_name", "cold_open_no_closing_question", "cold_open_roadmap"} <= set(checks.STOPS["narration"])
     assert {"cold_open_late_name", "cold_open_first_line_long", "cold_open_word_count"} <= set(checks.TOLERATED["narration"])
-    assert "cold_open_no_early_turn" not in checks.TOLERATED["narration"]
     js = (JS / "errmsg.js").read_text(encoding="utf-8")
     labels = (JS / "labels.js").read_text(encoding="utf-8")
-    for code in codes_7:
+    for code in codes:
         assert re.search(r"\b%s:" % code, js), code
         assert re.search(r"\b%s:" % code, labels), code
     assert "worker introrules" in js and "worker introrules" in labels
     assert "Object.assign(BUILD, INTRORULES_ISSUES);" in js.splitlines() and "Object.assign(CODE, CODE_INTRORULES);" in labels.splitlines()
     assert "words_off_target" in checks.STOPS["narration"] and "chapter_off_budget" in checks.TOLERATED["narration"] and "long_sentence" in checks.TOLERATED["narration"]
+
+
+def test_only_side_facts_stop_the_outline_gate_of_the_new_cold_open_warnings():
+    allowed = [{"code": code, "level": "warning", "message": "m"}
+               for code in ("cold_open_too_many_facts", "cold_open_budget")]
+    verdict = checks.vet("outline", allowed)
+    assert verdict[0] == "ok" and checks.tally(verdict[2]) == {"cold_open_too_many_facts": 1, "cold_open_budget": 1}
+    verdict = checks.vet("outline", [*allowed, {"code": "cold_open_side_fact", "level": "warning", "message": "m"}])
+    assert verdict[0] == "warning" and [i["code"] for i in verdict[1]] == ["cold_open_side_fact"]
+    assert reasons._is_vietnamese(verdict[1][0]["why_vi"])
 
 
 def test_every_warning_of_the_script_step_has_a_sentence_for_the_page_and_the_new_ones_a_label():

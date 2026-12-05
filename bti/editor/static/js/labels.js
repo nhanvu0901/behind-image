@@ -1035,10 +1035,9 @@ export const CODE_INTRORULES = {
   cold_open_missing_name: 'Mở đầu thiếu tên tranh hoặc họa sĩ',
   cold_open_late_name: 'Mở đầu đọc tên tranh hoặc họa sĩ muộn',
   cold_open_first_line_long: 'Dòng mở đầu quá dài',
-  cold_open_no_early_turn: 'Mở đầu chưa đặt mâu thuẫn sớm',
   cold_open_no_closing_question: 'Mở đầu chưa kết bằng câu hỏi mở',
   cold_open_roadmap: 'Mở đầu có câu giới thiệu kế hoạch video',
-  cold_open_word_count: 'Độ dài phần mở đầu ngoài 60–145 từ',
+  cold_open_word_count: 'Độ dài phần mở đầu chưa phù hợp',
 };
 Object.assign(CODE, CODE_INTRORULES);
 
@@ -1484,6 +1483,25 @@ export const ENDCARD_SCOPE_LABELS = {
   ending: 'Loại khỏi phần trả lời và đoạn kết',
   stale: 'Thẻ này cần làm lại cho nguồn hoặc quy tắc hiện tại.',
 };
+
+// worker coldopen
+Object.assign(ENDCARD_LABELS, {
+  firstSight: 'Người xem thấy đầu tiên',
+  opening: 'Dữ kiện mở đầu',
+  openingKind: { clash: 'không khớp', hidden: 'nhìn lại', consequence: 'hệ quả', unknown: 'khoảng trống', none: 'không có' },
+});
+Object.assign(CODE, {
+  cold_open_too_many_facts: 'Mở đầu có quá nhiều dữ kiện',
+  cold_open_side_fact: 'Mở đầu có dữ kiện bên lề hoặc bối cảnh',
+  cold_open_budget: 'Ngân sách từ của phần mở đầu quá cao',
+  opening_close_view: 'Cảnh mở đầu quá cận',
+  card_first_sight_missing: 'Thẻ thiếu cái nhìn đầu tiên',
+  card_opening_kind_unknown: 'Loại dữ kiện mở đầu không rõ',
+  card_opening_none_has_fact: 'Dữ kiện mở đầu mâu thuẫn với loại đã chọn',
+  card_opening_missing_evidence: 'Thẻ thiếu dữ kiện mở đầu hoặc nguồn',
+  card_opening_unknown_paragraph: 'Dữ kiện mở đầu dẫn đoạn sách ngoài nguồn',
+  card_opening_is_answer: 'Dữ kiện mở đầu tiết lộ câu trả lời',
+});
 
 // worker linescript
 export const FACT_MARK = {

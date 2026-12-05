@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from bti.script import generate, store, validate
-from bti.script.prompting import CUT_MARK, RETRY_MARK
+from bti.script import cold_open, generate, store, validate
+from bti.script.prompting import CUT_MARK, RETRY_MARK, word_range
 from bti.script.providers import mock as mock_mod
 from bti.script.runner import ScriptJobs
 from bti.script.stats import count_words
@@ -62,10 +62,32 @@ def test_a_normal_run_stays_under_every_budget_and_asks_for_no_cut(approved):
     assert j.state == "done" and "shortened" not in j.result and "shortened" not in j.public()["result"]
     assert not [c for c in mock_mod.CALLS if c["cut"]] and len(script_calls()) == 6          # one call per chapter, nothing more
     w, b = words_of(d), budgets_of(d)
+    assert b["c01"] <= cold_open.MAX_WORDS
     assert all(w[c] <= b[c] for c in b) and all(w[c] >= 0.8 * b[c] for c in b if c not in ("c05", "c06"))                # inside the window, and the chapters come near it
     assert all(c["attempts"] == 1 and c["message"] == "" for c in j.chapters)
     assert not [i for i in codes(d, "chapter_off_budget") if i["chapter"] not in ("c05", "c06")]
     assert bool(codes(d, "words_under")) == (sum(w.values()) < 0.7 * store.load_outline(d).budget_total)
+
+
+@pytest.mark.parametrize("budget", [20, 120])
+def test_mock_cold_open_fits_an_older_outline_and_can_still_trigger_a_cut(approved, budget):
+    jobs, d = approved
+    o = store.load_outline(d)
+    cold = o.chapters[0]
+    cold.word_budget = budget
+    store.save_outline(d, o)
+    store.approve(d, "outline", o.rev())
+    lo, hi = word_range(o, cold)
+
+    j = narrate(jobs, d, chapters=[cold.id])
+    assert j.state == "done" and "shortened" not in j.result
+    assert lo <= words_of(d)[cold.id] <= hi
+
+    j = narrate(jobs, d, notes=f"[mock:long {cold.id}]", chapters=[cold.id])
+    assert j.state == "done"
+    cut, = j.result["shortened"]
+    assert cut["chapter"] == cold.id and cut["words"] > hi and cut["kept"] == "rewrite"
+    assert lo <= words_of(d)[cold.id] <= hi
 
 
 def test_the_prompt_of_the_first_call_states_the_budget_and_its_window(approved):

@@ -5,7 +5,7 @@ Rules checked on the cold-open chapter:
   * painting's title (by distinguishing words) and painter's name (by surname) both spoken outside quotations, and both within the first 72 words;
   * closes on an open question ("?" in the cold open's last line);
   * no stock or plan-of-the-video phrases;
-  * cold-open word count between 60 and 145 words.
+  * cold-open word count between 35 and 90 words.
 """
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from .store import Beat, NChapter, Narration, Outline
 from . import sourcenames
 from .. import textfold
 
-MIN_WORDS = 60
-MAX_WORDS = 145
+MIN_WORDS = 35
+MAX_WORDS = 90
 MAX_FIRST_LINE_WORDS = 25
 EARLY_WINDOW_WORDS = 72
 
