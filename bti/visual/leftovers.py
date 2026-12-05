@@ -315,7 +315,8 @@ def publish(report, run_dir, output):
         written.append('review_leftovers.json')
     lines = ['# Review leftovers', '', f"Storyboard revision: {data['revision']}", '']
     for note in data['edit_notes']:
-        lines.extend([f"- Edit round {note['round']}: {note['note']}", ''])
+        moment = f" ({note['moment']})" if note.get('moment') else ''
+        lines.extend([f"- Edit round {note['round']}{moment}: {note['note']}", ''])
     for n, item in enumerate(items, 1):
         lines.extend([f"## {n}. {item.get('shot') or 'Unknown shot'} / {item.get('moment') or 'unknown moment'} ({item.get('time') or 'time unavailable'})", ''])
         for key in ('words', 'code', 'detail', 'first_round', 'finding', 'drawn', 'rule', 'round'):

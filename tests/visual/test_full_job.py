@@ -108,7 +108,7 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
         assert doc.load(pdir)['beats'][beats[1]['id']]['items'][0]['role'] == 'map'
 
 
-@pytest.mark.parametrize("broken_import,web_on,web_finds,by_run", [(False, False, False, False), (True, False, False, False), (False, True, False, False), (False, True, True, False), (False, True, False, True)])
+@pytest.mark.parametrize("broken_import,web_on,web_finds,by_run", [(False, False, False, False), (True, False, False, False), (False, True, False, False), (False, True, True, False), (False, True, False, True), (False, False, False, True)])
 def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypatch, broken_import, web_on, web_finds, by_run):
     from auto_helpers import install_sources, FakeSource, fake_thumb
     from bti.picks import context, doc, websettings
@@ -132,7 +132,6 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
     (pdir / 'timing.json').write_text(json.dumps({'words': words, 'beats': beats}), encoding='utf-8')
     install_sources(monkeypatch)
     monkeypatch.setitem(media_api._SOURCES, 'wikipedia', FakeSource('wikipedia'))
-    monkeypatch.setattr(websettings, 'settings', lambda: {'auto_web_search': 'off', 'auto_web_search_max': 0, 'source': 'default'})
     class FakeAgent:
         def run(self, ws, *, check, **kwargs):
             ctx = json.loads((ws / 'inputs/context.json').read_text(encoding='utf-8'))
@@ -174,8 +173,9 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
             item = meta('commons', 'File:Portrait A.jpg', 'Another portrait', 'unused')
             return {'items': [item], 'errors': []}
         return {'items': [], 'errors': []}
-    rec = job.start(pdir.name, pdir, manager=manager, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable, fetch_thumb=fake_thumb, web={'on': web_on, 'max': 10, 'search': fake_web}, by_run=by_run)
-    web_on = web_on and not by_run
+    monkeypatch.setattr(websettings, 'settings', lambda: {'auto_web_search': 'on' if web_on else 'off', 'auto_web_search_max': 10, 'source': 'default'})
+    monkeypatch.setattr('bti.picks.auto.search.default_web_search', fake_web)
+    rec = job.start(pdir.name, pdir, manager=manager, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable, fetch_thumb=fake_thumb, by_run=by_run)
     result = manager.wait(rec['id'], 60)
     assert bool(web_queries) == web_on
     if web_on:
@@ -183,6 +183,7 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
     assert result['state'] == 'done', result
     if web_on:
         assert [part['key'] for part in result['parts']] == ['plan', 'search', 'choose', 'web', 'choose2', 'write']
+    assert result['result']['web']['searches'] == len(web_queries)
     visual = store.load(pdir)
     assert visual['wanted'][0]['status'] == ('none' if broken_import else 'found')
     assert visual['wanted'][1]['status'] == ('found' if web_finds else 'none')

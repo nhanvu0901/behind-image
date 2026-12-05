@@ -90,6 +90,8 @@ def review_and_repair(rows_now, review, edit):
         repairs.append({'round': rounds, 'moments': ids, 'instruction': instruction, 'changes': result.get('changes', {})})
         if result.get('cannot_fix_note'):
             edit_notes.append({'round': rounds, 'note': result['cannot_fix_note']})
+        edit_notes.extend({'round': rounds, 'moment': item['moment'], 'note': item['note']}
+                          for item in result.get('kept_pictures', []))
         cannot_fix.extend({**item, 'round': rounds} for item in result.get('cannot_fix', []) if isinstance(item, dict))
         missing = result.get('missing') or {}
         previous = current
@@ -598,6 +600,10 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
     from bti.draft import review as legacy
     from bti.editor.common import save_lock
     from bti.longjob import Cancelled
+    from bti.picks import websettings
+    from bti.picks.auto.search import Web
+    web_cfg = seams.pop('web', None)
+    web_budget = Web(**(web_cfg if isinstance(web_cfg, dict) else websettings.for_run()))
     pdir = Path(project_dir)
     root = pdir / 'cache' / 'visual_review' / uuid.uuid4().hex
     root.mkdir(parents=True, exist_ok=True)
@@ -634,7 +640,8 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
         old_shots = open_project(pdir).resolve().get('shots') or []
         before = {m['id']: m for m in store.load(pdir).get('moments', [])}
         fn = edit_fn or edit.run_edit
-        result = fn(pid, pdir, instruction, {'moments': ids}, model=repair_model, ctx=ctx, repair_regions=True, **seams)
+        result = fn(pid, pdir, instruction, {'moments': ids}, model=repair_model, ctx=ctx, repair_regions=True,
+                    web_budget=web_budget, **seams)
         new_shots = open_project(pdir).resolve().get('shots') or []
         changed = changed_shots(old_shots, new_shots)
         revision = legacy._revision(pdir)
@@ -652,8 +659,10 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
             changed_moments = set(changes) if not inputs_changed else set(ids)
             changed.extend(r['id'] for r in current_rows() if changed_moments.intersection(r['moments']))
         return {'changed': changed, 'changes': changes, 'missing': result.get('missing_moments', {}),
+                'kept_pictures': result.get('kept_pictures', []),
                 'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
     result = review_and_repair(current_rows, review_shots, edit_moments)
+    result['web'] = web_budget.public()
     with save_lock(pdir):
         check_current()
         legacy.save_report(pdir, {**result, 'revision': revision, 'inputs': inputs, 'review_kind': 'visual', 'run_id': root.name,
@@ -682,9 +691,6 @@ def start(pid, project_dir, *, manager=None, run_ok=False, model=None, **seams):
     other = draft_run.other_agent_job(pid, 'draft', manager, run_ok=run_ok)
     if other:
         raise inputs.AutoError('agent_job_running', 'Another agent is working on this project.', 409, job_id=other.get('id'))
-    if run_ok:
-        # Automatic runs never spend on web search, including review repairs.
-        seams['web'] = {'on': False, 'max': 0}
     def run(ctx):
         try:
             return run_job(pid, pdir, review_resolved.model, ctx, edit_model=edit_resolved.model, **seams)

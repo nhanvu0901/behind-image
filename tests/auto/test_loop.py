@@ -303,6 +303,16 @@ def test_it_follows_the_job_to_its_end_before_it_reads_the_state_again(tmp_path)
     assert log.rec["steps"][0]["job_id"] == "j1" and log.rec["steps"][0]["job_state"] == "done" and log.rec["steps"][0]["seconds"] is not None
 
 
+@pytest.mark.parametrize('action,step,searches', [('visual.plan', 'picks', 3), ('storyboard.review', 'edit', 0)])
+def test_run_logs_website_search_count_from_child_job(tmp_path, action, step, searches):
+    a = act(action, step, cost={'kind': 'model', 'about': 'up to 7 web searches'}, long_job=True)
+    jobs = {job_path(): [{'state': 'done', 'result': {'web': {'searches': searches}}}]}
+    t = Scripted(PID, [made_state([a]), exported()], jobs=jobs, posts={a['path']: Reply(200, {'job_id': 'j1'})})
+    result, _, log = run_loop(tmp_path, t)
+    assert result['reason'] == 'exported'
+    assert log.rec['steps'][0]['web_searches'] == searches
+
+
 def test_a_script_job_is_followed_where_the_answer_says(tmp_path):
     a = act("outline.generate", "script", cost={"kind": "model", "about": "x"}, long_job=True)
     a["follow"] = "GET /api/jobs/{job_id}"

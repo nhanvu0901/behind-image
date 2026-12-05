@@ -75,7 +75,7 @@ def plan_visual(pid: str, request: Request, body: dict = Body(default={})):
     from bti.auto import RUN_ACTOR
     try:
         actor = actor_of(body)
-        web = {'on': False, 'max': 0} if actor != 'human' else None
+        web = None if actor in ('human', RUN_ACTOR) else {'on': False, 'max': 0}
         result = job.start(pid, _pdir(request, pid), model=body.get('model'),
                            manager=getattr(request.app.state, 'longjob_manager', None), by_run=actor == RUN_ACTOR, web=web)
     except AutoError as e:

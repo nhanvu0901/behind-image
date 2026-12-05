@@ -40,6 +40,25 @@ def test_missing_picture_reported_once_without_retry():
     assert result['pictures_not_found'][0]['search'] == 'Bruges'
 
 
+def test_missing_replacement_keeps_the_original_finding_and_publishes_a_note(tmp_path):
+    from bti.visual.leftovers import publish
+
+    rows = [row('s1', 'm1', 'the tomb')]
+    def review(ids):
+        return {'shots': [{'id': 's1', 'problems': [{'code': 'picture_mismatch', 'detail': 'the dog is not visible'}]}]}
+    note = 'Đã tìm “tomb effigy with a dog” nhưng chưa thấy hình phù hợp, nên giữ hình trước đó.'
+    def edit(ids, instruction):
+        return {'changed': [], 'kept_pictures': [{'moment': 'm1', 'note': note}]}
+    result = review_and_repair(lambda: rows, review, edit)
+    assert [item['shot'] for item in result['standing']] == ['s1']
+    assert result['pictures_not_found'] == []
+    evidence = tmp_path / 'evidence'
+    evidence.mkdir()
+    output = tmp_path / 'output'
+    publish({**result, 'revision': 'test', 'run_id': 'test'}, evidence, output)
+    assert f'Edit round 1 (m1): {note}' in (output / 'review_leftovers.md').read_text(encoding='utf-8')
+
+
 def test_short_answer_asks_again_for_missing_shot(tmp_path):
     import json
     from types import SimpleNamespace
