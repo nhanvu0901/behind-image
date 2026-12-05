@@ -716,6 +716,15 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 for intent in item.get("say", []) for point in intent.get("point", [])
                 if point.get("region") in regions
             ))
+            point_zoom_limits = {}
+            for name in point_names:
+                box = region_point_box(regions[name])
+                if box and not _mark_is_person(name, cast.values(), regions):
+                    side = max(box[2] - box[0], box[3] - box[1])
+                    if side > 0:
+                        limit = H * config["pointer_fills"] / side
+                        # The ladder treats equality as filling. Stay below it after key rounding.
+                        point_zoom_limits[name] = (math.ceil(limit * 1e5) - 1) / 1e5
             show_regions = list(dict.fromkeys(
                 item["show"]["region"] for item in all_members
                 if isinstance(item.get("show"), dict) and item["show"].get("region") in regions
@@ -755,7 +764,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 figure = bool(cam_region) and cam_region != "_compose_union" and person_figure(cam_region, shot_cast, asset, shot_heads)
                 return {"heads": shot_heads, "keep": [b for b in keep_boxes if b in shot_heads] or None,
                         "person": figure, "points": [(n, t) for n in point_names for t in point_word_times.get(n, [])],
-                        "fit_region": True}
+                        "fit_region": True, "point_zoom_limits": point_zoom_limits}
 
             def _camera_holds_regions(cam_keys, target_regions, check_times):
                 if not cam_keys:
@@ -1407,7 +1416,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                         avoid_list.append(rn)
                     if len(avoid_list) >= 24:
                         break
-                from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs, W, H
+                from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs
                 resolved_cam = [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in cam_for_key]
                 pose = camera_at(resolved_cam, min(end, ov_start + max(row["at"] for row in labels)))
                 while labels:

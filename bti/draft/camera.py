@@ -204,10 +204,13 @@ def strict_inside_or_matte(cx: float, cy: float, z: float, pbox: tuple[float, fl
     return (nx, ny, round(zf, 5))
 
 
-def region_view_pose(bounds, painting, sharp_zoom, cover, heads=()):
-    """Centre a fitting region, or favour its subject's head when a filling frame must crop it."""
+def region_view_pose(bounds, painting, sharp_zoom, cover, heads=(), *, points=()):
+    """Fit the region and its point targets, or favour its subject's head when it must crop."""
+    def fitting_zoom(box):
+        return min(1920 / max(1.0, box[2] - box[0]), 1080 / max(1.0, box[3] - box[1]))
+
     left, top, right, bottom = bounds
-    fit_zoom = min(1920 / max(1.0, right - left), 1080 / max(1.0, bottom - top))
+    fit_zoom = fitting_zoom(bounds)
     zoom = round(max(cover, min(sharp_zoom, 0.90 * fit_zoom)), 5)
     cx, cy = (left + right) / 2, (top + bottom) / 2
     if fit_zoom < cover:
@@ -219,7 +222,24 @@ def region_view_pose(bounds, painting, sharp_zoom, cover, heads=()):
             # Stay as near the region centre as the subject's head and headroom allow.
             cx = min(max(cx, right - hw), left + hw) if right - left <= 2 * hw else (left + right) / 2
             cy = min(max(cy, bottom - hh), top + hh) if bottom - top <= 2 * hh else (top + bottom) / 2
-    return strict_inside_or_matte(cx, cy, zoom, painting)
+    pose = strict_inside_or_matte(cx, cy, zoom, painting)
+    points = [(box, limit) for box, limit in points
+              if painting[0] <= box[0] <= box[2] <= painting[2] and painting[1] <= box[1] <= box[3] <= painting[3]]
+    clipped = {box for box, _ in points if not VC.box_inside_frame(box, *pose, tol=0)[0]}
+    # Leave large, already visible parts of a contextual view alone. When the
+    # mark names the view itself or the view clips it, give the requested mark room.
+    mark_limit = min((limit for box, limit in points if limit is not None and (box == bounds or box in clipped)),
+                     default=zoom)
+    if not clipped and zoom <= mark_limit:
+        return pose
+
+    boxes = [bounds, *(box for box, _ in points)]
+    union = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+    fit_zoom = fitting_zoom(union)
+    if fit_zoom < cover:
+        return pose
+    zoom = max(cover, min(zoom, mark_limit, round(0.90 * fit_zoom, 5)))
+    return strict_inside_or_matte((union[0] + union[2]) / 2, (union[1] + union[3]) / 2, zoom, painting)
 
 
 def _invert_ease(ease_name: str, target_p: float) -> float:
@@ -373,7 +393,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
                        overlays: list | None = None, tm: Timing | None = None, *,
                        fit_pct: float = VC.WHOLE_FIT_PCT, frame_fill: float | None = None,
                        sharp_zoom: float | None = None, heads=None, person: bool | None = None,
-                       keep=None, points=None, fit_region: bool = False) -> list[dict]:
+                       keep=None, points=None, fit_region: bool = False, point_zoom_limits=None) -> list[dict]:
     """Compute `[key, ...]` camera keys for an offered main-painting camera shot (`CAM-01/03/04/05`, `STATIC-01`)."""
     w = float(asset.get("width") or 1920.0)
     h = float(asset.get("height") or 1080.0)
@@ -382,6 +402,11 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
     reg = regs.get(region_name) if isinstance(region_name, str) else None
     rbox = VC.region_point_box(reg)
     fitted = fit_region and rbox is not None
+    point_rows: list[tuple[str, tuple, float]] = []
+    for p_name, p_at in sorted((p for p in points or [] if isinstance(p, (list, tuple)) and len(p) == 2), key=lambda p: p[1]):
+        p_box = VC.region_point_box(regs.get(p_name))
+        if p_box and not (point_rows and point_rows[-1][0] == p_name):
+            point_rows.append((p_name, tuple(p_box), float(p_at)))
 
     whole = VC.whole_painting_frame(w, h, pbox, fit_pct=fit_pct)
     z_cap = VC.sharp_limit(w, h, sharp_zoom=sharp_zoom)
@@ -403,7 +428,9 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
                              sharp_zoom=sharp_zoom, regions=regs, region_name=region_name)
     )
     if fitted:
-        end = region_view_pose(rbox, pbox, z_cap, z_cov, heads or ())
+        limits = point_zoom_limits or {}
+        fit_points = [(p_box, limits.get(p_name)) for p_name, p_box, _ in point_rows]
+        end = region_view_pose(rbox, pbox, z_cap, z_cov, heads or (), points=fit_points)
         z_floor = z_cov
         z_cap = max(z_cap, z_cov)
     t_name = naming_overlay_time(overlays, region_name, tm, t0, t1) if (region_name and tm is not None) else None
@@ -485,11 +512,6 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
     known_heads = [tuple(b) for b in heads] if heads is not None else ([tuple(found_head)] if found_head else [])
     is_person = bool(person) if person is not None else found_head is not None
     keep_boxes = [tuple(b) for b in keep] if keep is not None else heads_in_region(known_heads, rbox_in)
-    point_rows: list[tuple[str, tuple, float]] = []
-    for p_name, p_at in sorted((p for p in points or [] if isinstance(p, (list, tuple)) and len(p) == 2), key=lambda p: p[1]):
-        p_box = VC.region_point_box(regs.get(p_name))
-        if p_box and not (point_rows and point_rows[-1][0] == p_name):
-            point_rows.append((p_name, tuple(p_box), float(p_at)))
     big = (reg is not None and can_fill and not is_person and not fit_region
            and (travel is not None or area_share >= LARGE_REGION_SHARE))
 
@@ -848,19 +870,21 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
                       fit_pct: float = VC.WHOLE_FIT_PCT, frame_fill: float | None = None,
                       sharp_zoom: float | None = None, prev_region=_UNSET_REGION,
                       heads=None, person: bool | None = None, keep=None, points=None,
-                      fit_region: bool = False) -> list[dict]:
+                      fit_region: bool = False, point_zoom_limits=None) -> list[dict]:
     """Camera keys for a main-painting shot, continuing from `prev_frame` (the previous shot's last pose) when given.
 
     `heads`: the boxes of the people's heads on the painting (from the cast), which no view may cut; None lets the head
     finder find the head of a figure region. `person`: whether the region is a person's figure (None: the head finder
     decides). `keep`: boxes the view keeps whole (default: the heads mostly inside the region). `points`: `(region, t)`
     pointer targets with their word times, in any order. `fit_region` fills the frame at named endpoints, including
-    the starting region of a pull, and keeps the region whole whenever it fits."""
+    the starting region of a pull, and keeps the region and point targets whole whenever they fit.
+    `point_zoom_limits` gives the largest zoom at which each region can still carry a mark."""
     if prev_frame is not None and prev_region is not _UNSET_REGION and from_ref is not None and from_ref == prev_region:
         from_ref = "previous"       # the region the camera already shows: start from where it actually is
     keys = _build_main_camera(tid, region_name, from_ref, asset, box, prev_frame, t0, t1,
                               overlays, tm, fit_pct=fit_pct, frame_fill=frame_fill, sharp_zoom=sharp_zoom,
-                              heads=heads, person=person, keep=keep, points=points, fit_region=fit_region)
+                              heads=heads, person=person, keep=keep, points=points, fit_region=fit_region,
+                              point_zoom_limits=point_zoom_limits)
     if prev_frame is None or not keys:
         return keys
 
