@@ -122,8 +122,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
     base_rev = store.revision(before) if before else None
     from bti.picks import websettings
     web_config = seams.get('web') if isinstance(seams.get('web'), dict) else websettings.for_run()
-    if by_run:
-        web_config = {'on': False, 'max': 0}
+    web_budget = search.Web(**web_config)
     state = {}
     limits_plan = session.Limits(minutes=30, steps=140, repairs=2)
     limits_choose = session.Limits(minutes=30, steps=200, repairs=2)
@@ -167,7 +166,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         visual = state['visual']
         requests = search_requests(visual) + map_requests(visual)
         from bti.picks import service
-        web = search.Web(on=web_config.get('on', False), max=web_config.get('max', 0), search=web_config.get('search')) if web_config.get('on') else None
+        web = web_budget if web_budget.on else None
         result = search.new_state()
         for req in requests:
             tried = []
@@ -188,7 +187,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
                 raise PartError('picks_auto_no_output', 'Việc tìm hình chưa hoàn tất; hãy chạy lại.')
         state['search'] = result
         state['web'] = web
-        return {'wanted': len(requests)}
+        return {'wanted': len(requests), 'web': web_budget.public()}
 
     def run_choose(ctx):
         visual, found = state['visual'], state['search']
@@ -236,7 +235,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         for row in found['wants'].values():
             row['tried_queries'] = list(dict.fromkeys(row.get('tried_queries', []) + (row.get('web') or {}).get('queries', [])))
         state['search'] = found
-        return {'searched': web.spent}
+        return {'searched': web.spent, 'web': web.public()}
 
     def run_choose2(ctx):
         from bti.picks.auto import webround

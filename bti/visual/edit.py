@@ -139,6 +139,59 @@ def missing_by_moment(visual, ids, *, before=None):
     return result
 
 
+def restore_unreplaced_views(before, visual, fresh_wants):
+    """Keep a moment's earlier view if the repair could not find its replacement."""
+    from .helpers import resolve_want
+
+    originals = {m['id']: m for m in before['moments']}
+    prior_wants = {w['id']: w for w in before['wanted']}
+    found = {wid for wid, w in prior_wants.items() if w['status'] == 'found' and w.get('picture')}
+    prior_cast = {member['id']: member for member in before['cast']}
+    cast = {member['id']: member for member in visual['cast']}
+    missing = {wid: w for wid, w in fresh_wants.items() if w['status'] == 'none'}
+    kept = []
+    for moment in visual['moments']:
+        old = originals.get(moment['id'])
+        if old is None:
+            continue
+        show = old['show']
+        if not any('picture' in part or 'region' in part or part.get('want') in found for part in show.get('pair', [show])):
+            continue
+        replacement = moment['show']
+        failed = [part['want'] for part in replacement.get('pair', [replacement]) if part.get('want') in missing]
+        if not failed:
+            continue
+        for field in ('show', 'about', 'move', 'from', 'say', 'why', 'about_not_shown'):
+            if field in old:
+                moment[field] = old[field]
+            else:
+                moment.pop(field, None)
+        places = [resolve_want(part, prior_wants) for part in show.get('pair', [show])]
+        # The repair may have removed the depiction that backed the old moment.
+        for subject in dict.fromkeys([old.get('about'), *(intent.get('intro') for intent in old['say'])]):
+            prior = prior_cast.get(subject)
+            if prior is None:
+                continue
+            if subject not in cast:
+                cast[subject] = {**prior, 'shown_by': list(prior['shown_by'])}
+                visual['cast'].append(cast[subject])
+            else:
+                shown = cast[subject]['shown_by']
+                shown.extend(place for place in prior['shown_by'] if place in places and place not in shown)
+        for place in places:
+            picture = place.get('picture')
+            if picture in (before.get('captions') or {}):
+                visual.setdefault('captions', {}).setdefault(picture, before['captions'][picture])
+        for wid in failed:
+            query = missing[wid]['search']
+            kept.append({'moment': moment['id'], 'want': wid, 'search': query,
+                         'note': f'Đã tìm “{query}” nhưng chưa thấy hình phù hợp, nên giữ hình trước đó.'})
+    referenced = {part.get('want') for m in visual['moments'] for part in m['show'].get('pair', [m['show']])}
+    dropped = {record['want'] for record in kept} - referenced
+    visual['wanted'] = [w for w in visual['wanted'] if w['id'] not in dropped]
+    return kept
+
+
 def read_cannot_fix_report(workspace):
     """Read the optional editor report and retain why an answer is unavailable."""
     import json
@@ -164,7 +217,7 @@ def read_cannot_fix(workspace):
     return read_cannot_fix_report(workspace)[0]
 
 
-def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair_regions=False, **seams):
+def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair_regions=False, web_budget=None, **seams):
     """Run an edit in an existing agent job, including search, save and compose."""
     import json
     from pathlib import Path
@@ -220,8 +273,10 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     view = {**visual, 'wanted': fresh}
     found = search.new_state()
     requests = job.search_requests(view) + [r for r in job.map_requests(view) if r['id'][4:] in ids or r['id'][4:] not in {m['id'] for m in before['moments']}]
-    web_cfg = seams.get('web') if isinstance(seams.get('web'), dict) else websettings.for_run()
-    web = search.Web(on=True, max=web_cfg.get('max', 0), search=web_cfg.get('search')) if web_cfg.get('on') else None
+    if web_budget is None:
+        web_cfg = seams.get('web') if isinstance(seams.get('web'), dict) else websettings.for_run()
+        web_budget = search.Web(**web_cfg)
+    web = web_budget if web_budget.on else None
     for req in requests:
         tried = []
         def track(fn):
@@ -294,6 +349,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     visual['wanted'] = [by_id.get(w['id'], w) for w in visual['wanted']]
     for index, moment in enumerate(updated_fresh['moments']):
         visual['moments'][index] = moment
+    kept_pictures = restore_unreplaced_views(before, visual, by_id)
     maps = {}
     map_notes = []
     for req in requests:
@@ -338,8 +394,10 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     composed = compose_project(pdir)
     missing_moments = missing_by_moment(visual, ids, before=before)
     missing_moments.update(missing_by_moment(visual, [m['id'] for m in visual['moments']]))
+    remaining_wants = [w for w in visual['wanted'] if w['id'] in by_id]
     return {'sentence': 'Đã sửa kịch bản hình và dựng lại storyboard.',
-            'missing': job.missing_sentences({'wanted': list(by_id.values())}) + map_notes,
+            'missing': job.missing_sentences({'wanted': remaining_wants}) + map_notes + [record['note'] for record in kept_pictures],
+            'kept_pictures': kept_pictures, 'web': web_budget.public(),
             'missing_moments': missing_moments, 'compose': composed, 'cannot_fix': cannot_fix, 'cannot_fix_note': cannot_fix_note}
 
 

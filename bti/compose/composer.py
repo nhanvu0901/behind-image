@@ -24,6 +24,7 @@ from bti.engine.techniques.explain_over import min_read_seconds
 from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at, cover_zoom, sharp_limit, region_oversized_axis
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
+from bti.engine.vfx import H, W, layout_label_strip
 from bti.visual.helpers import (
     borrowed_show, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
     thing_shown, visible_pair_parts,
@@ -116,6 +117,12 @@ def _number_has_room_outside(rbox, pose) -> bool:
     return inside and (max(left_a, right_a) >= 0.14 * 1920.0 or max(top_a, bot_a) >= 0.22 * 1080.0)
 
 
+def _picture_names_subject(show, moment, subject):
+    return (show in subject.get("shown_by", [])
+            or (moment.get("about") == subject["id"] and not moment.get("about_not_shown")
+                and moment.get("_original_show", moment["show"]) == show))
+
+
 def _entry_shows_subject(entry, subject, main_regions, members_fn) -> bool:
     """True when `entry` shows `subject` (via its resolved show, its `about` field, or a framing region)."""
     show = entry.get("show") or {}
@@ -127,7 +134,7 @@ def _entry_shows_subject(entry, subject, main_regions, members_fn) -> bool:
     if show in shown:
         return True
     if "picture" in show:
-        return False
+        return any(_picture_names_subject(show, m, subject) for m in members_fn(entry))
     sub_id = subject.get("id")
     if any(m.get("about") == sub_id and not m.get("about_not_shown") for m in members_fn(entry)):
         return True
@@ -228,12 +235,55 @@ def _match_asset_region(asset_regions: dict, subject_terms: list[str]) -> str | 
     return None
 
 
-def _fit_picture_above_strips(params, asset, strips):
+def _strip_box(overlay, bundle):
+    """Screen box of the actual strip, including space added for wrapped text."""
+    technique = overlay["technique"]
+    p = {**bundle.param_defaults(technique), **overlay["params"]}
+    title, sub = (p["text"], p["sub"]) if technique == "X-ANN-01" else (p["title"], p["artist_year"])
+    if p["case"] == "upper":
+        title, sub = title.upper(), (sub or "").upper()
+    top, bottom = p["strip_y_top_pct"], p["strip_y_bottom_pct"]
+    height = round((bottom - top) * H / 100)
+    if height < 1:
+        return (0, 0, 0, 0)
+    size = int(p["size_px"])
+    layout = layout_label_strip(title, sub, y0=top / 100, h=height, x_text=p["text_x_pct"] / 100,
+                                size=size, sub_size=round(size * (p.get("second_line_scale") or 0.55)),
+                                fade_frac=p["right_fade_pct"] / 100)
+    y = layout["y0_px"]
+    return (0, y, W, min(H, y + layout["strip_h"]))
+
+
+def _drop_overlapping_captions(shot, tm, bundle, notes):
+    """Give name cards priority over captions sharing screen space and time."""
+    strips = {}
+    for overlay in shot["overlays"]:
+        if overlay["technique"] in ("X-ANN-01", "X-ANN-02"):
+            start = tm.resolve(overlay["start"])
+            strips[overlay["id"]] = (start, start + overlay["dur"], _strip_box(overlay, bundle))
+    cards = [strips[o["id"]] for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
+    kept = []
+    for overlay in shot["overlays"]:
+        if overlay["technique"] == "X-ANN-02":
+            start, end, (left, top, right, bottom) = strips[overlay["id"]]
+            if any(min(end, stop) - max(start, at) > 1e-6
+                   and max(left, x0) < min(right, x1) and max(top, y0) < min(bottom, y1)
+                   for at, stop, (x0, y0, x1, y1) in cards):
+                notes.append({"moment": shot.get("moment", "program"), "rule": "C8",
+                              "what": "caption omitted because its screen box overlaps a name card"})
+                continue
+        kept.append(overlay)
+    shot["overlays"] = kept
+
+
+def _fit_picture_above_strips(params, asset, strips, bundle):
     """Fit the full source picture into the matte above the uppermost strip."""
     w, h = asset.get("width"), asset.get("height")
     if not w or not h or not strips:
         return
-    strip_top = min(o["params"]["strip_y_top_pct"] for o in strips) * 10.8
+    strip_top = min(_strip_box(o, bundle)[1] for o in strips)
+    if strip_top <= 4:
+        return
     # Keep the image edge clear of the strip and pixel rounding at export.
     cap = min(1916 / w, (strip_top - 4) / h, sharp_limit(w, h))
     for key in params.get("camera", []):
@@ -624,8 +674,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                         eligible = subject.get("kind") in ("person", "place", "work")
                         if subject.get("strip") and eligible and {"picture": picture} in subject.get("shown_by", []):
                             name, description = subject["name"], safe_sub(subject, item["id"])
-                            sub = " — ".join(part for part in (name if caption and name != caption else "", description) if part)
-                            text = caption or name
+                            text, sub = name, description
                 params["caption_" + side], params["caption_" + side + "_sub"] = text, sub
                 if not text:
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "pair picture has no caption"})
@@ -1197,6 +1246,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                         continue
                     shown = subject.get("shown_by", [])
                     matches = show in shown or ("pair" in show and any(part in shown for part in show["pair"]))
+                    if key != main and tid == "X-LAY-01":
+                        matches = _picture_names_subject(show, item, subject)
                     if not matches and key == main and tid not in ("MAP-01", "LAY-01"):
                         last = shot["params"]["camera"][-1]
                         for where in shown:
@@ -1711,23 +1762,15 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             cursor = max(cursor, fu)
         if key != main and tid == "X-LAY-01":
             strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
-            caption = picture_caption(key)
-            if caption:
-                options = {"title": caption, "artist_year": "", "strip_y_top_pct": 82.0}
-                if strips:
-                    # The artwork name stays in a smaller, separate line while
-                    # the introduction keeps its spoken cue and reading time.
-                    for strip in strips:
-                        strip["params"].update(strip_y_top_pct=82.0, strip_y_bottom_pct=93.3)
-                    options.update(strip_y_top_pct=94.0, strip_y_bottom_pct=100.0, size_px=34)
-                if overlay("X-ANN-02", {**options, "pop_in_s": 0.0, "fade_out_s": 0.0},
-                           start, end - start, allow_short=True):
+            if not strips:
+                caption = picture_caption(key)
+                if caption and overlay("X-ANN-02", {"title": caption, "artist_year": "", "strip_y_top_pct": 82.0,
+                                                     "pop_in_s": 0.0, "fade_out_s": 0.0},
+                                       start, end - start, allow_short=True):
                     strips.append(shot["overlays"][-1])
                 else:
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
-            elif not strips:
-                notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
-            _fit_picture_above_strips(params, asset, strips)
+            _fit_picture_above_strips(params, asset, strips, bundle)
         # Composed strips are painted last, above any dimming overlay.
         shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
         shots.append(shot)
@@ -1911,6 +1954,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
                 if has_vietnamese(target[field]):
                     target[field] = ""
                     notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "Vietnamese on-screen text omitted"})
+        _drop_overlapping_captions(shot, tm, bundle, notes)
         if shot.get("technique") == "LAY-01":
             for side in ("left", "right"):
                 if not str(shot["params"].get("caption_" + side) or "").strip():

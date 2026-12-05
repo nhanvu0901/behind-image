@@ -95,18 +95,40 @@ def test_picture_stays_named_even_when_the_whole_segment_is_short(arnolfini):
     assert artwork_caption(shots["m60"])["dur"] == 1.25
 
 
-def test_picture_title_stays_visible_with_a_spoken_subject_strip(arnolfini):
+@pytest.mark.parametrize('named_by', ['about', 'shown_by'])
+def test_spoken_subject_strip_names_a_joined_borrowed_view(arnolfini, named_by):
     visual, _ = arnolfini
     visual["cast"].append({"id": "display_bed", "kind": "work", "name": "The Annunciation",
-                           "strip": True, "shown_by": [{"picture": ROGIER}]})
+                           "sub": "The angel visits Mary", "strip": True,
+                           "shown_by": [{"picture": ROGIER}] if named_by == 'shown_by' else []})
     shots, _ = compose_moments(arnolfini, {"id": "m60", "show": {"picture": ROGIER},
-                                          "say": [{"intro": "display_bed", "word": 1}]})
+                                          "about": "display_bed" if named_by == 'about' else None,
+                                          "say": [{"intro": "display_bed", "word": 1}]},
+                               {"id": "next", "show": {"picture": ROGIER}})
+    assert set(shots) == {"m60"}
     shot = shots["m60"]
-    title = artwork_caption(shot)
-    intro = next(ov for ov in shot["overlays"] if ov["technique"] == "X-ANN-01")
-    assert title["params"]["title"] == ANNUNCIATION
-    assert title["dur"] == 5.0
-    assert intro["params"]["strip_y_bottom_pct"] <= title["params"]["strip_y_top_pct"]
+    (intro,) = [ov for ov in shot["overlays"] if ov["technique"] in ("X-ANN-01", "X-ANN-02")]
+    assert intro["technique"] == "X-ANN-01"
+    assert intro["params"]["text"] == "The Annunciation"
+    assert intro["params"]["sub"] == "The angel visits Mary"
+    assert intro["start"]["t"] + intro["dur"] == 10.0
+
+
+@pytest.mark.parametrize('start,top,dropped', [(1, 85, True), (3, 85, False), (1, 94, False)])
+def test_composer_drops_caption_only_when_its_box_and_time_overlap_a_card(start, top, dropped):
+    from bti.compose.composer import _drop_overlapping_captions
+    from bti.engine.registry import load_bundle
+    from bti.engine.timing import Timing
+
+    card = {"id": "card", "technique": "X-ANN-01", "start": {"t": 0}, "dur": 3,
+            "params": {"text": "Saint Margaret", "sub": "watched over women in childbirth",
+                       "strip_y_top_pct": 79, "strip_y_bottom_pct": 93}}
+    caption = {"id": "caption", "technique": "X-ANN-02", "start": {"t": start}, "dur": 2,
+               "params": {"title": "Saint Margaret of Antioch", "strip_y_top_pct": top, "strip_y_bottom_pct": 100}}
+    shot, notes = {"moment": "m62", "overlays": [card, caption]}, []
+    _drop_overlapping_captions(shot, Timing({"words": [], "duration": 5}), load_bundle('gae'), notes)
+    assert shot["overlays"] == ([card] if dropped else [card, caption])
+    assert any("overlaps a name card" in note["what"] for note in notes) is dropped
 
 
 def test_bellini_frame_keeps_the_whole_picture_above_its_caption(arnolfini):

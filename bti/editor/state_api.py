@@ -188,7 +188,7 @@ SPECS: list[Spec] = [
          when="Resolve the places of maps without coordinates and recompose the storyboard."),
     # planner: visual-script planning action
     Spec("visual.plan", "picks", "Viết kịch bản hình", "POST", P + "/visual/plan", long_job=True, follow=LONGJOBS, role="picks",
-         cost=("model", "about 30 minutes"), when="Needs approved narration, word timing, a main painting and an available agent. Replans from the narration and the full picture pool."),
+         cost=("model", "about 30 minutes"), when="Needs approved narration, word timing, a main painting and an available agent. Replans from the narration and the full picture pool. The owner and the automatic run can use the project's picture search with the owner's web-search switch and cap."),
     Spec("picks.retry_missing", "picks", "Tải lại hình đã chọn", "POST", P + "/picks/retry-missing", long_job=True, follow=LONGJOBS,         # fixes4
          when="Listed only while a line of the picks says that a picture the agent chose could not be downloaded (`missing` with the code `import_limited`: the source limited the downloads; a `web_budget` is not retried here). "
               "No model and no search: for each such line it reads what the agent chose in the saved files of the last run of picks.auto (cache/picks_auto: plan, search, choice, and the second choice when there is one), "
@@ -227,7 +227,7 @@ SPECS: list[Spec] = [
               "One batch in the change log (undoable: `bti undo` gives back the whole document the batch changed, the shots, the end of the video and the identity). Advances when something can be moved; approving the storyboard and the export are refused (`storyboard_off_voice`) until it is done."),
     Spec("storyboard.review", "edit", "Xem lại storyboard", "POST", P + "/draft/review", long_job=True, follow=LONGJOBS, role="review",
          cost=("model", "about 10 to 15 minutes plus any repairs"),
-         when="After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed."),
+         when="After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed. On the visual pipeline, repairs share one web-search cap per review job when the owner's switch is on, including in an automatic run."),
     Spec("storyboard.approve", "edit", "Duyệt storyboard", "POST", P + "/approve", gate=True,
          when="While the storyboard is not approved (or was edited after). The route refuses while validation errors remain: call storyboard.validate first, and while the storyboard "
               "does not fit the voice (`storyboard_off_voice`: call storyboard.retime). Advances."),
@@ -1268,8 +1268,7 @@ RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "pic
 
 
 def cost_about(spec: Spec, c: Ctx | None = None) -> str:
-    """What a cost line says: the spec's own words, and for `picks.auto` with the owner's switch for the web search ON, the paid searches it may make
-    (`, up to 80 web searches (You.com)`). With the switch off the line is the spec's, so nothing paid is ever implied."""
+    """Describe the action's cost and any web searches the owner's switch permits."""
     about = spec.cost[1]
     # ---- partexport: tell an agent when prior exported parts exist that a small edit only re-renders its changed parts
     if spec.id == "export.start" and c is not None:
@@ -1281,17 +1280,8 @@ def cost_about(spec: Spec, c: Ctx | None = None) -> str:
             has_parts = False
         if has_parts or c.work("export") in ("stale", "done"):
             return "only changed ~60 s parts (full export: about 25 minutes)"
-    # planner: the same owner switch also makes this action use paid web search.
-    if spec.id in {"visual.plan", "visual.edit"}:
-        from bti.picks import websettings
-        from bti.picks.auto import webround
-        try:
-            on = websettings.for_run()
-        except Exception:
-            on = {"on": False, "max": 0}
-        if on["on"]:
-            about += webround.cost_line(on["max"])
-    if spec.id == "picks.auto":
+    visual_review = spec.id == "storyboard.review" and c is not None and c.pipeline["value"] == "visual"
+    if spec.id in {"picks.auto", "visual.plan", "visual.edit"} or visual_review:
         from bti.picks import websettings
         from bti.picks.auto import webround
         try:
@@ -1314,7 +1304,7 @@ def run_cost(c: Ctx) -> dict | None:
         if c.pipeline["value"] == "visual" and s.id in {"picks.auto", "draft.start"}:
             continue
         if s.cost and s.cost[0] != "paid" and s.long_job and s.id not in RUN_MANUAL and not s.id.startswith("auto.") and c.page_state(s.step) != "done" and auto_mod.spend_allowed(c.auto, s.cost[0]):
-            left.setdefault(s.cost[0], []).append((s.id.split(".")[0], cost_about(s)))
+            left.setdefault(s.cost[0], []).append((s.id.split(".")[0], cost_about(s, c)))
     if not left:
         return None
     about = "; ".join("%s: %s" % (k, ", ".join("%s (%s)" % x for x in v)) for k, v in left.items())

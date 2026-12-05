@@ -473,7 +473,11 @@ class Run:
             return
         secs = round(self.clock() - c["t0"], 2)
         self.child = None
-        self.log.update_step(rec, job_state=state, seconds=secs)
+        result = job.get("result") or {}
+        web = result.get("web") or {}
+        searches = web.get("searches")
+        accounting = {"web_searches": searches} if type(searches) is int else {}
+        self.log.update_step(rec, job_state=state, seconds=secs, **accounting)
         if state == "done":
             self.stale = 0
             self.meta.update(child_job=None, child_progress=None)

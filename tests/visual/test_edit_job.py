@@ -8,14 +8,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'picks'))
 from auto_helpers import make_auto_project
 
 
-@pytest.mark.parametrize("missing", [False, True, "found"])
-def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, missing):
+@pytest.mark.parametrize('missing,earlier', [(False, False), (True, False), (True, True), ('found', True)])
+def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, missing, earlier):
     from bti.visual import edit, store
-    from bti.picks import context
+    from bti.picks import context, websettings
     from bti.picks.auto import session
     from bti.longjob import LongJobManager
     from bti.draft.guard import Guard
     from bti.compose import api
+    monkeypatch.setattr(websettings, 'for_run', lambda: {'on': False, 'max': 0})
     root = tmp_path / 'projects'; root.mkdir()
     pdir = make_auto_project(root)
     words, beats = [], []
@@ -30,7 +31,18 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
     moments = [{'id': f'm{i}', 'line': b['id'], 'w0': b['w0'], 'w1': b['w1'], 'about': None,
                 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'}
                for i, b in enumerate(beats)]
-    visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'}, 'cast': [], 'wanted': [], 'moments': moments}
+    cast = []
+    if earlier:
+        from bti.picks import doc
+        picks = doc.load(pdir)
+        asset = dict(picks['assets'][picks['main_asset']], caption='An earlier portrait')
+        picks['assets']['earlier'] = asset
+        with doc.Held(pdir):
+            doc.save(pdir, picks)
+        cast.append({'id': 'earlier', 'kind': 'person', 'name': 'Earlier subject', 'also': [], 'strip': False,
+                     'sub': '', 'shown_by': [{'picture': 'earlier'}]})
+        moments[1].update(show={'picture': 'earlier'}, about='earlier', why='First view.')
+    visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'}, 'cast': cast, 'wanted': [], 'moments': moments}
     store.save(pdir, visual, base_rev=None)
     class FakeAgent:
         def run(self, ws, *, check, **kwargs):
@@ -45,9 +57,14 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
             doc['moments'][0]['about'] = None
             doc['moments'][0]['why'] = 'Đã sửa.'
             if missing:
+                if earlier:
+                    doc['cast'][0]['shown_by'] = []
                 doc['cast'].append({'id': 'city', 'kind': 'idea', 'name': 'City', 'also': [], 'strip': False, 'sub': '', 'shown_by': []})
                 doc['wanted'].append({'id': 'w1', 'subject': 'city', 'kind': 'place', 'search': 'old city', 'alt': [], 'period': 'then', 'status': 'open', 'picture': None, 'tried': []})
                 doc['moments'][1]['show'] = {'want': 'w1', 'else': {'whole': True}}
+                doc['moments'][1].update(about='city', move='push', why='New view.')
+                if not earlier:
+                    doc['moments'][1]['id'] = 'new_moment'
             (ws / 'out/visual.json').write_text(json.dumps(doc), encoding='utf-8')
             assert check(2) is None
             return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
@@ -74,11 +91,24 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
     assert store.load(pdir)['moments'][0]['why'] == 'Đã sửa.'
     assert composed == ['explicit']
     if missing:
-        assert store.load(pdir)['wanted'][0]['status'] == ('found' if missing == 'found' else 'none')
-        if missing == 'found':
-            assert store.load(pdir)['wanted'][0]['picture']
+        saved = store.load(pdir)
+        final = saved['moments'][1]
+        if earlier and missing != 'found':
+            assert final == moments[1]
+            assert saved['cast'][0]['shown_by'] == [{'picture': 'earlier'}]
+            assert saved['wanted'] == []
+            assert 'm1' not in result['result']['missing_moments']
+            assert 'old city' in result['result']['kept_pictures'][0]['note']
+            assert 'giữ hình trước đó' in result['result']['kept_pictures'][0]['note']
         else:
+            assert final['show'] == {'want': 'w1', 'else': {'whole': True}}
+            assert saved['wanted'][0]['status'] == ('found' if missing == 'found' else 'none')
+        if missing == 'found':
+            assert saved['wanted'][0]['picture'] != 'earlier'
+        elif not earlier:
             assert 'old city' in result['result']['missing'][0]
+            from bti.visual.helpers import resolve_want
+            assert resolve_want(final['show'], {'w1': saved['wanted'][0]}) == {'whole': True}
     assert list((pdir / 'history').glob('visual_*.json'))
 
 

@@ -7,6 +7,7 @@
      "outcome": null | ..., "reason": ..., "sentence": ..., "result": {...the run's result...}}
 
 A run that is still going has `ended` null. A run whose process died (a restart) keeps `ended` null for ever: `list_runs` reports it from the state of its job.
+Steps whose jobs report web search usage also record `web_searches`.
 Writing never makes a deleted project folder again (the run goes on and ends with the project gone). The newest KEEP runs are kept.
 """
 from __future__ import annotations

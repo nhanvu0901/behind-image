@@ -31,25 +31,43 @@ def test_application_exposes_visual_action_routes(tmp_path, monkeypatch, endpoin
     assert client.post('/api/projects/p1/visual/' + endpoint, json=body).status_code == 200
 
 
-def test_automatic_visual_review_disables_paid_search(tmp_path, monkeypatch):
+@pytest.mark.parametrize('web_on', [True, False])
+def test_automatic_visual_review_repairs_share_owners_web_budget(tmp_path, monkeypatch, web_on):
     from types import SimpleNamespace
     from bti.visual import review, store
-    from bti.draft import run
-    from bti.picks.auto import session
+    from bti.draft import review as legacy, run
+    from bti.picks import websettings
+    from bti.picks.auto import search, session
     p = tmp_path / 'p1'; p.mkdir()
     (p / 'storyboard.json').write_text('{}', encoding='utf-8')
-    monkeypatch.setattr(store, 'load', lambda p: {'moments': []})
+    monkeypatch.setattr(store, 'load', lambda p: {'moments': [{'id': 'm1'}]})
     monkeypatch.setattr(run, '_resolve', lambda *a: SimpleNamespace(model='fake', public=lambda: {}))
     monkeypatch.setattr(run, 'other_agent_job', lambda *a, **k: None)
     monkeypatch.setattr(session, 'check_installed', lambda *a: None)
-    captured = {}
-    monkeypatch.setattr(review, 'run_job', lambda *a, **kw: captured.update(kw))
+    monkeypatch.setattr(websettings, 'for_run', lambda: {'on': web_on, 'max': 1})
+    budgets = []
+    monkeypatch.setattr('bti.engine.api.open_project', lambda d: SimpleNamespace(
+        resolve=lambda: {'shots': [{'id': 's1', 'version': len(budgets)}]}))
+    monkeypatch.setattr(review, '_rows', lambda *a: [{'id': 's1', 'moment': 'm1'}])
+    monkeypatch.setattr(legacy, 'save_report', lambda *a: None)
+    monkeypatch.setattr('bti.output.hooks.notify', lambda *a, **k: None)
+    queries = []
+    monkeypatch.setattr(search, 'default_web_search', lambda p, q, n: queries.append(q) or {'items': []})
+    def fake_edit(*args, web_budget, **kwargs):
+        budgets.append(web_budget)
+        search.web_ask(p, {}, search.new_state(), web_budget, 'replacement', ask_take=lambda *a: None,
+                       clock=lambda: 0, skipped={})
+        return {}
+    def review_round(ids, directory):
+        return {'shots': [{'id': 's1', 'problems': [{'code': 'picture_mismatch', 'detail': 'wrong subject'}]}]}
+    ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *a: None)
     class Manager:
         def start(self, **kwargs):
-            kwargs['parts'][0].run(None)
-            return {'id': 'job'}
-    review.start('p1', p, manager=Manager(), run_ok=True)
-    assert captured['web'] == {'on': False, 'max': 0}
+            return kwargs['parts'][0].run(ctx)
+    result = review.start('p1', p, manager=Manager(), run_ok=True, review_round=review_round, edit_fn=fake_edit)
+    assert len(budgets) == 2 and budgets[0] is budgets[1]
+    assert queries == (['replacement'] if web_on else [])
+    assert result['web'] == {'on': web_on, 'max': 1, 'searches': len(queries), 'stopped': None}
 
 
 def test_visual_review_uses_review_step_and_keeps_edit_on_picks(tmp_path, monkeypatch):
