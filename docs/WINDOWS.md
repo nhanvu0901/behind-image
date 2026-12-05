@@ -97,6 +97,8 @@ Runs Python tests in an isolated, private copy of the repository on the Windows 
 - Not installed anywhere on purpose: torch, chatterbox (voice uses the comic repo's `.venv-chatterbox` by file path, see `R7_build_facts.md` E4).
 - Tools on PATH (system, unchanged): ffmpeg/ffprobe 8.1 full build, git 2.53, Python 3.12 and 3.14 under `C:\Users\ADMIN\AppData\Local\Programs\Python\`.
 
+Final exports use the optional per-platform `encoder` in `config/server.json`, alongside `ffmpeg` and `render_threads`. Set it to `x264` to use software encoding. With `amf` or no setting, the exporter checks that FFmpeg lists `h264_amf` and can encode one frame, then caches the result for the process. It logs a failed check once per export and uses x264. If AMF fails during a render, the export retries the part with x264 and uses only x264 parts for that video. The part cache keys include the encoder, and `export.json` records the encoder and any fallback.
+
 ### pip freeze, `.venv` (Python 3.14.0)
 ```
 annotated-doc==0.0.6

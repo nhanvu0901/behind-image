@@ -33,3 +33,14 @@ class RenderError(DataError):
         super().__init__(message, what="render")
         self.shot, self.overlay, self.technique, self.path = shot, overlay, technique, path
         self.asset = asset              # the asset key when the failure is about one asset's file (or an undefined key)
+
+
+AMF_FAILED_EXIT = 3
+
+
+class EncodeError(RuntimeError):
+    """FFmpeg failed while consuming rendered frames or writing the video."""
+
+    def __init__(self, encoder: str, returncode: int):
+        super().__init__("ffmpeg failed with exit code %d (%s)" % (returncode, encoder))
+        self.encoder = encoder

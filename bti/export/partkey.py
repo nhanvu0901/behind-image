@@ -1,7 +1,7 @@
 """Content-based cache keys for export render parts.
 
 A part's key hashes everything the engine reads to draw frames in [spec.f0, spec.f1) and nothing else:
-- the engine render version (`bti.engine.RENDER_VERSION`), style bundle signature (style.json, techniques.json + patches, font/serif signatures, geo files), output width, fps, quality, and exact frame range [f0, f1)
+- the engine render version (`bti.engine.RENDER_VERSION`), style bundle signature (style.json, techniques.json + patches, font/serif signatures, geo files), output width, fps, quality, encoder, and exact frame range [f0, f1)
 - every shot active in [f0, f1) (by Scene.shot_index semantics), plus the preceding shot when an active transition_in overlaps f0
 - each included shot's resolved span [t0, t1], technique, slots, visual params, active transition_in, and overlapping overlays
 - word start times (`timing["words"][w]["s"]`) for every word anchor referenced by those shots or the next shot/end boundary
@@ -22,7 +22,7 @@ from typing import Any
 
 from bti.export.plan import PartSpec
 
-KEY_SCHEMA_VERSION = 2
+KEY_SCHEMA_VERSION = 3
 SMALL_FILE_HASH_LIMIT = 2 * 1024 * 1024
 EDGE_CHUNK_BYTES = 64 * 1024
 
@@ -306,6 +306,7 @@ def part_key_payload(
     timing: dict | None = None,
     width: int = 1920,
     quality: str = "final",
+    encoder: str = "x264",
     style_sig: str | None = None,
     engine_version: int | None = None,
     style_root: Path | None = None,
@@ -421,6 +422,7 @@ def part_key_payload(
         "range": [spec.f0, spec.f1, spec.fps],
         "width": int(width),
         "quality": str(quality),
+        "encoder": encoder,
         "shots": shot_entries,
         "assets": assets_out,
         "word_times": word_times,
@@ -442,6 +444,7 @@ def part_key(
     timing: dict | None = None,
     width: int = 1920,
     quality: str = "final",
+    encoder: str = "x264",
     resolved_sb: dict | None = None,
     style_sig: str | None = None,
     engine_version: int | None = None,
@@ -456,6 +459,7 @@ def part_key(
         timing=timing,
         width=width,
         quality=quality,
+        encoder=encoder,
         style_sig=style_sig,
         engine_version=engine_version,
         style_root=style_root,
@@ -471,6 +475,7 @@ def part_keys(
     *,
     width: int = 1920,
     quality: str = "final",
+    encoder: str = "x264",
     engine_version: int | None = None,
     style_root: Path | None = None,
 ) -> list[str]:
@@ -487,6 +492,7 @@ def part_keys(
             timing=timing,
             width=width,
             quality=quality,
+            encoder=encoder,
             resolved_sb=rsb,
             style_sig=ssig,
             engine_version=ever,
