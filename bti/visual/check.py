@@ -33,6 +33,39 @@ def read_plan_regions(root: Path) -> dict:
     return regions
 
 
+def removable_plan_regions(regions, visual, storyboard, agent_regions, *, timing_lines, names, beats):
+    """Find unused agent regions while preserving legacy picks on current lines."""
+    from bti.visual.regions import _strings, cleanup_names
+
+    removable = cleanup_names(regions, visual, storyboard, agent_regions)
+    legacy_names = [n for n in names if isinstance(n, dict) and n.get('line') in timing_lines]
+    removable -= set(_strings(legacy_names))
+    moments = visual.get('moments', []) if isinstance(visual, dict) else []
+    new_lines = {m.get('line') for m in moments if isinstance(m, dict)} if isinstance(moments, list) else set()
+    for bid, beat in beats.items():
+        if bid in timing_lines and bid not in new_lines:
+            removable -= set(_strings(beat))
+    return removable
+
+
+def require_valid(doc: dict, timing: dict, picks: dict, **kwargs) -> None:
+    """Validate the final picks and keep the findings if saving must stop."""
+    from bti.longjob import PartError
+
+    issues = validate(doc, timing, picks, **kwargs)
+    errors = [issue for issue in issues if issue.get('level') != 'review']
+    if errors:
+        detail = '\n'.join(
+            f"{issue['rule']} {issue['moment'] or '-'} " + ' '.join(issue['message'].splitlines())
+            for issue in errors[:10]
+        )
+        raise PartError(
+            'validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.',
+            detail=detail, fix='Correct the listed visual script issues before retrying.', retry='after_fix',
+            result={'issues': issues},
+        )
+
+
 def run_check(root: Path, *, mark_scope: set[str] | None = None) -> dict:
     root = Path(root)
     try:
@@ -86,31 +119,36 @@ def run_check(root: Path, *, mark_scope: set[str] | None = None) -> dict:
         timing = json.loads((root / 'inputs/timing.json').read_text(encoding='utf-8'))
         picks = json.loads((root / 'inputs/picks.json').read_text(encoding='utf-8'))
         regions = read_plan_regions(root)
-        if regions:
-            main = picks['assets'][picks['main_asset']]
+        if regions or (context_data.get('agent_regions') and 'repair_regions' not in context_data):
             from bti.picks.doc import MAX_REGIONS
-            existing = main.setdefault('regions', {})
-            if context_data.get('repair_regions'):
+            from bti.picks.auto.write import region_ops
+
+            main_key = picks['main_asset']
+            main = picks['assets'][main_key]
+            existing = main.get('regions') or {}
+            if 'repair_regions' in context_data:
                 if existing.keys() & regions.keys():
                     raise ValueError('Use a new region name; regions already on the painting cannot be changed in a repair.')
                 removable = set()
             else:
-                from bti.visual.regions import cleanup_names
-                removable = cleanup_names(existing, doc, context_data.get('storyboard'), context_data.get('agent_regions', []))
-                from bti.visual.regions import _strings
                 timing_lines = {b.get('id') for b in (timing.get('beats') or []) if isinstance(b, dict) and isinstance(b.get('id'), str)}
-                legacy_names = [n for n in context_data.get('legacy_names', []) if not timing_lines or (isinstance(n, dict) and n.get('line') in timing_lines)]
-                removable -= set(_strings(legacy_names))
-                moments = doc.get('moments', []) if isinstance(doc, dict) else []
-                lines = {m.get('line') for m in moments if isinstance(m, dict)} if isinstance(moments, list) else set()
-                for bid, beat in context_data.get('old_beats', {}).items():
-                    if (not timing_lines or bid in timing_lines) and bid not in lines:
-                        removable -= set(_strings(beat))
-            kept = len(existing) - len(removable)
-            new = len(set(regions) - (set(existing) - removable))
+                removable = removable_plan_regions(
+                    existing, doc, context_data.get('storyboard'), context_data.get('agent_regions', []),
+                    timing_lines=timing_lines, names=context_data.get('legacy_names', []),
+                    beats=context_data.get('old_beats', {}),
+                )
+            surviving = {name: region for name, region in existing.items() if name not in removable}
+            kept = len(surviving)
+            new = len(regions.keys() - surviving.keys())
             if kept + new > MAX_REGIONS:
                 raise ValueError(f'{kept} kept regions + {new} new regions exceeds {MAX_REGIONS}; reuse existing regions.')
-            existing.update(regions)
+            main['regions'] = surviving
+            if regions:
+                additions, names, _ = region_ops(main_key, main, regions, int(main['width']), int(main['height']))
+                for name, final_name in names.items():
+                    if final_name != name:
+                        raise ValueError(f'{name}: use a free region name and a box inside the painted area.')
+                surviving.update((op['region'], op) for op in additions)
         facts_file = root / 'inputs/facts.json'
         facts = json.loads(facts_file.read_text(encoding='utf-8')) if facts_file.is_file() else None
         sources = root / 'inputs/sources.md'

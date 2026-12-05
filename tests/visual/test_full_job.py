@@ -363,3 +363,184 @@ def test_visual_plan_removes_old_narration_lines_first_and_undoes_in_one_batch(t
     assert restored['subjects'] == old_picks_snapshot['subjects']
     assert restored['names'] == old_picks_snapshot['names']
     assert 'OLD_REG' in restored['assets']['A']['regions']
+
+
+def _personpoint_project(tmp_path):
+    from bti.longjob import LongJobManager
+    from bti.picks import context
+
+    root = tmp_path / 'projects'
+    root.mkdir()
+    pdir = make_auto_project(root)
+    beats = [{'id': line_id, 'w0': i * 2, 'w1': i * 2 + 2}
+             for i, line_id in enumerate(context.narration_view(pdir)['beat_ids'])]
+    words = [{'w': word, 's': i * 2, 'e': (i + 1) * 2}
+             for i, word in enumerate(['The', 'head.'] * len(beats))]
+    (pdir / 'timing.json').write_text(json.dumps({'words': words, 'beats': beats}), encoding='utf-8')
+    visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'},
+              'cast': [], 'wanted': [], 'moments': [
+                  {'id': f'm{i}', 'line': b['id'], 'w0': b['w0'], 'w1': b['w1'],
+                   'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole',
+                   'say': [], 'why': 'Toàn cảnh.'}
+                  for i, b in enumerate(beats)
+              ]}
+    manager = LongJobManager()
+    manager.configure(projects_root=root)
+    return pdir, visual, manager
+
+
+@pytest.mark.parametrize('tightening_changes_verdict', [False, True], ids=['same-regions', 'tightened-bust'])
+def test_plan_and_write_check_person_points(tmp_path, monkeypatch, tightening_changes_verdict):
+    from bti.draft.guard import Guard
+    from bti.picks.auto import session, tighten
+    from bti.visual import check, job, store
+
+    pdir, visual, manager = _personpoint_project(tmp_path)
+    visual['cast'] = [{'id': 'person', 'kind': 'person', 'name': 'The sitter', 'also': [], 'strip': False,
+                       'sub': '', 'shown_by': [{'region': 'BUST'}]}]
+    moment = visual['moments'][1]
+    moment['say'] = [{'point': [{'region': 'HEAD', 'word': moment['w0'] + 1}]}]
+    rough = {'BUST': {'box': [.1, .1, .9, .8], 'what': 'the sitter'},
+             'HEAD': {'box': [.4, .25, .6, .45] if tightening_changes_verdict else [.25, .14, .75, .65],
+                      'what': 'head'}}
+    person_error = f"{moment['id']}: do not point at person region HEAD."
+    plan_issues, write_issues = [], []
+    run_check, validate = check.run_check, check.validate
+
+    def record_plan_check(workspace):
+        report = run_check(workspace)
+        if (workspace / 'out/visual.json').is_file():
+            plan_issues[:] = report['issues']
+            # Let the write part independently validate the same disallowed script.
+            if not tightening_changes_verdict:
+                return {'ok': True, 'issues': []}
+        return report
+
+    def record_write_check(script, timing, picks, **kwargs):
+        issues = validate(script, timing, picks, **kwargs)
+        write_issues[:] = issues
+        return issues
+
+    class Agent:
+        def run(self, ws, *, check, **kwargs):
+            context = json.loads((ws / 'inputs/context.json').read_text(encoding='utf-8'))
+            if context['mode'] == 'plan':
+                visual['made_from'] = context['made_from']
+                (ws / 'out/visual.json').write_text(json.dumps(visual), encoding='utf-8')
+                (ws / 'out/regions.json').write_text(json.dumps(rough), encoding='utf-8')
+            else:
+                (ws / 'out/choice.json').write_text('{}', encoding='utf-8')
+                config = json.loads((ws / 'tighten/inputs/context.json').read_text(encoding='utf-8'))
+                rows = []
+                for name, geom in config['tighten']['cutouts'].items():
+                    bounds = [416, 238, 884, 638] if tightening_changes_verdict and name == 'BUST' else geom['rough_px']
+                    box = tighten.stored_to_cutout(bounds, geom)
+                    rows.append({'name': name, 'action': 'tight', 'box': box, 'confirmed': False,
+                                 'thing': 'painted head' if name == 'HEAD' else 'the sitter'})
+                answer = ws / 'out/tighten.json'
+                answer.write_text(json.dumps({'schema': 'bti.picks.tighten/1', 'regions': rows}), encoding='utf-8')
+                assert check(1)
+                for row in rows:
+                    row['confirmed'] = True
+                answer.write_text(json.dumps({'schema': 'bti.picks.tighten/1', 'regions': rows}), encoding='utf-8')
+            problems = check(2)
+            assert problems is None, problems
+            return SimpleNamespace(status='ok', steps=2, turns=2, repairs=0, elapsed=0)
+
+    monkeypatch.setattr(check, 'run_check', record_plan_check)
+    monkeypatch.setattr(check, 'validate', record_write_check)
+    monkeypatch.setattr(session, 'agent_module', lambda _: Agent())
+    monkeypatch.setattr(session, 'check_installed', lambda _: None)
+    rec = job.start(pdir.name, pdir, manager=manager, web={'on': False},
+                    guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable)
+    result = manager.wait(rec['id'], 60)
+    assert result['state'] == 'error' and result['error_code'] == 'validation_failed', result['error']
+    assert [r['key'] for r in result['parts'] if r['state'] == 'error'] == ['write']
+    assert any(i['message'] == person_error for i in write_issues)
+    if tightening_changes_verdict:
+        assert not any(i.get('level') != 'review' for i in plan_issues)
+    else:
+        assert [(i['rule'], i.get('code')) for i in plan_issues] == [(i['rule'], i.get('code')) for i in write_issues]
+    assert f"V8 {moment['id']} {person_error}" in result.get('detail', '')
+    assert result['result']['issues'] == write_issues
+    assert store.load(pdir) is None
+
+
+def test_edit_write_reports_all_issues_and_limits_detail_to_ten_lines(tmp_path, monkeypatch, capsys):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from bti.cli.main import main
+    from bti.cli.transport import Reply
+    from bti.draft.guard import Guard
+    from bti.longjob.api import make_router
+    from bti.picks import doc
+    from bti.picks.auto import session
+    from bti.visual import edit, job, store
+
+    pdir, visual, manager = _personpoint_project(tmp_path)
+    picks = doc.load(pdir)
+    picks['assets']['A']['regions']['RIVER'] = {'x': 50, 'y': 50, 'rx': 20, 'ry': 20}
+    with doc.Held(pdir):
+        doc.save(pdir, picks)
+    visual['cast'] = [
+        {'id': f'thing{i}', 'kind': 'thing', 'name': f'Thing {i}', 'also': [], 'strip': False,
+         'sub': '', 'shown_by': [{'region': 'RIVER'}]} for i in range(11)
+    ]
+    store.save(pdir, visual, base_rev=None, compose=False)
+
+    class Agent:
+        def run(self, ws, *, check, **kwargs):
+            edited = json.loads((ws / 'inputs/visual.json').read_text(encoding='utf-8'))
+            edited['moments'][0]['why'] = 'Đã sửa.'
+            (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
+            problems = check(1)
+            assert problems is None, problems
+            return SimpleNamespace(status='ok', steps=1, turns=1, repairs=0, elapsed=0)
+
+    apply_maps = job.apply_maps
+
+    def remove_region_before_final_read(script, maps):
+        # Simulate someone changing the picks after the workspace check.
+        with doc.Held(pdir):
+            current = doc.load(pdir)
+            del current['assets']['A']['regions']['RIVER']
+            doc.save(pdir, current)
+        return apply_maps(script, maps)
+
+    monkeypatch.setattr(session, 'agent_module', lambda _: Agent())
+    monkeypatch.setattr(session, 'check_installed', lambda _: None)
+    monkeypatch.setattr(job, 'apply_maps', remove_region_before_final_read)
+    rec = edit.start(pdir.name, pdir, instruction='Sửa', scope={'moments': ['m0']}, manager=manager,
+                     guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable)
+    manager.wait(rec['id'], 60)
+    app = FastAPI()
+    app.include_router(make_router(manager))
+    client = TestClient(app)
+
+    def request(method, path, body, timeout):
+        response = client.request(method, path, json=body)
+        return Reply(response.status_code, response.json())
+
+    transport = SimpleNamespace(request=request)
+    args = ['job', rec['id']]
+    assert main(args + ['--json'], transport=transport, env={}) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['state'] == 'error' and result['error_code'] == 'validation_failed', result['error']
+    assert result['code'] == 'validation_failed'
+    assert result['error'] == 'Kịch bản hình không hợp lệ sau khi tìm hình.'
+    detail = result.get('detail', '').splitlines()
+    assert len(detail) == 10
+    assert detail[0].startswith('V3 - thing0:')
+    assert detail[-1].startswith('V3 - thing9:')
+    issues = result['result']['issues']
+    assert [i['subject'] for i in issues if i.get('level') != 'review'] == [f'thing{i}' for i in range(11)]
+    assert result['retry'] == 'after_fix' and result['fix']
+    assert main(args, transport=transport, env={}) == 0
+    output = capsys.readouterr().out
+    assert detail[0] in output and detail[-1] in output and result['fix'] in output
+    assert main(args + ['--wait', '--json'], transport=transport, env={}) == 4
+    refusal = json.loads(capsys.readouterr().out)
+    assert all(refusal[key] == result[key] for key in ('code', 'detail', 'fix', 'retry'))
+    assert refusal['job']['result']['issues'] == issues
+    assert store.load(pdir) == visual

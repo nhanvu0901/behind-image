@@ -389,10 +389,9 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     simulated = deepcopy(picks)
     for op in region_ops:
         simulated['assets'][key].setdefault('regions', {})[op['region']] = op
-    if any(i.get('level') != 'review' for i in check.validate(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
-                                                                     sources=(ws / 'inputs/sources.md').read_text(encoding='utf-8'),
-                                                                     mark_scope=changed_marks(before, visual))):
-        raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
+    check.require_valid(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
+                        sources=(ws / 'inputs/sources.md').read_text(encoding='utf-8'),
+                        mark_scope=changed_marks(before, visual))
     operations = projection.operations(projection.project(visual, timing, key))
     note = 'Agent sửa kịch bản hình: chọn hình theo đoạn'
     if region_ops and len(region_ops) + len(operations) <= 200:

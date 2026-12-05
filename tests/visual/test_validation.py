@@ -271,7 +271,7 @@ def test_point_inside_person_region_is_person_but_partial_overlap_is_not():
     doc['cast'][0].update(kind='person', shown_by=[{'region': 'BODY'}])
     doc['moments'][0]['say'] = [{'point': [{'region': 'DETAIL', 'word': 1}]}]
     regions = {'BODY': {'x': 50, 'y': 50, 'rx': 25, 'ry': 25},
-               'DETAIL': {'x': 50, 'y': 50, 'rx': 5, 'ry': 5}}
+               'DETAIL': {'x': 50, 'y': 50, 'rx': 15, 'ry': 15}}
     picks = {'main_asset': 'A', 'assets': {'A': {'regions': regions}}}
     errors = [i for i in validate(doc, timing(), picks) if i['rule'] == 'V8' and i.get('level') != 'review']
     assert any('person region' in i['message'] for i in errors)
@@ -428,8 +428,9 @@ def test_cold_open_refuses_detail_crops_and_allows_figures_or_whole(tmp_path):
         (tmp_path / path).write_text(json.dumps(obj), encoding='utf-8')
     report = run_check(tmp_path)
     assert not report['ok'] and any(i.get('code') == 'opening_close_view' for i in report['issues'])
+    # Leave room for the odd-height image's pixel rounding above the quarter-area floor.
     (tmp_path / 'out/regions.json').write_text(
-        json.dumps({'NEW_DETAIL': {'box': [0.25, 0.25, 0.75, 0.75], 'what': 'A whole figure'}}), encoding='utf-8')
+        json.dumps({'NEW_DETAIL': {'box': [0.25, 0.25, 0.76, 0.76], 'what': 'A whole figure'}}), encoding='utf-8')
     assert run_check(tmp_path)['ok']
 
 
@@ -484,15 +485,16 @@ def test_v8_treats_region_names_with_same_box_identically_and_protects_cast_head
     regions = {
         'WOMAN_HEAD': {'x': 50, 'y': 20, 'rx': 10, 'ry': 10},
         'HAT_PIN': {'x': 50, 'y': 20, 'rx': 4, 'ry': 4},
+        'FACE_DETAIL': {'x': 50, 'y': 20, 'rx': 5, 'ry': 5},
         'woman_hand': {'x': 50, 'y': 70, 'rx': 5, 'ry': 5},
         'FINGERS_REST': {'x': 50, 'y': 70, 'rx': 5, 'ry': 5},
     }
     picks = {'main_asset': 'A', 'assets': {'A': {'regions': regions}}}
-    for region_name in ('woman_hand', 'FINGERS_REST'):
+    for region_name in ('woman_hand', 'FINGERS_REST', 'HAT_PIN'):
         doc['moments'][0]['say'] = [{'point': [{'region': region_name, 'word': 1}]}]
         errors = [i for i in validate(doc, timing(), picks) if i['rule'] == 'V8' and i.get('level') != 'review']
         assert not any('person region' in i['message'] for i in errors)
-    doc['moments'][0]['say'] = [{'point': [{'region': 'HAT_PIN', 'word': 1}]}]
+    doc['moments'][0]['say'] = [{'point': [{'region': 'FACE_DETAIL', 'word': 1}]}]
     errors = [i for i in validate(doc, timing(), picks) if i['rule'] == 'V8' and i.get('level') != 'review']
     assert any('person region' in i['message'] for i in errors)
 

@@ -352,11 +352,14 @@ def finish_job(ctx: Ctx, jid: str, job: dict) -> int:
     if code == X.DONE:
         return ctx.success(job, R.job_end_lines(job))
     err_code = str(job.get("error_code") or job.get("error_kind") or job.get("state"))
-    return ctx.fail(code, err_code, R.detail_text(job.get("error")) or "The job ended as %s." % job.get("state"),
-                    fix=_job_fix(job), retry="later" if code == X.BUSY else None, job=job)
+    detail = R.detail_text(job.get("detail") or job.get("error")) or "The job ended as %s." % job.get("state")
+    return ctx.fail(code, err_code, detail, fix=_job_fix(job),
+                    retry=job.get("retry") or ("later" if code == X.BUSY else None), job=job)
 
 
 def _job_fix(job: dict) -> str:
+    if job.get("fix"):
+        return job["fix"]
     if job.get("error_code") == "voice_assemble_failed":
         detail = str(job.get("error") or "")
         if "true peak" in detail:

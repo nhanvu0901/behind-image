@@ -114,7 +114,9 @@ def test_plan_count_excludes_unused_proven_agent_regions(tmp_path):
     (tmp_path / 'inputs/timing.json').write_text(json.dumps(timing()))
     existing = {f'R{i}': {} for i in range(80)}
     existing['RIVER'] = existing.pop('R0')
-    (tmp_path / 'inputs/picks.json').write_text(json.dumps({'main_asset': 'A', 'assets': {'A': {'regions': existing}}}))
+    (tmp_path / 'inputs/picks.json').write_text(json.dumps({
+        'main_asset': 'A', 'assets': {'A': {'width': 100, 'height': 100, 'regions': existing}},
+    }))
     (tmp_path / 'inputs/context.json').write_text(json.dumps({'agent_regions': ['R1']}))
     (tmp_path / 'out/visual.json').write_text(json.dumps(valid()))
     (tmp_path / 'out/regions.json').write_text(json.dumps({'NEW': {'box': [.1, .1, .2, .2], 'what': 'a detail'}}))

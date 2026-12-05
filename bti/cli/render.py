@@ -311,6 +311,11 @@ def job_end_lines(job: dict) -> list[str]:
     code = job.get("error_code") or job.get("error_kind")
     if err or code:
         out.append("  error%s: %s" % (" (%s)" % code if code else "", detail_text(err)))
+    if job.get("detail"):
+        out.append("  detail:")
+        out.extend("    " + line for line in detail_text(job["detail"]).splitlines())
+    if job.get("fix"):
+        out.append("  fix: " + job["fix"])
     return out
 
 
