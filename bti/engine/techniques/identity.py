@@ -1057,6 +1057,39 @@ def _composite_slide_up(frame, layer, progress, fade_out=1.0, travel_px=22.0):
 REST_MIN_RY_PCT = 12.0   # phone-readable rest-spot vertical radius floor (% H; yields ~11% H visible half-light radius)
 REST_MIN_RX_PCT = 10.5   # paired horizontal radius floor (% W; preserves oval lamp pool)
 
+def _brand_text_clear(line, boxes, shift):
+    x0, y0, x1, y1 = line
+    return not any(x0 < bx1 and bx0 < x1 and y0 + shift < by1 and by0 < y1 + shift
+                   for bx0, by0, bx1, by1 in boxes)
+
+
+def _brand_text_offset(lines, boxes, height):
+    """Keep the designed block, or find the nearest safe move below, then above."""
+    if not lines:
+        return 0
+    lo = math.ceil(0.05 * height - min(r[1] for r in lines))
+    hi = math.floor(0.95 * height - max(r[3] for r in lines))
+    for candidates in (range(max(lo, 0), hi + 1), range(min(hi, -1), lo - 1, -1)):
+        for shift in candidates:
+            if all(_brand_text_clear(rect, boxes, shift) for rect in lines):
+                return shift
+    return None
+
+
+def _brand_ink_bounds(layer):
+    if layer is None:
+        return None
+    rows, cols = np.nonzero(layer.a.reshape(layer.a.shape[:2]) > 0)
+    if len(rows):
+        return (layer.x0 + cols.min(), layer.y0 + rows.min(), layer.x0 + cols.max() + 1, layer.y0 + rows.max() + 1)
+    return None
+
+
+def _brand_region_radii(rx, ry, scale, feather):
+    """An elliptical beam covers the subject's corners at half light or brighter."""
+    radius = math.sqrt(2.0) * max(1.0, scale) / (1.0 - feather / 2.0)
+    return rx * radius, ry * radius
+
 
 @technique("ID-BRAND-04", "base")
 class BrandRakingSweep(_IdBase):
@@ -1112,6 +1145,8 @@ class BrandRakingSweep(_IdBase):
     def _region_screen(self, view):
         rx_src, ry_src, rrx, rry = self._resolve_region(view.img)
         sx, sy = view.to_screen(rx_src, ry_src)
+        if self.whole_painting:
+            return sx, sy, rrx * view.z, rry * view.z
         W, H = self.ctx.w, self.ctx.h
         vx0, vy0, vx1, vy1 = self._paint_rect_visible(view)
         lo_x, hi_x = max(vx0, 0.10 * W), min(vx1, 0.90 * W)
@@ -1125,10 +1160,29 @@ class BrandRakingSweep(_IdBase):
         sry = min(max(rry * view.z * 1.55 * scale, min_ry), 0.185 * H)
         return sx, sy, srx, sry
 
+    def _text_exclusions(self, start, end):
+        from bti.engine.viewchecks import region_point_box
+
+        asset = self.ctx.asset(self.key) or {}
+        regions = asset.get("regions") or {}
+        boxes = [region_point_box(regions.get(name)) for name in self.p["face_regions"]]
+        x, y, rx, ry = self._resolve_region(start.img)
+        boxes.append((x - rx, y - ry, x + rx, y - ry / 3.0))
+        exclusions = []
+        for box in boxes:
+            if box is None:
+                continue
+            lt0, lt1 = start.to_screen(*box[:2]), end.to_screen(*box[:2])
+            rb0, rb1 = start.to_screen(*box[2:]), end.to_screen(*box[2:])
+            exclusions.append((min(lt0[0], lt1[0]), min(lt0[1], lt1[1]),
+                               max(rb0[0], rb1[0]), max(rb0[1], rb1[1])))
+        return exclusions
+
     def __init__(self, tid, shot, ctx):
         super().__init__(tid, shot, ctx)
         p = self.p
         self.variant = str(p.get("variant") or "B")
+        self.whole_painting = p.get("face_regions") is not None
         self.band = Band(ctx.w, ctx.h, p["band_width_pct"], p["feather"], p["angle_deg"], p["direction"])
 
         # Compute rest-time screen bounding box once so all three texts stay visible (name dimmed) and clear of [r_top, r_bot].
@@ -1142,7 +1196,9 @@ class BrandRakingSweep(_IdBase):
         self.rest_box_pct = (r_top, r_bot)
 
         self.fade_name_at_rest = False
-        if r_top >= 17.5 and r_bot <= 73.0:
+        if self.whole_painting:
+            name_y, title_y, sub_y = (20.0, 60.0, 68.5)
+        elif r_top >= 17.5 and r_bot <= 73.0:
             name_y = min(21.0, max(10.5, r_top - 7.8))
             title_y = max(60.0, r_bot + 6.8)
             sub_y = min(87.5, title_y + 8.5)
@@ -1156,19 +1212,34 @@ class BrandRakingSweep(_IdBase):
             title_y = sub_y - 8.5
             name_y = max(10.5, min(21.0, title_y - 12.5))
 
-        self.name_y_pct = name_y
-        self.title_y_pct = title_y
-        self.sub_y_pct = sub_y
         name = p["text"].upper() if isinstance(p["text"], str) else ""
         title = p["title"].strip() if isinstance(p["title"], str) else ""
         sub = p["subtitle"].strip().upper() if isinstance(p["subtitle"], str) else ""
 
-        self.name_cut = _cut_ink_layer(ctx, name, "eb_medium", float(p["cap_pct"]), float(p["tracking_pct"]),
-                                       name_y, shadow=bool(p["shadow"]))
-        self.title_layer = _raking_ink_layer(ctx, title, "eb_italic", float(p["title_cap_pct"]), 0.0,
-                                             title_y, max_w_pct=TITLE_MAX_W_PCT, shadow=bool(p["shadow"]), kern=True)
-        self.sub_layer = _raking_ink_layer(ctx, sub, "eb_regular", float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]),
-                                           sub_y, max_w_pct=TITLE_MAX_W_PCT, shadow=bool(p["shadow"]), kern=False)
+        def layers(offset):
+            return (
+                _cut_ink_layer(ctx, name, "eb_medium", float(p["cap_pct"]), float(p["tracking_pct"]),
+                               name_y + offset, shadow=bool(p["shadow"])),
+                _raking_ink_layer(ctx, title, "eb_italic", float(p["title_cap_pct"]), 0.0,
+                                  title_y + offset, max_w_pct=TITLE_MAX_W_PCT, shadow=bool(p["shadow"]), kern=True),
+                _raking_ink_layer(ctx, sub, "eb_regular", float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]),
+                                  sub_y + offset, max_w_pct=TITLE_MAX_W_PCT, shadow=bool(p["shadow"]), kern=False),
+            )
+
+        text_layers = layers(0)
+        offset = 0
+        if self.whole_painting:
+            boxes = self._text_exclusions(self.view(self.t0), self.view(self.t1))
+            bounds = [_brand_ink_bounds(layer) for layer in text_layers]
+            shift = _brand_text_offset([r for r in bounds if r is not None], boxes, ctx.h)
+            if shift is None:
+                text_layers = tuple(layer if rect is not None and _brand_text_clear(rect, boxes, 0) else None
+                                    for layer, rect in zip(text_layers, bounds))
+            elif shift:
+                offset = 100.0 * shift / ctx.h
+                text_layers = layers(offset)
+        self.name_y_pct, self.title_y_pct, self.sub_y_pct = (name_y + offset, title_y + offset, sub_y + offset)
+        self.name_cut, self.title_layer, self.sub_layer = text_layers
 
     def _apply_surface(self, f, view, gain_q, warm_q, rel_q, az_rad, el_rad, matte_gain=None):
         """Apply lamp gain, warm tint, and grazing surface relief inside the painted surface only, keeping the matte neutral."""
@@ -1274,7 +1345,11 @@ class BrandRakingSweep(_IdBase):
             p_rest = ss01(u, 0.34, 0.16)
             p_open = ss01(u, 0.80, 0.18)
 
-            pool = _tilted_pool(xs, ys, rx_s, ry_s, srx * 1.15, sry * 1.25, angle_deg, 0.55)
+            if self.whole_painting:
+                pool_x, pool_y = _brand_region_radii(srx, sry, p["spot_scale"], 0.55)
+                pool = _tilted_pool(xs, ys, rx_s, ry_s, pool_x, pool_y, 0.0, 0.55)
+            else:
+                pool = _tilted_pool(xs, ys, rx_s, ry_s, srx * 1.15, sry * 1.25, angle_deg, 0.55)
             beam = np.maximum(b_band, p_rest * pool)
             bg = floor + (wake - floor) * r_band
             gain_q = bg + (1.0 - bg) * beam
@@ -1321,8 +1396,13 @@ class BrandRakingSweep(_IdBase):
             else:
                 x_start, x_mid = x_left, x_right
             by1 = min(max(name_y, vy0 + 0.14 * vh), vy1 - 0.14 * vh)
-            brx1 = max(srx * 1.15, min(0.16 * W, 0.38 * vw))
-            bry1 = max(sry * 1.25, min(0.24 * H, 0.42 * vh))
+            beam_feather = max(feather, 0.52)
+            rest_rx, rest_ry = srx * 1.15, sry * 1.25
+            brx1, bry1 = min(0.16 * W, 0.38 * vw), min(0.24 * H, 0.42 * vh)
+            if self.whole_painting:
+                rest_rx, rest_ry = _brand_region_radii(srx, sry, p["spot_scale"], beam_feather)
+            else:
+                brx1, bry1 = max(rest_rx, brx1), max(rest_ry, bry1)
             az0 = math.radians(angle_deg) + (math.pi if self.band.sign < 0 else 0.0)
 
             p1 = _ss_sine(ramp01(u, 0.04, 0.29))
@@ -1339,11 +1419,12 @@ class BrandRakingSweep(_IdBase):
                 arc = min(0.06 * H, 0.10 * vh) * math.sin(math.pi * p2)
                 bx = min(max(x_mid + (rx_s - x_mid) * p2, vx0), vx1)
                 by = min(max(by1 + (ry_s - by1) * p2 + arc, vy0), vy1)
-                brx = brx1 + (srx * 1.15 - brx1) * p2
-                bry = bry1 + (sry * 1.25 - bry1) * p2
+                brx = brx1 + (rest_rx - brx1) * p2
+                bry = bry1 + (rest_ry - bry1) * p2
                 az_rad = az0 * (1.0 - p2) + math.atan2(ry_s - by1, rx_s - x_mid) * p2
 
-            beam_q = _tilted_pool(xs, ys, bx, by, brx, bry, angle_deg, max(feather, 0.52)) * p_in
+            beam_angle = angle_deg * (1.0 - p2) if self.whole_painting else angle_deg
+            beam_q = _tilted_pool(xs, ys, bx, by, brx, bry, beam_angle, beam_feather) * p_in
             # Behind Move 1, upper painting retains a subtle wake so the frame holds sculptural context.
             q_reveal = _ss_sine(ramp01(u, 0.05, 0.27))
             wake_q = self.band.reveal(self.band.s_grid(q_reveal, xs, ys))
@@ -1366,7 +1447,7 @@ class BrandRakingSweep(_IdBase):
                     lambda x0, y0, x1, y1: self.band.reveal_box(q_reveal, x0, y0, x1, y1),
                     lambda x0, y0, x1, y1: _tilted_pool(
                         np.arange(x0, x1, dtype=np.float32) + 0.5, np.arange(y0, y1, dtype=np.float32) + 0.5,
-                        bx, by, brx, bry, angle_deg, max(feather, 0.52)),
+                        bx, by, brx, bry, beam_angle, beam_feather),
                     math.cos(az_rad), math.sin(az_rad), face_env=face_env, bevel_env=face_env,
                 )
 
@@ -1392,7 +1473,11 @@ class BrandRakingSweep(_IdBase):
             nx = (xs[None, :] / W - 0.5) * 0.55 + (ys[:, None] / H - 0.5) * 0.25
             falloff = np.clip(1.0 - nx * (0.34 * math.cos(el_rad)), 0.74, 1.22)
             base_lvl = max(floor, 0.11) + 0.12 * p_mid + 0.05 * p_hold
-            pool = _tilted_pool(xs, ys, rx_s, ry_s, srx * 1.22, sry * 1.32, angle_deg, 0.58)
+            if self.whole_painting:
+                pool_x, pool_y = _brand_region_radii(srx, sry, p["spot_scale"], 0.58)
+                pool = _tilted_pool(xs, ys, rx_s, ry_s, pool_x, pool_y, 0.0, 0.58)
+            else:
+                pool = _tilted_pool(xs, ys, rx_s, ry_s, srx * 1.22, sry * 1.32, angle_deg, 0.58)
             gain_q = np.clip(base_lvl * falloff, 0.0, 1.0)
             gain_q = gain_q + (1.0 - gain_q) * (p_rest * pool * 0.96)
             gain_q = (gain_q + (1.0 - gain_q) * p_open).astype(np.float32)

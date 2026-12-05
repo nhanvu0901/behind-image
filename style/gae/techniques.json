@@ -14047,6 +14047,16 @@
      "measured": null
     },
     {
+     "name": "face_regions",
+     "type": "lines",
+     "default": null,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
+     "measured": null
+    },
+    {
      "name": "text",
      "type": "string",
      "default": "RAKING LIGHT",

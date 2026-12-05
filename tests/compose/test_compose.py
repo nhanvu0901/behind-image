@@ -1040,3 +1040,60 @@ def test_joined_intro_cards_handoff_at_names_and_use_slack_after_the_cut():
     assert cards[0]["start"]["t"] + cards[0]["dur"] == pytest.approx(64.2, abs=0.001)
     assert cards[1]["start"]["t"] == pytest.approx(64.2)
     assert cards[1]["dur"] >= 1.8
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_visual_caption_replaces_the_picture_records_caption(tmp_path, planned):
+    from bti.scorecard.metrics import _ctx_for, _metric_borrowed_pictures
+    from bti.scorecard.targets import load_targets
+
+    visual, timing, picks = fixture("landscape")
+    visual["moments"] = visual["moments"][:2]
+    timing["duration"] = 9.0
+    extend_first_shot(visual, timing)
+    picks["assets"]["B"] = {"kind": "image", "file": "b.png", "width": 400, "height": 300, "caption": "A river view"}
+    visual["moments"][1]["show"] = {"picture": "B"}
+    visual["captions"] = {"B": "The Old Bridge, Bruges"} if planned else {}
+    sb, _ = compose(visual, timing, picks, "gae")
+    caption = next(o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "X-ANN-02")
+    assert caption["params"]["title"] == ("The Old Bridge, Bruges" if planned else "A river view")
+    ctx = _ctx_for(tmp_path, sb, timing, registry.load_bundle("gae"))
+    assert _metric_borrowed_pictures(ctx, picks["main_asset"], load_targets("gae"))["value"]["unnamed_count"] == 0
+
+
+@pytest.mark.parametrize("opening_cut", [7.4816, 6.6])
+def test_opening_label_has_three_fully_visible_seconds_before_painter(opening_cut):
+    visual, timing, picks = fixture("landscape")
+    main = picks["main_asset"]
+    picks["assets"][main].update(title="The Arnolfini Portrait", artist="Jan van Eyck", year="1434")
+    narration = "This is The Arnolfini Portrait, painted by Jan van Eyck in 1434. A rich merchant stands here."
+    starts = [2, 2.43, 2.81, 2.99, 3.69, 4.21, 4.79, 5.07, 5.37, 5.59, 5.95, 6.17, 7.4816, 7.9, 8.2, 9, 10]
+    starts[12] = opening_cut
+    timing = {"words": [{"w": word, "s": at, "e": at + .18} for word, at in zip(narration.split(), starts)],
+              "duration": 13, "beats": [{"id": "b1", "w0": 0, "w1": len(starts), "chapter": "c01"}],
+              "chapters": [{"id": "c01", "name": "COLD OPEN", "start": 0, "end": 13, "card": False,
+                            "lead": {"kind": "plain", "start": 0, "end": 2}}]}
+    visual["cast"] = [{"id": "jan", "kind": "person", "name": "Jan van Eyck", "also": [], "strip": True,
+                       "sub": "About 1390 to 1441, court painter in Bruges", "shown_by": [{"whole": True}]}]
+    visual["moments"] = [{"id": "m01", "line": "b1", "w0": 0, "w1": 12, "show": {"whole": True}, "move": "hold",
+                          "say": [{"intro": "jan", "word": 7}]},
+                         {"id": "m02", "line": "b1", "w0": 12, "w1": len(starts), "show": {"region": "RIVER"},
+                          "move": "hold", "say": []}]
+    sb, _ = compose(visual, timing, picks, "gae")
+    tm = Timing(timing)
+    labels = [o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "ID-LABEL-01"]
+    strip, *continued = [o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "X-ANN-01"]
+    begin = tm.resolve(labels[0]["start"])
+    end = tm.resolve(labels[-1]["start"]) + labels[-1]["dur"]
+    assert end - begin - labels[0]["params"]["fade_in_s"] - labels[-1]["params"]["fade_out_s"] >= 3 - .001
+    assert end == pytest.approx(tm.resolve(strip["start"]), abs=.001)
+    assert tm.resolve(strip["start"]) <= starts[7]
+    assert strip["params"]["sub"] == visual["cast"][0]["sub"]
+    assert strip["dur"] + sum(o["dur"] for o in continued) >= 3 - .000001
+    assert tm.resolve(strip["start"]) + strip["dur"] == pytest.approx(opening_cut)
+    if opening_cut < 7:
+        continuation, = continued
+        assert tm.resolve(continuation["start"]) == pytest.approx(opening_cut)
+        assert 0 < continuation["dur"] <= 1.5
+    else:
+        assert not continued

@@ -12,6 +12,11 @@ import re
 from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S, borrowed_show, cast_member, moment_words, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
 from .schema import VALIDATOR
 
+SUBTITLE_MAX_WORDS = 8
+_YEAR_NUMBER = re.compile(r"(?<!\w)\d{2,}(?!\w)")
+_SOURCE_PARAGRAPH_ID = re.compile(r"^\[[A-Z]+-\d+\]", re.MULTILINE)
+_PICTURE_TEXT_FIELDS = ("caption", "title", "description", "artist", "maker", "year", "date", "period")
+
 
 def _opening_region_too_small(region: dict, asset: dict) -> bool:
     if "box" in region:      # A new region in out/regions.json is already in fractions of the painting.
@@ -123,7 +128,7 @@ def _moment_span(moment: dict, timing: dict) -> float:
     return max(speech_end - start, slot_end - start)
 
 
-def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None, mark_scope: set[str] | None = None) -> list[dict]:
+def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None, sources: str = "", mark_scope: set[str] | None = None) -> list[dict]:
     """Return all determinable issues without changing the supplied documents."""
     issues = []
     cfg = _compose_cfg(style)
@@ -482,24 +487,28 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     issue("V12", mid, f"{mid}: verify screen text against the narration or picture record: {text!r}.", level="review")
     if cursor != len(words):
         issue("V1", None, f"Cover all words through word {len(words)}; coverage ends at {cursor}.")
+    picture_text = " ".join(str(asset.get(field, "")) for asset in assets.values() for field in _PICTURE_TEXT_FIELDS)
+    year_evidence = set(_YEAR_NUMBER.findall(" ".join(
+        (narration, fact_claims, _SOURCE_PARAGRAPH_ID.sub("", sources), picture_text))))
     for member in cast:
         sub = member["sub"]
-        if len(sub.split()) > 6 or any(_contains(sub, name) for name in [member["name"], *member["also"]]):
-            issue("V7", None, f"{member['id']}: shorten sub to six words and omit the name and aliases.", subject=member["id"])
+        if len(sub.split()) > SUBTITLE_MAX_WORDS or any(_contains(sub, name) for name in [member["name"], *member["also"]]):
+            issue("V7", None, f"{member['id']}: shorten sub to {SUBTITLE_MAX_WORDS} words and omit the name and aliases.", subject=member["id"])
+        unsupported = sorted(set(_YEAR_NUMBER.findall(sub)) - year_evidence)
+        if unsupported:
+            fix = "take the years from inputs/sources.md or the fact table, or leave the second line empty"
+            issue("V7", None, f"{member['id']}: subtitle numbers lack evidence ({', '.join(unsupported)}); {fix}.",
+                  subject=member["id"], fix=fix)
         if member["kind"] == "thing" and member["strip"]:
             if not any(any(i.get('intro') == member['id'] for i in m['say']) and thing_repeated_later(member, m['line'], timing) for m in doc['moments']):
                 issue('V6', None, f"{member['id']}: remove the intro (the voice explains the word), and set strip false.", subject=member['id'])
             issue("V6", None, f"{member['id']}: verify the thing is named again in a later chapter and shown whole at its intro; otherwise remove the intro and set strip false.", subject=member["id"], level="review")
         if member["kind"] in ("person", "place", "work") and member["name"][:1].isupper() and not member["strip"]:
             issue("V6", None, f"{member['id']}: verify whether this is a proper name that needs a strip.", subject=member["id"], level="review")
-        if sub:
-            issue("V7", None, f"{member['id']}: verify the subtitle is no more certain than the narration.", subject=member["id"], level="review")
         if member["kind"] in ("idea", "text") and member["strip"]:
             issue("V6", None, f"{member['id']}: disable the strip for ideas and text.", subject=member["id"])
         if sub and forbidden_text(sub):
             issue("V12", None, f"{member['id']}: replace file or source text in the subtitle.", subject=member["id"])
-        elif sub and not _contains(narration, sub) and not any(_contains(str(a.get("caption", "")), sub) for a in assets.values()):
-            issue("V12", None, f"{member['id']}: verify the subtitle against the narration or picture record.", subject=member["id"], level="review")
     for region, count in regions.items():
         if count > region_repeat_max:
             for m in doc["moments"]:

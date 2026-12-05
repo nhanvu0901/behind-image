@@ -26,6 +26,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 
 from bti.engine.limits import CAMERA_ZOOM_MAX
 from bti.engine.timing import AnchorError, Timing
@@ -38,10 +39,10 @@ MIN_OVERLAY_S = 3.0         # an opening overlay is never shorter unless the sty
 OPEN_MIN_S = 0.5            # shortest duration of a scaled short-opening sweep (style `raking`, `lead` >= 1.2 s)
 OPEN_HOLD_S = 0.30          # painting stays 100 % lit this long on s0000 after ID-OPEN-01 ends (+ 0.35 s before first word >= 0.65 s)
 LABEL_MIN_S = 0.5           # shortest duration of one piece of a cross-cut label
+OPENING_LABEL_READ_S = 3.0  # fully visible time before the first sentence's name strip
 LABEL_FIRST_NOMINAL_S = 1.5 # keeps the half-second fade-in smooth on a short opening shot
 MIN_ELEMENT_S = 1.5         # a channel-name beat or a chapter mark is never shorter (section 3); the block's `min_element_s` wins
 BRAND_PUSH = 1.03           # the picture under the channel name drifts in by 3 % over the beat
-BRAND_SWEEP_PUSH = 1.08     # gentle continuous push-in over ID-BRAND-04
 WHOLE_PUSH = 1.03           # the same for a mark that has no picture of its own to flow into
 MARK_WIDER = 1.04           # a mark starts 4 % wider than the shot it flows into
 FILL_COVER_MIN = 1.0 - CB.OFF_LIMIT   # >= 99% screen coverage on both axes (a frame that fills the screen)
@@ -56,6 +57,16 @@ NOMINAL = {
     "dim": {"open": (7.0, 5.0)},
 }
 DEFAULT_NOMINAL = (0.0, 6.0)
+
+
+def opening_strip_floor(style: C.StyleDef, defaults) -> float | None:
+    """First time a strip can replace this style's opening artwork label."""
+    label = style.technique("label")
+    if not label or not style.cross_cut.get("label"):
+        return None
+    start = style.start_s.get("label", NOMINAL.get(style.id, {}).get("label", DEFAULT_NOMINAL)[0])
+    params = defaults(label)
+    return start + float(params.get("fade_in_s", 0)) + OPENING_LABEL_READ_S + float(params.get("fade_out_s", 0))
 
 REASONS = {
     "locked": "the shot is locked, so it was not changed",
@@ -102,7 +113,7 @@ def _timing(t) -> Timing:
     if isinstance(t, Timing):
         return t
     if isinstance(t, dict):
-        return Timing({"duration": t.get("duration", 0.0), "words": t.get("words") or []})
+        return Timing({**t, "words": t.get("words") or []})
     return Timing({"duration": 0.0, "words": []})
 
 
@@ -487,6 +498,7 @@ class _Applier:
             self.skip(i0, "locked", role)
             return
         slices: list[tuple[int, float, float]] = []
+        stopped_by_strip = False
         for i in range(i0, len(self.shots)):
             if self.t0[i] is None or self.t1[i] is None or not isinstance(self.shots[i], dict):
                 continue
@@ -499,9 +511,12 @@ class _Applier:
                 self.skip(i, "locked", role)
                 break
             a = max(win_start, s0)
-            win_end = self._strip_cutoff(self.shots[i], s0, s1, a, win_end)
+            cutoff = self._strip_cutoff(self.shots[i], s0, s1, a, win_end)
+            stopped_by_strip |= cutoff < win_end
+            win_end = cutoff
             b = min(win_end, s1)
-            if b - a < LABEL_MIN_S - EPS:
+            protected = self.meta.get("opening_strip_floor") is not None
+            if b - a < LABEL_MIN_S - EPS and not (protected and b > a + EPS):
                 if not slices:
                     a = max(s0, b - LABEL_MIN_S)
                 if b - a < LABEL_MIN_S - 1e-6:
@@ -523,7 +538,10 @@ class _Applier:
             anchor, start_r = self.anchor_at(a, s0, s.get("start"))
             # Fit inside s1 within < 1 us when abutting the next piece so Scene switches shots before the overlay ends.
             raw_dur = min(b, s1) - start_r
-            dur = _floor6(raw_dur) if (k < len(slices) - 1 or abs(b - s1) < 1e-6) else _floor3(raw_dur)
+            if stopped_by_strip and self.meta.get("opening_strip_floor") is not None:
+                dur = raw_dur
+            else:
+                dur = _floor6(raw_dur) if (k < len(slices) - 1 or abs(b - s1) < 1e-6) else _floor3(raw_dur)
             while dur > 0 and start_r + dur > s1:
                 dur = round(dur - 1e-6, 6)
             params = dict(base_params)
@@ -619,30 +637,12 @@ class _Applier:
             main_k = self.main_asset()
             has_region = ("region" in defaults)
             picks = self.picks_data() if has_region else None
-            rest_region = self.rest_region_of(main_k, picks) if (has_region and picks is not None and main_k) else None
+            rest_region = self.rest_region_of(main_k, picks) if has_region and main_k else None
             prev = self.neighbour(i, -1)
             pic = self.camera_of(prev) if prev is not None else None
             if has_region and main_k:
                 key = main_k
-                box = self._paint_box(key)
-                a_main = self.image_asset(key) or {}
-                reg_d = (a_main.get("regions") or {}).get(rest_region) if (rest_region and isinstance(a_main.get("regions"), dict)) else None
-                if box is not None:
-                    if isinstance(reg_d, dict) and _num(reg_d.get("x")) and _num(reg_d.get("y")):
-                        tx, ty = float(reg_d["x"]), float(reg_d["y"])
-                    else:
-                        tx, ty = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
-                    if pic and pic[0] == main_k and self._region_framed(main_k, rest_region, pic[1][-1]):
-                        last = pic[1][-1]
-                        cx0, cy0, z0 = float(last["cx"]), float(last["cy"]), _clamp_zoom(last["zoom"])
-                        cx1, cy1, z1 = self._clamp_fill_pose(
-                            box, cx0 + (tx - cx0) * 0.35, cy0 + (ty - cy0) * 0.35, _clamp_zoom(z0 * BRAND_SWEEP_PUSH)
-                        )
-                        keys = [_key(0.0, cx0, cy0, z0, ease="inout_sine"), _key(1.0, cx1, cy1, z1)]
-                    else:
-                        keys = self.filling_band_keys(key, (tx, ty), push=BRAND_SWEEP_PUSH, shift_frac=0.35, ease="inout_sine")
-                else:
-                    keys = None
+                keys = self.brand_camera(key, i - 1 if i and prev is self.shots[i - 1] else None)
             elif pic and self._fills_screen(pic[0], pic[1][-1]):
                 key, cam = pic
                 last = cam[-1]
@@ -652,20 +652,77 @@ class _Applier:
                 key = main_k
                 target_xy = (pic[1][-1]["cx"], pic[1][-1]["cy"]) if (pic and pic[0] == key) else None
                 keys = self.filling_band_keys(key, target_xy, push=BRAND_PUSH) if key else None
-            wanted = {"camera": self.in_box(key, keys), "text": self.cfg.channel_name}
+            wanted = {"camera": keys if has_region else self.in_box(key, keys), "text": self.cfg.channel_name}
             for k, v in self.sd.brand_params.items():
                 if k in defaults:
                     cur_v = (s.get("params") or {}).get(k) if (same_brand and isinstance(s.get("params"), dict)) else None
                     wanted[k] = cur_v if isinstance(cur_v, str) and cur_v else v
             if has_region:
-                if picks is not None and main_k:
+                if rest_region or picks is not None:
                     wanted["region"] = rest_region
                 elif same_brand and isinstance(s.get("params"), dict) and "region" in s["params"]:
                     wanted["region"] = s["params"]["region"]
                 else:
                     wanted["region"] = None
+            if "face_regions" in defaults and main_k:
+                visual = self.visual_data()
+                wanted["face_regions"] = self.brand_faces(main_k, visual) if visual is not None else (
+                    (s.get("params") or {}).get("face_regions", []) if same_brand else [])
             wanted.update(self.brand_texts())
             self.rewrite(s, self.sd.brand, key, wanted, None)
+
+    def brand_camera(self, key, previous_index):
+        from bti.draft.zones import whole_camera
+
+        asset = self.image_asset(key)
+        canvas = self.sb.get("canvas") or {}
+        box = self._paint_box(key)
+        keys = whole_camera(asset.get("width"), asset.get("height"), canvas, self.cfg.fit_pct, box)
+        if not keys or box is None:
+            return keys
+        fit = keys[0]
+        keys[0]["ease"] = "inout_sine"
+        max_fit = min(canvas.get("w", 1920) / (box[2] - box[0]), canvas.get("h", 1080) / (box[3] - box[1]))
+        keys[1]["zoom"] = math.floor(min(fit["zoom"] * BRAND_PUSH, max_fit) * 1e5) / 1e5
+        prev = self.shots[previous_index] if previous_index is not None else None
+        pic = self.camera_of(prev)
+        if pic and pic[0] == key and not prev.get("locked"):
+            camera = pic[1]
+            tail = {**fit, "at": {"rel": 1.0}, "ease": "linear"}
+            at_end = camera[-1].get("at") == tail["at"]
+            if not at_end and self.t0[previous_index] is not None and self.t1[previous_index] is not None:
+                end = self.t1[previous_index]
+                try:
+                    at_end = abs(self.tm.resolve(camera[-1]["at"], self.t0[previous_index], end) - end) <= EPS
+                except (AnchorError, KeyError, TypeError):
+                    pass
+            if at_end:
+                if any(camera[-1][p] != tail[p] for p in ("cx", "cy", "zoom")):
+                    camera[-1].update({p: tail[p] for p in ("cx", "cy", "zoom")})
+            else:
+                camera.append(tail)
+        return keys
+
+    def visual_data(self):
+        if isinstance(self.meta.get("visual"), dict):
+            return self.meta["visual"]
+        if self.project_dir is not None:
+            from bti.visual.store import load
+            return load(self.project_dir)
+        return None
+
+    def brand_faces(self, main_key, visual):
+        from bti.engine.viewchecks import region_point_box
+
+        regions = self.image_asset(main_key).get("regions") or {}
+        boxes = {name: region_point_box(region) for name, region in regions.items()}
+        people = [boxes.get(depiction.get("region")) for member in visual.get("cast", [])
+                  if member.get("kind") == "person" for depiction in member.get("shown_by", [])]
+        faces = {"head", "face", "heads", "faces"}
+        return [name for name, box in boxes.items() if box
+                and faces.intersection(re.split(r"[\W_]+", (name + " " + str(regions[name].get("label", ""))).casefold()))
+                and any(person and person[0] <= box[0] <= box[2] <= person[2]
+                        and person[1] <= box[1] <= box[3] <= person[3] for person in people)]
 
     def picks_data(self) -> dict | None:
         """Load picks once from `meta["picks"]` or `project_dir/picks.json`, if present."""
@@ -707,34 +764,19 @@ class _Applier:
         return {"beats": beats or [], "chapters": chapters or []}
 
     def rest_region_of(self, main_k: str | None, picks: dict | None) -> str | None:
-        if not main_k or not isinstance(picks, dict):
-            return None
         asset = self.image_asset(main_k) or {}
-        regions = asset.get("regions") if isinstance(asset.get("regions"), dict) else None
-        return choose_rest_region(self._timing_meta(), picks, main_k, regions)
-
-    def _region_framed(self, asset_key: str, region_name: str | None, cam_key: dict) -> bool:
-        """True when `cam_key` fills the screen on `asset_key` and keeps `region_name` (or centre) in the safe middle band."""
-        box = self._paint_box(asset_key)
-        if box is None:
-            return True
-        if not self._fills_screen(asset_key, cam_key):
-            return False
-        z_cover = self._cover_zoom(box)
-        z = float(cam_key["zoom"])
-        if z > z_cover * 1.6:
-            return False
-        a = self.image_asset(asset_key) or {}
-        if region_name:
-            reg = (a.get("regions") or {}).get(region_name) if isinstance(a.get("regions"), dict) else None
-            if not isinstance(reg, dict) or not (_num(reg.get("x")) and _num(reg.get("y"))):
-                return False
-            rx, ry = float(reg["x"]), float(reg["y"])
-        else:
-            rx, ry = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
-        sx = 960.0 + (rx - float(cam_key["cx"])) * z
-        sy = 540.0 + (ry - float(cam_key["cy"])) * z
-        return 0.18 * 1920.0 <= sx <= 0.82 * 1920.0 and 0.28 * 1080.0 <= sy <= 0.70 * 1080.0
+        regions = asset.get("regions") or {}
+        timing = self._timing_meta()
+        visual = self.visual_data()
+        chapters = timing.get("chapters") or []
+        if visual and chapters:
+            cold_ids = {c.get("id") for c in chapters if c.get("role") == "cold_open"} or {chapters[0].get("id")}
+            lines = {b.get("id") for b in timing.get("beats", []) if b.get("chapter") in cold_ids}
+            for moment in visual.get("moments", []):
+                region = moment.get("show", {}).get("region")
+                if moment.get("line") in lines and region in regions:
+                    return region
+        return choose_rest_region(timing, picks, main_k, regions) if isinstance(picks, dict) else None
 
     def video_title(self) -> str:
         """The video's title (`identity.video_title` of the storyboard) in one line, "" when there is none."""

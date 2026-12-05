@@ -6,8 +6,8 @@ def test_instructions_cover_varied_art_and_fit_the_budget():
     root = Path(__file__).resolve().parents[2] / 'skills/visual_plan'
     plan = (root / 'PLAN.template.md').read_text(encoding='utf-8')
     choose = (root / 'CHOOSE.template.md').read_text(encoding='utf-8')
-    # The whole-figure opening rule added 47 words to the combined template budget.
-    assert len((plan + ' ' + choose).split()) <= 2162
+    # The source-backed names and museum captions in 9637a87 set the combined budget.
+    assert len((plan + ' ' + choose).split()) <= 2585
     assert all(word in plan.lower() for word in ('portrait', 'landscape', 'religious', 'still life'))
     assert 'arnolfini' not in plan.lower()
     assert not re.search(r'\b(?:MAP|LAY|DOC|KEY|NUM|HI|AN|X-ANN)-\d', plan + choose)

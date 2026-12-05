@@ -43,7 +43,9 @@ def compose_project(project: Path, body: dict | None = None):
         if "base_rev" in body and body["base_rev"] != (compute_rev(current) if current else None):
             raise ApiError(409, "storyboard revision changed", code="stale_revision")
         from bti.visual.validate import validate as validate_visual
-        visual_issues = [i for i in validate_visual(visual, timing, picks) if i.get("level") != "review"]
+        from bti.visual.workspace import project_evidence
+        visual_issues = [i for i in validate_visual(visual, timing, picks, **project_evidence(project))
+                         if i.get("level") != "review"]
         if visual_issues:
             raise ApiError(422, "Kịch bản hình còn lỗi. Hãy xem và sửa danh sách lỗi.", code="validation_failed", issues=visual_issues)
         style = (current or {}).get("style", "gae")

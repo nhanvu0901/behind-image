@@ -90,7 +90,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
     "storyboard": {
         # worker viewreview: the viewer model found a remaining substantive issue.
         "review_picture_mismatch": ("the picture does not show the spoken subject", "hình chưa cho thấy điều lời dẫn đang nói"),
-        "review_text_wrong": ("on-screen text is wrong or duplicated", "chữ trên hình chưa đúng hoặc bị lặp"),
+        "review_text_wrong": ("on-screen text is wrong, duplicated, or says nothing the voice and the picture do not", "chữ trên hình sai, lặp hoặc không thêm thông tin"),
         "review_context_missing": ("a name or detail lacks its introduction or meaning", "tên hoặc chi tiết chưa được giới thiệu rõ"),
         "review_picture_repeated": ("a picture repeats for unrelated lines", "hình bị lặp ở những câu không liên quan"),
         "review_mark_unneeded": ("a ring, a dimmed frame or a label that the viewer does not need", "vòng tròn, vùng làm tối hoặc nhãn chữ mà người xem không cần"),

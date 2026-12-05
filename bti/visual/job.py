@@ -156,6 +156,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
 
     def run_plan(ctx):
         ws = workspace.build_plan(inp, timing)
+        state['sources'] = (ws / 'inputs/sources.md').read_text(encoding='utf-8')
         notes = invoke(ws, ctx, limits_plan, 'Agent đang viết kịch bản hình')
         state['visual'] = json.loads((ws / 'out/visual.json').read_text(encoding='utf-8'))
         f = ws / 'out/regions.json'
@@ -335,7 +336,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         caption_ops = [{'op': 'set_caption', 'asset': k, 'caption': v} for k, v in (visual.get('captions') or {}).items() if k in simulated['assets'] and simulated['assets'][k].get('caption') != v]
         for op in caption_ops:
             simulated['assets'][op['asset']]['caption'] = op['caption']
-        issues = check.validate(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts)
+        issues = check.validate(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
+                                sources=state['sources'])
         if any(i.get('level') != 'review' for i in issues):
             raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
         if caption_ops:

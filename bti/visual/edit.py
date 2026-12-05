@@ -30,11 +30,21 @@ def check_scope(before: dict, after: dict, ids: list[str]) -> list[str]:
     old = [m for m in before['moments'] if m['id'] not in selected]
     new = [m for m in after['moments'] if m['id'] not in selected and m['id'] in {x['id'] for x in old}]
     issues = [] if old == new else ['Moments outside the requested scope must remain unchanged.']
-    referenced = {m.get('about') for m in old}
-    referenced.update(intent.get('intro') for m in old for intent in m.get('say', []) if isinstance(intent, dict))
-    prior_cast = {c['id']: c for c in before.get('cast', []) if c.get('id') in referenced}
-    next_cast = {c['id']: c for c in after.get('cast', []) if c.get('id') in referenced}
-    if prior_cast != next_cast:
+
+    def introduced(moments):
+        return {intent['intro'] for m in moments for intent in m.get('say', [])
+                if isinstance(intent, dict) and 'intro' in intent}
+
+    outside_intros = introduced(old)
+    inside_intros = introduced(m for doc in (before, after) for m in doc['moments'] if m['id'] in selected)
+    local_subtitles = inside_intros - outside_intros
+    referenced = {m.get('about') for m in old} | outside_intros
+
+    def held_cast(doc):
+        return {c['id']: {k: v for k, v in c.items() if k != 'sub' or c['id'] not in local_subtitles}
+                for c in doc.get('cast', []) if c.get('id') in referenced}
+
+    if held_cast(before) != held_cast(after):
         issues.append('Cast used outside the requested scope must remain unchanged.')
     return issues
 
@@ -325,6 +335,8 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     latest = context.narration_view(pdir)
     if latest.get('rev') != inp.narration_rev or not latest.get('approved'):
         raise PartError('picks_auto_stale', 'Lời dẫn đã thay đổi trong lúc agent làm việc.')
+    from bti.visual.review import capture_review_baseline
+    capture_review_baseline(pdir, visual=before)
     writer = write.Writer(pdir, 'agent:' + model, redo=True)
     resolved = {}
     for wid, choice in choices.items():
@@ -378,6 +390,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     for op in region_ops:
         simulated['assets'][key].setdefault('regions', {})[op['region']] = op
     if any(i.get('level') != 'review' for i in check.validate(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
+                                                                     sources=(ws / 'inputs/sources.md').read_text(encoding='utf-8'),
                                                                      mark_scope=changed_marks(before, visual))):
         raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
     operations = projection.operations(projection.project(visual, timing, key))

@@ -1064,7 +1064,6 @@ Object.assign(CODE, CODE_VOICEPLAIN);
 // worker viewreview: remaining findings after the viewer review.
 Object.assign(CODE, {
   review_picture_mismatch: 'Hình chưa khớp lời dẫn',
-  review_text_wrong: 'Chữ trên hình chưa đúng',
   review_context_missing: 'Thiếu lời giới thiệu',
   review_picture_repeated: 'Hình bị lặp',
   // camcalm
@@ -1072,6 +1071,10 @@ Object.assign(CODE, {
   review_mark_unneeded: 'Dấu chỉ không cần thiết',
   // end camcalm
 
+});
+// worker introfix: redundant on-screen text is a viewer review finding.
+Object.assign(CODE, {
+  review_text_wrong: 'Chữ trên hình sai, lặp hoặc thừa',
 });
 // worker subjdraft: subject visibility and year label.
 Object.assign(CODE, {

@@ -93,3 +93,27 @@ def test_catalogue_resolves_old_cast_ids_to_names_without_exporting_old_table(tm
     catalogue = json.loads((ws / 'inputs/catalogue.json').read_text())
     assert catalogue[0]['shows'] == ['A real person']
     assert 'subjects' not in json.loads((ws / 'inputs/picks.json').read_text())
+
+
+def test_plan_and_edit_receive_the_same_numbered_source_text(tmp_path):
+    from bti.script.brief import build_brief, render_brief
+    from bti.visual.edit import build_workspace
+
+    source = Path(__file__).parent / 'fixtures/landscape/media/painting.png'
+    painting = SimpleNamespace(key='A', file=source, title='The Arnolfini Portrait',
+                               artist='Jan van Eyck', year='1434', regions={})
+    inp = SimpleNamespace(pdir=tmp_path, painting=painting, facts={}, identity={}, details=[],
+                          picks={'main_asset': 'A', 'assets': {'A': {'file': str(source)}}},
+                          narration_rev='n', beats=[])
+    (tmp_path / 'project.json').write_text('{"title": "The Arnolfini Portrait"}', encoding='utf-8')
+    timing = {'words': [], 'beats': []}
+    plan = build_plan(inp, timing, root=tmp_path / 'plan')
+    assert (plan / 'inputs/sources.md').read_text(encoding='utf-8').splitlines() == ['No sources for this project.']
+    (tmp_path / 'source').mkdir()
+    (tmp_path / 'source/book.txt').write_text('Jan van Eyck (about 1390 to 1441) was court painter.\n', encoding='utf-8')
+    expected = render_brief(build_brief(tmp_path))
+    assert '[BOOK-01]' in expected or '-01]' in expected
+    plan = build_plan(inp, timing, root=plan)
+    edit = build_workspace(inp, timing, {}, [], 'Adjust the introduction.', root=tmp_path / 'edit')
+    for folder in (plan, edit):
+        assert (folder / 'inputs/sources.md').read_text(encoding='utf-8').strip() == expected
