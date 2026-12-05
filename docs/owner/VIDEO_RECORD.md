@@ -693,3 +693,16 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - **WANTS (owner):** a name card's second line gives basic information (born, died, ...), never what the voice has just said; the
   channel-name card shows the whole painting behind it with the light on the main subject; "Take a deep look at the prom rules
   pipeline. Point out all the stupid errors like this."
+
+## 2026-12-05 (10:29): Arnolfini, the same video with a new intro only
+
+- Owner: "The latest video render is so perfect so I only want to rerun the intro only. The rest of it, keep."
+- Code `116ac8f` (introfix `568893d`, editok, amfenc). `visual.edit` on m01 to m04 only, compose, the scoped review (only the
+  opening shots looked at; s_m61's old `camera_restless` carried over, the shot is unchanged), export. Only 4 shots differ from the
+  00:35 video: `s0000`, `s_m01`, `s_m03`, the channel card.
+- New: the title label stays readable to 4.8 s, then "JAN VAN EYCK / about 1390 to 1441, Burgundian court painter"; "COSTANZA
+  TRENTA / married 1426, died 1433, probably his first wife"; the channel card on the whole painting, the light resting on the couple.
+- First export with `h264_amf` (cqp 14/16): 751.8 s for 9 parts (the x264 export of 00:35 took 733.6 s): no gain in time, because
+  the parts render one at a time and drawing the frames is the slow part; 752 MB against 604 MB.
+- Files: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (05-12 new intro).mp4`; the 00:35 video kept as `(05-12 old intro)`.
+- Owner's comments: (to come)
