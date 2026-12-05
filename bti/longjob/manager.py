@@ -55,9 +55,13 @@ class Busy(Exception):
 class PartError(Exception):
     """Raised by a part to fail the job with its own code and a sentence for the owner (Vietnamese)."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, detail: str | None = None, fix: str | None = None,
+                 retry: str | None = None, result: dict | None = None):
         super().__init__(message)
         self.code, self.message = code, message
+        diagnostics = {key: value for key, value in (("detail", detail), ("fix", fix), ("retry", retry)) if value is not None}
+        self.diagnostics = {"code": code, **diagnostics} if diagnostics else {}
+        self.result = result or {}
 
 
 class ProjectGone(OSError):
@@ -270,6 +274,7 @@ class _Job:
         self.state = "queued"
         self.error: str | None = None
         self.error_code: str | None = None
+        self.diagnostics: dict = {}
         self.result: dict = {}
         self.created = time.time()
         self.finished: float | None = None
@@ -295,7 +300,7 @@ class _Job:
             return {"id": self.id, "kind": self.kind, "pid": self.pid, "state": self.state, "progress": self.progress(),
                     "parts": [dict(r) for r in self.rows], "error": self.error, "error_code": self.error_code,
                     "result": self.result, "created": self.created, "finished": self.finished,
-                    "meta": self.meta, "log_tail": list(self.tail)}
+                    "meta": self.meta, "log_tail": list(self.tail), **self.diagnostics}
 
     # -- changes
     def _row(self, i: int, force: bool = True, **kw) -> None:
@@ -329,10 +334,14 @@ class _Job:
         except OSError:
             pass
 
-    def set_state(self, state: str, error: str | None = None, code: str | None = None) -> None:
+    def set_state(self, state: str, error: str | None = None, code: str | None = None, *, failure: PartError | None = None) -> None:
         with self.lock:
             self.state = state
-            if error is not None:
+            if failure is not None:
+                self.error, self.error_code = failure.message, failure.code
+                self.diagnostics = failure.diagnostics
+                self.result.update(failure.result)
+            elif error is not None:
                 self.error, self.error_code = error, code
             if state in FINAL:
                 self.finished = time.time()
@@ -571,7 +580,7 @@ class LongJobManager:
             job.set_state("cancelled")
         except PartError as e:
             job.close_rows("cancelled")
-            job.set_state("error", e.message, e.code)
+            job.set_state("error", failure=e)
         except BaseException as e:      # noqa: BLE001
             job.close_rows("cancelled")
             job.set_state("error", f"Việc bị lỗi không mong đợi: {type(e).__name__}: {str(e)[:200]}", "longjob_internal")
@@ -661,7 +670,8 @@ class LongJobManager:
         if isinstance(err, Cancelled):
             raise err
         if isinstance(err, PartError):
-            raise self._fail_row(job, i, err.code, err.message) from err
+            job._row(i, state="error", error=err.message, ended=time.time())
+            raise err
         if err is not None:
             raise self._fail_row(job, i, "part_failed",
                                  f"Bước \"{part.title}\" bị lỗi: {type(err).__name__}: {str(err)[:200]}") from err

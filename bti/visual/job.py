@@ -196,18 +196,14 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
             state['choice'] = {}
             return {'chosen': 0}
         from bti.ops.log import ChangeLog
-        from bti.visual.regions import agent_regions, cleanup_names
+        from bti.visual.regions import agent_regions
         asset = inp.picks['assets'][inp.painting.key]
         existing = asset.get('regions') or {}
         story = read_object(pdir / 'storyboard.json', 'storyboard') or {}
-        removable = cleanup_names(existing, visual, story, agent_regions(ChangeLog(pdir), inp.painting.key, existing))
-        from bti.visual.regions import _strings
-        legacy_names = [n for n in inp.picks.get('names', []) if isinstance(n, dict) and n.get('line') in timing_lines]
-        removable -= set(_strings(legacy_names))
-        new_lines = {m['line'] for m in visual['moments']}
-        for bid, beat in inp.picks.get('beats', {}).items():
-            if bid in timing_lines and bid not in new_lines:
-                removable -= set(_strings(beat))
+        removable = check.removable_plan_regions(
+            existing, visual, story, agent_regions(ChangeLog(pdir), inp.painting.key, existing),
+            timing_lines=timing_lines, names=inp.picks.get('names', []), beats=inp.picks.get('beats', {}),
+        )
         kept = set(existing) - removable
         region_context = {'kept_regions': len(kept), 'existing_regions': sorted(kept), 'planned_regions': sorted(state['regions'])}
         state['region_context'] = region_context
@@ -313,14 +309,10 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         old_regions = asset.get('regions') or {}
         storyboard = read_object(pdir / 'storyboard.json', 'storyboard') or {}
         eligible = region_cleanup.agent_regions(ChangeLog(pdir), key, old_regions)
-        removed = region_cleanup.cleanup_names(old_regions, visual, storyboard, eligible)
-        # Legacy cast names and lines outside the new script must not be broken.
-        legacy_names = [n for n in current.get('names', []) if isinstance(n, dict) and n.get('line') in timing_lines]
-        removed -= set(region_cleanup._strings(legacy_names))
-        new_lines = {m['line'] for m in visual['moments']}
-        for bid, beat in current.get('beats', {}).items():
-            if bid in timing_lines and bid not in new_lines:
-                removed -= set(region_cleanup._strings(beat))
+        removed = check.removable_plan_regions(
+            old_regions, visual, storyboard, eligible,
+            timing_lines=timing_lines, names=current.get('names', []), beats=current.get('beats', {}),
+        )
         keep, dropped = write.final_regions({'regions': state['regions']}, {'regions': state.get('region_choices', {})})
         if dropped:
             raise PartError('validation_failed', 'Có vùng không tìm thấy trong tranh; hãy sửa kịch bản và chạy lại.')
@@ -336,10 +328,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         caption_ops = [{'op': 'set_caption', 'asset': k, 'caption': v} for k, v in (visual.get('captions') or {}).items() if k in simulated['assets'] and simulated['assets'][k].get('caption') != v]
         for op in caption_ops:
             simulated['assets'][op['asset']]['caption'] = op['caption']
-        issues = check.validate(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
-                                sources=state['sources'])
-        if any(i.get('level') != 'review' for i in issues):
-            raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
+        check.require_valid(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
+                            sources=state['sources'])
         if caption_ops:
             writer.send(caption_ops, 'Agent viết kịch bản hình: chú thích ảnh')
             current = doc.load_or_new(pdir)

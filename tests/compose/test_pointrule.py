@@ -33,7 +33,7 @@ def test_person_mark_guard_ignores_region_names_and_protects_cast_head_geometry(
     from bti.compose.composer import _mark_is_person
     regions = {
         "WOMAN_HEAD": {"x": 500, "y": 200, "rx": 60, "ry": 80},
-        "HEAD_DETAIL": {"x": 500, "y": 200, "rx": 10, "ry": 10},
+        "HEAD_DETAIL": {"x": 500, "y": 200, "rx": 30, "ry": 40},
         "woman_hand": {"x": 500, "y": 500, "rx": 10, "ry": 10},
         "FINGERS_REST": {"x": 500, "y": 500, "rx": 10, "ry": 10},
     }
@@ -45,8 +45,8 @@ def test_person_mark_guard_ignores_region_names_and_protects_cast_head_geometry(
     assert _mark_is_person("FINGERS_REST", [], regions) is False
     figure_cast = [{"kind": "person", "shown_by": [{"region": "WOMAN_FIGURE"}]}]
     regions["WOMAN_FIGURE"] = {"x": 500, "y": 500, "rx": 200, "ry": 300}
-    assert _mark_is_person("woman_hand", figure_cast, regions) is True
-    assert _mark_is_person("FINGERS_REST", figure_cast, regions) is True
+    assert _mark_is_person("woman_hand", figure_cast, regions) is False
+    assert _mark_is_person("FINGERS_REST", figure_cast, regions) is False
 
 
 def test_tall_narrow_bed_counts_as_full_by_the_size_threshold():

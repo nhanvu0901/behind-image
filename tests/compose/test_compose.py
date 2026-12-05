@@ -301,7 +301,7 @@ def test_low_resolution_region_frames_use_the_minimum_filling_zoom():
     assert all(key["zoom"] == cover_zoom(400, 300) for shot in region_shots for key in shot["params"]["camera"])
 
 
-def test_point_inside_person_shown_region_is_protected_regardless_of_name():
+def test_small_point_inside_person_box_is_allowed_unless_listed_on_the_cast():
     visual, timing, picks = fixture("landscape")
     extend_first_shot(visual, timing)
     regions = picks["assets"]["A"]["regions"]
@@ -311,12 +311,10 @@ def test_point_inside_person_shown_region_is_protected_regardless_of_name():
     visual["moments"][0]["show"] = {"whole": True}
     visual["moments"][0]["say"] = [{"point": [{"region": "BOOK", "word": 0}]}]
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
-    assert not any(o["technique"] in ("AN-01", "X-HI-01", "HI-01") for o in sb["shots"][0]["overlays"])
-    # When cast only lists the person's head, a detail outside the head can be marked.
-    regions["HEAD"] = {"x": 80, "y": 80, "rx": 15, "ry": 15}
-    visual["cast"][-1]["shown_by"] = [{"region": "HEAD"}]
-    sb, _ = compose(visual, timing, picks, {"id": "gae"})
     assert any(o["technique"] == "AN-01" for o in sb["shots"][0]["overlays"])
+    visual["cast"][-1]["shown_by"].append({"region": "BOOK"})
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    assert not any(o["technique"] in ("AN-01", "X-HI-01", "HI-01") for o in sb["shots"][0]["overlays"])
 
 
 def test_point_partially_overlapping_person_is_not_assumed_person():
@@ -502,7 +500,7 @@ def test_point_mostly_overlapping_face_is_not_marked():
     visual, timing, picks = fixture("landscape")
     regions = picks["assets"]["A"]["regions"]
     regions["FACE"] = {"x": 200, "y": 150, "rx": 12, "ry": 12}
-    regions["OBJECT"] = {"x": 205, "y": 150, "rx": 5, "ry": 5}
+    regions["OBJECT"] = {"x": 208, "y": 150, "rx": 7, "ry": 7}
     visual["cast"].append({"id": "p", "kind": "person", "name": "Person", "shown_by": [{"region": "FACE"}]})
     visual["moments"][0].update(show={"whole": True}, say=[{"point": [{"region": "OBJECT", "word": 0}]}])
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
