@@ -1,22 +1,34 @@
 import json
 import sys
-import pytest
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'picks'))
 from auto_helpers import make_auto_project
 
 
-@pytest.mark.parametrize('missing,earlier', [(False, False), (True, False), (True, True), ('found', True)])
-def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, missing, earlier):
+@pytest.mark.parametrize('missing,earlier,web_on', [
+    (False, False, False), (True, False, False), (True, False, True),
+    (True, True, False), ('found', True, False),
+])
+def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, missing, earlier, web_on):
     from bti.visual import edit, store
-    from bti.picks import context, websettings
-    from bti.picks.auto import session
+    from bti.picks import context, service, websettings
+    from bti.picks.auto import search, session
     from bti.longjob import LongJobManager
     from bti.draft.guard import Guard
     from bti.compose import api
-    monkeypatch.setattr(websettings, 'for_run', lambda: {'on': False, 'max': 0})
+    monkeypatch.setattr(websettings, 'settings', lambda: {
+        'auto_web_search': 'on' if web_on else 'off', 'auto_web_search_max': 1, 'source': 'owner',
+    })
+    empty = {'items': [], 'errors': []}
+    web_queries = []
+    monkeypatch.setattr(service, 'search', lambda *args, **kwargs: empty)
+    monkeypatch.setattr(search, 'default_web_search', lambda p, q, n: web_queries.append(q) or empty)
     root = tmp_path / 'projects'; root.mkdir()
     pdir = make_auto_project(root)
     words, beats = [], []
@@ -60,7 +72,7 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
                 if earlier:
                     doc['cast'][0]['shown_by'] = []
                 doc['cast'].append({'id': 'city', 'kind': 'idea', 'name': 'City', 'also': [], 'strip': False, 'sub': '', 'shown_by': []})
-                doc['wanted'].append({'id': 'w1', 'subject': 'city', 'kind': 'place', 'search': 'old city', 'alt': [], 'period': 'then', 'status': 'open', 'picture': None, 'tried': []})
+                doc['wanted'].append({'id': 'w1', 'subject': 'city', 'kind': 'place', 'search': 'old city', 'alt': ['historic city'], 'period': 'then', 'status': 'open', 'picture': None, 'tried': []})
                 doc['moments'][1]['show'] = {'want': 'w1', 'else': {'whole': True}}
                 doc['moments'][1].update(about='city', move='push', why='New view.')
                 if not earlier:
@@ -70,8 +82,7 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
             return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
     monkeypatch.setattr(session, 'agent_module', lambda _: FakeAgent())
     monkeypatch.setattr(session, 'check_installed', lambda _: None)
-    from bti.picks.auto import search
-    if missing:
+    if earlier:
         from auto_helpers import install_sources, meta
         install_sources(monkeypatch)
         def fake_search(pdir, old, state, requests, **kwargs):
@@ -84,10 +95,23 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
     monkeypatch.setattr(api, 'compose_if_approved', lambda *a, **k: composed.append('automatic'))
     monkeypatch.setattr(api, 'compose_project', lambda *a, **k: composed.append('explicit') or {})
     manager = LongJobManager(); manager.configure(projects_root=root)
-    rec = edit.start(pdir.name, pdir, instruction='Sửa cảnh', scope={'moments': ['m0', 'm1']}, manager=manager,
-                     guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable)
-    result = manager.wait(rec['id'], 60)
+    app = FastAPI()
+    app.state.projects_root = root
+    app.state.longjob_manager = manager
+    app.include_router(edit.router)
+    start = edit.start
+    def start_with_guard(*args, **kwargs):
+        return start(*args, **kwargs, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
+                     python=sys.executable)
+    monkeypatch.setattr(edit, 'start', start_with_guard)
+    response = TestClient(app).post(f'/api/projects/{pdir.name}/visual/edit', json={
+        'actor': 'cli:tester', 'instruction': 'Sửa cảnh', 'scope': {'moments': ['m0', 'm1']},
+    })
+    assert response.status_code == 200, response.text
+    result = manager.wait(response.json()['job_id'], 60)
     assert result['state'] == 'done', json.dumps(result, ensure_ascii=False, indent=2)
+    assert web_queries == (['old city'] if web_on else [])
+    assert result['result']['web'] == {'on': web_on, 'max': 1, 'searches': len(web_queries), 'stopped': None}
     assert store.load(pdir)['moments'][0]['why'] == 'Đã sửa.'
     assert composed == ['explicit']
     if missing:

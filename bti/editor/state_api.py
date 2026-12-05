@@ -274,8 +274,9 @@ SPECS: list[Spec] = [
          when="Once the project has a readable storyboard and timing.json. Computes the quality scorecard, contact sheets and render record into scorecard/ and output/<key>/7_quality/; never gates anything."),
     # BEGIN review2 actions
     Spec("visual.edit", "edit", "Sửa kịch bản hình", "POST", P + "/visual/edit", long_job=True, follow=LONGJOBS, role="picks",
-         cost=("model", "several minutes and picture search"), auto_ok=False,
-         when="A visual script exists. Supply an instruction and moment, line or whole-script scope."),
+         cost=("model", "several minutes and picture search"),
+         when="A visual script exists. Call explicitly with an instruction and moment, line or whole-script scope. "
+              "An agent can run it with model spending allowed and `--yes-cost`. The edit uses the owner's web-search switch and one cap per job."),
     # END review2 actions
 ]
 SPEC: dict[str, Spec] = {s.id: s for s in SPECS}

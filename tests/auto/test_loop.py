@@ -589,6 +589,18 @@ def test_visual_run_walks_the_complete_order_with_fake_jobs(tmp_path):
     assert [step["action"] for step in log.rec["steps"]] == ["visual.plan", "picks.approve", "storyboard.compose", "storyboard.review", "scorecard.make", "music.auto", "storyboard.approve", "export.start", "scorecard.make"]
 
 
+def test_visual_run_skips_a_ready_edit_requiring_an_instruction(tmp_path):
+    edit = act("visual.edit", "edit", advances=False, body=None, fill=["instruction", "scope"],
+               cost={"kind": "model", "about": "several minutes"})
+    state = made_state([edit], current="edit")
+    state["pipeline"] = {"value": "visual"}
+    runner, _ = make_run(tmp_path, Scripted(PID, [state]))
+
+    result, action = runner._decide(state)
+
+    assert action is None and result["reason"] == "nothing_to_do"
+
+
 def test_visual_until_edit_does_not_stop_at_old_stale_storyboard(tmp_path):
     compose = act('storyboard.compose', 'edit', body={'base_rev': 'old'})
     state = made_state([compose], done=('artwork', 'script', 'voice', 'picks', 'edit'))

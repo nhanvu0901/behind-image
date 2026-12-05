@@ -1,4 +1,6 @@
 import json
+
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -121,11 +123,15 @@ def test_visual_review_cost_discloses_web_budget_only_for_visual_pipeline(monkey
     assert 'web searches' not in cost_about(review, SimpleNamespace(pipeline={'value': 'legacy'}))
 
 
-def test_visual_edit_cost_discloses_enabled_web_search(monkeypatch):
+@pytest.mark.parametrize('web_on', [True, False])
+def test_visual_edit_cost_discloses_web_search_like_plan(monkeypatch, web_on):
     from bti.editor.state_api import SPEC, cost_about
     from bti.picks import websettings
-    monkeypatch.setattr(websettings, 'for_run', lambda: {'on': True, 'max': 7})
-    assert '7 web searches' in cost_about(SPEC['visual.edit'])
+    monkeypatch.setattr(websettings, 'for_run', lambda: {'on': web_on, 'max': 7})
+    suffix = ', up to 7 web searches (You.com)' if web_on else ''
+    for action in ('visual.edit', 'visual.plan'):
+        spec = SPEC[action]
+        assert cost_about(spec) == spec.cost[1] + suffix
 
 
 def test_visual_edit_holds_project_agent_slot():
