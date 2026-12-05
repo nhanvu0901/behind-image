@@ -166,6 +166,10 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   overlap; the automatic run searches the web on the owner's switch; a repair keeps the earlier picture when its new one is not found
   (all three to Codex, task `webkeep`); the intro: no minor object such as the shoes, no extreme close-up, concise, makes the viewer
   stay; options first.
+- Owner chose the cold open "name / first sight / one turn / question" with a ladder for the turn (clash, hidden, consequence,
+  unknown, none), picked by the ending card ("okay fix prompt only and write plan", then "code it"). Prompts `c9d9bd0`, code
+  `95b5b8e`, with `webkeep` `45a78e2`; deployed `3cf591c` on "yes deploy auto run". Next: Arnolfini again end to end (new card,
+  outline, narration, voice, pictures with the web search on).
 
 ### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
