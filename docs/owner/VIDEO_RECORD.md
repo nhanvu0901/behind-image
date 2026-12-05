@@ -675,3 +675,16 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   places most of the time"; the title "A Prayer or a Shop Sign?" ("not intriguing"); after the second version: "01:19
   to 2:08 is still not image still unrelated".
 - **WANTS (owner):** "increase the speed to 20%"; search in three widening steps before falling back to the painting.
+
+## 2026-12-05 (00:35): Arnolfini, the new cold open, all Opus 5.5 High, automatic run end to end
+
+- Code `fc08c2e` (new cold open `3cf591c`, `webkeep`, pointer fix `b5cc212`). New ending card, outline, narration, title "Wedding
+  Day or a Wife Already Dead?", voice, visual plan, compose, review, music, export, all by `bti run`; one stop before the storyboard
+  gate on two pointer faults (fixed by Codex, deployed, recomposed). 9:28, 79 shots, scorecard 17 of 18 (off: 3 near-same
+  neighbouring views), no review leftovers. File `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4`.
+- Cold open (81 words): name and year; a rich merchant and a woman in green; "At first sight, it looks like a wedding"; turn
+  (clash): Costanza Trenta died in 1433, the year before the picture was finished; the either-or question. Views: whole painting,
+  the couple, back to the whole painting; no close view. The card's opening was `clash` (PAY-05, HOD-03, HOD-06).
+- Seen by me: the narration and the name card say "identified as his first wife" where the fact table says "most likely".
+- Web search was on: the visual plan asked for one new picture (Lucca, found on Commons, 0 web searches); the review used 2.
+- Owner's comments: (to come)
