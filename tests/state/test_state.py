@@ -603,6 +603,28 @@ def test_visual_edit_builder_waits_for_timing_and_edit_step(tmp_path):
     assert b_visual_edit(c) is None
 
 
+@pytest.mark.parametrize("model_allowed", [True, False])
+def test_visual_edit_permission_follows_model_spend(at, monkeypatch, model_allowed):
+    from bti.editor import state_api
+
+    monkeypatch.setattr(state_api, "visual_errors", lambda d: [])
+    c, pid, st = at("picks_approved")
+    p = f"/api/projects/{pid}"
+    assert c.put(f"{p}/pipeline-setting", json={"pipeline": "visual", "base_rev": st["pipeline"]["rev"]}).status_code == 200
+    auto = c.get(f"{p}/auto").json()
+    assert c.put(f"{p}/auto", json={"base_rev": auto["rev"], "enabled": True,
+                                  "spend": {"model": model_allowed}}).status_code == 200
+    project = c.root / pid
+    (project / "visual.json").write_text('{"wanted": [], "moments": []}', encoding="utf-8")
+    shutil.copy(DEMO_SRC / "timing.json", project / "timing.json")
+
+    edit = action(c.get(f"{p}/state").json(), "visual.edit")
+    assert edit["ready"]
+    assert edit["auto_ok"] is model_allowed
+    assert edit["cost"]["kind"] == "model" and not edit["advances"]
+    assert edit["fill"] == ["instruction", "scope"]
+
+
 def test_visual_picks_gate_refuses_an_invalid_visual_script(at):
     c, pid, st = at("voiced")
     p = c.root / pid
