@@ -270,7 +270,7 @@ def refuse_not_ready(ctx: Ctx, act: dict) -> int:
     needs = list(act.get("needs") or [])
     if act.get('id') == 'export.start' and 'review_leftovers_accepted' in needs:
         return ctx.fail(X.PERSON, 'review_leftovers_need_owner',
-                        'Export waits for the owner to inspect output/<artwork key>/review_leftovers.md.',
+                        "Export waits for acceptance of the findings on this project's export page.",
                         fix='Ask the owner to review the list and allow export on the page.', needs=needs)
     if act.get("gate") and not act.get("auto_ok"):
         return ctx.fail(X.PERSON, "gate_needs_human",
@@ -510,6 +510,18 @@ def finish_run(ctx: Ctx, jid: str, job: dict) -> int:
         lines.append("  waiting for: " + ", ".join(str(x) for x in res["waiting_for"]))
     if err:
         lines.append("  error %s%s: %s" % (err.get("code"), " (HTTP %s)" % err["status"] if err.get("status") else "", err.get("detail")))
+    if "leftovers_count" in res:
+        lines.append("  %s review leftover(s) accepted" % res["leftovers_count"])
+        items = res.get("leftovers") or []
+        for item in items[:8]:
+            where = " / ".join(str(item[key]) if item.get(key) is not None else "-" for key in ("shot", "moment", "time"))
+            code_or_kind = item.get("code") or item.get("kind") or "-"
+            detail = " ".join(str(item.get("detail") or item.get("finding") or "").split())
+            lines.append("    %s / %s: %s" % (where, code_or_kind, detail))
+        if len(items) > 8:
+            lines.append("    %d more in the run log" % (len(items) - 8))
+    if owner := res.get("output_folder_owner"):
+        lines.append("  The artwork output folder belongs to %s. The run reports this project's own findings." % owner)
     lines.append("  log: GET /api/projects/%s/auto/runs/%s" % (job.get("pid") or "{pid}", res.get("run_id") or "{run_id}"))
     if code == X.DONE:
         return ctx.success({"ok": True, "result": res, "job": job}, lines)

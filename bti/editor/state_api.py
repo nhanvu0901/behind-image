@@ -37,7 +37,7 @@ log = logging.getLogger("bti.editor")
 # An unmet condition of an action that is not `ready`: a stable word, what it means and how to meet it.
 NEEDS: dict[str, tuple[str, str]] = {
     # leftovers
-    "review_leftovers_accepted": ("The visual review is missing or has remaining findings.", "Inspect review_leftovers.md and allow export on the page, or call export.accept_leftovers (`bti approve <project> leftovers`) when the `leftovers` gate is allowed."),
+    "review_leftovers_accepted": ("The visual review is missing or has remaining findings.", "Review the findings on the project's export page. Allow export there, run automatically, or call export.accept_leftovers (`bti approve <project> leftovers`) with explicit permission."),
     "visual_script": ("The visual script is not written yet.", "Run visual.plan first."),
     "visual_composed": ("The storyboard does not match the current visual script and timing.", "Compose the storyboard again before approving or exporting."),
     "visual_script_valid": ("The visual script has validation errors.", "Read GET /api/projects/{pid}/visual and correct its issues before approving pictures."),
@@ -1439,6 +1439,8 @@ def _action(spec: Spec, e: dict, c: Ctx, job: dict | None = None) -> dict:
            "uses_model": spec.role is not None, "agent": c.agent(spec.role) if spec.role else None,
            "cost": ({"kind": spec.cost[0], "about": cost_about(spec, c)} if spec.cost else None) if spec.id != "auto.run" else e.get("run_cost"),      # c6auto: the run's own cost
            "advances": bool(e["advances"]) and not needs and spec.id != "auto.run"}
+    if spec.id == GATE_ACTION["leftovers"]:
+        out["manual_ok"] = auto_mod.gate_allowed(c.auto, "leftovers", manual=True)
     if spec.follow:
         out["follow"] = spec.follow
     if e.get("fill"):

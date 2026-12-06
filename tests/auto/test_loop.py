@@ -628,26 +628,43 @@ def test_visual_until_edit_does_not_stop_before_visual_plan(tmp_path):
     assert result is None and action['id'] == 'visual.plan'
 
 
-def test_visual_export_leftovers_stop_for_owner_and_name_file(tmp_path):
+def test_visual_export_leftovers_stop_for_owner_and_name_page(tmp_path):
     a = act('export.start', 'export', ready=False, needs=['review_leftovers_accepted'])
     st = made_state([a], done=('artwork', 'script', 'voice', 'picks', 'edit'), current='export')
     st['pipeline'] = {'value': 'visual'}
     res, _, _ = run_loop(tmp_path, Scripted(PID, [st]))
     assert res['reason'] == 'review_leftovers_need_owner'
-    assert res['outcome'] == 'needs_owner' and 'review_leftovers.md' in res['detail']
+    assert res['outcome'] == 'needs_owner' and 'export page' in res['detail']
 
 
 def test_leftovers_gate_accepts_and_logs_the_items(tmp_path):
     action = act('export.accept_leftovers', 'export', gate=True, body={'base_rev': 'r'})
-    items = [{'moment': 'm1', 'finding': 'caption'}]
-    t = Scripted(PID, [made_state([action], auto=auto()), exported()],
-                 docs={'/api/projects/arn/export': {'review_leftovers': {'items': items}}},
-                 posts={action['path']: Reply(200, {})})
+    export = act('export.start', 'export', long_job=True)
+    items = [{'shot': 's1', 'moment': 'm1', 'time': '0:12', 'code': 'text_wrong', 'detail': 'caption'}]
+    accepted = {'leftovers': items, 'count': 1, 'output_folder_owner': 'another-project'}
+    t = Scripted(PID, [made_state([action], auto=auto()), made_state([export]), exported()],
+                 docs={'/api/projects/arn/export': {'review_leftovers': {'items': items, 'output_folder_owner': 'another-project',
+                                                                       'acceptance': {'stands': True}}}},
+                 posts={action['path']: Reply(200, accepted), export['path']: Reply(200, {'job_id': 'j1'})},
+                 jobs={job_path(): [{'state': 'done'}]})
     result, _, log = run_loop(tmp_path, t)
     assert result['reason'] == 'exported'
     assert posts(t)[0][1]['actor'] == 'agent:auto'
+    assert [path for path, _ in posts(t)] == [action['path'], export['path']]
     assert log.rec['steps'][0]['leftovers'] == items
     assert log.rec['steps'][0]['leftovers_count'] == 1
+    assert log.rec['result'] == result
+    assert result['leftovers'] == items and result['leftovers_count'] == 1
+    assert result['output_folder_owner'] == 'another-project'
+
+
+def test_refused_leftovers_acceptance_is_not_logged_as_accepted(tmp_path):
+    action = act('export.accept_leftovers', 'export', gate=True, body={'base_rev': 'r'})
+    t = Scripted(PID, [made_state([action], auto=auto())],
+                 posts={action['path']: Reply(403, {'code': 'gate_needs_human', 'reason': 'gate_not_allowed'})})
+    result, _, log = run_loop(tmp_path, t)
+    assert result['reason'] == 'review_leftovers_need_owner'
+    assert 'leftovers_count' not in result and 'leftovers_count' not in log.rec['steps'][0]
 
 
 def test_leftovers_gate_refuses_when_not_allowed(tmp_path):

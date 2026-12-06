@@ -66,8 +66,10 @@ def gates_table() -> str:
     rows = ["| gate | action id | route | what follows it | who approves it |", "|---|---|---|---|---|"]
     for g in auto.GATES:
         spec = state_api.SPEC[state_api.GATE_ACTION[g]]
-        rows.append("| `%s` | `%s` | `%s %s` | %s | the owner on the page; an agent only when the owner turned automatic running on for the project and allowed this gate "
-                    "(`auto` of `bti status`) |" % (g, spec.id, spec.method, spec.path, AFTER_GATE[g]))
+        who = ("The owner on the page. Automatic runs accept by default when enabled. A separate agent approval needs explicit permission."
+               if g == "leftovers" else
+               "the owner on the page; an agent only when the owner turned automatic running on for the project and allowed this gate (`auto` of `bti status`)")
+        rows.append("| `%s` | `%s` | `%s %s` | %s | %s |" % (g, spec.id, spec.method, spec.path, AFTER_GATE[g], who))
     return "\n".join(rows)
 
 

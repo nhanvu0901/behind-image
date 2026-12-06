@@ -83,6 +83,7 @@ class Run:
         self.stale = 0
         self.recent: list[str] = []
         self.tolerated: dict[tuple[str, str], dict] = {}          # (gate, code) -> {gate, code, count, lines?}: the warnings the run let through (the last look at each gate)
+        self.review_leftovers: dict = {}
         self.music_tried = False
         self.title_tried = False
         self.scorecard_seen: set[str] = set()
@@ -332,10 +333,7 @@ class Run:
             body["actor"] = self.actor
         base = {"pid": self.pid, "action": a["id"], "action_label": a.get("label"), "step": a.get("step")}
         warnings: list[dict] = []
-        leftover_items: list[dict] | None = None
-        if a["id"] == "export.accept_leftovers":
-            leftover_items = self._leftover_items()
-        elif a.get("gate"):
+        if a.get("gate") and a["id"] != "export.accept_leftovers":
             warnings = self._quality_bar(a, base, st)
             if a["id"] == "picks.approve" and (st.get("pipeline") or {}).get("value") == "visual":
                 warnings.extend({"code": "visual_missing", "level": "warning", "message": str(s)} for s in st.get("visual_missing") or [])
@@ -347,13 +345,9 @@ class Run:
         self._note(st, a, text=str(a.get("label") or a["id"]))
         counts = checks.tally(warnings)
         note = ("tolerated warnings: " + ", ".join("%s x%d" % (c, n) for c, n in counts.items())) if counts else ""
-        if leftover_items is not None:
-            note = "accepted %d review leftover(s)" % len(leftover_items)
         rec = self.log.begin_step(self.steps, a.get("step"), a, body, note=note)
         if counts:
             self.log.update_step(rec, tolerated=[{"code": c, "count": n} for c, n in counts.items()])
-        if leftover_items is not None:
-            self.log.update_step(rec, leftovers=leftover_items, leftovers_count=len(leftover_items))
         t0 = self.clock()
         if a["id"] == "music.auto":
             self.music_tried = True
@@ -388,16 +382,36 @@ class Run:
             self.meta.update(child_job=jid, child_progress=0.0)
             return
         self.stale = 0
-        self.log.update_step(rec, status=rep.status, ok=True, seconds=secs)
+        accepted = {}
+        if a["id"] == "export.accept_leftovers" and isinstance(rep.data, dict):
+            self.review_leftovers = self._leftovers_summary(rep.data.get("leftovers"), rep.data.get("output_folder_owner"))
+            accepted = {**self.review_leftovers, "note": "accepted %d review leftover(s)" % self.review_leftovers["leftovers_count"]}
+        self.log.update_step(rec, status=rep.status, ok=True, seconds=secs, **accepted)
 
-    def _leftover_items(self) -> list[dict]:
-        """Read the current merged review leftovers list for the run log."""
-        rep = self.call("GET", "/api/projects/%s/export" % self.pid)
-        if not rep.ok or not isinstance(rep.data, dict):
-            return []
-        rl = rep.data.get("review_leftovers")
-        items = rl.get("items") if isinstance(rl, dict) else None
-        return [dict(i) for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    @staticmethod
+    def _leftovers_summary(items, owner) -> dict:
+        items = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+        summary = {"leftovers": items, "leftovers_count": len(items)}
+        if isinstance(owner, str) and owner:
+            summary["output_folder_owner"] = owner
+        return summary
+
+    def _refresh_export_leftovers(self) -> None:
+        """Read the project review after publishing, including any acceptance carried over from an earlier run."""
+        try:
+            rep = self.call("GET", "/api/projects/%s/export" % self.pid)
+        except _Stop:
+            return  # The export succeeded. Keep the acceptance receipt if the server is briefly unreachable.
+        review = rep.data.get("review_leftovers") if rep.ok and isinstance(rep.data, dict) else None
+        if not isinstance(review, dict):
+            return
+        owner = review.get("output_folder_owner")
+        if "leftovers_count" not in self.review_leftovers and (review.get("acceptance") or {}).get("stands") is True:
+            self.review_leftovers = self._leftovers_summary(review.get("items"), owner)
+        elif owner:
+            self.review_leftovers["output_folder_owner"] = owner
+        else:
+            self.review_leftovers.pop("output_folder_owner", None)
 
     def _quality_bar(self, a: dict, base: dict, st: dict | None = None) -> list[dict]:
         """Read the document behind the gate and judge its checks; ends the run (raises _Stop) when it should not be approved. Returns the tolerated warnings."""
@@ -441,7 +455,10 @@ class Run:
             self.stale += 1                                   # somebody edited the document between the state and the call: read it again
             return
         if code == "gate_needs_human":
-            self._finish(reasons.make("auto_turned_off" if body.get("reason") == "auto_off" else "gate_not_allowed", gate=self._gate_of_action(a["id"]), **base))
+            reason = "auto_turned_off" if body.get("reason") == "auto_off" else "gate_not_allowed"
+            if reason == "gate_not_allowed" and a["id"] == "export.accept_leftovers":
+                reason = "review_leftovers_need_owner"
+            self._finish(reasons.make(reason, gate=self._gate_of_action(a["id"]), **base))
         elif code == "review_leftovers_need_owner":
             self._finish(reasons.make("review_leftovers_need_owner", pid=self.pid, step="export", action=a["id"]))
         elif code == "auto_needs_human":
@@ -493,6 +510,8 @@ class Run:
         if state == "done":
             self.stale = 0
             self.meta.update(child_job=None, child_progress=None)
+            if a["id"] == "export.start":
+                self._refresh_export_leftovers()
             return
         if a["id"] == "music.auto":
             self.music_warning = True
@@ -521,6 +540,11 @@ class Run:
         if self.result is not None:
             return self.result
         result = reasons.add_tolerated(dict(result), list(self.tolerated.values()))
+        result.update(self.review_leftovers)
+        if "leftovers_count" in result:
+            result["sentence"] += " Đã cho phép xuất với %d điểm chưa sửa." % result["leftovers_count"]
+        if owner := result.get("output_folder_owner"):
+            result["sentence"] += " Thư mục của tranh thuộc dự án %s." % owner
         if self.music_warning:
             result.setdefault("warnings", []).append({"code": "music_none", "detail": "Không có nhạc; video được xuất với giọng đọc."})
             result["sentence"] = str(result.get("sentence") or "").rstrip() + " Không có nhạc; video dùng giọng đọc."
