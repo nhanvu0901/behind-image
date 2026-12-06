@@ -7,12 +7,12 @@ from math import ceil, floor, sqrt
 
 from PIL import Image, ImageChops
 
-from .caption import WORD, phrase_breaks, split_text, words
+from .caption import phrase_breaks, split_text, words
 from .crop import (
     ASPECT, MAX_DETAIL_AREA, SIZE, STAMP, Box, Crop, _nude_area, _preserve_heads,
 )
 from .lettering import (
-    INK, PAPER, Lettering, accent_choice, face, glyph_luminance, ink_options, line_mask, mark,
+    INK, PAPER, Lettering, face, glyph_luminance, ink_options, line_mask, mark,
 )
 
 TEXT_VARIANTS = ("split", "headline", "accent")
@@ -111,24 +111,13 @@ class Line:
     mask: Image.Image
     top: int
     cap: int
-    key_layer: tuple[Image.Image, int, int] | None = None
 
 
 @lru_cache(maxsize=512)
-def _line(text, cap_share, height, key):
+def _line(text, cap_share, height):
     typeface = face(cap_share * height)
-    mask, (left, top) = line_mask(text, typeface)
-    key_layer = None
-    if key:
-        match = next((match for match in WORD.finditer(text) if words(match[0]) == [key]), None)
-        if match:
-            # Cut the key from the already kerned full line, preserving the
-            # glyph placement at its neighbors and excluding trailing punctuation.
-            start = round(typeface.getlength(text[:match.start()])) - left
-            end = round(typeface.getlength(text[:match.end()])) - left
-            x0, x1 = max(0, start), min(mask.width, end)
-            key_layer = (mask.crop((x0, 0, x1, mask.height)), x0, 0)
-    return Line(text, mask, top, -typeface.getbbox("H", anchor="ls")[1], key_layer)
+    mask, (_, top) = line_mask(text, typeface)
+    return Line(text, mask, top, -typeface.getbbox("H", anchor="ls")[1])
 
 
 def styles_for(kind, caption, wrapped=False):
@@ -155,13 +144,7 @@ def styles_for(kind, caption, wrapped=False):
 def typeset(kind, caption, style, size):
     text = caption["text"]
     lines = split_text(text, style.line_break) if style.line_break else (text,)
-    layers = []
-    key = caption["key"] if kind == "accent" else None
-    for text, cap in zip(lines, style.caps):
-        layer = _line(text, cap, size[1], key)
-        layers.append(layer)
-        if layer.key_layer:
-            key = None
+    layers = [_line(text, cap, size[1]) for text, cap in zip(lines, style.caps)]
     smallest, largest = min(line.cap for line in layers), max(line.cap for line in layers)
     if smallest / size[1] < .09 or largest / size[1] > .16:
         return layers, ()
@@ -314,7 +297,7 @@ def positions_for(kind, crop, canvas, heads, answer, styles, head_top, checks):
         yield from _positions_for(kind, crop, canvas, heads, answer, styles, band, checks, scrim=True)
 
 
-def apply_position(kind, crop, canvas, position, caption, heads, crop_palette=(), whole_palette=(), answer=None):
+def apply_position(kind, crop, canvas, position, caption, heads, *, answer=None):
     layers, offsets = typeset(kind, caption, position.style, canvas.size)
     if not offsets:
         return None
@@ -346,33 +329,18 @@ def apply_position(kind, crop, canvas, position, caption, heads, crop_palette=()
         _scrim(plain, position.base, position.scrim, horizontal=kind == "headline")
     if not all(position.base in ink_options(glyph_luminance(plain, line.mask, line.xy)) for line in lettering):
         return None
-    accents = []
-    accent_check = None
-    if kind == "accent":
-        for spec, line in zip(layers, lettering):
-            if spec.key_layer:
-                mask, dx, dy = spec.key_layer
-                xy = (line.xy[0] + dx, line.xy[1] + dy)
-                accent, accent_check = accent_choice(crop_palette, whole_palette, glyph_luminance(plain, mask, xy),
-                                                    position.base)
-                accents.append(Lettering(mask, xy, accent, kind))
-    mark_inks = {position.base, *(letter.ink for letter in accents)}
     keep_clear = [*heads, *boxes]
-    logo = _layout_mark(kind, plain, keep_clear, inks=mark_inks) or _layout_mark(kind, plain, keep_clear)
+    logo = _layout_mark(kind, plain, keep_clear, inks={position.base}) or _layout_mark(kind, plain, keep_clear)
     if logo is None:
         return None
-    if logo.ink not in mark_inks and len(mark_inks) == 2:
-        accents = []
-        accent_check["reason"] = "mark_fill_limit"
-    for line in [*lettering, *accents, logo]:
+    for line in [*lettering, logo]:
         line.paint(plain)
     metadata = {"text_lines": [line.text for line in layers], "text_boxes": [box.coords() for box in boxes],
                 "cap_heights": [round(line.cap / h, 4) for line in layers],
                 "break": position.style.line_break, "fill": position.base,
-                "accent": next((line.ink for line in accents if line.ink != position.base), None),
-                "scrim": .18 if position.scrim else 0}
+                "accent": None, "scrim": .18 if position.scrim else 0}
     if kind == "accent":
-        metadata["accent_check"] = accent_check or {"reason": "key_mask_empty", "palettes": {}}
+        metadata["accent"] = {"reason": "size_only"}
         cap_heights = [line.cap for line in layers]
         metadata["key_scale"] = round(max(cap_heights) / min(cap_heights), 3)
     return plain, logo, metadata

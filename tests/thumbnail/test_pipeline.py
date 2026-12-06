@@ -43,8 +43,8 @@ def test_project_manifest_images_publish_and_remove_previous_caption(tmp_path):
     assert abs(mark_bottom - .96) <= .001
     assert mark_top - max(box[3] for box in headline["text_boxes"]) >= 1.5 * (mark_bottom - mark_top)
     accent = result["variants"]["accent"]
-    assert accent["accent_check"]["reason"] == "chroma_or_gamut"
-    assert set(accent["accent_check"]["palettes"]) == {"crop", "whole"}
+    assert accent["accent"] == {"reason": "size_only"}
+    assert 1.2 <= accent["key_scale"] <= 1.8
 
     for folder in (project / "export" / "thumbnails", output / "thumbnails"):
         (folder / "caption.jpg").write_bytes(b"legacy")

@@ -3,7 +3,7 @@ from PIL import Image
 
 from bti.thumbnail.caption import CaptionError, headline_fields, validate_caption
 from bti.thumbnail.crop import Box, Region, detail_crop, whole_crop
-from bti.thumbnail.lettering import INK, PAPER, accent_choice, choose_ink, contrast, mark
+from bti.thumbnail.lettering import INK, PAPER, choose_ink, mark
 from bti.thumbnail.render import render_project
 
 
@@ -50,41 +50,6 @@ def test_face_is_preferred_when_a_nude_dominates_the_whole_cover():
 def test_contrast_choice(background, expected):
     canvas = Image.new("RGB", (20, 20), (background,) * 3)
     assert choose_ink(canvas, Image.new("L", canvas.size, 255), (0, 0)) == expected
-
-
-def test_accent_prefers_subject_color_and_requires_contrast_on_key_glyphs():
-    import numpy as np
-
-    palette = [((175, 151, 111), .01, True), ((217, 182, 133), .2, False)]
-    dark = np.full(100, .02)
-    accent, check = accent_choice(palette, (), dark, PAPER)
-    assert accent != PAPER
-    assert check["palettes"]["crop"]["on_subject"]
-    assert np.all(contrast(accent, dark) >= 4.5)
-    accent, check = accent_choice((), palette, dark, PAPER)
-    assert accent != PAPER and check["source"] == "whole"
-    assert check["palettes"]["crop"]["reason"] == "chroma_or_gamut"
-    refused, check = accent_choice(palette, palette, np.full(100, .24), PAPER)
-    assert refused == PAPER and check["reason"] == "contrast"
-    assert check["palettes"]["whole"]["delta_e76"] >= 20
-    assert check["palettes"]["whole"]["contrast_coverage"] < .90
-
-
-def test_accent_expands_lightness_only_after_both_palettes_fail():
-    import numpy as np
-
-    red, ochre = (141, 76, 70), (125, 89, 40)
-    dark = np.full(100, .02)
-    crop, whole = [(red, .1, True)], [(ochre, .2, False)]
-    accent, check = accent_choice(crop, whole, dark, PAPER)
-    assert accent != PAPER
-    assert check["source"] == "whole"
-    assert check["palettes"]["crop"]["reason"] == check["palettes"]["whole"]["reason"] == "contrast"
-    assert check["extended_palettes"]["whole"]["swatch"] == ochre
-    picked = check["extended_palettes"]["whole"]
-    assert 12 < abs(picked["lightness_shift"]) <= 20
-    assert 18 <= picked["chroma"] <= 48 and picked["delta_e76"] >= 20
-    assert np.all(contrast(accent, dark) >= 4.5)
 
 
 def test_mark_moves_clear_of_person():

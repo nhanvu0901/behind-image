@@ -17,7 +17,7 @@ from .layouts import (
     HEADLINE_TOP, MIN_KEY_SCALE, PREVIEW, TEXT_VARIANTS, apply_position, positions_for, split_crop, styles_for,
     text_crops, typeset,
 )
-from .lettering import dark_field, mark, mark_mask, swatches
+from .lettering import dark_field, mark, mark_mask
 from .surface import painted_surface
 
 SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
@@ -52,13 +52,12 @@ def _darkest(im):
     return tuple(int(channel * scale) for channel in dark)
 
 
-def _canvas(painting, crop, size, fill, *, grade=True):
+def _canvas(painting, crop, size, fill):
     w, h = size
     frame = crop.frame
     x0, y0, x1, y1 = (round(v * extent) for v, extent in zip(frame.coords(), (w, h, w, h)))
     picture = painting.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS, box=crop.box.coords())
-    if grade:
-        picture = ImageEnhance.Contrast(picture).enhance(1.04)
+    picture = ImageEnhance.Contrast(picture).enhance(1.04)
     if frame == FRAME:
         return picture
     canvas = Image.new("RGB", size, fill)
@@ -370,7 +369,6 @@ def _text_framings(kind, size, detail, whole, subjects, regions, heads, caption)
 
 def _text_variant(kind, painting, detail, whole, candidates, regions, heads, caption, fill, checks):
     subject = detail.region if detail else next(iter(candidates), None)
-    painting_palette = swatches(painting) if kind == "accent" else ()
     if kind == "accent" and subject:
         subjects = _accent_subjects(detail, subject, regions, heads, caption["key"])
         answer = _answer_box(subject, regions)
@@ -384,26 +382,10 @@ def _text_variant(kind, painting, detail, whole, candidates, regions, heads, cap
         checks["crops"] += 1
         projected = [crop.project(head.box) for head in heads if crop.box.overlaps(head.box)]
         preview = _canvas(painting, crop, PREVIEW, fill)
-        crop_palette = ()
-        neutral = None
-        for index, position in enumerate(positions_for(kind, crop, preview, projected, answer,
-                                                       styles, head_top, checks)):
-            if kind == "accent" and not crop_palette:
-                palette_crop = Crop(crop.box)
-                ungraded = _canvas(painting, palette_crop, PREVIEW, fill, grade=False)
-                color_subject = crop.region.box if crop.region else answer
-                crop_palette = swatches(ungraded, palette_crop.project(color_subject) if color_subject else None)
-            if neutral is not None:
-                if index > 32:
-                    break
-                measured = apply_position(kind, crop, preview.copy(), position, caption, projected,
-                                          crop_palette, painting_palette, answer)
-                if not measured or not measured[2]["accent"]:
-                    continue
-
-            def compose(output, crop=crop, position=position, projected=projected, palette=crop_palette):
+        for position in positions_for(kind, crop, preview, projected, answer, styles, head_top, checks):
+            def compose(output, crop=crop, position=position, projected=projected):
                 canvas = _canvas(painting, crop, output, fill)
-                return apply_position(kind, crop, canvas, position, caption, projected, palette, painting_palette, answer)
+                return apply_position(kind, crop, canvas, position, caption, projected, answer=answer)
 
             finished = compose(SIZE)
             if not finished:
@@ -413,12 +395,7 @@ def _text_variant(kind, painting, detail, whole, candidates, regions, heads, cap
                 made = compose(output)
                 return made[0] if made else None
 
-            if kind != "accent" or finished[2]["accent"]:
-                return crop, finished, large
-            if neutral is None:
-                neutral = finished, large
-        if neutral:
-            return crop, *neutral
+            return crop, finished, large
     return None
 
 
