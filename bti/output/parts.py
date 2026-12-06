@@ -276,9 +276,17 @@ def write_storyboard(f, folder: Path) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ the video, 6_export and the contact sheets
-def export_rev(f) -> str | None:
+def export_video_rev(f) -> str | None:
     m = f.export_manifest
     return sha(m.get("storyboard_rev"), m.get("audio_sig"), m.get("created")) if m else None
+
+
+def export_rev(f) -> str | None:
+    from bti.thumbnail.inputs import thumbnail_dir
+    from bti.thumbnail.render import MANIFEST
+    video = export_video_rev(f)
+    thumbnail_manifest = sha_of(thumbnail_dir(f.pdir) / MANIFEST) if video else None
+    return sha(video, thumbnail_manifest) if thumbnail_manifest else video
 
 
 def _part_counts(m: dict) -> dict | None:
@@ -320,6 +328,17 @@ def write_export(f, folder: Path) -> dict:
         if p.is_file():
             fsutil.put_file(p, d / (key + ".txt"), link=False)
             files.append(rel(folder, d / (key + ".txt")))
+    from bti.thumbnail.inputs import thumbnail_dir
+    from bti.thumbnail.render import FILES, MANIFEST, available_files
+    source, destination = thumbnail_dir(f.pdir), folder / "thumbnails"
+    expected = set(available_files(f.pdir))
+    if (source / MANIFEST).is_file() and not source.is_symlink():
+        expected.add(MANIFEST)
+    for filename in sorted(expected):
+        fsutil.put_file(source / filename, destination / filename, link=False)
+        files.append(rel(folder, destination / filename))
+    for stale in (FILES | {MANIFEST}) - expected:
+        (destination / stale).unlink(missing_ok=True)
     report = {k: m.get(k) for k in ("schema", "pid", "storyboard_rev", "duration", "frames", "fps", "width", "chapters", "chapters_merged", "report_status", "report", "loudness",
                                     "credits", "notes", "created", "seconds")}
     counts = _part_counts(m)

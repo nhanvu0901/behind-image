@@ -1019,6 +1019,8 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
     from .title_api import make_router as _title_router
     app.include_router(_title_router(root, pdir=pdir, project=project, saved_storyboard=saved_storyboard, commit=commit, slock=slock,
                                      load_style=lambda sid: engine.load_style(sid).get("style") or {}))
+    from .thumbnail_api import make_router as _thumbnail_router
+    app.include_router(_thumbnail_router(pdir=pdir, manager=longjob_manager))
     from .auto_api import make_router as _auto_router               # c5cli: automatic running (which gates an agent may approve)
     app.include_router(_auto_router(pdir=pdir))
     from .state_api import make_router as _state_router              # where a project stands and what may be called next (agents)

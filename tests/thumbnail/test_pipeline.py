@@ -1,0 +1,104 @@
+from types import SimpleNamespace
+
+from PIL import Image
+
+from bti.editor.thumbnail_api import payload
+from bti.output.fsutil import write_json
+from bti.output.parts import write_export
+from bti.thumbnail.caption import save_caption
+from bti.thumbnail.render import render_project
+
+
+def test_project_manifest_images_publish_and_remove_previous_caption(tmp_path):
+    project, output = tmp_path / "painting", tmp_path / "output"
+    (project / "export").mkdir(parents=True)
+    image = Image.new("RGB", (3000, 2000), (18, 14, 12))
+    image.save(project / "painting.jpg")
+    write_json(project / "picks.json", {
+        "main_asset": "A", "assets": {"A": {"file": "painting.jpg", "width": 3000, "height": 2000,
+                                           "regions": {"FACE": {"x": 1500, "y": 1000, "rx": 180, "ry": 340}}}},
+    })
+    save_caption(project, "Unseen?", by="cli:test")
+    result = render_project(project)
+    assert {key for key, value in result["variants"].items() if value.get("file")} == {"whole", "detail", "caption"}
+    for name in ("whole.jpg", "detail.jpg", "caption.jpg"):
+        source = project / "export" / "thumbnails" / name
+        with Image.open(source) as thumb:
+            assert thumb.size == (1920, 1080)
+            assert thumb.info["icc_profile"]
+        assert source.stat().st_size < 2_000_000
+        assert name in payload(project)["images"]
+    (project / "export" / "painting.mp4").write_bytes(b"test video")
+    facts = SimpleNamespace(pid="painting", pdir=project, export_manifest={"files": {"video": "painting.mp4"}})
+    assert "thumbnails/caption.jpg" in write_export(facts, output)["files"]
+    assert (output / "thumbnails" / "caption.jpg").is_file()
+
+    result = render_project(project, caption_reason="caption_template_missing")
+    assert result["variants"]["caption"]["reason"] == "caption_template_missing"
+    assert "caption.jpg" not in payload(project)["images"]
+    assert "thumbnails/caption.jpg" not in write_export(facts, output)["files"]
+    assert not (output / "thumbnails" / "caption.jpg").exists()
+
+
+def test_detail_is_omitted_when_no_candidate_fits_the_area_limit(tmp_path):
+    Image.new("RGB", (3000, 2000), (18, 14, 12)).save(tmp_path / "painting.jpg")
+    write_json(tmp_path / "picks.json", {
+        "main_asset": "A", "assets": {"A": {"file": "painting.jpg", "width": 3000, "height": 2000,
+                                           "regions": {
+                                               "FACE": {"x": 1500, "y": 1000, "rx": 200, "ry": 500},
+                                           }}},
+    })
+    save_caption(tmp_path, "Unseen?", by="cli:test")
+    result = render_project(tmp_path)
+    whole, detail, caption = (result["variants"][key] for key in ("whole", "detail", "caption"))
+    assert detail["reason"] == "detail_crop_impossible"
+    assert "file" not in detail
+    assert not (tmp_path / "export" / "thumbnails" / "detail.jpg").exists()
+    assert whole["crop"] == caption["crop"]
+
+
+def test_all_crops_use_the_saved_painted_surface_and_shift_detail_inward(tmp_path):
+    image = Image.new("RGB", (3200, 1800), (160, 100, 80))
+    image.paste((38, 49, 55), (40, 30, 3000, 1750))
+    image.save(tmp_path / "painting.png")
+    write_json(tmp_path / "picks.json", {
+        "main_asset": "A", "assets": {"A": {
+            "file": "painting.png", "width": 1600, "height": 900,
+            "content_box": {"x0": 20, "y0": 15, "x1": 1500, "y1": 875, "how": "set"},
+            "regions": {"FACE": {"x": 1375, "y": 400, "rx": 75, "ry": 125}},
+        }},
+    })
+    save_caption(tmp_path, "Unseen?", by="cli:test")
+    result = render_project(tmp_path)
+    for kind in ("whole", "detail", "caption"):
+        row = result["variants"][kind]
+        assert row["mode"] == "cover"
+        x0, y0, x1, y1 = row["crop"]
+        assert x0 >= 40 / 3200 - 1e-8 and x1 <= 3000 / 3200 + 1e-8
+        assert y0 >= 30 / 1800 - 1e-8 and y1 <= 1750 / 1800 + 1e-8
+    x0, _, x1, _ = result["variants"]["detail"]["crop"]
+    assert abs((x1 - x0) * 3200 - 1000 * 16 / 9) < .001
+
+
+def test_legacy_image_detects_a_uniform_near_black_band_on_one_side(tmp_path):
+    image = Image.new("RGB", (3000, 1600), (38, 49, 55))
+    image.paste((8, 10, 11), (2760, 0, 3000, 1600))
+    image.save(tmp_path / "painting.png")
+    write_json(tmp_path / "picks.json", {
+        "main_asset": "A", "assets": {"A": {"file": "painting.png"}},
+    })
+    result = render_project(tmp_path)
+    assert result["variants"]["whole"]["crop"][2] <= 2760 / 3000 + 1e-8
+
+
+def test_dark_textured_edge_is_kept_as_part_of_the_painting(tmp_path):
+    image = Image.new("RGB", (1920, 1080), (38, 49, 55))
+    for y in range(1080):
+        value = 16 * (y % 2)
+        image.paste((value, value, value), (1720, y, 1920, y + 1))
+    image.save(tmp_path / "painting.png")
+    write_json(tmp_path / "picks.json", {
+        "main_asset": "A", "assets": {"A": {"file": "painting.png"}},
+    })
+    result = render_project(tmp_path)
+    assert result["variants"]["whole"]["crop"] == [0, 0, 1, 1]

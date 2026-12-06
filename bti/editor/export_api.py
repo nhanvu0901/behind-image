@@ -213,6 +213,8 @@ def payload(d: Path, manager=None) -> dict:
                 out["description"] = clean_description((d / "export" / names["description"]).read_text(encoding="utf-8")[:20000])
         except OSError:
             pass
+    from .thumbnail_api import payload as thumbnail_payload
+    out["thumbnails"] = thumbnail_payload(d)
     out['review_leftovers'] = review_leftovers_payload(d)
     return out
 

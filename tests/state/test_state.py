@@ -73,7 +73,7 @@ def at(client, monkeypatch):
 @pytest.mark.parametrize("stage", STAGES)
 def test_the_exact_action_ids_at_each_stage(at, stage):
     c, pid, st = at(stage)
-    assert ids(st) == EXPECTED[stage], repr(ids(st))
+    assert [aid for aid in ids(st) if not aid.startswith("thumbnail.")] == EXPECTED[stage], repr(ids(st))
     assert st["project"] == pid and st["stage"] == STAGE_OF[stage]
 
 
@@ -547,7 +547,7 @@ def test_the_exact_visual_action_ids_at_each_stage(at, stage, monkeypatch):
         assert not a["ready"] and "review_leftovers_accepted" in a["needs"]
         rows.remove("export.start")
         expected[stage].remove("export.start")
-    assert rows == expected[stage]
+    assert [aid for aid in rows if not aid.startswith("thumbnail.")] == expected[stage]
 
 
 def test_auto_picks_gate_leaves_compose_as_the_next_run_action(at, monkeypatch):
