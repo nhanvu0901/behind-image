@@ -1119,6 +1119,9 @@ BY_CODE_HTTP.review_leftovers_need_owner = LEFTOVERS_SENTENCES.review_leftovers_
 const unifycodeReviewSentence = (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy rõ điều lời dẫn đang nói.`;
 Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_named_not_seen: unifycodeReviewSentence });
 
+// worker markmiss: missing viewer marks.
+Object.assign(BUILD, { review_mark_missing: (i) => `${fdShot(i.args || {})}: Thiếu dấu chỉ hoặc chữ đọc.` });
+
 // worker holdfix: opening painting validation.
 Object.assign(BUILD, { first_moment_not_whole: () => 'Đoạn đầu cần hiện cả bức tranh. Hãy đổi hình của đoạn đầu thành cả bức tranh.' });
 // owner 2026-12-03: the video ends on the whole painting.

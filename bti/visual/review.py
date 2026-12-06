@@ -1,11 +1,15 @@
 """Viewer review of composed visual-script moments."""
 from __future__ import annotations
 
+import logging
+
 from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_warning
 
 VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless',
-                      'mark_unneeded': 'review_mark_unneeded'}
+                      'mark_unneeded': 'review_mark_unneeded', 'mark_missing': 'review_mark_missing'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
+MARK_OPPOSITES = {'mark_unneeded': 'mark_missing', 'mark_missing': 'mark_unneeded'}
+logger = logging.getLogger(__name__)
 
 def canonical_code(code):
     return 'picture_mismatch' if code == 'named_not_seen' else code
@@ -17,7 +21,48 @@ LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
           'context_missing': 'Thiếu thông tin để theo dõi',
           'picture_repeated': 'Hình lặp lại không có lý do',
           'camera_restless': 'Máy quay chuyển động không hợp lý',
-          'mark_unneeded': 'Dấu chỉ không cần thiết'}
+          'mark_unneeded': 'Dấu chỉ không cần thiết',
+          'mark_missing': 'Thiếu dấu chỉ hoặc chữ đọc'}
+
+
+def _ignore_unknown(shot, code):
+    logger.warning('Ignoring unknown visual review code %r for shot %s', code[:120], shot)
+
+
+def _validate_answer(ids, answer, *, allow_missing=False):
+    found = _validate(ids, answer, allow_missing=allow_missing, codes=VISUAL_CODES, on_unknown=_ignore_unknown)
+    if any(len(problems) > 1 for problems in found.values()):
+        raise ReviewError('at most one finding is allowed per shot')
+    for problems in found.values():
+        if not problems:
+            continue
+        raw = problems[0]
+        code = canonical_code(raw['code'])
+        problem = {'code': code, 'detail': raw['detail']}
+        if code in MARK_OPPOSITES:
+            for field in ('moment', 'thing'):
+                value = raw.get(field)
+                if isinstance(value, str) and 0 < len(value.strip()) <= 120:
+                    problem[field] = value.strip()
+        problems[0] = problem
+    return found
+
+
+def _row_moments(row):
+    mids = row.get('moments') or ([row['moment']] if row.get('moment') else [])
+    return [m for m in mids if isinstance(m, str) and m]
+
+
+def _mark_target(row, problem):
+    if problem['code'] not in MARK_OPPOSITES:
+        return None
+    moments = _row_moments(row)
+    moment = problem.get('moment') or (moments[0] if len(moments) == 1 else None)
+    if moment not in moments:
+        return None
+    # Older answers can match when their descriptions identify the same thing verbatim.
+    thing = problem.get('thing') or problem['detail']
+    return moment, ' '.join(thing.casefold().split())
 
 
 def _with_neighbours(ids, changed):
@@ -45,6 +90,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     outstanding = {}
     first_round = {}
     first_moment = {}
+    repaired_marks = {}
     warnings = []
     history = []
     cannot_fix = []
@@ -56,17 +102,9 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     missing_by_shot = {}
     fallback_codes = {"picture_mismatch", "context_missing"}
 
-    def _row_moments(row):
-        mids = row.get('moments') or ([row['moment']] if row.get('moment') else [])
-        return [m for m in mids if isinstance(m, str) and m]
     while pending:
         answer = review(pending)
-        findings = _validate(pending, answer, codes=VISUAL_CODES)
-        for problems in findings.values():
-            for problem in problems:
-                problem['code'] = canonical_code(problem['code'])
-        if any(len(problems) > 1 for problems in findings.values()):
-            raise ReviewError('at most one finding is allowed per shot')
+        findings = _validate_answer(pending, answer)
         if answer.get('incomplete'):
             warnings.append(_incomplete_warning(answer['incomplete']))
         history.append(findings)
@@ -90,10 +128,16 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                 first_round.setdefault((sid, problem['code']), min(seen, default=len(history)))
                 for mid in _row_moments(current.get(sid, {})):
                     first_moment.setdefault((mid, problem['code']), first_round[(sid, problem['code'])])
+                target = _mark_target(row, problem)
+                if target:
+                    prior = repaired_marks.get((*target, MARK_OPPOSITES[problem['code']]))
+                    if prior:
+                        problem = {**problem, 'opposing_review': prior}
                 outstanding[sid] = problem
         if not outstanding or rounds == 2:
             break
-        affected = [(current[sid], p) for sid, p in outstanding.items() if sid in current and _row_moments(current[sid])]
+        affected = [(current[sid], p) for sid, p in outstanding.items()
+                    if 'opposing_review' not in p and sid in current and _row_moments(current[sid])]
         if not affected:
             break
         ids = list(dict.fromkeys(mid for row, _ in affected for mid in _row_moments(row)))
@@ -103,8 +147,18 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                        '\n'.join(f"{row['id']} ({', '.join(_row_moments(row))}): {LABELS[p['code']]}: {p['detail']}" for row, p in affected))
         if any(p['code'] == 'camera_restless' for _, p in affected):
             instruction += '\nVới máy quay chuyển động không hợp lý, giữ góc trước (cùng show, hold) hoặc đổi move.'
+        if any(p['code'] == 'mark_missing' for _, p in affected):
+            instruction += ('\nTheo PLAN.md, thêm `read` khi lời dẫn đọc hoặc dịch chữ trong tranh. '
+                            'Thêm nhãn (`labels`) hoặc dấu chỉ (`point`) cho chi tiết nhỏ hay một vật trong số nhiều vật giống nhau '
+                            'khi lời dẫn gọi tên. Đặt chữ đọc, nhãn hoặc dấu chỉ trên góc nhìn có chi tiết đó. '
+                            'Không đánh dấu tay, mặt, thân người, quần áo hoặc vật đã thấy rõ.')
         result = edit(ids, instruction)
         rounds += 1
+        for row, problem in affected:
+            target = _mark_target(row, problem)
+            if target:
+                repaired_marks.setdefault((*target, problem['code']),
+                                          {'code': problem['code'], 'detail': problem['detail'], 'round': rounds})
         repairs.append({'round': rounds, 'moments': ids, 'instruction': instruction, 'changes': result.get('changes', {})})
         if result.get('cannot_fix_note'):
             edit_notes.append({'round': rounds, 'note': result['cannot_fix_note']})
@@ -160,13 +214,19 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     checked = reviewed_after_repair | cleared_moments
     cannot_fix = [note for note in cannot_fix if note.get('moment') not in checked
                   or (note.get('moment'), _finding_key(note)) in still_affected]
+    standing = []
     for sid, problem in outstanding.items():
         row = current.get(sid, {})
+        if 'moment' in problem and problem['moment'] not in _row_moments(row):
+            problem = {key: value for key, value in problem.items() if key != 'moment'}
+        if prior := problem.get('opposing_review'):
+            detail = (f"{problem['detail']} Giữ kết quả sau lượt sửa {prior['round']}. "
+                      f"Nhận xét trước khi sửa: {prior['detail']}")
+            problem = {**problem, 'detail': detail}
         warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[problem['code']], 'shot': sid,
                          'words': row.get('words', ''), 'message': f"{LABELS[problem['code']]}: {problem['detail']}"})
-    standing = [{**problem, 'shot': sid, 'first_round': first_round.get((sid, problem['code']), 1),
-                 'row': current.get(sid, {}), **({'evidence_run_id': evidence_run_id} if evidence_run_id else {})}
-                for sid, problem in outstanding.items()]
+        standing.append({**problem, 'shot': sid, 'first_round': first_round.get((sid, problem['code']), 1),
+                         'row': row, **({'evidence_run_id': evidence_run_id} if evidence_run_id else {})})
     # Older findings stay publishable with their original evidence and cannot trigger another repair.
     baseline = previous_report or {}
     for finding in baseline.get('standing', []):
@@ -542,8 +602,14 @@ def write_review_workspace(root, rows):
     from bti.visual.workspace import REPO
     root = Path(root); root.mkdir(parents=True, exist_ok=True); (root / 'out').mkdir(exist_ok=True)
     template = REPO / 'skills/visual_plan/REVIEW.template.md'
-    task = template.read_text(encoding='utf-8') if template.exists() else ('Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, one id and problems list per shot, at most one finding per shot. Codes: picture_mismatch, named_not_seen, text_wrong, context_missing, picture_repeated, mark_unneeded, camera_restless. Details in Vietnamese.')
+    task = template.read_text(encoding='utf-8') if template.exists() else (
+        'Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, '
+        'one id and problems list per shot, at most one finding per shot. '
+        f'Codes: {", ".join(VISUAL_ISSUE_CODES)}. Details in Vietnamese.')
     task += '\nIf a shot lists pictures_not_found, its recorded fallback is expected. Check other visible faults as usual.\n'
+    task += ('For mark_unneeded and mark_missing, also give the "moment" id from that shot and the "thing" it names. '
+             'For "thing", copy the short phrase from the spoken words that identifies the specific thing or writing, '
+             'even if the mark or view changes.\n')
     (root / 'TASK.md').write_text(task, encoding='utf-8')
     (root / 'shots.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')
     return root
@@ -592,9 +658,7 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
             if output.is_symlink() or output.parent.is_symlink() or output.stat().st_size > 2_000_000:
                 raise ReviewError('review output is not a bounded regular file')
             answer = json.loads(output.read_text(encoding='utf-8'), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
-            partial = _validate([r['id'] for r in requested], answer, allow_missing=True, codes=VISUAL_CODES)
-            if any(len(v) > 1 for v in partial.values()):
-                raise ReviewError('at most one finding is allowed per shot')
+            partial = _validate_answer([r['id'] for r in requested], answer, allow_missing=True)
         except (OSError, UnicodeError, ValueError) as exc:
             if attempt:
                 raise ReviewError('review output is invalid') from exc

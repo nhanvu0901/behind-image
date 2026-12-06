@@ -299,7 +299,7 @@ def _items_with_evidence(report, run_dir: Path) -> list[dict]:
                     if original is not None:
                         row, directory = original, part
                         break
-        mid = row.get('moment') or finding.get('moment')
+        mid = finding.get('moment') or row.get('moment')
         attempts = finding.get('repair_attempts') or [r for r in report.get('repairs', []) if mid in r.get('moments', [])]
         tried = [{'round': r.get('round'), 'request': r.get('instruction'),
                   'changes': r.get('changes', {}).get(mid) or 'No moment change recorded'} for r in attempts]
@@ -424,24 +424,20 @@ def publish(report, run_dir, output):
 def recover_run(run_dir):
     """Recover incremental review answers from a retained run without invoking a model."""
     from datetime import datetime, timezone
-    from bti.draft.review import _validate
-    from bti.visual.review import VISUAL_CODES, canonical_code
+    from bti.visual.review import _validate_answer
     run_dir = Path(run_dir)
     standing, first, history = {}, {}, []
     directories = sorted((p for p in run_dir.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name))
     for round_no, directory in enumerate(directories, 1):
         answer = json.loads((directory / 'out' / 'review.json').read_text(encoding='utf-8'))
         ids = [s['id'] for s in answer['shots']]
-        found = _validate(ids, answer, codes=VISUAL_CODES)
-        for problems in found.values():
-            for problem in problems:
-                problem['code'] = canonical_code(problem['code'])
+        found = _validate_answer(ids, answer)
         history.append(found)
         for sid, problems in found.items():
             if not problems:
                 standing.pop(sid, None)
                 continue
-            problem = {**problems[0], 'code': canonical_code(problems[0]['code'])}
+            problem = problems[0]
             key = (sid, problem['code'])
             first.setdefault(key, round_no)
             standing[sid] = {**problem, 'shot': sid, 'first_round': first[key]}
