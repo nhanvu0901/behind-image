@@ -706,3 +706,29 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   the parts render one at a time and drawing the frames is the slow part; 752 MB against 604 MB.
 - Files: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (05-12 new intro).mp4`; the 00:35 video kept as `(05-12 old intro)`.
 - Owner's comments: (to come)
+
+## 2026-12-06 (00:51): Arnolfini, full end-to-end run with the updated code (project `arnolfini-opus`)
+
+- Owner: "auto yes deploy make me 2 things first the last video with new intro and a full end to end video with the new updated
+  code". Code `00dfaed`: personpoint, amfenc, planrepair (repair turn + checkpoints), autotitle (M6), voiceown (G2), renderfast
+  (X1 + X2), gatecheck, editcheck, and the prompts of `3772770` (a disputed thing told as two possibilities, never as a second
+  name; examples no longer from the Arnolfini).
+- Narration: chapter c07 rewritten with the new prompt (owner chose it): "She is probably St Margaret, ... If she is St Martha
+  instead, the patron saint of housewives, ..." (before: "A second name for her is Saint Martha"). The first-time viewer step
+  also rewrote c03, c04, c05. Title written again by the run: "A Bride or a Wife Already Dead?".
+- Stops on the way, all code bugs fixed by Codex: (1) final check V9 m004 after the regions were tightened (twice, 38 min lost)
+  -> repair turn; in this run it repaired 1 issue in 52 s; (2) the pictures gate checked without the facts and sources (V7 on
+  the van Eyck years) -> one set of inputs for every check; (3) the review's edit added SAINT_BRUSH to two person casts, which made
+  m003's pointer at SIGNATURE count as pointing at a person, and the agent took it for an inherited error -> the message names the
+  change that caused it.
+- Voice of the changed chapters 25.6 min; visual plan 17.8 min; review 18 min; export 8.0 min for 11 parts (render 426 s, mux
+  42 s) of 11:00 of video (the 12-05 export: 751.8 s for 9:28).
+- One review leftover, accepted by the owner on the page: 6:42 s_m61 `camera_restless` (cuts back to nearly the frame of the shot
+  before, 73% shared).
+- Seen by me: 11:00, 19,799 frames; chapter card "2. Signs of a Bride" off the faces; at about 9:50 the saint on the chair is
+  framed small with the woman's face cut at the right edge (the edit reported the zoom limit and the fixed strip place as
+  `cannot_fix`).
+- The shared output folder `output/eyck-the-arnolfini-portrait/` still holds the arnolfini-v3 video (it belongs to that project);
+  this video was taken from `projects/arnolfini-opus/export/arnolfini-opus.mp4`.
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (06-12 full run).mp4`.
+- Owner's comments: (to come)
