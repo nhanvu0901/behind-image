@@ -110,44 +110,86 @@ def mark(canvas, people, *, preferred=None):
     return None
 
 
-def _text_mask(text, cap):
-    face = _face("eb_medium", cap)
-    x0, y0, x1, y1 = face.getbbox(text)
+def _caption_line(text, face):
+    x0, y0, x1, y1 = face.getbbox(text, anchor="ls")
     mask = Image.new("L", (x1 - x0, y1 - y0))
-    ImageDraw.Draw(mask).text((-x0, -y0), text, font=face, fill=255)
-    return _trim_mask(mask)
+    ImageDraw.Draw(mask).text((-x0, -y0), text, anchor="ls", font=face, fill=255)
+    if bounds := mask.getbbox():
+        return mask.crop(bounds), y0 + bounds[1]
+    return mask, y0
 
 
-def place_caption(canvas, text, avoid, mark_box=None, *, preferred=None):
-    w, h = canvas.size
-    top = max(.10, mark_box.y1 + .025) if mark_box else .10
-    slots = (("upper_right", Box(.54, .07, .94, .30)), ("middle_left", Box(.06, .34, .46, .57)),
-             ("lower_left", Box(.06, .65, .46, .88)), ("upper_left", Box(.06, top, .46, .33)))
-    masks = [_text_mask(text, h * cap) for cap in (.11, .105, .10)]
-    avoid = [*avoid, *([mark_box] if mark_box else [])]
-    for name, slot in slots:
-        if preferred and preferred != name:
+def _caption_layouts(text, height, *, wrap):
+    words = text.split()
+    splits = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
+    for cap in (.12, .115, .11, .105, .10, .095, .09):
+        face = _face("eb_medium", height * cap)
+        if not wrap:
+            mask, _ = _caption_line(text, face)
+            yield ((mask, 0),)
             continue
-        for mask in masks:
-            width, height = mask.width / w, mask.height / h
-            if width > slot.width or height > slot.height:
+        pairs = [(_caption_line(first, face), _caption_line(second, face)) for first, second in splits]
+        pairs.sort(key=lambda pair: abs(pair[0][0].width - pair[1][0].width))
+        for (first, first_top), (second, second_top) in pairs:
+            if first.width > 1.4 * second.width:
                 continue
-            x = slot.x1 - width if name == "upper_right" else slot.x0
-            y = (slot.y0 + slot.y1 - height) / 2
+            for leading in (1.10, 1.05, 1.15):
+                # Font size is the em in pixels, derived from the target cap height.
+                offset = round(leading * face.size) + second_top - first_top
+                if offset >= first.height:
+                    yield ((first, 0), (second, offset))
+
+
+def _caption_in_slot(canvas, lines, name, slot, avoid):
+    w, h = canvas.size
+    right = name == "upper_right"
+    width_px = max(mask.width for mask, _ in lines)
+    height_px = max(top + mask.height for mask, top in lines)
+    width, height = width_px / w, height_px / h
+    if width > slot.width or height > slot.height:
+        return None
+    x = slot.x1 - width if right else slot.x0
+    y = (slot.y0 + slot.y1 - height) / 2
+    xs = [x, slot.x0 + (slot.width - width) / 2, slot.x0 if right else slot.x1 - width]
+    ys = [y, slot.y0, slot.y1 - height]
+    xs += [edge for box in avoid for edge in (box.x0 - width, box.x1)]
+    ys += [edge for box in avoid for edge in (box.y0 - height, box.y1)]
+    positions = sorted({(round(left * w), round(top * h)) for left in xs for top in ys},
+                       key=lambda p: (abs(p[0] - x * w) + abs(p[1] - y * h), p))
+    rounded_slot = slot.grow(.5 / h)
+    offsets = [(mask, width_px - mask.width if right else 0, top) for mask, top in lines]
+    for xy in positions:
+        bounds = Box(xy[0] / w, xy[1] / h, xy[0] / w + width, xy[1] / h + height)
+        if not rounded_slot.contains(bounds) or any(bounds.overlaps(box) for box in avoid):
+            continue
+        colors = [choose_ink(canvas, mask, (xy[0] + dx, xy[1] + dy)) for mask, dx, dy in offsets]
+        if colors[0] and all(color == colors[0] for color in colors):
+            block = Image.new("L", (width_px, height_px))
+            for mask, dx, dy in offsets:
+                block.paste(mask, (dx, dy))
+            return Lettering(block, xy, colors[0], name)
+    return None
+
+
+def place_caption(canvas, text, avoid, mark_box=None, *, preferred=None, detail_box=None):
+    top = max(.10, mark_box.y1 + .025) if mark_box else .10
+    slots = [("upper_right", Box(.54, .07, .94, .30)), ("middle_left", Box(.06, .34, .46, .57)),
+             ("lower_left", Box(.06, .65, .46, .88)), ("upper_left", Box(.06, top, .46, .33))]
+    avoid = [*avoid, *([mark_box] if mark_box else [])]
+    detail = detail_box.grow(.03) if detail_box else None
+    if detail:
+        avoid.append(detail)
+    bands = (("upper_band", Box(.06, .07, .94, .30)), ("lower_left_band", Box(.06, .65, .70, .88)))
+    slots.extend((name, band) for name, band in bands if not detail or not band.overlaps(detail))
+    for wrap in (False, True):
+        layouts = tuple(_caption_layouts(text, canvas.height, wrap=wrap))
+        for name, slot in slots:
+            if preferred and preferred != name:
+                continue
             local = [box for box in avoid if slot.overlaps(box)]
-            xs = [x, slot.x0 + (slot.width - width) / 2, slot.x1 - width if x == slot.x0 else slot.x0]
-            ys = [y, slot.y0, slot.y1 - height]
-            xs += [edge for box in local for edge in (box.x0 - width, box.x1)]
-            ys += [edge for box in local for edge in (box.y0 - height, box.y1)]
-            positions = sorted({(round(left * w), round(top * h)) for left in xs for top in ys},
-                               key=lambda p: (abs(p[0] - x * w) + abs(p[1] - y * h), p))
-            for xy in positions:
-                bounds = Box(xy[0] / w, xy[1] / h, xy[0] / w + width, xy[1] / h + height)
-                # Permit only subpixel rounding at slot edges.
-                if not slot.grow(.5 / h).contains(bounds) or any(bounds.overlaps(box) for box in local):
-                    continue
-                if color := choose_ink(canvas, mask, xy):
-                    return Lettering(mask, xy, color, name)
+            for lines in layouts:
+                if lettering := _caption_in_slot(canvas, lines, name, slot, local):
+                    return lettering
     return None
 
 
@@ -377,12 +419,10 @@ def _render_variants(pdir, surface, picks, asset, result, images, visual, outlin
         images.update(files)
 
     def caption_at(crop, canvas, logo, slot=None):
-        # Keep the entire placement slot clear of the chosen detail, and the
-        # actual lettering clear of faces and the mark on either composition.
         avoid = [crop.project(head.box) for head in heads if crop.box.overlaps(head.box)]
-        if detail:
-            avoid.append(crop.project(detail.region.box).grow(.03))
-        return place_caption(canvas, result["caption"], avoid, logo.box(canvas.size), preferred=slot)
+        focal = crop.project(detail.region.box) if detail else None
+        return place_caption(canvas, result["caption"], avoid, logo.box(canvas.size),
+                             preferred=slot, detail_box=focal)
 
     compositions = []
     canvas, logo = base(whole, SIZE)
