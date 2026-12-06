@@ -32,14 +32,14 @@ without words is a good thumbnail, and words that say nothing make it look like 
 4. **Never the title again.** No word of the video's title returns (the program refuses it), and no other wording of
    the same question. Why: tests on thousands of videos found that text repeating the title adds nothing; text that
    adds a second piece does.
-5. **Not what the eye already has.** Never name or describe what the picture plainly shows (on a crop of two joined
-   hands, never "the hands", "joined hands", "a touch"). Give what is NOT visible: a date, an age, a price, a name,
+5. **Not what the eye already has.** Never name or describe what the picture plainly shows (on a crop of a cracked
+   bell, never "the bell", "a cracked bell", "broken"). Give what is NOT visible: a date, an age, a price, a name,
    who is missing, what happened just before or after, what the thing was later found to be.
 6. **True, at the narration's own certainty.** List the lines (`lines`, their ids) that make the words true. What the
    narration leaves open is never stated as a fact: use a question mark, or leave it out. Nothing from outside the
    narration.
 7. **Plain words a child can read at a glance**: short, concrete, everyday. No word of art history, no abstract
-   noun set against another ("love and death"), no name the stranger does not know, unless the name is the surprise.
+   noun set against another ("power and faith"), no name the stranger does not know, unless the name is the surprise.
 8. **No bait.** No "shocking", "secret", "hidden truth", "you won't believe", "the real story", "explained", no
    exclamation mark, no capitals for effect, no emoji. Why: the owner wants a channel that looks like the good
    documentaries, and those do not shout.
