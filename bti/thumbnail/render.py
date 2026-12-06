@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image, ImageCms, ImageEnhance, ImageOps
@@ -10,10 +11,11 @@ from PIL import Image, ImageCms, ImageEnhance, ImageOps
 from bti.output.fsutil import write_bytes, write_json
 
 from .caption import CaptionError, caption_fields, content_words, read_caption, words
-from .crop import Box, FRAME, SIZE, detail_crops, head_regions, mark_boxes, whole_crop
+from .crop import Box, Crop, FRAME, SIZE, detail_crops, head_regions, mark_boxes, whole_crop
 from .inputs import answer_chapter, answer_thing, detail_regions, document, main_painting, regions_of, thumbnail_dir, writable_thumbnail_dir
 from .layouts import (
-    MIN_KEY_SCALE, PREVIEW, TEXT_VARIANTS, apply_position, positions_for, split_crop, styles_for, text_crops, typeset,
+    HEADLINE_TOP, MIN_KEY_SCALE, PREVIEW, TEXT_VARIANTS, apply_position, positions_for, split_crop, styles_for,
+    text_crops, typeset,
 )
 from .lettering import dark_field, mark, mark_mask, swatches
 from .surface import painted_surface
@@ -288,26 +290,23 @@ def _render_variants(pdir, surface, picks, asset, result, images, visual, outlin
 
     caption = {"text": result["caption"], "key": result["key"], "break": result["break"]}
     for kind in TEXT_VARIANTS:
-        if kind != "split" and detail is None:
-            result["variants"][kind] = {"reason": reason}
-            continue
         checks = dict(crops=0, geometry=0, contrast=0, preview=0)
-        design = _text_variant(kind, painting, detail, regions, heads, caption, checks)
+        design = _text_variant(kind, painting, detail, whole, candidates, regions, heads, caption, fill, checks)
+        if kind == "accent":
+            checks["minimum_key_scale"] = MIN_KEY_SCALE
         if design is None:
-            result["variants"][kind] = {"reason": "caption_no_quiet_slot"}
-            if kind == "accent":
-                placement_reason = next((code for key, code in (
-                    ("crops", "no_safe_crop"),
-                    ("geometry", "no_fitting_text"),
-                    ("contrast", "insufficient_text_contrast"),
-                    ("preview", "no_safe_mark"),
-                ) if not checks[key]), "final_size_placement")
-                result["variants"][kind]["layout_check"] = {"reason": placement_reason,
-                                                            "minimum_key_scale": MIN_KEY_SCALE, **checks}
+            placement_reason = next((code for key, code in (
+                ("crops", "no_safe_crop"),
+                ("geometry", "no_fitting_text"),
+                ("contrast", "insufficient_text_contrast"),
+                ("preview", "no_safe_mark"),
+            ) if not checks[key]), "final_size_placement")
+            result["variants"][kind] = {"reason": "caption_no_quiet_slot",
+                                        "layout_check": {"reason": placement_reason, **checks}}
             continue
         crop, (canvas, logo, typography), make_large = design
-        if kind == "accent":
-            typography["layout_check"] = {"reason": "fit", "minimum_key_scale": MIN_KEY_SCALE, **checks}
+        if kind != "split":
+            typography["layout_check"] = {"reason": "fit", **checks}
         save(kind, crop, canvas, logo, make_large, typography)
 
 
@@ -321,84 +320,123 @@ def _answer_box(subject, regions):
     return min(named, key=lambda box: box.area, default=subject.box)
 
 
-def _text_variant(kind, painting, detail, regions, heads, caption, checks):
-    palette_field = dark_field(painting) if kind == "split" else None
-    subject = detail.region if detail else None
-    painting_palette = ()
-    if kind == "accent":
-        painting_palette = swatches(painting)
-        # If the hand gesture or other answer is a broad region, a nearby
-        # head can anchor the picture while the answer remains protected.
-        near = [head for head in heads if not head.inferred_head and detail.box.contains(head.box)]
-        near.sort(key=lambda head: (head.inferred_head, -head.box.center[0], -head.box.area))
-        named = [region for region in regions if caption["key"] in words(region.name.replace("_", " ") + " " + region.words)]
-        enclosing = [region for region in regions if not region.person and region.box.contains(subject.box)
-                     and region.box.area <= 6 * subject.box.area]
-        enclosing.sort(key=lambda region: region.box.area)
-        subjects = list(dict.fromkeys([*named, *near, *enclosing, subject]))
-        answer = _answer_box(subject, regions)
-    else:
-        subjects = [subject]
-        answer = None
+def _accent_subjects(detail, subject, regions, heads, key):
+    # A nearby face can anchor a broad answer region. The precise answer
+    # remains a separate keep-clear box even when another subject is used.
+    near = [head for head in heads if detail and not head.inferred_head and detail.box.contains(head.box)]
+    near.sort(key=lambda head: (-head.box.center[0], -head.box.area))
+    named = [region for region in regions if key in words(region.name.replace("_", " ") + " " + region.words)]
+    enclosing = [region for region in regions if not region.person and region.box.contains(subject.box)
+                 and region.box.area <= 6 * subject.box.area]
+    enclosing.sort(key=lambda region: region.box.area)
+    return list(dict.fromkeys([*named, *near, *enclosing, subject]))
 
+
+def _text_framings(kind, size, detail, whole, subjects, regions, heads, caption):
+    setups = []
     for wrapped in (False, True) if kind == "headline" else (False,):
-        head_top = .31 if wrapped else .24
         styles = [entry for style in styles_for(kind, caption, wrapped)
                   if (entry := (style, *typeset(kind, caption, style, PREVIEW)))[2]]
-        if kind == "split":
-            crops = [split_crop(painting.size)]
-        else:
-            crops = text_crops(painting.size, detail, subjects, heads, regions, kind, head_top if kind == "headline" else .04)
-        for crop in _review_crop_order(crops):
-            checks["crops"] += 1
-            projected = [crop.project(head.box) for head in heads if crop.box.overlaps(head.box)]
-            preview = _canvas(painting, crop, PREVIEW, palette_field)
-            crop_palette = ()
-            neutral = None
-            for index, position in enumerate(positions_for(kind, crop, preview, projected, answer,
-                                                           styles, head_top, checks)):
-                if kind == "accent" and not crop_palette:
-                    ungraded = _canvas(painting, crop, PREVIEW, palette_field, grade=False)
-                    crop_palette = swatches(ungraded, crop.project(crop.region.box))
-                if neutral is not None:
-                    if index > 32:
-                        break
-                    measured = apply_position(kind, crop, preview.copy(), position, caption, projected,
-                                              crop_palette, painting_palette, answer)
-                    if not measured or not measured[2]["accent"]:
-                        continue
+        if kind == "headline":
+            styles = [entry for entry in styles if max(line.mask.width for line in entry[1]) <= round(.86 * PREVIEW[0])]
+        if styles:
+            setups.append((wrapped, styles))
+    if kind == "split":
+        for _, styles in setups:
+            yield split_crop(size), styles, 1
+        return
+    subject_groups = (subjects[:1], subjects[1:]) if kind == "headline" else (subjects,)
+    for group in filter(None, subject_groups):
+        for wrapped, styles in setups:
+            # Derive the minimum head clearance from the actual line masks.
+            # Each candidate then tests its own available room at placement.
+            head_top = .24 if kind == "headline" else .04
+            if wrapped:
+                shortest = min(offsets[-1] + layers[-1].mask.height for _, layers, offsets in styles)
+                head_top = max(head_top, HEADLINE_TOP + (shortest + 1) / PREVIEW[1])
+            crops = text_crops(size, detail, group, heads, regions, kind, head_top)
+            for crop in _review_crop_order(crops):
+                yield crop, styles, .31 if wrapped else .24
+    # The same safe cover/contain framing used by the text-free whole
+    # thumbnail is also usable with text. Try contain if cover left no room.
+    note = ("caption_whole_fallback",)
+    fallbacks = [replace(whole, notes=(*whole.notes, *note))]
+    if whole.mode == "cover":
+        fallbacks.append(Crop(Box(0, 0, *size), "contain", notes=note))
+    for crop in fallbacks:
+        for wrapped, styles in setups:
+            yield crop, styles, .31 if wrapped else .24
 
-                def compose(output, crop=crop, position=position, projected=projected, palette=crop_palette):
-                    canvas = _canvas(painting, crop, output, palette_field)
-                    return apply_position(kind, crop, canvas, position, caption, projected, palette, painting_palette, answer)
 
-                finished = compose(SIZE)
-                if not finished:
+def _text_variant(kind, painting, detail, whole, candidates, regions, heads, caption, fill, checks):
+    subject = detail.region if detail else next(iter(candidates), None)
+    painting_palette = swatches(painting) if kind == "accent" else ()
+    if kind == "accent" and subject:
+        subjects = _accent_subjects(detail, subject, regions, heads, caption["key"])
+        answer = _answer_box(subject, regions)
+    else:
+        subjects = list(dict.fromkeys([subject, *candidates])) if subject else []
+        answer = None
+
+    if kind == "split":
+        fill = dark_field(painting)
+    for crop, styles, head_top in _text_framings(kind, painting.size, detail, whole, subjects, regions, heads, caption):
+        checks["crops"] += 1
+        projected = [crop.project(head.box) for head in heads if crop.box.overlaps(head.box)]
+        preview = _canvas(painting, crop, PREVIEW, fill)
+        crop_palette = ()
+        neutral = None
+        for index, position in enumerate(positions_for(kind, crop, preview, projected, answer,
+                                                       styles, head_top, checks)):
+            if kind == "accent" and not crop_palette:
+                palette_crop = Crop(crop.box)
+                ungraded = _canvas(painting, palette_crop, PREVIEW, fill, grade=False)
+                color_subject = crop.region.box if crop.region else answer
+                crop_palette = swatches(ungraded, palette_crop.project(color_subject) if color_subject else None)
+            if neutral is not None:
+                if index > 32:
+                    break
+                measured = apply_position(kind, crop, preview.copy(), position, caption, projected,
+                                          crop_palette, painting_palette, answer)
+                if not measured or not measured[2]["accent"]:
                     continue
 
-                def large(output, compose=compose):
-                    made = compose(output)
-                    return made[0] if made else None
+            def compose(output, crop=crop, position=position, projected=projected, palette=crop_palette):
+                canvas = _canvas(painting, crop, output, fill)
+                return apply_position(kind, crop, canvas, position, caption, projected, palette, painting_palette, answer)
 
-                if kind != "accent" or finished[2]["accent"]:
-                    return crop, finished, large
-                if neutral is None:
-                    neutral = finished, large
-            if neutral:
-                return crop, *neutral
+            finished = compose(SIZE)
+            if not finished:
+                continue
+
+            def large(output, compose=compose):
+                made = compose(output)
+                return made[0] if made else None
+
+            if kind != "accent" or finished[2]["accent"]:
+                return crop, finished, large
+            if neutral is None:
+                neutral = finished, large
+        if neutral:
+            return crop, *neutral
     return None
 
 
 def _review_crop_order(crops):
     # Keep nearby origin and zoom variations, without repeatedly measuring
-    # near-identical paintings for the same lettering.
+    # near-identical paintings before other options. Review them before
+    # falling back to the whole work if the first pass found nothing.
     tested = set()
+    nearby = []
     for crop in crops:
         w, h = crop.box.width, crop.box.height
         bucket = (crop.region, round(crop.box.x0 / w * 18), round(crop.box.y0 / h * 18), round(h / 82))
         if bucket not in tested:
             tested.add(bucket)
             yield crop
+        else:
+            nearby.append(crop)
+    yield from nearby
 
 
 def available_files(pdir, manifest=None):

@@ -119,7 +119,7 @@ def swatches(im, subject=None):
     palette = quantized.getpalette()
     local = set()
     if subject:
-        coords = [round(val * limit) for val, limit in zip(subject.coords(), (320, 180, 320, 180))]
+        coords = [min(limit, max(0, round(val * limit))) for val, limit in zip(subject.coords(), (320, 180, 320, 180))]
         local = {i for _, i in quantized.crop(tuple(coords)).getcolors()} if coords[0] < coords[2] and coords[1] < coords[3] else set()
     return [(tuple(palette[i * 3:i * 3 + 3]), count / (320 * 180), i in local)
             for count, i in quantized.getcolors()]
@@ -158,23 +158,26 @@ def _from_lab(light, a, b):
     return tuple(np.rint(255 * rgb).astype(int).tolist())
 
 
-def _palette_choice(palette, background, base):
+def _palette_choice(palette, background, base, *, extended=False):
     base_lab = _lab(base)
     accepted = None
     closest = None
+    limit = 20 if extended else 12
+    shifts = (*range(-20, -11), *range(12, 21)) if extended else range(-12, 13)
     for rgb, share, local in palette:
         if not local and share < .02:
             continue
         light, a, b = _lab(rgb)
         if not 18 <= np.hypot(a, b) <= 48:
             continue
-        for delta in range(-12, 13):
+        for delta in shifts:
             ink = _from_lab(light + delta, a, b)
             if ink is None:
                 continue
             lab = _lab(ink)
             chroma = float(np.hypot(*lab[1:]))
-            if not 18 <= chroma <= 48 or abs(lab[0] - light) > 12:
+            shift = float(lab[0] - light)
+            if not 18 <= chroma <= 48 or abs(shift) > limit or (extended and abs(shift) <= 12):
                 continue
             distance = float(np.linalg.norm(lab - base_lab))
             ratios = contrast(ink, background)
@@ -182,9 +185,9 @@ def _palette_choice(palette, background, base):
             tenth = float(np.quantile(ratios, .10))
             measured = {"rgb": ink, "swatch": rgb, "on_subject": local, "chroma": round(chroma, 2),
                         "delta_e76": round(distance, 2), "contrast_p10": round(tenth, 2),
-                        "contrast_coverage": round(coverage, 4)}
+                        "contrast_coverage": round(coverage, 4), "lightness_shift": round(shift, 2)}
             if distance >= 20 and coverage >= .90:
-                rank = (local, tenth, -abs(delta), ink)
+                rank = (chroma if extended else 0, local, tenth, -abs(delta), ink)
                 if accepted is None or rank > accepted[0]:
                     accepted = rank, measured
             else:
@@ -202,13 +205,22 @@ def accent_choice(crop_palette, whole_palette, background, base):
     """Try the current crop first, then the whole painting on the same glyphs."""
     if not background.size:
         return base, {"reason": "key_mask_empty", "palettes": {}}
+    sources = (("crop", crop_palette), ("whole", whole_palette))
     palettes = {}
-    for source, palette in (("crop", crop_palette), ("whole", whole_palette)):
+    for source, palette in sources:
         result = _palette_choice(palette, background, base)
         palettes[source] = result
         if result["reason"] == "applied":
             return result["rgb"], {"reason": "applied", "source": source, "palettes": palettes}
+    extended = {source: _palette_choice(palette, background, base, extended=True)
+                for source, palette in sources}
+    passing = [(source, result) for source, result in extended.items() if result["reason"] == "applied"]
+    if passing:
+        source, result = max(passing, key=lambda item: (np.hypot(*_lab(item[1]["rgb"])[1:]), item[1]["on_subject"],
+                                                        item[1]["contrast_p10"]))
+        return result["rgb"], {"reason": "applied", "source": source, "lightness_limit": 20,
+                               "palettes": palettes, "extended_palettes": extended}
     reason = palettes["whole"]["reason"]
     if reason == "chroma_or_gamut":
         reason = palettes["crop"]["reason"]
-    return base, {"reason": reason, "palettes": palettes}
+    return base, {"reason": reason, "palettes": palettes, "extended_palettes": extended}

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+from math import ceil, floor, sqrt
 
 from PIL import Image, ImageChops
 
 from .caption import WORD, phrase_breaks, split_text, words
 from .crop import (
-    ASPECT, FRAME, SIZE, STAMP, Box, Crop, _intersect, _nude_area, _preserve_heads,
+    ASPECT, MAX_DETAIL_AREA, SIZE, STAMP, Box, Crop, _nude_area, _preserve_heads,
 )
 from .lettering import (
     INK, PAPER, Lettering, accent_choice, face, glyph_luminance, ink_options, line_mask, mark,
@@ -17,6 +19,7 @@ TEXT_VARIANTS = ("split", "headline", "accent")
 DURATION = Box(*STAMP, 1, 1)
 PREVIEW = (640, 360)
 MIN_KEY_SCALE = 1.2
+HEADLINE_TOP = .045
 
 
 def split_crop(size):
@@ -35,19 +38,18 @@ def text_crops(size, detail, subjects, heads, regions, kind, head_top):
     w, h = size
     head_boxes = [head.box for head in heads]
     nudes = [item.box for item in regions if item.nude]
-    initial = detail.box
+    initial = detail.box if detail else None
+    max_h = min(h, w / ASPECT, sqrt(MAX_DETAIL_AREA * w * h / ASPECT))
     options = {}
     for priority, subject in enumerate(subjects):
         focus = subject.box
         focus_x, focus_y = focus.center
-        xmax = min(w, ASPECT * h)
-        ymin = max(SIZE[1] / 1.6, focus.width / ASPECT / .92 if kind == "accent" else 0)
-        # Smaller frames may omit some surrounding figures. Larger frames
-        # can reserve headroom while still keeping the main subject visible.
-        min_h = min(ymin, xmax / ASPECT)
-        max_h = xmax / ASPECT
+        min_h = max(SIZE[1] / 1.6, focus.width / ASPECT / .92 if kind == "accent" else 0)
+        if min_h > max_h:
+            continue
         head_fit = focus.height / (.96 - head_top)
-        heights = {min_h, max_h, min(max_h, initial.height)}
+        preferred_h = initial.height if initial else focus.height / .45
+        heights = {min_h, max_h, min(max_h, max(min_h, preferred_h))}
         if subject.face and min_h <= head_fit <= max_h:
             heights.add(head_fit)
         heights.update(min_h + (max_h - min_h) * i / 24 for i in range(1, 24))
@@ -83,9 +85,11 @@ def text_crops(size, detail, subjects, heads, regions, kind, head_top):
                         if kind == "headline" and box.overlap_area(focus) < .70 * focus.area:
                             continue
                         if kind == "headline":
-                            omitted = sum(initial.contains(head) and not box.contains(head) for head in head_boxes)
-                            rank = (priority, omitted, -box.overlap_area(focus) / focus.area,
-                                    abs(ch - initial.height) / h + abs(x - initial.x0) / w + abs(y - initial.y0) / h)
+                            omitted = sum(initial.contains(head) and not box.contains(head)
+                                          for head in head_boxes) if initial else 0
+                            reference_x, reference_y = (initial.x0, initial.y0) if initial else (desired_x, desired_y)
+                            rank = (omitted, priority, -box.overlap_area(focus) / focus.area,
+                                    abs(ch - preferred_h) / h + abs(x - reference_x) / w + abs(y - reference_y) / h)
                         else:
                             share = focus.height / ch
                             rank = (priority, abs(share - .45) + abs(x - desired_x) / cw + abs(y - desired_y) / ch)
@@ -110,6 +114,7 @@ class Line:
     key_layer: tuple[Image.Image, int, int] | None = None
 
 
+@lru_cache(maxsize=512)
 def _line(text, cap_share, height, key):
     typeface = face(cap_share * height)
     mask, (left, top) = line_mask(text, typeface)
@@ -128,13 +133,15 @@ def _line(text, cap_share, height, key):
 
 def styles_for(kind, caption, wrapped=False):
     text = caption["text"]
+    smaller_caps = (92, 91, 90) if kind == "headline" else (90,)
+    caps = (*range(159, 90, -5), *smaller_caps)
     if kind == "headline" and not wrapped:
-        return [Style((cap / 1000,), None) for cap in (*range(159, 90, -5), 90)]
+        return [Style((cap / 1000,), None) for cap in caps]
     breaks = list(dict.fromkeys([caption["break"], *phrase_breaks(text)]))
     if kind != "accent":
-        return [Style((cap / 1000,) * 2, i) for i in breaks for cap in (*range(159, 90, -5), 90)]
+        return [Style((cap / 1000,) * 2, i) for i in breaks for cap in caps]
     styles = []
-    for scale, minimum_cap in ((1.42, 129), (1.22, 111)):
+    for scale, minimum_cap in ((1.42, 129), (1.22, 111), (MIN_KEY_SCALE, 109)):
         for i in breaks:
             key_on_first = caption["key"] in words(split_text(text, i)[0])
             for cap in range(159, minimum_cap - 1, -2):
@@ -185,7 +192,11 @@ def _separated(layers, origins, gap):
     return True
 
 
-def _positions(kind, size, layers, offsets, frame, heads):
+def _headline_bottom(heads, limit):
+    return min(limit, min((head.y0 for head in heads), default=1))
+
+
+def _positions(kind, size, layers, offsets, frame, heads, obstacles=()):
     w, h = size
     width = max(line.mask.width for line in layers)
     height = offsets[-1] + layers[-1].mask.height
@@ -195,12 +206,13 @@ def _positions(kind, size, layers, offsets, frame, heads):
         if width <= round((right - .06) * w) + 3 and height <= round((bottom - .10) * h):
             yield round(.06 * w), round((bottom * h - height) / 2 + .04 * h)
     elif kind == "headline":
-        if width <= round(.86 * w) and height <= round((frame.y1 - .045) * h):
+        bottom = _headline_bottom(heads, frame.y1)
+        if width <= round(.86 * w) and height <= round((bottom - HEADLINE_TOP) * h):
             first = min((head.x0 for head in heads), default=.07)
             centered = (w - width) / 2
             aligned = min(max(first, .07), .93 - width / w) * w
-            for y in (.091, .072, .057, .045, .112, .134):
-                if y + height / h <= frame.y1 + 1e-8:
+            for y in (.091, .072, .057, HEADLINE_TOP, .112, .134):
+                if round(y * h) + height <= bottom * h + 1e-8:
                     for x in dict.fromkeys([round(centered), round(aligned)]):
                         yield x, round(y * h)
     else:
@@ -208,10 +220,21 @@ def _positions(kind, size, layers, offsets, frame, heads):
             targets = (.50, .48, .52, .46, .54, .44, .56, .42, .58, .40, .60, .38, .62,
                        .36, .64, .34, .66, .32, .68, .30, .70, .28, .72, .26, .74, .24, .76,
                        .22, .78, .20, .80, .18, .82, .16, .84, .14, .86)
-            for center in targets:
-                y = round(center * h - height / 2)
+            x = round(.05 * w)
+            # Include positions next to obstacle edges. A narrow space
+            # between a head and the answer can fall between grid steps.
+            edges = set()
+            for line, offset in zip(layers, offsets):
+                for obstacle in obstacles:
+                    if x < obstacle.x1 * w and x + line.mask.width > obstacle.x0 * w:
+                        edges.add(floor(obstacle.y0 * h) - offset - line.mask.height - 1)
+                        edges.add(ceil(obstacle.y1 * h) - offset + 1)
+            edges.update((ceil(.05 * h), floor(.95 * h) - height))
+            rows = dict.fromkeys([*(round(center * h - height / 2) for center in targets),
+                                  *sorted(edges, key=lambda y: (abs(y + height / 2 - h / 2), y))])
+            for y in rows:
                 if y >= .05 * h and y + height <= .95 * h:
-                    yield round(.05 * w), y
+                    yield x, y
 
 
 def _scrim(canvas, ink, box, *, horizontal):
@@ -237,7 +260,8 @@ class Position:
 
 def _layout_mark(kind, canvas, obstacles, inks=None):
     corner = "bottom_left" if kind == "headline" else None
-    return mark(canvas, obstacles, preferred=corner, inks=inks)
+    logo = mark(canvas, obstacles, preferred=corner, inks=inks)
+    return logo or (mark(canvas, obstacles, inks=inks) if corner else None)
 
 
 def _positions_for(kind, crop, canvas, heads, answer, styles, band, checks, scrim=False):
@@ -256,7 +280,7 @@ def _positions_for(kind, crop, canvas, heads, answer, styles, band, checks, scri
     for style, layers, offsets in styles:
         if not offsets or sum(line.mask.width * line.mask.height for line in layers) > .24 * w * h:
             continue
-        for x, y in _positions(kind, canvas.size, layers, offsets, band, heads):
+        for x, y in _positions(kind, canvas.size, layers, offsets, band, heads, obstacles):
             xs = [x + (max(line.mask.width for line in layers) - line.mask.width) // 2
                   if kind == "headline" else x for line in layers]
             yx = [(left, y + top) for left, top in zip(xs, offsets)]
@@ -298,6 +322,15 @@ def apply_position(kind, crop, canvas, position, caption, heads, crop_palette=()
     lettering = [Lettering(line.mask, (round(x * w), round(y * h)), position.base, kind)
                  for line, (x, y) in zip(layers, position.origins)]
     boxes = [line.box(canvas.size) for line in lettering]
+    if sum(box.area for box in boxes) > .24:
+        return None
+    if kind == "headline":
+        bottom = _headline_bottom(heads, .31 if len(layers) == 2 else .24)
+        if any(box.x0 < .07 - 1 / w or box.x1 > .93 + 1 / w or box.y1 > bottom for box in boxes):
+            return None
+    if kind == "accent" and any(box.x1 > .66 + 1 / w or box.y0 < .05 - 1 / h or box.y1 > .95 + 1 / h
+                                for box in boxes):
+        return None
     obstacles = [*heads, DURATION]
     if answer and crop.box.overlaps(answer):
         obstacles.append(crop.project(answer).grow(.03))
@@ -311,6 +344,8 @@ def apply_position(kind, crop, canvas, position, caption, heads, crop_palette=()
     if position.scrim:
         plain = canvas.copy()
         _scrim(plain, position.base, position.scrim, horizontal=kind == "headline")
+    if not all(position.base in ink_options(glyph_luminance(plain, line.mask, line.xy)) for line in lettering):
+        return None
     accents = []
     accent_check = None
     if kind == "accent":
@@ -321,8 +356,6 @@ def apply_position(kind, crop, canvas, position, caption, heads, crop_palette=()
                 accent, accent_check = accent_choice(crop_palette, whole_palette, glyph_luminance(plain, mask, xy),
                                                     position.base)
                 accents.append(Lettering(mask, xy, accent, kind))
-    if not all(position.base in ink_options(glyph_luminance(plain, line.mask, line.xy)) for line in lettering):
-        return None
     mark_inks = {position.base, *(letter.ink for letter in accents)}
     keep_clear = [*heads, *boxes]
     logo = _layout_mark(kind, plain, keep_clear, inks=mark_inks) or _layout_mark(kind, plain, keep_clear)

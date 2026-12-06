@@ -70,6 +70,23 @@ def test_accent_prefers_subject_color_and_requires_contrast_on_key_glyphs():
     assert check["palettes"]["whole"]["contrast_coverage"] < .90
 
 
+def test_accent_expands_lightness_only_after_both_palettes_fail():
+    import numpy as np
+
+    red, ochre = (141, 76, 70), (125, 89, 40)
+    dark = np.full(100, .02)
+    crop, whole = [(red, .1, True)], [(ochre, .2, False)]
+    accent, check = accent_choice(crop, whole, dark, PAPER)
+    assert accent != PAPER
+    assert check["source"] == "whole"
+    assert check["palettes"]["crop"]["reason"] == check["palettes"]["whole"]["reason"] == "contrast"
+    assert check["extended_palettes"]["whole"]["swatch"] == ochre
+    picked = check["extended_palettes"]["whole"]
+    assert 12 < abs(picked["lightness_shift"]) <= 20
+    assert 18 <= picked["chroma"] <= 48 and picked["delta_e76"] >= 20
+    assert np.all(contrast(accent, dark) >= 4.5)
+
+
 def test_mark_moves_clear_of_person():
     canvas = Image.new("RGB", (1920, 1080))
     result = mark(canvas, [Box(.02, .02, .28, .24)])
