@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .brief import REPO_ROOT, build_brief, load_options, render_brief
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT
-from .limits import BUDGET_WINDOW, GROUND_TARGET, OFF_LINE_MAX, SOFTENERS_PER_1000, WORDS_PER_THING
+from .limits import ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_WORDS, GROUND_TARGET, OFF_LINE_MAX, SOFTENERS_PER_1000, WORDS_PER_THING
 from .store import NChapter, Narration, Outline
 
 PROMPTS = REPO_ROOT / "prompts"
@@ -75,10 +75,6 @@ def render_chapter(c: NChapter) -> str:
     for b in c.beats:
         out += [b.text, ">> facts: " + ", ".join(b.facts) + " | show: " + "; ".join(b.show), ""]
     return "\n".join(out).strip()
-
-
-ANSWER_MAX_WORDS = 60               # the answer chapter keeps its own limit, whatever its budget (prompts/script.md)
-CLOSING_MAX_WORDS = 40              # and so does the closing
 
 
 def word_range(outline: Outline, chapter) -> tuple[int, int]:

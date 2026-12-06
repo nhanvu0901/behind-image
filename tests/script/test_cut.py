@@ -131,7 +131,7 @@ def test_only_the_chapters_over_the_top_of_their_window_are_retried_and_the_wind
     answer, closing = o.chapters[1], o.chapters[2]                                            # the chapter right before the closing is the answer
     answer.word_budget = closing.word_budget = 100
     assert generate.over_budget(61, o, answer) and not generate.over_budget(60, o, answer)    # the answer keeps its own limit: at most 60
-    assert generate.over_budget(41, o, closing) and not generate.over_budget(40, o, closing)  # the closing: at most 40
+    assert generate.over_budget(81, o, closing) and not generate.over_budget(80, o, closing)  # the closing: at most 80
     closing.role = "chapter"                                                                  # no closing: c02 and c03 are body chapters
     body = o.chapters[1]
     assert not generate.over_budget(120, o, body) and generate.over_budget(121, o, body)

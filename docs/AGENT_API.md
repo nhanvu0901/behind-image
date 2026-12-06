@@ -320,7 +320,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `agy_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
 | `already_undone` | no | This turn was already undone. |
 | `answer_budget_high` | after_fix | Keep the answer chapter budget at most 60 words. |
-| `answer_too_long` | after_fix | Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again. |
+| `answer_too_long` | after_fix | Answer directly in at most 60 words. Go straight to the thing kept for the answer. |
 | `approval_stale` | after_fix | The storyboard changed after it was approved: approve it again (POST /api/projects/{pid}/approve), then export (unchanged ~60 s parts are reused; a small edit only re-renders its changed parts). |
 | `artwork_not_found` | no | Use an artwork key listed by GET /api/library/artworks. |
 | `asset_not_found` | no | Use an asset key that exists in the storyboard (GET /api/projects/{pid}/assets lists them). |
@@ -362,11 +362,11 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `claude_outdated` | after_fix | Run `claude update` on the server (the owner does this once), then call again. |
 | `claude_rate_limit` | later | The Claude Code quota is used up: call again after `retry_after_seconds`, or choose the other agent. |
 | `claude_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
-| `closing_budget_high` | after_fix | Keep the closing chapter budget at most 40 words. |
-| `closing_extra_facts` | after_fix | List one view in the closing's FACTS and nothing else; the closing returns to no object. |
+| `closing_budget_high` | after_fix | Keep the closing chapter budget at most 80 words. |
+| `closing_extra_facts` | after_fix | Keep at most one view and 3 returning facts in the closing's FACTS. Each returning fact needs a home in an earlier chapter. |
 | `closing_last_not_view` | after_fix | End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it. |
 | `closing_no_view` | after_fix | Keep a view of the whole picture for the closing. |
-| `closing_too_long` | after_fix | Keep the close to one or two sentences and at most 40 words, with the last sentence at most 25 words; say the view as I or plainly, without recap or new history. |
+| `closing_too_long` | after_fix | Keep the close to at most 80 words and the last sentence to at most 25 words. Leave out recaps and new history. |
 | `compile_empty` | later | No shot could be built from the agent's result: run the draft again. |
 | `compile_error` | after_fix | The edit could not be assembled (parameter or syntax errors): send a simpler instruction or a narrower scope. |
 | `confirm_required` | after_fix | This call is paid: send confirm_paid: true only when the owner agreed to the cost. |
@@ -392,8 +392,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `edit_outside_scope` | after_fix | The agent changed something outside the scope or a locked shot: narrow the instruction to the scope and call again. |
 | `edit_running` | later | An edit is running: cancel it (POST /api/longjobs/{job_id}/cancel) or wait, then delete the thread. |
 | `ending_card_no_painting` | no | This project is not made from a painting of the library (project.json has no artwork_key), so it has no ending card: make the outline without one (outline.generate). |
-| `ending_length` | no | The answer and close are within the 70 to 100 word target. |
-| `ending_too_long` | after_fix | Keep the answer and close together to 70 to 100 words. |
+| `ending_length` | no | The answer and close are within the 90 to 140 word target. |
+| `ending_too_long` | after_fix | Keep the answer and close together to 90 to 140 words. |
 | `escalate` | after_fix | This request needs a closer look at the picture, more than the chosen scope or a picture the project does not have: on step 5 call again with mode deep, on step 4 search for the picture by hand. |
 | `export_file_not_found` | no | Use a file name listed by GET /api/projects/{pid}/export (`files`). |
 | `fact_on_do_not_use_all` | after_fix | Find a permitted source for the fact or remove the fact from the chapter. |
@@ -949,7 +949,7 @@ Before the outline, a model (the agent of the step `ending_card`: by default **S
 Each entry includes `first_sight` (what a viewer sees first) and `opening` with `kind`, `fact`, and `paragraphs`. The kinds are
 `clash`, `hidden`, `consequence`, `unknown`, and `none`. Use an empty fact and paragraph list when the sources give no turn (`none`).
 The entry also gives the thing kept for the answer, the view of the answer, the subject and view of the close, the facts the ending needs, and a
-model ending of 70 to 100 words. `do_not_use` lists paragraphs to exclude. The card belongs to a library painting (`project.json` `artwork_key`).
+model ending of 90 to 140 words. `do_not_use` lists paragraphs to exclude. The card belongs to a library painting (`project.json` `artwork_key`).
 
 ```
 GET  /api/projects/{pid}/ending-card            -> {state, key, brief_sha, made_at, model, agent, questions, do_not_use, warnings, failure, problem, card}
@@ -959,7 +959,7 @@ POST /api/projects/{pid}/ending-card/generate   {"model": "..."} (optional)  -> 
 
 - **Kept per painting**, in `library/cache/ending_cards/<artwork key>.json` of the library beside the projects folder (git-ignored: a card cites copyrighted
   books). The sha1 covers the source block and the card format. A change to either makes the card `stale`. The file keeps the last four cards and the last four refusals.
-- **Checks.** The answer is one JSON object with one or two questions and model endings of 70 to 100 words. Ending citations must be in the sources.
+- **Checks.** The answer is one JSON object with one or two questions and model endings of 90 to 140 words. Ending citations must be in the sources.
   Opening problems raise warnings and the card is kept. It warns about missing first sight, an invalid kind, a fact supplied with `none`,
   a missing fact or citation for a turn, an unknown opening paragraph id, or a fact that repeats the thing kept for the answer.
   Unknown opening paragraph ids are dropped from the card. A refused
@@ -980,6 +980,11 @@ POST /api/projects/{pid}/ending-card/generate   {"model": "..."} (optional)  -> 
   close again).
 - **Paragraph scope.** The card's `do_not_use` entries have `scope` `all` or `ending` (the default at parsing). The answer and closing receive both lists. An outline chapter relying only on globally excluded paragraphs raises `fact_on_do_not_use_all`. Cards created before scopes were introduced are stale.
 - **Length.** `GET .../outline` returns the sum of chapter budgets as `outline.target_words` and its estimated duration as `budget_minutes`. Narration checks compare to that sum. `PUT .../brief/options` accepts an optional requested length (`target_words`; send `null` to clear it), which is included as a note in the outline prompt.
+
+- **Narration ending.** The answer and close together target 90 to 140 words. The answer holds at most 60 words, the close at most 80, and the final
+  sentence at most 25. The closing budget is at most 80 words. Its FACTS line can list one view and up to three facts with a home in an earlier chapter.
+  Each such citation uses the fact's one allowed return. A planned turn back can share words naming the same thing, and a whole copied sentence still raises
+  a repetition warning. The final beat cites the view kept for the close when the outline supplies one.
 
 ## 14. Taking a project's book text from the library again (`sources.refresh`; worker srcrefresh, 2026-12-03)
 

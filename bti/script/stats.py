@@ -4,14 +4,10 @@ from __future__ import annotations
 import re
 import statistics
 
+from .limits import MAX_SENTENCE_WORDS
 from .store import Narration, Outline
 
 WPS_DEFAULT = 2.41          # words per second, measured for this voice
-
-# THE sentence limit: the prompts say it (prompts/script.md, prompts/rules_voice.md, filled in by prompting.py), `long_sentence` checks it
-# (validate.py), the bench criterion `narration.max_sentence_words` defaults to it, and the documents quote it. One number, one place:
-# it used to be 28 in the prompts and the check but 25 in the profile and the documents, so a 26-word sentence passed silently.
-MAX_SENTENCE_WORDS = 25
 
 # style targets for the sentence profile (research: corpus median 17, p90 36, 23% over 25;
 # the spoken-text rule of the comic channel: mostly 8-22, never a fragment under 4). The longest sentence is not a target any more:

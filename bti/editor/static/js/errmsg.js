@@ -1041,6 +1041,17 @@ export const POINTSEQ_SENTENCES = {
 };
 export const POINTSEQ_CODES = Object.keys(POINTSEQ_SENTENCES);
 Object.assign(BUILD, POINTSEQ_SENTENCES);
+// worker endturn: ending limits and the planned return to earlier facts.
+const ENDTURN_SENTENCES = {
+  closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} tối đa 80 từ và câu cuối tối đa 25 từ. Bỏ phần kể lại và lịch sử mới.`,
+  ending_too_long: (i) => `Phần trả lời và đoạn kết ${w(i.chapter)} dài hơn 140 từ. Hãy giữ cả hai trong khoảng 90–140 từ.`,
+  closing_extra_facts: (i) => i.facts?.length
+    ? `Hãy kể dữ kiện ${i.facts.join(', ')} ở chương trước khi nhắc lại trong đoạn kết.`
+    : 'Đoạn kết ghi tối đa một nhận định và ba dữ kiện đã kể ở các chương trước.',
+  closing_budget_high: () => 'Giữ ngân sách đoạn kết tối đa 80 từ.',
+  ending_length: () => 'Phần trả lời và đoạn kết dài trong khoảng 90–140 từ.',
+};
+
 // worker narrcheck: observational narration measures.
 export const NARRCHECK_SENTENCES = {
   softener_density: (i) => `Dòng ${w(i.beat)} có nhiều từ rào đón: “${i.sentence || ''}”. Hãy bỏ từ không cần thiết.`,
@@ -1053,7 +1064,7 @@ export const NARRCHECK_SENTENCES = {
 // worker ivoice: narration voice and closing measures.
 Object.assign(NARRCHECK_SENTENCES, {
   i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi sáu đến mười lần trong toàn bài.`,
-  closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} cần tối đa 40 từ, một hoặc hai câu; câu cuối tối đa 25 từ. Nêu nhận định bằng ngôi tôi hoặc câu kể, không kể lại hay thêm lịch sử hoặc năm.`,
+  closing_too_long: ENDTURN_SENTENCES.closing_too_long,
 });
 
 // ---- worker nochop: narration pace warnings.
@@ -1077,7 +1088,7 @@ Object.assign(NARRCHECK_SENTENCES, {
 // worker endcheck: short ending checks.
 Object.assign(NARRCHECK_SENTENCES, {
   answer_too_long: (i) => `Phần trả lời ${w(i.chapter)} quá 60 từ. Đi thẳng vào chi tiết đã dành cho câu trả lời rồi trả lời; đừng kể lại hai khả năng.`,
-  ending_too_long: (i) => `Phần trả lời và đoạn kết ${w(i.chapter)} dài hơn 100 từ. Hãy giữ cả hai trong khoảng 70–100 từ.`,
+  ending_too_long: ENDTURN_SENTENCES.ending_too_long,
 });
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
@@ -1121,7 +1132,7 @@ const VIEWFACT_SENTENCES = {
   i_without_view: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi cho một ý không có nhận định tương ứng trong bảng dữ kiện. Hãy kể một nhận định trong bảng hoặc kể rõ sự việc mà không dùng ngôi tôi.`,
   view_unused: (i) => `Nhận định ${w(i.fact)} đã được đưa vào dàn ý nhưng chưa có dòng nào dẫn đến.`,
   fact_untold: (i) => `Dữ kiện ${w(i.fact)} được ghi cho chương ${w(i.chapter)} nhưng chưa có dòng nào của chương đó kể.`,
-  closing_extra_facts: () => 'Đoạn kết ghi nhiều hơn một dữ kiện. Chỉ giữ một nhận định cho đoạn kết, không trở lại đồ vật nào.',
+  closing_extra_facts: ENDTURN_SENTENCES.closing_extra_facts,
   closing_last_not_view: (i) => `Video chưa kết bằng nhận định dành cho đoạn kết (${w(i.fact)}). Hãy để nhận định ấy là câu cuối, không thêm gì sau nó.`,
   i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi cho ${i.minimum ?? 0} nhận định có trong dàn ý.`,
 };
@@ -1142,7 +1153,11 @@ for (const [k, v] of Object.entries(REVIEWMODEL_CODES)) BY_CODE_HTTP[k] = () => 
 Object.assign(BUILD, { picture_no_caption: () => 'Hình mượn chưa có chú thích. Hãy viết chú thích từ thông tin của hình.', picture_unnameable: () => 'Hình mượn thiếu thông tin để đặt tên. Hãy chọn hoặc tìm hình khác.' });
 
 // worker endcheck: outline budget and ending information.
-Object.assign(BUILD, { answer_budget_high: () => 'Giữ ngân sách phần trả lời tối đa 60 từ.', closing_budget_high: () => 'Giữ ngân sách đoạn kết tối đa 40 từ.', ending_length: () => 'Phần trả lời và đoạn kết dài trong khoảng 70–100 từ.' });
+Object.assign(BUILD, {
+  answer_budget_high: () => 'Giữ ngân sách phần trả lời tối đa 60 từ.',
+  closing_budget_high: ENDTURN_SENTENCES.closing_budget_high,
+  ending_length: ENDTURN_SENTENCES.ending_length,
+});
 
 // worker calmopen: calm opening plan checks.
 Object.assign(BUILD, {

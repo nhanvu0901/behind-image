@@ -72,15 +72,28 @@ def test_a_listed_fact_no_beat_of_its_chapter_cites_is_untold():
     assert not [i for i in voice_issues(n, o) if i['code'] == 'fact_untold' and i['chapter'] == 'c02']
 
 
-def test_the_closing_lists_one_view_and_nothing_else():
+def test_the_closing_lists_one_view_and_up_to_three_facts_with_earlier_homes():
     o = make_outline()
-    o.facts.append(Fact('f99', 'The room keeps a promise.', ['PAY-09'], 'view'))
-    o.chapters[2].facts = ['f99']
-    assert not [i for i in validate_outline(o) if i['code'] == 'closing_extra_facts']
-    o.chapters[2].facts = ['f99', 'f01']
-    extra = [i for i in validate_outline(o) if i['code'] == 'closing_extra_facts']
-    assert len(extra) == 1 and extra[0]['level'] == 'warning' and extra[0]['chapter'] == 'c03'
-    assert extra[0]['message'] == 'The closing lists 2 facts; keep one view and nothing else: the closing returns to no object.'
+    o.facts += [Fact('f03', 'The mirror is convex.', ['PAY-09'], 'established'),
+                Fact('f04', 'The candle is lit.', ['PAY-09'], 'established'),
+                Fact('f98', 'The room was made for a meeting.', ['PAY-09'], 'view'),
+                Fact('f99', 'The room keeps a promise.', ['PAY-09'], 'view')]
+    o.chapters[1].facts.append('f03')
+    close = o.chapters[2]
+    close.facts = ['f99', 'f01', 'f02', 'f03']
+    def issues():
+        return [i for i in validate_outline(o) if i['code'] in ('closing_extra_facts', 'ground_fact_late')]
+    assert not issues()
+    close.facts.remove('f99')
+    assert not issues()
+    close.facts = ['f99', 'f04']
+    missing, = issues()
+    assert missing['level'] == 'warning' and missing['chapter'] == close.id and 'f04' in missing['message']
+    close.facts = ['f99', 'f98']
+    assert len(issues()) == 1
+    o.chapters[1].facts.append('f04')
+    close.facts = ['f99', 'f01', 'f02', 'f03', 'f04']
+    assert len(issues()) == 1
 
 
 def test_the_video_ends_on_the_view_kept_for_the_close():
@@ -176,9 +189,9 @@ def test_ending_outline_budgets_are_warnings_at_limits():
     o = make_outline()
     answer, close = o.chapters[-2:]
     close.role = 'closing'
-    answer.word_budget, close.word_budget = 60, 40
+    answer.word_budget, close.word_budget = 60, 80
     assert not {'answer_budget_high', 'closing_budget_high'} & {i['code'] for i in validate_outline(o)}
-    answer.word_budget, close.word_budget = 61, 41
+    answer.word_budget, close.word_budget = 61, 81
     issues = {i['code']: i for i in validate_outline(o)}
     assert issues['answer_budget_high']['chapter'] == answer.id
     assert issues['closing_budget_high']['chapter'] == close.id

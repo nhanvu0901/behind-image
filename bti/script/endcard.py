@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from .brief import PARA_ID_RE, render_brief
+from .limits import ENDING_MAX_WORDS, ENDING_MIN_WORDS
 from .stats import count_words
 from .store import DocumentCorrupt, now_iso, read_object, write_json_atomic
 
@@ -42,7 +43,6 @@ KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
 KEEP_CARDS = 4
 KEEP_FAILURES = 4
 QUESTIONS = (1, 2)                    # how many questions a card has
-ENDING_WORDS = (70, 100)              # the model ending of each question
 KINDS = ("either_or", "why", "what", "who")
 OPENING_KINDS = ("clash", "hidden", "consequence", "unknown", "none")
 ANSWER_KEPT = 20000                   # characters of a refused answer kept in the failure record (for the owner to read)
@@ -240,7 +240,7 @@ def _str(v: Any) -> str:
 
 def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
     """Read and check the model's JSON. Refused (problems): not one JSON object, an invalid question count, a question without its text or its model
-    ending, an ending outside 70 to 100 words, an ending citation that is not in the brief. Kept with a warning: a kind outside the four, a missing
+    ending, an ending outside the shared ending range, an ending citation that is not in the brief. Kept with a warning: a kind outside the four, a missing
     book list or list of where the books answer, an ending whose last sentence is not about the subject of its question (the model's own
     `same_subject` says no), a question with no view of the whole picture for the close (`close_view`) or no last look (`close_look`),
     and missing or inconsistent opening material."""
@@ -275,8 +275,8 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
             out.problems.append(f"{w} has no `ending`")
         else:
             words = count_words(ending)
-            if not ENDING_WORDS[0] <= words <= ENDING_WORDS[1]:
-                out.problems.append(f"the ending of {w} has {words} words; write {ENDING_WORDS[0]} to {ENDING_WORDS[1]}")
+            if not ENDING_MIN_WORDS <= words <= ENDING_MAX_WORDS:
+                out.problems.append(f"the ending of {w} has {words} words; write {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS}")
             if PARA_ID_RE.search(ending) or "[" in ending:
                 out.warnings.append({"code": "card_ending_has_ids", "question": n, "message": f"The model ending of {w} contains paragraph ids or brackets; it is text for the ear."})
         kind = _str(q.get("kind"))
@@ -319,7 +319,7 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
             close_view_out = {"text": _str(close_view.get("text")), "paragraphs": cite(w + " close view", close_view.get("paragraphs"))}
         else:
             out.warnings.append({"code": "card_close_no_view", "question": n,
-                                 "message": f"The ending of {w} has no view of the whole picture; the close will be one plain sentence of what is seen."})
+                                 "message": f"The ending of {w} has no view for the close. End on what the work comes to if the sources support it."})
         close_look = _str(q.get("close_look"))
         if not close_look:
             out.warnings.append({"code": "card_close_look_missing", "question": n, "message": f"The ending of {w} does not say what the last look shows."})
@@ -405,10 +405,11 @@ def _close_line(q: dict) -> str:
     seen = f" ({look})" if look else ""
     cv = q.get("close_view") if isinstance(q.get("close_view"), dict) else {}
     text = _str(cv.get("text"))
+    line = f"- The close: one last look at {subject} as a whole{seen}."
     if text:
         ids = _ids_text(cv.get("paragraphs") or [])
-        return f"- The close: one last look at {subject} as a whole{seen}. The last sentence of the video is this view: {text}{ids}"
-    return f"- The close: one plain sentence of what is seen of {subject} as a whole{seen}; the sources give no view for it"
+        return f"{line} The last sentence of the video is this view: {text}{ids}"
+    return f"{line} The sources give no closing view. End on what the work comes to if the sources support it."
 
 
 def _entry_lines(q: dict, head: str, *, include_material: bool = False) -> list[str]:
