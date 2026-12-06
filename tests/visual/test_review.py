@@ -221,6 +221,18 @@ def test_edit_missing_report_note_is_kept_by_review():
     assert result['edit_notes'] == [{'round': 1, 'note': 'missing report'}]
 
 
+def test_review_keeps_findings_from_outside_the_edit_scope_as_notes():
+    rows = [row('s1', 'm1', 'words')]
+    answers = iter([{'shots': [{'id': 's1', 'problems': [{'code': 'text_wrong', 'detail': 'bad'}]}]},
+                    {'shots': [{'id': 's1', 'problems': []}]}])
+    issue = {'rule': 'V8', 'moment': 'm2', 'message': 'm2: do not point at person region HEAD.',
+             'outside_scope': True, 'level': 'review'}
+    result = review_and_repair(lambda: rows, lambda _: next(answers),
+                               lambda *_: {'changed': ['s1'], 'issues': [issue]})
+    assert result['edit_notes'] == [{'round': 1, 'moment': 'm2', 'note': issue['message']}]
+    assert not result['standing']
+
+
 def test_first_round_follows_moment_when_composition_replaces_shot_id():
     rows = [row('s1', 'm1', 'words')]
     def review(ids):

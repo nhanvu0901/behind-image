@@ -410,7 +410,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 if not valid or not w0 <= point["word"] < w1:
                     issue("V8", mid, f"{mid}: put point word inside the moment.")
                 if "picture" not in show and point_is_person(region, cast, main_regions):
-                    issue("V8", mid, f"{mid}: do not point at person region {region}.")
+                    issue("V8", mid, f"{mid}: do not point at person region {region}.", person_region=region)
                 if picks is not None and region not in main_regions:
                     issue("V8", mid, f"{mid}: use a region present on the main painting.")
                 elif valid and w0 <= point["word"] < w1:
