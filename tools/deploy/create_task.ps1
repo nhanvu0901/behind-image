@@ -1,18 +1,36 @@
-# NOT RUN BY ANY SCRIPT. The one system change the owner may approve: a Task Scheduler task `bti-editor` that starts our app inside
-# the owner's desktop session (so that `agy`, which is signed in there, works). Run it once, on the server, as `admin`, only after the
-# owner's yes reaches the person running it:
+# Run on the server as ADMIN after the owner's approval. The task starts the app in this user's desktop session.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\behind-the-image\tools\deploy\create_task.ps1
-# What it creates: one task, current user, interactive logon ("run only when the user is logged on"), normal privileges,
-# NO trigger (it runs only when started on demand with `schtasks /run /tn bti-editor`).
-# Remove it: schtasks /delete /tn bti-editor /f
+# Add -OnDemandOnly to restore the manual-only task, or -WhatIf to preview the registration.
+[CmdletBinding(SupportsShouldProcess)]
+param([switch]$OnDemandOnly)
+
 $ErrorActionPreference = 'Stop'
 $home_ = 'D:\code\behind-the-image'
-# Not "$env:USERDOMAIN\$env:USERNAME": inside an ssh session USERDOMAIN is not the machine name and the account cannot be resolved.
+# Resolve the account with its machine name in both SSH and desktop sessions.
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$description = 'Starts the behind-the-image app on 127.0.0.1:8560 in the desktop session; no trigger, run on demand only.'
+$schedule = 'on demand only'
+if (-not $OnDemandOnly) {
+  $description = 'Starts the behind-the-image app on 127.0.0.1:8560 in the desktop session 30 seconds after logon or on demand.'
+  $schedule = 'at logon + 30 seconds, and on demand'
+}
+if (-not $PSCmdlet.ShouldProcess('bti-editor', "Register for $user ($schedule; interactive, limited, ignore new instances)")) { return }
+
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
   -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $home_\tools\deploy\task_app.ps1"
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName 'bti-editor' -Action $action -Principal $principal -Settings $settings `
-  -Description 'Starts the behind-the-image app on 127.0.0.1:8560 in the desktop session; no trigger, run on demand only.' | Out-Null
+$task = @{
+  TaskName = 'bti-editor'
+  Action = $action
+  Principal = $principal
+  Settings = $settings
+  Description = $description
+}
+if (-not $OnDemandOnly) {
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+  $trigger.Delay = 'PT30S'
+  $task.Trigger = $trigger
+}
+Register-ScheduledTask @task -Force | Out-Null
 schtasks /query /tn bti-editor /fo list
