@@ -2,7 +2,7 @@
 
 The rule, in five lines (the state answer decides what "advancing" means; nothing here knows the steps of the pipeline):
 
-    1. Read `GET /api/projects/{pid}/state`. Stop when the project is exported (or the `until` step is done), when automatic running was turned off,
+    1. Read `GET /api/projects/{pid}/state`. Stop when the project is exported (or the `until` step is done) and no title step is ready, when automatic running was turned off,
        or when a job that is not ours runs on the project (never two things at once).
     2. Take the FIRST action of `next_actions` with `ready` and `advances` (the state sorts them: the repair of a damaged project first, then what moves the
        project forward, in the order of the steps). It never picks another one, never edits a document, never sends operations.
@@ -59,6 +59,7 @@ def _outside_of(doc: dict) -> int | None:
 
 
 CARD_ACTION = "ending_card.generate"          # worker endcard: the one step a run takes that may fail without stopping it (with music.auto)
+TITLE_ACTION = "title.generate"
 
 
 class _Stop(Exception):
@@ -83,6 +84,7 @@ class Run:
         self.recent: list[str] = []
         self.tolerated: dict[tuple[str, str], dict] = {}          # (gate, code) -> {gate, code, count, lines?}: the warnings the run let through (the last look at each gate)
         self.music_tried = False
+        self.title_tried = False
         self.scorecard_seen: set[str] = set()
         self.music_warning = False
         self.card_tried = False                                   # worker endcard: the ending card is taken at most once by a run, and it never stops it
@@ -197,6 +199,10 @@ class Run:
         target = self.until or "export"
         visual = (st.get("pipeline") or {}).get("value") == "visual"
         target_done = (steps.get(target) or {}).get("state") == "done"
+        title = None
+        if (st.get("title") or {}).get("state") in ("none", "stale"):
+            title = next((a for a in acts if a["id"] == TITLE_ACTION and "narration_approved" not in (a.get("needs") or [])), None)
+        title_ready = title is not None and title.get("advances") is True
         # wireup: an inherited storyboard can look finished before the visual
         # script has been composed. Do not stop at that obsolete edit step.
         if visual and target == "edit" and any(
@@ -207,7 +213,7 @@ class Run:
         ):
             target_done = False
         post_score = visual and target == "export" and target_done and "post" not in self.scorecard_seen
-        if target_done and not post_score:
+        if target_done and not post_score and (not title_ready or target == "artwork"):
             return reasons.make("until_reached" if self.until and self.until != "export" else "exported", pid=self.pid, step=target), None
         if auto.get("enabled") is not True:
             return reasons.make("auto_turned_off", pid=self.pid, step=st.get("current")), None
@@ -216,7 +222,9 @@ class Run:
             kinds = sorted({str(j.get("kind")) for j in busy})
             return reasons.make("busy_elsewhere", pid=self.pid, step=st.get("current"),
                                 jobs_vi=", ".join(reasons.JOB_KIND_VI.get(k, k) for k in kinds), jobs_en=", ".join(kinds)), None
-        if post_score:
+        if title_ready and self.title_tried:
+            return reasons.make("no_progress", pid=self.pid, step=title["step"], action=TITLE_ACTION, action_label=title.get("label"), count=1), None
+        if post_score and not title_ready:
             score = next((a for a in acts if a["id"] == "scorecard.make" and a.get("ready")), None)
             if score is None:
                 return self._nothing_to_do(st, acts), None
@@ -227,6 +235,8 @@ class Run:
         if not todo:
             return self._nothing_to_do(st, acts), None
         a = todo[0]
+        if title is not None and not title_ready and a.get("step") in ("edit", "export"):
+            return self._nothing_to_do(st, [title]), None
         if visual and a["id"] in ("storyboard.approve", "export.start") and "pre" not in self.scorecard_seen:
             score = next((x for x in acts if x["id"] == "scorecard.make" and x.get("ready")), None)
             if score is None:
@@ -347,6 +357,8 @@ class Run:
         t0 = self.clock()
         if a["id"] == "music.auto":
             self.music_tried = True
+        if a["id"] == TITLE_ACTION:
+            self.title_tried = True
         if a["id"] == CARD_ACTION:
             self.card_tried = True
         rep = self.call(a["method"], a["path"], body)

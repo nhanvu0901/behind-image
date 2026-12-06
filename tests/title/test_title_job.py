@@ -223,6 +223,19 @@ def test_a_generation_asked_for_by_hand_replaces_a_persons_title_and_keeps_it(pd
     assert doc["chosen"]["source"] == "agent" and [h["text"] for h in doc["history"]] == ["My Own Title"] and doc["written"]["requested_by"] == "cli:operator"
 
 
+def test_automatic_generation_keeps_a_title_set_while_the_agent_works(pdir, monkeypatch):
+    def set_title(ws, kw):
+        T.set_title(pdir, base_rev=T.EMPTY_REV, actor="human", text="My Own Title")
+
+    job = run(pdir, monkeypatch, FakeTitleAgent(hook=set_title), by_run=True)
+
+    assert job["state"] == "done", job
+    doc, _ = T.read(pdir)
+    assert doc["chosen"]["text"] == "My Own Title"
+    assert doc["chosen"]["source"] == "person"
+    assert job["result"]["title"] == "My Own Title"
+
+
 def test_a_narration_that_changes_while_the_agent_works_leaves_a_stale_title(pdir, monkeypatch):
     def hook(ws, kw):
         n = sstore.load_narration(pdir)

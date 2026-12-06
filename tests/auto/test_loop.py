@@ -656,3 +656,31 @@ def test_leftovers_gate_refuses_when_not_allowed(tmp_path):
     result, _, _ = run_loop(tmp_path, t)
     assert result['reason'] == 'review_leftovers_need_owner'
     assert posts(t) == []
+
+
+def test_title_job_still_pending_after_success_is_only_attempted_once(tmp_path):
+    title = act("title.generate", "script", long_job=True)
+    st = made_state([title])
+    st["title"] = {"state": "stale"}
+    transport = Scripted(PID, [st], jobs={job_path(): [{"state": "done"}]},
+                         posts={title["path"]: Reply(200, {"job_id": "j1"})})
+
+    result, _, _ = run_loop(tmp_path, transport)
+
+    assert [path for path, _ in posts(transport)] == [title["path"]]
+    assert result["reason"] == "no_progress"
+
+
+def test_run_stops_before_export_if_the_missing_title_cannot_be_generated(tmp_path):
+    title = act("title.generate", "script", needs=["agent_usable"])
+    export = act("export.start", "export")
+    st = made_state([export, title], done=("artwork", "script", "voice", "picks", "edit"), current="export")
+    st["title"] = {"state": "none"}
+    transport = Scripted(PID, [st, exported()], posts={export["path"]: Reply(200, {})})
+
+    result, _, _ = run_loop(tmp_path, transport)
+
+    assert posts(transport) == []
+    assert result["reason"] == "nothing_to_do"
+    assert result["action"] == "title.generate"
+    assert result["waiting_for"] == ["agent_usable"]
