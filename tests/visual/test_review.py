@@ -1,4 +1,9 @@
-from bti.visual.review import review_and_repair
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from bti.visual.review import review_and_repair, run_model_review
 
 
 def row(sid, moment, words):
@@ -60,9 +65,6 @@ def test_missing_replacement_keeps_the_original_finding_and_publishes_a_note(tmp
 
 
 def test_short_answer_asks_again_for_missing_shot(tmp_path):
-    import json
-    from types import SimpleNamespace
-    from bti.visual.review import run_model_review
     rows = [row('s1', 'm1', 'one'), row('s2', 'm2', 'two')]
     class Provider:
         def __init__(self): self.calls = []
@@ -287,13 +289,11 @@ def test_review_frame_contains_measurements_for_named_region(tmp_path):
 
 
 def test_run_model_review_works_through_agy_runner_with_neon(tmp_path, monkeypatch):
-    import json
     import os
     import stat
     import sys
     from PIL import Image
     from bti.draft.providers import agy
-    from bti.visual.review import run_model_review
 
     ws = tmp_path / 'ws'
     ws.mkdir()
@@ -374,6 +374,125 @@ def test_mark_unneeded_accepted_repaired_and_leftover_as_review_mark_unneeded():
     assert 'Dấu chỉ không cần thiết' in edits[0][1] and 'Vòng tròn thừa ở đôi tay.' in edits[0][1]
     assert result['standing'][0]['code'] == 'mark_unneeded'
     assert result['warnings'][0]['code'] == 'review_mark_unneeded'
+
+
+def test_mark_missing_is_labelled_repaired_and_counted(tmp_path):
+    from bti.auto_run import checks
+    from bti.auto_run.loop import Run
+    from bti.visual import leftovers
+
+    rows = [row('s1', 'm1', 'Johannes de Eyck fuit hic')]
+    detail = 'Lời dẫn dịch dòng chữ trên tường nhưng chưa hiện chữ đọc.'
+    problem = {'code': 'mark_missing', 'detail': detail}
+    edits = []
+
+    def edit(ids, instruction):
+        edits.append((ids, instruction))
+        return {'changed': ['s1']}
+
+    result = review_and_repair(lambda: rows, lambda _: {'shots': [{'id': 's1', 'problems': [problem]}]}, edit)
+    assert len(edits) == 2 and edits[0][0] == ['m1']
+    instruction = edits[0][1]
+    assert 'Thiếu dấu chỉ hoặc chữ đọc' in instruction and detail in instruction
+    for rule in ('`read`', '`point`', '`labels`', 'PLAN.md', 'tay, mặt, thân người, quần áo'):
+        assert rule in instruction
+    assert [w['code'] for w in result['warnings']] == ['review_mark_missing']
+    assert checks.judge('storyboard', result['warnings'])['stopping'][0]['why_vi'] == 'thiếu dấu chỉ hoặc chữ đọc'
+    evidence = tmp_path / 'evidence'
+    evidence.mkdir()
+    published = leftovers.publish(result, evidence, tmp_path / 'output')
+    assert len(published['items']) == 1 and published['items'][0]['code'] == 'mark_missing'
+    assert Run._leftovers_summary(published['items'], None)['leftovers_count'] == 1
+
+
+@pytest.mark.parametrize(('first', 'second'), [('mark_unneeded', 'mark_missing'), ('mark_missing', 'mark_unneeded')])
+def test_opposite_mark_finding_stays_as_one_leftover_after_the_shot_id_changes(first, second, tmp_path):
+    from bti.visual.leftovers import publish
+
+    rows = [{**row('s1', 'm0', 'the tiny dog'), 'moments': ['m0', 'm1']}]
+    edits = []
+    details = {'mark_unneeded': 'Vòng quanh con chó là thừa.', 'mark_missing': 'Thêm dấu chỉ để thấy con chó.'}
+
+    def review(ids):
+        code = first if ids == ['s1'] else second
+        thing = 'tiny dog' if ids == ['s1'] else 'Tiny  Dog'
+        return {'shots': [{'id': ids[0], 'problems': [
+            {'code': code, 'detail': details[code], 'moment': 'm1', 'thing': thing}]}]}
+
+    def edit(ids, instruction):
+        edits.append((ids, instruction))
+        rows[:] = [row('s2', 'm1', 'the tiny dog')]
+        return {'changed': ['s2']}
+
+    result = review_and_repair(lambda: rows, review, edit)
+    assert len(edits) == result['rounds'] == 1
+    assert len(result['standing']) == 1
+    leftover = result['standing'][0]
+    assert (leftover['shot'], leftover['code']) == ('s2', second)
+    assert all(detail in leftover['detail'] for detail in details.values())
+    assert result['history'][0]['s1'][0]['detail'] == details[first]
+    assert result['history'][1]['s2'][0]['detail'] == details[second]
+    evidence = tmp_path / 'evidence'
+    evidence.mkdir()
+    output = tmp_path / 'output'
+    publish(result, evidence, output)
+    assert all(detail in (output / 'review_leftovers.md').read_text(encoding='utf-8') for detail in details.values())
+
+
+@pytest.mark.parametrize(('moment', 'thing'), [('m1', 'mirror'), ('m2', 'tiny dog')])
+def test_opposite_mark_for_another_thing_or_moment_can_still_be_repaired(moment, thing):
+    rows = [{**row('s1', 'm1', 'the tiny dog and mirror'), 'moments': ['m1', 'm2']}]
+    findings = iter([
+        [{'code': 'mark_unneeded', 'detail': 'Vòng quanh con chó là thừa.', 'moment': 'm1', 'thing': 'tiny dog'}],
+        [{'code': 'mark_missing', 'detail': 'Thiếu dấu chỉ.', 'moment': moment, 'thing': thing}],
+        [],
+    ])
+    result = review_and_repair(lambda: rows, lambda _: {'shots': [{'id': 's1', 'problems': next(findings)}]},
+                               lambda *_: {'changed': ['s1']})
+    assert result['rounds'] == 2 and result['standing'] == []
+
+
+def test_opposite_mark_is_left_over_while_another_moment_gets_a_second_repair():
+    rows = [row('s1', 'm1', 'the tiny dog'), row('s2', 'm2', 'the year')]
+    extra = {'code': 'mark_unneeded', 'detail': 'Vòng quanh con chó là thừa.', 'thing': 'tiny dog'}
+    missing = {'code': 'mark_missing', 'detail': 'Thêm dấu chỉ để thấy con chó.', 'thing': 'tiny dog'}
+    wrong = {'code': 'text_wrong', 'detail': 'Hiện sai năm.'}
+    answers = iter([{'s1': [extra], 's2': []}, {'s1': [missing], 's2': [wrong]}, {'s2': []}])
+    edits = []
+
+    def review(ids):
+        problems = next(answers)
+        assert set(ids) == problems.keys()
+        return {'shots': [{'id': sid, 'problems': problems[sid]} for sid in ids]}
+
+    def edit(ids, instruction):
+        edits.append((ids, instruction))
+        return {'changed': ['s1', 's2'] if len(edits) == 1 else ['s2']}
+
+    result = review_and_repair(lambda: rows, review, edit)
+    assert [ids for ids, _ in edits] == [['m1'], ['m2']]
+    assert missing['detail'] not in edits[1][1]
+    assert [(item['shot'], item['code']) for item in result['standing']] == [('s1', 'mark_missing')]
+
+
+def test_unknown_model_code_is_logged_and_keeps_known_findings(tmp_path, caplog):
+    rows = [row('s1', 'm1', 'the city'), row('s2', 'm2', 'the year')]
+    known = {'code': 'mark_missing', 'detail': 'Thiếu nhãn chỉ con số trên tờ giấy.'}
+    unknown = {'code': 'invented_code', 'detail': 'Chi tiết lạ.'}
+    payload = {'shots': [{'id': 's1', 'problems': [unknown]}, {'id': 's2', 'problems': [unknown, known]}]}
+    calls = []
+
+    def run(workspace, **kwargs):
+        calls.append(workspace)
+        (workspace / 'out/review.json').write_text(json.dumps(payload), encoding='utf-8')
+        return SimpleNamespace(status='ok')
+
+    answer = run_model_review(tmp_path, rows, model='fake', provider=SimpleNamespace(run=run))
+    assert calls == [tmp_path] and answer['incomplete'] == 0
+    assert answer['shots'] == [{'id': 's1', 'problems': []}, {'id': 's2', 'problems': [known]}]
+    result = review_and_repair(lambda: rows, lambda _: payload, lambda ids, _: {'changed': []} if ids == ['m2'] else pytest.fail(ids))
+    assert [warning['code'] for warning in result['warnings']] == ['review_mark_missing']
+    assert 'invented_code' in caplog.text and 's1' in caplog.text
 
 
 def test_prepare_sheets_lists_drawn_marks_in_shots_json(tmp_path):
