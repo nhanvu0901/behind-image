@@ -1530,6 +1530,12 @@ Object.assign(CODE, {
 
 // worker thumbs
 export const THUMBNAIL_LABELS = {
+  // worker thumb3
+  split: 'Chữ cạnh cả tranh',
+  headline: 'Chữ trên tranh',
+  accent: 'Từ nhấn cạnh chi tiết',
+  fallback: 'Đang hiển thị ảnh bìa không chữ.',
+  // end worker thumb3
   whole: 'Ảnh bìa: cả tranh',
   detail: 'Ảnh bìa: chi tiết',
   caption: 'Ảnh bìa: có chữ',
@@ -1541,7 +1547,7 @@ export const THUMBNAIL_LABELS = {
     caption_template_missing: 'Chưa có mẫu hướng dẫn viết chữ ảnh bìa.',
     caption_no_quiet_slot: 'Không có chỗ đặt chữ rõ mà vẫn thấy chi tiết.',
     caption_title_overlap: 'Chữ trên ảnh bị trùng với tựa video.',
-    caption_length: 'Chữ trên ảnh dài quá giới hạn.',
+    caption_length: 'Dùng 3–6 từ, tối đa 34 ký tự.', // worker thumb3
     caption_invalid: 'Câu chữ của ảnh bìa sai dạng.',
     caption_narration_quote: 'Câu chữ trích quá dài từ lời dẫn.',
     caption_line_unknown: 'Không tìm thấy dòng lời dẫn làm căn cứ.',

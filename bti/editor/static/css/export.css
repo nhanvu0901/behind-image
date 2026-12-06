@@ -45,6 +45,9 @@
 
 /* worker thumbs */
 .v-exp .ex-thumbnails { display: flex; flex-wrap: wrap; gap: 16px; }
+.v-exp .ex-thumbnail-fallback, .v-exp .ex-thumbnail-extras { flex: 1 0 100%; }
+.v-exp .ex-thumbnail-extras { display: flex; flex-wrap: wrap; gap: 16px; }
+.v-exp .ex-thumbnail.ex-thumbnail-extra { width: min(100%, 200px); }
 .v-exp .ex-thumbnail { margin: 0; width: min(100%, 320px); }
 .v-exp .ex-thumbnail img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; margin-bottom: 4px; }
 .v-exp .ex-thumbnail figcaption { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; }

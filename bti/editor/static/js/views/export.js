@@ -340,18 +340,27 @@ function resultBox(d) {
 function thumbnailsBox(data) {
   if (!data?.variants) return null;
   const labels = THUMBNAIL_LABELS;
-  return h('div', { class: 'box ex-thumbnails' }, ['whole', 'detail', 'caption'].map((key) => {
+  const main = ['split', 'headline', 'accent'];
+  const extras = ['whole', 'detail'];
+  function previewFor(key, extra = false) {
     const row = data.variants[key];
     const url = data.images?.[row?.file];
     const large = data.images?.[row?.file_4k];
     const preview = url ? h('a', { href: api.url(url) + '?download=1', download: row.file },
       h('img', { src: api.url(url) + '?v=' + encodeURIComponent(row.sha256 ?? ''),
         alt: labels[key], loading: 'lazy', width: 320, height: 180 })) : null;
-    return h('figure', { class: 'ex-thumbnail' }, preview,
+    return h('figure', { class: extra ? 'ex-thumbnail ex-thumbnail-extra' : 'ex-thumbnail' }, preview,
       h('figcaption', null, h('span', { text: labels[key] }),
         large ? h('a', { href: api.url(large) + '?download=1', download: row.file_4k, text: labels.download4k }) : null),
       url ? null : h('div', { class: 'muted', text: labels.reasons[row?.reason] || labels.unavailable }));
-  }));
+  }
+  const hasHeadline = main.some((key) => data.variants[key]?.file);
+  const reason = data.caption_reason || main.map((key) => data.variants[key]?.reason).find(Boolean);
+  return h('div', { class: 'box ex-thumbnails' },
+    hasHeadline ? null : h('div', { class: 'ex-thumbnail-fallback muted',
+      text: [labels.fallback, labels.reasons[reason]].filter(Boolean).join(' ') }),
+    hasHeadline ? main.map((key) => previewFor(key)) : null,
+    h('div', { class: 'ex-thumbnail-extras' }, extras.map((key) => previewFor(key, hasHeadline))));
 }
 
 function scorecardBox() {

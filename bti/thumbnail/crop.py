@@ -106,9 +106,12 @@ class Crop:
     region: Region | None = None
     notes: tuple[str, ...] = ()
     head_edge_overlap: float = 0
+    placement: Box | None = None
 
     @property
     def frame(self):
+        if self.placement is not None:
+            return self.placement
         if self.mode == "cover":
             return FRAME
         aspect = self.box.width / self.box.height
@@ -191,10 +194,10 @@ def _outside(region, obstacle, cw, ch):
             (2, region.x0 - obstacle.x1 * cw), (3, region.y0 - obstacle.y1 * ch))
 
 
-def _inset_origins(region, cw, ch):
-    """Rectangle of origins that keeps the entire region inside the 4% inset."""
+def _inset_origins(region, cw, ch, *, top=.04):
+    """Origins that keep the region inside the inset and below the top band."""
     return Box(region.x1 - .96 * cw, region.y1 - .96 * ch,
-               region.x0 - .04 * cw, region.y0 - .04 * ch)
+               region.x0 - .04 * cw, region.y0 - top * ch)
 
 
 def _intersect(a, b):
@@ -212,7 +215,7 @@ def _required_heads(focus, heads):
         required = expanded
 
 
-def _preserve_heads(bounds, heads, cw, ch):
+def _preserve_heads(bounds, heads, cw, ch, *, top=.04):
     """Partition the allowed origins so every head is inset or outside."""
     domains = {bounds}
     for head in heads:
@@ -230,7 +233,7 @@ def _preserve_heads(bounds, heads, cw, ch):
                 Box(right, domain.y0, domain.x1, domain.y1),
                 Box(left, domain.y0, right, head.y0 - ch),
                 Box(left, head.y1, right, domain.y1),
-                _inset_origins(head, cw, ch),
+                _inset_origins(head, cw, ch, top=top),
             )
             remaining.update(area for choice in allowed if (area := _intersect(domain, choice)) is not None)
         domains = remaining

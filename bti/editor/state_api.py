@@ -258,12 +258,12 @@ SPECS: list[Spec] = [
          when="Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts."),
     Spec("export.cancel", "export", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While an export job of the project runs."),
     Spec("thumbnail.make", "export", "Làm ảnh bìa", "POST", P + "/export/thumbnails/make",
-         cost=("machine_time", "a few seconds"), when="Once the export stands. Makes the painting thumbnails, including a captioned version when its words and placement pass."),
+         cost=("machine_time", "a few seconds"), when="Once the export stands. Makes three headline layouts and two text-free extras. Uses the text-free versions when a headline is unavailable."),
     Spec("thumbnail.caption", "export", "Viết chữ ảnh bìa", "POST", P + "/export/thumbnails/caption",
          long_job=True, follow=LONGJOBS, role="script.title", cost=("model", "about one minute"),
          when="Once the narration is approved and the caption template is available. One agent attempt. Rebuilds the thumbnails when the video has been exported."),
     Spec("thumbnail.set_caption", "export", "Đặt chữ ảnh bìa", "PUT", P + "/export/thumbnails/caption",
-         when="Set one to three caption words without repeating the video title. Rebuilds the thumbnails when the video has been exported."),
+         when="Set a headline of three to six words and at most 34 characters without repeating content words from the video title. Optional key and break fields. Rebuilds the thumbnails after export."),
     Spec("thumbnail.cancel", "export", "Dừng viết chữ ảnh bìa", "POST", "/api/longjobs/{job_id}/cancel",
          when="While a thumbnail caption job is running."),
     # ---- c6auto: the automatic run (bti/auto_run/): `step` is the step the project is at (the export is the last one, so this is its default)
@@ -1283,7 +1283,7 @@ def b_thumbnail_caption(c: Ctx):
 
 def b_thumbnail_set_caption(c: Ctx):
     if c.narration_ok or c.work("export") == "done":
-        return E(fill=["text"], template={"text": None, "actor": "cli:thumbnail"})
+        return E(fill=["text"], template={"text": None, "key": None, "break": None, "actor": "cli:thumbnail"})
     return None
 
 

@@ -21,7 +21,7 @@ from bti.title.store import TitleError, narration_rev
 from bti.title.workspace import wrapper
 
 from . import helper, render
-from .caption import MAX_CHARS, MAX_WORDS, CaptionError, read_caption, singular, words
+from .caption import MAX_CHARS, MAX_WORDS, MIN_WORDS, CaptionError, content_words, read_caption, singular
 from .inputs import answer_chapter, document, video_title, writable_thumbnail_dir
 
 KIND = "thumbnail_caption"
@@ -47,7 +47,7 @@ def build_workspace(root, pdir, inp, template, *, python=None):
     title = video_title(pdir)
     ident = {k: inp.identity.get(k) or "" for k in ("title", "artist", "year")}
     thumb = {**ident, "video_title": title, "shows": shows, "answer_text": "\n".join(answer), "answer_thing": clue,
-             "title_words": sorted({singular(w) for w in words(title)})}
+             "title_words": sorted({singular(w) for w in content_words(title)})}
     (root / "out").mkdir()
     write_json(root / "inputs" / "narration.json", {"language": inp.language, "chapters": inp.chapters})
     write_json(root / "inputs" / "outline.json", outline)
@@ -55,7 +55,8 @@ def build_workspace(root, pdir, inp, template, *, python=None):
     cmd = wrapper(root, python or sys.executable, REPO, module="bti.thumbnail.helper")
     write_text(root / "TASK.md", render_template(template, {
         "CHANNEL": inp.channel, "TITLE": ident["title"], "ARTIST": ident["artist"], "YEAR": ident["year"],
-        "VIDEO_TITLE": title, "SHOWS": shows, "MAX_WORDS": MAX_WORDS, "MAX_CHARS": MAX_CHARS, "MAX_STEPS": LIMITS.steps,
+        "VIDEO_TITLE": title, "SHOWS": shows, "MIN_WORDS": MIN_WORDS, "MAX_WORDS": MAX_WORDS,
+        "MAX_CHARS": MAX_CHARS, "MAX_STEPS": LIMITS.steps,
         "MAX_MINUTES": int(LIMITS.minutes), "CHECK_CMD": cmd,
     }))
     return title
@@ -136,7 +137,8 @@ def start(pdir, *, manager, actor, model=None, by_run=False, python=None, guard_
             if (narration_rev(pdir) != inp.narration_rev or video_title(pdir) != title
                     or not narration_view(pdir)["approved"]):
                 raise PartError("stale_revision", "The approved narration or title changed while the caption was being written.")
-            caption = {"text": text, "by": "agent:" + resolution.model, "at": now_iso()}
+            caption = {key: value for key, value in answer.items() if key in ("text", "key", "break")}
+            caption.update(by="agent:" + resolution.model, at=now_iso())
             write_json(writable_thumbnail_dir(pdir) / "caption.json", caption)
             if not by_run and export_run.state(pdir, manager)["state"] == "done":
                 render.render_project(pdir)

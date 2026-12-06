@@ -217,9 +217,9 @@ loop:
 | `export.accept_leftovers` | export | `POST /api/projects/{pid}/export/accept-leftovers` | yes |  |  |  | While the visual review is missing or has remaining findings for this storyboard revision. Advances once the export step is open. |
 | `export.start` | export | `POST /api/projects/{pid}/export/start` |  | yes |  | machine_time: about 25 minutes | Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts. |
 | `export.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an export job of the project runs. |
-| `thumbnail.make` | export | `POST /api/projects/{pid}/export/thumbnails/make` |  |  |  | machine_time: a few seconds | Once the export stands. Makes the painting thumbnails, including a captioned version when its words and placement pass. |
+| `thumbnail.make` | export | `POST /api/projects/{pid}/export/thumbnails/make` |  |  |  | machine_time: a few seconds | Once the export stands. Makes three headline layouts and two text-free extras. Uses the text-free versions when a headline is unavailable. |
 | `thumbnail.caption` | export | `POST /api/projects/{pid}/export/thumbnails/caption` |  | yes | script.title | model: about one minute | Once the narration is approved and the caption template is available. One agent attempt. Rebuilds the thumbnails when the video has been exported. |
-| `thumbnail.set_caption` | export | `PUT /api/projects/{pid}/export/thumbnails/caption` |  |  |  |  | Set one to three caption words without repeating the video title. Rebuilds the thumbnails when the video has been exported. |
+| `thumbnail.set_caption` | export | `PUT /api/projects/{pid}/export/thumbnails/caption` |  |  |  |  | Set a headline of three to six words and at most 34 characters without repeating content words from the video title. Optional key and break fields. Rebuilds the thumbnails after export. |
 | `thumbnail.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a thumbnail caption job is running. |
 | `auto.run` | export | `POST /api/projects/{pid}/auto/run` |  | yes |  | machine_time: the sum of what it may start from where the project stands | Listed while automatic running is on for the project and no video is exported yet. Ready unless a job of the project runs (an automatic run included). Takes `until` (a step id) and `max_steps`; walks the project forward with the first allowed advancing action of this answer, until it is exported, or stops with a reason (see docs/AGENT_API.md, "Chạy tự động"). `cost` is the sum of what it may start: only the kinds the owner allowed. |
 | `auto.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an automatic run of the project goes on. |
@@ -356,12 +356,11 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `cancelled` | later | The job was cancelled: start it again to continue; finished parts are kept. |
 | `cannot` | no | The project lacks what this request needs (for example a new painting, or a change of narration or voice): do that step first. |
 | `caption_invalid` | after_fix | Use the caption response format in the task or enter one line with thumbnail.set_caption. |
-| `caption_length` | after_fix | Use one to three words with at most 22 characters. |
+| `caption_length` | after_fix | Use three to six words with at most 34 characters. |
 | `caption_line_unknown` | after_fix | Cite the IDs of the narration lines that support the caption. |
-| `caption_narration_quote` | after_fix | Use your own caption words or quote at most three words of the narration. |
 | `caption_no_output` | later | Call thumbnail.caption again or enter a caption with thumbnail.set_caption. |
 | `caption_template_missing` | after_fix | Install the caption template or use thumbnail.set_caption to enter words by hand. |
-| `caption_title_overlap` | after_fix | Choose caption words that do not appear in the title, including singular and plural forms. |
+| `caption_title_overlap` | after_fix | Choose headline content words that do not appear in the video title, including singular and plural forms. |
 | `chapter_not_in_outline` | after_fix | Drop the chapter that is not in the outline (POST /api/projects/{pid}/narration/ops with drop_chapter) or regenerate the narration for the approved outline. |
 | `claude_api_key_missing` | after_fix | Ask the owner to put ANTHROPIC_API_KEY in the server .env file, then call again. |
 | `claude_auth` | after_fix | Claude Code is not signed in on the server: the owner must run `claude auth login` there, then call again. |
