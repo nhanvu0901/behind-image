@@ -744,3 +744,11 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   point 3 asks for the painter's `intro` in the first sentence); the orange sentence is fact f30, an `aside` the outline took
   from PAY-20's praise of the detailing and planned "in passing"; the close follows `prompts/rules_voice.md` "Before it, at most
   one short sentence looks at the subject as a whole" and the outline's "One last look at Giovanni and Costanza together".
+
+## 2026-12-06 (12:01): Arnolfini, full run with the new intro (project arnolfini-opus)
+
+- What went in: the 00:51 render, with two scoped edits only: the opening (no painter name card under the title label; the painter is introduced at m005) and the saint moments m078 and m079 (the two saints' name cards removed). Code `82a4e74`. Export of the changed parts only; 11:00.
+- The first automatic run that did not stop at the leftovers gate. Review leftovers of this project: none.
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (06-12 new intro).mp4`.
+- Not in this render (they need a new narration and visual plan): the three-move ending, the reading of the Latin inscription, labels on the mirror's roundels, the orange-shadow sentence.
+- Owner comments: (waiting)
