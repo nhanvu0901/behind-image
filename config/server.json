@@ -6,7 +6,6 @@
     "production_patterns": ["_chatterbox_worker", "stages\\.stage_4", "stages\\.stage_5"],
     "voice": {
       "python": "D:/code/comic-book-pipeline/.venv-chatterbox/Scripts/python.exe",
-      "worker": "D:/code/comic-book-pipeline/stages/stage_4/_chatterbox_worker.py",
       "reference_voice": "D:/code/comic-book-pipeline/assets/voices/machiavelli_ref.wav",
       "exaggeration": 0.35,
       "cfg_weight": 0.5,
