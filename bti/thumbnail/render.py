@@ -3,194 +3,27 @@ from __future__ import annotations
 
 import hashlib
 import io
-from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageCms, ImageDraw, ImageEnhance, ImageOps
+from PIL import Image, ImageCms, ImageEnhance, ImageOps
 
-from bti.engine.vfx import cap_ratio, font
 from bti.output.fsutil import write_bytes, write_json
 
-from .caption import CaptionError, read_caption, validated_caption
+from .caption import CaptionError, caption_fields, content_words, read_caption, words
 from .crop import Box, FRAME, SIZE, detail_crops, head_regions, mark_boxes, whole_crop
 from .inputs import answer_chapter, answer_thing, detail_regions, document, main_painting, regions_of, thumbnail_dir, writable_thumbnail_dir
+from .layouts import (
+    MIN_KEY_SCALE, PREVIEW, TEXT_VARIANTS, apply_position, positions_for, split_crop, styles_for, text_crops, typeset,
+)
+from .lettering import dark_field, mark, mark_mask, swatches
 from .surface import painted_surface
 
-PAPER, INK = (242, 237, 228), (20, 18, 16)
 SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
 MAX_BYTES = 2_000_000
-VARIANTS = ("whole", "detail", "caption")
-FILES = frozenset(f"{key}{suffix}.jpg" for key in VARIANTS for suffix in ("", "_4k"))
+VARIANTS = (*TEXT_VARIANTS, "whole", "detail")
+CURRENT_FILES = frozenset(f"{key}{suffix}.jpg" for key in VARIANTS for suffix in ("", "_4k"))
+FILES = CURRENT_FILES | {"caption.jpg", "caption_4k.jpg"}
 MANIFEST = "thumbnails.json"
-
-
-@dataclass(frozen=True)
-class Lettering:
-    mask: Image.Image
-    xy: tuple[int, int]
-    ink: tuple[int, int, int]
-    corner: str
-
-    def box(self, size):
-        x, y = self.xy
-        w, h = size
-        return Box(x / w, y / h, (x + self.mask.width) / w, (y + self.mask.height) / h)
-
-    def paint(self, canvas, opacity=1):
-        mask = self.mask if opacity == 1 else self.mask.point(lambda a: round(a * opacity))
-        canvas.paste(self.ink, self.xy, mask)
-
-
-def _linear(value):
-    v = value / 255
-    return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
-
-
-LINEAR = tuple(_linear(i) for i in range(256))
-
-
-def _luminance(rgb):
-    r, g, b = (LINEAR[k] for k in rgb)
-    return .2126 * r + .7152 * g + .0722 * b
-
-
-def choose_ink(canvas, mask, xy):
-    x, y = xy
-    rgb = canvas.crop((x, y, x + mask.width, y + mask.height)).tobytes()
-    pixels = zip(rgb[::3], rgb[1::3], rgb[2::3])
-    bright, dark = _luminance(PAPER) + .05, _luminance(INK) + .05
-    pale = black = total = 0
-    for rgb, alpha in zip(pixels, mask.tobytes()):
-        if alpha:
-            bg = _luminance(rgb) + .05
-            pale += bright / bg >= 4.5
-            black += bg / dark >= 4.5
-            total += 1
-    if total and max(pale, black) >= .90 * total:
-        return PAPER if pale >= black else INK
-    return None
-
-
-def _face(kind, cap):
-    return font(kind, max(1, round(cap / cap_ratio(kind))))
-
-
-def _trim_mask(mask):
-    bounds = mask.getbbox()
-    return mask.crop(bounds) if bounds else mask
-
-
-def mark_mask(h):
-    # Small capitals echo the channel card's uppercase treatment.
-    large, small = (_face("eb_regular", h * cap) for cap in (.032, .025))
-    mask = Image.new("L", (round(h * .38), round(h * .09)))
-    draw, x, baseline = ImageDraw.Draw(mask), 4.0, round(h * .06)
-    for word in ("Raking", "Light"):
-        for i, ch in enumerate(word):
-            face = large if i == 0 else small
-            draw.text((round(x), baseline), ch.upper(), anchor="ls", font=face, fill=255)
-            x += face.getlength(ch.upper())
-        x += large.getlength(" ")
-    return _trim_mask(mask)
-
-
-def mark(canvas, people, *, preferred=None):
-    w, h = canvas.size
-    mask = mark_mask(h)
-    specs = zip(("top_left", "top_right"), mark_boxes((mask.width / w, mask.height / h)))
-    for corner, bounds in specs:
-        if preferred and preferred != corner:
-            continue
-        xy = (round(bounds.x0 * w), round(bounds.y0 * h))
-        actual = Box(xy[0] / w, xy[1] / h, (xy[0] + mask.width) / w, (xy[1] + mask.height) / h)
-        if any(actual.overlaps(p) for p in people):
-            continue
-        if color := choose_ink(canvas, mask, xy):
-            return Lettering(mask, xy, color, corner)
-    return None
-
-
-def _caption_line(text, face):
-    x0, y0, x1, y1 = face.getbbox(text, anchor="ls")
-    mask = Image.new("L", (x1 - x0, y1 - y0))
-    ImageDraw.Draw(mask).text((-x0, -y0), text, anchor="ls", font=face, fill=255)
-    if bounds := mask.getbbox():
-        return mask.crop(bounds), y0 + bounds[1]
-    return mask, y0
-
-
-def _caption_layouts(text, height, *, wrap):
-    words = text.split()
-    splits = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
-    for cap in (.12, .115, .11, .105, .10, .095, .09):
-        face = _face("eb_medium", height * cap)
-        if not wrap:
-            mask, _ = _caption_line(text, face)
-            yield ((mask, 0),)
-            continue
-        pairs = [(_caption_line(first, face), _caption_line(second, face)) for first, second in splits]
-        pairs.sort(key=lambda pair: abs(pair[0][0].width - pair[1][0].width))
-        for (first, first_top), (second, second_top) in pairs:
-            if first.width > 1.4 * second.width:
-                continue
-            for leading in (1.10, 1.05, 1.15):
-                # Font size is the em in pixels, derived from the target cap height.
-                offset = round(leading * face.size) + second_top - first_top
-                if offset >= first.height:
-                    yield ((first, 0), (second, offset))
-
-
-def _caption_in_slot(canvas, lines, name, slot, avoid):
-    w, h = canvas.size
-    right = name == "upper_right"
-    width_px = max(mask.width for mask, _ in lines)
-    height_px = max(top + mask.height for mask, top in lines)
-    width, height = width_px / w, height_px / h
-    if width > slot.width or height > slot.height:
-        return None
-    x = slot.x1 - width if right else slot.x0
-    y = (slot.y0 + slot.y1 - height) / 2
-    xs = [x, slot.x0 + (slot.width - width) / 2, slot.x0 if right else slot.x1 - width]
-    ys = [y, slot.y0, slot.y1 - height]
-    xs += [edge for box in avoid for edge in (box.x0 - width, box.x1)]
-    ys += [edge for box in avoid for edge in (box.y0 - height, box.y1)]
-    positions = sorted({(round(left * w), round(top * h)) for left in xs for top in ys},
-                       key=lambda p: (abs(p[0] - x * w) + abs(p[1] - y * h), p))
-    rounded_slot = slot.grow(.5 / h)
-    offsets = [(mask, width_px - mask.width if right else 0, top) for mask, top in lines]
-    for xy in positions:
-        bounds = Box(xy[0] / w, xy[1] / h, xy[0] / w + width, xy[1] / h + height)
-        if not rounded_slot.contains(bounds) or any(bounds.overlaps(box) for box in avoid):
-            continue
-        colors = [choose_ink(canvas, mask, (xy[0] + dx, xy[1] + dy)) for mask, dx, dy in offsets]
-        if colors[0] and all(color == colors[0] for color in colors):
-            block = Image.new("L", (width_px, height_px))
-            for mask, dx, dy in offsets:
-                block.paste(mask, (dx, dy))
-            return Lettering(block, xy, colors[0], name)
-    return None
-
-
-def place_caption(canvas, text, avoid, mark_box=None, *, preferred=None, detail_box=None):
-    top = max(.10, mark_box.y1 + .025) if mark_box else .10
-    slots = [("upper_right", Box(.54, .07, .94, .30)), ("middle_left", Box(.06, .34, .46, .57)),
-             ("lower_left", Box(.06, .65, .46, .88)), ("upper_left", Box(.06, top, .46, .33))]
-    avoid = [*avoid, *([mark_box] if mark_box else [])]
-    detail = detail_box.grow(.03) if detail_box else None
-    if detail:
-        avoid.append(detail)
-    bands = (("upper_band", Box(.06, .07, .94, .30)), ("lower_left_band", Box(.06, .65, .70, .88)))
-    slots.extend((name, band) for name, band in bands if not detail or not band.overlaps(detail))
-    for wrap in (False, True):
-        layouts = tuple(_caption_layouts(text, canvas.height, wrap=wrap))
-        for name, slot in slots:
-            if preferred and preferred != name:
-                continue
-            local = [box for box in avoid if slot.overlaps(box)]
-            for lines in layouts:
-                if lettering := _caption_in_slot(canvas, lines, name, slot, local):
-                    return lettering
-    return None
 
 
 def _rgb(path):
@@ -217,24 +50,43 @@ def _darkest(im):
     return tuple(int(channel * scale) for channel in dark)
 
 
-def _canvas(painting, crop, size, fill):
+def _canvas(painting, crop, size, fill, *, grade=True):
     w, h = size
     frame = crop.frame
     x0, y0, x1, y1 = (round(v * extent) for v, extent in zip(frame.coords(), (w, h, w, h)))
     picture = painting.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS, box=crop.box.coords())
-    picture = ImageEnhance.Contrast(picture).enhance(1.04)
+    if grade:
+        picture = ImageEnhance.Contrast(picture).enhance(1.04)
     if frame == FRAME:
         return picture
     canvas = Image.new("RGB", size, fill)
     vertical = frame.height < 1
     extent = picture.height if vertical else picture.width
-    feather = max(1, min(round(.04 * w), extent // 2))
+    feather = max(1, min(round((.03 if crop.mode == "split" else .04) * w), extent // 2))
     line = Image.new("L", (extent, 1))
-    line.putdata([round(255 * min(1, min(i, extent - 1 - i) / feather)) for i in range(extent)])
-    mask = line.transpose(Image.Transpose.ROTATE_90) if vertical else line
-    canvas.paste(picture, (x0, y0), mask.resize(picture.size, Image.Resampling.NEAREST))
+    if crop.mode == "split":
+        # Only the edge adjoining the flat field is feathered. The outside
+        # edge of an upright painting reaches the right edge of the frame.
+        if vertical:
+            mask = Image.new("L", picture.size, 255)
+            if frame.width < 1:
+                side = [round(255 * min(1, i / feather, (picture.width - 1 - i) / feather))
+                        for i in range(picture.width)]
+                side_strip = Image.new("L", (picture.width, 1))
+                side_strip.putdata(side)
+                mask = side_strip.resize(picture.size, Image.Resampling.NEAREST)
+            for y in range(feather):
+                mask.paste(mask.crop((0, y, picture.width, y + 1)).point(lambda a: round(a * y / feather)),
+                           (0, y))
+        else:
+            line.putdata([round(255 * min(1, i / feather)) for i in range(extent)])
+            mask = line.resize(picture.size, Image.Resampling.NEAREST)
+    else:
+        line.putdata([round(255 * min(1, min(i, extent - 1 - i) / feather)) for i in range(extent)])
+        mask = line.transpose(Image.Transpose.ROTATE_90) if vertical else line
+        mask = mask.resize(picture.size, Image.Resampling.NEAREST)
+    canvas.paste(picture, (x0, y0), mask)
     return canvas
-
 
 def _regions_at(crop, regions):
     people = [r for r in regions if r.person and crop.box.overlaps(r.box)]
@@ -311,24 +163,28 @@ def caption_subject(pdir, outline, narration):
 
 
 def _encode(canvas):
-    for progressive in (False, True):
+    options = [(92, False), (92, True)]
+    if canvas.width >= 3840:
+        options.extend((quality, True) for quality in (88, 84, 80))
+    for quality, progressive in options:
         data = io.BytesIO()
-        canvas.save(data, "JPEG", quality=92, optimize=True, progressive=progressive, icc_profile=SRGB.tobytes())
+        canvas.save(data, "JPEG", quality=quality, optimize=True, progressive=progressive, icc_profile=SRGB.tobytes())
         if data.tell() < MAX_BYTES:
             return data.getvalue()
     return None
 
 
-def _variant(key, crop, canvas, channel_mark, lettering, make_large, surface):
+def _variant(key, crop, canvas, channel_mark, make_large, surface, typography=None):
     regular = _encode(canvas)
     if regular is None:
         return {"reason": "jpeg_size_limit"}, {}
     name = f"{key}.jpg"
     data = {name: regular}
     meta = {"file": name, "bytes": len(regular), "sha256": hashlib.sha256(regular).hexdigest(),
-            "crop": surface.source_fractions(crop.box),
-            "mode": crop.mode, "region": crop.region.name if crop.region else None, "slot": lettering.corner if lettering else None,
-            "mark_corner": channel_mark.corner, "notes": list(crop.notes)}
+            "crop": surface.source_fractions(crop.box), "art_box": crop.frame.coords(),
+            "mode": crop.mode, "region": crop.region.name if crop.region else None, "slot": key if typography else None,
+            "mark_corner": channel_mark.corner, "mark_box": channel_mark.box(canvas.size).coords(),
+            "notes": list(crop.notes), **(typography or {})}
     if channel_mark.corner == "top_right":
         meta["notes"].append("mark_moved_right")
     large_size = (3840, 2160)
@@ -356,16 +212,20 @@ def render_project(pdir: Path, *, caption_reason=None):
     outline = document(pdir / "script" / "outline.json")
     narration = document(pdir / "script" / "narration.json")
     chapter = answer_chapter(outline, narration)
-    text = read_caption(pdir).get("text")
+    record = read_caption(pdir)
+    text = record.get("text")
+    caption = None
     if not caption_reason and text:
         try:
-            text = validated_caption(pdir, text, narration=narration)
+            caption = caption_fields(pdir, record)
         except CaptionError as exc:
             caption_reason = exc.code
     elif not caption_reason:
         caption_reason = "caption_declined" if text == "" else "caption_missing"
     result = {"schema": "bti.thumbnails/1", "main_asset": asset_key, "answer_chapter": chapter,
-              "caption": None if caption_reason else text, "caption_reason": caption_reason, "variants": {}}
+              "caption": caption["text"] if caption else None, "caption_reason": caption_reason,
+              "key": caption["key"] if caption else None, "break": caption["break"] if caption else None,
+              "variants": {}}
     variants, images = result["variants"], {}
     if image_path is None:
         variants.update({key: {"reason": "main_painting_missing"} for key in VARIANTS})
@@ -386,67 +246,159 @@ def render_project(pdir: Path, *, caption_reason=None):
 
 def _render_variants(pdir, surface, picks, asset, result, images, visual, outline, narration):
     painting = surface.image
-    size = painting.size
-    result["painted_surface"] = surface.source_fractions(Box(0, 0, *size))
+    result["painted_surface"] = surface.source_fractions(Box(0, 0, *painting.size))
     regions, candidates, _ = detail_layout(pdir, surface, picks, result["main_asset"], asset, visual, outline, narration)
     heads = head_regions(regions)
     fill = _darkest(painting)
-    variants = result["variants"]
-    whole = whole_crop(size, regions)
 
-    def base(crop, output, corner=None):
-        return _marked_canvas(painting, crop, regions, output, fill, corner)
-
-    def save(key, crop, canvas, logo, text=None):
-        logo.paint(canvas, .85)
-        if text:
-            text.paint(canvas)
-
-        def large(output):
-            canvas, new_logo = base(crop, output, logo.corner)
-            if not new_logo:
-                return None
-            if text:
-                lettering = caption_at(crop, canvas, new_logo, text.corner)
-                if not lettering:
-                    return None
-                lettering.paint(canvas)
-            new_logo.paint(canvas, .85)
-            return canvas
-
-        meta, files = _variant(key, crop, canvas, logo, text, large, surface)
-        variants[key] = meta
+    def save(key, crop, canvas, logo, make_large, typography=None):
+        meta, files = _variant(key, crop, canvas, logo, make_large, surface, typography)
+        result["variants"][key] = meta
         images.update(files)
 
-    def caption_at(crop, canvas, logo, slot=None):
-        avoid = [crop.project(head.box) for head in heads if crop.box.overlaps(head.box)]
-        focal = crop.project(detail.region.box) if detail else None
-        return place_caption(canvas, result["caption"], avoid, logo.box(canvas.size),
-                             preferred=slot, detail_box=focal)
+    def save_extra(key, crop, canvas, logo):
+        logo.paint(canvas, .85)
 
-    compositions = []
-    canvas, logo = base(whole, SIZE)
+        def large(output):
+            canvas, new_logo = _marked_canvas(painting, crop, regions, output, fill, logo.corner)
+            if new_logo:
+                new_logo.paint(canvas, .85)
+                return canvas
+
+        save(key, crop, canvas, logo, large)
+
+    whole = whole_crop(painting.size, regions)
+    canvas, logo = _marked_canvas(painting, whole, regions, SIZE, fill)
     if logo:
-        compositions.append((whole, canvas.copy(), logo))
-        save("whole", whole, canvas, logo)
+        save_extra("whole", whole, canvas, logo)
     else:
-        variants["whole"] = {"reason": "mark_no_safe_contrast"}
+        result["variants"]["whole"] = {"reason": "mark_no_safe_contrast"}
 
     detail, canvas, logo, reason = _pick_detail(painting, regions, candidates)
     if detail:
         if detail.region != candidates[0]:
             result["detail_fallback_from"] = candidates[0].name
-        compositions.insert(0, (detail, canvas.copy(), logo))
-        save("detail", detail, canvas, logo)
+        save_extra("detail", detail, canvas, logo)
     else:
-        variants["detail"] = {"reason": reason}
-    if result["caption"]:
-        for crop, canvas, logo in compositions:
-            text = caption_at(crop, canvas, logo)
-            if text:
-                save("caption", crop, canvas, logo, text)
-                return
-    variants["caption"] = {"reason": result["caption_reason"] or "caption_no_quiet_slot"}
+        result["variants"]["detail"] = {"reason": reason}
+
+    if not result["caption"]:
+        result["variants"].update({kind: {"reason": result["caption_reason"]} for kind in TEXT_VARIANTS})
+        return
+
+    caption = {"text": result["caption"], "key": result["key"], "break": result["break"]}
+    for kind in TEXT_VARIANTS:
+        if kind != "split" and detail is None:
+            result["variants"][kind] = {"reason": reason}
+            continue
+        checks = dict(crops=0, geometry=0, contrast=0, preview=0)
+        design = _text_variant(kind, painting, detail, regions, heads, caption, checks)
+        if design is None:
+            result["variants"][kind] = {"reason": "caption_no_quiet_slot"}
+            if kind == "accent":
+                placement_reason = next((code for key, code in (
+                    ("crops", "no_safe_crop"),
+                    ("geometry", "no_fitting_text"),
+                    ("contrast", "insufficient_text_contrast"),
+                    ("preview", "no_safe_mark"),
+                ) if not checks[key]), "final_size_placement")
+                result["variants"][kind]["layout_check"] = {"reason": placement_reason,
+                                                            "minimum_key_scale": MIN_KEY_SCALE, **checks}
+            continue
+        crop, (canvas, logo, typography), make_large = design
+        if kind == "accent":
+            typography["layout_check"] = {"reason": "fit", "minimum_key_scale": MIN_KEY_SCALE, **checks}
+        save(kind, crop, canvas, logo, make_large, typography)
+
+
+def _answer_box(subject, regions):
+    # A broad answer annotation can include surrounding decor. A contained
+    # annotation with the same named detail is the more precise keep-clear box.
+    terms = set(content_words(subject.words))
+    named = [region.box for region in regions if region != subject and subject.box.contains(region.box)
+             and region.words and set(content_words(region.words)) <= terms
+             and len(set(content_words(region.words))) >= 2]
+    return min(named, key=lambda box: box.area, default=subject.box)
+
+
+def _text_variant(kind, painting, detail, regions, heads, caption, checks):
+    palette_field = dark_field(painting) if kind == "split" else None
+    subject = detail.region if detail else None
+    painting_palette = ()
+    if kind == "accent":
+        painting_palette = swatches(painting)
+        # If the hand gesture or other answer is a broad region, a nearby
+        # head can anchor the picture while the answer remains protected.
+        near = [head for head in heads if not head.inferred_head and detail.box.contains(head.box)]
+        near.sort(key=lambda head: (head.inferred_head, -head.box.center[0], -head.box.area))
+        named = [region for region in regions if caption["key"] in words(region.name.replace("_", " ") + " " + region.words)]
+        enclosing = [region for region in regions if not region.person and region.box.contains(subject.box)
+                     and region.box.area <= 6 * subject.box.area]
+        enclosing.sort(key=lambda region: region.box.area)
+        subjects = list(dict.fromkeys([*named, *near, *enclosing, subject]))
+        answer = _answer_box(subject, regions)
+    else:
+        subjects = [subject]
+        answer = None
+
+    for wrapped in (False, True) if kind == "headline" else (False,):
+        head_top = .31 if wrapped else .24
+        styles = [entry for style in styles_for(kind, caption, wrapped)
+                  if (entry := (style, *typeset(kind, caption, style, PREVIEW)))[2]]
+        if kind == "split":
+            crops = [split_crop(painting.size)]
+        else:
+            crops = text_crops(painting.size, detail, subjects, heads, regions, kind, head_top if kind == "headline" else .04)
+        for crop in _review_crop_order(crops):
+            checks["crops"] += 1
+            projected = [crop.project(head.box) for head in heads if crop.box.overlaps(head.box)]
+            preview = _canvas(painting, crop, PREVIEW, palette_field)
+            crop_palette = ()
+            neutral = None
+            for index, position in enumerate(positions_for(kind, crop, preview, projected, answer,
+                                                           styles, head_top, checks)):
+                if kind == "accent" and not crop_palette:
+                    ungraded = _canvas(painting, crop, PREVIEW, palette_field, grade=False)
+                    crop_palette = swatches(ungraded, crop.project(crop.region.box))
+                if neutral is not None:
+                    if index > 32:
+                        break
+                    measured = apply_position(kind, crop, preview.copy(), position, caption, projected,
+                                              crop_palette, painting_palette, answer)
+                    if not measured or not measured[2]["accent"]:
+                        continue
+
+                def compose(output, crop=crop, position=position, projected=projected, palette=crop_palette):
+                    canvas = _canvas(painting, crop, output, palette_field)
+                    return apply_position(kind, crop, canvas, position, caption, projected, palette, painting_palette, answer)
+
+                finished = compose(SIZE)
+                if not finished:
+                    continue
+
+                def large(output, compose=compose):
+                    made = compose(output)
+                    return made[0] if made else None
+
+                if kind != "accent" or finished[2]["accent"]:
+                    return crop, finished, large
+                if neutral is None:
+                    neutral = finished, large
+            if neutral:
+                return crop, *neutral
+    return None
+
+
+def _review_crop_order(crops):
+    # Keep nearby origin and zoom variations, without repeatedly measuring
+    # near-identical paintings for the same lettering.
+    tested = set()
+    for crop in crops:
+        w, h = crop.box.width, crop.box.height
+        bucket = (crop.region, round(crop.box.x0 / w * 18), round(crop.box.y0 / h * 18), round(h / 82))
+        if bucket not in tested:
+            tested.add(bucket)
+            yield crop
 
 
 def available_files(pdir, manifest=None):
@@ -458,4 +410,4 @@ def available_files(pdir, manifest=None):
         manifest = document(folder / MANIFEST)
     names = {item.get(k) for item in (manifest.get("variants") or {}).values() if isinstance(item, dict)
              for k in ("file", "file_4k") if isinstance(item.get(k), str)}
-    return [name for name in sorted(names & FILES) if (folder / name).is_file() and not (folder / name).is_symlink()]
+    return [name for name in sorted(names & CURRENT_FILES) if (folder / name).is_file() and not (folder / name).is_symlink()]

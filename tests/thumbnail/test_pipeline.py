@@ -18,10 +18,10 @@ def test_project_manifest_images_publish_and_remove_previous_caption(tmp_path):
         "main_asset": "A", "assets": {"A": {"file": "painting.jpg", "width": 3000, "height": 2000,
                                            "regions": {"FACE": {"x": 1500, "y": 1000, "rx": 180, "ry": 340}}}},
     })
-    save_caption(project, "Unseen?", by="cli:test")
+    save_caption(project, "He was widowed", by="cli:test")
     result = render_project(project)
-    assert {key for key, value in result["variants"].items() if value.get("file")} == {"whole", "detail", "caption"}
-    for name in ("whole.jpg", "detail.jpg", "caption.jpg"):
+    assert {key for key, value in result["variants"].items() if value.get("file")} == {"whole", "detail", "split", "headline", "accent"}
+    for name in ("whole.jpg", "detail.jpg", "split.jpg", "headline.jpg", "accent.jpg"):
         source = project / "export" / "thumbnails" / name
         with Image.open(source) as thumb:
             assert thumb.size == (1920, 1080)
@@ -30,14 +30,32 @@ def test_project_manifest_images_publish_and_remove_previous_caption(tmp_path):
         assert name in payload(project)["images"]
     (project / "export" / "painting.mp4").write_bytes(b"test video")
     facts = SimpleNamespace(pid="painting", pdir=project, export_manifest={"files": {"video": "painting.mp4"}})
-    assert "thumbnails/caption.jpg" in write_export(facts, output)["files"]
-    assert (output / "thumbnails" / "caption.jpg").is_file()
+    output_names = write_export(facts, output)["files"]
+    assert {"thumbnails/" + key + ".jpg" for key in result["variants"]} <= set(output_names)
+    for key in ("split", "headline", "accent"):
+        row = result["variants"][key]
+        assert sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in row["text_boxes"]) <= .24
+        assert all(x1 <= .71 or y1 <= .73 for _, _, x1, y1 in row["text_boxes"])
+    headline = result["variants"]["headline"]
+    assert headline["mark_corner"] == "bottom_left"
+    mark_x, mark_top, _, mark_bottom = headline["mark_box"]
+    assert abs(mark_x - .04) <= .001
+    assert abs(mark_bottom - .96) <= .001
+    assert mark_top - max(box[3] for box in headline["text_boxes"]) >= 1.5 * (mark_bottom - mark_top)
+    accent = result["variants"]["accent"]
+    assert accent["accent_check"]["reason"] == "chroma_or_gamut"
+    assert set(accent["accent_check"]["palettes"]) == {"crop", "whole"}
 
+    for folder in (project / "export" / "thumbnails", output / "thumbnails"):
+        (folder / "caption.jpg").write_bytes(b"legacy")
     result = render_project(project, caption_reason="caption_template_missing")
-    assert result["variants"]["caption"]["reason"] == "caption_template_missing"
-    assert "caption.jpg" not in payload(project)["images"]
-    assert "thumbnails/caption.jpg" not in write_export(facts, output)["files"]
-    assert not (output / "thumbnails" / "caption.jpg").exists()
+    output_names = write_export(facts, output)["files"]
+    for key in ("split", "headline", "accent"):
+        assert result["variants"][key]["reason"] == "caption_template_missing"
+        assert f"{key}.jpg" not in payload(project)["images"]
+        assert f"thumbnails/{key}.jpg" not in output_names
+    for folder in (project / "export" / "thumbnails", output / "thumbnails"):
+        assert not (folder / "caption.jpg").exists()
 
 
 def test_detail_is_omitted_when_no_candidate_fits_the_area_limit(tmp_path):
@@ -48,13 +66,13 @@ def test_detail_is_omitted_when_no_candidate_fits_the_area_limit(tmp_path):
                                                "FACE": {"x": 1500, "y": 1000, "rx": 200, "ry": 500},
                                            }}},
     })
-    save_caption(tmp_path, "Unseen?", by="cli:test")
+    save_caption(tmp_path, "He was widowed", by="cli:test")
     result = render_project(tmp_path)
-    whole, detail, caption = (result["variants"][key] for key in ("whole", "detail", "caption"))
+    detail, split = (result["variants"][key] for key in ("detail", "split"))
     assert detail["reason"] == "detail_crop_impossible"
     assert "file" not in detail
     assert not (tmp_path / "export" / "thumbnails" / "detail.jpg").exists()
-    assert whole["crop"] == caption["crop"]
+    assert split["crop"] == [0, 0, 1, 1]
 
 
 def test_all_crops_use_the_saved_painted_surface_and_shift_detail_inward(tmp_path):
@@ -68,11 +86,11 @@ def test_all_crops_use_the_saved_painted_surface_and_shift_detail_inward(tmp_pat
             "regions": {"FACE": {"x": 1375, "y": 400, "rx": 75, "ry": 125}},
         }},
     })
-    save_caption(tmp_path, "Unseen?", by="cli:test")
+    save_caption(tmp_path, "He was widowed", by="cli:test")
     result = render_project(tmp_path)
-    for kind in ("whole", "detail", "caption"):
+    for kind in ("whole", "detail", "split", "headline", "accent"):
         row = result["variants"][kind]
-        assert row["mode"] == "cover"
+        assert row["mode"] == ("split" if kind == "split" else "cover")
         x0, y0, x1, y1 = row["crop"]
         assert x0 >= 40 / 3200 - 1e-8 and x1 <= 3000 / 3200 + 1e-8
         assert y0 >= 30 / 1800 - 1e-8 and y1 <= 1750 / 1800 + 1e-8

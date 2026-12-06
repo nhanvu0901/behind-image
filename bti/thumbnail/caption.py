@@ -1,4 +1,4 @@
-"""Caption validation and persistence, shared by the agent and manual entry."""
+"""Headline validation and persistence, shared by the agent and manual entry."""
 from __future__ import annotations
 
 import re
@@ -10,7 +10,18 @@ from bti.script.store import now_iso
 from .inputs import document, thumbnail_dir, video_title, writable_thumbnail_dir
 
 WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
-MAX_WORDS, MAX_CHARS = 3, 22
+MIN_WORDS, MAX_WORDS, MAX_CHARS = 3, 6, 34
+STOP_WORDS = frozenset("""
+    a an the and or but if then than that as at by for from in into of on onto out over to up with without
+    am are be been being is was were has have had do does did can could may might must shall should will would
+    i you he she it we they me him her us them my your his its our their mine yours hers ours theirs
+    this these those who whom whose what which when where why how no not nor there here also
+    don't doesn't didn't isn't aren't wasn't weren't couldn't shouldn't wouldn't won't can't hasn't hadn't haven't
+    i'm you're he's she's it's we're they're i've you've we've they've i'd you'd he'd she'd we'd they'd
+    i'll you'll he'll she'll we'll they'll that's what's who's there's
+    một những các và hoặc là của có trong trên dưới từ đến với cho vì đã đang sẽ bị được nào gì ai
+""".split())
+PHRASE_JOINERS = frozenset("a an the my his her their its on at by for from in into of to with without".split())
 IRREGULAR = {"men": "man", "women": "woman", "people": "person", "children": "child",
              "feet": "foot", "teeth": "tooth", "mice": "mouse", "geese": "goose",
              "wives": "wife", "lives": "life", "knives": "knife", "leaves": "leaf",
@@ -24,8 +35,8 @@ class CaptionError(ValueError):
 
 
 def words(text):
-    folded = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
-    return WORD.findall(folded)
+    normalized = unicodedata.normalize("NFKC", text)
+    return [token.casefold().replace("’", "'") for token in WORD.findall(normalized)]
 
 
 def singular(word):
@@ -42,50 +53,88 @@ def singular(word):
     return word
 
 
-def validate_caption(text, title, narration):
-    if not isinstance(text, str) or "\n" in text or "\r" in text or any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text):
-        raise CaptionError("caption_invalid", "Enter the caption on one line.")
-    text = text.strip()
-    if len(text) > MAX_CHARS:
-        raise CaptionError("caption_length", "Use 1 to 3 words and at most 22 characters.")
+def content_words(text):
+    return [w for w in words(text) if w not in STOP_WORDS]
+
+
+def validate_caption(text, title):
+    if not isinstance(text, str) or any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text):
+        raise CaptionError("caption_invalid", "Enter the headline on one line.")
+    text = unicodedata.normalize("NFKC", text).strip()
+    for index, character in enumerate(text):
+        if character.isalpha():
+            text = text[:index] + character.upper() + text[index + 1:]
+            break
     parts = words(text)
-    if len(parts) > MAX_WORDS:
-        spoken = words(narration)
-        window = MAX_WORDS + 1
-        quotes = {tuple(spoken[i:i + window]) for i in range(len(spoken) - MAX_WORDS)}
-        if any(tuple(parts[i:i + window]) in quotes for i in range(len(parts) - MAX_WORDS)):
-            raise CaptionError("caption_narration_quote", "Do not quote more than three words of the narration.")
-    if not 1 <= len(parts) <= MAX_WORDS:
-        raise CaptionError("caption_length", "Use 1 to 3 words and at most 22 characters.")
-    if {singular(w) for w in parts} & {singular(w) for w in words(title)}:
-        raise CaptionError("caption_title_overlap", "Use words that do not appear in the video title.")
+    if len(text) > MAX_CHARS or not MIN_WORDS <= len(parts) <= MAX_WORDS:
+        raise CaptionError("caption_length", "Use 3 to 6 words and at most 34 characters.")
+    if {singular(w) for w in content_words(text)} & {singular(w) for w in content_words(title)}:
+        raise CaptionError("caption_title_overlap", "Use content words that do not appear in the video title.")
     return text
+
+
+def split_text(text, index):
+    """Count the same words as validation and keep punctuation with its phrase."""
+    end = list(WORD.finditer(text))[index].start()
+    return text[:end].rstrip(), text[end:]
+
+
+def phrase_breaks(text):
+    parts = list(WORD.finditer(text))
+
+    def cost(index):
+        first, second = split_text(text, index)
+        separator = text[parts[index - 1].end():parts[index].start()]
+        return (not any(c.isspace() for c in separator)
+                or words(parts[index - 1][0])[0] in PHRASE_JOINERS,
+                abs(len(first) - len(second)), index)
+
+    return sorted(range(1, len(parts)), key=cost)
+
+
+def headline_fields(text, title, *, key=None, line_break=None):
+    text = validate_caption(text, title)
+    content = content_words(text)
+    if key is None:
+        key = max(content, key=len, default="")
+    else:
+        normalized = unicodedata.normalize("NFKC", key).strip() if isinstance(key, str) else ""
+        key = words(normalized)[0] if WORD.fullmatch(normalized) else ""
+    if key not in content:
+        raise CaptionError("caption_invalid", "The key must be a content word in the headline.")
+    if line_break is None:
+        line_break = phrase_breaks(text)[0]
+    elif type(line_break) is not int or not 1 <= line_break < len(words(text)):
+        raise CaptionError("caption_invalid", "The break must count the words before the second line.")
+    return {"text": text, "key": key, "break": line_break}
 
 
 def read_caption(pdir):
     return document(thumbnail_dir(pdir) / "caption.json")
 
 
-def validated_caption(pdir, text, *, narration=None):
-    if narration is None:
-        narration = document(pdir / "script" / "narration.json")
-    lines = " ".join(b["text"] for c in narration.get("chapters", []) for b in c["beats"])
-    return validate_caption(text, video_title(pdir), lines)
+def validated_caption(pdir, text, *, key=None, line_break=None):
+    return headline_fields(text, video_title(pdir), key=key, line_break=line_break)
+
+
+def caption_fields(pdir, record):
+    return validated_caption(pdir, record.get("text"), key=record.get("key"), line_break=record.get("break"))
 
 
 def has_caption(pdir):
-    text = read_caption(pdir).get("text")
-    if text == "":
+    record = read_caption(pdir)
+    if record.get("text") == "":
         return True
     try:
-        validated_caption(pdir, text)
+        caption_fields(pdir, record)
     except CaptionError:
         return False
     return True
 
 
-def save_caption(pdir, text, *, by):
-    text = validated_caption(pdir, text)
-    data = {"text": text, "by": by, "at": now_iso()}
+def save_caption(pdir, text, *, by, key=None, line_break=None):
+    fields = {} if text == "" and key is None and line_break is None else validated_caption(
+        pdir, text, key=key, line_break=line_break)
+    data = {"text": "", **fields, "by": by, "at": now_iso()}
     write_json(writable_thumbnail_dir(pdir) / "caption.json", data)
     return data

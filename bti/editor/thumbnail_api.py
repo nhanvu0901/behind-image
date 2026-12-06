@@ -68,7 +68,8 @@ def make_router(*, pdir, manager):
         d = pdir(pid)
         with save_lock(d):
             try:
-                result = {"caption": save_caption(d, body.get("text"), by=actor_of(body))}
+                result = {"caption": save_caption(d, body.get("text"), by=actor_of(body),
+                                                  key=body.get("key"), line_break=body.get("break"))}
             except CaptionError as exc:
                 raise ApiError(422, str(exc), code=exc.code) from exc
             if export_run.state(d, manager)["state"] == "done":

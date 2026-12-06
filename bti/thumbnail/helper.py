@@ -6,7 +6,7 @@ from pathlib import Path
 
 from bti.picks.auto.shapes import read_json_file
 
-from .caption import CaptionError, validate_caption
+from .caption import CaptionError, headline_fields
 from .inputs import document
 
 OUT_FILE = "out/caption.json"
@@ -24,10 +24,12 @@ def check_answer(answer, lines, title):
             or any(not isinstance(c, dict) or not isinstance(c.get("text"), str) or not isinstance(c.get("struck"), str) for c in candidates)):
         raise CaptionError("caption_invalid", "Supply why and candidates in the requested format.")
     if answer["text"] == "":
-        return ""
+        return {"text": ""}
     if not citations:
         raise CaptionError("caption_line_unknown", "Cite the narration lines that support these words.")
-    return validate_caption(answer["text"], title, " ".join(lines.values()))
+    if answer.get("key") is None or answer.get("break") is None:
+        raise CaptionError("caption_invalid", "Supply the key and break for a nonempty headline.")
+    return headline_fields(answer["text"], title, key=answer["key"], line_break=answer["break"])
 
 
 def run_check(root):
@@ -40,7 +42,7 @@ def run_check(root):
     if not narr.get("chapters") or "video_title" not in thumb:
         raise CaptionError("caption_invalid", "The caption workspace inputs are missing.")
     lines = {b["id"]: b["text"] for c in narr["chapters"] for b in c["lines"]}
-    return {"text": check_answer(answer, lines, thumb["video_title"]), "why": answer["why"]}
+    return {**check_answer(answer, lines, thumb["video_title"]), "why": answer["why"]}
 
 
 def main(argv=None):
