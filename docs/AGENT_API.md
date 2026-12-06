@@ -228,6 +228,10 @@ loop:
 | `visual.edit` | edit | `POST /api/projects/{pid}/visual/edit` |  | yes | picks | model: several minutes and picture search | A visual script exists. Call explicitly with an instruction and moment, line or whole-script scope. An agent can run it with model spending allowed and `--yes-cost`. The edit uses the owner's web-search switch and one cap per job. |
 <!-- END GENERATED: actions -->
 
+The `accent` thumbnail layout emphasizes the key word by size only. The line
+containing the key is larger, and both headline lines use the same ink. The
+rendered variant in `thumbnails.json` records `"accent": {"reason": "size_only"}`.
+
 ## 3. The words of `needs`
 
 <!-- BEGIN GENERATED: needs -->
