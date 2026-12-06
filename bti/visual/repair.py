@@ -74,7 +74,8 @@ def with_settled_shows(visual: dict) -> dict:
     return out
 
 
-def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sources) -> tuple[dict, list[dict], list[dict]]:
+def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sources,
+             region_changes: list[str] | None = None) -> tuple[dict, list[dict], list[dict]]:
     """Check the repair answer and return the script and new region operations."""
     issues = []
     visual = before
@@ -87,15 +88,16 @@ def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sour
         key = picks['main_asset']
         main = picks['assets'][key]
         old = main['regions']
-        regions = _read(root / 'out/regions.json')
-        visual = _read(root / 'out/visual.json')
+        visual, regions, changes = check.read_plan_answer(root, picks, repair=True)
+        if region_changes is not None:
+            region_changes.extend(changes)
         for field in ('wanted', 'cast', 'made_from'):
             if visual.get(field) != before[field]:
                 refuse(f'Keep {field} unchanged during repair.')
         changed = sorted(name for name, row in old.items() if regions.get(name) != row)
         if changed:
             refuse('Keep the stored region boxes and labels unchanged: ' + ', '.join(changed) + '.', 'region')
-        extra = check.check_plan_regions({name: row for name, row in regions.items() if name not in old})
+        extra = {name: row for name, row in regions.items() if name not in old}
         if len(old) + len(extra) > doc.MAX_REGIONS:
             raise ValueError(f'{len(old)} kept regions + {len(extra)} new regions exceeds {doc.MAX_REGIONS}; reuse existing regions.')
         extra, _ = write.final_regions({'regions': extra}, {})
@@ -114,6 +116,8 @@ def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sour
                 moment['show'] = original[0]
         picks, _ = captioned_picks(visual, picks)
         issues.extend(check.validate(visual, timing, picks, facts=facts, sources=sources))
+    except check.RegionErrors as exc:
+        issues.extend(exc.issues)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         refuse(str(exc), 'shape')
     return visual, additions, issues
@@ -133,12 +137,13 @@ def _read(path: Path) -> dict:
 
 
 def check_workspace(root: Path) -> dict:
+    changes = []
     _, _, issues = evaluate(
         root, _read(root / 'inputs/visual.json'), _read(root / 'inputs/timing.json'), _read(root / 'inputs/picks.json'),
         facts=json.loads((root / 'inputs/facts.json').read_text(encoding='utf-8')),
-        sources=(root / 'inputs/sources.md').read_text(encoding='utf-8'),
+        sources=(root / 'inputs/sources.md').read_text(encoding='utf-8'), region_changes=changes,
     )
-    return {'ok': not check.blocking_issues(issues), 'issues': issues}
+    return {'ok': not check.blocking_issues(issues), 'issues': issues, 'region_changes': changes}
 
 
 def cannot_fix(root: Path) -> list[dict] | None:

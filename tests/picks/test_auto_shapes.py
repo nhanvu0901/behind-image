@@ -118,6 +118,29 @@ def test_region_names_and_references():
     assert "already has a region with this name" in only_errors(check(p, existing=mine))
 
 
+def test_region_declaration_accepts_a_mixed_case_name_and_description():
+    mirror = dict(PLAN['regions'][0], name='Mirror')
+    mirror['description'] = mirror.pop('what')
+    p = plan(regions=[mirror, PLAN['regions'][1]],
+             lines=[line('b0001', [{'type': 'detail', 'region': 'mirror'}]), *PLAN['lines'][1:]])
+    rep = check(p)
+    assert rep.ok, rep.text()
+    assert rep.value['regions']['MIRROR']['what'] == mirror['description']
+    assert rep.value['lines'][0]['show'][0]['region'] == 'MIRROR'
+    info = [row for row in rep.text().splitlines() if row.startswith('INFO ')]
+    assert len(info) == 1 and 'Mirror' in info[0] and 'MIRROR' in info[0] and 'description' in info[0]
+
+
+def test_region_declaration_reports_each_invalid_field_and_row():
+    p = plan(regions=[{'name': 'bad-name', 'box': [.1, .1, 1.5, .5]}, {'name': 'another!', 'what': ' '}])
+    errors = only_errors(check(p))
+    assert "name 'bad-name'" in errors and "name 'another!'" in errors
+    assert '[A-Z][A-Z0-9_]{0,23}' in errors and 'THREE_WALKERS' in errors
+    assert errors.count('`what`') == 2
+    assert 'box [0.1, 0.1, 1.5, 0.5] lies outside the painting' in errors
+    assert 'box must be four numbers' in errors
+
+
 def test_a_region_no_line_uses_is_dropped_with_a_note():
     rep = check(plan(regions=PLAN["regions"] + [{"name": "SKY", "box": [0.0, 0.0, 0.9, 0.2], "what": "Bầu trời", "thing": "clear blue sky"}]))
     assert rep.ok and "SKY" not in rep.value["regions"] and any("SKY is not used" in n for n in rep.notes)

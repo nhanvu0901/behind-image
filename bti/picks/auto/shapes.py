@@ -104,6 +104,7 @@ class Report:
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     value: dict | None = None          # the normalised document, only when there is no error
+    region_changes: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -112,6 +113,8 @@ class Report:
     def text(self) -> str:
         """What `./check` prints, and what the repair message carries."""
         lines = ["ERROR " + e for e in self.errors] + ["NOTE " + n for n in self.notes] + ["WARNING " + w for w in self.warnings]
+        if self.ok and self.region_changes:
+            lines.append(region_info(self.region_changes))
         lines.append("%d error(s), %d note(s), %d warning(s)" % (len(self.errors), len(self.notes), len(self.warnings)))
         return "\n".join(lines)
 
@@ -140,6 +143,58 @@ def read_json_file(path: Path, what: str) -> tuple[Any, str | None]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- boxes
+def canonical_region_name(name: Any) -> str | None:
+    if isinstance(name, str):
+        upper = name.upper()
+        if NAME_RE.fullmatch(upper):
+            return upper
+    return None
+
+
+def region_name_problem(name: Any, where: str) -> str:
+    return (f"{where}: name {name!r} must use capital letters, digits and _ only, starting with a letter, "
+            f"at most 24 characters ({NAME_RE.pattern}, for example THREE_WALKERS)")
+
+
+def region_what(row: dict, where: str, errors: list[str], changes: list[str]) -> str | None:
+    what = row.get("what", row.get("description"))
+    if "description" in row:
+        if "what" in row and row["description"] != what:
+            errors.append(f"{where}: `description` and `what` disagree; give one description in `what`")
+        elif "what" in row:
+            changes.append(f"{where}: removed redundant `description`")
+        else:
+            changes.append(f"{where}: `description` -> `what`")
+    if not isinstance(what, str) or not what.strip():
+        errors.append(f"{where}: `what` is required and must be a non-empty description of what the box shows")
+        return None
+    return what
+
+
+def region_reference(name, declared, existing, changes):
+    """Resolve case variants of a new declaration without renaming stored regions."""
+    if isinstance(name, str) and name not in existing:
+        canonical = name.upper()
+        if canonical != name and canonical in declared:
+            changes.append(f"reference {name!r} -> {canonical!r}")
+            return canonical
+    return name
+
+
+def normalize_region_refs(value, resolve):
+    """Rewrite `region` fields in the supplied part of an agent document."""
+    if isinstance(value, list):
+        return [normalize_region_refs(item, resolve) for item in value]
+    if isinstance(value, dict):
+        return {key: resolve(item) if key == "region" else normalize_region_refs(item, resolve)
+                for key, item in value.items()}
+    return value
+
+
+def region_info(changes):
+    return "INFO Normalized regions: " + ", ".join(dict.fromkeys(changes))
+
+
 def _num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
@@ -191,7 +246,7 @@ def crop_pixels(box: list[float], width: int, height: int) -> tuple[int, int, in
 
 def region_name(raw: str, taken: set[str]) -> str:
     """A region name for the picks document from the agent's own: capitals, digits and `_`, never one that is taken."""
-    base = re.sub(r"[^A-Z0-9_]+", "_", str(raw or "").upper()).strip("_")[:24] or "VUNG"
+    base = canonical_region_name(raw) or re.sub(r"[^A-Z0-9_]+", "_", str(raw or "").upper()).strip("_")[:24] or "VUNG"
     if not re.fullmatch(r"[A-Z0-9_]+", base):
         base = "VUNG"
     if base not in taken:
@@ -802,32 +857,38 @@ def check_plan(obj: Any, ctx: PlanCtx) -> Report:
         raw_regions = []
     if len(raw_regions) > MAX_REGIONS:
         err.append("`regions` has %d entries; at most %d" % (len(raw_regions), MAX_REGIONS))
-    for k, r in enumerate(raw_regions[:MAX_REGIONS]):
+    seen_names = set()
+    for k, r in enumerate(raw_regions):
         where = "regions[%d]" % k
         if not isinstance(r, dict):
             err.append("%s must be {name, box, what, thing}" % where)
             continue
-        name = r.get("name")
-        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-            err.append("%s: name %r must be capital letters, digits and _ only, starting with a letter, at most 24 characters (for example HEAD)" % (where, str(name)[:30]))
-            continue
-        where = "regions[%d] (%s)" % (k, name)
-        if name in regions:
+        start_errors = len(err)
+        raw_name = r.get("name")
+        name = canonical_region_name(raw_name)
+        if name is None:
+            err.append(region_name_problem(raw_name, where))
+        if isinstance(raw_name, str):
+            where = "regions[%d] (%s)" % (k, raw_name)
+        if name in seen_names:
             err.append("%s: the name is used twice" % where)
-            continue
-        if name in ctx.existing_regions:
+        if name is not None:
+            seen_names.add(name)
+            if name != raw_name:
+                rep.region_changes.append(f"name {raw_name!r} -> {name!r}")
+        if name is not None and (name in ctx.existing_regions or raw_name in ctx.existing_regions):
             err.append("%s: the painting already has a region with this name; use it in a line without declaring it, or pick another name" % where)
-            continue
         box, problem = clean_box(r.get("box"), where)
-        what = _text(r.get("what"), 2, WHAT_MAX + 80)
+        description = region_what(r, where, err, rep.region_changes)
+        what = _text(description, 2, WHAT_MAX + 80)
         thing, t_err = clean_thing(r.get("thing"), where, check_and=False)
         if problem:
             err.append(problem)
-        if what is None:
-            err.append("%s: `what` must say in a few Vietnamese words what the box shows" % where)
+        if description is not None and what is None:
+            err.append(f"{where}: `what` must be 2 to {WHAT_MAX + 80} characters describing the box in Vietnamese")
         if t_err:
             err.append(t_err)
-        if box is not None and what is not None and thing is not None:
+        if len(err) == start_errors:
             regions[name] = {"box": box, "what": _short(what, WHAT_MAX), "thing": thing}
             region_where[name] = where
     known = {**{n: {"box": b, "what": ""} for n, b in ctx.existing_regions.items()}, **regions}
@@ -840,7 +901,11 @@ def check_plan(obj: Any, ctx: PlanCtx) -> Report:
                 err.append(and_err)
         err.append("`lines` must be a list with one entry for every line you must cover")
         return rep
-    subjects = _subjects(obj["subjects"], raw_lines, known, ctx, err) if "subjects" in obj else None
+    def resolve(name):
+        return region_reference(name, regions, ctx.existing_regions, rep.region_changes)
+
+    raw_lines = normalize_region_refs(raw_lines, resolve)
+    subjects = _subjects(normalize_region_refs(obj["subjects"], resolve), raw_lines, known, ctx, err) if "subjects" in obj else None
     target_set = set(ctx.targets)
     seen: dict[str, dict] = {}
     no_kinds: list[str] = []                                     # lines that left `kinds` out, listed in one sentence
@@ -979,7 +1044,7 @@ def check_plan(obj: Any, ctx: PlanCtx) -> Report:
             notes.append("region %s is not used by any line, so it will not be made" % name)
     if ctx.require_names and "names" not in obj and "subjects" not in obj:
         err.append("`subjects` is required: list the narration's subjects, or write []")
-    cast = _cast_names(obj.get("names"), lines, ctx, err)
+    cast = _cast_names(normalize_region_refs(obj.get("names"), resolve), lines, ctx, err)
     if err:
         return rep
     if subjects is not None:
