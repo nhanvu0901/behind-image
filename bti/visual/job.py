@@ -168,9 +168,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         ws = workspace.build_plan(inp, timing, sources=evidence)
         state['plan_workspace'] = ws
         notes = invoke(ws, ctx, limits_plan, 'Agent đang viết kịch bản hình')
-        state['visual'] = json.loads((ws / 'out/visual.json').read_text(encoding='utf-8'))
-        f = ws / 'out/regions.json'
-        state['regions'] = json.loads(f.read_text(encoding='utf-8')) if f.exists() else {}
+        state['visual'], state['regions'], _ = check.read_plan_answer(ws, inp.picks)
         return {'moments': len(state['visual']['moments']), 'notes': notes}
 
     def run_search(ctx):

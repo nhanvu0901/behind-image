@@ -156,39 +156,37 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_
     return root
 
 
+def scope_issues(root, before, after, ids, context):
+    issues = [{'rule': 'scope', 'moment': None, 'message': msg} for msg in check_scope(before, after, ids)]
+    old_words = {i for m in before['moments'] if m['id'] in ids for i in range(m['w0'], m['w1'])}
+    old_ids = {m['id'] for m in before['moments']}
+    for m in after['moments']:
+        if m['id'] in ids or m['id'] not in old_ids:
+            if not set(range(m['w0'], m['w1'])) <= old_words:
+                issues.append({'rule': 'scope', 'moment': m['id'], 'message': 'New or changed moments must stay inside the requested scope.'})
+    old_wants = {w['id']: w for w in before.get('wanted', [])}
+    if (root / 'out/regions.json').exists() and not context.get('repair_regions'):
+        issues.append({'rule': 'scope', 'moment': None, 'message': 'Use an existing region or a wanted picture; new regions are not supported by this edit.'})
+    if any(w.get('status') != 'open' or w.get('picture') is not None for w in after.get('wanted', []) if w['id'] not in old_wants):
+        issues.append({'rule': 'scope', 'moment': None, 'message': 'New wanted entries must be open with a null picture.'})
+    new_wants = {w['id']: w for w in after.get('wanted', [])}
+    if any(new_wants.get(k) != v for k, v in old_wants.items()):
+        issues.append({'rule': 'scope', 'moment': None, 'message': 'Existing wanted entries must remain unchanged.'})
+    return issues
+
+
 def edit_check(root):
     """Run the planner check and enforce the selected edit boundary."""
     import json
     from pathlib import Path
     from bti.visual import check
     root = Path(root)
-    report = {'issues': []}
     try:
         before = json.loads((root / 'inputs/visual.json').read_text(encoding='utf-8'))
-        after = json.loads((root / 'out/visual.json').read_text(encoding='utf-8'))
         ids = json.loads((root / 'inputs/scope.json').read_text(encoding='utf-8'))
-        report = check.run_check(root, edit_scope=(before, ids))
-        for msg in check_scope(before, after, ids):
-            report['issues'].append({'rule': 'scope', 'moment': None, 'message': msg})
-        old_words = {i for m in before['moments'] if m['id'] in ids for i in range(m['w0'], m['w1'])}
-        old_ids = {m['id'] for m in before['moments']}
-        for m in after['moments']:
-            if m['id'] in ids or m['id'] not in old_ids:
-                if not set(range(m['w0'], m['w1'])) <= old_words:
-                    report['issues'].append({'rule': 'scope', 'moment': m['id'], 'message': 'New or changed moments must stay inside the requested scope.'})
-        old_wants = {w['id']: w for w in before.get('wanted', [])}
-        context_data = json.loads((root / 'inputs/context.json').read_text(encoding='utf-8')) if (root / 'inputs/context.json').is_file() else {}
-        if (root / 'out/regions.json').exists() and not context_data.get('repair_regions'):
-            report['issues'].append({'rule': 'scope', 'moment': None, 'message': 'Use an existing region or a wanted picture; new regions are not supported by this edit.'})
-        if any(w.get('status') != 'open' or w.get('picture') is not None for w in after.get('wanted', []) if w['id'] not in old_wants):
-            report['issues'].append({'rule': 'scope', 'moment': None, 'message': 'New wanted entries must be open with a null picture.'})
-        new_wants = {w['id']: w for w in after.get('wanted', [])}
-        if any(new_wants.get(k) != v for k, v in old_wants.items()):
-            report['issues'].append({'rule': 'scope', 'moment': None, 'message': 'Existing wanted entries must remain unchanged.'})
+        return check.run_check(root, edit_scope=(before, ids))
     except (OSError, ValueError, TypeError, KeyError) as exc:
-        report['issues'].append({'rule': 'scope', 'moment': None, 'message': str(exc)})
-    report['ok'] = not any(i.get('level') != 'review' for i in report['issues'])
-    return report
+        return {'ok': False, 'issues': [{'rule': 'scope', 'moment': None, 'message': str(exc)}]}
 
 
 def missing_by_moment(visual, ids, *, before=None):
@@ -331,8 +329,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
 
     invoke(ws, edit_check, 'Agent đang sửa kịch bản hình')
     cannot_fix, cannot_fix_note = read_cannot_fix_report(ws)
-    visual = json.loads((ws / 'out/visual.json').read_text(encoding='utf-8'))
-    planned_regions = check.read_plan_regions(ws) if repair_regions else {}
+    visual, planned_regions, _ = check.read_plan_answer(ws, inp.picks)
     old_ids = {w['id'] for w in before['wanted']}
     fresh = [w for w in visual['wanted'] if w['id'] not in old_ids]
     if any(w.get('status') != 'open' or w.get('picture') is not None for w in fresh):
@@ -513,11 +510,9 @@ def start(pid, pdir, *, instruction, scope, model=None, manager=None, by_run=Fal
 
 def main():
     from pathlib import Path
-    report = edit_check(Path.cwd())
-    for issue in report['issues']:
-        print(f"{'REPORT' if issue.get('level') == 'review' else 'ERROR'} {issue['rule']}: {issue['message']}")
-    print('OK' if report['ok'] else 'Please repair the errors and check again.')
-    return 0 if report['ok'] else 1
+    from bti.visual.check import print_report
+
+    return print_report(edit_check(Path.cwd()))
 
 
 if __name__ == '__main__':

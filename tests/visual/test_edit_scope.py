@@ -198,16 +198,19 @@ def test_edit_blocks_a_word_gap_reported_at_an_untouched_moment(tmp_path):
 
 def test_scope_rejects_new_moment_outside_requested_words(tmp_path):
     import json
-    from bti.visual.edit import edit_check
-    from bti.visual import check
+    from bti.visual import edit
     from unittest.mock import patch
     before = {'moments': [{'id': 'm1', 'w0': 0, 'w1': 2}, {'id': 'm2', 'w0': 2, 'w1': 4}], 'wanted': []}
     after = {'moments': [before['moments'][0], {'id': 'new', 'w0': 2, 'w1': 3}, before['moments'][1]], 'wanted': []}
     (tmp_path / 'inputs').mkdir(); (tmp_path / 'out').mkdir()
-    for path, value in [('inputs/visual.json', before), ('inputs/scope.json', ['m1']), ('out/visual.json', after)]:
+    for path, value in [('inputs/visual.json', before), ('inputs/scope.json', ['m1']), ('out/visual.json', after),
+                        ('inputs/timing.json', {}), ('inputs/picks.json', {})]:
         (tmp_path / path).write_text(json.dumps(value))
-    with patch.object(check, 'run_check', return_value={'issues': [], 'ok': True}):
-        assert not edit_check(tmp_path)['ok']
+    with patch.object(edit, 'validate_edit', return_value=[]):
+        report = edit.edit_check(tmp_path)
+    assert not report['ok']
+    assert report['issues'] == [{'rule': 'scope', 'moment': 'new',
+                                 'message': 'New or changed moments must stay inside the requested scope.'}]
 
 
 def test_shared_cast_changes_cannot_silently_change_unselected_moments():

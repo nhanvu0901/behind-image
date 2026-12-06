@@ -62,8 +62,8 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
                 return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
             moments = [{'id': f'm{i:04}', 'line': b['id'], 'w0': b['w0'], 'w1': b['w1'], 'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'} for i, b in enumerate(beats)]
             if region:
-                moments[1]['show'] = {'region': 'HEAD'}
-                (ws / 'out/regions.json').write_text(json.dumps({'HEAD': {'box': [.1,.1,.4,.5], 'what': 'a human face'}}))
+                moments[1]['show'] = {'region': 'head'}
+                (ws / 'out/regions.json').write_text(json.dumps({'Head': {'name': 'Head', 'box': [.1,.1,.4,.5], 'description': 'a human face'}}))
             if map_view:
                 moments[1]['show'] = {'map': {'places': ['Bruges, Belgium', 'Antwerp, Belgium']}, 'else': {'whole': True}}
             visual = {'schema': 'bti.visual/1', 'made_from': context_data['made_from'], 'cast': [], 'wanted': [], 'moments': moments}
@@ -104,6 +104,7 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
         assert any(any(op.get('op') == 'remove_region' and op.get('region') == 'OBSOLETE' for op in row['ops']) for row in ChangeLog(pdir).records('picks'))
     if region:
         assert doc.load(pdir)['assets']['A']['regions']['HEAD']['tight'] is True
+        assert store.load(pdir)['moments'][1]['show'] == {'region': 'HEAD'}
     if map_view:
         assert store.load(pdir)['moments'][1]['show']['map']['picture'] in doc.load(pdir)['assets']
         assert doc.load(pdir)['beats'][beats[1]['id']]['items'][0]['role'] == 'map'
@@ -483,8 +484,8 @@ def test_plan_repairs_after_tightening(tmp_path, monkeypatch, repair):
                 if repair != 'still_failing':
                     script['moments'][1]['say'] = []
                 if repair == 'add_region':
-                    stored['SLEEVE'] = {'box': [.25, .25, .55, .6], 'what': 'The sleeve'}
-                    script['moments'][1]['show'] = {'region': 'SLEEVE'}
+                    stored['Sleeve'] = {'box': [.25, .25, .55, .6], 'description': 'The sleeve'}
+                    script['moments'][1]['show'] = {'region': 'sleeve'}
                 if repair == 'new_wanted':
                     script['wanted'].append({'id': 'w1', 'subject': 'person', 'kind': 'portrait',
                                              'search': 'portrait', 'alt': [], 'period': 'then',
@@ -540,6 +541,7 @@ def test_plan_repairs_after_tightening(tmp_path, monkeypatch, repair):
         if repair == 'add_region':
             from bti.picks import doc
             assert 'SLEEVE' in doc.load(pdir)['assets']['A']['regions']
+            assert store.load(pdir)['moments'][1]['show'] == {'region': 'SLEEVE'}
         return
     assert result['state'] == 'error' and result['error_code'] == 'validation_failed', result
     assert store.load(pdir) is None

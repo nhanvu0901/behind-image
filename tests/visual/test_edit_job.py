@@ -235,18 +235,18 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
     class Agent:
         def run(self, ws, *, check, **kwargs):
             edited = json.loads((ws / 'inputs/visual.json').read_text(encoding='utf-8'))
-            edited['moments'][1]['show'] = {'region': 'HARROWING'}
+            edited['moments'][1]['show'] = {'region': 'harrowing'}
             (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
             assert check(1)
             region_file = ws / 'out/regions.json'
             main = doc.load(pdir)['assets']['A']
             width, height = main['width'], main['height']
             box = [520 / width, 245 / height, 580 / width, 315 / height]
-            region_file.write_text(json.dumps({'HARROWING': {'box': box, 'what': 'Harrowing roundel'}}), encoding='utf-8')
+            region_file.write_text(json.dumps({'Harrowing': {'box': box, 'description': 'Harrowing roundel'}}), encoding='utf-8')
             (ws / 'out/cannot_fix.json').write_text('{"items": []}', encoding='utf-8')
             if outside_issue == 'introduced':
                 edited['cast'].append({'id': 'sitter', 'kind': 'person', 'name': 'Sitter', 'also': [],
-                                       'strip': False, 'sub': '', 'shown_by': [{'region': 'HARROWING'}]})
+                                       'strip': False, 'sub': '', 'shown_by': [{'region': 'Harrowing'}]})
                 (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
                 follow_up = check(2)
                 assert follow_up and 'm0 is outside the edit scope' in follow_up
