@@ -72,9 +72,13 @@ def plan_visual(pid: str, request: Request, body: dict = Body(default={})):
     from bti.auto import RUN_ACTOR
     try:
         actor = actor_of(body)
+        afresh = body.get('afresh', False)
+        if not isinstance(afresh, bool):
+            raise ApiError(422, 'afresh must be a boolean', code='invalid_request', field='afresh')
         web = None if actor in ('human', RUN_ACTOR) else {'on': False, 'max': 0}
         result = job.start(pid, _pdir(request, pid), model=body.get('model'),
-                           manager=getattr(request.app.state, 'longjob_manager', None), by_run=actor == RUN_ACTOR, web=web)
+                           manager=getattr(request.app.state, 'longjob_manager', None), by_run=actor == RUN_ACTOR,
+                           afresh=afresh, web=web)
     except AutoError as e:
         raise ApiError(e.status, e.message, code=e.code, **e.extra)
     except DraftError as e:

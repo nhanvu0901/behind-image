@@ -94,15 +94,16 @@ def apply_maps(visual: dict, keys: dict) -> dict:
     return out
 
 
-def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
+def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **seams):
     """Start a visual-script job using the project's picks agent."""
     import json
+    import time
     from pathlib import Path
     from bti.draft import run as draft_run
     from bti.longjob import Part, PartError
     from bti.picks.auto import inputs, session, search, write
     from bti.picks import doc
-    from bti.visual import check, projection, store, workspace
+    from bti.visual import check, checkpoint, projection, repair, store, workspace
     from bti.script.store import read_object
 
     pdir = Path(pdir)
@@ -124,13 +125,17 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
     web_config = seams.get('web') if isinstance(seams.get('web'), dict) else websettings.for_run()
     web_budget = search.Web(**web_config)
     state = {}
+    evidence = workspace.source_text(pdir)
+    storyboard = read_object(pdir / 'storyboard.json', 'storyboard') or {}
+    input_hashes = checkpoint.hashes(pdir, timing, inp.narration_rev)
+    cache_key = checkpoint.key_for(inp, input_hashes, model=resolved.model, web=web_budget.public(),
+                                   storyboard=storyboard, templates=workspace.REPO / 'skills/visual_plan',
+                                   sources=evidence)
+    cache = {'key': cache_key, 'narration': input_hashes['narration'], 'parts': {}}
     limits_plan = session.Limits(minutes=30, steps=140, repairs=2)
     limits_choose = session.Limits(minutes=30, steps=200, repairs=2)
 
-    def invoke(root, ctx, limits, label):
-        def problems():
-            report = check.run_check(root)
-            return '\n'.join(i['message'] for i in report['issues'] if i.get('level') != 'review') or None
+    def run_session(root, ctx, limits, label, problems):
         from bti.draft.inputs import DraftError
         try:
             outcome = session.run_session(root, model=resolved.model, project_dir=pdir, ctx=ctx, label=label,
@@ -138,6 +143,14 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
                                           guard_factory=seams.get('guard_factory'))
         except DraftError as e:
             raise PartError(e.code, session.refuse_text(e)) from e
+        if outcome.retry_after_seconds:
+            ctx.meta.update(draft_run.rate_limit_fields(outcome.retry_after_seconds))
+        return outcome
+
+    def invoke(root, ctx, limits, label):
+        def problems():
+            return '\n'.join(i['message'] for i in check.blocking_issues(check.run_check(root)['issues'])) or None
+        outcome = run_session(root, ctx, limits, label, problems)
         # Recover unambiguous misplaced outputs only after the session has ended.
         from bti.fsio import atomic_replace
         mode = json.loads((root / 'inputs/context.json').read_text(encoding='utf-8'))['mode']
@@ -148,15 +161,13 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
             if dest.parent.is_dir() and not dest.exists() and src.is_file():
                 atomic_replace(src, dest)
                 notes.append(f'Moved {source} to {destination}.')
-        if outcome.retry_after_seconds:
-            ctx.meta.update(draft_run.rate_limit_fields(outcome.retry_after_seconds))
         if outcome.status != 'ok' or problems():
             raise PartError(outcome.code or 'picks_auto_no_output', outcome.message or problems() or 'Agent không viết được kết quả.')
         return notes
 
     def run_plan(ctx):
-        ws = workspace.build_plan(inp, timing)
-        state['sources'] = (ws / 'inputs/sources.md').read_text(encoding='utf-8')
+        ws = workspace.build_plan(inp, timing, sources=evidence)
+        state['plan_workspace'] = ws
         notes = invoke(ws, ctx, limits_plan, 'Agent đang viết kịch bản hình')
         state['visual'] = json.loads((ws / 'out/visual.json').read_text(encoding='utf-8'))
         f = ws / 'out/regions.json'
@@ -187,13 +198,12 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
             if row.get('status') == 'pending' and not ctx.cancelled():
                 raise PartError('picks_auto_no_output', 'Việc tìm hình chưa hoàn tất; hãy chạy lại.')
         state['search'] = result
-        state['web'] = web
         return {'wanted': len(requests), 'web': web_budget.public()}
 
     def run_choose(ctx):
         visual, found = state['visual'], state['search']
+        state.update(choice={}, region_context={}, region_choices={})
         if not visual['wanted'] and not state['regions']:
-            state['choice'] = {}
             return {'chosen': 0}
         from bti.ops.log import ChangeLog
         from bti.visual.regions import agent_regions
@@ -218,10 +228,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         return {'chosen': len(state['choice']), 'notes': notes}
 
     def run_web(ctx):
-        import time
         from bti.picks.auto import webround
-        web = state.get('web')
-        if web is None or not web.usable():
+        web = web_budget
+        if not web.usable():
             return {'searched': 0}
         visual, found = state['visual'], state['search']
         first = {'wants': {wid: {'pick': row.get('pick')} for wid, row in state['choice'].items()}}
@@ -252,11 +261,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
                 state['choice'][wid] = row
         return {'chosen': len(second), 'notes': notes}
 
-    def run_write(ctx):
-        writer = write.Writer(pdir, 'agent:' + resolved.model, redo=True)
-        visual = state['visual']
+    def require_current(picks):
         from bti.picks import context
-        current = doc.load_or_new(pdir)
         current_visual = store.load(pdir)
         if (store.revision(current_visual) if current_visual is not None else None) != base_rev:
             raise PartError('picks_auto_stale', 'Kịch bản hình đã thay đổi trong lúc agent làm việc.')
@@ -264,8 +270,13 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         latest_narration = context.narration_view(pdir)
         if latest_timing != timing or latest_narration.get('rev') != inp.narration_rev or not latest_narration.get('approved'):
             raise PartError('picks_auto_stale', 'Lời dẫn hoặc thời gian đã thay đổi trong lúc agent làm việc.')
-        if doc.revision(current) != doc.revision(inp.picks):
+        if doc.revision(doc.load_or_new(pdir)) != doc.revision(picks):
             raise PartError('picks_auto_stale', 'Chọn hình đã thay đổi trong lúc agent làm việc.')
+
+    def prepare_write(ctx):
+        require_current(inp.picks)
+        writer = write.Writer(pdir, 'agent:' + resolved.model, redo=True)
+        visual = state['visual']
         from bti.ops import OpError
         choices = {}
         for wid, choice in state['choice'].items():
@@ -324,12 +335,58 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         for name in removed:
             simulated['assets'][key]['regions'].pop(name, None)
         for op in additions:
-            simulated['assets'][key]['regions'][op['region']] = op
-        caption_ops = [{'op': 'set_caption', 'asset': k, 'caption': v} for k, v in (visual.get('captions') or {}).items() if k in simulated['assets'] and simulated['assets'][k].get('caption') != v]
-        for op in caption_ops:
-            simulated['assets'][op['asset']]['caption'] = op['caption']
-        check.require_valid(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
-                            sources=state['sources'])
+            simulated['assets'][key]['regions'][op['region']] = repair.stored_region(op)
+        state['write'] = (writer, visual, current, key, removed, additions, simulated, map_notes)
+
+    def run_write(ctx):
+        from bti.visual import regions as region_cleanup
+
+        writer, visual, current, key, removed, additions, simulated, map_notes = state['write']
+        require_current(current)
+        check_timing = timing_with_chapter_roles(timing, pdir)
+        evidence_args = {'facts': inp.facts, 'sources': evidence}
+        with_captions, caption_ops = repair.captioned_picks(visual, simulated)
+        issues = check.blocking_issues(check.validate(visual, check_timing, with_captions, **evidence_args))
+        result = {}
+        if issues:
+            label = 'Sửa kịch bản hình sau khi tìm hình'
+            ctx.progress(0, label)
+            ctx.log(label)
+            ws = repair.build_workspace(inp, check_timing, visual, simulated, issues, sources=evidence,
+                                        style=storyboard.get('style', 'gae'), root=state.get('plan_workspace'))
+
+            def evaluate():
+                return repair.evaluate(ws, visual, check_timing, simulated, **evidence_args)
+
+            def problems():
+                return '\n'.join(i['message'] for i in check.blocking_issues(evaluate()[2])) or None
+
+            started = time.monotonic()
+            agent_error = None
+            try:
+                outcome = run_session(ws, ctx, session.Limits(limits_plan.minutes, limits_plan.steps, repairs=0),
+                                      label, problems)
+                if outcome.status != 'ok':
+                    agent_error = outcome.message or 'Agent không hoàn tất lượt sửa kịch bản hình.'
+            except PartError as exc:
+                agent_error = exc.message
+            except OSError as exc:
+                ctx.log(f'Repair session could not run: {exc}')
+                agent_error = 'Không chạy được agent để sửa kịch bản hình.'
+            fixed, added, remaining = evaluate()
+            result['repair'] = {'issues_before': len(issues), 'issues_after': len(check.blocking_issues(remaining)),
+                                'seconds': round(time.monotonic() - started, 3)}
+            cannot_fix = repair.cannot_fix(ws)
+            if cannot_fix is not None:
+                result['cannot_fix'] = cannot_fix
+            if check.blocking_issues(remaining) or agent_error:
+                check.reject_issues(remaining, extra=result, agent_error=agent_error)
+            require_current(current)
+            if ctx.cancelled():
+                return result
+            visual = fixed
+            additions += added
+            _, caption_ops = repair.captioned_picks(visual, simulated)
         if caption_ops:
             writer.send(caption_ops, 'Agent viết kịch bản hình: chú thích ảnh')
             current = doc.load_or_new(pdir)
@@ -352,13 +409,75 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
                 writer.send(additions, 'Agent viết kịch bản hình: vùng chi tiết')
             projection.send_projection(writer, ops, current, 'Agent viết kịch bản hình: chọn hình theo đoạn')
         store.save(pdir, visual, base_rev=base_rev, actor='agent:' + resolved.model)
+        checkpoint.discard(pdir)
         missing = missing_sentences(visual) + map_notes
-        return {'sentence': 'Đã viết kịch bản hình.', 'missing': missing}
+        return {'sentence': 'Đã viết kịch bản hình.', 'missing': missing, **result}
 
-    parts = [Part('plan', 'Viết kịch bản hình', run_plan), Part('search', 'Tìm hình', run_search),
-             Part('choose', 'Chọn hình', run_choose)]
-    if web_config.get('on'):
-        parts += [Part('web', 'Tìm thêm trên web', run_web), Part('choose2', 'Chọn hình tìm thêm', run_choose2)]
-    parts.append(Part('write', 'Lưu kịch bản hình', run_write))
+    stages = [
+        ('plan', 'Viết kịch bản hình', run_plan, ('visual', 'regions')),
+        ('search', 'Tìm hình', run_search, ('search',)),
+        ('choose', 'Chọn hình', run_choose, ('choice', 'region_context', 'region_choices')),
+    ]
+    if web_budget.on:
+        stages += [
+            ('web', 'Tìm thêm trên web', run_web, ('search',)),
+            ('choose2', 'Chọn hình tìm thêm', run_choose2, ('choice',)),
+        ]
+
+    def restore():
+        saved = checkpoint.read(pdir)
+        if afresh or saved.get('key') != cache_key or not isinstance(saved.get('parts'), dict):
+            checkpoint.discard(pdir)
+            return
+        records = cache['parts']
+        for name, _, _, fields in stages:
+            row = saved['parts'].get(name)
+            if not isinstance(row, dict) or not isinstance(row.get('state'), dict):
+                break
+            if (row['state'].keys() != set(fields) or not isinstance(row.get('result'), dict)
+                    or not checkpoint.files_available(pdir, row.get('files'))):
+                break
+            records[name] = row
+        if records:
+            state['resumed_from'] = next(reversed(records))
+        # Preserve the web budget even if a missing file forces a new search.
+        old_web = saved.get('web')
+        if isinstance(old_web, dict):
+            spent, stopped = old_web.get('searches'), old_web.get('stopped')
+            if type(spent) is int and spent >= 0:
+                web_budget.spent = spent
+            if isinstance(stopped, str):
+                web_budget.stopped = stopped
+
+    def stage_part(name, title, run, fields):
+        def finished(ctx):
+            if name == 'plan':
+                restore()
+            row = cache['parts'].get(name)
+            if row is not None:
+                state.update(copy.deepcopy(row['state']))
+                note = f'Tiếp tục kịch bản hình: đã xong bước {title.lower()}.'
+                ctx.progress(1, note)
+                ctx.log(note)
+                return {**row['result'], 'resumed_from': state['resumed_from'], 'web': web_budget.public()}
+            result = run(ctx)
+            if not ctx.cancelled():
+                files = []
+                if name == 'plan':
+                    files = checkpoint.picture_files(state['visual'], inp.picks)
+                elif name in ('search', 'web'):
+                    files = checkpoint.search_files(state['search'])
+                cache['parts'][name] = {
+                    'state': copy.deepcopy({key: state[key] for key in fields}),
+                    'files': files, 'result': result,
+                }
+                cache['web'] = web_budget.public()
+                checkpoint.save(pdir, cache, cancelled=ctx.cancelled)
+            return result
+        return Part(name, title, finished)
+
+    parts = [stage_part(*stage) for stage in stages]
+    # Keep imports and the full model budget for the repair under separate part limits.
+    parts += [Part('prepare', 'Chuẩn bị hình để lưu kịch bản', prepare_write), Part('write', 'Lưu kịch bản hình', run_write)]
     return manager.start(kind='picks', pid=pid, project_dir=pdir, parts=parts,
                          meta={'action': 'auto', 'visual_action': 'plan', 'model': resolved.model, 'agent': resolved.public()})

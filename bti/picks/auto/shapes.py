@@ -530,7 +530,7 @@ def kind_problems(kinds: list[str], show: list[dict], fallback: dict | None, whe
     elif maps:
         n = maps[0][0]
         out.append("%s.show[%d]: a map belongs only to a line about a journey or a tie between two or more places, and kinds says %s, not \"journey\". For a place that is "
-                   "merely mentioned (\"born at Limoges\", \"Bruges was the commercial capital\") ask for a view of the place instead: %s with kinds \"outside\". If "
+                   "merely mentioned (\"born at Limoges\", \"Lyon was the centre of the silk trade\") ask for a view of the place instead: %s with kinds \"outside\". If "
                    "the line does move between places, put \"journey\" in kinds and give the map two or more `places` [map_without_journey]"
                    % (where, n, ", ".join(repr(k) for k in kinds), CONTEXT_ITEM % '"<place>"'))
     if "compare" in kinds:

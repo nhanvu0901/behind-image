@@ -23,6 +23,10 @@ def read_plan_regions(root: Path) -> dict:
     regions = json.loads(regions_file.read_text(encoding='utf-8'))
     if not isinstance(regions, dict):
         raise ValueError('out/regions.json must be an object')
+    return check_plan_regions(regions)
+
+
+def check_plan_regions(regions: dict) -> dict:
     from bti.picks.auto.shapes import clean_box, NAME_RE
     for name, row in regions.items():
         if not NAME_RE.fullmatch(name) or not isinstance(row, dict) or not isinstance(row.get('what'), str) or not row['what'].strip():
@@ -50,20 +54,29 @@ def removable_plan_regions(regions, visual, storyboard, agent_regions, *, timing
 
 def require_valid(doc: dict, timing: dict, picks: dict, **kwargs) -> None:
     """Validate the final picks and keep the findings if saving must stop."""
+    issues = validate(doc, timing, picks, **kwargs)
+    if blocking_issues(issues):
+        reject_issues(issues)
+
+
+def blocking_issues(issues: list[dict]) -> list[dict]:
+    return [issue for issue in issues if issue.get('level') != 'review']
+
+
+def reject_issues(issues: list[dict], *, extra: dict | None = None, agent_error: str | None = None) -> None:
     from bti.longjob import PartError
 
-    issues = validate(doc, timing, picks, **kwargs)
-    errors = [issue for issue in issues if issue.get('level') != 'review']
-    if errors:
-        detail = '\n'.join(
-            f"{issue['rule']} {issue['moment'] or '-'} " + ' '.join(issue['message'].splitlines())
-            for issue in errors[:10]
-        )
-        raise PartError(
-            'validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.',
-            detail=detail, fix='Correct the listed visual script issues before retrying.', retry='after_fix',
-            result={'issues': issues},
-        )
+    detail = [
+        f"{issue['rule']} {issue['moment'] or '-'} " + ' '.join(issue['message'].splitlines())
+        for issue in blocking_issues(issues)[:10]
+    ]
+    if agent_error:
+        detail.insert(0, agent_error)
+    raise PartError(
+        'validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.',
+        detail='\n'.join(detail), fix='Correct the listed visual script issues before retrying.', retry='after_fix',
+        result={'issues': issues, **(extra or {})},
+    )
 
 
 def run_check(root: Path, *, mark_scope: set[str] | None = None) -> dict:
@@ -72,6 +85,9 @@ def run_check(root: Path, *, mark_scope: set[str] | None = None) -> dict:
         context = root / 'inputs/context.json'
         context_data = json.loads(context.read_text(encoding='utf-8')) if context.exists() else {}
         mode = context_data.get('mode', 'plan')
+        if mode == 'repair':
+            from bti.visual.repair import check_workspace
+            return check_workspace(root)
         if mode == 'choose':
             from bti.visual.job import choice_errors
             choice = json.loads((root / 'out/choice.json').read_text(encoding='utf-8'))

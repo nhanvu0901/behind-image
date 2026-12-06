@@ -95,6 +95,7 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
         assert result['state'] == 'error' and store.load(pdir) is None
         return
     assert result['state'] == 'done', result
+    assert 'repair' not in result['result']
     assert len(store.load(pdir)['moments']) == len(beats)
     assert all(doc.load(pdir)['beats'][b['id']]['items'] for b in beats)
     if cleanup:
@@ -108,8 +109,14 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
         assert doc.load(pdir)['beats'][beats[1]['id']]['items'][0]['role'] == 'map'
 
 
-@pytest.mark.parametrize("broken_import,web_on,web_finds,by_run", [(False, False, False, False), (True, False, False, False), (False, True, False, False), (False, True, True, False), (False, True, False, True), (False, False, False, True)])
-def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypatch, broken_import, web_on, web_finds, by_run):
+@pytest.mark.parametrize(('broken_import', 'web_on', 'web_finds', 'by_run', 'restart'), [
+    (False, False, False, False, None), (True, False, False, False, None),
+    (False, True, False, False, None), (False, True, True, False, None),
+    (False, True, False, True, None), (False, False, False, True, None),
+    (False, True, True, False, 'resume'), (False, False, False, False, 'missing_thumb'),
+    (False, False, False, False, 'missing_import'),
+])
+def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypatch, broken_import, web_on, web_finds, by_run, restart):
     from auto_helpers import install_sources, FakeSource, fake_thumb
     from bti.picks import context, doc, websettings
     from bti.picks.auto import session
@@ -132,9 +139,12 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
     (pdir / 'timing.json').write_text(json.dumps({'words': words, 'beats': beats}), encoding='utf-8')
     install_sources(monkeypatch)
     monkeypatch.setitem(media_api._SOURCES, 'wikipedia', FakeSource('wikipedia'))
+    agent_calls = []
+
     class FakeAgent:
         def run(self, ws, *, check, **kwargs):
             ctx = json.loads((ws / 'inputs/context.json').read_text(encoding='utf-8'))
+            agent_calls.append(ctx['mode'])
             if ctx['mode'] == 'plan':
                 moments = [{'id': f'm{i:04}', 'line': b['id'], 'w0': b['w0'], 'w1': b['w1'], 'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'} for i, b in enumerate(beats)]
                 for i in range(2):
@@ -175,18 +185,52 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
         return {'items': [], 'errors': []}
     monkeypatch.setattr(websettings, 'settings', lambda: {'auto_web_search': 'on' if web_on else 'off', 'auto_web_search_max': 10, 'source': 'default'})
     monkeypatch.setattr('bti.picks.auto.search.default_web_search', fake_web)
-    rec = job.start(pdir.name, pdir, manager=manager, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable, fetch_thumb=fake_thumb, by_run=by_run)
-    result = manager.wait(rec['id'], 60)
+    def run():
+        rec = job.start(pdir.name, pdir, manager=manager,
+                        guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
+                        python=sys.executable, fetch_thumb=fake_thumb, by_run=by_run)
+        return manager.wait(rec['id'], 60)
+
+    if restart:
+        from bti.longjob import PartError
+        from bti.picks.auto.store import thumb_path
+
+        def fail_write(*args, **kwargs):
+            raise PartError('test_write_failure', 'Test write failure')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, 'save', fail_write)
+            assert run()['error_code'] == 'test_write_failure'
+        before_retry = agent_calls[:]
+        if restart == 'missing_thumb':
+            thumb_path(pdir, 'commons', 'File:Portrait A.jpg').unlink()
+        if restart == 'missing_import':
+            imported = next(a for a in doc.load(pdir)['assets'].values() if a.get('caption') == 'A historical portrait')
+            (pdir / imported['file']).unlink()
+        queries_before_retry = web_queries[:]
+        result = run()
+        if restart == 'missing_thumb':
+            assert result['result']['resumed_from'] == 'plan'
+            assert agent_calls == before_retry + ['choose']
+        else:
+            assert result['result']['resumed_from'] == ('choose2' if web_on else 'choose')
+            assert agent_calls == before_retry
+            assert web_queries == queries_before_retry
+    else:
+        result = run()
     assert bool(web_queries) == web_on
     if web_on:
         assert 'missing city view' in web_queries
     assert result['state'] == 'done', result
     if web_on:
-        assert [part['key'] for part in result['parts']] == ['plan', 'search', 'choose', 'web', 'choose2', 'write']
+        assert [part['key'] for part in result['parts']] == ['plan', 'search', 'choose', 'web', 'choose2', 'prepare', 'write']
     assert result['result']['web']['searches'] == len(web_queries)
     visual = store.load(pdir)
     assert visual['wanted'][0]['status'] == ('none' if broken_import else 'found')
     assert visual['wanted'][1]['status'] == ('found' if web_finds else 'none')
+    if not broken_import:
+        selected = doc.load(pdir)['assets'][visual['wanted'][0]['picture']]
+        assert (pdir / selected['file']).is_file()
     if web_finds:
         assert 'missing city view' in visual['wanted'][1]['tried']
         first_key, second_key = [w['picture'] for w in visual['wanted']]
@@ -389,8 +433,8 @@ def _personpoint_project(tmp_path):
     return pdir, visual, manager
 
 
-@pytest.mark.parametrize('tightening_changes_verdict', [False, True], ids=['same-regions', 'tightened-bust'])
-def test_plan_and_write_check_person_points(tmp_path, monkeypatch, tightening_changes_verdict):
+@pytest.mark.parametrize('repair', ['clean', 'add_region', 'still_failing', 'agent_failed', 'new_wanted', 'change_region', 'remove_region'])
+def test_plan_repairs_after_tightening(tmp_path, monkeypatch, repair):
     from bti.draft.guard import Guard
     from bti.picks.auto import session, tighten
     from bti.visual import check, job, store
@@ -401,39 +445,70 @@ def test_plan_and_write_check_person_points(tmp_path, monkeypatch, tightening_ch
     moment = visual['moments'][1]
     moment['say'] = [{'point': [{'region': 'HEAD', 'word': moment['w0'] + 1}]}]
     rough = {'BUST': {'box': [.1, .1, .9, .8], 'what': 'the sitter'},
-             'HEAD': {'box': [.4, .25, .6, .45] if tightening_changes_verdict else [.25, .14, .75, .65],
+             'HEAD': {'box': [.4, .25, .6, .45],
                       'what': 'head'}}
     person_error = f"{moment['id']}: do not point at person region HEAD."
-    plan_issues, write_issues = [], []
-    run_check, validate = check.run_check, check.validate
+    plan_issues, repair_calls, plan_workspaces = [], [], []
+    run_check = check.run_check
 
     def record_plan_check(workspace):
         report = run_check(workspace)
-        if (workspace / 'out/visual.json').is_file():
+        if (workspace / 'inputs/context.json').exists() and json.loads((workspace / 'inputs/context.json').read_bytes())['mode'] == 'plan':
             plan_issues[:] = report['issues']
-            # Let the write part independently validate the same disallowed script.
-            if not tightening_changes_verdict:
-                return {'ok': True, 'issues': []}
         return report
-
-    def record_write_check(script, timing, picks, **kwargs):
-        issues = validate(script, timing, picks, **kwargs)
-        write_issues[:] = issues
-        return issues
 
     class Agent:
         def run(self, ws, *, check, **kwargs):
             context = json.loads((ws / 'inputs/context.json').read_text(encoding='utf-8'))
             if context['mode'] == 'plan':
+                plan_workspaces.append(ws)
                 visual['made_from'] = context['made_from']
                 (ws / 'out/visual.json').write_text(json.dumps(visual), encoding='utf-8')
                 (ws / 'out/regions.json').write_text(json.dumps(rough), encoding='utf-8')
+            elif context['mode'] == 'repair':
+                repair_calls.append(ws)
+                assert kwargs['max_repairs'] == 0
+                assert ws == plan_workspaces[0]
+                assert '{{' not in (ws / 'TASK.md').read_text(encoding='utf-8')
+                assert '{{' not in (ws / 'inputs/PLAN.md').read_text(encoding='utf-8')
+                issues = json.loads((ws / 'inputs/issues.json').read_bytes())
+                assert any(i['message'] == person_error for i in issues)
+                assert person_error in check(1)
+                out = ws / 'out/visual.json'
+                regions = ws / 'out/regions.json'
+                script = json.loads(out.read_bytes())
+                stored = json.loads(regions.read_bytes())
+                assert stored['BUST']['tight'] is True
+                assert stored['BUST']['x'] == 650
+                if repair != 'still_failing':
+                    script['moments'][1]['say'] = []
+                if repair == 'add_region':
+                    stored['SLEEVE'] = {'box': [.25, .25, .55, .6], 'what': 'The sleeve'}
+                    script['moments'][1]['show'] = {'region': 'SLEEVE'}
+                if repair == 'new_wanted':
+                    script['wanted'].append({'id': 'w1', 'subject': 'person', 'kind': 'portrait',
+                                             'search': 'portrait', 'alt': [], 'period': 'then',
+                                             'status': 'open', 'picture': None, 'tried': []})
+                if repair == 'change_region':
+                    stored['BUST']['x'] += 1
+                if repair == 'remove_region':
+                    del stored['BUST']
+                out.write_text(json.dumps(script), encoding='utf-8')
+                regions.write_text(json.dumps(stored), encoding='utf-8')
+                items = [{'moment': moment['id'], 'rule': 'V8', 'why': 'Cannot frame the point.'}] if repair == 'still_failing' else []
+                (ws / 'out/cannot_fix.json').write_text(json.dumps({'items': items}), encoding='utf-8')
+                if repair == 'agent_failed':
+                    return SimpleNamespace(status='error', steps=1, turns=1, repairs=0, elapsed=0)
+                should_pass = repair in ('clean', 'add_region')
+                assert run_check(ws)['ok'] is should_pass
+                assert (check(1) is None) is should_pass
+                return SimpleNamespace(status='ok', steps=1, turns=1, repairs=0, elapsed=0)
             else:
                 (ws / 'out/choice.json').write_text('{}', encoding='utf-8')
                 config = json.loads((ws / 'tighten/inputs/context.json').read_text(encoding='utf-8'))
                 rows = []
                 for name, geom in config['tighten']['cutouts'].items():
-                    bounds = [416, 238, 884, 638] if tightening_changes_verdict and name == 'BUST' else geom['rough_px']
+                    bounds = [416, 238, 884, 638] if name == 'BUST' else geom['rough_px']
                     box = tighten.stored_to_cutout(bounds, geom)
                     rows.append({'name': name, 'action': 'tight', 'box': box, 'confirmed': False,
                                  'thing': 'painted head' if name == 'HEAD' else 'the sitter'})
@@ -448,22 +523,115 @@ def test_plan_and_write_check_person_points(tmp_path, monkeypatch, tightening_ch
             return SimpleNamespace(status='ok', steps=2, turns=2, repairs=0, elapsed=0)
 
     monkeypatch.setattr(check, 'run_check', record_plan_check)
-    monkeypatch.setattr(check, 'validate', record_write_check)
     monkeypatch.setattr(session, 'agent_module', lambda _: Agent())
     monkeypatch.setattr(session, 'check_installed', lambda _: None)
     rec = job.start(pdir.name, pdir, manager=manager, web={'on': False},
                     guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable)
     result = manager.wait(rec['id'], 60)
-    assert result['state'] == 'error' and result['error_code'] == 'validation_failed', result['error']
-    assert [r['key'] for r in result['parts'] if r['state'] == 'error'] == ['write']
-    assert any(i['message'] == person_error for i in write_issues)
-    if tightening_changes_verdict:
-        assert not any(i.get('level') != 'review' for i in plan_issues)
-    else:
-        assert [(i['rule'], i.get('code')) for i in plan_issues] == [(i['rule'], i.get('code')) for i in write_issues]
-    assert f"V8 {moment['id']} {person_error}" in result.get('detail', '')
-    assert result['result']['issues'] == write_issues
+    assert len(repair_calls) == 1, result
+    assert not any(i.get('level') != 'review' for i in plan_issues)
+    assert any('Sửa kịch bản hình sau khi tìm hình' in row['note'] for row in result['parts'])
+    metrics = result['result']['repair']
+    assert metrics['issues_before'] == 1 and metrics['seconds'] >= 0
+    if repair in ('clean', 'add_region'):
+        assert result['state'] == 'done', result
+        assert metrics['issues_after'] == 0
+        assert store.load(pdir)['moments'][1]['say'] == []
+        if repair == 'add_region':
+            from bti.picks import doc
+            assert 'SLEEVE' in doc.load(pdir)['assets']['A']['regions']
+        return
+    assert result['state'] == 'error' and result['error_code'] == 'validation_failed', result
     assert store.load(pdir) is None
+    if repair == 'still_failing':
+        assert f"V8 {moment['id']} {person_error}" in result['detail']
+        assert any(i['message'] == person_error for i in result['result']['issues'])
+        assert result['result']['cannot_fix'] == [{'moment': moment['id'], 'rule': 'V8', 'why': 'Cannot frame the point.'}]
+    elif repair == 'new_wanted':
+        assert 'wanted' in result['detail'].lower()
+    elif repair in ('change_region', 'remove_region'):
+        assert 'BUST' in result['detail']
+
+
+def test_repair_workspace_shows_selected_pictures_and_fallbacks():
+    from bti.visual.repair import with_settled_shows
+
+    found = {'want': 'found', 'else': {'whole': True}}
+    missing = {'want': 'missing', 'else': {'region': 'DETAIL'}}
+    map_request = {'map': {'places': ['Lyon, France', 'Paris, France']}, 'else': {'whole': True}}
+    visual = {
+        'wanted': [{'id': 'found', 'status': 'found', 'picture': 'photo'},
+                   {'id': 'missing', 'status': 'none', 'picture': None}],
+        'moments': [{'id': f'm{i}', 'show': show}
+                    for i, show in enumerate([found, missing, {'pair': [missing, found]}, map_request])],
+    }
+
+    script = with_settled_shows(visual)
+
+    assert [m['show'] for m in script['moments']] == [
+        {'picture': 'photo'}, {'region': 'DETAIL'}, {'picture': 'photo'}, {'whole': True},
+    ]
+    assert script['wanted'] == visual['wanted']
+    assert visual['moments'][1]['show'] == missing
+
+
+@pytest.mark.parametrize('restart', ['resume', 'timing', 'afresh', 'narration'])
+def test_visual_plan_checkpoint(tmp_path, monkeypatch, restart):
+    from bti.draft.guard import Guard
+    from bti.longjob import PartError
+    from bti.picks.auto import session
+    from bti.script import store as script_store
+    from bti.visual import job, store
+
+    pdir, visual, manager = _personpoint_project(tmp_path)
+    calls = []
+
+    class Agent:
+        def run(self, ws, *, check, **kwargs):
+            context = json.loads((ws / 'inputs/context.json').read_bytes())
+            calls.append(context['mode'])
+            visual['made_from'] = context['made_from']
+            (ws / 'out/visual.json').write_text(json.dumps(visual), encoding='utf-8')
+            assert check(1) is None
+            return SimpleNamespace(status='ok', steps=1, turns=1, repairs=0, elapsed=0)
+
+    monkeypatch.setattr(session, 'agent_module', lambda _: Agent())
+    monkeypatch.setattr(session, 'check_installed', lambda _: None)
+    save = store.save
+
+    def fail_once(*args, **kwargs):
+        raise PartError('test_write_failure', 'Test write failure')
+
+    def run(**kwargs):
+        rec = job.start(pdir.name, pdir, manager=manager, web={'on': False},
+                        guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), **kwargs)
+        return manager.wait(rec['id'], 60)
+
+    monkeypatch.setattr(store, 'save', fail_once)
+    assert run()['error_code'] == 'test_write_failure'
+    monkeypatch.setattr(store, 'save', save)
+    if restart == 'timing':
+        path = pdir / 'timing.json'
+        timing = json.loads(path.read_bytes())
+        timing['words'][0]['e'] += .01
+        path.write_text(json.dumps(timing), encoding='utf-8')
+    elif restart == 'narration':
+        narration = script_store.load_narration(pdir)
+        narration.chapters[0].title += ' changed'
+        rev = script_store.save_narration(pdir, narration)
+        assert not (pdir / 'cache/visual_plan/checkpoint.json').exists()
+        script_store.approve(pdir, 'narration', rev)
+
+    result = run(afresh=restart == 'afresh')
+    assert result['state'] == 'done', result
+    if restart == 'resume':
+        assert calls == ['plan']
+        assert result['result']['resumed_from'] == 'choose'
+        assert any('Tiếp tục' in row['note'] for row in result['parts'])
+    else:
+        assert calls == ['plan', 'plan']
+        assert 'resumed_from' not in result['result']
+    assert not (pdir / 'cache/visual_plan/checkpoint.json').exists()
 
 
 def test_edit_write_reports_all_issues_and_limits_detail_to_ten_lines(tmp_path, monkeypatch, capsys):

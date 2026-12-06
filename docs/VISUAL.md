@@ -66,6 +66,8 @@ result as proof of semantic claims that the data cannot encode. When a shape err
 can independently establish, but cannot safely run every rule until the shape is fixed. Real-data converter
 output reports these limitations and any interpretation it could not recover.
 
+If the final `visual.plan` check reports blocking issues after pictures are imported and regions are tightened, the planner gets one repair turn against those stored boxes. It can add regions and use the pictures already available. The job reports the repair's time and issue counts and retains any remaining findings. Completed planning, search and choice stages are cached so a retry can resume while the inputs still match and the files it needs still exist. The job reports the last reused stage as `resumed_from` and clears its checkpoint on success. Start from scratch by sending `"afresh": true` to `POST /api/projects/{pid}/visual/plan` or using `bti do <project> visual.plan --set afresh=true --yes-cost`.
+
 ## Legacy conversion
 
 `python -m bti.visual.from_project PROJECT --out visual.json --pool-out picks-copy.json`

@@ -1271,6 +1271,8 @@ RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "pic
 def cost_about(spec: Spec, c: Ctx | None = None) -> str:
     """Describe the action's cost and any web searches the owner's switch permits."""
     about = spec.cost[1]
+    if spec.id == "visual.plan":
+        about += ", plus one model repair turn if the final check needs it"
     # ---- partexport: tell an agent when prior exported parts exist that a small edit only re-renders its changed parts
     if spec.id == "export.start" and c is not None:
         has_parts = False
