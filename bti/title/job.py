@@ -88,7 +88,7 @@ def _fail(out: session.Outcome, ctx):
     return PartError("title_no_output", texts.vi("title_no_output"))
 
 
-def make_parts(pdir: Path, inp: tinputs.Inputs, res, *, actor: str | None, note: str | None, seams: dict):
+def make_parts(pdir: Path, inp: tinputs.Inputs, res, *, actor: str | None, note: str | None, by_run: bool, seams: dict):
     from bti.longjob import Part, PartError
     started = time.time()
 
@@ -118,13 +118,20 @@ def make_parts(pdir: Path, inp: tinputs.Inputs, res, *, actor: str | None, note:
         written = {"at": now_iso(), "model": res.model, "agent": res.public(), "note": note, "job_id": ctx.job_id, "requested_by": actor, "warnings": rep.warnings,
                    "session": {"steps": out.steps, "turns": out.turns, "repairs": out.repairs, "status": out.status, "elapsed": round(out.elapsed)}}
         try:
-            doc = store.write_generated(pdir, rep.value["candidates"], by=actor_of(res.model), narration_rev_=inp.narration_rev, written=written)
+            with store.lock(pdir):
+                if by_run and store.state(pdir) == "done":
+                    # The owner may have saved a title while the agent was working.
+                    doc, _ = store.read(pdir)
+                    sb = None
+                    sentence = "Giữ tựa video đã có."
+                else:
+                    doc = store.write_generated(pdir, rep.value["candidates"], by=actor_of(res.model), narration_rev_=inp.narration_rev, written=written)
+                    sb = tapply.apply_to_storyboard(pdir, doc["chosen"]["text"])
+                    sentence = texts.result_sentence(len(doc["candidates"]), doc["chosen"]["text"])
         except OSError as e:                           # the project folder is gone, or the disk refused
             raise PartError("title_no_output", "%s (%s)" % (texts.vi("title_no_output"), type(e).__name__))
         shutil.rmtree(ws.root, ignore_errors=True)
         _prune(pdir)
-        sb = tapply.apply_to_storyboard(pdir, doc["chosen"]["text"])
-        sentence = texts.result_sentence(len(doc["candidates"]), doc["chosen"]["text"])
         if sb is not None and sb.get("off_voice"):           # the title is stored; the storyboard takes it when it has been fitted to the voice
             sentence += " " + sb["sentence"]
         ctx.progress(1.0, sentence)
@@ -157,7 +164,7 @@ def start(pid: str, pdir: Path, *, note=None, model: str | None = None, actor: s
                          409, job_id=other.get("id"))
     meta = {"action": ACTION, "model": res.model, "agent": res.public(), "limits": LIMITS.public(), "requested_by": actor, **({"note": note} if note else {})}
     try:
-        return m.start(kind=KIND, pid=pid, project_dir=pdir, parts=make_parts(pdir, inp, res, actor=actor, note=note, seams=seams), meta=meta)
+        return m.start(kind=KIND, pid=pid, project_dir=pdir, parts=make_parts(pdir, inp, res, actor=actor, note=note, by_run=by_run, seams=seams), meta=meta)
     except Exception as e:      # noqa: BLE001
         if type(e).__name__ == "Busy":
             raise TitleError("longjob_running", "a title job is already running for this project", 409, job_id=getattr(e, "job_id", None))

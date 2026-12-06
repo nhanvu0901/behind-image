@@ -81,7 +81,7 @@ def actions_of(run: dict) -> list[str]:
 class World:
     """The project `arn` and the fakes of its heavy steps. `flags` say what has been made; `calls` lists every start the fakes were asked for."""
 
-    def __init__(self, c, monkeypatch, delay: float = 0.04):
+    def __init__(self, c, monkeypatch, delay: float = 0.04, *, title: str | None = None):
         import bti.draft.run as draft_run
         import bti.draft.review as viewer_review
         import bti.editor.jobs as jobs_mod
@@ -90,6 +90,7 @@ class World:
         from bti.library import projects as projects_mod
         from bti.picks import service
         self.c, self.delay, self.pid = c, delay, PID
+        self.title = title
         self.flags = {"voice": False, "draft": False, "export": False, "picks_ok": False}
         self.calls: list[str] = []
         self.fail: dict[str, tuple[str, str]] = {}          # kind -> (code, sentence): that job fails
@@ -179,6 +180,10 @@ class World:
         """Bring the fresh book project to `stage` (one of tests/state/state_helpers.STAGES) with the real routes and the mock model."""
         c, pid = self.c, self.pid
         make_book_project(c.root)
+        if self.title is not None:
+            rev = c.get(P + "/title").json()["rev"]
+            r = c.put(P + "/title", json={"base_rev": rev, "text": self.title})
+            assert r.status_code == 200, r.text
         i = STAGES.index(stage)
         if i >= 1:
             r = c.post(P + "/outline/generate", json={})

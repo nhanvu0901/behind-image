@@ -814,14 +814,14 @@ def b_narration_approve(c: Ctx):
 
 
 def b_title_generate(c: Ctx):
-    """titlestep: the agent writes the video's title from the approved narration. It advances while there is no title or the narration changed after it was written."""
+    """Write the title from the approved narration, including for an inherited storyboard during an automatic run."""
     if not _script_open(c):
         return None
     needs = ["documents_readable"] if c.script_error else ([] if c.narration_ok else ["narration_approved"])
     if c.agent_busy("title"):
         needs.append("no_running_job")
     needs += _model_needs(c, "script.title")
-    advances = c.title_state == "stale" or (c.title_state == "none" and not c.sb_exists)
+    advances = c.title_state == "stale" or (c.title_state == "none" and (c.run_going or not c.sb_exists))
     return E(list(dict.fromkeys(needs)), {"note": None, "actor": c.actor("script.title")}, advances=advances)
 
 

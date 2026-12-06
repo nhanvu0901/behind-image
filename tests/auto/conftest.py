@@ -40,7 +40,7 @@ def _isolation(tmp_path, monkeypatch):
     run.mkdir()
     monkeypatch.setenv("BTI_SETTINGS_FILE", str(run / "settings.json"))
     monkeypatch.setenv("BTI_AGENTS_FILE", str(tmp_path / "agents.json"))
-    # titlestep: the title agent is an unknown model here (not usable), so the actions of the title never advance in these worlds; tests/title switches it on
+    # Only the title-specific tests enable the title agent. The pipeline fixture starts with a title set by hand.
     (tmp_path / "agents.json").write_text(json.dumps({**{r: "mock" for r in S.ROLES}, "script.title": "no-title-agent"}), encoding="utf-8")
     choices = tmp_path / "choices.json"
     choices.write_text(json.dumps(MOCK_AGENTS), encoding="utf-8")
@@ -111,7 +111,7 @@ def client(make_client):
 
 @pytest.fixture()
 def world(client, monkeypatch):
-    return World(client, monkeypatch)
+    return World(client, monkeypatch, title="The Arnolfini Portrait")
 
 
 @pytest.fixture()
