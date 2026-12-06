@@ -677,7 +677,12 @@ def save_outline(pdir: Path, o: Outline, base_rev: str | None = None, *, backup:
 
 
 def save_narration(pdir: Path, n: Narration, base_rev: str | None = None, *, backup: bool = True) -> str:
-    return _save(script_dir(pdir) / "narration.json", n, base_rev, backup=backup)
+    from bti.visual.checkpoint import invalidate_narration
+
+    with script_lock(pdir):
+        rev = _save(script_dir(pdir) / "narration.json", n, base_rev, backup=backup)
+        invalidate_narration(pdir)
+        return rev
 
 
 def disk_rev(path: Path, kind: str = "narration") -> str | None:

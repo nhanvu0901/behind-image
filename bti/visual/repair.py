@@ -1,0 +1,155 @@
+"""One repair turn on the visual script after picture selection and tightening."""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+from bti.picks import doc
+from bti.picks.auto import write
+from bti.visual import check, workspace
+
+
+def captioned_picks(visual: dict, picks: dict) -> tuple[dict, list[dict]]:
+    """Apply the proposed picture captions to the validation input and make their write operations."""
+    assets = picks['assets']
+    ops = [{'op': 'set_caption', 'asset': key, 'caption': value}
+           for key, value in (visual.get('captions') or {}).items()
+           if key in assets and assets[key].get('caption') != value]
+    if not ops:
+        return picks, ops
+    picks = copy.deepcopy(picks)
+    for op in ops:
+        picks['assets'][op['asset']]['caption'] = op['caption']
+    return picks, ops
+
+
+def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=None) -> Path:
+    templates = workspace.REPO / 'skills/visual_plan'
+    if root is None:
+        root = workspace.build_plan(inp, timing, sources=sources)
+    for name, value in (
+        ('inputs/context.json', {'mode': 'repair', 'made_from': visual['made_from']}),
+        ('inputs/visual.json', visual),
+        ('inputs/picks.json', picks),
+        ('inputs/timing.json', timing),
+        ('inputs/facts.json', inp.facts),
+        ('inputs/issues.json', [{k: i.get(k) for k in ('rule', 'code', 'moment', 'message')} for i in issues]),
+        ('out/visual.json', with_settled_shows(visual)),
+        ('out/regions.json', picks['assets'][picks['main_asset']]['regions']),
+    ):
+        workspace._json(root / name, value)
+    (root / 'inputs/sources.md').write_text(sources, encoding='utf-8')
+    workspace.write_catalogue(root, inp.pdir, captioned_picks(visual, picks)[0])
+    for name, template in (('TASK.md', 'REPAIR'), ('inputs/PLAN.md', 'PLAN')):
+        instruction = (templates / f'{template}.template.md').read_text(encoding='utf-8')
+        (root / name).write_text(workspace.render_instruction(instruction, style), encoding='utf-8')
+    return root
+
+
+def settled_shows(visual: dict) -> dict:
+    from bti.visual.helpers import resolve_want, visible_pair_parts
+
+    wanted = {entry['id']: entry for entry in visual['wanted']}
+    changed = {}
+    for moment in visual['moments']:
+        show = moment['show']
+        resolved = resolve_want(show, wanted)
+        if 'pair' in show:
+            parts = [view for _, view in visible_pair_parts(show['pair'], wanted)]
+            resolved = {'pair': parts} if len(parts) == 2 else parts[0]
+        elif 'map' in show and not show['map'].get('picture'):
+            resolved = show['else']
+        if resolved != show:
+            changed[moment['id']] = (show, resolved)
+    return changed
+
+
+def with_settled_shows(visual: dict) -> dict:
+    out = copy.deepcopy(visual)
+    changes = settled_shows(out)
+    for moment in out['moments']:
+        if moment['id'] in changes:
+            moment['show'] = changes[moment['id']][1]
+    return out
+
+
+def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sources) -> tuple[dict, list[dict], list[dict]]:
+    """Check the repair answer and return the script and new region operations."""
+    issues = []
+    visual = before
+    additions = []
+
+    def refuse(message, rule='repair'):
+        issues.append({'rule': rule, 'moment': None, 'message': message})
+
+    try:
+        key = picks['main_asset']
+        main = picks['assets'][key]
+        old = main['regions']
+        regions = _read(root / 'out/regions.json')
+        visual = _read(root / 'out/visual.json')
+        for field in ('wanted', 'cast', 'made_from'):
+            if visual.get(field) != before[field]:
+                refuse(f'Keep {field} unchanged during repair.')
+        changed = sorted(name for name, row in old.items() if regions.get(name) != row)
+        if changed:
+            refuse('Keep the stored region boxes and labels unchanged: ' + ', '.join(changed) + '.', 'region')
+        extra = check.check_plan_regions({name: row for name, row in regions.items() if name not in old})
+        if len(old) + len(extra) > doc.MAX_REGIONS:
+            raise ValueError(f'{len(old)} kept regions + {len(extra)} new regions exceeds {doc.MAX_REGIONS}; reuse existing regions.')
+        extra, _ = write.final_regions({'regions': extra}, {})
+        additions, names, _ = write.region_ops(key, main, extra, main['width'], main['height'])
+        for name, stored_name in names.items():
+            if stored_name != name:
+                refuse(f'{name}: use a free region name and a box inside the painted area.', 'region')
+        picks = copy.deepcopy(picks)
+        picks['assets'][key]['regions'].update((op['region'], stored_region(op)) for op in additions)
+        # Keep the original request or map linkage when a repair keeps its
+        # resolved view, so projection and missing-picture reporting still work.
+        changes = settled_shows(before)
+        for moment in visual.get('moments') or []:
+            original = changes.get(moment.get('id')) if isinstance(moment, dict) else None
+            if original and moment.get('show') == original[1]:
+                moment['show'] = original[0]
+        picks, _ = captioned_picks(visual, picks)
+        issues.extend(check.validate(visual, timing, picks, facts=facts, sources=sources))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        refuse(str(exc), 'shape')
+    return visual, additions, issues
+
+
+def stored_region(op: dict) -> dict:
+    return doc._region({key: value for key, value in op.items() if key not in ('op', 'asset', 'region')})
+
+
+def _read(path: Path) -> dict:
+    if path.is_symlink():
+        raise ValueError(f'{path.name}: use a regular file.')
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict):
+        raise ValueError(f'{path.name} must be an object.')
+    return data
+
+
+def check_workspace(root: Path) -> dict:
+    _, _, issues = evaluate(
+        root, _read(root / 'inputs/visual.json'), _read(root / 'inputs/timing.json'), _read(root / 'inputs/picks.json'),
+        facts=json.loads((root / 'inputs/facts.json').read_text(encoding='utf-8')),
+        sources=(root / 'inputs/sources.md').read_text(encoding='utf-8'),
+    )
+    return {'ok': not check.blocking_issues(issues), 'issues': issues}
+
+
+def cannot_fix(root: Path) -> list[dict] | None:
+    path = root / 'out/cannot_fix.json'
+    try:
+        if path.stat().st_size > 2_000_000:
+            return None
+        items = _read(path)['items']
+        fields = ('moment', 'rule', 'why')
+        if isinstance(items, list) and all(isinstance(i, dict) and all(isinstance(i.get(k), str) for k in fields) for i in items):
+            return [{key: item[key] for key in fields} for item in items]
+    except (OSError, ValueError, KeyError):
+        pass
+    return None

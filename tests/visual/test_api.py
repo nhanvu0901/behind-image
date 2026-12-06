@@ -71,9 +71,15 @@ def test_visual_plan_action_starts_long_job(tmp_path, monkeypatch):
         return {'id': '1234567890abcdef', 'meta': {'model': 'fake', 'agent': {}}}
     monkeypatch.setattr(job, 'start', start)
     app = create_app(projects_root=tmp_path, engine_module=None, media_module=None, output_root=False)
-    res = TestClient(app).post('/api/projects/demo/visual/plan', json={})
+    client = TestClient(app)
+    route = '/api/projects/demo/visual/plan'
+    res = client.post(route, json={})
     assert res.status_code == 200 and res.json()['job_id'] == '1234567890abcdef'
-    assert calls[0][0] == 'demo'
+    assert calls[0][0] == 'demo' and calls[0][2]['afresh'] is False
+    assert client.post(route, json={'afresh': True}).status_code == 200
+    assert calls[1][2]['afresh'] is True
+    assert client.post(route, json={'afresh': 'true'}).status_code == 422
+    assert len(calls) == 2
 
 
 def test_visual_plan_is_listed_in_state_actions():
@@ -131,7 +137,8 @@ def test_visual_edit_cost_discloses_web_search_like_plan(monkeypatch, web_on):
     suffix = ', up to 7 web searches (You.com)' if web_on else ''
     for action in ('visual.edit', 'visual.plan'):
         spec = SPEC[action]
-        assert cost_about(spec) == spec.cost[1] + suffix
+        repair = ', plus one model repair turn if the final check needs it' if action == 'visual.plan' else ''
+        assert cost_about(spec) == spec.cost[1] + repair + suffix
 
 
 def test_visual_edit_holds_project_agent_slot():
