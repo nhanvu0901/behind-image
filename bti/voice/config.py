@@ -1,8 +1,8 @@
 """Configuration of the voice stage: `config/voice.json` (the stage's own numbers), per-project settings, and the machine
 paths read from `config/server.json` (written by CORE; one block per platform).
 
-Nothing here holds a path of another machine: the Python of the voice worker, the worker script, the reference voice and the
-aligner all come from `config/server.json`. The keys read (all optional; a missing one means "not installed here"):
+The voice worker's Python, reference WAV and aligner paths come from `config/server.json`. The script defaults to BTI's
+bundled worker. The voice block needs Python and a reference WAV; `worker` can override the bundled script:
 
     {"windows": {"voice":   {"python": "...", "worker": "...", "reference": "...",
                              "exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "device": "cpu"},
@@ -19,6 +19,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VOICE_CONFIG = REPO_ROOT / "config" / "voice.json"
 SERVER_CONFIG = REPO_ROOT / "config" / "server.json"
+DEFAULT_VOICE_WORKER = Path(__file__).resolve().parent / "providers" / "_bti_chatterbox_worker.py"
 
 TEMPO_KEYS = ("tempo",)
 # The two silences a project may set for itself (`voice/settings.json`, keys `lead` and `title`), in seconds: the silence before the first
@@ -92,15 +93,14 @@ def _first(d: dict, names: tuple[str, ...]):
 
 
 def voice_worker(server: dict) -> dict | None:
-    """The comic voice worker as `{python, worker, reference, exaggeration, cfg_weight, temperature, device}`, or None when the
-    machine has none configured."""
+    """Resolve the Chatterbox launch settings, or return None when Python or the reference WAV is unconfigured."""
     v = _first(server or {}, ("voice", "comic_voice", "voice_worker"))
     if not isinstance(v, dict):
         return None
     python = _first(v, ("python", "venv_python"))
-    worker = _first(v, ("worker", "worker_script"))
+    worker = _first(v, ("worker", "worker_script")) or DEFAULT_VOICE_WORKER
     ref = _first(v, ("reference", "reference_voice", "ref"))
-    if not (python and worker and ref):
+    if not (python and ref):
         return None
     out = {"python": str(python), "worker": str(worker), "reference": str(ref)}
     for k, dflt in DEFAULT_SYNTH.items():
