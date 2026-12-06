@@ -63,7 +63,7 @@ Main painting: {{MAIN}}. `regions` are the details you may point at; `used_in` l
 ## How to write `summary` and `reason` (the owner reads these)
 Plain {{LANG}} for someone who has never edited video: what the **viewer will see differently**, or what the owner can do. No line ids (b0003), no picture keys (A, B), no setting names, no numbers except how many lines or pictures. One sentence. The server checks this: a `reason` that is not plain {{LANG}} is sent back to you once; a `summary` that is not is replaced by the server's own sentence.
 - Good `summary`: "Dòng này giờ chỉ cho xem chiếc gương, rồi cả bức tranh."  /  "Đã bỏ hình thứ hai của dòng này."
-- Good `reason`: "Dự án chưa có hình bản đồ Bruges, cần tìm thêm hình cho dòng này."
+- Good `reason`: "Dự án chưa có hình bản đồ Haarlem, cần tìm thêm hình cho dòng này."
 
 ## Rules that the server enforces (a break ends in a refusal)
 - Only lines in scope; never more than {{MAXOPS}} operations. Operation names, line ids, picture keys and region names must exist (see the lists above). A video cannot be the main painting. Nothing is written unless the whole batch passes.
