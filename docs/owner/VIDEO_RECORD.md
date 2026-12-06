@@ -752,3 +752,12 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (06-12 new intro).mp4`.
 - Not in this render (they need a new narration and visual plan): the three-move ending, the reading of the Latin inscription, labels on the mirror's roundels, the orange-shadow sentence.
 - Owner comments: (waiting)
+
+## 2026-12-06 (18:00): Chalk Cliffs on Rügen, full automatic run (project rugen)
+
+- What went in: code `82a4e74` to `d49ac4a` (three-move ending, mark_missing, region-name fix), all Opus 5.5 High, visual pipeline. 11:55. Title "Why Paint Seaside Walkers in Soon-Banned Clothes?".
+- The visual plan stopped twice on `picks_auto_limit` (region names in lower case looped the agent; fixed in `regname`), then ran through.
+- 4 of 28 outside lines have no picture of their own. Leftovers accepted by the run: 4:27 s_m30 picture_mismatch (modern fishing hut for an 1818 smoky cabin); 9:19 s_m70 mark_missing (the Arndt title page too small to read its translated title).
+- Thumbnails (text layouts split/headline/accent): headline "This hat was born in war".
+- File: `~/Desktop/Claude Render/friedrich-chalk-cliffs-on-rugen.mp4`.
+- Owner comments: (waiting)
