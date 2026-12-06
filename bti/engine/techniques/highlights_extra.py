@@ -125,7 +125,9 @@ class DimIsolateRestore(OverlayRenderer):
     (radii rx, ry in source pixels), hold, then restore.  Differs from the spotlight HI-01 by the explicit hold and restore phases and the
     rectangular option."""
 
-    def _envelope(self, t):
+    def frame_state(self, t):
+        if t < self.t0:
+            return 0.0
         p = self.p
         rin, rout = float(p["ramp_in_s"]), float(p["ramp_out_s"])
         if p["hold_s"] is not None:
@@ -136,9 +138,9 @@ class DimIsolateRestore(OverlayRenderer):
 
     def apply(self, f, t, view):
         p = self.p
-        if view is None or t < self.t0:
+        if view is None:
             return f
-        a = self._envelope(t)
+        a = self.frame_state(t)
         if a <= 0:
             return f
         sx, sy = view.to_screen(*self.ctx.point(p["at"], view.asset_key))

@@ -38,8 +38,11 @@ class LabelStrip(OverlayRenderer):
                                                         opacity=float(p["strip_opacity"]), fade_frac=float(p["right_fade_pct"]) / 100.0,
                                                         size=size, sub_size=sub_size))
 
+    def frame_state(self, t):
+        return window(t, self.t0, self.t1, float(self.p["pop_in_s"]), float(self.p["fade_out_s"]))
+
     def apply(self, f, t, view):
-        return self.layer.apply(f, window(t, self.t0, self.t1, float(self.p["pop_in_s"]), float(self.p["fade_out_s"])))
+        return self.layer.apply(f, self.frame_state(t))
 
     @classmethod
     def default_params(cls, tid, spec, context, bundle):
@@ -141,8 +144,11 @@ class SourceLabel(OverlayRenderer):
             return Layer(np.array(im), x, y)
         self.layer = ctx.layer(("srclabel", text, size, x, y), build)       # key = every input; size and font are added by Ctx.layer
 
+    def frame_state(self, t):
+        return window(t, self.t0, self.t1, float(self.p["fade_in_s"]), float(self.p["fade_out_s"]))
+
     def apply(self, f, t, view):
-        return self.layer.apply(f, window(t, self.t0, self.t1, float(self.p["fade_in_s"]), float(self.p["fade_out_s"])))
+        return self.layer.apply(f, self.frame_state(t))
 
     @classmethod
     def default_params(cls, tid, spec, context, bundle):

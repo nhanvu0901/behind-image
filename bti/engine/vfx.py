@@ -190,9 +190,7 @@ class Img:
         """Where the source rectangle lands on the canvas: (x0, y0, x1, y1) in canvas px."""
         return (ow / 2 + (0 - cx) * zoom, oh / 2 + (0 - cy) * zoom, ow / 2 + (self.w - cx) * zoom, oh / 2 + (self.h - cy) * zoom)
 
-    def view(self, cx, cy, zoom, ow=W, oh=H, bg=None, region=None):
-        """Render the source into an ow x oh canvas. (cx,cy)=source point at canvas centre, zoom=out px per source px.
-        Returns (frame BGR, alpha float32 ow x oh x1).  Outside the source, frame is `bg` (or 0) and alpha 0."""
+    def _warp(self, cx, cy, zoom, ow, oh):
         check_pixels(ow, oh, "view")
         k = int(round(math.log2(1.0 / zoom))) if zoom < 1 else 0
         k = max(0, min(k, len(self.levels) - 1))
@@ -201,7 +199,12 @@ class Img:
         sx = (cx / 2 ** k)
         sy = (cy / 2 ** k)
         M = np.array([[s, 0, ow / 2 - s * sx], [0, s, oh / 2 - s * sy]], np.float64)
-        out = cv2.warpAffine(lv, M, (ow, oh), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+        return cv2.warpAffine(lv, M, (ow, oh), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+
+    def view(self, cx, cy, zoom, ow=W, oh=H, bg=None, region=None):
+        """Render the source into an ow x oh canvas. (cx,cy)=source point at canvas centre, zoom=out px per source px.
+        Returns (frame BGR, alpha float32 ow x oh x1).  Outside the source, frame is `bg` (or 0) and alpha 0."""
+        out = self._warp(cx, cy, zoom, ow, oh)
         # analytic anti-aliased alpha of the source rectangle
         x0 = ow / 2 + (0 - cx) * zoom
         x1 = ow / 2 + (self.w - cx) * zoom
@@ -242,36 +245,34 @@ def backdrop(ow=W, oh=H):
     return res
 
 
-def compose_matte(img, cx, cy, zoom, ow=W, oh=H, shadow=True):
-    """Painting over designed backdrop with soft drop shadow. Returns float32 BGR frame."""
+def compose_matte(img, cx, cy, zoom, ow=W, oh=H, shadow=True, *, allow_u8=False):
+    """Painting on the matte as float32 BGR, or native bytes for a full crop when allowed."""
     x0, y0, x1, y1 = img.rect(cx, cy, zoom, ow, oh)
+    if x0 <= 0 and y0 <= 0 and x1 >= ow and y1 >= oh:
+        out = img._warp(cx, cy, zoom, ow, oh)
+        return out if allow_u8 and out.dtype == np.uint8 else out.astype(np.float32)
     ix0, ix1 = max(0, int(math.floor(x0)) - 1), min(ow, int(math.ceil(x1)) + 1)
     iy0, iy1 = max(0, int(math.floor(y0)) - 1), min(oh, int(math.ceil(y1)) + 1)
     out, alpha, _ = img.view(cx, cy, zoom, ow, oh, region=(ix0, iy0, max(ix1, ix0), max(iy1, iy0)))   # alpha only where it can be non-zero
     bd = backdrop(ow, oh)                     # shared, never modified: a copy is made below only when it is blended into
-    covers = x0 <= 0 and y0 <= 0 and x1 >= ow and y1 >= oh
-    if covers:
-        return out.astype(np.float32)
     if shadow:
         sh = np.zeros((oh // 4, ow // 4), np.float32)
-        d = max(6, 14 * zoom / 0.17) / 4
         cv2.rectangle(sh, (int((x0 + 10) / 4), int((y0 + 22) / 4)), (int((x1 + 10) / 4), int((y1 + 22) / 4)), 1.0, -1)
         sh = cv2.GaussianBlur(sh, (0, 0), max(3.0, 11 * min(zoom, .6) / .17 / 4 * .5 + 3))
         sh *= -.75                            # 1 - .75*sh on the small array (resize is linear, so it commutes)
         sh += 1
-        sh = cv2.resize(sh, (ow, oh), interpolation=cv2.INTER_LINEAR)[:, :, None]
-        bd = bd * sh                          # a new array (this is the copy)
+        sh = cv2.resize(sh, (ow, oh), interpolation=cv2.INTER_LINEAR)
+        bd = cv2.multiply(bd, cv2.merge((sh, sh, sh)))
     else:
         bd = bd.copy()
-    # bd*(1-a) + out*a == bd + (out-bd)*a. Outside the painting's rectangle a is exactly 0 (the frame is the backdrop), so only
-    # the rectangle (grown by a pixel) is blended; in place, no full-frame temporaries.
+    # Keep the original subtract, multiply and add as separate float32 steps.
+    # Only the rectangle (grown by a pixel) needs alpha blending.
     if ix1 > ix0 and iy1 > iy0:
         sl = (slice(iy0, iy1), slice(ix0, ix1))
-        reg = out[sl].astype(np.float32)
-        reg -= bd[sl]
-        reg *= alpha
-        reg += bd[sl]
-        bd[sl] = reg
+        bg = bd[sl]
+        reg = cv2.subtract(out[sl], bg, dtype=cv2.CV_32F)
+        cv2.multiply(reg, cv2.merge((alpha, alpha, alpha)), dst=reg)
+        cv2.add(reg, bg, dst=bg)
     return bd
 
 

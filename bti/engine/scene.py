@@ -24,6 +24,7 @@ from . import guard
 from .errors import EncodeError, RenderError
 from .guard import BufferTooLarge
 from .storyboard import missing_of
+from .techniques.camera import MatteShot
 from .vfx import ramp, to_u8
 
 DEFAULT_END_FADE_S = 1.6
@@ -90,7 +91,21 @@ class CompiledShot:
         self.index, self.error = index, error
         self.t0, self.t1 = shot["_t0"], shot["_t1"]
 
-    def render(self, t):
+    def repeat_key(self, t):
+        # MatteShot has no other time-dependent inputs. Its subclasses can add drawing.
+        if type(self.base) is not MatteShot:
+            return None
+        try:
+            overlays = tuple(o.frame_state(t) for _, o in self.overlays)
+            if any(state is None for state in overlays):
+                return None
+            view = self.base.view(t)
+        except Exception:      # The normal draw reports errors with shot and asset context.
+            return None
+        # The image store observes file revisions. A replacement changes the image object.
+        return (self, view.img, view.cx, view.cy, view.z, overlays)
+
+    def render(self, t, *, allow_u8=False):
         if self.error is not None:
             raise self.error
         tid = self.shot.get("technique")
@@ -100,6 +115,8 @@ class CompiledShot:
         try:
             if key is not None and hasattr(self.base, "render_at_camera"):
                 f = self.base.render_at_camera(t, view_time)
+            elif allow_u8 and not self.overlays and type(self.base) is MatteShot:
+                f = self.base.render(t, allow_u8=True)
             else:
                 f = self.base.render(view_time)
         except Exception as e:      # noqa: BLE001
@@ -185,23 +202,42 @@ class Scene:
     def shot_at(self, t: float) -> CompiledShot:
         return self.shots[self.shot_index(t)]
 
-    def frame_float(self, t: float):
+    def _frame_effects(self, t, i):
+        c = self.shots[i]
+        tr = c.transition
+        transition = tr is not None and i > 0 and tr.dur > 0 and t < c.t0 + tr.dur
+        fade = 1.0
+        if self.end_fade_s > 0:
+            fade -= ramp(t, self.end_t - self.end_fade_s, self.end_fade_s, "inout_sine")
+        return transition, fade
+
+    def _frame_repeat_key(self, t):
+        i = self.shot_index(t)
+        transition, fade = self._frame_effects(t, i)
+        if transition or fade < 1:
+            return None
+        return self.shots[i].repeat_key(t)
+
+    def _compose_frame(self, t, *, allow_u8=False):
         i = self.shot_index(t)
         c = self.shots[i]
-        f = c.render(t)
-        tr = c.transition
-        if tr is not None and i > 0 and tr.dur > 0 and t < c.t0 + tr.dur:
-            p = (t - c.t0) / tr.dur
+        transition, fade = self._frame_effects(t, i)
+        f = c.render(t, allow_u8=allow_u8 and not transition and fade == 1)
+        if transition:
+            p = (t - c.t0) / c.transition.dur
             f = c.blend(self.shots[i - 1].render(t), f, p)
-        if self.end_fade_s > 0:
-            fade = 1 - ramp(t, self.end_t - self.end_fade_s, self.end_fade_s, "inout_sine")
-            if fade < 1:
-                f = f * fade
+        if fade < 1:
+            f = f * fade
         return f
+
+    def frame_float(self, t: float):
+        return self._compose_frame(t)
 
     def frame_at(self, t: float, width: int = 1920) -> np.ndarray:
         with guard.limited():
-            f = to_u8(self.frame_float(t))
+            f = self._compose_frame(t, allow_u8=True)
+            if f.dtype != np.uint8:
+                f = to_u8(f)
         return resize_frame(f, width)
 
     def render_range(self, t0: float, t1: float, out_path: Path, width: int = 640, fps: int = 15, on_progress=None,
@@ -218,13 +254,19 @@ class Scene:
         i1 = i0 + n
         ok = False
         broken_pipe = False
+        prev_key = None
         try:
             for k, i in enumerate(range(i0, i1)):
-                fr = self.frame_at(i / fps, 1920)
-                if (w, h) != (1920, 1080):
-                    fr = cv2.resize(fr, (w, h), interpolation=cv2.INTER_AREA)
+                t = i / fps
+                key = self._frame_repeat_key(t)
+                if key is None or key != prev_key:
+                    fr = self.frame_at(t, 1920)
+                    if (w, h) != (1920, 1080):
+                        fr = cv2.resize(fr, (w, h), interpolation=cv2.INTER_AREA)
+                    raw = fr.tobytes()
+                prev_key = key
                 try:
-                    p.stdin.write(fr.tobytes())
+                    p.stdin.write(raw)
                 except (BrokenPipeError, OSError):
                     broken_pipe = True          # ffmpeg died: its own message is on stderr, the exit code is checked below
                     break

@@ -67,9 +67,10 @@ class MatteShot(BaseRenderer):
         cx, cy, z = self.cam.at(t)
         return View(cx, cy, z, self.ctx.image(self.key), self.key)
 
-    def render(self, t):
+    def render(self, t, *, allow_u8=False):
         v = self.view(t)
-        return compose_matte(v.img, v.cx, v.cy, v.z, self.ctx.w, self.ctx.h, shadow=bool(self.p["shadow"]))
+        return compose_matte(v.img, v.cx, v.cy, v.z, self.ctx.w, self.ctx.h, shadow=bool(self.p["shadow"]),
+                             allow_u8=allow_u8)
 
     def render_at_camera(self, t, camera_time):
         return self.render(camera_time)
