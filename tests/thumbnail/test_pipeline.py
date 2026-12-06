@@ -73,6 +73,60 @@ def test_detail_is_omitted_when_no_candidate_fits_the_area_limit(tmp_path):
     assert "file" not in detail
     assert not (tmp_path / "export" / "thumbnails" / "detail.jpg").exists()
     assert split["crop"] == [0, 0, 1, 1]
+    headline = result["variants"]["headline"]
+    assert headline["file"] == "headline.jpg"
+    assert headline["crop"] == result["variants"]["whole"]["crop"]
+    assert "caption_whole_fallback" in headline["notes"]
+    accent = result["variants"]["accent"]
+    assert accent["file"] == "accent.jpg"
+    assert accent["region"] == "FACE"
+    x0, y0, x1, y1 = accent["crop"]
+    assert (x1 - x0) * (y1 - y0) <= .45 + 1e-8
+
+
+def test_text_layouts_use_the_whole_painting_when_no_detail_is_annotated(tmp_path):
+    Image.new("RGB", (1800, 2400), (18, 14, 12)).save(tmp_path / "painting.jpg")
+    write_json(tmp_path / "picks.json", {
+        "main_asset": "A", "assets": {"A": {"file": "painting.jpg"}},
+    })
+    save_caption(tmp_path, "He was widowed", by="cli:test")
+    variants = render_project(tmp_path)["variants"]
+    assert variants["detail"]["reason"] == "detail_region_missing"
+    for kind in ("headline", "accent"):
+        row = variants[kind]
+        assert row["file"] == f"{kind}.jpg"
+        assert row["mode"] == "contain"
+        assert row["crop"] == [0, 0, 1, 1]
+        assert "caption_whole_fallback" in row["notes"]
+
+
+def test_long_headline_uses_two_lines_above_intact_heads(tmp_path):
+    size = (3840, 5253)
+    Image.new("RGB", size, (38, 30, 23)).save(tmp_path / "painting.jpg")
+    write_json(tmp_path / "picks.json", {
+        "main_asset": "A", "assets": {"A": {"file": "painting.jpg", "width": size[0], "height": size[1], "regions": {
+            "VOW": {"x": 1974, "y": 1677, "rx": 385, "ry": 660, "thing": "joined hands below the signature"},
+            "MAN_HEAD": {"x": 1094, "y": 998, "rx": 518, "ry": 473},
+            "WOMAN_HEAD": {"x": 2995, "y": 1287, "rx": 461, "ry": 447},
+        }}},
+    })
+    write_json(tmp_path / "script" / "outline.json", {"chapters": [{"id": "answer", "role": "answer"}]})
+    write_json(tmp_path / "timing.json", {"beats": [{"id": "line", "chapter": "answer"}]})
+    write_json(tmp_path / "visual.json", {"moments": [{"line": "line", "show": {"region": "VOW"}}]})
+    save_caption(tmp_path, "His first marriage ended in 1433", by="cli:test", key="1433", line_break=3)
+    result = render_project(tmp_path)
+    assert result["variants"]["detail"]["region"] == "VOW"
+    headline = result["variants"]["headline"]
+    assert headline["mode"] == "cover"
+    assert len(headline["text_lines"]) == 2
+    assert min(headline["cap_heights"]) >= .09
+    _, top, _, bottom = headline["crop"]
+    assert top <= 525 / size[1] and bottom >= 1734 / size[1]
+    assert max(box[3] for box in headline["text_boxes"]) < (525 / size[1] - top) / (bottom - top)
+    accent = result["variants"]["accent"]
+    assert 1.2 <= accent["key_scale"] <= 1.8
+    x0, y0, x1, y1 = accent["crop"]
+    assert (x1 - x0) * (y1 - y0) <= .45 or "caption_whole_fallback" in accent["notes"]
 
 
 def test_all_crops_use_the_saved_painted_surface_and_shift_detail_inward(tmp_path):
