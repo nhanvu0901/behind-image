@@ -60,6 +60,7 @@ def _outside_of(doc: dict) -> int | None:
 
 CARD_ACTION = "ending_card.generate"          # worker endcard: the one step a run takes that may fail without stopping it (with music.auto)
 TITLE_ACTION = "title.generate"
+THUMBNAIL_ACTIONS = ("thumbnail.caption", "thumbnail.make")
 
 
 class _Stop(Exception):
@@ -90,6 +91,10 @@ class Run:
         self.music_warning = False
         self.card_tried = False                                   # worker endcard: the ending card is taken at most once by a run, and it never stops it
         self.card_warning: str | None = None                      # ... why the run went on without a card (the code of the failure), None when it did not
+        self.thumbnail_tried: set[str] = set()
+        self.thumbnail_failures: list[dict] = []
+        self.thumbnail_omissions: list[dict] = []
+        self.thumbnail_state: dict | None = None
         self.done_steps = 0
         self.of = len(reasons.STEPS)
         self.t0 = clock()
@@ -112,14 +117,14 @@ class Run:
             self._sleep_fn(min(0.2, left))
 
     # ------------------------------------------------------------------------------------------------------------------------- http
-    def call(self, method: str, path: str, body: Any = None) -> Reply:
+    def call(self, method: str, path: str, body: Any = None, *, attempts: int = 3) -> Reply:
         last: Unreachable | None = None
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
                 return self.t.request(method, path, body, self.timeout)
             except Unreachable as e:
                 last = e
-                if attempt < 2:
+                if attempt < attempts - 1:
                     self.sleep(1.0)
                 if self.cancelled():
                     break
@@ -149,7 +154,14 @@ class Run:
                 if self.child is not None:
                     self._poll_child()
                     continue
-                st = self._state()
+                try:
+                    st = self._state()
+                except _Stop:
+                    if self.thumbnail_state is None:
+                        raise
+                    # The export was already confirmed. Attempt any remaining
+                    # optional action once using the last complete state.
+                    st = self.thumbnail_state
                 self._note(st)
                 stop, action = self._decide(st)
                 if stop is not None:
@@ -215,6 +227,10 @@ class Run:
             target_done = False
         post_score = visual and target == "export" and target_done and "post" not in self.scorecard_seen
         if target_done and not post_score and (not title_ready or target == "artwork"):
+            if target == "export":
+                thumbnail = self._thumbnail_action(st, acts, auto)
+                if thumbnail:
+                    return None, thumbnail
             return reasons.make("until_reached" if self.until and self.until != "export" else "exported", pid=self.pid, step=target), None
         if auto.get("enabled") is not True:
             return reasons.make("auto_turned_off", pid=self.pid, step=st.get("current")), None
@@ -268,6 +284,40 @@ class Run:
                 return self._decide(st)
             return refusal, None
         return None, a
+
+    def _thumbnail_action(self, st, actions, auto):
+        pending = {a["id"]: a for a in actions if a["id"] in THUMBNAIL_ACTIONS}
+        if "thumbnail.make" not in pending:
+            return None
+        self.thumbnail_state = st
+        has_caption = (st.get("thumbnail") or {}).get("caption") is True
+        for aid in THUMBNAIL_ACTIONS:
+            if aid in self.thumbnail_tried or (aid == "thumbnail.caption" and has_caption):
+                continue
+            action = pending.get(aid)
+            code = None
+            if not auto.get("enabled"):
+                code = "auto_turned_off"
+            elif self.steps >= self.max_steps:
+                code = "step_limit"
+            elif not action:
+                code = "narration_not_approved"
+            elif not action.get("ready"):
+                need = next(iter(action.get("needs") or []), "action_not_ready")
+                code = "caption_template_missing" if need == "thumbnail_template" else need
+            elif blocked := self._allowed(action, auto):
+                code = blocked.get("reason") or "spend_not_allowed"
+            elif any(j.get("kind") not in ("auto", "preview") and j.get("state") in ACTIVE for j in st.get("jobs") or []):
+                code = "busy_elsewhere"
+            if code:
+                self.thumbnail_tried.add(aid)
+                self._thumbnail_failure(aid, code)
+                continue
+            return action
+        return None
+
+    def _thumbnail_failure(self, aid, code):
+        self.thumbnail_failures.append({"action": aid, "code": code})
 
     @staticmethod
     def _gate_of_action(aid: str) -> str:
@@ -331,6 +381,14 @@ class Run:
         if a.get("gate") or (isinstance(body, dict) and "actor" in body):
             body = body if isinstance(body, dict) else {}
             body["actor"] = self.actor
+        optional_thumbnail = a["id"] in THUMBNAIL_ACTIONS
+        if optional_thumbnail:
+            self.thumbnail_tried.add(a["id"])
+            body = {**(body or {}), "actor": self.actor}
+            if a["id"] == "thumbnail.make" and not (st.get("thumbnail") or {}).get("caption"):
+                for fail in self.thumbnail_failures:
+                    if fail["action"] == "thumbnail.caption":
+                        body["caption_reason"] = fail["code"]
         base = {"pid": self.pid, "action": a["id"], "action_label": a.get("label"), "step": a.get("step")}
         warnings: list[dict] = []
         if a.get("gate") and a["id"] != "export.accept_leftovers":
@@ -355,11 +413,21 @@ class Run:
             self.title_tried = True
         if a["id"] == CARD_ACTION:
             self.card_tried = True
-        rep = self.call(a["method"], a["path"], body)
+        try:
+            rep = self.call(a["method"], a["path"], body, attempts=1 if optional_thumbnail else 3)
+        except _Stop:
+            if not optional_thumbnail:
+                raise
+            self.log.update_step(rec, ok=False, code="unreachable")
+            self._thumbnail_failure(a["id"], "unreachable")
+            return
         secs = round(self.clock() - t0, 2)
         if not rep.ok:
             err = self._error(rep)
             self.log.update_step(rec, status=rep.status, ok=False, code=err["code"], seconds=secs, note=(rec.get("note") or "") + (" " if rec.get("note") else "") + str(err.get("detail") or "")[:160])
+            if optional_thumbnail:
+                self._thumbnail_failure(a["id"], err["code"])
+                return
             if a["id"] == "music.auto":
                 self.music_warning = True
                 return
@@ -386,6 +454,12 @@ class Run:
         if a["id"] == "export.accept_leftovers" and isinstance(rep.data, dict):
             self.review_leftovers = self._leftovers_summary(rep.data.get("leftovers"), rep.data.get("output_folder_owner"))
             accepted = {**self.review_leftovers, "note": "accepted %d review leftover(s)" % self.review_leftovers["leftovers_count"]}
+        if a["id"] == "thumbnail.make" and isinstance(rep.data, dict):
+            for variant, item in (rep.data.get("variants") or {}).items():
+                if code := item.get("reason"):
+                    self.thumbnail_omissions.append({"variant": variant, "code": code})
+            if self.thumbnail_omissions:
+                accepted["thumbnail_omissions"] = self.thumbnail_omissions
         self.log.update_step(rec, status=rep.status, ok=True, seconds=secs, **accepted)
 
     @staticmethod
@@ -477,10 +551,19 @@ class Run:
         c = self.child
         a, rec = c["action"], c["rec"]
         base = {"pid": self.pid, "action": a["id"], "action_label": a.get("label"), "step": a.get("step")}
-        rep = self.call("GET", c["path"])
+        optional_thumbnail = a["id"] in THUMBNAIL_ACTIONS
+        try:
+            rep = self.call("GET", c["path"])
+        except _Stop:
+            if not optional_thumbnail:
+                raise
+            rep = Reply(503, {"code": "unreachable"})
         if not rep.ok or not isinstance(rep.data, dict):
             self.log.update_step(rec, ok=False, job_state="unknown", code=self._error(rep)["code"], seconds=round(self.clock() - c["t0"], 2))
             self.child = None
+            if optional_thumbnail:
+                self._thumbnail_failure(a["id"], self._error(rep)["code"])
+                return
             if a["id"] == "music.auto":
                 self.music_warning = True
                 return
@@ -512,6 +595,13 @@ class Run:
             self.meta.update(child_job=None, child_progress=None)
             if a["id"] == "export.start":
                 self._refresh_export_leftovers()
+            if a["id"] == "thumbnail.caption" and result.get("caption_explanation"):
+                self.log.update_step(rec, note=result["caption_explanation"])
+            return
+        if optional_thumbnail:
+            code = str(job.get("error_code") or state or "job_failed")
+            self.log.update_step(rec, ok=False, code=code)
+            self._thumbnail_failure(a["id"], code)
             return
         if a["id"] == "music.auto":
             self.music_warning = True
@@ -551,6 +641,11 @@ class Run:
         if self.card_warning:                                     # worker endcard
             result.setdefault("warnings", []).append({"code": "ending_card_none", "detail": "Không làm được thẻ kết (%s); dàn ý được lập không có thẻ kết." % self.card_warning})
             result["sentence"] = str(result.get("sentence") or "").rstrip() + " Không làm được thẻ kết; dàn ý được lập không có thẻ kết."
+        if self.thumbnail_failures:
+            result["thumbnail_failures"] = self.thumbnail_failures
+            result["sentence"] += " Có lỗi khi làm ảnh bìa. Xem nhật ký chạy."
+        if self.thumbnail_omissions:
+            result["thumbnail_omissions"] = self.thumbnail_omissions
         result.setdefault("link", ("#/project/%s/%s" % (self.pid, result["step"])) if result.get("step") else None)
         result.update(steps_taken=self.steps, run_id=self.run_id, started=self.started, ended=runlog.now_iso(), seconds=round(self.clock() - self.t0, 1))
         self.result = result

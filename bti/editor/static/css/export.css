@@ -42,3 +42,9 @@
 .v-exp .ex-sheet:hover { border-color: var(--accent); }
 .v-exp .ex-sheet img { width: 100%; height: auto; display: block; border-radius: 3px; }
 .v-exp .ex-sheet span { font-size: 11px; color: var(--muted); }
+
+/* worker thumbs */
+.v-exp .ex-thumbnails { display: flex; flex-wrap: wrap; gap: 16px; }
+.v-exp .ex-thumbnail { margin: 0; width: min(100%, 320px); }
+.v-exp .ex-thumbnail img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; margin-bottom: 4px; }
+.v-exp .ex-thumbnail figcaption { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; }

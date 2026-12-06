@@ -1527,3 +1527,33 @@ Object.assign(CODE, {
   reader_question: 'Câu hỏi và câu trả lời theo cách người xem hiểu',
   reader_skipped: 'Chưa có nhận xét của người xem lần đầu',
 });
+
+// worker thumbs
+export const THUMBNAIL_LABELS = {
+  whole: 'Ảnh bìa: cả tranh',
+  detail: 'Ảnh bìa: chi tiết',
+  caption: 'Ảnh bìa: có chữ',
+  download4k: 'Tải ảnh 4K',
+  unavailable: 'Chưa có ảnh.',
+  reasons: {
+    caption_missing: 'Chưa đặt chữ cho ảnh bìa.',
+    caption_declined: 'Không chọn được câu phù hợp.',
+    caption_template_missing: 'Chưa có mẫu hướng dẫn viết chữ ảnh bìa.',
+    caption_no_quiet_slot: 'Không có chỗ đặt chữ rõ mà vẫn thấy chi tiết.',
+    caption_title_overlap: 'Chữ trên ảnh bị trùng với tựa video.',
+    caption_length: 'Chữ trên ảnh dài quá giới hạn.',
+    caption_invalid: 'Câu chữ của ảnh bìa sai dạng.',
+    caption_narration_quote: 'Câu chữ trích quá dài từ lời dẫn.',
+    caption_line_unknown: 'Không tìm thấy dòng lời dẫn làm căn cứ.',
+    caption_no_output: 'Agent chưa viết được câu dùng cho ảnh bìa.',
+    narration_not_approved: 'Cần duyệt lời dẫn trước khi viết chữ ảnh bìa.',
+    agent_usable: 'Agent đã chọn chưa chạy được.',
+    spend_not_allowed: 'Chưa cho phép gọi mô hình để viết chữ ảnh bìa.',
+    main_painting_missing: 'Chưa có tệp tranh chính.',
+    main_painting_unreadable: 'Không đọc được tệp tranh chính.',
+    detail_region_missing: 'Chưa có vùng chi tiết của tranh.',
+    detail_crop_impossible: 'Không tìm được khung chi tiết đủ nhỏ và giữ trọn đầu nhân vật.',
+    mark_no_safe_contrast: 'Không có chỗ đặt tên kênh rõ và tránh nhân vật.',
+    jpeg_size_limit: 'Tệp ảnh vượt quá 2 MB.',
+  },
+};

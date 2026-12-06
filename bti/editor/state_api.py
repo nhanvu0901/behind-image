@@ -63,6 +63,7 @@ NEEDS: dict[str, tuple[str, str]] = {
     "history_copy": ("There is no good copy of the storyboard in history/.", "Make a new draft: draft.start."),
     "audio_mix": ("The audio mix the storyboard names is missing.", "Call voice.generate."),
     "timing": ("timing.json is missing.", "Call voice.generate."),
+    "thumbnail_template": ("The thumbnail caption template is missing.", "Install skills/thumbnail/CAPTION.template.md."),
     "no_running_job": ("A job of the same kind is already running for this project; for the agent's work (picks.auto, picks.edit, draft.start, draft.edit) any other agent job of the project counts: the agent's choice of pictures, a prompt-box turn or a draft run one at a time; the two prompt boxes (picks.edit, draft.edit) also wait while an automatic run goes on.",
                        "Wait for it (see `jobs`), or cancel it with the matching *.cancel action."),
     "agent_usable": ("The agent that would run cannot run on this machine (see `agent.reason`).", "Choose another agent: PUT /api/projects/{pid}/agent, GET /api/agents lists them."),
@@ -256,6 +257,15 @@ SPECS: list[Spec] = [
          cost=("machine_time", "about 25 minutes"),
          when="Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts."),
     Spec("export.cancel", "export", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While an export job of the project runs."),
+    Spec("thumbnail.make", "export", "Làm ảnh bìa", "POST", P + "/export/thumbnails/make",
+         cost=("machine_time", "a few seconds"), when="Once the export stands. Makes the painting thumbnails, including a captioned version when its words and placement pass."),
+    Spec("thumbnail.caption", "export", "Viết chữ ảnh bìa", "POST", P + "/export/thumbnails/caption",
+         long_job=True, follow=LONGJOBS, role="script.title", cost=("model", "about one minute"),
+         when="Once the narration is approved and the caption template is available. One agent attempt. Rebuilds the thumbnails when the video has been exported."),
+    Spec("thumbnail.set_caption", "export", "Đặt chữ ảnh bìa", "PUT", P + "/export/thumbnails/caption",
+         when="Set one to three caption words without repeating the video title. Rebuilds the thumbnails when the video has been exported."),
+    Spec("thumbnail.cancel", "export", "Dừng viết chữ ảnh bìa", "POST", "/api/longjobs/{job_id}/cancel",
+         when="While a thumbnail caption job is running."),
     # ---- c6auto: the automatic run (bti/auto_run/): `step` is the step the project is at (the export is the last one, so this is its default)
     Spec("auto.run", "export", "Chạy tự động", "POST", P + "/auto/run", long_job=True, follow=LONGJOBS,
          cost=("machine_time", "the sum of what it may start from where the project stands"),
@@ -291,9 +301,9 @@ BLOCKER_NEED = {"script": "narration_approved", "voice": "voice_done", "picks": 
 ACTIVE_JOB = ("queued", "waiting", "running")
 # what a running job of a kind blocks: the jobs kinds of one family run one at a time
 FAMILY = {"outline": "script", "narration": "script", "voice": "voice", "draft": "draft", "compose": "draft", "export": "export", "picks": "picks", "auto": "auto", "title": "title",      # titlestep: `title`
-          "ending_card": "script"}       # worker endcard
+          "ending_card": "script", "thumbnail_caption": "thumbnail_caption"}       # worker endcard
 CANCEL_ID = {"outline": "outline.cancel", "narration": "narration.cancel", "voice": "voice.cancel", "draft": "draft.cancel",
-             "export": "export.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel", "ending_card": "ending_card.cancel"}
+             "export": "export.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel", "ending_card": "ending_card.cancel", "thumbnail_caption": "thumbnail.cancel"}
 SCRIPT_JOB_KINDS = ("outline", "narration", "ending_card")
 
 
@@ -397,7 +407,7 @@ class Ctx:
     def agent_busy(self, family: str) -> bool:
         """join2: may the agent's work of `family` (`draft` or `picks`) not start now? A job of the same family runs, or an agent job of the other
         family does: a prompt-box turn or a draft (kind `draft`) and the agent's choice of pictures (kind `picks`) run one at a time per project."""
-        return self.busy(family) or self.busy("draft") or self.picks_agent_running or self.busy("title")      # titlestep: the title writer holds the agent too
+        return self.busy(family) or self.busy("draft") or self.picks_agent_running or self.busy("title") or self.busy("thumbnail_caption")
 
     # -- agent
     def agent(self, role: str) -> dict:
@@ -1254,6 +1264,29 @@ def b_export_start(c: Ctx):
     return E(list(dict.fromkeys(needs)), None, advances=c.work("export") != "done")
 
 
+def b_thumbnail_make(c: Ctx):
+    from bti.export.run import read_manifest
+    if c.work("export") == "done" and read_manifest(c.d):
+        return E([], {"actor": "cli:thumbnail"})
+    return None
+
+
+def b_thumbnail_caption(c: Ctx):
+    if not c.narration_ok:
+        return None
+    from bti.thumbnail.job import ROLE, TEMPLATE
+    needs = ([] if TEMPLATE.is_file() else ["thumbnail_template"]) + _model_needs(c, ROLE)
+    if c.agent_busy("thumbnail_caption"):
+        needs.append("no_running_job")
+    return E(needs, {"actor": c.actor(ROLE)})
+
+
+def b_thumbnail_set_caption(c: Ctx):
+    if c.narration_ok or c.work("export") == "done":
+        return E(fill=["text"], template={"text": None, "actor": "cli:thumbnail"})
+    return None
+
+
 def b_export_accept_leftovers(c: Ctx):
     if c.pipeline['value'] != 'visual' or not c.sb_exists or c.sb_corrupt:
         return None
@@ -1413,6 +1446,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "storyboard.put": b_storyboard_put, "storyboard.ops": b_storyboard_ops, "changes.list": b_changes_list, "changes.undo": b_changes_undo,
     "draft.edit": b_draft_edit, "identity.set": b_identity_set,
     "music.auto": b_music_auto, "music.set": b_music_set, "music.clear": b_music_clear,
+    "thumbnail.make": b_thumbnail_make, "thumbnail.caption": b_thumbnail_caption, "thumbnail.set_caption": b_thumbnail_set_caption,
     "export.start": b_export_start, "export.accept_leftovers": b_export_accept_leftovers, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
 }
 CANCELS = set(CANCEL_ID.values())
@@ -1542,6 +1576,9 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     answer = {"project": pid, "pipeline": c.pipeline, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
               "next_actions": build_actions(c), "jobs": jobs, "problems": problems,
               "auto": auto_mod.public(c.auto), "approvals": _try(lambda: approvals_of(c), {g: None for g in auto_mod.GATES})}      # c5cli
+    if any(a["id"] == "thumbnail.make" for a in answer["next_actions"]):
+        from bti.thumbnail.caption import has_caption
+        answer["thumbnail"] = {"caption": _try(lambda: has_caption(d), False)}
     # screenaudit: informational only; never affects readiness or approvals.
     from bti.scorecard.build import load_scorecard
     scorecard = _try(lambda: load_scorecard(d), None)

@@ -46,6 +46,16 @@ def _t(retry: str, fix: str) -> dict:
 HINTS: dict[str, dict] = {
     # leftovers
     "review_leftovers_need_owner": _t("after_fix", "Ask the owner to review the findings and allow export on the project's export page."),
+    # thumbnails
+    "export_not_done": _t("after_fix", "Finish the video export before calling thumbnail.make."),
+    "thumbnail_file_not_found": _t("after_fix", "Read the thumbnail manifest and request a file it lists."),
+    "caption_template_missing": _t("after_fix", "Install the caption template or use thumbnail.set_caption to enter words by hand."),
+    "caption_invalid": _t("after_fix", "Use the caption response format in the task or enter one line with thumbnail.set_caption."),
+    "caption_length": _t("after_fix", "Use one to three words with at most 22 characters."),
+    "caption_title_overlap": _t("after_fix", "Choose caption words that do not appear in the title, including singular and plural forms."),
+    "caption_narration_quote": _t("after_fix", "Use your own caption words or quote at most three words of the narration."),
+    "caption_line_unknown": _t("after_fix", "Cite the IDs of the narration lines that support the caption."),
+    "caption_no_output": _t("later", "Call thumbnail.caption again or enter a caption with thumbnail.set_caption."),
     # --- generic: the codes an error gets when nothing more specific is known (by status), and the shared ones
     "bad_request": _t("after_fix", "Read `detail`, correct the request and send it again."),
     "forbidden": _t("no", "This call is not allowed on this project; read `detail` for the rule."),

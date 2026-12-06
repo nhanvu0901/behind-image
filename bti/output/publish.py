@@ -117,6 +117,11 @@ def purge_content(folder: Path) -> None:
         p = folder / name
         if p.is_dir() and not p.is_symlink():
             shutil.rmtree(p, ignore_errors=True)
+    from bti.thumbnail.render import FILES, MANIFEST
+    thumbs = folder / "thumbnails"
+    if not thumbs.is_symlink():
+        for name in FILES | {MANIFEST}:
+            (thumbs / name).unlink(missing_ok=True)
     fsutil.remove(folder / FINAL_VIDEO)
     fsutil.remove(folder / README_FILE)
 
@@ -227,20 +232,21 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
                 warnings.append(_warning("pictures", e))
         # the contact sheets of the video (they need the video and the storyboard it was made from)
         ex = st_parts.get("export")
+        video_rev = P.export_video_rev(f)
         retry = rewrite or moment in CLEAN_MOMENTS
-        if sheets and ex and not ex.get("out_of_date") and f.export_ok and (rewrite or not ex.get("sheets") or ex.get("sheets_for") != ex.get("rev") or not all((folder / x).exists() for x in ex["sheets"])):
-            if ex.get("sheets_error_for") == ex.get("rev") and not retry:
+        if sheets and ex and not ex.get("out_of_date") and f.export_ok and (rewrite or not ex.get("sheets") or ex.get("sheets_for") != video_rev or not all((folder / x).exists() for x in ex["sheets"])):
+            if ex.get("sheets_error_for") == video_rev and not retry:
                 warnings += [w for w in (prev or {}).get("warnings") or [] if w.get("code") == "output_sheets_failed"]
             else:
                 try:
                     ff = _ffmpeg(tools)
                     names = P.write_contact_sheets(f, folder, ff[0], ff[1])
-                    ex["sheets"], ex["sheets_for"] = names, ex.get("rev")
+                    ex["sheets"], ex["sheets_for"] = names, video_rev
                     ex.pop("sheets_error_for", None)
                     written += names
                 except Exception as e:      # noqa: BLE001 - the video is there; the sheets are a convenience
                     log.warning("output: the contact sheets of %s could not be made", f.pid, exc_info=True)
-                    ex["sheets_error_for"] = ex.get("rev")
+                    ex["sheets_error_for"] = video_rev
                     warnings.append({"code": "output_sheets_failed", "part": "export", "detail": "%s: %s" % (type(e).__name__, str(e)[:200]),
                                      "sentence": "Chưa làm được các tờ ảnh tổng hợp của video (%s). Video vẫn được lưu; thử lại bằng `bti output <dự án>`." % (str(e)[:120] or type(e).__name__)})
         # --- the log
@@ -336,7 +342,7 @@ def _default_busy(pid: str, own_job: str | None) -> Callable[[], dict | None]:
     def busy():
         try:
             from bti.longjob import manager
-            for kind in ("voice", "draft", "picks", "export", "title"):
+            for kind in ("voice", "draft", "picks", "export", "title", "thumbnail_caption"):
                 j = manager.active(pid, kind)
                 if j and j.get("id") != own_job:
                     return j

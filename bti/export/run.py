@@ -266,8 +266,10 @@ def start(project_dir: Path, *, manager=None, tools: render.Tools | None = None,
     keys = part_keys_for(project_dir, inp, specs, settings)
     pdir = cache_dir(project_dir) / "parts"
     reused = sum(1 for s, k in zip(specs, keys) if _part_ready(pdir / plan.part_filename(s, k)))
-    job_parts = build_parts(project_dir, inp, specs, end, tools, settings, part_cls, keys=keys, fallback_reason=fallback_reason)
     mgr = manager or get_manager()
+    auto_running = bool(mgr.active(pid, "auto"))
+    job_parts = build_parts(project_dir, inp, specs, end, tools, settings, part_cls, keys=keys, fallback_reason=fallback_reason,
+                            make_thumbnails=not auto_running)
     try:
         return mgr.start(kind=KIND, pid=pid, project_dir=project_dir, parts=job_parts,
                          meta={"storyboard_rev": inp.rev, "duration": end, "parts": len(specs),
@@ -286,7 +288,7 @@ def _part_cls(part_cls):
 
 
 def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render.Tools, settings: Settings, part_cls=None, *,
-                keys: list[str] | None = None, fallback_reason: str | None = None) -> list:
+                keys: list[str] | None = None, fallback_reason: str | None = None, make_thumbnails: bool = True) -> list:
     """The parts of the job. They share `st`, a dict of what the earlier parts made."""
     if settings.encoder is None:
         encoder, fallback_reason = select_encoder(settings)
@@ -458,6 +460,16 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
             store.write_text_atomic(edir / names["description"], d["description"], 1)
             store.write_text_atomic(edir / names["chapters"], d["chapters"], 1)
             store.write_json_atomic(manifest_path(project_dir), manifest, 1)
+        thumbnails = {}
+        if make_thumbnails:
+            try:
+                from bti.thumbnail.render import render_project
+                from bti.editor.common import save_lock
+                with save_lock(project_dir):
+                    thumbnails["thumbnails"] = render_project(project_dir)
+            except Exception as exc:    # a finished video survives an optional thumbnail failure
+                ctx.log("thumbnails skipped: %s" % exc)
+                thumbnails["thumbnail_error"] = "thumbnail_render_failed"
         try:
             from bti.scorecard import make_for_project
             make_for_project(project_dir, tools=tools, loudness=loud, sheets=True)
@@ -467,7 +479,7 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
         ctx.log(sentence)
         ctx.progress(1.0, sentence)
         return {"report_status": manifest["report_status"], "frames": frames, "duration": manifest["duration"],
-                "parts_total": len(parts_info), "parts_rendered": rendered_n, "parts_reused": reused_n, "sentence": sentence}
+                "parts_total": len(parts_info), "parts_rendered": rendered_n, "parts_reused": reused_n, "sentence": sentence, **thumbnails}
 
     def guard(fn):
         def wrapped(ctx):

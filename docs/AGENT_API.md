@@ -217,6 +217,10 @@ loop:
 | `export.accept_leftovers` | export | `POST /api/projects/{pid}/export/accept-leftovers` | yes |  |  |  | While the visual review is missing or has remaining findings for this storyboard revision. Advances once the export step is open. |
 | `export.start` | export | `POST /api/projects/{pid}/export/start` |  | yes |  | machine_time: about 25 minutes | Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts. |
 | `export.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an export job of the project runs. |
+| `thumbnail.make` | export | `POST /api/projects/{pid}/export/thumbnails/make` |  |  |  | machine_time: a few seconds | Once the export stands. Makes the painting thumbnails, including a captioned version when its words and placement pass. |
+| `thumbnail.caption` | export | `POST /api/projects/{pid}/export/thumbnails/caption` |  | yes | script.title | model: about one minute | Once the narration is approved and the caption template is available. One agent attempt. Rebuilds the thumbnails when the video has been exported. |
+| `thumbnail.set_caption` | export | `PUT /api/projects/{pid}/export/thumbnails/caption` |  |  |  |  | Set one to three caption words without repeating the video title. Rebuilds the thumbnails when the video has been exported. |
+| `thumbnail.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a thumbnail caption job is running. |
 | `auto.run` | export | `POST /api/projects/{pid}/auto/run` |  | yes |  | machine_time: the sum of what it may start from where the project stands | Listed while automatic running is on for the project and no video is exported yet. Ready unless a job of the project runs (an automatic run included). Takes `until` (a step id) and `max_steps`; walks the project forward with the first allowed advancing action of this answer, until it is exported, or stops with a reason (see docs/AGENT_API.md, "Chạy tự động"). `cost` is the sum of what it may start: only the kinds the owner allowed. |
 | `auto.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an automatic run of the project goes on. |
 | `output.build` | export | `POST /api/projects/{pid}/output/build` |  |  |  |  | Listed when the app has an output folder (`output/<artwork key>/`) and the project is not a reference project. Always ready: fills (or refills) the folder from the project as it stands (the video, the readable documents, the log, the index); the body `{"clean": true}` also removes the working folder's caches when the export stands. A project of the same painting as the folder's last project takes it over. |
@@ -254,6 +258,7 @@ loop:
 | `history_copy` | There is no good copy of the storyboard in history/. | Make a new draft: draft.start. |
 | `audio_mix` | The audio mix the storyboard names is missing. | Call voice.generate. |
 | `timing` | timing.json is missing. | Call voice.generate. |
+| `thumbnail_template` | The thumbnail caption template is missing. | Install skills/thumbnail/CAPTION.template.md. |
 | `no_running_job` | A job of the same kind is already running for this project; for the agent's work (picks.auto, picks.edit, draft.start, draft.edit) any other agent job of the project counts: the agent's choice of pictures, a prompt-box turn or a draft run one at a time; the two prompt boxes (picks.edit, draft.edit) also wait while an automatic run goes on. | Wait for it (see `jobs`), or cancel it with the matching *.cancel action. |
 | `agent_usable` | The agent that would run cannot run on this machine (see `agent.reason`). | Choose another agent: PUT /api/projects/{pid}/agent, GET /api/agents lists them. |
 | `suggest_enabled` | Picture suggestions are switched off on this machine. | Use picks.search instead. |
@@ -350,6 +355,13 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `busy` | later | A job of this kind is already running for the project: wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again. |
 | `cancelled` | later | The job was cancelled: start it again to continue; finished parts are kept. |
 | `cannot` | no | The project lacks what this request needs (for example a new painting, or a change of narration or voice): do that step first. |
+| `caption_invalid` | after_fix | Use the caption response format in the task or enter one line with thumbnail.set_caption. |
+| `caption_length` | after_fix | Use one to three words with at most 22 characters. |
+| `caption_line_unknown` | after_fix | Cite the IDs of the narration lines that support the caption. |
+| `caption_narration_quote` | after_fix | Use your own caption words or quote at most three words of the narration. |
+| `caption_no_output` | later | Call thumbnail.caption again or enter a caption with thumbnail.set_caption. |
+| `caption_template_missing` | after_fix | Install the caption template or use thumbnail.set_caption to enter words by hand. |
+| `caption_title_overlap` | after_fix | Choose caption words that do not appear in the title, including singular and plural forms. |
 | `chapter_not_in_outline` | after_fix | Drop the chapter that is not in the outline (POST /api/projects/{pid}/narration/ops with drop_chapter) or regenerate the narration for the approved outline. |
 | `claude_api_key_missing` | after_fix | Ask the owner to put ANTHROPIC_API_KEY in the server .env file, then call again. |
 | `claude_auth` | after_fix | Claude Code is not signed in on the server: the owner must run `claude auth login` there, then call again. |
@@ -396,6 +408,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `ending_too_long` | after_fix | Keep the answer and close together to 90 to 140 words. |
 | `escalate` | after_fix | This request needs a closer look at the picture, more than the chosen scope or a picture the project does not have: on step 5 call again with mode deep, on step 4 search for the picture by hand. |
 | `export_file_not_found` | no | Use a file name listed by GET /api/projects/{pid}/export (`files`). |
+| `export_not_done` | after_fix | Finish the video export before calling thumbnail.make. |
 | `fact_on_do_not_use_all` | after_fix | Find a permitted source for the fact or remove the fact from the chapter. |
 | `fact_untold` | after_fix | Tell the listed fact in a beat of that chapter that cites it (the thing with what it is or meant), or remove it from the chapter's FACTS. |
 | `file_too_large` | after_fix | Send a file of a supported kind (jpg, jpeg, png, webp, mp4, webm, mov or m4v) of at most 80 MB. |
@@ -587,6 +600,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `technique_unavailable` | after_fix | Use a technique the engine can draw (engine.available is true in the registry). |
 | `template_missing` | no | The draft task template is missing from this installation: restore skills/storyboard_draft/TASK.template.md. |
 | `thumbnail_failed` | no | No thumbnail can be made of this file: use the file itself. |
+| `thumbnail_file_not_found` | after_fix | Read the thumbnail manifest and request a file it lists. |
 | `tighten_nothing_to_do` | no | Every region on the main painting is already tight (or there are no regions to tighten). |
 | `timing_corrupt` | after_fix | Make the voice again (POST /api/projects/{pid}/voice/generate): timing.json cannot be read. |
 | `timing_missing` | after_fix | Make the voice first (POST /api/projects/{pid}/voice/generate): timing.json is missing. |

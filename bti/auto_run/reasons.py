@@ -34,7 +34,7 @@ GATE_NAME = {"outline": "dàn ý", "narration": "lời dẫn", "picks": "chọn 
 GATE_ACTION = {"outline": "outline.approve", "narration": "narration.approve", "picks": "picks.approve", "storyboard": "storyboard.approve", "leftovers": "export.accept_leftovers"}
 KIND_VI = {"model": "để agent làm việc (gọi mô hình)", "machine_time": "chiếm máy chủ rất lâu", "paid": "tốn tiền"}
 JOB_KIND_VI = {"outline": "dàn ý", "narration": "lời dẫn", "voice": "giọng đọc", "draft": "dựng hình hoặc sửa bằng lời", "export": "xuất video", "picks": "chọn hình",
-               "preview": "xem thử", "title": "viết tựa video", "ending_card": "làm thẻ kết"}      # titlestep: `title`; worker endcard: `ending_card`
+               "preview": "xem thử", "title": "viết tựa video", "ending_card": "làm thẻ kết", "thumbnail_caption": "viết chữ ảnh bìa"}      # titlestep: `title`; worker endcard: `ending_card`
 
 # what a gate refusal means for the owner (the codes of the four approval routes that report a problem with the document)
 REFUSAL_VI = {
@@ -78,6 +78,7 @@ NEED_VI = {
     "draft_proposal": "bản nháp dựng xong",
     "storyboard_fits_voice": "bạn bấm \"Khớp lại với giọng đọc\" (thẻ chương, tên kênh và điểm cuối đang lệch so với giọng đọc mới)",
     "auto_enabled": "bạn bật \"Cho agent tự chạy dự án này\"",
+    "thumbnail_template": "máy chủ có mẫu hướng dẫn viết chữ ảnh bìa",
     "title_done": "tựa video được viết xong (hoặc bạn đặt tựa video)",      # titlestep
 }
 

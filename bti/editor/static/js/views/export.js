@@ -4,7 +4,7 @@
 // until CORE merges them (docs/qa/BUILD_export.md, "Needs another agent").
 import { api } from '../api.js';
 import { describeError, isVietnamese, STAGE_CODES } from '../errmsg.js';
-import { EXPORT_LABELS, MUSIC_LABELS, SCORECARD_LABELS, LEFTOVERS_LABELS } from '../labels.js';
+import { EXPORT_LABELS, MUSIC_LABELS, SCORECARD_LABELS, LEFTOVERS_LABELS, THUMBNAIL_LABELS } from '../labels.js';
 import { musicRows } from '../musiclogic.js';
 import { scorecardRows, scorecardSummaryText, formatClock } from '../scorecardlogic.js';
 import { h, kids, toast, errorToast, errorInto, detailFold, confirmDialog } from '../util.js';
@@ -198,7 +198,7 @@ function paint() {
   root.replaceChildren(...kids(
     h('h1', { text: '6. Xuất video' }),
     h('div', { class: 'ex-sub muted', text: 'Dựng bản cuối từ storyboard đã duyệt và giọng đọc: video MP4, mô tả và mục lục.' }),
-    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), scorecardBox()));
+    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), thumbnailsBox(d.thumbnails), scorecardBox()));
   paintJob();
 }
 
@@ -337,6 +337,23 @@ function resultBox(d) {
         h('a', { class: 'lnk', href: api.url(f.url) + '?download=1', text: 'Tải về' }))))));
 }
 
+function thumbnailsBox(data) {
+  if (!data?.variants) return null;
+  const labels = THUMBNAIL_LABELS;
+  return h('div', { class: 'box ex-thumbnails' }, ['whole', 'detail', 'caption'].map((key) => {
+    const row = data.variants[key];
+    const url = data.images?.[row?.file];
+    const large = data.images?.[row?.file_4k];
+    const preview = url ? h('a', { href: api.url(url) + '?download=1', download: row.file },
+      h('img', { src: api.url(url) + '?v=' + encodeURIComponent(row.sha256 ?? ''),
+        alt: labels[key], loading: 'lazy', width: 320, height: 180 })) : null;
+    return h('figure', { class: 'ex-thumbnail' }, preview,
+      h('figcaption', null, h('span', { text: labels[key] }),
+        large ? h('a', { href: api.url(large) + '?download=1', download: row.file_4k, text: labels.download4k }) : null),
+      url ? null : h('div', { class: 'muted', text: labels.reasons[row?.reason] || labels.unavailable }));
+  }));
+}
+
 function scorecardBox() {
   const data = S.scorecard;
   if (!data) return null;
@@ -391,7 +408,18 @@ export async function mount(host, ctx) {
     check: async () => {
       const list = await api.get(`${P()}/longjobs?kind=export`);
       const what = seen(list);
-      if (!what || !S || isActive(S.job)) return;
+      if (!S || isActive(S.job)) return;
+      if (!what) {
+        if (S.data?.state === 'done') {
+          const view = S;
+          const thumbnails = await api.get(`${P()}/export/thumbnails`);
+          if (view === S && JSON.stringify(thumbnails) !== JSON.stringify(S.data?.thumbnails)) {
+            S.data.thumbnails = thumbnails;
+            paint();
+          }
+        }
+        return;
+      }
       const act = (Array.isArray(list) ? list : list?.items || list?.jobs || []).find(isActive);
       if (act) { S.job = act; S.last = null; }
       await load(); shell?.refreshPipeline?.();                                                 // a job runs, or ran and ended, elsewhere
