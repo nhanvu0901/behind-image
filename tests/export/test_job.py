@@ -44,6 +44,21 @@ def test_the_mux_command_has_no_video_filter_or_subtitle_track(patch_run, projec
     assert mux[mux.index("-c:v") + 1] == "copy"
 
 
+def test_export_record_warns_when_a_chapter_title_cannot_fit(patch_run, project, settings):
+    path = project / "storyboard.json"
+    sb = json.loads(path.read_text(encoding="utf-8"))
+    mark = next(shot for shot in sb["shots"] if shot["technique"] == "X-CARD-01")
+    mark.update(technique="ID-MARK-01", slots={"image": {"asset": "A"}}, params={"title": "W" * 120})
+    path.write_text(json.dumps(sb), encoding="utf-8")
+    approve(project)
+
+    job = run.start(project, settings=settings)
+    assert job["state"] == "done", job.get("error")
+    assert run.read_manifest(project)["render_warnings"] == [
+        {"code": "identity_text_does_not_fit", "shot": mark["id"], "technique": "ID-MARK-01", "field": "title"}
+    ]
+
+
 def test_resume_renders_only_the_missing_parts(patch_run, project, settings, manager, fake_tools):
     specs = specs_of(project, settings)
     assert len(specs) >= 3

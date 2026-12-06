@@ -320,7 +320,7 @@ def build(inp: DraftInputs, *, root: Path | None = None, python: str | None = No
     _json(root / "inputs" / "compile_input.json", {
         "schema": "bti.draft.input/1", "title": inp.title, "style": inp.style, "timing": inp.timing, "picks": picks, "current": current,
         "scope": inp.scope, "edit_shots": sorted(scope_ids) if scope_ids is not None else None, "reserved_ids": inp.reserved_ids,
-        "mode": mode})
+        "mode": mode, "artwork": inp.artwork})
     _json(root / "picks.json", picks)                        # the viewer checks that read the kinds of the lines (`bti.engine.viewchecks`) look for picks.json beside the storyboard's project folder
 
     cmds = _wrappers(root, python, repo)
@@ -393,7 +393,8 @@ def load_workspace(root: Path) -> tuple[DraftInputs, dict]:
         raise DraftError("workspace_invalid", "%s is not a draft workspace (inputs/compile_input.json is missing or unreadable)" % root.name)
     inp = DraftInputs(timing=d["timing"], picks=d["picks"], current=d.get("current"), title=d.get("title") or "", style=d.get("style") or "gae",
                       audio=None, project_dir=root, scope=d.get("scope"), reserved_ids=list(d.get("reserved_ids") or []),
-                      edit_shots=set(d["edit_shots"]) if d.get("edit_shots") is not None else None, timing_file="timing.json")
+                      edit_shots=set(d["edit_shots"]) if d.get("edit_shots") is not None else None, timing_file="timing.json",
+                      artwork=d.get("artwork") or {})
     return inp, d
 
 

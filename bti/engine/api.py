@@ -132,6 +132,31 @@ class Project:
         sb = storyboard if storyboard is not None else self.storyboard()
         return SB.resolve(sb, self._timing_for(sb), self._bundle_for(sb))
 
+    def identity_text_warnings(self, storyboard: dict) -> list[dict]:
+        """Run the renderer's identity text layout without drawing any frames."""
+        base_ids = {"ID-BRAND-04", "ID-MARK-01", "ID-MARK-02"}
+        overlay_ids = {"ID-LABEL-01", "ID-OPEN-02"}
+        indices = [i for i, shot in enumerate(storyboard["shots"])
+                   if shot["technique"] in base_ids or any(o["technique"] in overlay_ids for o in shot.get("overlays") or [])]
+        if not indices:
+            return []
+        timing, bundle = self._timing_for(storyboard), self._bundle_for(storyboard)
+        resolved = SB.resolve(storyboard, timing, bundle)
+        shots = []
+        for i in indices:
+            shot = resolved["shots"][i]
+            shots.append({**shot, "transition_in": None, "overlays": [
+                o for o in shot.get("overlays") or [] if o["technique"] in overlay_ids]})
+        scene = Scene(self.dir, {**resolved, "shots": shots}, timing, bundle)
+        warnings = []
+        for compiled in scene.shots:
+            items = [(compiled.base, {})] + [(r, {"overlay": r.ov["id"]}) for _, r in compiled.overlays]
+            for renderer, location in items:
+                for field in getattr(renderer, "unfitted_text", ()):
+                    warnings.append({"code": "identity_text_does_not_fit", "shot": compiled.shot["id"],
+                                     "technique": renderer.tid, "field": field, **location})
+        return warnings
+
     def _bundle_for(self, sb) -> R.StyleBundle:
         style = sb.get("style", "gae") if isinstance(sb, dict) else "gae"
         return R.load_bundle(style)

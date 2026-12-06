@@ -63,8 +63,6 @@ def compose_project(project: Path, body: dict | None = None, *, visual_edit: tup
             doc["audio"] = "audio/mix.m4a"
         elif current and current.get("audio"):
             doc["audio"] = current["audio"]
-        if current and current.get("title"):
-            doc["title"] = current["title"]
         doc["approvals"] = {**((current or {}).get("approvals") or {}), "storyboard": None}
         issues = storyboard.validate(doc, Timing(timing), registry.load_bundle(style), project)
         if any(i["level"] == "error" for i in issues):

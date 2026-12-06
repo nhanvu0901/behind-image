@@ -8,6 +8,7 @@ import re
 
 from bti import identity
 from bti.identity.apply import opening_strip_floor
+from bti.identity.artwork import project_artwork, write_artwork
 from bti.style_defaults import DEFAULT_STYLE, POINTER_SHOWN_MIN_S
 from bti.engine.camera_motion import turned_back
 from bti.draft.camera import (
@@ -1964,14 +1965,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
            "assets": assets, "shots": shots, "end": {"t": timing["duration"]}, "compose_notes": notes,
            "made_from": {"visual": canon_hash(visual), "timing": canon_hash(timing), "style": canon_hash(config)}}
     if isinstance(current, dict):
-        for field in ("project", "title", "audio", "timing", "approvals", "identity"):
+        for field in ("project", "title", "audio", "timing", "approvals", "identity", "meta"):
             if field in current:
                 doc[field] = deepcopy(current[field])
+    write_artwork(doc, project_artwork(project_dir))
     if cfg:
         doc, _ = identity.apply_identity(doc, selected, bundle.style, tm,
                                          {"main_asset": main, "picks": picks, "visual": visual,
-                                          "opening_strip_floor": label_until,
-                                          "title": (current or {}).get("title") or assets[main].get("title"), "artist": assets[main].get("artist"), "year": assets[main].get("year")}, defaults=bundle.param_defaults)
+                                          "opening_strip_floor": label_until}, defaults=bundle.param_defaults)
     from bti.compose.text_guard import text_fields, has_vietnamese
     for index, shot in enumerate(doc["shots"]):
         if shot.get("technique") == "MAP-01" and any(has_vietnamese(place.get("name", "")) for place in shot.get("params", {}).get("places", [])):

@@ -7,6 +7,7 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
+from bti.identity.artwork import asset_title
 from bti.picks.auto import images
 
 REPO = Path(__file__).resolve().parents[2]
@@ -88,7 +89,9 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
         thumbnail = f'images/region_{index}.jpg'
         images.crop(p.file, region['box'], root / thumbnail, 640)
         regions[name] = {'box': region['box'], 'label': region['label'], 'thumbnail': thumbnail}
-    _json(root / 'inputs/painting.json', {'key': p.key, 'title': p.title, 'artist': p.artist, 'year': p.year,
+    ident = inp.identity
+    title = ident.get('title') or asset_title({'title': p.title, 'artist': p.artist, 'year': p.year})
+    _json(root / 'inputs/painting.json', {'key': p.key, 'title': title, 'artist': ident.get('artist') or p.artist, 'year': ident.get('year') or p.year,
           'source_size': [sw, sh], 'image': 'images/main.jpg', 'image_size': [cw, ch], 'large': 'inputs/main_large.jpg',
           'regions': regions})
     write_catalogue(root, inp.pdir, inp.picks)

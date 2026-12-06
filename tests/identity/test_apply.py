@@ -394,6 +394,19 @@ def test_the_words_of_an_earlier_application_are_kept_not_taken_from_the_project
     assert next(o for o in back["shots"][0]["overlays"] if o["technique"] == "ID-LABEL-01")["params"] == {"title": "An Owner's Title", "artist_year": "Jan van Eyck, 1435"}
 
 
+@pytest.mark.parametrize(("file_title", "expected"), [
+    ("JAN VAN EYCK - The Arnolfini Portrait (1434)", "The Arnolfini Portrait"),
+    ("Another Artist - The Arnolfini Portrait (1435)", "Another Artist - The Arnolfini Portrait (1435)"),
+])
+def test_last_resort_asset_title_strips_only_matching_credit(sb, style, timing, file_title, expected):
+    sb.pop("title", None)
+    sb["shots"] = [s for s in sb["shots"] if s["id"] != TITLE_ID]
+    sb["assets"]["arnolfini_portrait"].update(title=file_title, artist="Jan van Eyck", year=1434)
+    out, _ = raking(sb, style, timing, {"main_asset": "arnolfini_portrait"})
+    label = next(o for o in out["shots"][0]["overlays"] if o["technique"] == "ID-LABEL-01")
+    assert label["params"]["title"] == expected
+
+
 def test_a_capitals_artist_that_the_project_does_not_know_gets_name_case(sb, style, timing):
     by_id(sb, TITLE_ID)["params"].update(artist="LEONARDO DA VINCI", year="C. 1503")
     out, _ = dim(sb, style, timing)

@@ -308,6 +308,11 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
         ctx.progress(0.1)
         if fallback_reason:
             ctx.log(f"Dùng x264 vì {fallback_reason}")
+        from bti.engine.api import open_project
+        st["render_warnings"] = open_project(project_dir).identity_text_warnings(inp.storyboard)
+        for warning in st["render_warnings"]:
+            item = warning.get("overlay", warning["shot"])
+            ctx.log("Không đủ chỗ để hiện chữ ở %s (%s, %s)." % (item, warning["technique"], warning["field"]))
         from bti.title import chosen_text                  # titlestep: the first line of the description is the video's title
         d = describe.build_description(inp.storyboard, inp.timing, inp.project_meta, duration=end, titles=describe.library_titles(), video_title=chosen_text(project_dir))
         if inp.music and inp.music["credits"]:
@@ -444,6 +449,8 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
                     "parts": parts_info, "parts_total": len(parts_info), "parts_rendered": rendered_n, "parts_reused": reused_n,
                     "files": names, "report": card, "report_status": check.worst(card), "loudness": loud,
                     "credits": d["credits"], "notes": d["notes"], "created": store.now_iso(), "seconds": round(time.time() - st["t0"], 1)}
+        if st["render_warnings"]:
+            manifest["render_warnings"] = st["render_warnings"]
         if inp.music is not None:
             manifest["music_sig"] = inp.music["signature"]
         if "encoder_fallback" in st:
