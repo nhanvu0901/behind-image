@@ -54,7 +54,7 @@ BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
 - Count the softeners (probably, could, may, might, seems, perhaps). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
 - Search for lean, tip, weigh, scale, evidence, verdict and "in our view". None may remain.
 - Every "I" sentence says a fact marked view, cited in its >> line, and is no surer than that fact. Read the opinions in a row: about half are "I", and no opening comes more than three times.
-- Count the words of the answer and the close together: 70 to 100. Read the question, then the last sentence: it is about the subject of the question as a whole.
+- Count the words of the answer and the close together: 90 to 140. Read the close alone: no sentence in it only describes what the picture shows, and the things of its turn back can all be seen in one wide view. Read the question, then the last sentence: it is about the subject of the question as a whole.
 - No sentence, image or phrase of yours appears twice anywhere in the script, and no phrase of these instructions is spoken.
 
 {{NOTES}}
