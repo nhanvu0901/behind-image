@@ -193,12 +193,15 @@ def test_edit_rejects_visual_script_from_old_narration_and_cleans_stale_picks_on
     assert 'b0130' not in doc.load(pdir)['beats']
 
 
-def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize('outside_issue', [None, 'inherited', 'introduced'])
+def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch, outside_issue):
     from bti.compose import api
     from bti.draft.guard import Guard
     from bti.picks import context, doc
     from bti.picks.auto import session
+    from bti.scorecard import build
     from bti.visual import edit, store
+    from bti.editor.state_api import visual_errors
 
     root = tmp_path / 'projects'
     root.mkdir()
@@ -213,9 +216,20 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
             beats.append({'id': line['id'], 'w0': start, 'w1': len(words)})
             moments.append({'id': f'm{len(moments)}', 'line': line['id'], 'w0': start, 'w1': len(words),
                             'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'})
-    (pdir / 'timing.json').write_text(json.dumps({'words': words, 'beats': beats}), encoding='utf-8')
     visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'},
               'cast': [], 'wanted': [], 'moments': moments}
+    if outside_issue:
+        picks = doc.load(pdir)
+        picks['assets']['A']['regions']['HEAD'] = {'x': 550, 'y': 280, 'rx': 30, 'ry': 35, 'label': 'Head'}
+        with doc.Held(pdir):
+            doc.save(pdir, picks)
+        words[0]['w'] = 'Head'
+        if outside_issue == 'inherited':
+            visual['cast'] = [{'id': 'sitter', 'kind': 'person', 'name': 'Sitter', 'also': [],
+                               'strip': False, 'sub': '', 'shown_by': [{'region': 'HEAD'}]}]
+        moments[0]['say'] = [{'point': [{'region': 'HEAD', 'word': 0}]}]
+    timing = {'words': words, 'beats': beats, 'duration': words[-1]['e']}
+    (pdir / 'timing.json').write_text(json.dumps(timing), encoding='utf-8')
     store.save(pdir, visual, base_rev=None, compose=False)
 
     class Agent:
@@ -225,18 +239,42 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
             (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
             assert check(1)
             region_file = ws / 'out/regions.json'
-            region_file.write_text(json.dumps({'HARROWING': {'box': [0.5, 0.3, 0.6, 0.4], 'what': 'Harrowing roundel'}}), encoding='utf-8')
-            assert check(2) is None
-            return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
+            main = doc.load(pdir)['assets']['A']
+            width, height = main['width'], main['height']
+            box = [520 / width, 245 / height, 580 / width, 315 / height]
+            region_file.write_text(json.dumps({'HARROWING': {'box': box, 'what': 'Harrowing roundel'}}), encoding='utf-8')
+            (ws / 'out/cannot_fix.json').write_text('{"items": []}', encoding='utf-8')
+            if outside_issue == 'introduced':
+                edited['cast'].append({'id': 'sitter', 'kind': 'person', 'name': 'Sitter', 'also': [],
+                                       'strip': False, 'sub': '', 'shown_by': [{'region': 'HARROWING'}]})
+                (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
+                follow_up = check(2)
+                assert follow_up and 'm0 is outside the edit scope' in follow_up
+                assert 'HARROWING added to shown_by of sitter makes HEAD count as part of a person' in follow_up
+                assert 'Revise the edit' in follow_up
+                edited['cast'].clear()
+                (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
+            assert check(3) is None
+            return SimpleNamespace(status='ok', steps=3, turns=3, repairs=2, elapsed=0)
 
     monkeypatch.setattr(session, 'agent_module', lambda _: Agent())
-    composed = []
-    monkeypatch.setattr(api, 'compose_project', lambda folder: composed.append(folder) or {})
+    monkeypatch.setattr(build, 'make_for_project', lambda *_: None)
     ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *_: None, run_process=None)
-    edit.run_edit(pdir.name, pdir, 'Show the Harrowing roundel', {'moments': ['m1']}, model='fake', ctx=ctx,
-                  repair_regions=True, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
-                  python=sys.executable)
+    result = edit.run_edit(pdir.name, pdir, 'Show the Harrowing roundel', {'moments': ['m1']}, model='fake', ctx=ctx,
+                           repair_regions=True, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
+                           python=sys.executable)
     picks = doc.load(pdir)
     assert picks['assets'][picks['main_asset']]['regions']['HARROWING']['label'] == 'Harrowing roundel'
-    assert store.load(pdir)['moments'][1]['show'] == {'region': 'HARROWING'}
-    assert composed == [pdir]
+    saved = store.load(pdir)
+    assert saved['moments'][1]['show'] == {'region': 'HARROWING'}
+    assert saved['moments'][0] == moments[0]
+    assert (pdir / 'storyboard.json').is_file()
+    if outside_issue == 'inherited':
+        assert [(i['rule'], i['moment']) for i in result['issues']] == [('V8', 'm0')]
+        with pytest.raises(api.ApiError) as exc:
+            api.compose_project(pdir)
+        assert exc.value.extra['code'] == 'validation_failed'
+        assert [(i['rule'], i['moment']) for i in exc.value.extra['issues']] == [('V8', 'm0')]
+    else:
+        assert not result['issues']
+        assert not visual_errors(pdir)

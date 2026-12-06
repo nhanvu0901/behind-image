@@ -79,7 +79,7 @@ def reject_issues(issues: list[dict], *, extra: dict | None = None, agent_error:
     )
 
 
-def run_check(root: Path, *, mark_scope: set[str] | None = None) -> dict:
+def run_check(root: Path, *, edit_scope: tuple[dict, list[str]] | None = None) -> dict:
     root = Path(root)
     try:
         context = root / 'inputs/context.json'
@@ -134,17 +134,21 @@ def run_check(root: Path, *, mark_scope: set[str] | None = None) -> dict:
         doc = json.loads((root / 'out/visual.json').read_text(encoding='utf-8'))
         timing = json.loads((root / 'inputs/timing.json').read_text(encoding='utf-8'))
         picks = json.loads((root / 'inputs/picks.json').read_text(encoding='utf-8'))
+        input_picks = picks
         regions = read_plan_regions(root)
-        if regions or (context_data.get('agent_regions') and 'repair_regions' not in context_data):
+        editing = 'repair_regions' in context_data
+        if regions or (context_data.get('agent_regions') and not editing):
             from bti.picks.doc import MAX_REGIONS
-            from bti.picks.auto.write import region_ops
+            from bti.picks.auto.write import final_regions, region_ops
+            from bti.visual.repair import stored_region
 
             main_key = picks['main_asset']
             main = picks['assets'][main_key]
             existing = main.get('regions') or {}
-            if 'repair_regions' in context_data:
+            if editing:
                 if existing.keys() & regions.keys():
                     raise ValueError('Use a new region name; regions already on the painting cannot be changed in a repair.')
+                regions, _ = final_regions({'regions': regions}, {})
                 removable = set()
             else:
                 timing_lines = {b.get('id') for b in (timing.get('beats') or []) if isinstance(b, dict) and isinstance(b.get('id'), str)}
@@ -158,18 +162,25 @@ def run_check(root: Path, *, mark_scope: set[str] | None = None) -> dict:
             new = len(regions.keys() - surviving.keys())
             if kept + new > MAX_REGIONS:
                 raise ValueError(f'{kept} kept regions + {new} new regions exceeds {MAX_REGIONS}; reuse existing regions.')
-            main['regions'] = surviving
+            main = {**main, 'regions': surviving}
+            picks = {**picks, 'assets': {**picks['assets'], main_key: main}}
             if regions:
                 additions, names, _ = region_ops(main_key, main, regions, int(main['width']), int(main['height']))
                 for name, final_name in names.items():
                     if final_name != name:
                         raise ValueError(f'{name}: use a free region name and a box inside the painted area.')
-                surviving.update((op['region'], op) for op in additions)
+                surviving.update((op['region'], stored_region(op)) for op in additions)
         facts_file = root / 'inputs/facts.json'
         facts = json.loads(facts_file.read_text(encoding='utf-8')) if facts_file.is_file() else None
         sources = root / 'inputs/sources.md'
-        issues = validate(doc, timing, picks, style=context_data.get('style'), facts=facts,
-                          sources=sources.read_text(encoding='utf-8') if sources.is_file() else '', mark_scope=mark_scope)
+        validation = {'timing': timing, 'style': context_data.get('style'), 'facts': facts,
+                      'sources': sources.read_text(encoding='utf-8') if sources.is_file() else ''}
+        if edit_scope is None:
+            issues = validate(doc, picks=picks, **validation)
+        else:
+            from bti.visual.edit import validate_edit
+            before, ids = edit_scope
+            issues = validate_edit(before, doc, ids, input_picks=input_picks, picks=picks, **validation)
         if context_data.get('made_from') and doc.get('made_from') != context_data['made_from']:
             issues.append({'rule': 'shape', 'moment': None, 'message': 'Copy made_from from inputs/context.json.'})
     except (OSError, ValueError, TypeError, KeyError) as e:

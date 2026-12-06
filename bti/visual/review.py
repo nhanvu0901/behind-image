@@ -110,6 +110,8 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
             edit_notes.append({'round': rounds, 'note': result['cannot_fix_note']})
         edit_notes.extend({'round': rounds, 'moment': item['moment'], 'note': item['note']}
                           for item in result.get('kept_pictures', []))
+        edit_notes.extend({'round': rounds, 'moment': issue['moment'], 'note': issue['message']}
+                          for issue in result.get('issues', []) if issue.get('outside_scope'))
         cannot_fix.extend({**item, 'round': rounds} for item in result.get('cannot_fix', []) if isinstance(item, dict))
         missing = result.get('missing') or {}
         previous = current
@@ -762,7 +764,7 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
             changed_moments = set(changes) if not inputs_changed else set(ids)
             changed.extend(r['id'] for r in current_rows() if changed_moments.intersection(r['moments']))
         return {'changed': changed, 'changes': changes, 'missing': result.get('missing_moments', {}),
-                'kept_pictures': result.get('kept_pictures', []),
+                'kept_pictures': result.get('kept_pictures', []), 'issues': result.get('issues', []),
                 'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
     result = review_and_repair(current_rows, review_shots, edit_moments, previous_report=previous, evidence_run_id=root.name)
     snapshot = {key: result.pop(key) for key in ('shot_order', 'shot_fingerprints')}

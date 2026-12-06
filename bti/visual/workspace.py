@@ -54,7 +54,7 @@ def render_instruction(text: str, style: str) -> str:
     windows = sys.platform == 'win32'
     return (render_plan(text, style)
             .replace('{{CHECK_CMD}}', '.\\check.cmd' if windows else './check')
-            .replace('{{CROP_CMD}}', '.\\crop.cmd' if windows else './crop'))
+            .replace('{{CROP_CMD}}', './crop.cmd' if windows else './crop'))
 
 
 def write_catalogue(root: Path, pdir: Path, picks: dict) -> None:
@@ -103,11 +103,12 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
                 start = i + 1
     timing_beats = {b['id']: b for b in timing['beats']}
     _json(root / 'inputs/narration.json', {'lines': [{'id': b['id'], 'text': b['text'], 'w0': timing_beats[b['id']]['w0'], 'w1': timing_beats[b['id']]['w1']} for b in inp.beats], 'sentences': sentences})
-    from .helpers import timing_with_chapter_roles
-    _json(root / 'inputs/timing.json', timing_with_chapter_roles(timing, inp.pdir))
+    validation = project_validation_inputs(
+        inp.pdir, timing, evidence={'facts': inp.facts, 'sources': source_text(inp.pdir) if sources is None else sources})
+    _json(root / 'inputs/timing.json', validation['timing'])
     _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']})
-    _json(root / 'inputs/facts.json', inp.facts)
-    (root / 'inputs/sources.md').write_text(source_text(inp.pdir) if sources is None else sources, encoding='utf-8')
+    _json(root / 'inputs/facts.json', validation['facts'])
+    (root / 'inputs/sources.md').write_text(validation['sources'], encoding='utf-8')
     _json(root / 'inputs/dossier.json', {'identity': inp.identity, 'details': inp.details})
     from .checkpoint import hashes
     made_from = hashes(inp.pdir, timing, inp.narration_rev)

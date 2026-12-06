@@ -56,6 +56,146 @@ def test_edit_workspace_carries_script_scope_and_instruction(tmp_path):
     assert 'crop' in plan and 'check' in plan
 
 
+def test_edit_exposes_and_runs_the_plan_crop(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from bti.picks.auto.session import allow_rules
+    from bti.visual.edit import build_workspace
+    from bti.visual.workspace import build_plan
+
+    image = Path(__file__).parent / 'fixtures/landscape/media/painting.png'
+    painting = SimpleNamespace(key='A', file=image, title='T', artist='A', year='', regions={})
+    inp = SimpleNamespace(pdir=tmp_path, painting=painting, facts={}, identity={}, details=[],
+                          picks={'main_asset': 'A', 'assets': {'A': {'file': str(image)}}},
+                          narration_rev='rev', beats=[])
+    timing = {'words': [], 'beats': []}
+    plan = build_plan(inp, timing, root=tmp_path / 'plan')
+    edit = build_workspace(inp, timing, {}, [], 'Show a detail', root=tmp_path / 'edit')
+    windows = sys.platform == 'win32'
+    helper = 'crop.cmd' if windows else 'crop'
+    command = f'./{helper}'
+    assert f'{command} --box' in (edit / 'TASK.md').read_text(encoding='utf-8')
+    assert f'Bash({command} --box * -o look/*)' in allow_rules(windows=windows)
+    assert (edit / helper).read_bytes() == (plan / helper).read_bytes()
+    args = [str(edit / helper), '--box', '0.1,0.1,0.5,0.5', '-o', 'look/detail.jpg']
+    result = subprocess.run(['cmd', '/c', *args] if windows else args, cwd=edit, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (edit / 'look/detail.jpg').is_file()
+
+
+def _signature_edit(tmp_path, *, old_issue=False, overlap=True, ids=('m2',)):
+    import json
+
+    from bti.visual.workspace import project_validation_inputs
+
+    words = ['The', 'signature', 'is', 'here.', 'The', 'carving', 'is', 'small.', 'Here', 'is', 'the', 'painting.']
+    beats = [{'id': f'b{i}', 'w0': start, 'w1': start + 4} for i, start in enumerate(range(0, 12, 4), 1)]
+    timing = {'words': [{'w': word, 's': i, 'e': i + 1} for i, word in enumerate(words)], 'beats': beats}
+    validation = project_validation_inputs(tmp_path, timing)
+    signature = {'x': 1920, 'y': 1156, 'rx': 461, 'ry': 210, 'label': 'Signature'}
+    couple = {'x': 1884, 'y': 1491, 'rx': 1528, 'ry': 947, 'label': 'Couple',
+              'tight': True, 'rough': [307, 316, 3609, 3362]}
+    picks = {'main_asset': 'A', 'assets': {'A': {'width': 3840, 'height': 5253,
+              'regions': {'SIGNATURE': signature, 'COUPLE': couple}}}}
+    couple_cast = {'id': 'couple', 'kind': 'person', 'name': 'The couple', 'also': [],
+                   'strip': False, 'sub': '', 'shown_by': [{'region': 'COUPLE'}]}
+    saint_cast = {'id': 'saint', 'kind': 'person', 'name': 'Saint', 'also': [],
+                  'strip': False, 'sub': '', 'shown_by': [{'region': 'SAINT_BRUSH'}]}
+    before = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'},
+              'cast': [couple_cast], 'wanted': [], 'moments': [
+                  {'id': f'm{i}', 'line': b['id'], 'w0': b['w0'], 'w1': b['w1'], 'about': None,
+                   'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Whole view.'}
+                  for i, b in enumerate(beats, 1)]}
+    before['moments'][0]['say'] = [{'point': [{'region': 'SIGNATURE', 'word': 1}]}]
+    after = copy.deepcopy(before)
+    after['cast'].append(saint_cast)
+    after['moments'][1].update(show={'region': 'SAINT_BRUSH'}, about='saint')
+    regions = {'SAINT_BRUSH': {'box': [.42, .172, .70, .292] if overlap else [.42, .5, .70, .62],
+                               'what': 'Saint and brush'}}
+    if old_issue:
+        before['cast'].append(saint_cast)
+        picks['assets']['A']['regions']['SAINT_BRUSH'] = {'x': 2150, 'y': 1219, 'rx': 538, 'ry': 315,
+                                                       'label': 'Saint and brush'}
+        regions = {}
+    elif not overlap:
+        # The writer uses the fractional box, even when an extra tight box is supplied.
+        regions['SAINT_BRUSH'].update(tight=True, stored_box=[1612, 904, 2688, 1534])
+    (tmp_path / 'inputs').mkdir()
+    (tmp_path / 'out').mkdir()
+    files = {'inputs/visual.json': before, 'inputs/picks.json': picks,
+             'inputs/timing.json': validation['timing'], 'inputs/facts.json': validation['facts'],
+             'inputs/scope.json': ids, 'inputs/context.json': {'repair_regions': True},
+             'out/visual.json': after, 'out/regions.json': regions}
+    for path, value in files.items():
+        (tmp_path / path).write_text(json.dumps(value), encoding='utf-8')
+    (tmp_path / 'inputs/sources.md').write_text(validation['sources'], encoding='utf-8')
+    return before, after, picks, validation
+
+
+def test_edit_accepts_same_moment_as_final_check_using_stored_region_geometry(tmp_path):
+    from bti.visual import check, edit
+
+    _, after, picks, validation = _signature_edit(tmp_path, overlap=False, ids=('m1', 'm2'))
+    picks['assets']['A']['regions']['SAINT_BRUSH'] = {'x': 2150, 'y': 2942, 'rx': 538, 'ry': 315,
+                                                   'label': 'Saint and brush'}
+    assert not check.blocking_issues(check.validate(after, picks=picks, **validation))
+    report = edit.edit_check(tmp_path)
+    assert report['ok'], report['issues']
+
+
+def test_inherited_outside_pointer_issue_is_reported_without_blocking(tmp_path):
+    from bti.visual import check, edit
+
+    before, _, picks, validation = _signature_edit(tmp_path, old_issue=True)
+    assert check.blocking_issues(check.validate(before, picks=picks, **validation))
+    report = edit.edit_check(tmp_path)
+    finding = next(i for i in report['issues'] if 'do not point at person region SIGNATURE' in i['message'])
+    assert finding['moment'] == 'm1'
+    assert finding['level'] == 'review'
+    assert finding['outside_scope']
+    assert report['ok'], report['issues']
+
+
+def test_edit_blocks_new_outside_pointer_issue_and_names_the_cast_change(tmp_path):
+    from bti.visual import check, edit
+
+    before, _, picks, validation = _signature_edit(tmp_path)
+    assert not check.blocking_issues(check.validate(before, picks=picks, **validation))
+    report = edit.edit_check(tmp_path)
+    assert not report['ok'], report['issues']
+    finding = next(i for i in check.blocking_issues(report['issues']) if i['rule'] == 'V8')
+    assert finding['moment'] == 'm1'
+    assert 'outside the edit scope' in finding['message']
+    assert 'SAINT_BRUSH added to shown_by of saint makes SIGNATURE count as part of a person' in finding['message']
+    assert 'Revise the edit' in finding['message']
+
+
+def test_person_pointer_rule_still_blocks_inside_edit_scope(tmp_path):
+    from bti.visual.edit import edit_check
+
+    _signature_edit(tmp_path, ids=('m1', 'm2'))
+    report = edit_check(tmp_path)
+    assert not report['ok']
+    assert any(i.get('level') != 'review' and 'do not point at person region SIGNATURE' in i['message']
+               for i in report['issues'])
+
+
+def test_edit_blocks_a_word_gap_reported_at_an_untouched_moment(tmp_path):
+    import json
+    from bti.visual.edit import edit_check
+
+    _, after, _, _ = _signature_edit(tmp_path)
+    after['moments'][1]['w1'] -= 1
+    (tmp_path / 'out/visual.json').write_text(json.dumps(after), encoding='utf-8')
+    report = edit_check(tmp_path)
+    assert not report['ok']
+    assert any(i['rule'] == 'V1' and i['moment'] == 'm3' and i.get('level') != 'review'
+               for i in report['issues'])
+
+
 def test_scope_rejects_new_moment_outside_requested_words(tmp_path):
     import json
     from bti.visual.edit import edit_check

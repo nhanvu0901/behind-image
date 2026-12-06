@@ -28,7 +28,7 @@ def post_compose(pid: str, request: Request, body: dict = Body(default={})):
         raise ApiError(409, "Another agent is working on this project.", code="agent_job_running", job_id=exc.job_id) from exc
 
 
-def compose_project(project: Path, body: dict | None = None):
+def compose_project(project: Path, body: dict | None = None, *, visual_edit: tuple[str, dict, list[str], dict] | None = None):
     """Compose and persist a project under its storyboard save lock."""
     body = body or {}
     pid = project.name
@@ -42,12 +42,20 @@ def compose_project(project: Path, body: dict | None = None):
             raise ApiError(409, "composition input is missing or unreadable", code="invalid_request") from exc
         if "base_rev" in body and body["base_rev"] != (compute_rev(current) if current else None):
             raise ApiError(409, "storyboard revision changed", code="stale_revision")
-        from bti.visual.validate import validate as validate_visual
-        from bti.visual.workspace import project_evidence
-        visual_issues = [i for i in validate_visual(visual, timing, picks, **project_evidence(project))
-                         if i.get("level") != "review"]
-        if visual_issues:
-            raise ApiError(422, "Kịch bản hình còn lỗi. Hãy xem và sửa danh sách lỗi.", code="validation_failed", issues=visual_issues)
+        from bti.visual import check
+        from bti.visual.workspace import project_evidence, project_validation_inputs
+        if visual_edit is None:
+            visual_issues = check.validate(visual, timing, picks, **project_evidence(project))
+        else:
+            from bti.visual import edit, store
+            saved_rev, before, ids, input_picks = visual_edit
+            if store.revision(visual) != saved_rev:
+                raise ApiError(409, "Kịch bản hình đã thay đổi.", code="stale_revision")
+            visual_issues = edit.validate_edit(before, visual, ids, input_picks=input_picks, picks=picks,
+                                               **project_validation_inputs(project, timing))
+        errors = check.blocking_issues(visual_issues)
+        if errors:
+            raise ApiError(422, "Kịch bản hình còn lỗi. Hãy xem và sửa danh sách lỗi.", code="validation_failed", issues=errors)
         style = (current or {}).get("style", "gae")
         doc, notes = compose(visual, timing, picks, {"id": style}, current, project_dir=project)
         doc["project"], doc["timing"] = pid, "timing.json"

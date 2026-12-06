@@ -1,8 +1,6 @@
 """Scope handling for edits to a visual script."""
 from __future__ import annotations
 
-from bti.visual.helpers import timing_with_chapter_roles
-
 
 def scope_ids(visual: dict, scope: dict) -> list[str]:
     """Resolve a single explicit scope to moment ids in script order."""
@@ -55,6 +53,70 @@ def changed_marks(before, after):
     return {m['id'] for m in after['moments'] if old.get(m['id']) != (m.get('show'), m.get('say', []))}
 
 
+def _person_region_change(target, before, after, input_picks, picks):
+    from bti.engine.viewchecks import region_point_box
+    from bti.visual.helpers import person_region_matches
+
+    def main_regions(picks):
+        main = picks.get('assets', {}).get(picks.get('main_asset')) or {}
+        return main.get('regions') or {}
+
+    old_regions, new_regions = main_regions(input_picks), main_regions(picks)
+    old_cast = {member['id']: member for member in before['cast']}
+    added = {}
+    new_people, changed_boxes = set(), set()
+    for member_id, region in person_region_matches(target, after['cast'], new_regions):
+        member = old_cast.get(member_id, {})
+        if {'region': region} not in member.get('shown_by', []):
+            added.setdefault(region, set()).add(member_id)
+        elif member.get('kind') != 'person':
+            new_people.add(member_id)
+        else:
+            changed_boxes.update(name for name in (target, region)
+                                 if region_point_box(old_regions.get(name)) != region_point_box(new_regions.get(name)))
+    changes = [f"{region} added to shown_by of {', '.join(sorted(members))}"
+               for region, members in sorted(added.items())]
+    if new_people:
+        changes.append(f"classifying {', '.join(sorted(new_people))} as person")
+    if changed_boxes:
+        changes.append(f"changing the bounds of {', '.join(sorted(changed_boxes))}")
+    if changes:
+        return f"{' and '.join(changes)} {'makes' if len(changes) == 1 else 'make'} {target} count as part of a person. "
+    return ''
+
+
+def validate_edit(before, after, ids, *, input_picks, picks, **validation):
+    """Allow inherited findings outside the edit while rejecting new ones there."""
+    from bti.visual import check
+
+    selected = set(ids)
+    original = {m['id']: m for m in before['moments'] if m['id'] not in selected}
+    untouched = {m['id'] for m in after['moments'] if original.get(m['id']) == m}
+
+    def identity(issue):
+        # Uncoded findings of the same rule can describe distinct failures at one moment.
+        return issue['rule'], issue['moment'], issue.get('code') or issue['message']
+
+    inherited = {identity(i) for i in check.blocking_issues(check.validate(before, picks=input_picks, **validation))}
+    issues = check.validate(after, picks=picks, mark_scope=changed_marks(before, after), **validation)
+    scoped = []
+    for issue in issues:
+        affected = issue.get('moments') or [issue.get('moment')]
+        if set(affected) <= untouched and issue.get('level') != 'review' and issue['rule'] != 'shape':
+            if identity(issue) in inherited:
+                issue = {**issue, 'level': 'review', 'outside_scope': True}
+            else:
+                target = issue.get('person_region')
+                cause = _person_region_change(target, before, after, input_picks, picks) if target else ''
+                fix = 'Revise the edit to resolve this error and leave the out-of-scope moments unchanged.'
+                location = (f'Moment {affected[0]} is' if len(affected) == 1
+                            else f"Moments {', '.join(affected)} are")
+                message = f"{issue['message']} {location} outside the edit scope. The edit introduced this error. {cause}{fix}"
+                issue = {**issue, 'message': message, 'fix': fix, 'outside_scope': True}
+        scoped.append(issue)
+    return scoped
+
+
 def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_regions=False):
     """Prepare the same evidence and checks as planning, plus the edit request."""
     import json
@@ -66,6 +128,8 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_
         'script to out/visual.json and run {{CHECK_CMD}}.\n')
     if repair_regions:
         text = text.replace('Do not create regions here.', 'When a detail has no region, create it in out/regions.json as described in inputs/PLAN.md. Give it a new name and use that name in the repaired moments.')
+    text += ('\nInspect a detail with `{{CROP_CMD}} --box 0.1,0.1,0.5,0.5 -o look/detail.jpg` '
+             'or use `{{CROP_CMD}} --grid -o look/grid.jpg`.\n')
     text += '\nOwner request:\n' + instruction + '\n'
     root = workspace.build_plan(inp, timing, root=root, instruction=text)
     workspace._json(root / 'inputs/visual.json', visual)
@@ -73,11 +137,8 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_
     import sys
     plan = (workspace.REPO / 'skills/visual_plan/PLAN.template.md').read_text(encoding='utf-8')
     from bti.script.store import read_object
-    plan = workspace.render_plan(plan, (read_object(inp.pdir / 'storyboard.json', 'storyboard') or {}).get('style', 'gae'))
-    plan = plan.replace('{{CHECK_CMD}}', '.\\check.cmd' if sys.platform == 'win32' else './check')
-    plan = plan.replace('{{CROP_CMD}}', '.\\crop.cmd' if sys.platform == 'win32' else './crop')
+    plan = workspace.render_instruction(plan, (read_object(inp.pdir / 'storyboard.json', 'storyboard') or {}).get('style', 'gae'))
     (root / 'inputs/PLAN.md').write_text(plan, encoding='utf-8')
-    import json
     context_path = root / 'inputs/context.json'
     context_data = json.loads(context_path.read_text(encoding='utf-8'))
     context_data['made_from'] = visual.get('made_from')
@@ -106,7 +167,7 @@ def edit_check(root):
         before = json.loads((root / 'inputs/visual.json').read_text(encoding='utf-8'))
         after = json.loads((root / 'out/visual.json').read_text(encoding='utf-8'))
         ids = json.loads((root / 'inputs/scope.json').read_text(encoding='utf-8'))
-        report = check.run_check(root, mark_scope=changed_marks(before, after))
+        report = check.run_check(root, edit_scope=(before, ids))
         for msg in check_scope(before, after, ids):
             report['issues'].append({'rule': 'scope', 'moment': None, 'message': msg})
         old_words = {i for m in before['moments'] if m['id'] in ids for i in range(m['w0'], m['w1'])}
@@ -231,7 +292,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     """Run an edit in an existing agent job, including search, save and compose."""
     import json
     from pathlib import Path
-    from bti.visual import check, job, projection, store
+    from bti.visual import check, job, projection, repair, store, workspace
     from bti.picks.auto import inputs, search, session, write
     from bti.picks import context, doc, service, websettings
     from bti.script.store import read_object
@@ -253,10 +314,6 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
         raise PartError('picks_auto_stale', 'Kịch bản hình đã thay đổi.')
     ids = scope_ids(before, scope)
     ws = build_workspace(inp, timing, before, ids, instruction, repair_regions=repair_regions)
-    ctx_path = ws / 'inputs/context.json'
-    ws_context = json.loads(ctx_path.read_text(encoding='utf-8'))
-    ws_context['made_from'] = before.get('made_from')
-    ctx_path.write_text(json.dumps(ws_context, ensure_ascii=False), encoding='utf-8')
     limits = session.Limits(minutes=30, steps=140, repairs=2)
 
     def invoke(root, checker, label):
@@ -388,10 +445,12 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
         raise PartError('validation_failed', 'Tên vùng trùng hoặc vùng nằm ngoài phần tranh.')
     simulated = deepcopy(picks)
     for op in region_ops:
-        simulated['assets'][key].setdefault('regions', {})[op['region']] = op
-    check.require_valid(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts,
-                        sources=(ws / 'inputs/sources.md').read_text(encoding='utf-8'),
-                        mark_scope=changed_marks(before, visual))
+        simulated['assets'][key].setdefault('regions', {})[op['region']] = repair.stored_region(op)
+    validation = workspace.project_validation_inputs(
+        pdir, timing, evidence={'facts': inp.facts, 'sources': (ws / 'inputs/sources.md').read_text(encoding='utf-8')})
+    issues = validate_edit(before, visual, ids, input_picks=inp.picks, picks=simulated, **validation)
+    if check.blocking_issues(issues):
+        check.reject_issues(issues)
     operations = projection.operations(projection.project(visual, timing, key))
     note = 'Agent sửa kịch bản hình: chọn hình theo đoạn'
     if region_ops and len(region_ops) + len(operations) <= 200:
@@ -401,16 +460,17 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
             writer.send(region_ops, 'Agent sửa kịch bản hình: thêm vùng chi tiết', expected_rev=doc.revision(picks))
             picks = doc.load_or_new(pdir)
         projection.send_projection(writer, operations, picks, note)
-    store.save(pdir, visual, base_rev=rev, actor='agent:' + model, compose=False)
+    saved_rev = store.save(pdir, visual, base_rev=rev, actor='agent:' + model, compose=False)
     from bti.compose.api import compose_project
-    composed = compose_project(pdir)
+    composed = compose_project(pdir, visual_edit=(saved_rev, before, ids, inp.picks))
     missing_moments = missing_by_moment(visual, ids, before=before)
     missing_moments.update(missing_by_moment(visual, [m['id'] for m in visual['moments']]))
     remaining_wants = [w for w in visual['wanted'] if w['id'] in by_id]
     return {'sentence': 'Đã sửa kịch bản hình và dựng lại storyboard.',
             'missing': job.missing_sentences({'wanted': remaining_wants}) + map_notes + [record['note'] for record in kept_pictures],
             'kept_pictures': kept_pictures, 'web': web_budget.public(),
-            'missing_moments': missing_moments, 'compose': composed, 'cannot_fix': cannot_fix, 'cannot_fix_note': cannot_fix_note}
+            'missing_moments': missing_moments, 'compose': composed, 'cannot_fix': cannot_fix, 'cannot_fix_note': cannot_fix_note,
+            'issues': [issue for issue in issues if issue.get('outside_scope')]}
 
 
 def start(pid, pdir, *, instruction, scope, model=None, manager=None, by_run=False, **seams):

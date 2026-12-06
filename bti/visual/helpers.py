@@ -9,6 +9,11 @@ PERSON_MIN_REGION_COVERAGE = 1 / 4  # Small details inside a figure's rectangle 
 
 def point_is_person(region: str, cast: list, regions: dict) -> bool:
     """A point target must name a person region or largely overlap it and cover a substantial part of it."""
+    return next(person_region_matches(region, cast, regions), None) is not None
+
+
+def person_region_matches(region: str, cast: list, regions: dict):
+    """Yield the cast id and region behind each person match for a pointer target."""
     from bti.engine.viewchecks import region_point_box
     target = region_point_box(regions.get(region))
     target_area = (target[2] - target[0]) * (target[3] - target[1]) if target else 0.0
@@ -20,7 +25,8 @@ def point_is_person(region: str, cast: list, regions: dict) -> bool:
                 continue
             name = where.get("region")
             if name == region:
-                return True
+                yield member.get("id"), name
+                continue
             if not name:
                 continue
             outer = region_point_box(regions.get(name))
@@ -28,8 +34,7 @@ def point_is_person(region: str, cast: list, regions: dict) -> bool:
                 overlap = max(0.0, min(target[2], outer[2]) - max(target[0], outer[0])) * max(0.0, min(target[3], outer[3]) - max(target[1], outer[1]))
                 outer_area = (outer[2] - outer[0]) * (outer[3] - outer[1])
                 if overlap > target_area / 2 and overlap >= PERSON_MIN_REGION_COVERAGE * outer_area:
-                    return True
-    return False
+                    yield member.get("id"), name
 
 
 def moment_words(moment: dict, timing: dict) -> tuple[list[str], float, float]:
