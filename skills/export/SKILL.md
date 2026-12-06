@@ -28,6 +28,10 @@ The finished video as one MP4, with a check sheet, a description that lists the 
 | `export.accept_leftovers` | export | Xuất dù còn các điểm này | yes |  |  |
 | `export.start` | export | Xuất video |  | machine_time: about 25 minutes | yes |
 | `export.cancel` | export | Dừng |  |  |  |
+| `thumbnail.make` | export | Làm ảnh bìa |  | machine_time: a few seconds |  |
+| `thumbnail.caption` | export | Viết chữ ảnh bìa |  | model: about one minute | yes |
+| `thumbnail.set_caption` | export | Đặt chữ ảnh bìa |  |  |  |
+| `thumbnail.cancel` | export | Dừng viết chữ ảnh bìa |  |  |  |
 | `auto.run` | export | Chạy tự động |  | machine_time: the sum of what it may start from where the project stands | yes |
 | `auto.cancel` | export | Dừng |  |  |  |
 | `output.build` | export | Ghi thư mục output |  |  |  |
