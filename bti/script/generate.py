@@ -217,7 +217,7 @@ def _cut_message(rec: dict) -> str:
 def repetition_repairs(narr: Narration, brief: dict | None, outline: Outline | None = None) -> dict[str, str]:
     """One repair request per later chapter, with the original evidence in each request."""
     plan: dict[str, list[str]] = {}
-    for problem in repetition_issues(narr, brief) + ground_repetition_issues(narr, outline):
+    for problem in repetition_issues(narr, brief, outline) + ground_repetition_issues(narr, outline):
         chapters = problem["chapters"]
         targets = chapters[2:] if problem["code"] == "fact_said_too_often" else chapters[-1:]
         for cid in dict.fromkeys(targets):

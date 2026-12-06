@@ -10,7 +10,10 @@ from functools import lru_cache
 
 from . import cold_open, reader, sourcenames
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
-from .limits import BUDGET_WINDOW, GROUND_TOLERANCE, OFF_LINE_MAX, OFF_LINE_TOLERANCE, SOFTENERS_PER_1000, WORDS_PER_THING
+from .limits import (
+    ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS,
+    ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, OFF_LINE_MAX, OFF_LINE_TOLERANCE, SOFTENERS_PER_1000, WORDS_PER_THING,
+)
 from .prompting import is_body, word_range
 from .store import FACT_MARKS, Narration, Outline, chapter_order_differs
 from .. import textfold
@@ -122,7 +125,7 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
         out.append(issue("error", "no_thesis", "The thesis is empty: write the one question this video answers."))
     if not o.chapters:
         out.append(issue("error", "no_chapters", "The outline has no chapters."))
-    # ground: a cold-open fact whose sole return is in the last 40% is late.
+    # A cold-open fact whose sole return is in the last 40% is late, except for the closing's turn back.
     ground = o.chapters[1] if len(o.chapters) > 1 and o.chapters[1].role == "ground" else None
     if ground is None:
         level = "warning" if o.approved_fresh() else "error"
@@ -148,7 +151,8 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
         other = [(i, c) for i, c in enumerate(o.chapters) if c is not cold and fid in c.facts]
         if len(other) == 1 and other[0][0] >= 0.6 * len(o.chapters) and (ground is None or fid not in ground.facts):
             c = other[0][1]
-            out.append(issue("error", "ground_fact_late", f"Fact {fid} appears in the cold open and only returns late in {c.id}; tell it in the ground.", fact=fid, chapter=c.id))
+            if c.role != "closing":
+                out.append(issue("error", "ground_fact_late", f"Fact {fid} appears in the cold open and only returns late in {c.id}; tell it in the ground.", fact=fid, chapter=c.id))
     seen = set()
     for c in o.chapters:
         if not c.id or c.id in seen:
@@ -172,16 +176,26 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
     closing = next((c for c in o.chapters if c.role == "closing"), None)
     if views and closing and not views.intersection(closing.facts):
         out.append(issue("warning", "closing_no_view", "The closing has no view in its FACTS; keep one view for it.", chapter=closing.id))
-    if closing and len(set(closing.facts)) > 1:
-        n = len(set(closing.facts))
-        out.append(issue("warning", "closing_extra_facts", f"The closing lists {n} facts; keep one view and nothing else: the closing returns to no object.", chapter=closing.id))
     if closing:
         idx = o.chapters.index(closing)
-        if closing.word_budget > 40:
-            out.append(issue("warning", "closing_budget_high", "Keep the closing budget at most 40 words.", chapter=closing.id))
-        if idx and o.chapters[idx - 1].word_budget > 60:
+        if len(views.intersection(closing.facts)) > 1:
+            out.append(issue("warning", "closing_extra_facts", "Keep at most one view in the closing's FACTS.", chapter=closing.id))
+        turn_backs = set(closing.facts) - views
+        if len(turn_backs) > CLOSING_MAX_TURN_BACK_FACTS:
+            out.append(issue("warning", "closing_extra_facts",
+                             f"The closing lists {len(turn_backs)} returning facts. Keep at most {CLOSING_MAX_TURN_BACK_FACTS}.",
+                             chapter=closing.id))
+        earlier_facts = {fid for c in o.chapters[:idx] for fid in c.facts}
+        missing_homes = sorted(turn_backs - earlier_facts)
+        if missing_homes:
+            out.append(issue("warning", "closing_extra_facts",
+                             f"Closing facts {', '.join(missing_homes)} have no earlier home. Tell each in an earlier chapter before returning to it.",
+                             chapter=closing.id, facts=missing_homes))
+        if closing.word_budget > CLOSING_MAX_WORDS:
+            out.append(issue("warning", "closing_budget_high", f"Keep the closing budget at most {CLOSING_MAX_WORDS} words.", chapter=closing.id))
+        if idx and o.chapters[idx - 1].word_budget > ANSWER_MAX_WORDS:
             answer = o.chapters[idx - 1]
-            out.append(issue("warning", "answer_budget_high", "Keep the answer budget at most 60 words.", chapter=answer.id))
+            out.append(issue("warning", "answer_budget_high", f"Keep the answer budget at most {ANSWER_MAX_WORDS} words.", chapter=answer.id))
     active_paras: set[str] = set()
     excluded_paras: set[str] = set()
     if brief and "sources" in brief:
@@ -282,9 +296,23 @@ def source_overlap(n: Narration, brief: dict, size: int = 8) -> float:
     return round(covered / total, 3) if total else 0.0
 
 
-def repetition_issues(n: Narration, brief: dict | None = None) -> list[dict]:
-    """Compare distinct beats in order; only names supplied in the brief are exempt."""
+def _closing_turn_backs(n: Narration, outline: Outline | None) -> dict[str, set[str]]:
+    """Use the outline's planned returns, or the citations when there is no outline."""
+    views = {f.id for f in outline.facts if f.certainty == "view"} if outline else set()
+    earlier: set[str] = set()
+    returns = {}
+    for c in (outline.chapters if outline else n.chapters):
+        facts = set(c.facts) if outline else {fid for b in c.beats for fid in b.facts}
+        if c.role == "closing":
+            returns[c.id] = (facts & earlier) - views
+        earlier.update(facts)
+    return returns
+
+
+def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline | None = None) -> list[dict]:
+    """Compare distinct beats in order, using whole sentences for a closing turn back."""
     beats = [(c.id, b) for c in n.chapters for b in c.beats]
+    turn_backs = _closing_turn_backs(n, outline)
     tokens = textfold.tokens
     painting = (brief or {}).get("painting", {})
     names = [painting.get("title", "") or n.title, painting.get("artist", "")]
@@ -301,6 +329,7 @@ def repetition_issues(n: Narration, brief: dict | None = None) -> list[dict]:
         return len(run) in reachable
 
     words = [tokens(b.text) for _, b in beats]
+    full_sentences = [{tuple(tokens(s)) for s in sentences(b.text)} for _, b in beats] if any(turn_backs.values()) else []
     out = []
     facts = sorted({f for _, b in beats for f in b.facts})
     for fact in facts:
@@ -311,6 +340,14 @@ def repetition_issues(n: Narration, brief: dict | None = None) -> list[dict]:
     for i, (c1, b1) in enumerate(beats):
         for j in range(i + 1, len(beats)):
             c2, b2 = beats[j]
+            common = sorted(set(b1.facts) & set(b2.facts))
+            details = dict(chapter=c2, beat=b2.id, chapters=[c1, c2], beats=[b1.id, b2.id], facts=common)
+            if c1 != c2 and turn_backs.get(c2, set()).intersection(common):
+                for sentence in sorted(full_sentences[i] & full_sentences[j]):
+                    phrase = ' '.join(sentence)
+                    out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.",
+                                     words=phrase, **details))
+                continue
             runs = []
             for a in range(len(words[i])):
                 for b in range(len(words[j])):
@@ -321,14 +358,12 @@ def repetition_issues(n: Narration, brief: dict | None = None) -> list[dict]:
                         k += 1
                     if k >= 4:
                         runs.append(tuple(words[i][a:a+k]))
-            common = sorted(set(b1.facts) & set(b2.facts))
             for run in sorted(set(runs), key=lambda x: (-len(x), x)):
                 phrase = ' '.join(run)
-                details = dict(chapter=c2, beat=b2.id, chapters=[c1, c2], beats=[b1.id, b2.id], words=phrase, facts=common)
                 if len(run) >= 6:
-                    out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.", **details))
+                    out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.", words=phrase, **details))
                 if common and not only_names(run):
-                    out.append(issue("warning", "return_same_words", f"Beats {b1.id} and {b2.id} cite {', '.join(common)} and repeat '{phrase}'; paraphrase the return for a new reason.", **details))
+                    out.append(issue("warning", "return_same_words", f"Beats {b1.id} and {b2.id} cite {', '.join(common)} and repeat '{phrase}'; paraphrase the return for a new reason.", words=phrase, **details))
     return out
 
 
@@ -344,13 +379,15 @@ def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict
     if outline:
         facts.update(chapters[1].facts)
     later = {c.id: set(c.facts) if outline else set() for c in chapters[2:]}
+    turn_backs = _closing_turn_backs(n, outline)
     returned: set[str] = set()
     out = []
     for c in n.chapters:
         if c.id not in later:
             continue
+        closing_returns = turn_backs.get(c.id, set())
         for b in c.beats:
-            beat_facts = set(b.facts)
+            beat_facts = set(b.facts) - closing_returns
             shared = facts & beat_facts
             if not shared:
                 continue
@@ -432,7 +469,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                     if f not in known:
                         out.append(issue("warning", "unknown_fact", f"Beat {b.id} cites fact {f}, which is not in the outline.", **where))
     out.extend(voice_issues(n, outline))
-    out.extend(repetition_issues(n, brief))
+    out.extend(repetition_issues(n, brief, outline))
     out.extend(ground_repetition_issues(n, outline))
     if outline and any(f.does for f in outline.facts):
         out.extend(_narration_line_issues(n, outline))
@@ -545,18 +582,22 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
         text = ' '.join(b.text or '' for b in c.beats)
         words = count_words(text)
         parts = sentences(text)
-        if words > 40 or len(parts) > 2 or (parts and count_words(parts[-1]) > 25) or re.search(r'\b\d{4}\b', text):
-            add('closing_too_long', c, c.beats[0], text, 'Make the close one or two sentences, at most forty words, with the last sentence at most twenty-five words; say the view as I or as a plain statement, with no recap or new history.', words=words)
+        if words > CLOSING_MAX_WORDS or (parts and count_words(parts[-1]) > MAX_SENTENCE_WORDS) or re.search(r'\b\d{4}\b', text):
+            add('closing_too_long', c, c.beats[0], text,
+                f'Keep the close to at most {CLOSING_MAX_WORDS} words and the last sentence to at most {MAX_SENTENCE_WORDS} words. Leave out recaps and new history.',
+                words=words)
         if index:
             answer = n.chapters[index - 1]
             answer_text = ' '.join(b.text or '' for b in answer.beats)
             answer_words = count_words(answer_text)
-            if answer_words > 60 and answer.beats:
-                add('answer_too_long', answer, answer.beats[0], answer_text, 'Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again.', words=answer_words)
+            if answer_words > ANSWER_MAX_WORDS and answer.beats:
+                add('answer_too_long', answer, answer.beats[0], answer_text,
+                    f'Answer directly in at most {ANSWER_MAX_WORDS} words. Go straight to the thing kept for the answer.', words=answer_words)
             ending_words = answer_words + words
-            if ending_words > 100:
-                add('ending_too_long', c, c.beats[0], text, 'Keep the answer and close together to 70 to 100 words.', words=ending_words)
-            elif ending_words >= 70:
+            if ending_words > ENDING_MAX_WORDS:
+                add('ending_too_long', c, c.beats[0], text,
+                    f'Keep the answer and close together to {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS} words.', words=ending_words)
+            elif ending_words >= ENDING_MIN_WORDS:
                 out.append(issue('info', 'ending_length', f'The answer and close have {ending_words} words.', chapter=c.id, words=ending_words))
     for c in n.chapters:
         for b in c.beats:

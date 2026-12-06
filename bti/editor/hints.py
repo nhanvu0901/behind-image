@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from bti.ops.errors import ERRORS as OPS_ERRORS        # the operations' table: the one source of the codes they share with the rest of the API
+from bti.script.limits import ANSWER_MAX_WORDS, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS, ENDING_MAX_WORDS, ENDING_MIN_WORDS, MAX_SENTENCE_WORDS
 
 RETRY = ("no", "after_fix", "later")
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -387,7 +388,7 @@ HINTS.update({
     "beats_too_thin": _t("after_fix", "Combine or develop short beats to give the narration room to flow."),
     "opener_repeated": _t("after_fix", "Vary sentence openings and avoid starting with Or."),
     "i_too_few": _t("after_fix", "Use the narrator’s I for the available views, at most ten times."),
-    "closing_too_long": _t("after_fix", "Keep the close to one or two sentences and at most 40 words, with the last sentence at most 25 words; say the view as I or plainly, without recap or new history."),
+    "closing_too_long": _t("after_fix", f"Keep the close to at most {CLOSING_MAX_WORDS} words and the last sentence to at most {MAX_SENTENCE_WORDS} words. Leave out recaps and new history."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
 })
 
@@ -401,17 +402,17 @@ HINTS.update({
 HINTS.update({
     "views_none": _t("after_fix", "Add an author's view from the sources if one exists; otherwise use no narrator I."),
     "view_in_ground": _t("after_fix", "Move the view out of the cold open or ground."),
-    "answer_budget_high": _t("after_fix", "Keep the answer chapter budget at most 60 words."),
-    "closing_budget_high": _t("after_fix", "Keep the closing chapter budget at most 40 words."),
-    "answer_too_long": _t("after_fix", "Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again."),
-    "ending_too_long": _t("after_fix", "Keep the answer and close together to 70 to 100 words."),
-    "ending_length": _t("no", "The answer and close are within the 70 to 100 word target."),
+    "answer_budget_high": _t("after_fix", f"Keep the answer chapter budget at most {ANSWER_MAX_WORDS} words."),
+    "closing_budget_high": _t("after_fix", f"Keep the closing chapter budget at most {CLOSING_MAX_WORDS} words."),
+    "answer_too_long": _t("after_fix", f"Answer directly in at most {ANSWER_MAX_WORDS} words. Go straight to the thing kept for the answer."),
+    "ending_too_long": _t("after_fix", f"Keep the answer and close together to {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS} words."),
+    "ending_length": _t("no", f"The answer and close are within the {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS} word target."),
     "closing_no_view": _t("after_fix", "Keep a view of the whole picture for the closing."),
     "i_without_view": _t("after_fix", "This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I."),
     "view_unused": _t("after_fix", "Say the listed view once in a beat of that chapter that cites it, or remove it from the chapter's FACTS."),
     # owner 2026-12-03: a listed fact is told; the video ends on the view kept for the close
     "fact_untold": _t("after_fix", "Tell the listed fact in a beat of that chapter that cites it (the thing with what it is or meant), or remove it from the chapter's FACTS."),
-    "closing_extra_facts": _t("after_fix", "List one view in the closing's FACTS and nothing else; the closing returns to no object."),
+    "closing_extra_facts": _t("after_fix", f"Keep at most one view and {CLOSING_MAX_TURN_BACK_FACTS} returning facts in the closing's FACTS. Each returning fact needs a home in an earlier chapter."),
     "closing_last_not_view": _t("after_fix", "End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it."),
 })
 

@@ -149,18 +149,25 @@ def test_the_checks_of_a_card(painted, change, problem):
     assert r.card is None and any(problem in p for p in r.problems), r.problems
 
 
-def test_three_questions_a_long_ending_and_a_view_with_a_bad_id_are_refused(painted):
+def test_three_questions_and_a_view_with_a_bad_id_are_refused(painted):
     ids = set(build_brief(painted)["paragraph_ids"])
     card = json.loads(card_answer(painted))
     card["questions"].append(card["questions"][0])
     assert any("1 to 2" in p for p in EC.parse_card(json.dumps(card), ids).problems)
-    long = card_answer(painted, ending=" ".join(["word"] * 120) + ".")
-    assert any("120 words" in p for p in EC.parse_card(long, ids).problems)
     view = card_answer(painted, view={"text": "v", "paragraphs": ["PAY-77"]}, follows="PAY-78 and why")
     probs = EC.parse_card(view, ids).problems
     assert any("PAY-77" in p and "PAY-78" in p for p in probs)
     ok = EC.parse_card(card_answer(painted, same_subject="no: the last sentence is about the varnish", kind="how"), ids)
     assert ok.card is not None and {w["code"] for w in ok.warnings} >= {"card_close_off_subject", "card_kind_unknown"}
+
+
+@pytest.mark.parametrize(("words", "valid"), [(89, False), (90, True), (140, True), (141, False)])
+def test_card_ending_length_range(painted, words, valid):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    result = EC.parse_card(card_answer(painted, ending=" ".join(["word"] * words) + "."), ids)
+    assert (result.card is not None) == valid
+    if not valid:
+        assert any(f"{words} words" in problem for problem in result.problems)
 
 
 def test_a_change_of_the_sources_makes_the_card_stale_and_the_outline_makes_it_again(painted):
@@ -527,7 +534,7 @@ def test_the_close_of_a_card_is_a_view_of_the_whole_picture_and_a_last_look(pain
     kept = EC.parse_card(json.dumps(doc), ids)
     assert kept.card is not None and kept.card["questions"][0]["close_view"] is None    # kept with warnings, never refused
     msgs = {w["code"]: w["message"] for w in kept.warnings}
-    assert msgs["card_close_no_view"] == "The ending of question 1 has no view of the whole picture; the close will be one plain sentence of what is seen."
+    assert msgs["card_close_no_view"] == "The ending of question 1 has no view for the close. End on what the work comes to if the sources support it."
     assert msgs["card_close_look_missing"] == "The ending of question 1 does not say what the last look shows."
     assert msgs["card_no_book_answers"] == "The card does not say where each book answers its question."
     del doc["book_answers"]
@@ -541,12 +548,12 @@ def test_the_close_line_the_prompts_get_with_and_without_a_view():
     assert ("- The close: one last look at the couple as a whole (the two of them standing together). The last sentence of the video is this view: "
             "The room keeps a promise. (PAY-02)") in lines
     q["close_view"] = None
-    assert ("- The close: one plain sentence of what is seen of the couple as a whole (the two of them standing together); the sources give no view for it"
-            in EC._entry_lines(q, "Question"))
+    no_view = "The sources give no closing view. End on what the work comes to if the sources support it."
+    assert f"- The close: one last look at the couple as a whole (the two of them standing together). {no_view}" in EC._entry_lines(q, "Question")
     q["close_look"] = ""
-    assert "- The close: one plain sentence of what is seen of the couple as a whole; the sources give no view for it" in EC._entry_lines(q, "Question")
+    assert f"- The close: one last look at the couple as a whole. {no_view}" in EC._entry_lines(q, "Question")
     old = {"question": "Who?", "close_subject": "the couple", "close_thing": "their hands", "close_paragraphs": ["PAY-02"], "ending": "e"}    # a stored older card
-    assert any(x.startswith("- The close: one plain sentence") for x in EC._entry_lines(old, "Question"))
+    assert f"- The close: one last look at the couple as a whole. {no_view}" in EC._entry_lines(old, "Question")
 
 
 def test_a_card_made_before_the_close_view_is_stale_and_made_again(painted):

@@ -22,6 +22,7 @@ import time
 from itertools import cycle, islice
 
 from .. import cold_open
+from ..limits import ANSWER_MAX_WORDS, CLOSING_MAX_WORDS
 from ..stats import count_words
 from . import ProviderError
 
@@ -97,8 +98,9 @@ def _mock_outline(user: str, retry: bool) -> str:
     b0 = max(70, round(target * 0.06)) if target >= 700 else round(target * 0.10)
     b0 = min(cold_open.MAX_WORDS, max(cold_open.MIN_WORDS, b0))
     rem = max(target - b0, 1)
-    # the ground, two body chapters, the answer (at most 60 words) and the closing (at most 40): the answer and the closing keep their own limits
-    ground, answer, closing = round(rem * 0.13), min(60, round(rem * 0.23)), min(40, round(rem * 0.21))
+    ground = round(rem * 0.13)
+    answer = min(ANSWER_MAX_WORDS, round(rem * 0.23))
+    closing = min(CLOSING_MAX_WORDS, round(rem * 0.21))
     body = max(rem - ground - answer - closing, 2)
     budgets = [b0, ground, round(body * 0.21 / 0.43), body - round(body * 0.21 / 0.43), answer, closing]
     L = ["Here is the outline.", "", "```", "OUTLINE", "", f"THESIS: What is {title} really showing, and how much of it can the sources prove?", "",
@@ -238,10 +240,11 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
 
 
 CARD_MARK = "write an ENDING CARD"          # the ending-card prompt says it in its first paragraph
-MOCK_ENDING = ("The answer sits in the small mirror on the back wall. Two figures stand in its glass, facing the couple, and the painter "
-               "signed the wall above them as a witness would sign a record. So the picture keeps a meeting that someone saw. "
-               "I think the room was painted to remember that day. The man's raised hand stays open toward the woman, and her hand "
-               "rests in his, palm up, at the centre of the room.")
+MOCK_ENDING = ("The answer sits in the small mirror on the back wall. Two figures stand in its glass, facing the couple. "
+               "Above them, the painter signed the wall the way a witness would sign. So the picture keeps a meeting that someone saw. "
+               "Now the mirror holds the witnesses in the room with them. The woman's open hand makes the promise theirs to keep. "
+               "The painter gives the day a place where the two of them can stand together even after everyone has gone home. "
+               "I think the room was painted to remember that day.")
 
 
 def _mock_card(user: str) -> str:

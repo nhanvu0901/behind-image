@@ -97,13 +97,17 @@ def test_planned_ground_return_over_thirty_words_warns(planned_ground_return):
     assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b1424']
 
 
-def test_second_planned_ground_return_in_a_later_chapter_warns(planned_ground_return):
+@pytest.mark.parametrize("role", ['chapter', 'closing'])
+def test_second_planned_ground_return_in_a_later_chapter_warns(planned_ground_return, role):
     o, n = planned_ground_return
+    o.chapters[4].role = role
     o.chapters[4].facts = ['f07']
-    n.chapters.append(NChapter('c05', 'closing', 'End', True, [
+    n.chapters.append(NChapter('c05', role, 'End', True, [
         Beat('b1425', 'Their hope for an heir went unanswered.', ['f07'], []),
     ]))
-    assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b1425']
+    issues = validate_narration(n, o)
+    assert [i['beat'] for i in issues if i['code'] == 'fact_said_too_often'] == ['b1425']
+    assert [i['beat'] for i in issues if i['code'] == 'ground_told_again'] == ([] if role == 'closing' else ['b1425'])
 
 
 def test_ground_return_boundaries_and_unrelated_facts():

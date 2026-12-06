@@ -89,11 +89,10 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
     assert "NEVER speak the name of an author of a source" in own_voice
     assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
-    assert 'THE CLOSE is your last word: one or two sentences, at most forty words' in v
-    # worker endcard: the coordinator's commit 492dea8 reworded the close ("Say the view the outline kept for the close ... as "I" or as a plain statement")
+    assert 'THE CLOSE is your last word, at most eighty words' in v
     assert 'as "I" or as a plain statement' in v and 'at most twenty-five words' in v
-    assert "one last look at the subject of the video's question" in v and "THE ENDING CARD." in v
-    assert 'the two together come to 70 to 100 words' in v and 'not the two possibilities' in v
+    assert 'THE TURN BACK.' in v and 'WHAT THE WORK COMES TO.' in v and 'THE ENDING CARD.' in v
+    assert '90 to 140 words together' in v and 'not the two possibilities' in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
     assert "Never quote a book about the painting" in v
     assert not __import__("re").search(r"\bat most six\b", v)                         # no count that only fits one video
@@ -117,7 +116,7 @@ def test_the_chapter_budget_is_a_window_in_the_task_and_in_the_rules(tproj):
     o = make_outline(approved=True)                                  # c01 cold open 100, c02 the answer 200 (right before the closing), c03 closing 100
     t = build_prompt("script", tproj, outline=o)["text"]
     assert "- c01 COLD OPEN: about 100 words (80 to 90)" in t
-    assert "- c02 THE ROOM: at most 60 words" in t and "- c03 CLOSING: at most 40 words" in t     # the answer and the close keep their own limits
+    assert "- c02 THE ROOM: at most 60 words" in t and "- c03 CLOSING: at most 80 words" in t
     assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 20 percent under or over it" in t
     assert "comes to about 400 words" in t and "{{" not in t and "aim for" not in t and "CEILING" not in t
     o.chapters[2].role = "chapter"                                   # no closing: c02 is a body chapter
@@ -152,7 +151,7 @@ def test_the_window_of_each_kind_of_chapter():
     assert word_range(o, answer) == (0, 60)                          # the answer: at most 60
     answer.word_budget = 30
     assert word_range(o, answer) == (0, 36)
-    assert word_range(o, closing) == (0, 40)                         # the closing: at most 40
+    assert word_range(o, closing) == (0, 80)                         # the closing: at most 80
     closing.word_budget = 30
     assert word_range(o, closing) == (0, 36)
     closing.role = "chapter"

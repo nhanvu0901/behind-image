@@ -43,6 +43,39 @@ def test_cast_and_painting_names_alone_are_not_same_word_returns():
     assert [i for i in repetition_issues(n, brief) if i['code'] == 'sentence_repeated']
 
 
+def test_planned_closing_return_only_repairs_copied_sentences_and_extra_mentions():
+    from bti.script.generate import repetition_repairs
+
+    o = make_outline()
+    o.chapters[0].facts = []
+    o.chapters[1].role = 'ground'
+    o.chapters[2].facts = ['f02']
+    n = make_narration(per_chapter=1)
+    cold, home, close = n.chapters
+    cold.beats[0].text, cold.beats[0].facts = 'The painter chose this room.', []
+    home.beats[0].text = 'Here the mirror on the far wall holds two people.'
+    home.beats[0].facts = close.beats[0].facts = ['f02']
+    close.beats[0].text = ('Now the mirror on the far wall holds their promise. '
+                           'Two people who came together will remain joined in this little room '
+                           'even after everyone who saw them has gone home.')
+    assert close.id not in repetition_repairs(n, None, o)
+
+    o.chapters[2].facts = []
+    assert close.id in repetition_repairs(n, None, o)
+    o.chapters[2].facts = ['f02']
+    for sentence in (home.beats[0].text, 'That glass still shines.'):
+        home.beats[0].text = sentence
+        close.beats[0].text = sentence
+        assert 'repeat' in repetition_repairs(n, None, o)[close.id]
+
+    cold.beats[0].facts = ['f02']
+    close.beats[0].text = 'The glass keeps their promise in sight.'
+    counts = [i for i in validate_narration(n, o) if i['code'] == 'fact_said_too_often']
+    count, = counts
+    assert count['chapter'] == close.id and count['beat'] == close.beats[0].id
+    assert close.id in repetition_repairs(n, None, o)
+
+
 def test_job_repairs_repetition_with_evidence(tproj):
     import time
     from bti.script import generate, store
