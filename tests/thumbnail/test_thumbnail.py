@@ -63,6 +63,73 @@ def test_caption_uses_first_free_slot_and_omits_when_all_are_blocked():
     assert place_caption(canvas, "Hidden?", [Box(0, 0, 1, 1)]) is None
 
 
+def test_three_word_caption_uses_the_wide_upper_band_on_one_line():
+    canvas = Image.new("RGB", (1920, 1080))
+    result = place_caption(canvas, "Widowed in 1433", [])
+    assert result is not None
+    assert result.corner == "upper_band"
+    assert result.mask.width > .60 * canvas.width
+    assert result.mask.height < .15 * canvas.height
+
+
+def test_caption_uses_one_line_in_a_wide_band_before_wrapping_in_a_narrow_slot():
+    canvas = Image.new("RGB", (1920, 1080))
+    result = place_caption(canvas, "summer narrow", [])
+    assert result is not None
+    assert result.corner == "upper_band"
+    assert result.mask.width > .40 * canvas.width
+
+
+def test_caption_shrinks_below_ten_percent_to_fit_a_narrow_slot():
+    canvas = Image.new("RGB", (1920, 1080))
+    result = place_caption(canvas, "Until Death", [])
+    assert result is not None
+    assert result.corner == "upper_right"
+    assert .37 < result.mask.width / canvas.width <= .40
+
+
+def test_wide_bands_clear_the_grown_detail_and_the_duration_stamp():
+    canvas = Image.new("RGB", (1920, 1080))
+    result = place_caption(canvas, "Widowed in 1433", [], detail_box=Box(.40, .32, .50, .38))
+    assert result is not None
+    assert result.corner == "lower_left_band"
+    assert Box(.06, .65, .70, .88).grow(.001).contains(result.box(canvas.size))
+
+    blocked = Box(.40, .32, .50, .63)
+    assert place_caption(canvas, "Widowed in 1433", [], detail_box=blocked) is None
+
+
+@pytest.mark.parametrize("slot", ["upper_right", "middle_left"])
+def test_caption_wraps_at_a_word_and_aligns_both_lines_in_the_slot(slot):
+    canvas = Image.new("RGB", (1920, 1080))
+    result = place_caption(canvas, "summer narrow", [], preferred=slot)
+    assert result is not None
+    width, height = result.mask.size
+    midpoint = height // 2
+    upper = result.mask.crop((0, 0, width, midpoint)).getbbox()
+    lower = result.mask.crop((0, midpoint, width, height)).getbbox()
+    assert upper[2] - upper[0] > lower[2] - lower[0]
+    assert midpoint + lower[1] - upper[1] == pytest.approx(173, abs=13)
+    if slot == "upper_right":
+        assert upper[2] == lower[2] == width
+        assert result.box(canvas.size).x1 == pytest.approx(.94, abs=.001)
+    else:
+        assert upper[0] == lower[0] == 0
+        assert result.box(canvas.size).x0 == pytest.approx(.06, abs=.001)
+
+
+def test_caption_does_not_shrink_past_the_floor_or_wrap_an_unbalanced_first_line():
+    canvas = Image.new("RGB", (1920, 1080))
+    assert place_caption(canvas, "MMMMMM iiiiii", [], preferred="upper_right") is None
+    assert place_caption(canvas, "MMMMMMM", [], preferred="upper_right") is None
+
+
+def test_wrapped_caption_requires_one_ink_with_contrast_on_both_lines():
+    canvas = Image.new("RGB", (1920, 1080))
+    canvas.paste((255, 255, 255), (0, 200, canvas.width, canvas.height))
+    assert place_caption(canvas, "summer narrow", [], preferred="upper_right") is None
+
+
 @pytest.mark.parametrize("text", ["", "Four separate small words", "uncharacteristically long", "MIRRORS", "Hidden\nClue"])
 def test_invalid_caption(text):
     with pytest.raises(CaptionError):
