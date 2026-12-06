@@ -1,7 +1,7 @@
 """Automatic running of one project: which gates an agent may approve, and which kinds of spending an agent may confirm.
 
-    projects/<pid>/auto.json     {"schema": "bti.auto/1", "enabled": false,
-                                  "gates": {"outline": true, "narration": true, "picks": true, "storyboard": true, "leftovers": false},
+    projects/<pid>/auto.json     {"schema": "bti.auto/2", "enabled": false,
+                                  "gates": {"outline": true, "narration": true, "picks": true, "storyboard": true},
                                   "spend": {"model": true, "machine_time": true, "paid": false}}
                                  written atomically, with a revision (sha1 of the canonical JSON, the way `agent.json` has it).
 
@@ -9,6 +9,7 @@ The document says what the OWNER allowed; nothing here runs anything (the automa
 
     * `enabled` is the switch: while it is false no agent approves any gate (the owner approves on the page).
     * `gates` says which gates an agent may approve once `enabled` is true.
+      An omitted `leftovers` gate allows acceptance during an automatic run. The owner must explicitly allow manual acceptance.
     * `spend` says which kinds of cost an agent may confirm: `model` (an agent works), `machine_time` (the server is busy for a long
       while). `paid` (money) is never allowed to an agent: the key is part of the document but its value is always false, a file that
       says true is read as false and a PUT with true is refused.
@@ -27,12 +28,13 @@ from typing import Any
 from bti.fsio import atomic_replace
 from bti.script import store as sstore
 
-SCHEMA = "bti.auto/1"
+SCHEMA = "bti.auto/1"                      # HTTP response
+STORAGE_SCHEMA = "bti.auto/2"
 FILE = "auto.json"
 GATES = ("outline", "narration", "picks", "storyboard", "leftovers")
 SPEND = ("model", "machine_time", "paid")
 NEVER = ("paid",)                         # the kinds of spend that are never allowed to an agent, whatever the file says
-DEFAULT_GATES = {g: g != "leftovers" for g in GATES}
+DEFAULT_GATES = dict.fromkeys(GATES, True)
 DEFAULT_SPEND = {"model": True, "machine_time": True, "paid": False}
 KEYS = ("enabled", "gates", "spend")
 
@@ -51,11 +53,12 @@ class AutoError(Exception):
 
 # --------------------------------------------------------------------------------------------------------------- the document
 def default_doc() -> dict:
-    return {"schema": SCHEMA, "enabled": False, "gates": dict(DEFAULT_GATES), "spend": dict(DEFAULT_SPEND)}
+    gates = {g: allowed for g, allowed in DEFAULT_GATES.items() if g != "leftovers"}
+    return {"schema": STORAGE_SCHEMA, "enabled": False, "gates": gates, "spend": dict(DEFAULT_SPEND)}
 
 
 def normalize(raw: Any) -> dict:
-    """The full document, whatever `raw` is: a key that is missing or not a boolean has its default, unknown keys are dropped, `paid` is false."""
+    """The stored settings, with defaults filled in except for an unset leftovers choice."""
     doc = default_doc()
     if isinstance(raw, dict):
         doc["enabled"] = raw.get("enabled") is True
@@ -64,6 +67,9 @@ def normalize(raw: Any) -> dict:
         for g in GATES:
             if isinstance(gates.get(g), bool):
                 doc["gates"][g] = gates[g]
+        if raw.get("schema") != STORAGE_SCHEMA and doc["gates"].get("leftovers") is False:
+            # The old writer saved false on unrelated changes, so it cannot identify an opt-out.
+            doc["gates"].pop("leftovers")
         for k in SPEND:
             if isinstance(spend.get(k), bool):
                 doc["spend"][k] = spend[k]
@@ -103,9 +109,10 @@ def read_project(project_dir: Path | str | None) -> tuple[dict, str | None]:
 
 
 # ----------------------------------------------------------------------------------------------------------------- the rule
-def gate_allowed(doc: dict, gate: str) -> bool:
-    """May an agent approve `gate` now: automatic running is on and the owner allowed this gate."""
-    return bool(doc.get("enabled") is True and gate in GATES and (doc.get("gates") or {}).get(gate) is True)
+def gate_allowed(doc: dict, gate: str, *, manual: bool = False) -> bool:
+    """Check gate permission. Manual leftovers acceptance requires an explicit opt-in."""
+    default = gate == "leftovers" and not manual
+    return bool(doc.get("enabled") is True and gate in GATES and (doc.get("gates") or {}).get(gate, default) is True)
 
 
 def spend_allowed(doc: dict, kind: str) -> bool:
@@ -113,16 +120,16 @@ def spend_allowed(doc: dict, kind: str) -> bool:
     return bool(kind not in NEVER and kind in SPEND and (doc.get("spend") or {}).get(kind) is True)
 
 
-def gate_refusal(doc: dict, gate: str) -> str | None:
+def gate_refusal(doc: dict, gate: str, *, manual: bool = False) -> str | None:
     """None when an agent may approve `gate`; else why not: `auto_off` or `gate_not_allowed`."""
-    if gate_allowed(doc, gate):
+    if gate_allowed(doc, gate, manual=manual):
         return None
     return "auto_off" if doc.get("enabled") is not True else "gate_not_allowed"
 
 
 def public(doc: dict) -> dict:
     """The part of the document the state answer and the routes show: {enabled, gates, spend}."""
-    return {"enabled": doc["enabled"], "gates": dict(doc["gates"]), "spend": dict(doc["spend"])}
+    return {"enabled": doc["enabled"], "gates": {**DEFAULT_GATES, **doc["gates"]}, "spend": dict(doc["spend"])}
 
 
 def warnings_of(raw: Any, problem: str | None) -> list[dict]:

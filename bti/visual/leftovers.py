@@ -128,8 +128,21 @@ def items_for_report(report: dict | None) -> list[dict]:
     return merge_items(raw)
 
 
-def items_for_project(project_dir, *, report: dict | None = None, output_root=None) -> list[dict]:
-    """Return merged leftover items for `project_dir`, preferring a matching published review_leftovers.json."""
+def review_output_folder(project_dir: Path, output_root=None) -> Path | None:
+    from bti.editor.pipeline_api import project_meta
+    from bti.output import hooks
+    from bti.output.paths import folder_key
+
+    root = Path(output_root) if output_root is not None else hooks.output_root_of(project_dir)
+    if root is None:
+        return None
+    return root / folder_key(project_meta(project_dir, strict=True), project_dir.name)
+
+
+def project_review(project_dir, *, report: dict | None = None, output_root=None) -> tuple[list[dict], str | None]:
+    """Return the project's own leftovers and the output folder owner when it belongs to another project."""
+    from bti.output import publish as output_publish
+
     d = Path(project_dir)
     if report is None:
         try:
@@ -137,23 +150,38 @@ def items_for_project(project_dir, *, report: dict | None = None, output_root=No
             report = load_report(d, rev)
         except (OSError, ValueError, TypeError):
             report = None
-    items = items_for_report(report)
-    if not isinstance(report, dict):
-        return items
+    owner = None
     try:
-        from bti.editor.pipeline_api import project_meta
-        from bti.output import hooks
-        from bti.output.paths import folder_key
-        root = Path(output_root) if output_root is not None else hooks.output_root_of(d)
-        if root:
-            folder = root / folder_key(project_meta(d, strict=True), d.name)
-            doc = json.loads((folder / 'review_leftovers.json').read_text(encoding='utf-8'))
-            if (doc.get('revision') == report.get('revision') and doc.get('run_id') == report.get('run_id')
-                    and doc.get('pictures_not_found', []) == report.get('pictures_not_found', [])):
-                return merge_items(doc.get('items', items))
-    except (OSError, ValueError, UnicodeError, AttributeError, TypeError):
+        folder = review_output_folder(d, output_root)
+        if folder is not None:
+            with output_publish.folder_lock(folder):
+                state = output_publish.read_state(folder) or {}
+                owner = state.get('project')
+                if owner == d.name and isinstance(report, dict):
+                    doc = json.loads((folder / 'review_leftovers.json').read_text(encoding='utf-8'))
+                    if (isinstance(doc, dict) and doc.get('revision') == report.get('revision')
+                            and doc.get('run_id') == report.get('run_id')
+                            and doc.get('pictures_not_found', []) == report.get('pictures_not_found', [])
+                            and isinstance(doc.get('items'), list)):
+                        return merge_items(doc['items']), None
+    except (OSError, ValueError, TypeError):
         pass
-    return items
+    items = items_for_report(report)
+    run_id = report.get('run_id') if isinstance(report, dict) else None
+    if isinstance(run_id, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', run_id):
+        run_dir = d / 'cache' / 'visual_review' / run_id
+        try:
+            if run_dir.is_dir():
+                items = _items_with_evidence(report, run_dir)
+                for item in items:
+                    _take_evidence(item)
+        except (OSError, ValueError, TypeError):
+            items = items_for_report(report)
+    return items, owner if isinstance(owner, str) and owner != d.name else None
+
+
+def items_for_project(project_dir, *, report: dict | None = None, output_root=None) -> list[dict]:
+    return project_review(project_dir, report=report, output_root=output_root)[0]
 
 
 def acceptance_of(project_dir) -> dict | None:
@@ -202,7 +230,8 @@ def accept_detail(project_dir, *, actor: str = 'human', output_root=None) -> dic
     rev = _revision(d)
     report = load_report(d, rev)
     review_run = report.get('run_id') if report and report.get('review_kind') == 'visual' else None
-    count = len(items_for_project(d, report=report, output_root=output_root))
+    items, owner = project_review(d, report=report, output_root=output_root)
+    count = len(items)
     try:
         prev = json.loads((d / 'review_leftovers_acceptance.json').read_text(encoding='utf-8'))
         if not isinstance(prev, dict):
@@ -229,22 +258,18 @@ def accept_detail(project_dir, *, actor: str = 'human', output_root=None) -> dic
         'scope': None,
     }
     ChangeLog(d).write(record, prev, acceptance)
-    return {'revision': rev, 'by': actor, 'at': at, 'count': count}
+    result = {'revision': rev, 'by': actor, 'at': at, 'count': count, 'leftovers': items}
+    if owner:
+        result['output_folder_owner'] = owner
+    return result
 
 
 def accept(project_dir, *, actor: str = 'human', output_root=None):
     return accept_detail(project_dir, actor=actor, output_root=output_root)['revision']
 
 
-def publish(report, run_dir, output):
-    """Rebuild owner-readable findings from the exact sheets seen by the reviewer."""
-    import datetime
-    import io
-    from PIL import Image
-    from bti.output import fsutil
-
-    run_dir, output = Path(run_dir), Path(output)
-    output.mkdir(parents=True, exist_ok=True)
+def _items_with_evidence(report, run_dir: Path) -> list[dict]:
+    """Attach the project's own reviewed rows and frame locations to the findings."""
     rows = {}
     round_rows = {}
     for directory in sorted((p for p in run_dir.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name)):
@@ -258,7 +283,6 @@ def publish(report, run_dir, output):
                 rows[row['id']] = (row, directory)
                 round_rows[int(directory.name)].append((row, directory))
     items = []
-    written = []
     for finding in report.get('standing', []):
         row, directory = rows.get(finding.get('shot'), (finding.get('row') or {}, None))
         run_id = finding.get('evidence_run_id')
@@ -287,17 +311,35 @@ def publish(report, run_dir, output):
         pair = next(((row, directory) for row, directory in evidence if note.get('moment') in (row.get('moments') or [row.get('moment')])), ({}, None))
         row, directory = pair
         items.append({**note, 'kind': 'cannot_fix', 'shot': row.get('id'), 'words': row.get('words', ''), '_row': row, '_dir': directory})
-    items = merge_items(items)
+    return merge_items(items)
+
+
+def _take_evidence(item: dict) -> tuple[dict, Path | None]:
+    row, directory = item.pop('_row', {}), item.pop('_dir', None)
+    frames = row.get('frames') or []
+    frame = next((f for f in frames if f.get('moment') == item.get('moment')), frames[0] if frames else {})
+    seconds = frame.get('time')
+    if isinstance(seconds, (int, float)):
+        sec = max(0, int(seconds))
+        item['time'] = f'{sec // 60}:{sec % 60:02d}'
+    else:
+        item.setdefault('time', None)
+    return frame, directory
+
+
+def publish(report, run_dir, output):
+    """Rebuild owner-readable findings from the exact sheets seen by the reviewer."""
+    import datetime
+    import io
+    from PIL import Image
+    from bti.output import fsutil
+
+    run_dir, output = Path(run_dir), Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    items = _items_with_evidence(report, run_dir)
+    written = []
     for n, item in enumerate(items, 1):
-        row, directory = item.pop('_row', {}), item.pop('_dir', None)
-        frames = row.get('frames') or []
-        frame = next((f for f in frames if f.get('moment') == item.get('moment')), frames[0] if frames else {})
-        seconds = frame.get('time')
-        if isinstance(seconds, (int, float)):
-            sec = max(0, int(seconds))
-            item['time'] = f'{sec // 60}:{sec % 60:02d}'
-        else:
-            item['time'] = None
+        frame, directory = _take_evidence(item)
         name = re.sub(r'[^A-Za-z0-9_-]', '_', str(item.get('moment') or 'unknown'))[:80]
         if directory and frame.get('sheet') and isinstance(frame.get('number'), int):
             source = directory / Path(frame['sheet']).name

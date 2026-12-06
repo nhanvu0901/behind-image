@@ -149,12 +149,11 @@ REASONS: dict[str, tuple[str, str, str, str | None]] = {
         "Dừng vì storyboard bị hỏng. Hãy xem ở bước \"{step_label}\" và khôi phục bản gần nhất rồi bấm \"Chạy tự động\" lại.",
         "storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it.",
         "Ask the owner to restore the storyboard on the page (step {step}), then run again."),
-    # leftovers: this decision belongs to the owner.
     "review_leftovers_need_owner": (
         "needs_owner",
-        "Dừng trước khi xuất: hãy xem các điểm còn lại trong thư mục tranh và cho phép xuất ở bước Xuất video.",
-        "The owner must review output/<artwork key>/review_leftovers.md before export.",
-        "Ask the owner to inspect review_leftovers.md and allow export on the page."),
+        "Dừng trước khi xuất: hãy xem các điểm còn lại của dự án và cho phép xuất ở bước Xuất video.",
+        "The owner must review the findings on this project's export page before export.",
+        "Ask the owner to review the findings and allow export on the project's export page."),
     # ---- nothing to do
     "nothing_to_do": (
         "nothing_to_do",

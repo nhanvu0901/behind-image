@@ -117,8 +117,8 @@ folder and the project is not a reference project.
 By default every gate is approved by the owner on the page. The owner may turn automatic running on for one project and say which gates an
 agent may approve; the rule is the server's, not the command's. The state answer carries the owner's settings and the record of every approval:
 
-* `auto`: `{enabled, gates: {outline, narration, picks, storyboard}, spend: {model, machine_time, paid}}`, the project's `auto.json` (a project that has
-  none has the defaults: nothing enabled, every gate allowed once enabled, `model` and `machine_time` spending allowed, `paid` never).
+* `auto`: `{enabled, gates: {outline, narration, picks, storyboard, leftovers}, spend: {model, machine_time, paid}}`. Automatic running is off by default.
+  Once enabled, the run may approve every gate by default and spend `model` and `machine_time`. The owner confirms paid actions.
 * `approvals`: for each gate `null` (never approved, or the approval was dropped by an edit) or `{by, at, stands}`: who approved (`human`,
   `agent:<model id>` or `cli:<name>`; `null` for an approval made before it was recorded), when, and whether it still stands (false: the document
   changed after it, or an earlier gate was undone).
@@ -131,6 +131,12 @@ PUT /api/projects/{pid}/auto   {"base_rev": "<rev>", "enabled": true, "gates": {
 `PUT` changes only the keys it names (`gates` and `spend` only the names they list); `409 stale` for an old `base_rev` (with `current_rev`),
 `422 invalid_field` (with `fields`) for an unknown name or a value that is not true or false, and for `spend.paid: true` (actions of cost kind `paid` require the owner).
 The web-search switch grants permission for the searches described in section 7. Only the owner changes `auto`: a `PUT` with an `actor` that is not `human` is `403 auto_needs_human`.
+
+In the automatic-running settings, the owner can turn off **Xuất dù còn điểm chưa sửa** to require their approval before export. An unset
+`leftovers` gate and older saved false values inherit the automatic-run default. Older files did not distinguish a saved default from a choice.
+An agent approving leftovers outside a run needs the owner to explicitly allow the gate. For `export.accept_leftovers`, the state answer's
+`auto_ok` applies to the run and `manual_ok` applies to a separate approval request. Starting an export directly still requires a current acceptance
+when there are review leftovers.
 
 The four approval routes (`POST .../outline/approve`, `.../narration/approve`, `.../picks/approve` and `POST .../approve` for the storyboard) take an optional
 `actor` in the body: `human` (the default: the page sends none), `agent:<model id>` or `cli:<name>`; anything else is `422 invalid_field`. An actor that is not
@@ -223,7 +229,7 @@ loop:
 <!-- BEGIN GENERATED: needs -->
 | need | meaning | how to meet it |
 |---|---|---|
-| `review_leftovers_accepted` | The visual review is missing or has remaining findings. | Inspect review_leftovers.md and allow export on the page, or call export.accept_leftovers (`bti approve <project> leftovers`) when the `leftovers` gate is allowed. |
+| `review_leftovers_accepted` | The visual review is missing or has remaining findings. | Review the findings on the project's export page. Allow export there, run automatically, or call export.accept_leftovers (`bti approve <project> leftovers`) with explicit permission. |
 | `visual_script` | The visual script is not written yet. | Run visual.plan first. |
 | `visual_composed` | The storyboard does not match the current visual script and timing. | Compose the storyboard again before approving or exporting. |
 | `visual_script_valid` | The visual script has validation errors. | Read GET /api/projects/{pid}/visual and correct its issues before approving pictures. |
@@ -531,7 +537,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `retry_no_files` | after_fix | The saved files of the last run (cache/picks_auto: plan, search, choice) are not in the project: call POST /api/projects/{pid}/picks/auto with these lines and redo true; it chooses again. |
 | `retry_nothing_to_do` | no | No line of the picks says that a chosen picture could not be downloaded (`missing` with the code import_limited): there is nothing to retry. |
 | `review_failed` | after_fix | Read the job detail, fix the reported review or edit problem, then call storyboard.review again. |
-| `review_leftovers_need_owner` | after_fix | Ask the owner to inspect review_leftovers.md and allow export on the page. |
+| `review_leftovers_need_owner` | after_fix | Ask the owner to review the findings and allow export on the project's export page. |
 | `route_not_found` | no | There is no such route: check the path and the method against docs/AGENT_API.md or GET /openapi.json. |
 | `save_refused` | after_fix | The engine refused the document: read `issues`, fix the values they name, then send it again. |
 | `scope_needs_storyboard` | after_fix | This needs an existing storyboard: apply the first draft proposal first (POST /api/projects/{pid}/proposals/{id}/apply). |
@@ -795,6 +801,11 @@ The result is in the job's `meta.result` (always) and `result`, in the run log a
 action, gate, kind, issues, waiting_for, error, tolerated, lines_without_pick, steps_taken, ...}`. A run that fails ends its job as `error` with the failed action's `error_code` and the sentence as `error`; every
 other end is `done` (a cancel is the runner's own: `cancelled`). The outcomes are `done`, `needs_owner`, `failed`, `nothing_to_do`, `cancelled` and `limit`.
 
+**Review leftovers.** The run accepts them as `agent:auto` when the gate is allowed. The acceptance step and result record `leftovers_count` and
+`leftovers`, with the shot, moment, time, code and detail when the review recorded them. `bti run --wait` prints the count and the first eight
+findings. The shared artwork output folder has a single owner in `state.json`. When it belongs to another project, the export API and run report
+`output_folder_owner` and use the current project's own review. The CLI names the owner and points to the run log for the full list.
+
 **The quality bar at the pictures gate.** `asset_flag` (a flagged picture: size or licence) never stops the run: the owner said copyright is not a blocker and a picture from the owner's own books always carries the flag
 "unknown"; it goes into the run log with its count (`tolerated` of the step: `[{code, count}]`). `beat_no_pick` (a line of the narration with no picture) stops the run only when MORE than a quarter of the lines
 of the narration have none (`bti.auto_run.checks.NO_PICK_LIMIT`, 0.25; the number of lines is `narration.beat_ids` of `GET .../picks`; unknown: it stops); at or below a quarter the run goes on (the storyboard draft shows the main
@@ -819,7 +830,7 @@ neither stops the run.
 | `quality_error` | needs_owner | The {gate} document has {count} error(s): {first_en} | Ask the owner to fix the errors listed in `issues` (step {step}), then run again. |
 | `gate_refused` | needs_owner | The server refused to approve the {gate} gate: {error_code} ({error_detail}). | Ask the owner to fix what the refusal names (step {step}), then run again. |
 | `repair_needed` | needs_owner | storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it. | Ask the owner to restore the storyboard on the page (step {step}), then run again. |
-| `review_leftovers_need_owner` | needs_owner | The owner must review output/<artwork key>/review_leftovers.md before export. | Ask the owner to inspect review_leftovers.md and allow export on the page. |
+| `review_leftovers_need_owner` | needs_owner | The owner must review the findings on this project's export page before export. | Ask the owner to review the findings and allow export on the project's export page. |
 | `nothing_to_do` | nothing_to_do | No action moves the project forward now: it waits for {waiting_en}. | Meet what `waiting_for` names (step {step}), then run again. |
 | `busy_elsewhere` | nothing_to_do | Another job of the project is running ({jobs_en}); an automatic run never starts a second one. | Wait for the job (GET /api/projects/{pid}/longjobs) or cancel it, then run again. |
 | `needs_content` | nothing_to_do | {action} needs content that only the owner or the caller can supply (its `fill` fields). | Supply the content (step {step}), then run again. |
@@ -852,7 +863,7 @@ all) that take the loop over from each other: the `progress` of the job is not t
 ## 10. The output folder (`output/<artwork key>/`)
 
 One clean folder per painting, made by `bti/output/` and filled as the project moves: `final.mp4` at its root, `README.md`, `state.json` (`bti.output/1`), `INDEX.md` and `index.json` one level up, and the
-parts `1_sources/` to `6_export/` and `log/`. The working folder `projects/<pid>/` stays what the app works in; nothing in the app reads a document back from the output folder. The root is `output/` beside
+parts `1_sources/` to `6_export/` and `log/`. The working folder `projects/<pid>/` holds the source documents. The export page can show stills and timestamps from the matching published review when the output folder belongs to the same project. The root is `output/` beside
 `projects/` (`BTI_OUTPUT_ROOT` moves it); an app made with an explicit projects folder and no `output_root` has none (then the routes below answer `409 output_disabled`).
 
 ```

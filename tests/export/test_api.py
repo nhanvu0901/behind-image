@@ -178,10 +178,10 @@ def test_visual_export_waits_for_owner_and_acceptance_is_revision_bound(client, 
     assert client.post(url + '/start').json()['code'] == 'review_leftovers_need_owner'
 
 
-def test_visual_export_page_lists_findings_with_the_reviewed_still(client, project, tmp_path):
+def test_visual_export_page_uses_only_its_own_output(client, project, tmp_path):
     from PIL import Image
     from bti.draft.review import _revision, save_report
-    from bti.output import hooks
+    from bti.output import hooks, publish
     from bti.output.paths import folder_key
     from bti.visual import leftovers
     meta_path = project / 'project.json'
@@ -193,35 +193,82 @@ def test_visual_export_page_lists_findings_with_the_reviewed_still(client, proje
     Image.new('RGB', (1280, 392), 'red').save(run / '0' / 'sheet-001.jpg')
     (run / '0' / 'shots.json').write_text(json.dumps([{'id': 's1', 'moment': 'm1', 'words': 'hello',
         'frames': [{'number': 1, 'moment': 'm1', 'time': 12, 'sheet': 'sheet-001.jpg'}]}]), encoding='utf-8')
+    finding = {'shot': 's1', 'code': 'text_wrong', 'detail': 'dark', 'first_round': 1, 'row': {'moment': 'm1'}}
     report = {'revision': _revision(project), 'review_kind': 'visual', 'run_id': 'run1', 'warnings': [],
-              'standing': [{'shot': 's1', 'code': 'text_wrong', 'detail': 'dark', 'first_round': 1}], 'cannot_fix': []}
+              'standing': [finding], 'cannot_fix': []}
     save_report(project, report)
     output = tmp_path / 'output'
-    leftovers.publish(report, run, output / folder_key(meta, project.name))
+    folder = output / folder_key(meta, project.name)
+    leftovers.publish(report, run, folder)
+    state = folder / 'state.json'
+    state.write_text(json.dumps({'schema': publish.SCHEMA, 'project': project.name}), encoding='utf-8')
     hooks.register(project.parent, output)
     try:
         review = client.get('/api/projects/arnolfini/export').json()['review_leftovers']
         assert review['reason'] == 'leftovers' and len(review['items']) == 1
-        assert client.get(review['items'][0]['still_url']).headers['content-type'].startswith('image/jpeg')
+        still_url = review['items'][0]['still_url']
+        assert client.get(still_url).headers['content-type'].startswith('image/jpeg')
+        # The other project may be a copy with the very same revision and review ID.
+        state.write_text(json.dumps({'schema': publish.SCHEMA, 'project': 'other-project'}), encoding='utf-8')
+        leftovers.publish({**report, 'standing': [{**finding, 'detail': 'different project'}]}, run, folder)
+        review = client.get('/api/projects/arnolfini/export').json()['review_leftovers']
+        assert review['output_folder_owner'] == 'other-project'
+        item, = review['items']
+        assert (item['shot'], item['moment'], item['time'], item['code'], item['detail']) == ('s1', 'm1', '0:12', 'text_wrong', 'dark')
+        assert 'still_url' not in item
+        assert client.get(still_url).status_code == 404
     finally:
         hooks.register(project.parent, None)
 
 
-def test_agent_accepts_leftovers_only_when_allowed_and_records_actor(client, project):
+def test_agent_accepts_leftovers_only_when_allowed_and_records_actor(client, project, monkeypatch):
     from bti import auto
+    from bti.editor import state_api
     from bti.ops.log import ChangeLog
     meta_path = project / 'project.json'
     meta = json.loads(meta_path.read_text(encoding='utf-8'))
     meta['pipeline'] = 'visual'
     meta_path.write_text(json.dumps(meta), encoding='utf-8')
+    monkeypatch.setattr(state_api, 'visual_composition_needs', lambda d: [])
     url = '/api/projects/arnolfini/export'
     rev = client.get(url).json()['review_leftovers']['revision']
     body = {'actor': 'agent:test', 'base_rev': rev}
     assert client.post(url + '/accept-leftovers', json=body).status_code == 403
     current = auto.view(project)
-    auto.update(project, {'enabled': True, 'gates': {'leftovers': True}}, current['rev'])
+    enabled = auto.update(project, {'enabled': True}, current['rev'])
+    assert client.post(url + '/start', json={'actor': 'agent:test'}).json()['code'] == 'review_leftovers_need_owner'
+    assert client.post(url + '/accept-leftovers', json=body).status_code == 403
+    assert client.post(url + '/accept-leftovers', json={**body, 'actor': 'agent:auto'}).status_code == 403
+    auto.update(project, {'gates': {'leftovers': True}}, enabled['rev'])
     assert client.post(url + '/accept-leftovers', json=body).status_code == 200
     acceptance = client.get(url).json()['review_leftovers']['acceptance']
     assert acceptance['by'] == 'agent:test' and acceptance['stands']
     entry = ChangeLog(project).records('leftovers')[-1]
     assert entry['actor'] == 'agent:test' and entry['items_count'] == 0
+
+
+def test_active_run_accepts_default_leftovers_until_the_owner_switches_it_off(client, project, monkeypatch):
+    from types import SimpleNamespace
+    from bti.draft.review import _revision, save_report
+    from bti.editor.auto_api import make_router
+
+    client.app.include_router(make_router(pdir=lambda pid: project.parent / pid))
+    meta_path = project / 'project.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    meta_path.write_text(json.dumps({**meta, 'pipeline': 'visual'}), encoding='utf-8')
+    rev = _revision(project)
+    save_report(project, {'revision': rev, 'review_kind': 'visual', 'run_id': 'run1', 'warnings': [],
+                          'standing': [{'shot': 's1', 'moment': 'm1', 'code': 'text_wrong', 'detail': 'wrong'}]})
+    monkeypatch.setattr(client.app.state, 'longjob_manager', SimpleNamespace(active=lambda pid, kind: {'id': 'run'}),
+                        raising=False)
+    auto_url = '/api/projects/arnolfini/auto'
+    rev_auto = client.get(auto_url).json()['rev']
+    enabled = client.put(auto_url, json={'base_rev': rev_auto, 'enabled': True}).json()
+    url = '/api/projects/arnolfini/export'
+    body = {'actor': 'agent:auto', 'base_rev': rev}
+    accepted = client.post(url + '/accept-leftovers', json=body)
+    assert accepted.status_code == 200 and accepted.json()['by'] == 'agent:auto'
+    assert accepted.json()['leftovers'] == client.get(url).json()['review_leftovers']['items']
+    off = client.put(auto_url, json={'base_rev': enabled['rev'], 'gates': {'leftovers': False}})
+    assert off.status_code == 200 and off.json()['gates']['leftovers'] is False
+    assert client.post(url + '/accept-leftovers', json=body).status_code == 403

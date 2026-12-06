@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, Request, Body
-from fastapi.responses import Response, StreamingResponse, FileResponse
+from fastapi.responses import Response, StreamingResponse
 
 from bti.export import check, run
 from bti.export.errors import ExportError
@@ -160,7 +160,7 @@ def public_manifest(m: dict | None) -> dict | None:
 def review_leftovers_payload(d: Path) -> dict | None:
     from .pipeline_api import project_meta
     from bti.draft.review import _revision, load_report
-    from bti.visual.leftovers import acceptance_of, items_for_project, wait_reason
+    from bti.visual.leftovers import acceptance_of, project_review, wait_reason
     if project_meta(d, strict=True).get('pipeline', 'legacy') != 'visual' or not (d / 'storyboard.json').is_file():
         return None
     try:
@@ -168,13 +168,16 @@ def review_leftovers_payload(d: Path) -> dict | None:
     except (OSError, ValueError, TypeError):
         return None
     report = load_report(d, revision) or {}
-    items = items_for_project(d, report=report)
+    items, owner = project_review(d, report=report)
     for item in items:
         still = item.get('still')
         if isinstance(still, str):
             item['still_url'] = f'/api/projects/{d.name}/export/review-stills/{Path(still).name}'
     reviewed = report.get('review_kind') == 'visual' and not any(w.get('code') == 'review_incomplete' for w in report.get('warnings', []) if isinstance(w, dict))
-    return {'reason': wait_reason(d), 'revision': revision, 'reviewed': reviewed, 'items': items, 'acceptance': acceptance_of(d)}
+    result = {'reason': wait_reason(d), 'revision': revision, 'reviewed': reviewed, 'items': items, 'acceptance': acceptance_of(d)}
+    if owner:
+        result['output_folder_owner'] = owner
+    return result
 
 
 def payload(d: Path, manager=None) -> dict:
@@ -250,11 +253,15 @@ def start_export(pid: str, request: Request):
 
 @router.post('/projects/{pid}/export/accept-leftovers')
 def accept_leftovers(pid: str, request: Request, body: dict = Body(default={})):
+    from bti.auto import RUN_ACTOR
+    from bti.longjob import manager as default_manager
     from .auto_api import gate_actor
     from .common import save_lock
     from bti.visual import leftovers
     d = project_dir(request, pid)
-    actor = gate_actor(d, 'leftovers', body)
+    manager = getattr(request.app.state, 'longjob_manager', None) or default_manager
+    by_run = body.get('actor') == RUN_ACTOR and bool(manager.active(pid, 'auto'))
+    actor = gate_actor(d, 'leftovers', body, by_run=by_run)
     from .pipeline_api import project_meta
     if project_meta(d, strict=True).get('pipeline', 'legacy') != 'visual':
         raise ApiError(409, 'Dự án này không dùng rà soát hình.', code='validation_failed')
@@ -270,20 +277,22 @@ def accept_leftovers(pid: str, request: Request, body: dict = Body(default={})):
 
 @router.get('/projects/{pid}/export/review-stills/{name}')
 def review_still(pid: str, name: str, request: Request):
-    from bti.output import hooks
-    from bti.output.paths import folder_key
-    from .pipeline_api import project_meta
+    from bti.output.publish import folder_lock, read_state
+    from bti.visual.leftovers import review_output_folder
+
     d = project_dir(request, pid)
     if not NAME_RE.fullmatch(name) or not name.endswith('.jpg'):
         raise ApiError(404, 'not found', code='export_file_not_found')
-    root = hooks.output_root_of(d)
-    if root is None:
+    folder = review_output_folder(d)
+    if folder is None:
         raise ApiError(404, 'not found', code='export_file_not_found')
-    folder = root / folder_key(project_meta(d, strict=True), d.name) / 'review_leftovers'
-    path = folder / name
-    if path.is_symlink() or not path.is_file() or path.resolve().parent != folder.resolve():
-        raise ApiError(404, 'not found', code='export_file_not_found')
-    return FileResponse(path, media_type='image/jpeg')
+    with folder_lock(folder):
+        state = read_state(folder) or {}
+        stills = folder / 'review_leftovers'
+        path = stills / name
+        if state.get('project') == pid and not stills.is_symlink() and not path.is_symlink() and path.is_file():
+            return Response(path.read_bytes(), media_type='image/jpeg')
+    raise ApiError(404, 'not found', code='export_file_not_found')
 
 
 @router.api_route("/projects/{pid}/export/files/{name}", methods=["GET", "HEAD"])

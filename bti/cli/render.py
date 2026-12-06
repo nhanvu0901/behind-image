@@ -44,7 +44,10 @@ def action_flags(a: dict) -> list[str]:
     if a.get("advances"):
         flags.append("advances")
     if a.get("gate"):
-        flags.append("gate: an agent may approve it" if a.get("auto_ok") else "gate: the owner approves it")
+        if a.get("auto_ok") and a.get("manual_ok") is False:
+            flags.append("gate: the automatic run may approve it")
+        else:
+            flags.append("gate: an agent may approve it" if a.get("auto_ok") else "gate: the owner approves it")
     cost = a.get("cost")
     if cost:
         flags.append("costs %s (%s)%s" % (cost.get("kind"), cost.get("about"), "; needs --yes-cost" if a.get("auto_ok") else "; the owner did not allow an agent to spend this"))
@@ -80,6 +83,8 @@ def action_line(a: dict, width: int) -> str:
 def command_for(project: str, a: dict) -> str | None:
     """The command that makes this action (None when an agent may not: the owner must)."""
     if a.get("gate"):
+        if a.get("auto_ok") and a.get("manual_ok") is False:
+            return "bti run %s --yes-cost --wait" % project
         return "bti approve %s %s" % (project, ("leftovers" if a["id"] == "export.accept_leftovers" else a["id"].split(".")[0])) if a.get("auto_ok") else None
     if a.get("cost") and not a.get("auto_ok"):
         return None
@@ -111,7 +116,7 @@ def next_line(st: dict) -> str:
     if problems:
         return "next: repair the problem above (%s)" % problems[0].get("fix", problems[0].get("code"))
     if any(a.get('id') == 'export.start' and 'review_leftovers_accepted' in (a.get('needs') or []) for a in st.get('next_actions') or []):
-        return "next: ask the owner to inspect review_leftovers.md and allow export on the page"
+        return "next: ask the owner to review the findings and allow export on the project's export page"
     cur = next((s for s in st.get("steps") or [] if s.get("step") == st.get("current")), None)
     if cur:
         return "next: the step %s waits for content: use an action marked `give` above" % cur["step"]

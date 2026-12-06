@@ -42,7 +42,7 @@ class NotApplicable(Exception):
         self.reason = reason
 
 
-def _lock(folder: Path) -> threading.RLock:
+def folder_lock(folder: Path) -> threading.RLock:
     with _GUARD:
         return _LOCKS.setdefault(str(Path(folder).resolve()), threading.RLock())
 
@@ -143,7 +143,7 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
                 j["state"], j["finished"] = "done", time.time()
     out_root = Path(output_root)
     folder = folder_of(out_root, f.key)
-    with _lock(folder):
+    with folder_lock(folder):
         prev = read_state(folder)
         if not _owner_gives_way(prev, f, explicit, pdir.parent):
             return {"key": f.key, "skipped": "older_project", "written": [], "warnings": []}
