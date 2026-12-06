@@ -66,7 +66,7 @@ Runs Python tests in an isolated, private copy of the repository on the Windows 
 - Heavy tests (`-m slow`, `-m server`) are refused unless `BTI_ALLOW_HEAVY=1`.
 
 ## Start, stop, tunnel
-- Start (detached through `Win32_Process Create`, logs to `logs\app.log`, refuses if 8560 is busy or memory is low):
+- Start (via the desktop task when available, otherwise detached through `Win32_Process Create`, logs to `logs\app.log`, refuses if 8560 is busy or memory is low):
   `ssh winbox-lan "powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\behind-the-image\tools\deploy\start_app.ps1"`
 - Stop (ends only the process tree in `run\app.pid`, only if its command line is ours):
   `ssh winbox-lan "powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\behind-the-image\tools\deploy\stop_app.ps1"`
@@ -213,12 +213,17 @@ Scratch scripts `tools/deploy/probe_parallel.py` and `probe_parallel_cold.py` (t
 | 16 threads, OpenCV single-threaded, warm | 4.9 s (CPU 41 s) | 300 of 300 |
 So frames are drawn correctly in parallel (byte for byte), and 4 threads give about 2.5 times, 8 threads about 3.3 times from a cold start. Threads share the scene object; no error or difference appeared in 300 samples, but that is evidence, not a proof of thread safety of every technique (caches inside `scene` are the place to review before a change). The engine was not changed.
 
-## Scheduled task `bti-editor` (prepared, NOT created)
-Why: `agy` is signed in at the server's desktop; a process started over ssh or `Win32_Process Create` cannot see that sign-in. A task that runs in the desktop session can. This is a system change. I was told the owner approved it, but that reached me only through the coordinator agent, not from the owner or the permission system, so I did NOT create it. Everything is prepared and nothing else changes until someone with the owner's yes runs the one command:
-- Create (once, on the server, as `admin`): `powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\behind-the-image\tools\deploy\create_task.ps1`. It registers one task `bti-editor` for the current user, interactive logon, normal privileges, NO trigger, action `powershell -WindowStyle Hidden -File tools\deploy\task_app.ps1` (which starts `run\app.bat` hidden and writes `run\app.pid`). The owner sees at most a brief flash of a window.
-- `start_app.ps1` already uses it when the task exists and a user is at the console (`schtasks /run /tn bti-editor`, waits for port 8560, prints the session id); otherwise it prints one line, "starting WITHOUT the desktop session: agy will not be available", and starts the old way. `stop_app.ps1` is unchanged (pid in `run\app.pid`, command line checked).
-- Remove: `schtasks /delete /tn bti-editor /f`.
-- Proof to run after creating it: stop the running app, `start_app.ps1`, then `GET /api/models?refresh=1` through the tunnel must list the Antigravity models with `agy.ok` true, and `Get-Process -Id <pid> | Select SessionId` must show the console session (`query user`).
+## Scheduled task `bti-editor`
+
+The task starts the app in the signed-in user's desktop session, where `agy` and `claude` have their sign-ins. It runs with normal privileges, 30 seconds after that user logs on and whenever `schtasks /run /tn bti-editor` is called. Task Scheduler ignores concurrent invocations of the action. The action and the detached fallback both use `run\app.start.lock` to serialize startup across sessions. They skip launch if port 8560 already listens or the `run\app.pid` process is a live app launcher. They verify the command line so a stale PID reused by another process does not prevent startup.
+
+After the updated scripts are deployed, run the registration command on the server as `ADMIN` with rights to update the task. Add `-WhatIf` to preview either command. Registration and rollback leave the running app alone.
+
+- Apply the logon trigger with `powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\behind-the-image\tools\deploy\create_task.ps1`.
+- Restore on-demand-only behavior with `powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\behind-the-image\tools\deploy\create_task.ps1 -OnDemandOnly`.
+- Check the registered task with `schtasks /query /tn bti-editor /v /fo list`. `start_app.ps1` can run it on demand when the user is at the console and reports the listening process's session ID. The detached fallback is still available through that script.
+
+For unattended recovery after power loss, the owner must set the firmware option usually named **Restore on AC power loss** to **Power on**, and Windows must sign `ADMIN` in automatically. Firmware power recovery is unverified. As of 2026-12-05, automatic sign-in was not configured. The owner must decide whether to enable it, which stores the password on the machine. Until then, someone must sign in after boot to trigger the app.
 
 ## For CORE
 - Nothing in your files failed on Windows. Mid-edit states do fail (`app.py` passing `longjobs=` to a `pipeline_api.make_router` that did not take it yet): agents who test on the server should deploy a snapshot (`--root`) of HEAD plus their own files while the tree is mid-edit.
