@@ -49,9 +49,13 @@ def _region_xy(context, asset):
 class Spotlight(OverlayRenderer):
     """Darken everything outside a feathered ellipse around `at` to `floor` brightness."""
 
+    def frame_state(self, t):
+        p = self.p
+        return ramp(t, self.t0, float(p["ramp_in"]), "inout_sine") * (1 - ramp(t, self.t1, float(p["ramp_out"]), "inout_sine"))
+
     def apply(self, f, t, view):
         p = self.p
-        a = ramp(t, self.t0, float(p["ramp_in"]), "inout_sine") * (1 - ramp(t, self.t1, float(p["ramp_out"]), "inout_sine"))
+        a = self.frame_state(t)
         if a <= 0 or view is None:
             return f
         sx, sy = view.to_screen(*self.ctx.point(p["at"], view.asset_key))
@@ -78,15 +82,22 @@ class Spotlight(OverlayRenderer):
 class Ring(OverlayRenderer):
     """A light ring drawn on clockwise from the top around `at`, held, then faded."""
 
-    def apply(self, f, t, view):
+    def frame_state(self, t):
+        if t < self.t0 or t >= self.t1:
+            return (0.0, 0.0)
         p = self.p
-        if t < self.t0 or t >= self.t1 or view is None:
-            return f
         draw, hold, fade = float(p["draw_s"]), float(p["hold_s"]), float(p["fade_s"])
         prog = ramp(t, self.t0, draw, "out_quad")
         al = float(p["opacity"]) * (1 - ramp(t, self.t0 + draw + hold, fade))
+        return (0.0, 0.0) if al <= 0 else (prog, al)
+
+    def apply(self, f, t, view):
+        if view is None:
+            return f
+        prog, al = self.frame_state(t)
         if al <= 0:
             return f
+        p = self.p
         x, y = view.to_screen(*self.ctx.point(p["at"], view.asset_key))
         thick = max(6, float(p["stroke_pct_width"]) / 100.0 * self.ctx.w)
         return ring(f, x, y, float(p["radius"]) * view.z, prog, al, thick, hex_to_bgr(p["color"]))

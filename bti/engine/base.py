@@ -220,6 +220,10 @@ class OverlayRenderer(Renderer):
     def apply(self, f, t, view):
         raise NotImplementedError
 
+    def frame_state(self, t):
+        """All time-varying inputs to apply() for a fixed view, or None to require drawing."""
+        return None
+
 
 class TransitionRenderer(Renderer):
     def __init__(self, tid, tr, ctx: Ctx):
