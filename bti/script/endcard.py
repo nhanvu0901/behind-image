@@ -322,7 +322,7 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
                                  "message": f"The ending of {w} has no view for the close. End on what the work comes to if the sources support it."})
         close_look = _str(q.get("close_look"))
         if not close_look:
-            out.warnings.append({"code": "card_close_look_missing", "question": n, "message": f"The ending of {w} does not say what the last look shows."})
+            out.warnings.append({"code": "card_close_look_missing", "question": n, "message": f"The ending of {w} does not say what the picture holds during the close."})
         needs = []
         for k, nd in enumerate(q.get("needs") or [] if isinstance(q.get("needs"), list) else []):
             if isinstance(nd, dict) and _str(nd.get("fact")):
@@ -405,7 +405,7 @@ def _close_line(q: dict) -> str:
     seen = f" ({look})" if look else ""
     cv = q.get("close_view") if isinstance(q.get("close_view"), dict) else {}
     text = _str(cv.get("text"))
-    line = f"- The close: one last look at {subject} as a whole{seen}."
+    line = f"- The close: the picture holds {subject} as a whole{seen}; the words turn back and say what the work comes to, never what is seen."
     if text:
         ids = _ids_text(cv.get("paragraphs") or [])
         return f"{line} The last sentence of the video is this view: {text}{ids}"
@@ -558,6 +558,6 @@ def narration_issues(n, o, card: dict | None) -> list[dict]:
             if f and f.sources and all(p in dnu for p in f.sources):
                 why = "; ".join(f"{p}: {dnu[p]}" for p in f.sources if dnu[p]) or "listed by the ending card"
                 out.append(_issue("close_on_do_not_use", f"{ch.id}/{b.id}: the close rests on fact {fid}, whose only sources ({', '.join(f.sources)}) the ending card lists as not "
-                                  f"to be used ({why}). Rewrite the close as one last look at the subject of the video's question, resting on a thing or a view that does not come "
+                                  f"to be used ({why}). Rewrite the close by its rules (the turn back, what the work comes to, the view), resting on a thing or a view that does not come "
                                   "from those paragraphs.", chapter=ch.id, beat=b.id, fact=fid, paragraphs=list(f.sources)))
     return out

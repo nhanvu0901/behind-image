@@ -210,7 +210,7 @@ def test_the_outline_job_makes_the_card_first_and_gets_it_after_the_sources(pain
     card = EC.current(painted)
     q = card["questions"][0]
     assert q["question"] in user and q["answer_thing"] in user and q["close_view"]["text"] in user and q["close_look"] in user and q["ending"] in user
-    assert (f"- The close: one last look at {q['close_subject']} as a whole ({q['close_look']}). The last sentence of the video is this view: "
+    assert (f"- The close: the picture holds {q['close_subject']} as a whole ({q['close_look']}); the words turn back and say what the work comes to, never what is seen. The last sentence of the video is this view: "
             f"{q['close_view']['text']} ({', '.join(q['close_view']['paragraphs'])})") in user
     assert "DO NOT USE IN THE ANSWER OR CLOSING" in user and card["do_not_use"][0]["paragraphs"][0] in user
     o = store.load_outline(painted)
@@ -535,7 +535,7 @@ def test_the_close_of_a_card_is_a_view_of_the_whole_picture_and_a_last_look(pain
     assert kept.card is not None and kept.card["questions"][0]["close_view"] is None    # kept with warnings, never refused
     msgs = {w["code"]: w["message"] for w in kept.warnings}
     assert msgs["card_close_no_view"] == "The ending of question 1 has no view for the close. End on what the work comes to if the sources support it."
-    assert msgs["card_close_look_missing"] == "The ending of question 1 does not say what the last look shows."
+    assert msgs["card_close_look_missing"] == "The ending of question 1 does not say what the picture holds during the close."
     assert msgs["card_no_book_answers"] == "The card does not say where each book answers its question."
     del doc["book_answers"]
     assert "card_no_book_answers" in {w["code"] for w in EC.parse_card(json.dumps(doc), ids).warnings}
@@ -545,15 +545,15 @@ def test_the_close_line_the_prompts_get_with_and_without_a_view():
     q = {"question": "Who?", "kind": "who", "answer_thing": "the mirror", "view": None, "needs": [], "ending": "e", "close_subject": "the couple",
          "close_view": {"text": "The room keeps a promise.", "paragraphs": ["PAY-02"]}, "close_look": "the two of them standing together"}
     lines = EC._entry_lines(q, "Question")
-    assert ("- The close: one last look at the couple as a whole (the two of them standing together). The last sentence of the video is this view: "
+    assert ("- The close: the picture holds the couple as a whole (the two of them standing together); the words turn back and say what the work comes to, never what is seen. The last sentence of the video is this view: "
             "The room keeps a promise. (PAY-02)") in lines
     q["close_view"] = None
     no_view = "The sources give no closing view. End on what the work comes to if the sources support it."
-    assert f"- The close: one last look at the couple as a whole (the two of them standing together). {no_view}" in EC._entry_lines(q, "Question")
+    assert f"- The close: the picture holds the couple as a whole (the two of them standing together); the words turn back and say what the work comes to, never what is seen. {no_view}" in EC._entry_lines(q, "Question")
     q["close_look"] = ""
-    assert f"- The close: one last look at the couple as a whole. {no_view}" in EC._entry_lines(q, "Question")
+    assert f"- The close: the picture holds the couple as a whole; the words turn back and say what the work comes to, never what is seen. {no_view}" in EC._entry_lines(q, "Question")
     old = {"question": "Who?", "close_subject": "the couple", "close_thing": "their hands", "close_paragraphs": ["PAY-02"], "ending": "e"}    # a stored older card
-    assert f"- The close: one last look at the couple as a whole. {no_view}" in EC._entry_lines(old, "Question")
+    assert f"- The close: the picture holds the couple as a whole; the words turn back and say what the work comes to, never what is seen. {no_view}" in EC._entry_lines(old, "Question")
 
 
 def test_a_card_made_before_the_close_view_is_stale_and_made_again(painted):
