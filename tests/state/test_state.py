@@ -638,6 +638,44 @@ def test_visual_picks_gate_refuses_an_invalid_visual_script(at):
     assert c.get(f"/api/projects/{pid}/visual").json()["issues"]
 
 
+@pytest.mark.parametrize("source_has_years", [True, False], ids=["with-evidence", "without-evidence"])
+def test_visual_picks_gate_uses_project_evidence_for_name_card_years(at, source_has_years):
+    from bti.picks import doc
+
+    c, pid, st = at("picks_approved")
+    path = f"/api/projects/{pid}"
+    project = c.root / pid
+    picks = doc.load(project)
+    picks["approval"] = {}
+    doc.save(project, picks)
+    assert c.put(f"{path}/pipeline-setting", json={"pipeline": "visual", "base_rev": st["pipeline"]["rev"]}).status_code == 200
+
+    timing = {"words": [{"w": word, "s": i, "e": i + 1}
+                        for i, word in enumerate("Here is the painter Clara Reed.".split())],
+              "beats": [{"id": "b0001", "w0": 0, "w1": 6}]}
+    visual = {"schema": "bti.visual/1", "made_from": {"narration": "n", "timing": "t"},
+              "cast": [{"id": "clara", "kind": "person", "name": "Clara Reed", "also": [], "strip": True,
+                        "sub": "2317–2391", "shown_by": []}], "wanted": [],
+              "moments": [{"id": "m1", "line": "b0001", "w0": 0, "w1": 6, "about": "clara",
+                           "show": {"whole": True}, "move": "hold", "from": "whole",
+                           "say": [{"intro": "clara", "word": 4}], "why": "Giới thiệu họa sĩ."}]}
+    (project / "timing.json").write_text(json.dumps(timing), encoding="utf-8")
+    (project / "visual.json").write_text(json.dumps(visual), encoding="utf-8")
+    if source_has_years:
+        (project / "source" / "gatecheck_1.txt").write_text(
+            "Clara Reed was born in 2317 and died in 2391.\n", encoding="utf-8")
+
+    page = c.get(f"{path}/visual")
+    assert page.status_code == 200, page.text
+    assert [i["rule"] for i in page.json()["issues"] if i.get("level") != "review"] == ([] if source_has_years else ["V7"])
+    state = c.get(f"{path}/state")
+    assert state.status_code == 200, state.text
+    gate = action(state.json(), "picks.approve")
+    assert gate["needs"] == ([] if source_has_years else ["visual_script_valid"])
+    assert gate["ready"] is source_has_years
+    assert action(state.json(), "visual.plan")["advances"] is not source_has_years
+
+
 def test_visual_compose_is_not_ready_for_invalid_script(at):
     c, pid, st = at("picks_approved")
     p = c.root / pid

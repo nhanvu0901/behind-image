@@ -6,8 +6,7 @@ from bti.ops.batch import _ACTOR
 from bti.script.store import read_object, StaleRevision
 from . import store
 from .validate import validate
-from .helpers import timing_with_chapter_roles
-from .workspace import project_evidence
+from .workspace import project_validation_inputs
 
 router = APIRouter(prefix="/api")
 
@@ -18,7 +17,7 @@ def get_visual(pid: str, request: Request):
     document = store.load(project)
     timing = read_object(project / "timing.json", "timing")
     picks = read_object(project / "picks.json", "picks")
-    issues = (validate(document, timing_with_chapter_roles(timing, project), picks, **project_evidence(project))
+    issues = (validate(document, picks=picks, **project_validation_inputs(project, timing))
               if document is not None and timing is not None else [])
     return {"visual": document, "rev": store.revision(document) if document is not None else None, "issues": issues}
 
@@ -51,7 +50,7 @@ def put_visual(pid: str, request: Request, body: dict = Body(...)):
     if timing is None:
         raise ApiError(409, "timing is required", code="timing_missing")
     picks = read_object(project / "picks.json", "picks")
-    issues = validate(document, timing_with_chapter_roles(timing, project), picks, **project_evidence(project))
+    issues = validate(document, picks=picks, **project_validation_inputs(project, timing))
     if any(issue.get("level") != "review" for issue in issues):
         raise ApiError(422, "visual document has issues", code="validation_failed", issues=issues)
     try:

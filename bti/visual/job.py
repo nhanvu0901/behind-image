@@ -1,7 +1,6 @@
 """Building blocks of the visual planning job."""
 from __future__ import annotations
 
-from bti.visual.helpers import timing_with_chapter_roles
 import copy
 
 
@@ -343,20 +342,20 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
 
         writer, visual, current, key, removed, additions, simulated, map_notes = state['write']
         require_current(current)
-        check_timing = timing_with_chapter_roles(timing, pdir)
-        evidence_args = {'facts': inp.facts, 'sources': evidence}
+        validation_inputs = workspace.project_validation_inputs(
+            pdir, timing, evidence={'facts': inp.facts, 'sources': evidence})
         with_captions, caption_ops = repair.captioned_picks(visual, simulated)
-        issues = check.blocking_issues(check.validate(visual, check_timing, with_captions, **evidence_args))
+        issues = check.blocking_issues(check.validate(visual, picks=with_captions, **validation_inputs))
         result = {}
         if issues:
             label = 'Sửa kịch bản hình sau khi tìm hình'
             ctx.progress(0, label)
             ctx.log(label)
-            ws = repair.build_workspace(inp, check_timing, visual, simulated, issues, sources=evidence,
+            ws = repair.build_workspace(inp, validation_inputs['timing'], visual, simulated, issues, sources=evidence,
                                         style=storyboard.get('style', 'gae'), root=state.get('plan_workspace'))
 
             def evaluate():
-                return repair.evaluate(ws, visual, check_timing, simulated, **evidence_args)
+                return repair.evaluate(ws, visual, picks=simulated, **validation_inputs)
 
             def problems():
                 return '\n'.join(i['message'] for i in check.blocking_issues(evaluate()[2])) or None
