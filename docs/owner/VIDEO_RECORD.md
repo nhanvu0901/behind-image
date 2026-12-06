@@ -760,4 +760,5 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - 4 of 28 outside lines have no picture of their own. Leftovers accepted by the run: 4:27 s_m30 picture_mismatch (modern fishing hut for an 1818 smoky cabin); 9:19 s_m70 mark_missing (the Arndt title page too small to read its translated title).
 - Thumbnails (text layouts split/headline/accent): headline "This hat was born in war".
 - File: `~/Desktop/Claude Render/friedrich-chalk-cliffs-on-rugen.mp4`.
-- Owner comments: (waiting)
+- Owner comments: "the intro raking light miss the title Rügen check why". Cause: a new visual project took the painting's title from the Commons file name (54 characters), which the channel beat then dropped silently. Fixed in `ede16f8` (title from the artwork record; long text is fitted, never dropped).
+- 19:41: exported again with code `ede16f8` (only the first minute rendered again, the review was not run again: the two leftovers above are still in the video). Opening label and channel beat now read "Chalk Cliffs on Rügen / Caspar David Friedrich, c. 1818". Thumbnails made again: five per video; the accent layout marks the key word by size only (owner's choice b).
