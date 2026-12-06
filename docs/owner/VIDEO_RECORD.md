@@ -731,4 +731,13 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
 - The shared output folder `output/eyck-the-arnolfini-portrait/` still holds the arnolfini-v3 video (it belongs to that project);
   this video was taken from `projects/arnolfini-opus/export/arnolfini-opus.mp4`.
 - File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (06-12 full run).mp4`.
-- Owner's comments: (to come)
+- **NOT GOOD (owner, 2026-12-06):** "the intro need fix it show the title of the painting then jump right to the painter name
+  when mention, kind of confusing"; "The single orange on the sill casts a shadow, and the window glass behind it holds its
+  reflection." "doesnt not tell anything or have any meaning it just show how detail patinging but not align with the rest of
+  entire narration check me why"; the close "Giovanni and Costanza stand together in the window light, his dark figure next to
+  her green one, their hands still joined." "sound dump just brief summerize where you get this ?"
+- Causes found (2026-12-06): the title label ("The Arnolfini Portrait / Jan van Eyck, 1434") is replaced at 4.5 s by the name
+  card "JAN VAN EYCK / about 1390 to 1441, court painter in Bruges" in the same place (`skills/visual_plan/PLAN.template.md`
+  point 3 asks for the painter's `intro` in the first sentence); the orange sentence is fact f30, an `aside` the outline took
+  from PAY-20's praise of the detailing and planned "in passing"; the close follows `prompts/rules_voice.md` "Before it, at most
+  one short sentence looks at the subject as a whole" and the outline's "One last look at Giovanni and Costanza together".
