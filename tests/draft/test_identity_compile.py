@@ -73,6 +73,19 @@ def test_the_old_cards_stay_when_identity_is_switched_off(proj_title_card):
     assert "X-CARD-02" in techniques(res.storyboard) and "X-CARD-01" in techniques(res.storyboard)
 
 
+def test_legacy_draft_uses_the_project_artwork_record(proj_title_card):
+    artwork = {"title": "Chalk Cliffs on Rügen", "artist": "Caspar David Friedrich", "year": "c. 1818"}
+    (proj_title_card / "project.json").write_text(json.dumps(artwork), encoding="utf-8")
+    res = compile_specs(load_inputs(proj_title_card), specs_of(), draw=False)
+    assert not res.errors, summary_text(res)
+    assert res.storyboard["title"] == artwork["title"]
+    assert res.storyboard["meta"] == artwork
+    sd = ID.read(R.load_bundle("gae").style).style(default_style())
+    brand = next(s for s in res.storyboard["shots"] if s["technique"] == sd.brand)
+    assert brand["params"]["title"] == artwork["title"]
+    assert brand["params"]["subtitle"] == "Caspar David Friedrich, c. 1818"
+
+
 def test_the_default_is_read_from_style_json_not_assumed(proj_title_card, monkeypatch):
     cfg = ID.read(R.load_bundle("gae").style)
     other = next(i for i in cfg.ids() if i != cfg.default_style)

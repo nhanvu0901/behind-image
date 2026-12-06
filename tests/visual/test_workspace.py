@@ -7,7 +7,8 @@ from bti.visual.workspace import build_plan
 def test_replan_gets_whole_catalogue_without_old_subject_table(tmp_path):
     source = Path(__file__).parent / 'fixtures' / 'landscape' / 'media' / 'painting.png'
     p = SimpleNamespace(key='A', file=source, title='Landscape', artist='Artist', year='1800', regions={'TREE': {'box': [.1, .1, .5, .6], 'label': 'Tree'}}, width=100, height=100)
-    inp = SimpleNamespace(pdir=tmp_path, painting=p, facts={'f': 'A fact'}, identity={}, details=[],
+    artwork = {'title': 'Landscape in Spring', 'artist': 'A. Painter', 'year': 'c. 1800'}
+    inp = SimpleNamespace(pdir=tmp_path, painting=p, facts={'f': 'A fact'}, identity=artwork, details=[],
                           picks={'main_asset': 'A', 'assets': {'A': {'file': str(source)}, 'B': {'file': str(source), 'caption': 'A town', 'title': 'Old town', 'description': 'A town in winter', 'credit': {'source_url': 'https://example.org/town'}, 'shows': ['town'], 'period': 'then'}, 'C': {'file': str(source), 'caption': 'A river'}}, 'subjects': [{'id': 'old'}], 'beats': {'b1': {'items': [{'asset': 'B'}]}}},
                           narration_rev='n', beats=[{'id': 'b1', 'text': 'A town. A river.'}])
     timing = {'words': [{'w': w, 's': i, 'e': i+1} for i, w in enumerate(['A', 'town.', 'A', 'river.'])], 'beats': [{'id': 'b1', 'w0': 0, 'w1': 4}]}
@@ -15,6 +16,7 @@ def test_replan_gets_whole_catalogue_without_old_subject_table(tmp_path):
     inp.picks = normalize(inp.picks)
     ws = build_plan(inp, timing, root=tmp_path / 'work', instruction='Plan {{CHECK_CMD}}')
     painting = json.loads((ws / 'inputs/painting.json').read_text())
+    assert {key: painting[key] for key in artwork} == artwork
     assert (ws / painting['regions']['TREE']['thumbnail']).is_file()
     catalogue = json.loads((ws / 'inputs/catalogue.json').read_text())
     assert [x['key'] for x in catalogue] == ['B', 'C']

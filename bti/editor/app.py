@@ -966,6 +966,9 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
             if not applied:
                 out = save_result(pid, p)
             else:
+                if prop_id.startswith("draft_"):
+                    from bti.identity.artwork import project_artwork, write_artwork
+                    write_artwork(new, project_artwork(pdir(pid)))
                 new["approvals"] = saved.get("approvals") or {"storyboard": None}
                 out = commit(pid, p, new)
             from bti.draft.thread import record_acceptance

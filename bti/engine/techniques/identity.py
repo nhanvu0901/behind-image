@@ -49,6 +49,8 @@ INK = (244, 239, 228)            # the video ink of the mock-up, #f4efe4 (RGB)
 SHADOW_ALPHA = 0.6               # soft shadow behind every line of text (mock-up: 0 0 .9cqw rgba(0,0,0,.6))
 SHADOW_SIGMA = 0.0045            # Gaussian sigma of that shadow, as a fraction of the canvas width (0.9cqw blur radius / 2)
 MAX_LINE_W_PCT = 88.0            # a line of text is never wider than this share of the frame: it is made smaller instead (never wrapped)
+TITLE_CAP_FLOOR = 1.8           # percent of canvas height
+SUB_CAP_FLOOR = 1.5
 TITLE_MAX_W_PCT = 84.0           # ID-BRAND-03: the title and the small line under it keep a margin of 8 % of the width on each side (a longer line is made smaller)
 
 
@@ -273,35 +275,13 @@ def _kerning(kind):
 
 
 # ----------------------------------------------------------------------------- text
-def _build_ink(W, H, text, kind, cap_pct, tracking_pct, baseline_pct, centre_pct, x_pct, align, max_w_pct, shadow, kern=False):
+def _build_ink(W, H, text, kind, cap_pct, tracking_pct, baseline_pct, centre_pct, x_pct, align, max_w_pct, shadow, kern, min_cap_pct):
     """One line of text (ink and a soft shadow) as a canvas-positioned `vfx.Layer`. `kern`: a sentence (no tracking) is set glyph by glyph with
     the pair kerning of its face."""
-    ratio = vfx.cap_ratio(kind)
-    size = max(6, int(round(cap_pct / 100.0 * H / ratio)))
-    max_w = max_w_pct / 100.0 * W
-
-    def measure(sz):
-        ft = vfx.font(kind, sz)
-        trk = tracking_pct / 100.0 * sz
-        if trk > 0:                                  # tracked capitals: letter by letter (no trailing space after the last letter)
-            adv = [ft.getlength(c) for c in text]
-            return ft, trk, adv, sum(adv) + trk * (len(text) - 1)
-        if kern:
-            k = _kerning(kind)
-            if k is not None:                        # a kerned sentence: each glyph's advance carries the adjustment to the next one
-                adv = [ft.getlength(c) for c in text]
-                for i in range(len(text) - 1):
-                    adv[i] += k.pair(text[i], text[i + 1]) * sz / k.upem
-                return ft, 0.0, adv, sum(adv)
-        return ft, 0.0, None, ft.getlength(text)    # a sentence: whole string, so the face's own kerning applies
-
-    ft, trk, adv, width = measure(size)
-    if width > max_w > 0:
-        size = max(6, min(size - 1, int(size * max_w / width)))
-        ft, trk, adv, width = measure(size)
-        while width > max_w and size > 6:
-            size -= 1
-            ft, trk, adv, width = measure(size)
+    fit = _measure_glyph_line(text, kind, cap_pct, tracking_pct, max_w_pct, W, H, kern=kern, min_cap_pct=min_cap_pct)
+    if fit is None:
+        return None
+    ft, trk, adv, width, size, ratio = fit
     asc, desc = ft.getmetrics()
     sigma = SHADOW_SIGMA * W
     m = int(4 * sigma) + 3                           # room for the shadow around the ink
@@ -331,20 +311,21 @@ def _build_ink(W, H, text, kind, cap_pct, tracking_pct, baseline_pct, centre_pct
 
 
 def ink_layer(ctx, text, kind, cap_pct, tracking_pct=0.0, *, baseline_pct=None, centre_pct=None, x_pct=50.0, align="center",
-              max_w_pct=MAX_LINE_W_PCT, shadow=True, kern=False):
-    """Cached one-line text layer, or None when there is nothing to draw. The cap height is `cap_pct` % of the frame height; the line
+              max_w_pct=MAX_LINE_W_PCT, shadow=True, kern=False, min_cap_pct=None):
+    """Cached one-line layer. A line that cannot fit at `min_cap_pct` returns None, as does an empty line.
+    The cap height is `cap_pct` % of the frame height; the line
     is centred (or left aligned) at `x_pct` % of the width and sits with the middle of its capitals at `centre_pct` % of the height
     (or its baseline at `baseline_pct`). `kern` sets a sentence glyph by glyph with its face's pair kerning (off for every older technique). The cache
     key holds every input."""
     if not isinstance(text, str) or not text.strip():
         return None
-    key = ("idtext", text, kind, float(cap_pct), float(tracking_pct), baseline_pct, centre_pct, float(x_pct), align, float(max_w_pct), bool(shadow), bool(kern))
+    key = ("idtext", text, kind, float(cap_pct), float(tracking_pct), baseline_pct, centre_pct, float(x_pct), align, float(max_w_pct), bool(shadow), bool(kern), min_cap_pct)
     return ctx.layer(key, lambda: _build_ink(ctx.w, ctx.h, text, kind, float(cap_pct), float(tracking_pct), baseline_pct, centre_pct,
-                                             float(x_pct), align, float(max_w_pct), bool(shadow), bool(kern)))
+                                             float(x_pct), align, float(max_w_pct), bool(shadow), bool(kern), min_cap_pct))
 
 
-def _measure_glyph_line(text, kind, cap_pct, tracking_pct, max_w_pct, W, H, *, kern=True):
-    """Shared glyph measurement for raking-sweep ink layers (fits within `max_w_pct` without wrapping)."""
+def _measure_glyph_line(text, kind, cap_pct, tracking_pct, max_w_pct, W, H, *, kern=True, min_cap_pct=None):
+    """Measure at the largest fitting size, or return None if the requested floor still overflows."""
     ratio = vfx.cap_ratio(kind)
     size = max(6, int(round(cap_pct / 100.0 * H / ratio)))
     max_w = max_w_pct / 100.0 * W
@@ -364,13 +345,16 @@ def _measure_glyph_line(text, kind, cap_pct, tracking_pct, max_w_pct, W, H, *, k
                 return ft, 0.0, adv, sum(adv)
         return ft, 0.0, None, ft.getlength(text)
 
+    floor = min(size, max(6, int(round((min_cap_pct or 0.0) / 100.0 * H / ratio))))
     ft, trk, adv, width = measure(size)
     if width > max_w > 0:
-        size = max(6, min(size - 1, int(size * max_w / width)))
+        size = max(floor, min(size - 1, int(size * max_w / width)))
         ft, trk, adv, width = measure(size)
-        while width > max_w and size > 6:
+        while width > max_w and size > floor:
             size -= 1
             ft, trk, adv, width = measure(size)
+    if min_cap_pct is not None and width > max_w:
+        return None
     return ft, trk, adv, width, size, ratio
 
 
@@ -386,9 +370,12 @@ def _two_tier_glyph_shadow(a: np.ndarray, W: int) -> np.ndarray:
     return np.clip(1.0 - (1.0 - sh1) * (1.0 - sh2), 0.0, 0.90).astype(np.float32)
 
 
-def _build_raking_ink(W, H, text, kind, cap_pct, tracking_pct, centre_pct, x_pct, max_w_pct, shadow, kern=True):
+def _build_raking_ink(W, H, text, kind, cap_pct, tracking_pct, centre_pct, x_pct, max_w_pct, shadow, kern, min_cap_pct):
     """Build a static one-line raking title/subtitle `vfx.Layer` with boosted glyph-hugging optical contrast."""
-    ft, trk, adv, width, size, ratio = _measure_glyph_line(text, kind, cap_pct, tracking_pct, max_w_pct, W, H, kern=kern)
+    fit = _measure_glyph_line(text, kind, cap_pct, tracking_pct, max_w_pct, W, H, kern=kern, min_cap_pct=min_cap_pct)
+    if fit is None:
+        return None
+    ft, trk, adv, width, size, ratio = fit
     asc, desc = ft.getmetrics()
     sigma = max(2.0, 0.0042 * W)
     m = int(4 * sigma) + 4
@@ -417,18 +404,25 @@ def _build_raking_ink(W, H, text, kind, cap_pct, tracking_pct, centre_pct, x_pct
     return vfx.Layer(rgba, int(round(left)) - pad_x, int(round(baseline)) - base_y)
 
 
-def _raking_ink_layer(ctx, text, kind, cap_pct, tracking_pct, centre_pct, x_pct=50.0, max_w_pct=TITLE_MAX_W_PCT, shadow=True, kern=True):
+def _raking_ink_layer(ctx, text, kind, cap_pct, tracking_pct, centre_pct, x_pct=50.0, max_w_pct=TITLE_MAX_W_PCT, shadow=True, kern=True, min_cap_pct=None):
     if not isinstance(text, str) or not text.strip():
         return None
-    key = ("idraketext", text, kind, float(cap_pct), float(tracking_pct), float(centre_pct), float(x_pct), float(max_w_pct), bool(shadow), bool(kern))
+    key = ("idraketext", text, kind, float(cap_pct), float(tracking_pct), float(centre_pct), float(x_pct), float(max_w_pct), bool(shadow), bool(kern), min_cap_pct)
     return ctx.layer(key, lambda: _build_raking_ink(ctx.w, ctx.h, text, kind, float(cap_pct), float(tracking_pct),
-                                                    float(centre_pct), float(x_pct), float(max_w_pct), bool(shadow), bool(kern)))
+                                                    float(centre_pct), float(x_pct), float(max_w_pct), bool(shadow), bool(kern), min_cap_pct))
+
+
+def _unfitted_lines(params, fields, layers):
+    return [field for field, layer in zip(fields, layers)
+            if layer is None and isinstance(params[field], str) and params[field].strip()]
 
 
 def _asset_texts(context):
+    from bti.identity.artwork import asset_title
+
     a = context.get("asset") or {}
-    title = context.get("title") or a.get("title")
     artist, year = context.get("artist") or a.get("artist"), context.get("year") or a.get("year")
+    title = context.get("title") or asset_title(a, artist=str(artist or ""), year=str(year or ""))
     return title, artist, (str(year) if year else None)
 
 
@@ -498,9 +492,14 @@ class LabelPlain(OverlayRenderer):
         base1 = base2 - 2.0 * float(p["second_cap_pct"])
         room = 100.0 - float(p["x_pct"]) - 4.0
         common = dict(x_pct=float(p["x_pct"]), align="left", max_w_pct=max(room, 10.0), shadow=bool(p["shadow"]))
-        self.layers = [l for l in (
-            ink_layer(ctx, p["title"], "eb_italic", float(p["title_cap_pct"]), 0.0, baseline_pct=base1, **common),
-            ink_layer(ctx, p["artist_year"], "eb_regular", float(p["second_cap_pct"]), 0.0, baseline_pct=base2, **common)) if l is not None]
+        layers = (
+            ink_layer(ctx, p["title"], "eb_italic", float(p["title_cap_pct"]), baseline_pct=base1,
+                      min_cap_pct=TITLE_CAP_FLOOR, **common),
+            ink_layer(ctx, p["artist_year"], "eb_regular", float(p["second_cap_pct"]), baseline_pct=base2,
+                      min_cap_pct=SUB_CAP_FLOOR, **common),
+        )
+        self.layers = [layer for layer in layers if layer is not None]
+        self.unfitted_text = _unfitted_lines(p, ("title", "artist_year"), layers)
 
     def envelope(self, t):
         p = self.p
@@ -534,9 +533,12 @@ class OpenDim(OverlayRenderer):
         p = self.p
         self.k = time_scale(self.t1 - self.t0, float(p["nominal_s"]))
         self.dur = (self.t1 - self.t0) / self.k                  # the overlay's length in nominal seconds
-        self.title = ink_layer(ctx, p["title"], "eb_italic", float(p["title_cap_pct"]), 0.0, centre_pct=float(p["title_y_pct"]))
+        self.title = ink_layer(ctx, p["title"], "eb_italic", float(p["title_cap_pct"]), centre_pct=float(p["title_y_pct"]),
+                               min_cap_pct=TITLE_CAP_FLOOR)
         sub = p["sub"].upper() if isinstance(p["sub"], str) else ""
-        self.sub = ink_layer(ctx, sub, "eb_regular", float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]), centre_pct=float(p["sub_y_pct"]))
+        self.sub = ink_layer(ctx, sub, "eb_regular", float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]),
+                             centre_pct=float(p["sub_y_pct"]), min_cap_pct=SUB_CAP_FLOOR)
+        self.unfitted_text = _unfitted_lines(p, ("title", "sub"), (self.title, self.sub))
 
     def state(self, t):
         """(nominal time, brightness gain, title opacity, sub-line opacity) at video time t."""
@@ -656,7 +658,9 @@ class MarkRaking(_BandBase):
     def __init__(self, tid, shot, ctx):
         super().__init__(tid, shot, ctx)
         p = self.p
-        self.layer = ink_layer(ctx, p["title"], "eb_regular", float(p["cap_pct"]), 0.0, centre_pct=float(p["y_pct"]))
+        self.layer = ink_layer(ctx, p["title"], "eb_regular", float(p["cap_pct"]), centre_pct=float(p["y_pct"]),
+                               min_cap_pct=TITLE_CAP_FLOOR)
+        self.unfitted_text = _unfitted_lines(p, ("title",), (self.layer,))
 
     def state(self, t):
         p = self.p
@@ -723,7 +727,9 @@ class MarkDim(_IdBase):
     def __init__(self, tid, shot, ctx):
         super().__init__(tid, shot, ctx)
         p = self.p
-        self.layer = ink_layer(ctx, p["title"], "eb_regular", float(p["cap_pct"]), 0.0, centre_pct=float(p["y_pct"]))
+        self.layer = ink_layer(ctx, p["title"], "eb_regular", float(p["cap_pct"]), centre_pct=float(p["y_pct"]),
+                               min_cap_pct=TITLE_CAP_FLOOR)
+        self.unfitted_text = _unfitted_lines(p, ("title",), (self.layer,))
 
     def state(self, t):
         p = self.p
@@ -1216,30 +1222,70 @@ class BrandRakingSweep(_IdBase):
         title = p["title"].strip() if isinstance(p["title"], str) else ""
         sub = p["subtitle"].strip().upper() if isinstance(p["subtitle"], str) else ""
 
-        def layers(offset):
+        shadow = bool(p["shadow"])
+        title_cap, sub_cap = float(p["title_cap_pct"]), float(p["sub_cap_pct"])
+
+        def name_layer(offset):
+            return _cut_ink_layer(ctx, name, "eb_medium", float(p["cap_pct"]), float(p["tracking_pct"]),
+                                  name_y + offset, shadow=shadow)
+
+        def detail_positions(offset, scale):
+            gap_reduction = (sub_y - title_y) * (1.0 - max(0.65, scale))
+            return title_y + offset, sub_y + offset - gap_reduction
+
+        def details(offset, scale=1.0):
+            # Do not enlarge a line when the requested cap is already below the floor.
+            title_size = max(title_cap * scale, min(title_cap, TITLE_CAP_FLOOR))
+            sub_size = max(sub_cap * scale, min(sub_cap, SUB_CAP_FLOOR))
+            title_at, sub_at = detail_positions(offset, scale)
             return (
-                _cut_ink_layer(ctx, name, "eb_medium", float(p["cap_pct"]), float(p["tracking_pct"]),
-                               name_y + offset, shadow=bool(p["shadow"])),
-                _raking_ink_layer(ctx, title, "eb_italic", float(p["title_cap_pct"]), 0.0,
-                                  title_y + offset, max_w_pct=TITLE_MAX_W_PCT, shadow=bool(p["shadow"]), kern=True),
-                _raking_ink_layer(ctx, sub, "eb_regular", float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]),
-                                  sub_y + offset, max_w_pct=TITLE_MAX_W_PCT, shadow=bool(p["shadow"]), kern=False),
+                _raking_ink_layer(ctx, title, "eb_italic", title_size, 0.0, title_at,
+                                  shadow=shadow, min_cap_pct=TITLE_CAP_FLOOR),
+                _raking_ink_layer(ctx, sub, "eb_regular", sub_size, float(p["sub_tracking_pct"]),
+                                  sub_at, shadow=shadow, kern=False, min_cap_pct=SUB_CAP_FLOOR),
             )
 
-        text_layers = layers(0)
-        offset = 0
+        name_cut, detail_layers = name_layer(0), details(0)
+        name_offset = detail_offset = 0.0
+        detail_scale = 1.0
         if self.whole_painting:
             boxes = self._text_exclusions(self.view(self.t0), self.view(self.t1))
-            bounds = [_brand_ink_bounds(layer) for layer in text_layers]
-            shift = _brand_text_offset([r for r in bounds if r is not None], boxes, ctx.h)
-            if shift is None:
-                text_layers = tuple(layer if rect is not None and _brand_text_clear(rect, boxes, 0) else None
-                                    for layer, rect in zip(text_layers, bounds))
-            elif shift:
-                offset = 100.0 * shift / ctx.h
-                text_layers = layers(offset)
-        self.name_y_pct, self.title_y_pct, self.sub_y_pct = (name_y + offset, title_y + offset, sub_y + offset)
-        self.name_cut, self.title_layer, self.sub_layer = text_layers
+            name_bounds = _brand_ink_bounds(name_cut)
+            bounds = [r for r in (name_bounds, *map(_brand_ink_bounds, detail_layers)) if r is not None]
+            shift = _brand_text_offset(bounds, boxes, ctx.h)
+            if shift is not None:
+                if shift:
+                    name_offset = detail_offset = 100.0 * shift / ctx.h
+                    name_cut, detail_layers = name_layer(name_offset), details(detail_offset)
+            else:
+                # The channel name and the artwork lines can occupy different clear parts of the painting.
+                if name_bounds is not None:
+                    shift = _brand_text_offset([name_bounds], boxes, ctx.h)
+                    if shift is None:
+                        name_cut = None
+                    elif shift:
+                        name_offset = 100.0 * shift / ctx.h
+                        name_cut = name_layer(name_offset)
+                if (name_bounds := _brand_ink_bounds(name_cut)) is not None:
+                    x0, _, x1, y1 = name_bounds
+                    boxes.append((x0, 0, x1, y1 + 0.02 * ctx.h))
+
+                for detail_scale in (1.0, 0.85, 0.7, 0.0):
+                    candidates = detail_layers if detail_scale == 1.0 else details(0, detail_scale)
+                    bounds = list(map(_brand_ink_bounds, candidates))
+                    shift = _brand_text_offset([r for r in bounds if r is not None], boxes, ctx.h)
+                    if shift is not None:
+                        detail_offset = 100.0 * shift / ctx.h
+                        detail_layers = details(detail_offset, detail_scale) if shift else candidates
+                        break
+                else:
+                    detail_layers = tuple(layer if rect is not None and _brand_text_clear(rect, boxes, 0) else None
+                                          for layer, rect in zip(candidates, bounds))
+
+        self.name_y_pct = name_y + name_offset
+        self.title_y_pct, self.sub_y_pct = detail_positions(detail_offset, detail_scale)
+        self.name_cut, self.title_layer, self.sub_layer = (name_cut, *detail_layers)
+        self.unfitted_text = _unfitted_lines(p, ("text", "title", "subtitle"), (name_cut, *detail_layers))
 
     def _apply_surface(self, f, view, gain_q, warm_q, rel_q, az_rad, el_rad, matte_gain=None):
         """Apply lamp gain, warm tint, and grazing surface relief inside the painted surface only, keeping the matte neutral."""

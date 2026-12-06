@@ -168,6 +168,9 @@ class _Applier:
         self._picks: dict | None = None
         self._timing_raw: dict | None = None
         self.sb = _strip(storyboard)
+        if project_dir is not None:
+            from .artwork import project_artwork, write_artwork
+            write_artwork(self.sb, project_artwork(project_dir))
         shots = self.sb.get("shots")
         self.shots = shots if isinstance(shots, list) else []
         self.assets = self.sb.get("assets") if isinstance(self.sb.get("assets"), dict) else {}
@@ -367,9 +370,12 @@ class _Applier:
     # ------------------------------------------------------------------------------------------------------- text
     def texts(self) -> dict:
         """The words of the opening: `title`, the label's second line (`artist_year`) and the small-capitals line (`sub`).
-        From the old title card when the video has one; else from what an earlier application wrote (an opening overlay of either
-        style, so that a second application gives the same words and an owner's edit of them is kept); else from the project."""
+        Prefer the artwork record, then use the old card or opening overlay of an imported storyboard."""
+        from .artwork import asset_title
+
         meta = self.meta
+        artwork = self.sb.get("meta")
+        artwork = artwork if isinstance(artwork, dict) else {}
         main = self.image_asset(self.main_asset()) or {}
 
         def text(v):
@@ -386,6 +392,12 @@ class _Applier:
 
         def lines(artist, year):
             return T.artist_year(artist, year), T.small_caps_line(artist, year)
+
+        artist = person("", artwork.get("artist"), meta.get("artist"), main.get("artist"))
+        year = person("", artwork.get("year"), meta.get("year"), main.get("year"))
+        if title := text(artwork.get("title")):
+            label, sub = lines(artist, year)
+            return {"title": title, "artist_year": label, "sub": sub}
 
         card = next((s for s in self.shots if isinstance(s, dict) and self.structure(s) and s.get("technique") in C.LEGACY_TITLE), None)
         if card is not None and isinstance(card.get("params"), dict) and text(card["params"].get("title")):
@@ -408,8 +420,8 @@ class _Applier:
                     artist, year = person(a, meta.get("artist"), main.get("artist")), person(y, meta.get("year"), main.get("year"))
                     label, _ = lines(artist, year)
                     return {"title": text(p["title"]), "artist_year": label, "sub": sub}
-        title = T.pretty(text(meta.get("title"))) or T.pretty(text(self.sb.get("title"))) or T.pretty(text(main.get("title")))
-        label, sub = lines(person("", meta.get("artist"), main.get("artist")), person("", meta.get("year"), main.get("year")))
+        title = T.pretty(text(meta.get("title"))) or T.pretty(text(self.sb.get("title"))) or T.pretty(asset_title(main, artist=artist, year=year))
+        label, sub = lines(artist, year)
         return {"title": title, "artist_year": label, "sub": sub}
 
     # ------------------------------------------------------------------------------------------------------- 1. opening

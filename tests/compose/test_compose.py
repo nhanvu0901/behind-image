@@ -142,6 +142,26 @@ def test_opening_uses_entire_painting_when_voice_has_lead():
     assert sb["shots"][1]["start"]["t"] < timing["words"][0]["s"]
 
 
+def test_new_storyboard_uses_the_artwork_record_for_the_opening(tmp_path):
+    visual, timing, picks = fixture("landscape")
+    for word in timing["words"]:
+        word["s"] += 3
+        word["e"] += 3
+    timing["duration"] += 3
+    timing["chapters"][0]["lead"] = {"kind": "plain", "start": 0, "end": 3}
+    artwork = {"title": "Chalk Cliffs on Rügen", "artist": "Caspar David Friedrich", "year": "c. 1818"}
+    (tmp_path / "project.json").write_text(json.dumps(artwork), encoding="utf-8")
+    picks["assets"][picks["main_asset"]].update(
+        title="Caspar David Friedrich - Kreidefelsen auf Rügen (1818)", artist="Caspar David Friedrich", year="1818")
+
+    sb, _ = compose(visual, timing, picks, "gae", project_dir=tmp_path)
+    assert sb["title"] == artwork["title"]
+    assert sb["meta"] == artwork
+    label = next(o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "ID-LABEL-01")
+    assert label["params"]["title"] == artwork["title"]
+    assert label["params"]["artist_year"] == "Caspar David Friedrich, c. 1818"
+
+
 def test_chapter_lead_becomes_identity_mark():
     visual, timing, picks = fixture("landscape")
     for word in timing["words"][25:]:

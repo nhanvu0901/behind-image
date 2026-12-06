@@ -66,7 +66,7 @@ def _img_bytes(im) -> int:
 
 
 def _layer_bytes(L) -> int:
-    return L.rgb.nbytes + L.a.nbytes + 200
+    return L.rgb.nbytes + L.a.nbytes + 200 if L is not None else 200
 
 
 # Process-wide stores: safe to share between projects because keys carry the file path + mtime (images) or all inputs (layers).
