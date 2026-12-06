@@ -1350,12 +1350,12 @@ def pipeline_setting(d: Path) -> dict:
 
 
 def visual_errors(d: Path) -> list[dict]:
-    from bti.visual import store
-    from bti.visual.validate import validate
+    from bti.visual import check, store
+    from bti.visual.workspace import project_validation_inputs
     visual = store.load(d)
     timing = sstore.read_object(d / "timing.json", "timing")
     picks = sstore.read_object(d / "picks.json", "picks")
-    return [i for i in validate(visual, timing, picks) if i.get("level") != "review"]
+    return check.blocking_issues(check.validate(visual, picks=picks, **project_validation_inputs(d, timing)))
 
 
 

@@ -30,6 +30,13 @@ def project_evidence(project: Path) -> dict:
             'sources': source_text(project)}
 
 
+def project_validation_inputs(project: Path, timing: dict, *, evidence: dict | None = None) -> dict:
+    """Prepare timing and evidence for validation, allowing a job's captured evidence."""
+    from .helpers import timing_with_chapter_roles
+    return {'timing': timing_with_chapter_roles(timing, project),
+            **(project_evidence(project) if evidence is None else evidence)}
+
+
 def render_plan(text: str, style: str = "gae") -> str:
     """Fill planner limits from the same style and quality targets used by checks."""
     from bti.engine.registry import load_bundle
