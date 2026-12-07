@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from bti.editor.app import create_app
@@ -54,8 +55,13 @@ def test_agent_writes_valid_music_and_receives_timed_inputs(tmp_path, monkeypatc
     (project / "project.json").write_text(json.dumps({"title": "Landscape", "artist": "Painter", "year": "1850", "place": "France"}))
     lib = tmp_path / "music"
     lib.mkdir()
-    (lib / "library.json").write_text(json.dumps([{"id": "one", "duration": 60, "title": "Piece", "forces": "solo piano"},
-                                                 {"id": "two", "duration": 180}]))
+    library.write([{"id": "one", "duration": 60, "calm": True, "title": "Piece", "forces": "solo piano"},
+                   {"id": "two", "duration": 180, "calm": True},
+                   {"id": "three", "duration": 140, "calm": True},
+                   {"id": "four", "duration": 120, "calm": True},
+                   {"id": "orchestra", "duration": 180, "calm": False},
+                   {"id": "hidden", "duration": 180, "calm": True, "hidden": True},
+                   {"id": "legacy", "duration": 180}], lib)
     monkeypatch.setattr(library, "directory", lambda: lib)
     resolved = SimpleNamespace(model="mock", public=lambda: {"id": "fake", "model": "mock"})
     monkeypatch.setattr(draft, "_resolve", lambda p, role, model: resolved)
@@ -83,13 +89,13 @@ def test_agent_writes_valid_music_and_receives_timed_inputs(tmp_path, monkeypatc
     rec = job.start("p", project, manager=Manager())
     assert rec["result"]["cues"] == 1
     assert store.read(project)["cues"] == [cue]
+    assert set(seen["library"]) == {"one", "two", "three", "four"}
     assert seen["library"]["one"]["character"] == "solo piano"
     assert seen["painting"]["place"] == "France"
     assert seen["narration"][0]["lines"][0]["text"] == "hello world"
     assert seen["pauses"] == [{"start": 1, "end": 3, "duration": 2}]
     # A new storyboard while the agent is working must not publish old placements.
     from bti.longjob import PartError
-    import pytest
     def changed_session(root, **kwargs):
         result = fake_session(root, **kwargs)
         (project / "storyboard.json").write_text(json.dumps({"end": {"t": 8}, "shots": []}))
@@ -114,7 +120,6 @@ def test_agent_writes_valid_music_and_receives_timed_inputs(tmp_path, monkeypatc
 
 
 def test_agent_refuses_when_another_agent_is_working(tmp_path, monkeypatch):
-    import pytest
     from types import SimpleNamespace
     from bti.music import job
     from bti.music.document import MusicError
@@ -124,7 +129,7 @@ def test_agent_refuses_when_another_agent_is_working(tmp_path, monkeypatch):
     (tmp_path / "timing.json").write_text(json.dumps({"words": [], "chapters": []}))
     lib = tmp_path / "lib"
     lib.mkdir()
-    (lib / "library.json").write_text(json.dumps([{"id": "one", "duration": 60}]))
+    library.write([{"id": str(i), "duration": 120, "calm": True} for i in range(3)], lib)
     monkeypatch.setattr(library, "directory", lambda: lib)
     monkeypatch.setattr(draft, "_resolve", lambda p, role, model: SimpleNamespace(model="mock", public=lambda: {}))
     monkeypatch.setattr(session, "check_installed", lambda model: None)
@@ -133,6 +138,27 @@ def test_agent_refuses_when_another_agent_is_working(tmp_path, monkeypatch):
     with pytest.raises(MusicError) as exc:
         job.start("p", tmp_path, manager=Manager())
     assert exc.value.code == "agent_job_running"
+
+
+def test_automatic_music_requires_three_visible_calm_recordings_of_at_least_two_minutes(tmp_path, monkeypatch):
+    from bti.music import inputs
+    from bti.music.document import MusicError
+
+    (tmp_path / "storyboard.json").write_text(json.dumps({"end": {"t": 10}, "shots": []}))
+    (tmp_path / "timing.json").write_text(json.dumps({"words": [], "chapters": []}))
+    rows = {
+        "one": {"duration": 180, "calm": True},
+        "two": {"duration": 120, "calm": True},
+        "short": {"duration": 119.9, "calm": True},
+        "hidden": {"duration": 180, "calm": True, "hidden": True},
+        "orchestra": {"duration": 180, "calm": False},
+    }
+    monkeypatch.setattr(library, "index", lambda: rows)
+    with pytest.raises(MusicError, match="at least 3 calm recordings.*120 seconds"):
+        inputs.load(tmp_path)
+    assert inputs.load(tmp_path, need_library=False)["library"].keys() == rows.keys()
+    rows["short"]["duration"] = 120
+    assert set(inputs.load(tmp_path)["library"]) == {"one", "two", "short"}
 
 
 def test_music_is_a_configured_agent_step():
@@ -172,7 +198,8 @@ def test_recent_music_context_skips_damage_and_keeps_hidden_history(tmp_path, mo
 
     library_path = tmp_path / "library"
     rows = [{"id": "one", "title": "Hidden Piece", "duration": 210, "hidden": True},
-            {"id": "two", "title": "Other Piece", "duration": 60}]
+            {"id": "two", "title": "Other Piece", "duration": 60},
+            *({"id": str(i), "duration": 120, "calm": True} for i in range(3))]
     library.write(rows, library_path)
     monkeypatch.setattr(library, "directory", lambda: library_path)
     root = tmp_path / "projects"
@@ -190,14 +217,14 @@ def test_recent_music_context_skips_damage_and_keeps_hidden_history(tmp_path, mo
         path.write_text(json.dumps({"cues": cues}) if i != 4 else '{"cues":"damaged"}')
         os.utime(path, (100 + i, 100 + i))
     data = load(root / "6")
-    assert list(data["library"]) == ["two"]
+    assert set(data["library"]) == {"0", "1", "2"}
     history = data["earlier_videos"]
     assert [video["project"] for video in history] == ["3", "2", "1"]
     assert history[0] == {"project": "3", "title": "Painting 3", "ident": "two", "main": "one",
                           "recordings": [{"recording": "two", "title": "Other Piece", "role": "ident", "seconds": 4.0},
                                          {"recording": "one", "title": "Hidden Piece", "role": "bed", "seconds": 40.0},
                                          {"recording": "one", "title": "Hidden Piece", "role": "ending", "seconds": 20.0}]}
-    assert set(load(root / "6", need_library=False)["library"]) == {"one", "two"}
+    assert set(load(root / "6", need_library=False)["library"]) == {"one", "two", "0", "1", "2"}
 
 
 def test_task_check_prints_variety_error_code(tmp_path):
@@ -205,7 +232,7 @@ def test_task_check_prints_variety_error_code(tmp_path):
 
     (tmp_path / "inputs").mkdir()
     (tmp_path / "out").mkdir()
-    context = {"library": {"one": {"duration": 60}, "two": {"duration": 180}}, "timing": {}, "duration": 12,
+    context = {"library": {"one": {"duration": 60, "calm": True}, "two": {"duration": 180, "calm": True}}, "timing": {}, "duration": 12,
                "landmarks": {}, "earlier_videos": [{"ident": "one", "main": "one"}]}
     base = {"recording": "one", "offset": 0, "level": "normal", "fade_in": 0, "fade_out": 0, "why": "Music."}
     saved = {"cues": [{**base, "start": {"t": 0}, "end": {"t": 5}, "role": "ident"},
@@ -215,3 +242,19 @@ def test_task_check_prints_variety_error_code(tmp_path):
     report = run_check(tmp_path)
     assert not report.ok and report.value is None
     assert report.errors == ["ident_repeats", "main_repeats", "recording_over_half"]
+
+
+@pytest.mark.parametrize("rows", [{}, {"one": {"duration": 180, "calm": False}}])
+def test_task_check_prints_recording_not_calm(tmp_path, rows):
+    from bti.music.helper import run_check
+
+    (tmp_path / "inputs").mkdir()
+    (tmp_path / "out").mkdir()
+    context = {"library": rows, "timing": {}, "duration": 12, "landmarks": {}}
+    cue = {"recording": "one", "start": {"t": 0}, "end": {"t": 5}, "offset": 0, "level": "normal",
+           "fade_in": 0, "fade_out": 0, "role": "bed", "why": "Music."}
+    (tmp_path / "inputs" / "context.json").write_text(json.dumps(context))
+    (tmp_path / "out" / "music.json").write_text(json.dumps({"cues": [cue]}))
+    report = run_check(tmp_path)
+    assert not report.ok and report.value is None
+    assert report.errors == ["recording_not_calm"]

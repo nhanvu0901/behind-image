@@ -11,7 +11,7 @@ from bti.picks import context
 from bti.script.store import DocumentCorrupt
 from bti.title.store import chosen_text
 from . import library, store
-from .document import MusicError, main_recording, recording_seconds, validate
+from .document import MusicError, available_calm_recording, main_recording, recording_seconds, validate
 from .export import landmarks
 
 
@@ -69,9 +69,15 @@ def load(pdir, *, need_library=True):
         catalogue = library.index()
         # Manual placements and saved documents can still refer to hidden recordings.
         rows = {key: {**row, "character": row.get("character") or row.get("forces") or "unknown"}
-                for key, row in catalogue.items() if not need_library or not row.get("hidden")}
-        if need_library and not rows:
-            raise MusicError("the music library is empty")
+                for key, row in catalogue.items() if not need_library or available_calm_recording(row)}
+        if need_library:
+            qualifying = sum(available_calm_recording(row, min_duration=120) for row in rows.values())
+            if qualifying < 3:
+                error = MusicError(
+                    f"The music library needs at least 3 calm recordings of 120 seconds or more. Found {qualifying}."
+                )
+                error.fix = "Add and describe more calm recordings, then choose the music again."
+                raise error
         project = context.project_json(pdir)
         dossier = context.dossier(pdir)
         identity = context.identity(pdir)

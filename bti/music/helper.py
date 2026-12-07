@@ -27,12 +27,14 @@ def run_check(root):
     try:
         data = json.loads((Path(root) / "inputs" / "context.json").read_text(encoding="utf-8"))
         doc = json.loads((Path(root) / "out" / "music.json").read_text(encoding="utf-8"))
-        cues = validate(doc, data["library"], Timing(data["timing"]), data["duration"], data["landmarks"])
+        cues = validate(doc, data["library"], Timing(data["timing"]), data["duration"], data["landmarks"], require_calm=True)
         validate_ending(cues, data["landmarks"])
         report.errors.extend(error.code for error in
                              variety_errors(cues, data["library"], data["duration"], data.get("earlier_videos", [])))
         if report.ok:
             report.value = doc
+    except MusicError as exc:
+        report.errors.append(exc.code if exc.code == "recording_not_calm" else exc.detail)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         report.errors.append(str(exc))
     return report

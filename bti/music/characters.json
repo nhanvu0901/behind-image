@@ -1,204 +1,228 @@
 {
   "bach": {
-    "air on the g string": {"forces": "strings", "character": "slow and serene with a sustained string melody over a moving bass; suits a wide view or quiet reflection", "patterns": ["orchestral suite (?:no )?3.* air", "bwv 1068.* air", "air.*bwv 1068"]},
-    "brandenburg concerto 3 allegro": {"forces": "string ensemble", "character": "fast and bright, with vigorous exchanges between strings; suits an energetic entrance or busy scene", "patterns": ["brandenburg concerto (?:no )?3.*allegro", "bwv 1048.*allegro"]},
-    "cello suite 1 prelude": {"forces": "cello", "character": "flowing and clear solo cello arpeggios that build in waves; suits a gradual visual reveal", "patterns": ["cello suite (?:no )?1.*prelude", "cello suite.*bwv 1007.*prelude"]},
-    "cello suite 5 sarabande": {"forces": "cello", "character": "slow and bare, with a largely unaccompanied melodic line; suits solitude or grief", "patterns": ["(?:cello suite (?:no )?5|bwv 1011).*sarabande"]},
-    "goldberg variation 1": {"forces": "keyboard", "character": "brisk and jaunty, with syncopated figures; suits a light burst of energy", "patterns": ["goldberg variations.*variation 1"]},
-    "goldberg variation 19": {"forces": "keyboard", "character": "light and gently dancing, with a repeated rhythmic figure; suits a playful detail or an easy transition", "patterns": ["goldberg variations.*variati(?:o|on) 19"]},
-    "goldberg variation 2": {"forces": "keyboard", "character": "moderate and flowing, with two upper lines in dialogue; suits two related details or a gentle transition", "patterns": ["goldberg variations.*variation 2"]},
-    "goldberg variation 3": {"forces": "keyboard", "character": "lilting and intricate, with voices in canon; suits a careful reveal or a patterned image", "patterns": ["goldberg variations.*variation 3"]},
-    "goldberg variation 4": {"forces": "keyboard", "character": "brisk and crisply accented, with close imitation; suits a brief turn or lively gestures", "patterns": ["goldberg variations.*variati(?:o|on) 4"]},
-    "goldberg variations aria": {"forces": "keyboard", "character": "unhurried and poised, with a decorated sarabande melody; suits an intimate opening or a calm return", "patterns": ["goldberg (?:variations|variationen)(?:(?! variation [0-9]| variatio [0-9]).)* aria", "aria goldberg (?:variations|variationen)"]},
-    "ich ruf zu dir bwv 639": {"forces": "organ", "character": "slow and intimate, with a chorale melody over a steady bass; suits a quiet interior or prayer", "patterns": ["ich ruf zu dir.*bwv 639", "bwv 639"]},
-    "jesu joy of man s desiring": {"forces": "choir and orchestra", "character": "moderate and gently lilting chorale with flowing accompaniment; suits warmth or a devotional close"},
-    "mass b minor dona nobis pacem": {"forces": "choir and orchestra", "character": "measured and expansive, rising to a festive choral and brass close; suits a solemn resolution", "patterns": ["dona nobis pacem"]},
-    "passacaglia and fugue c minor bwv 582": {"forces": "organ", "character": "measured and solemn, building over a repeating bass; suits slow escalation or a monumental space", "patterns": ["passacaglia.*bwv 582"]},
-    "schubler chorale wachet auf bwv 645": {"forces": "organ", "character": "moderate and gently buoyant with a clear chorale line; suits morning light or quiet anticipation", "patterns": ["wachet auf.*bwv 645", "bwv 645"]},
-    "toccata and fugue d minor bwv 565": {"forces": "organ", "character": "free and dramatic opening followed by a driving fugue; suits threat or a vast dark interior", "patterns": ["toccata.*fugue.*bwv 565"]},
-    "well tempered clavier bwv 848 prelude": {"forces": "keyboard", "character": "quick and nimble, with running notes; suits lively movement", "patterns": ["prelude.*bwv 848"]},
-    "well tempered clavier bwv 856 prelude": {"forces": "keyboard", "character": "brisk and buoyant, with a steady moving line; suits a bright transition", "patterns": ["prelude.*bwv 856"]},
-    "well tempered clavier bwv 859 prelude": {"forces": "keyboard", "character": "measured and searching, with a quieter minor-key sound; suits an inward or uncertain passage", "patterns": ["prelude.*bwv 859"]},
-    "well tempered clavier bwv 860 prelude": {"forces": "keyboard", "character": "quick and light, with rippling motion; suits a playful detail or lively transition", "patterns": ["prelude.*bwv 860"]},
-    "well tempered clavier bwv 868 prelude": {"forces": "keyboard", "character": "flowing and bright, with gently turning keyboard figures; suits a calm movement through the scene", "patterns": ["prelude.*bwv 868"]},
-    "well tempered clavier prelude c major": {"forces": "keyboard", "character": "even and gently flowing arpeggios; suits a patient look or a calm start", "patterns": ["prelude (?:no )?1 in c major.*bwv 846", "prelude.*bwv 846"]}
+    "air on the g string": {"forces": "strings", "character": "slow and serene with a sustained string melody over a moving bass; suits a wide view or quiet reflection", "patterns": ["orchestral suite (?:no )?3.* air", "bwv 1068.* air", "air.*bwv 1068", "air from (?:the )?(?:orchestral |orchestra )?suite (?:no )?3", "air (?:in )?d major.*1068"], "calm": true},
+    "brandenburg concerto 3 allegro": {"forces": "string ensemble", "character": "fast and bright, with vigorous exchanges between strings; suits an energetic entrance or busy scene", "patterns": ["brandenburg concerto (?:no )?3.*allegro", "bwv 1048.*allegro"], "calm": false},
+    "cello suite 1 prelude": {"forces": "cello", "character": "flowing and clear solo cello arpeggios that build in waves; suits a gradual visual reveal", "patterns": ["cello suite (?:no )?1.*prelude", "cello suite.*bwv 1007.*prelude"], "calm": false},
+    "cello suite 1 sarabande": {"forces": "cello", "character": "slow and poised, with a soft solo cello line and spacious rests", "calm": true, "patterns": ["(?:cello suite (?:no )?1|bwv 1007).*sarabande", "sarabande.*bwv 1007"]},
+    "cello suite 5 sarabande": {"forces": "cello", "character": "slow and bare, with a largely unaccompanied melodic line; suits solitude or grief", "patterns": ["(?:cello suite (?:no )?5|bwv 1011).*sarabande", "sarabande.*bwv 1011"], "calm": true},
+    "goldberg variation 1": {"forces": "keyboard", "character": "brisk and jaunty, with syncopated figures; suits a light burst of energy", "patterns": ["goldberg variations.*variation 1"], "calm": false},
+    "goldberg variation 19": {"forces": "keyboard", "character": "light and gently dancing, with a repeated rhythmic figure; suits a playful detail or an easy transition", "patterns": ["goldberg variations.*variati(?:o|on) 19"], "calm": true},
+    "goldberg variation 2": {"forces": "keyboard", "character": "moderate and flowing, with two upper lines in dialogue; suits two related details or a gentle transition", "patterns": ["goldberg variations.*variation 2"], "calm": true},
+    "goldberg variation 3": {"forces": "keyboard", "character": "lilting and intricate, with voices in canon; suits a careful reveal or a patterned image", "patterns": ["goldberg variations.*variation 3"], "calm": false},
+    "goldberg variation 4": {"forces": "keyboard", "character": "brisk and crisply accented, with close imitation; suits a brief turn or lively gestures", "patterns": ["goldberg variations.*variati(?:o|on) 4"], "calm": false},
+    "goldberg variations aria": {"forces": "keyboard", "character": "unhurried and poised, with a decorated sarabande melody; suits an intimate opening or a calm return", "patterns": ["goldberg (?:variations|variationen)(?:(?! variation [0-9]| variatio [0-9]).)* aria", "aria goldberg (?:variations|variationen)"], "calm": true},
+    "ich ruf zu dir bwv 639": {"forces": "organ", "character": "slow and intimate, with a chorale melody over a steady bass; suits a quiet interior or prayer", "patterns": ["ich ruf zu dir.*bwv 639", "bwv 639"], "calm": false},
+    "jesu joy of man s desiring": {"forces": "choir and orchestra", "character": "moderate and gently lilting chorale with flowing accompaniment; suits warmth or a devotional close", "calm": false},
+    "mass b minor dona nobis pacem": {"forces": "choir and orchestra", "character": "measured and expansive, rising to a festive choral and brass close; suits a solemn resolution", "patterns": ["dona nobis pacem"], "calm": false},
+    "passacaglia and fugue c minor bwv 582": {"forces": "organ", "character": "measured and solemn, building over a repeating bass; suits slow escalation or a monumental space", "patterns": ["passacaglia.*bwv 582"], "calm": false},
+    "schubler chorale wachet auf bwv 645": {"forces": "organ", "character": "moderate and gently buoyant with a clear chorale line; suits morning light or quiet anticipation", "patterns": ["wachet auf.*bwv 645", "bwv 645"], "calm": false},
+    "toccata and fugue d minor bwv 565": {"forces": "organ", "character": "free and dramatic opening followed by a driving fugue; suits threat or a vast dark interior", "patterns": ["toccata.*fugue.*bwv 565"], "calm": false},
+    "well tempered clavier bwv 848 prelude": {"forces": "keyboard", "character": "quick and nimble, with running notes; suits lively movement", "patterns": ["prelude.*bwv 848"], "calm": false},
+    "well tempered clavier bwv 856 prelude": {"forces": "keyboard", "character": "brisk and buoyant, with a steady moving line; suits a bright transition", "patterns": ["prelude.*bwv 856"], "calm": false},
+    "well tempered clavier bwv 859 prelude": {"forces": "keyboard", "character": "measured and searching, with a quieter minor-key sound; suits an inward or uncertain passage", "patterns": ["prelude.*bwv 859"], "calm": true},
+    "well tempered clavier bwv 860 prelude": {"forces": "keyboard", "character": "quick and light, with rippling motion; suits a playful detail or lively transition", "patterns": ["prelude.*bwv 860"], "calm": false},
+    "well tempered clavier bwv 868 prelude": {"forces": "keyboard", "character": "flowing and bright, with gently turning keyboard figures; suits a calm movement through the scene", "patterns": ["prelude.*bwv 868"], "calm": true},
+    "well tempered clavier prelude c major": {"forces": "keyboard", "character": "even and gently flowing arpeggios; suits a patient look or a calm start", "patterns": ["prelude (?:no )?1 in c major.*bwv 846", "prelude.*bwv 846"], "calm": true}
   },
   "bartok": {
-    "romanian folk dances": {"forces": "piano or orchestra", "character": "varied dance tempos, with pointed rhythms and a haunting slow centre; suits a change of energy"}
+    "romanian folk dances": {"forces": "piano or orchestra", "character": "varied dance tempos, with pointed rhythms and a haunting slow centre; suits a change of energy", "calm": false}
   },
   "beethoven": {
-    "fur elise": {"forces": "piano", "character": "moderate and wistful, with a lightly turning refrain; suits an intimate detail or gentle return"},
-    "moonlight sonata adagio": {"forces": "piano", "character": "slow and brooding, with steady triplets under a restrained melody; suits an uneasy or still opening", "patterns": ["moonlight (?:piano )?sonata.*(?:adagio|1st movement|first movement)", "piano sonata (?:no )?14.*(?:adagio sostenuto|mvt 1|movement 1|first movement)"]},
-    "piano sonata 17 largo allegro": {"forces": "piano", "character": "alternates slow questioning chords with urgent keyboard motion; suits unease or a sudden turn", "patterns": ["(?:tempest|piano sonata (?:no )?17).*largo.*allegro"]},
-    "piano sonata 8 adagio cantabile": {"forces": "piano", "character": "slow and warm, with a singing melody against a steady inner figure; suits a reflective or tender sequence", "patterns": ["(?:pathetique|piano sonata (?:no )?8).*adagio"]},
-    "string quartet op 18 no 1 adagio affettuoso": {"forces": "string quartet", "character": "slow and deeply expressive, with sharp turns in the strings; suits private grief or growing uncertainty", "patterns": ["op 18 (?:no )?1.*adagio"]},
-    "symphony 5 andante con moto": {"forces": "orchestra", "character": "moderate and poised, moving from warm strings to bright fanfares; suits steady progress or measured resolve", "patterns": ["symphony (?:no )?5.*andante con moto"]},
-    "symphony 6 scene by the brook": {"forces": "orchestra", "character": "unhurried and pastoral, with flowing strings and woodwind calls; suits water or a wide landscape", "patterns": ["symphony (?:no )?6.*(?:brook|andante molto mosso|szene am bach)"]},
-    "symphony 7 allegretto": {"forces": "orchestra", "character": "measured and grave, with a repeated tread that builds in layers; suits tension or a slow procession", "patterns": ["symphony (?:no )?7.*allegretto", "op 92.*allegretto"]}
+    "fur elise": {"forces": "piano", "character": "moderate and wistful, with a lightly turning refrain; suits an intimate detail or gentle return", "calm": false},
+    "moonlight sonata adagio": {"forces": "piano", "character": "slow and brooding, with steady triplets under a restrained melody; suits an uneasy or still opening", "patterns": ["moonlight (?:piano )?sonata.*(?:adagio|1st movement|first movement)", "piano sonata (?:no )?14.*(?:adagio sostenuto|mvt 1|movement 1|first movement)", "(?:piano )?sonata (?:no )?14.*(?:i adagio|i adagio sostenuto|adagio sostenuto|mvt 1|movement 1)", "op 27 (?:no )?2.*adagio sostenuto"], "calm": true},
+    "piano sonata 17 largo allegro": {"forces": "piano", "character": "alternates slow questioning chords with urgent keyboard motion; suits unease or a sudden turn", "patterns": ["(?:tempest|piano sonata (?:no )?17).*largo.*allegro"], "calm": false},
+    "piano sonata 8 adagio cantabile": {"forces": "piano", "character": "slow and warm, with a singing melody against a steady inner figure; suits a reflective or tender sequence", "patterns": ["(?:pathetique|piano sonata (?:no )?8).*adagio", "sonata (?:no )?8.*adagio cantabile", "op 13.*adagio cantabile"], "calm": true},
+    "string quartet op 18 no 1 adagio affettuoso": {"forces": "string quartet", "character": "slow and deeply expressive, with sharp turns in the strings; suits private grief or growing uncertainty", "patterns": ["op 18 (?:no )?1.*adagio"], "calm": false},
+    "symphony 5 andante con moto": {"forces": "orchestra", "character": "moderate and poised, moving from warm strings to bright fanfares; suits steady progress or measured resolve", "patterns": ["symphony (?:no )?5.*andante con moto"], "calm": false},
+    "symphony 6 scene by the brook": {"forces": "orchestra", "character": "unhurried and pastoral, with flowing strings and woodwind calls; suits water or a wide landscape", "patterns": ["symphony (?:no )?6.*(?:brook|andante molto mosso|szene am bach)"], "calm": false},
+    "symphony 7 allegretto": {"forces": "orchestra", "character": "measured and grave, with a repeated tread that builds in layers; suits tension or a slow procession", "patterns": ["symphony (?:no )?7.*allegretto", "op 92.*allegretto"], "calm": false}
   },
   "bingen": {
-    "columba aspexit": {"forces": "voice", "character": "unhurried chant with soaring flourishes; suits a solemn moment that opens into wonder"},
-    "o frondens virga": {"forces": "voice", "character": "slow and intimate chant, with supple rises and falls; suits a quiet devotional image"},
-    "o presul vere civitatis": {"forces": "voice", "character": "unhurried and ceremonial chant with long vocal phrases; suits a stately sacred scene"},
-    "o viridissima virga": {"forces": "voice", "character": "unhurried and luminous chant, with an arching vocal line; suits an image of growth or grace"},
-    "o vis aeternitatis": {"forces": "voice", "character": "unhurried and devotional, with a wide-ranging chant melody; suits a spacious sacred scene"}
+    "columba aspexit": {"forces": "voice", "character": "unhurried chant with soaring flourishes; suits a solemn moment that opens into wonder", "calm": false},
+    "o frondens virga": {"forces": "voice", "character": "slow and intimate chant, with supple rises and falls; suits a quiet devotional image", "calm": false},
+    "o presul vere civitatis": {"forces": "voice", "character": "unhurried and ceremonial chant with long vocal phrases; suits a stately sacred scene", "calm": false},
+    "o viridissima virga": {"forces": "voice", "character": "unhurried and luminous chant, with an arching vocal line; suits an image of growth or grace", "calm": false},
+    "o vis aeternitatis": {"forces": "voice", "character": "unhurried and devotional, with a wide-ranging chant melody; suits a spacious sacred scene", "calm": false}
+  },
+  "borodin": {
+    "string quartet no 2 nocturne": {"forces": "string quartet", "character": "slow and lyrical, with a singing cello melody passed gently to the violin", "calm": true, "patterns": ["(?:string quartet (?:no )?2|quartet in d major).*(?:nocturn[eo]|notturno|andante)"]}
   },
   "brahms": {
-    "hungarian dance 5": {"forces": "piano duet or orchestra", "character": "brisk and playful, with abrupt changes in speed and accent; suits a lively crowd or energetic turn", "patterns": ["hungarian dance (?:no )?5", "ungarischer tanz (?:nr )?5"]},
-    "intermezzo op 118 no 2": {"forces": "piano", "character": "moderate and tender, with flowing inner voices and a darker middle; suits a personal or warm passage", "patterns": ["intermezzo.*op 118.*(?:no )?2"]}
+    "hungarian dance 5": {"forces": "piano duet or orchestra", "character": "brisk and playful, with abrupt changes in speed and accent; suits a lively crowd or energetic turn", "patterns": ["hungarian dance (?:no )?5", "ungarischer tanz (?:nr )?5"], "calm": false},
+    "intermezzo op 117 no 1": {"forces": "piano", "character": "slow and lullaby-like, with a quiet tune set inside the piano texture", "calm": true, "patterns": ["op 117 (?:no )?1", "intermezzo.*e flat major.*op 117"]},
+    "intermezzo op 117 no 2": {"forces": "piano", "character": "unhurried and inward, with quiet rippling figures and a softly descending melody", "calm": true, "patterns": ["op 117 (?:no )?2", "intermezzo.*b flat minor.*op 117"]},
+    "intermezzo op 118 no 2": {"forces": "piano", "character": "moderate and tender, with flowing inner voices and a darker middle; suits a personal or warm passage", "patterns": ["intermezzo.*op 118.*(?:no )?2"], "calm": true}
   },
   "byrd": {
-    "ave verum corpus": {"forces": "choir", "character": "measured and tender a cappella motet, with quiet dissonances; suits a devotional close"},
-    "the earl of salisbury pavane": {"forces": "keyboard", "character": "slow and dignified keyboard dance; suits a formal procession or introduction", "patterns": ["earl of salisbury (?:pavan[ea]?|paduana)"]}
+    "ave verum corpus": {"forces": "choir", "character": "measured and tender a cappella motet, with quiet dissonances; suits a devotional close", "calm": false},
+    "the earl of salisbury pavane": {"forces": "keyboard", "character": "slow and dignified keyboard dance; suits a formal procession or introduction", "patterns": ["earl of salisbury (?:pavan[ea]?|paduana)"], "calm": true}
   },
   "chopin": {
-    "mazurka op 17 no 4": {"forces": "piano", "character": "slow and wistful, with a swaying dance rhythm; suits memory or a quiet change of perspective", "patterns": ["mazurka.*op 17.*(?:no )?4"]},
-    "nocturne op 27 no 2": {"forces": "piano", "character": "slow and intimate with ornamented melodic lines; suits a gentle portrait or a quiet night scene", "patterns": ["nocturne.*op 27.*(?:no )?2"]},
-    "nocturne op 9 no 2": {"forces": "piano", "character": "slow and warm, with an ornamented melody and rocking accompaniment; suits an intimate night scene", "patterns": ["nocturne.*op 9.*(?:no )?2", "nocturne.*e flat major.*op 9"]},
-    "prelude op 28 no 15": {"forces": "piano", "character": "slow and reflective, with a repeated note and a darker middle; suits waiting or gathering tension", "patterns": ["prelude.*op 28.*(?:no )?15", "raindrop prelude"]},
-    "prelude op 28 no 4": {"forces": "piano", "character": "slow and sombre with descending harmonies; suits reflection or subdued grief", "patterns": ["prelude.*op 28.*(?:no )?4"]}
+    "mazurka op 17 no 4": {"forces": "piano", "character": "slow and wistful, with a swaying dance rhythm; suits memory or a quiet change of perspective", "patterns": ["mazurka.*op 17.*(?:no )?4"], "calm": true},
+    "nocturne op 27 no 2": {"forces": "piano", "character": "slow and intimate with ornamented melodic lines; suits a gentle portrait or a quiet night scene", "patterns": ["nocturne.*op 27.*(?:no )?2"], "calm": true},
+    "nocturne op 55 no 1": {"forces": "piano", "character": "unhurried and pensive, with a measured accompaniment and a tender return", "calm": true, "patterns": ["nocturne.*op 55 (?:no )?1", "nocturne.*f minor.*op 55"]},
+    "nocturne op 72 no 1": {"forces": "piano", "character": "slow and wistful, with a long minor-key melody over soft arpeggios", "calm": true, "patterns": ["nocturne.*op 72 (?:no )?1", "nocturne.*e minor.*op (?:posth )?72"]},
+    "nocturne op 9 no 1": {"forces": "piano", "character": "slow and hushed, with a freely ornamented melody over rocking arpeggios", "calm": true, "patterns": ["nocturne.*op 9 (?:no )?1", "nocturne.*b flat minor.*op 9"]},
+    "nocturne op 9 no 2": {"forces": "piano", "character": "slow and warm, with an ornamented melody and rocking accompaniment; suits an intimate night scene", "patterns": ["nocturne.*op 9.*(?:no )?2", "nocturne.*e flat major.*op 9"], "calm": true},
+    "prelude op 28 no 13": {"forces": "piano", "character": "slow and warm, with a tender melody over an even, rocking accompaniment", "calm": true, "patterns": ["prelude.*op 28 (?:no )?13", "prelude (?:no )?13.*op 28"]},
+    "prelude op 28 no 15": {"forces": "piano", "character": "slow and reflective, with a repeated note and a darker middle; suits waiting or gathering tension", "patterns": ["prelude.*op 28.*(?:no )?15", "raindrop prelude"], "calm": false},
+    "prelude op 28 no 4": {"forces": "piano", "character": "slow and sombre with descending harmonies; suits reflection or subdued grief", "patterns": ["prelude.*op 28.*(?:no )?4", "prelude (?:no )?4.*op 28"], "calm": true},
+    "prelude op 28 no 6": {"forces": "piano", "character": "slow and melancholy, with a low singing line below quiet repeated chords", "calm": true, "patterns": ["prelude.*op 28 (?:no )?6", "prelude (?:no )?6.*op 28"]}
   },
   "corelli": {
-    "christmas concerto pastorale": {"forces": "string ensemble", "character": "a gentle lilting string pastorale; suits a quiet celebration or pastoral close", "patterns": ["christmas concerto.*pastoral[ea]", "op 6.*no 8.*pastoral[ea]"]}
+    "christmas concerto pastorale": {"forces": "string ensemble", "character": "a gentle lilting string pastorale; suits a quiet celebration or pastoral close", "patterns": ["christmas concerto.*pastoral[ea]", "op 6.*no 8.*pastoral[ea]"], "calm": true}
   },
   "debussy": {
-    "arabesque no 1": {"forces": "piano", "character": "flowing and luminous with rippling figures; suits motion or a light transition", "patterns": ["arabesque (?:no )?1", "1(?:ere|st) arabesque"]},
-    "clair de lune": {"forces": "piano", "character": "unhurried and luminous, opening softly before a flowing rise; suits a quiet reveal or moonlit scene"},
-    "des pas sur la neige": {"forces": "piano", "character": "slow and sparse with a repeated step-like figure; suits snow, stillness or isolation"},
-    "la cathedrale engloutie": {"forces": "piano", "character": "slow and spacious, with rising bell-like chords; suits a looming building or a gradual reveal"},
-    "la fille aux cheveux de lin": {"forces": "piano", "character": "slow and gentle, with a clear melody and soft harmonies; suits a still portrait or a tender detail"}
+    "arabesque no 1": {"forces": "piano", "character": "flowing and luminous with rippling figures; suits motion or a light transition", "patterns": ["arabesque (?:no )?1", "1(?:ere|st) arabesque"], "calm": true},
+    "clair de lune": {"forces": "piano", "character": "unhurried and luminous, opening softly before a flowing rise; suits a quiet reveal or moonlit scene", "calm": true},
+    "des pas sur la neige": {"forces": "piano", "character": "slow and sparse with a repeated step-like figure; suits snow, stillness or isolation", "calm": true},
+    "la cathedrale engloutie": {"forces": "piano", "character": "slow and spacious, with rising bell-like chords; suits a looming building or a gradual reveal", "calm": false},
+    "la fille aux cheveux de lin": {"forces": "piano", "character": "slow and gentle, with a clear melody and soft harmonies; suits a still portrait or a tender detail", "calm": true, "patterns": ["the girl with the flaxen hair"]},
+    "reverie": {"forces": "piano", "character": "slow and dreamlike, with a soft melody over gently turning piano figures", "calm": true}
   },
   "dowland": {
-    "flow my tears": {"forces": "voice and lute", "character": "slow and sorrowful lute song with a falling opening; suits an intimate loss"},
-    "frog galliard": {"forces": "lute", "character": "lively and springing lute dance; suits a witty or playful turn"},
-    "lachrimae pavane": {"forces": "viols and lute", "character": "slow and melancholy, with falling phrases; suits grief or reflection", "patterns": ["lachrimae (?:pavan[ea]?|antiquae)"]}
+    "flow my tears": {"forces": "voice and lute", "character": "slow and sorrowful lute song with a falling opening; suits an intimate loss", "calm": false},
+    "frog galliard": {"forces": "lute", "character": "lively and springing lute dance; suits a witty or playful turn", "calm": false},
+    "lachrimae pavane": {"forces": "viols and lute", "character": "slow and melancholy, with falling phrases; suits grief or reflection", "patterns": ["lachrimae (?:pavan[ea]?|antiquae)"], "calm": false}
   },
   "dvorak": {
-    "carnival overture": {"forces": "orchestra", "character": "fast and exuberant with a quieter central episode; suits celebration or a bustling wide scene"},
-    "new world symphony adagio allegro molto": {"forces": "orchestra", "character": "a slow dark opening and a vigorous full-orchestra movement; suits gathering drama", "patterns": ["(?:new world|op 95).*i adagio allegro molto"]},
-    "new world symphony allegro con fuoco": {"forces": "orchestra", "character": "fast and forceful, with a bold brass theme; suits a dramatic climax", "patterns": ["(?:new world|op 95).*(?:iv )?allegro con fuoco"]},
-    "new world symphony largo": {"forces": "orchestra", "character": "slow and solemn, with a cor anglais melody; suits a grave or wide scene", "patterns": ["(?:new world|op 95).*ii largo", "new world.*largo"]},
-    "new world symphony scherzo": {"forces": "orchestra", "character": "fast and strongly accented, with dancing strings and winds; suits motion or a sudden burst of energy", "patterns": ["(?:new world|op 95).*(?:iii molto vivace|scherzo)"]},
-    "slavonic dance op 72 no 2": {"forces": "piano duet or orchestra", "character": "unhurried and wistful, lightening into a contrasting dance; suits a warm scene tinged with sadness", "patterns": ["slavonic dance.*op 72.*(?:no )?2"]}
+    "carnival overture": {"forces": "orchestra", "character": "fast and exuberant with a quieter central episode; suits celebration or a bustling wide scene", "calm": false},
+    "new world symphony adagio allegro molto": {"forces": "orchestra", "character": "a slow dark opening and a vigorous full-orchestra movement; suits gathering drama", "patterns": ["(?:new world|op 95).*i adagio allegro molto"], "calm": false},
+    "new world symphony allegro con fuoco": {"forces": "orchestra", "character": "fast and forceful, with a bold brass theme; suits a dramatic climax", "patterns": ["(?:new world|op 95).*(?:iv )?allegro con fuoco"], "calm": false},
+    "new world symphony largo": {"forces": "orchestra", "character": "slow and solemn, with a cor anglais melody; suits a grave or wide scene", "patterns": ["(?:new world|op 95).*ii largo", "new world.*largo"], "calm": false},
+    "new world symphony scherzo": {"forces": "orchestra", "character": "fast and strongly accented, with dancing strings and winds; suits motion or a sudden burst of energy", "patterns": ["(?:new world|op 95).*(?:iii molto vivace|scherzo)"], "calm": false},
+    "serenade for strings op 22 larghetto": {"forces": "strings", "character": "slow and tender, with a flowing melody shared above a soft string accompaniment", "calm": true, "patterns": ["(?:serenade for strings|op 22).*larghetto"]},
+    "slavonic dance op 72 no 2": {"forces": "piano duet or orchestra", "character": "unhurried and wistful, lightening into a contrasting dance; suits a warm scene tinged with sadness", "patterns": ["slavonic dance.*op 72.*(?:no )?2"], "calm": false},
+    "string quartet no 12 american lento": {"forces": "string quartet", "character": "slow and spacious, with an unhurried melody over quiet repeated string figures", "calm": true, "patterns": ["(?:american quartet|string quartet (?:no )?12|op 96).*lento"]}
   },
   "elgar": {
-    "enigma variations nimrod": {"forces": "orchestra", "character": "slow and dignified, growing from a hush to full strings and brass; suits solemn recognition", "patterns": ["nimrod"]}
+    "enigma variations nimrod": {"forces": "orchestra", "character": "slow and dignified, growing from a hush to full strings and brass; suits solemn recognition", "patterns": ["nimrod"], "calm": false},
+    "serenade for strings op 20 larghetto": {"forces": "strings", "character": "slow and tender, with a poised string melody emerging from a quiet opening", "calm": true, "patterns": ["(?:serenade for strings|op 20).*larghetto"]}
   },
   "faure": {
-    "pavane": {"forces": "orchestra", "character": "unhurried and wistful, with a flute melody over a gently stepping rhythm; suits a formal or fading scene"}
+    "pavane": {"forces": "orchestra", "character": "unhurried and wistful, with a flute melody over a gently stepping rhythm; suits a formal or fading scene", "calm": false}
   },
   "gershwin": {
-    "prelude no 2": {"forces": "piano", "character": "slow and bluesy with a steady bass pulse; suits an unhurried urban scene", "patterns": ["(?:three|3) preludes.*(?:no )?2", "prelude (?:no )?2"]}
+    "prelude no 2": {"forces": "piano", "character": "slow and bluesy with a steady bass pulse; suits an unhurried urban scene", "patterns": ["(?:three|3) preludes.*(?:no )?2", "prelude (?:no )?2"], "calm": true}
   },
   "glazunov": {
-    "chant du menestrel": {"forces": "cello and orchestra", "character": "unhurried and wistful, with a singing cello line; suits a quiet portrait or a reflective close"}
+    "chant du menestrel": {"forces": "cello and orchestra", "character": "unhurried and wistful, with a singing cello line; suits a quiet portrait or a reflective close", "calm": false}
   },
   "gluck": {
-    "dance of the blessed spirits": {"forces": "flute and strings", "character": "slow and serene with an airy flute melody; suits relief or an airy landscape"}
+    "dance of the blessed spirits": {"forces": "flute and strings", "character": "slow and serene with an airy flute melody; suits relief or an airy landscape", "calm": false}
   },
   "grieg": {
-    "arietta op 12": {"forces": "piano", "character": "unhurried and delicate, with a short singing melody; suits a quiet look at a small detail", "patterns": ["(?:op 12.*arietta|arietta.*op 12)"]},
-    "peer gynt ase s death": {"forces": "strings", "character": "slow and grave, with dense strings and a solemn rise; suits a farewell or loss", "patterns": ["(?:peer gynt.*(?:ase s death|death of ase|ases dod)|death of ase)"]},
-    "peer gynt morning mood": {"forces": "orchestra", "character": "unhurried and radiant, opening with flute and oboe; suits dawn or the opening of a landscape", "patterns": ["morning mood"]}
+    "arietta op 12": {"forces": "piano", "character": "unhurried and delicate, with a short singing melody; suits a quiet look at a small detail", "patterns": ["(?:op 12.*arietta|arietta.*op 12)", "arietta", "op 12.*(?:no )?1.*arietta"], "calm": true},
+    "holberg suite air": {"forces": "strings", "character": "slow and reflective, with smooth string lines and a subdued minor-key texture", "calm": true, "patterns": ["(?:holberg.*|op 40.*)air"]},
+    "holberg suite sarabande": {"forces": "strings", "character": "slow and dignified, with softly sustained strings and a gently stepping bass", "calm": true, "patterns": ["(?:holberg.*|op 40.*)sarabande"]},
+    "notturno op 54": {"forces": "piano", "character": "slow and nocturnal, with a softly singing line and distant birdlike ornaments", "calm": true, "patterns": ["(?:notturno|nocturne).*op 54", "op 54.*(?:notturno|nocturne|no 4)"]},
+    "peer gynt ase s death": {"forces": "strings", "character": "slow and grave, with dense strings and a solemn rise; suits a farewell or loss", "patterns": ["(?:peer gynt.*(?:ase s death|death of ase|ases dod)|death of ase)"], "calm": false},
+    "peer gynt morning mood": {"forces": "orchestra", "character": "unhurried and radiant, opening with flute and oboe; suits dawn or the opening of a landscape", "patterns": ["morning mood"], "calm": false}
   },
   "handel": {
-    "messiah hallelujah": {"forces": "choir and orchestra", "character": "brisk and jubilant, with choral proclamations and trumpets; suits an open celebration", "patterns": ["(?:messiah.*hallelujah|hallelujah.*messiah)"]},
-    "music for the royal fireworks la rejouissance": {"forces": "orchestra", "character": "brisk and festive with prominent winds and brass; suits a celebration or public spectacle", "patterns": ["(?:fireworks|hwv 351).*rejouissance", "la rejouissance"]},
-    "sarabande d minor": {"forces": "harpsichord", "character": "slow and stately keyboard dance in a minor key; suits a grave entrance or formal tableau", "patterns": ["sarabande.*(?:d minor|hwv 437)", "(?:d minor|hwv 437).*sarabande"]}
+    "messiah hallelujah": {"forces": "choir and orchestra", "character": "brisk and jubilant, with choral proclamations and trumpets; suits an open celebration", "patterns": ["(?:messiah.*hallelujah|hallelujah.*messiah)"], "calm": false},
+    "music for the royal fireworks la rejouissance": {"forces": "orchestra", "character": "brisk and festive with prominent winds and brass; suits a celebration or public spectacle", "patterns": ["(?:fireworks|hwv 351).*rejouissance", "la rejouissance"], "calm": false},
+    "sarabande d minor": {"forces": "harpsichord", "character": "slow and stately keyboard dance in a minor key; suits a grave entrance or formal tableau", "patterns": ["sarabande.*(?:d minor|hwv 437)", "(?:d minor|hwv 437).*sarabande"], "calm": true}
   },
   "haydn": {
-    "piano sonata hob xvi 35 adagio": {"forces": "piano", "character": "slow and graceful, with delicate keyboard ornaments; suits a quiet conversation or fine detail", "patterns": ["hob xvi 35.*adagio"]},
-    "string quartet op 76 3 poco adagio": {"forces": "string quartet", "character": "slow, dignified variations on a hymnlike melody; suits a formal yet warm passage", "patterns": ["(?:emperor|kaiser) quartet.*(?:adagio|cantabile)"]},
-    "the creation the heavens are telling": {"forces": "solo voices, choir and orchestra", "character": "bright and expansive, growing into exuberant choral counterpoint; suits a wide reveal or celebration", "patterns": ["the heavens are telling", "die himmel erzahlen"]}
+    "piano sonata hob xvi 35 adagio": {"forces": "piano", "character": "slow and graceful, with delicate keyboard ornaments; suits a quiet conversation or fine detail", "patterns": ["hob xvi 35.*adagio"], "calm": true},
+    "string quartet op 76 3 poco adagio": {"forces": "string quartet", "character": "slow, dignified variations on a hymnlike melody; suits a formal yet warm passage", "patterns": ["(?:emperor|kaiser) quartet.*(?:adagio|cantabile)", "op 76 (?:no )?3.*(?:poco )?adagio", "emperor(?: quartet)?.*poco adagio", "hob iii 77.*adagio"], "calm": true},
+    "the creation the heavens are telling": {"forces": "solo voices, choir and orchestra", "character": "bright and expansive, growing into exuberant choral counterpoint; suits a wide reveal or celebration", "patterns": ["the heavens are telling", "die himmel erzahlen"], "calm": false}
   },
   "lassus": {
-    "tristis est anima mea": {"forces": "choir", "character": "measured and deeply sombre motet, with pointed harmonies; suits grief or foreboding"}
+    "tristis est anima mea": {"forces": "choir", "character": "measured and deeply sombre motet, with pointed harmonies; suits grief or foreboding", "calm": false}
   },
   "machaut": {
-    "dame de qui toute ma joie vient": {"forces": "voices", "character": "flowing and tender courtly polyphony; suits a moment of longing"},
-    "douce dame jolie": {"forces": "voice", "character": "lilting and direct monophonic song; suits a courtly scene or a light human detail"},
-    "messe de nostre dame kyrie": {"forces": "vocal ensemble", "character": "unhurried and solemn four-part polyphony; suits a sacred space or formal ritual", "patterns": ["messe de (?:nostre|notre) dame.*kyrie"]}
+    "dame de qui toute ma joie vient": {"forces": "voices", "character": "flowing and tender courtly polyphony; suits a moment of longing", "calm": false},
+    "douce dame jolie": {"forces": "voice", "character": "lilting and direct monophonic song; suits a courtly scene or a light human detail", "calm": false},
+    "messe de nostre dame kyrie": {"forces": "vocal ensemble", "character": "unhurried and solemn four-part polyphony; suits a sacred space or formal ritual", "patterns": ["messe de (?:nostre|notre) dame.*kyrie"], "calm": false}
   },
   "mendelssohn": {
-    "a midsummer night s dream dance of clowns": {"forces": "orchestra", "character": "lively and comic, with emphatic orchestral accents; suits a playful physical detail", "patterns": ["midsummer night s dream.*dance of (?:the )?clowns"]},
-    "a midsummer night s dream nocturne": {"forces": "orchestra", "character": "slow and serene with a warm horn melody; suits still air or a calm wide view", "patterns": ["midsummer night s dream.*nocturne"]},
-    "a midsummer night s dream overture": {"forces": "orchestra", "character": "an airy opening and quick, light strings with contrasting fanfares; suits a lively reveal", "patterns": ["midsummer night s dream.*overture"]},
-    "a midsummer night s dream scherzo": {"forces": "orchestra", "character": "quick and airy with busy woodwinds and light strings; suits small movements or a lively transition", "patterns": ["midsummer night s dream.*scherzo"]},
-    "a midsummer night s dream song with choir": {"forces": "choir and orchestra", "character": "light and lilting vocal music with orchestral accompaniment; suits a playful or tender pause", "patterns": ["midsummer night s dream.*song with choir"]},
-    "a midsummer night s dream wedding march": {"forces": "orchestra", "character": "stately and bright with brass fanfares; suits a ceremony or a public entrance", "patterns": ["midsummer night s dream.*wedding march"]},
-    "songs without words venetian boat song op 30 no 6": {"forces": "piano", "character": "slow and gently rocking in a minor key; suits travel on quiet water or a solitary moment", "patterns": ["(?:op 30.*(?:no )?6|venetian.*op 30)"]}
+    "a midsummer night s dream dance of clowns": {"forces": "orchestra", "character": "lively and comic, with emphatic orchestral accents; suits a playful physical detail", "patterns": ["midsummer night s dream.*dance of (?:the )?clowns"], "calm": false},
+    "a midsummer night s dream nocturne": {"forces": "orchestra", "character": "slow and serene with a warm horn melody; suits still air or a calm wide view", "patterns": ["midsummer night s dream.*nocturne"], "calm": false},
+    "a midsummer night s dream overture": {"forces": "orchestra", "character": "an airy opening and quick, light strings with contrasting fanfares; suits a lively reveal", "patterns": ["midsummer night s dream.*overture"], "calm": false},
+    "a midsummer night s dream scherzo": {"forces": "orchestra", "character": "quick and airy with busy woodwinds and light strings; suits small movements or a lively transition", "patterns": ["midsummer night s dream.*scherzo"], "calm": false},
+    "a midsummer night s dream song with choir": {"forces": "choir and orchestra", "character": "light and lilting vocal music with orchestral accompaniment; suits a playful or tender pause", "patterns": ["midsummer night s dream.*song with choir"], "calm": false},
+    "a midsummer night s dream wedding march": {"forces": "orchestra", "character": "stately and bright with brass fanfares; suits a ceremony or a public entrance", "patterns": ["midsummer night s dream.*wedding march"], "calm": false},
+    "songs without words venetian boat song op 19b no 6": {"forces": "piano", "character": "unhurried and wistful, with a lilting accompaniment beneath a quiet melody", "calm": true, "patterns": ["op 19 ?b? (?:no )?6", "venetian(?:isches)? (?:boat song|gondellied).*op 19 ?b?"]},
+    "songs without words venetian boat song op 30 no 6": {"forces": "piano", "character": "slow and gently rocking in a minor key; suits travel on quiet water or a solitary moment", "patterns": ["(?:op 30.*(?:no )?6|venetian.*op 30)", "op 30 (?:no )?6", "venetian(?:isches)? (?:boat song|gondellied).*op 30"], "calm": true}
   },
   "mozart": {
-    "ave verum corpus k 618": {"forces": "choir and strings", "character": "slow and hushed, with a clear chordal melody; suits a devotional close or still view", "patterns": ["ave verum corpus", "(?:k|kv) 618"]},
-    "clarinet concerto adagio": {"forces": "clarinet and orchestra", "character": "slow and serene, with a singing clarinet line; suits a warm pause or quiet reveal", "patterns": ["(?:k|kv) 622.*adagio"]},
-    "eine kleine nachtmusik romanze": {"forces": "string ensemble", "character": "unhurried and gracious, with a brief darker middle; suits a poised domestic scene", "patterns": ["eine kleine nachtmusik.*(?:romance|romanze|andante)", "(?:k|kv) 525.*(?:romance|romanze|andante)"]},
-    "piano concerto 21 andante": {"forces": "piano and orchestra", "character": "unhurried and dreamlike with a lightly moving accompaniment; suits a wide, still scene", "patterns": ["piano concerto (?:no )?21.*andante", "(?:k|kv) 467.*andante"]},
-    "piano sonata k 545 andante": {"forces": "piano", "character": "moderate and gentle, with a clear melody over a regular bass; suits an unhurried explanation", "patterns": ["(?:k|kv) 545.*andante", "sonata (?:no )?16.*andante"]},
-    "requiem dies irae": {"forces": "choir and orchestra", "character": "fast and fierce, with urgent strings and choral cries; suits a sudden crisis", "patterns": ["requiem.*dies irae", "dies irae.*requiem"]},
-    "requiem lacrimosa": {"forces": "choir and orchestra", "character": "slow and mournful, with tense strings and sighing choral phrases; suits the aftermath of a tragedy", "patterns": ["lacrimosa"]},
-    "symphony 40 molto allegro": {"forces": "orchestra", "character": "fast and restless with a hushed, urgent opening; suits an uneasy reveal or quick movement", "patterns": ["symphony (?:no )?40.*molto allegro", "(?:k|kv) 550.*molto allegro"]}
+    "ave verum corpus k 618": {"forces": "choir and strings", "character": "slow and hushed, with a clear chordal melody; suits a devotional close or still view", "patterns": ["ave verum corpus", "(?:k|kv) 618"], "calm": false},
+    "clarinet concerto adagio": {"forces": "clarinet and orchestra", "character": "slow and serene, with a singing clarinet line; suits a warm pause or quiet reveal", "patterns": ["(?:k|kv) 622.*adagio"], "calm": false},
+    "eine kleine nachtmusik romanze": {"forces": "string ensemble", "character": "unhurried and gracious, with a brief darker middle; suits a poised domestic scene", "patterns": ["eine kleine nachtmusik.*(?:romance|romanze|andante)", "(?:k|kv) 525.*(?:romance|romanze|andante)", "(?:eine kleine nachtmusik|k 525|kv 525).*(?:romance|romanze|andante)"], "calm": true},
+    "piano concerto 21 andante": {"forces": "piano and orchestra", "character": "unhurried and dreamlike with a lightly moving accompaniment; suits a wide, still scene", "patterns": ["piano concerto (?:no )?21.*andante", "(?:k|kv) 467.*andante"], "calm": false},
+    "piano sonata k 545 andante": {"forces": "piano", "character": "moderate and gentle, with a clear melody over a regular bass; suits an unhurried explanation", "patterns": ["(?:k|kv) 545.*andante", "sonata (?:no )?16.*andante"], "calm": true},
+    "requiem dies irae": {"forces": "choir and orchestra", "character": "fast and fierce, with urgent strings and choral cries; suits a sudden crisis", "patterns": ["requiem.*dies irae", "dies irae.*requiem"], "calm": false},
+    "requiem lacrimosa": {"forces": "choir and orchestra", "character": "slow and mournful, with tense strings and sighing choral phrases; suits the aftermath of a tragedy", "patterns": ["lacrimosa"], "calm": false},
+    "symphony 40 molto allegro": {"forces": "orchestra", "character": "fast and restless with a hushed, urgent opening; suits an uneasy reveal or quick movement", "patterns": ["symphony (?:no )?40.*molto allegro", "(?:k|kv) 550.*molto allegro"], "calm": false}
   },
   "pachelbel": {
-    "canon in d": {"forces": "strings and continuo", "character": "measured and gently bright, with interweaving strings over a repeating bass; suits an unfolding procession or warm view", "patterns": ["canon (?:in )?d", "canon and gigue"]}
+    "canon in d": {"forces": "strings and continuo", "character": "measured and gently bright, with interweaving strings over a repeating bass; suits an unfolding procession or warm view", "patterns": ["canon (?:in )?d", "canon and gigue"], "calm": false}
   },
   "palestrina": {
-    "sicut cervus": {"forces": "choir", "character": "flowing and serene choral counterpoint; suits a gradual reveal or a contemplative close"}
+    "sicut cervus": {"forces": "choir", "character": "flowing and serene choral counterpoint; suits a gradual reveal or a contemplative close", "calm": false}
   },
   "perotin": {
-    "sederunt principes": {"forces": "vocal ensemble", "character": "measured and austere organum, with dancing upper voices over long held notes; suits a severe sacred scene"},
-    "viderunt omnes": {"forces": "vocal ensemble", "character": "spacious and ceremonial organum, with quick upper voices above long held notes; suits a monumental sacred image"}
+    "sederunt principes": {"forces": "vocal ensemble", "character": "measured and austere organum, with dancing upper voices over long held notes; suits a severe sacred scene", "calm": false},
+    "viderunt omnes": {"forces": "vocal ensemble", "character": "spacious and ceremonial organum, with quick upper voices above long held notes; suits a monumental sacred image", "calm": false}
   },
   "prez": {
-    "ave maria virgo serena": {"forces": "choir", "character": "unhurried and luminous vocal polyphony with entering voices; suits a reveal in a sacred image"}
+    "ave maria virgo serena": {"forces": "choir", "character": "unhurried and luminous vocal polyphony with entering voices; suits a reveal in a sacred image", "calm": false}
   },
   "purcell": {
-    "dido s lament": {"forces": "voice and strings", "character": "slow and grief-stricken, with a vocal melody over a descending bass; suits a tragic close", "patterns": ["when i am laid in earth"]},
-    "dido s lament ground bass": {"forces": "instrumental bass line", "character": "slow descending ground bass, with an austere tread; suits brief foreboding", "patterns": ["dido s lament ground bass"]},
-    "music for the funeral of queen mary march": {"forces": "brass and percussion", "character": "slow and austere with a steady drum tread; suits a formal procession or public grief", "patterns": ["(?:funeral.*queen mary|queen mary.*funeral).*march"]}
+    "dido s lament": {"forces": "voice and strings", "character": "slow and grief-stricken, with a vocal melody over a descending bass; suits a tragic close", "patterns": ["when i am laid in earth"], "calm": false},
+    "dido s lament ground bass": {"forces": "instrumental bass line", "character": "slow descending ground bass, with an austere tread; suits brief foreboding", "patterns": ["dido s lament ground bass"], "calm": false},
+    "music for the funeral of queen mary march": {"forces": "brass and percussion", "character": "slow and austere with a steady drum tread; suits a formal procession or public grief", "patterns": ["(?:funeral.*queen mary|queen mary.*funeral).*march"], "calm": false}
   },
   "rachmaninoff": {
-    "vocalise": {"forces": "voice and piano or orchestra", "character": "slow and yearning, with a long wordless melody; suits a quiet departure or elegy"}
+    "vocalise": {"forces": "voice and piano or orchestra", "character": "slow and yearning, with a long wordless melody; suits a quiet departure or elegy", "calm": false}
   },
   "rameau": {
-    "les tendres plaintes": {"forces": "harpsichord", "character": "unhurried and tender keyboard dance; suits an intimate reflection"}
+    "les tendres plaintes": {"forces": "harpsichord", "character": "unhurried and tender keyboard dance; suits an intimate reflection", "calm": true}
   },
   "ravel": {
-    "jeux d eau": {"forces": "piano", "character": "animated and shimmering, with quick rippling figures; suits water, light or a bright transition"},
-    "ma mere l oye le jardin feerique": {"forces": "piano duet or orchestra", "character": "slow and luminous, widening into a bright final rise; suits a final reveal or sense of wonder", "patterns": ["le jardin feerique", "the fairy garden"]},
-    "pavane pour une infante defunte": {"forces": "piano or orchestra", "character": "slow and stately, with an elegiac dance pulse; suits a formal portrait or a quiet remembrance"}
+    "jeux d eau": {"forces": "piano", "character": "animated and shimmering, with quick rippling figures; suits water, light or a bright transition", "calm": false},
+    "ma mere l oye le jardin feerique": {"forces": "piano duet or orchestra", "character": "slow and luminous, widening into a bright final rise; suits a final reveal or sense of wonder", "patterns": ["le jardin feerique", "the fairy garden"], "calm": false},
+    "pavane pour une infante defunte": {"forces": "piano or orchestra", "character": "slow and stately, with an elegiac dance pulse; suits a formal portrait or a quiet remembrance", "calm": false}
   },
   "saens": {
-    "carnival of the animals aquarium": {"forces": "chamber ensemble", "character": "flowing and mysterious with rippling pianos and high shimmering colours; suits an underwater scene or a strange reveal", "patterns": ["(?:carnival of the animals|carnaval des animaux).*aquarium", "aquarium.*(?:carnival of the animals|carnaval des animaux)"]},
-    "carnival of the animals the swan": {"forces": "cello and piano", "character": "slow and graceful cello melody over rippling piano; suits a gliding movement or a quiet close", "patterns": ["(?:carnival of the animals.*swan|le cygne)"]}
+    "carnival of the animals aquarium": {"forces": "chamber ensemble", "character": "flowing and mysterious with rippling pianos and high shimmering colours; suits an underwater scene or a strange reveal", "patterns": ["(?:carnival of the animals|carnaval des animaux).*aquarium", "aquarium.*(?:carnival of the animals|carnaval des animaux)"], "calm": false},
+    "carnival of the animals the swan": {"forces": "cello and piano", "character": "slow and graceful cello melody over rippling piano; suits a gliding movement or a quiet close", "patterns": ["(?:carnival of the animals.*swan|le cygne)"], "calm": false}
   },
   "satie": {
-    "gnossienne no 1": {"forces": "piano", "character": "slow and spare, with an enigmatic modal melody; suits waiting or quiet unease", "patterns": ["gnossienne (?:no )?1", "1(?:ere|st) gnossienne"]},
-    "gymnopedie no 1": {"forces": "piano", "character": "slow and spare, with softly alternating chords; suits a still opening or a patient look", "patterns": ["gymnopedie (?:no )?1", "1(?:ere|st) gymnopedie"]},
-    "je te veux": {"forces": "voice and piano or solo piano", "character": "lilting and warm waltz; suits a playful social scene or gentle lift"}
+    "gnossienne no 1": {"forces": "piano", "character": "slow and spare, with an enigmatic modal melody; suits waiting or quiet unease", "patterns": ["gnossienne (?:no )?1", "1(?:ere|st) gnossienne", "gnossienne (?:n ?|no )?(?:1|i)"], "calm": true},
+    "gnossienne no 2": {"forces": "piano", "character": "unhurried and intimate, with a hesitant modal line and soft repeats", "calm": true, "patterns": ["gnossienne (?:n ?|no )?(?:2|ii)"]},
+    "gnossienne no 3": {"forces": "piano", "character": "slow and reflective, with a restrained melody above a recurring bass", "calm": true, "patterns": ["gnossienne (?:n ?|no )?(?:3|iii)"]},
+    "gymnopedie no 1": {"forces": "piano", "character": "slow and spare, with softly alternating chords; suits a still opening or a patient look", "patterns": ["gymnopedie (?:no )?1", "1(?:ere|st) gymnopedie", "gymnopedie (?:n ?|no )?1", "gymnopedie (?:no )?(?:i|lent et douloureux)", "1(?:ere|st) gymnopedie"], "calm": true},
+    "gymnopedie no 2": {"forces": "piano", "character": "slow and subdued, with a quiet melody over widely spaced chords", "calm": true, "patterns": ["gymnopedie (?:no |n ?)?(?:2|ii|lent et triste)", "2(?:eme|nd) gymnopedie"]},
+    "gymnopedie no 3": {"forces": "piano", "character": "slow and spare, with gentle dissonances and a softly rocking bass", "calm": true, "patterns": ["gymnopedie (?:no |n ?)?(?:3|iii|lent et grave)", "3(?:eme|rd) gymnopedie"]},
+    "je te veux": {"forces": "voice and piano or solo piano", "character": "lilting and warm waltz; suits a playful social scene or gentle lift", "calm": false}
   },
   "schubert": {
-    "ave maria": {"forces": "voice and piano", "character": "unhurried and devotional, with an even rolling accompaniment; suits a tender pause or prayer", "patterns": ["ellens dritter gesang", "d 839"]},
-    "impromptu op 90 no 3": {"forces": "piano", "character": "slow and lyrical, with a long melody over rippling notes; suits a tender pause", "patterns": ["impromptu.*(?:op 90|d 899).*(?:no )?3"]},
-    "string quintet d 956 adagio": {"forces": "string quintet", "character": "very slow and still, with a turbulent middle; suits suspended time or deep reflection", "patterns": ["(?:string quintet.*adagio|d 956.*adagio)"]},
-    "winterreise der leiermann": {"forces": "voice and piano", "character": "slow and desolate over a bare repeated drone; suits isolation or a lonely ending", "patterns": ["der leiermann"]}
+    "ave maria": {"forces": "voice and piano", "character": "unhurried and devotional, with an even rolling accompaniment; suits a tender pause or prayer", "patterns": ["ellens dritter gesang", "d 839"], "calm": false},
+    "impromptu op 90 no 3": {"forces": "piano", "character": "slow and lyrical, with a long melody over rippling notes; suits a tender pause", "patterns": ["impromptu.*(?:op 90|d 899).*(?:no )?3", "impromptu.*d 899 (?:no )?3", "impromptu (?:no )?3.*(?:op 90|d 899)"], "calm": true},
+    "string quintet d 956 adagio": {"forces": "string quintet", "character": "very slow and still, with a turbulent middle; suits suspended time or deep reflection", "patterns": ["(?:string quintet.*adagio|d 956.*adagio)"], "calm": false},
+    "winterreise der leiermann": {"forces": "voice and piano", "character": "slow and desolate over a bare repeated drone; suits isolation or a lonely ending", "patterns": ["der leiermann"], "calm": false}
   },
   "schumann": {
-    "traumerei": {"forces": "piano", "character": "slow and inward, with a gently rising melody; suits memory or a quiet close"}
+    "traumerei": {"forces": "piano", "character": "slow and inward, with a gently rising melody; suits memory or a quiet close", "calm": true, "patterns": ["kinderszenen.*(?:7|vii).*dreaming", "kinderszenen.*(?:7|vii).*traumerei"]}
   },
   "scriabin": {
-    "prelude no 1 op 67": {"forces": "piano", "character": "slow and unsettled, with fine-spun chromatic lines; suits stillness with underlying tension", "patterns": ["prelude (?:no )?1.*op 67"]}
+    "prelude no 1 op 67": {"forces": "piano", "character": "slow and unsettled, with fine-spun chromatic lines; suits stillness with underlying tension", "patterns": ["prelude (?:no )?1.*op 67"], "calm": true}
   },
   "tallis": {
-    "if ye love me": {"forces": "choir", "character": "gentle and measured a cappella singing with clear phrases; suits a calm sacred scene"},
-    "spem in alium": {"forces": "choir", "character": "slow-building forty-part choral polyphony; suits a wide shot or a sense of scale"}
+    "if ye love me": {"forces": "choir", "character": "gentle and measured a cappella singing with clear phrases; suits a calm sacred scene", "calm": false},
+    "spem in alium": {"forces": "choir", "character": "slow-building forty-part choral polyphony; suits a wide shot or a sense of scale", "calm": false}
   },
   "tchaikovsky": {
-    "october autumn song": {"forces": "piano", "character": "slow and melancholy; suits fading light or a reflective close", "patterns": ["october.*autumn (?:song|chant)", "(?:the )?seasons.*october"]},
-    "string quartet 1 andante cantabile": {"forces": "string quartet", "character": "unhurried and tender, with a simple song melody; suits quiet companionship", "patterns": ["quartet (?:no )?1.*andante cantabile", "op 11.*andante cantabile"]}
+    "october autumn song": {"forces": "piano", "character": "slow and melancholy; suits fading light or a reflective close", "patterns": ["october.*autumn (?:song|chant)", "(?:the )?seasons.*october"], "calm": true},
+    "serenade for strings op 48 elegie": {"forces": "strings", "character": "slow and elegiac, with a broad string melody over a soft, sustained accompaniment", "calm": true, "patterns": ["(?:serenade for strings|op 48).*(?:elegie|elegy|larghetto elegiaco)"]},
+    "string quartet 1 andante cantabile": {"forces": "string quartet", "character": "unhurried and tender, with a simple song melody; suits quiet companionship", "patterns": ["quartet (?:no )?1.*andante cantabile", "op 11.*andante cantabile", "string quartet (?:no )?1.*andante cantabile", "op 11.*andante cantabile", "andante cantabile.*(?:string quartet (?:no )?1|op 11)"], "calm": true}
   },
   "vivaldi": {
-    "spring allegro": {"forces": "violin and strings", "character": "fast and bright with springing strings and birdsong figures; suits a lively landscape or reveal", "patterns": ["spring.*allegro", "la primavera.*allegro", "rv 269.*allegro"]},
-    "summer presto": {"forces": "violin and strings", "character": "very fast and stormy, with sharp plunges and surges; suits panic or violent weather", "patterns": ["summer.*presto", "l estate.*presto", "rv 315.*presto"]},
-    "winter largo": {"forces": "violin and strings", "character": "slow and warm solo violin above plucked strings; suits quiet shelter or a small tender detail", "patterns": ["winter.*largo", "l inverno.*largo", "rv 297.*largo"]}
+    "spring allegro": {"forces": "violin and strings", "character": "fast and bright with springing strings and birdsong figures; suits a lively landscape or reveal", "patterns": ["spring.*allegro", "la primavera.*allegro", "rv 269.*allegro"], "calm": false},
+    "summer presto": {"forces": "violin and strings", "character": "very fast and stormy, with sharp plunges and surges; suits panic or violent weather", "patterns": ["summer.*presto", "l estate.*presto", "rv 315.*presto"], "calm": false},
+    "winter largo": {"forces": "violin and strings", "character": "slow and warm solo violin above plucked strings; suits quiet shelter or a small tender detail", "patterns": ["winter.*largo", "l inverno.*largo", "rv 297.*largo"], "calm": true}
   }
 }

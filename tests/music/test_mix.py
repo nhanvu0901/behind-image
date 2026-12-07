@@ -59,8 +59,8 @@ def test_voice_measurement_excludes_loud_audio_outside_speech(tmp_path):
 
 
 @pytest.mark.parametrize("role,level,offset", [
-    ("bed", "soft", -23), ("bed", "strong", -17),
-    ("swell", "normal", -8), ("ident", "normal", -8), ("ending", "normal", -12),
+    ("bed", "soft", -23),
+    *((role, level, -20) for role in ("bed", "swell", "ident", "ending") for level in ("normal", "strong")),
 ])
 def test_role_and_named_level_place_music_relative_to_voice(tmp_path, role, level, offset):
     voice, music, out, decoded = [tmp_path / name for name in ("voice.wav", "music.wav", "mix.m4a", "decoded.wav")]
@@ -71,6 +71,20 @@ def test_role_and_named_level_place_music_relative_to_voice(tmp_path, role, leve
     run("ffmpeg", "-v", "error", "-i", str(out), "-c:a", "pcm_s16le", "-y", str(decoded))
     ratio = tone_level(decoded, 1, 3, 200) / tone_level(decoded, 1, 3, 1000)
     assert 0.8 < ratio / (10 ** (offset / 20)) < 1.25
+
+
+def test_pause_and_ending_keep_the_six_db_envelopes():
+    from bti.music.mix import _build_filters
+
+    cue = {"start": 0, "end": 6, "offset": 0, "fade_in": 0, "fade_out": 0}
+    bed = {**cue, "role": "bed", "pauses": [{"start": 0, "end": 1.2}, {"start": 3, "end": 4.1}]}
+    filters = _build_filters([("bed.wav", bed)], [0], 6)
+    assert "+6*(clip(min((t-0.0000)/0.1,(1.2000-t)/0.1),0,1))" in filters
+    assert "4.1000-t" not in filters
+
+    ending = {**cue, "role": "ending", "voice_end": 4}
+    filters = _build_filters([("ending.wav", ending)], [0], 6)
+    assert "+6*(clip(min((t-4.0000)/0.1,(6.0000-t)/0.1),0,1))" in filters
 
 
 def test_true_peak_limiter_preserves_programme_loudness_with_transient(tmp_path):

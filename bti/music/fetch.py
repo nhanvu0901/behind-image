@@ -132,6 +132,9 @@ def _matches(page, seed):
     if surname not in name_words:
         return False
     planned = work_description(seed["composer"], seed["title"])
+    if seed.get("category") == "calm":
+        actual = recording_description({"composer": seed["composer"], "title": name})
+        return bool(planned and actual and planned[0] == actual[0] and actual[1]["calm"])
     actual = work_description(seed["composer"], name)
     if planned and actual:
         return planned[0] == actual[0]
@@ -226,18 +229,20 @@ def _save_state(path, state):
     write_json_atomic(path, state)
 
 
-def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_total_bytes=500*1024*1024, variety=False):
+def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_total_bytes=500*1024*1024,
+          variety=False, calm=False):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     rows = library.read(root)
     known = {r.get("source") for r in rows}
     entries = categories if categories is not None else CATEGORIES
     entries = [(entry, "", "", "unknown") if isinstance(entry, str) else tuple(entry) for entry in entries]
-    state_path = root / ("fetch-variety-state.json" if variety else "fetch-state.json")
+    seed_category = "calm" if calm else ("variety" if variety else None)
+    state_path = root / (f"fetch-{seed_category}-state.json" if seed_category else "fetch-state.json")
     if state_path.exists():
         state = json.loads(state_path.read_text(encoding="utf-8"))
-    elif variety:
-        state = {"queue": [{"seed": seed} for seed in seed_plan() if seed.get("category") == "variety"],
+    elif seed_category:
+        state = {"queue": [{"seed": seed} for seed in seed_plan() if seed.get("category") == seed_category],
                  "pending": [], "bytes": 0}
     else:
         state = {"queue": [{"category": c, "composer": composer, "period": period, "forces": forces,
@@ -249,16 +254,17 @@ def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_to
         if item.get("category") in category_forces:
             item["forces"] = category_forces[item["category"]]
     known_works = set()
-    if variety:
+    if seed_category:
         for row in rows:
             if row.get("license") in ("CC0", "Public domain") and (found := recording_description(row)):
-                known_works.add(found[0])
+                if not calm or found[1]["calm"]:
+                    known_works.add(found[0])
     added = downloads = 0
     max_downloads = max_downloads if max_downloads is not None else limit * 5
     while (state["queue"] or state["pending"]) and added < limit and downloads < max_downloads:
         if not state["pending"]:
             item = state["queue"][0]
-            if variety:
+            if seed_category:
                 seed = item["seed"]
                 found = work_description(seed["composer"], seed["title"])
                 print("work: " + seed["query"], flush=True)
@@ -336,6 +342,8 @@ def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_to
                                 "period": pending["period"], "forces": pending["forces"]}
                     record = build_record(seed, ident, filename, meta, source, duration, loudness)
                     record["category"] = pending.get("category") or seed.get("category")
+                    if calm and record.get("calm") is not True:
+                        raise ValueError("the recording does not match a calm work")
                     converted.replace(dest)
                     try:
                         library.write(rows + [record], root)
@@ -368,12 +376,14 @@ def main(argv=None):
     parser.add_argument("--max-mb", type=int, default=20)
     parser.add_argument("--max-downloads", type=int, default=None)
     parser.add_argument("--max-total-mb", type=int, default=500)
-    parser.add_argument("--variety", action="store_true", help="search for the works in the variety seed list")
+    searches = parser.add_mutually_exclusive_group()
+    searches.add_argument("--variety", action="store_true", help="search for the works in the variety seed list")
+    searches.add_argument("--calm", action="store_true", help="search for the works in the calm seed list")
     args = parser.parse_args(argv)
     if args.limit < 1 or args.max_mb < 1 or args.max_total_mb < 1 or (args.max_downloads is not None and args.max_downloads < 1):
         parser.error("limits must be positive")
     fetch(args.limit, args.directory or library.directory(), args.max_mb * 1024 * 1024, args.max_downloads,
-          max_total_bytes=args.max_total_mb * 1024 * 1024, variety=args.variety)
+          max_total_bytes=args.max_total_mb * 1024 * 1024, variety=args.variety, calm=args.calm)
 
 
 if __name__ == "__main__":
