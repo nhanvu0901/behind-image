@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+
+import pytest
+
 from bti.compose import compose
 from bti.compose.schedule import schedule
 from bti.engine import registry, storyboard
@@ -147,6 +150,27 @@ def test_mixed_device_point_list_is_sequenced_and_passes_scorecard():
     assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
     pm = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
     assert all(pm[k]["ok"] for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn"))
+
+
+@pytest.mark.parametrize("in_list", [False, True], ids=["single-ring", "list-ring"])
+def test_ring_start_respects_spoken_word_tolerance(in_list):
+    visual, timing, picks = _scene([6.0])
+    word = 8  # Spoken at 4 s, inside the shot, with only 2 s left for the hold.
+    timing["words"][word]["w"] = "shoe."
+    points = [{"region": "SHOE_R", "word": word}]
+    if in_list:
+        points.insert(0, {"region": "CANDLE", "word": 2})
+    visual["moments"][0]["say"] = [{"point": points}]
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    (ring,) = [o for o in sb["shots"][0]["overlays"]
+               if o["technique"] == "AN-01" and o["params"]["at"] == "SHOE_R"]
+    word_s = timing["words"][word]["s"]
+    tolerance = registry.load_bundle("gae").style["compose"]["pointer_word_tolerance_s"]
+    assert ring["start"]["t"] >= word_s - tolerance
+    metrics = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
+    assert metrics["pointer_off_word"]["value"] == 0
 
 
 def test_dim_ends_before_another_visible_named_thing_but_stays_for_inside_thing():

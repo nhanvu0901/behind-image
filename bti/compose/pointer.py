@@ -1,7 +1,7 @@
 """Shared geometry for the C6 pointer ladder."""
 from __future__ import annotations
 
-from bti.engine.viewchecks import box_inside_frame, region_point_box
+from bti.engine.viewchecks import box_inside_frame
 
 
 def classify(box, pose, person, config):
@@ -22,28 +22,8 @@ def classify(box, pose, person, config):
     return "dim", size
 
 
-def tight_pointer(item, asset, cast):
-    """The single tight point of a named thing, with a start closer to its spoken word."""
-    from bti.visual.helpers import point_is_person
-
-    if item.get("move") not in ("hold", "push") or cast.get(item.get("about"), {}).get("kind") != "thing":
-        return None
-    points = [point.get("region") for intent in item.get("say", []) for point in intent.get("point", [])]
-    if len(points) != 1:
-        return None
-    regions = asset.get("regions") or {}
-    name = points[0]
-    detail = regions.get(name) or {}
-    target = region_point_box(regions.get((item.get("show") or {}).get("region")))
-    if (detail.get("tight") and region_point_box(detail) and target
-            and target[0] <= detail["x"] <= target[2] and target[1] <= detail["y"] <= target[3]
-            and not point_is_person(name, cast.values(), regions)):
-        return name
-    return None
-
-
 def window(words, shot_start, shot_end, sentence_end, hard_end, config, *, list_member_s: float | None = None):
-    """Find a common end for a point group, borrowing up to 0.7s before speech and extending lists past sentence."""
+    """Find a common end, respecting the look-back limit and extending lists past the sentence."""
     if not words:
         return None
     first = min(words)
