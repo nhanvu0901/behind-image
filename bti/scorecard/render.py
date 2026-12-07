@@ -72,7 +72,9 @@ def _fmt_value(m: dict) -> str:
     if k == "pointers_asked_vs_drawn":
         from bti.scorecard.pointer import REASONS
         split = ", ".join("%s %s" % (REASONS.get(key, REASONS["unknown"]), count) for key, count in (m.get("split") or {}).items())
-        return "%d yêu cầu, %d đã vẽ, %d chưa đạt%s" % (m.get("asked", 0), m.get("drawn", 0), v, " (" + split + ")" if split else "")
+        camera = m.get("shown_by_camera", 0)
+        camera_text = f", {camera} do góc máy chỉ rõ" if camera else ""
+        return "%d yêu cầu, %d đã vẽ%s, %d chưa đạt%s" % (m.get("asked", 0), m.get("drawn", 0), camera_text, v, " (" + split + ")" if split else "")
     if k == "small_painting_share":
         return "%s (%s giây / %d cảnh)" % (_pct(v, 1), words.num(m.get("seconds"), 1), m.get("shot_count") or 0)
     if k == "marks_per_minute":

@@ -17,13 +17,17 @@ from bti.draft.camera import (
     ensure_no_one_sided_edge,
     head_cut,
     head_safe_pose,
+    strict_inside_or_matte,
 )
 from bti.draft.inputs import canon_hash, normalize_timing
 from bti.draft import zones, assetmerge
 from bti.engine import registry
 from bti.engine import techniques  # noqa: F401 - registers renderers
 from bti.engine.techniques.explain_over import min_read_seconds
-from bti.engine.viewchecks import region_point_box, box_inside_frame, fit_frame_to_box, camera_at, cover_zoom, sharp_limit, region_oversized_axis
+from bti.engine.viewchecks import (
+    region_point_box, box_inside_frame, fit_frame_to_box, camera_at, cover_zoom,
+    sharp_limit, region_oversized_axis, whole_painting_frame,
+)
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
 from bti.engine.vfx import H, W, layout_label_strip
@@ -81,8 +85,8 @@ def _ring_times_for_dur(dur: float, def_draw: float, def_fade: float, min_s: flo
     return draw, fade, hold
 
 
-def _screen_y_extrema(y, cy0, z0, cy1, z1):
-    """Exact screen-y bounds between two poses on one monotone camera segment."""
+def _screen_y_extrema(y, cy0, z0, cy1, z1, *, midpoint=H / 2):
+    """Exact projected bounds along one axis of a monotone camera segment."""
     delta = cy1 - cy0
     log_ratio = math.log(z1 / z0)
     points = [0.0, 1.0]
@@ -90,8 +94,42 @@ def _screen_y_extrema(y, cy0, z0, cy1, z1):
         critical = (y - cy0 - delta / log_ratio) / delta
         if 0.0 < critical < 1.0:
             points.append(critical)
-    values = [540.0 + (y - cy0 - delta * t) * z0 * math.exp(log_ratio * t) for t in points]
+    values = [midpoint + (y - cy0 - delta * t) * z0 * math.exp(log_ratio * t) for t in points]
     return min(values), max(values)
+
+
+def _box_visible_during(box, camera, start, end):
+    if not box or not camera:
+        return False
+    times = sorted({start, end, *(k[0] for k in camera if start < k[0] < end)})
+    poses = [camera_at(camera, t) for t in times]
+    if not all(box_inside_frame(box, *pose, tol=0)[0] for pose in poses):
+        return False
+    for (x0, y0, z0), (x1, y1, z1) in zip(poses, poses[1:]):
+        if (_screen_y_extrema(box[0], x0, z0, x1, z1, midpoint=W / 2)[0] < -1e-6
+                or _screen_y_extrema(box[2], x0, z0, x1, z1, midpoint=W / 2)[1] > W + 1e-6
+                or _screen_y_extrema(box[1], y0, z0, y1, z1)[0] < -1e-6
+                or _screen_y_extrema(box[3], y0, z0, y1, z1)[1] > H + 1e-6):
+            return False
+    return True
+
+
+def _mark_view_candidates(boxes, pose, painting, whole_zoom):
+    """Try the closest held crop that fits the union, then wider crops for text."""
+    left, top = (min(b[0] for b in boxes), min(b[1] for b in boxes))
+    right, bottom = (max(b[2] for b in boxes), max(b[3] for b in boxes))
+    zoom = min(pose[2], (W - 2) / max(1, right - left), (H - 2) / max(1, bottom - top))
+    for scale in (1, 0.95, 0.90, 0.82, 0.70, 0.55, 0.40, 0):
+        z = round(max(min(whole_zoom, zoom), zoom * scale), 5)
+        if z <= 0:
+            break
+        hw, hh = W / (2 * z), H / (2 * z)
+        cx = min(max(pose[0], right - hw), left + hw)
+        cy = min(max(pose[1], bottom - hh), top + hh)
+        for x, y in dict.fromkeys(((cx, cy), ((left + right) / 2, (top + bottom) / 2))):
+            yield strict_inside_or_matte(x, y, z, painting)
+        if z <= whole_zoom:
+            break
 
 
 def _number_room(rbox, pose, w_px: float = 1920.0, h_px: float = 1080.0):
@@ -656,6 +694,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         start = moment["start"]
         end = min(entries[i + 1]["start"] if i + 1 < len(entries) else timing["duration"],
                   moment.get("_segment_end", timing["duration"]))
+
+        def resolve_camera(keys):
+            return [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear")
+                    for k in keys]
+
         show = moment["show"]
         region = show.get("region")
         key = show.get("picture", main)
@@ -819,7 +862,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             def _camera_holds_regions(cam_keys, target_regions, check_times):
                 if not cam_keys:
                     return False
-                resolved_keys = [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in cam_keys]
+                resolved_keys = resolve_camera(cam_keys)
                 for rname in target_regions:
                     rbox = region_point_box(regions.get(rname))
                     if not rbox:
@@ -1215,6 +1258,60 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         blocked = True
                 if blocked:
                     notes.append({"moment": moment["id"], "rule": "C3", "what": "head clearance could not keep the region, devices or one-way camera path; kept the fitted pose"})
+
+            point_windows = []
+            for member in all_members:
+                for intent in member.get("say", []):
+                    group = intent.get("point") or []
+                    if not group:
+                        continue
+                    group_times = [float(words[p["word"]]["s"]) for p in group]
+                    tight = tight_pointer(member, asset, cast)
+                    for point in group:
+                        name = point["region"]
+                        box = region_point_box(regions.get(name))
+                        if not box or box[0] == box[2] or box[1] == box[3] or _mark_is_person(name, cast.values(), regions):
+                            continue
+                        word = point["word"]
+                        at = max(start, float(words[word]["s"]))
+                        if at >= end:
+                            continue
+                        _, sent_end = sentence_for_word(timing, word)
+                        stop = min(at + config["pointer_max_s"],
+                                   max(float(words[sent_end - 1]["e"]), at + pointer_config["pointer_min_s"]))
+                        if len(group_times) > 1:
+                            stop = max(stop, max(group_times) + list_member_s)
+                        # A word just before a cut can need some of the hold before it.
+                        early = (detail_pointer_config if name == tight else pointer_config)["pointer_early_s"]
+                        first = max(start, at - early, min(at, end - pointer_config["pointer_min_s"]))
+                        point_windows.append((box, first, min(end, stop)))
+
+            def held_mark_views(mark_boxes, keys):
+                """Keep the recorded view and required devices in the fallback crop."""
+                settled = keys[-1]
+                pose = (settled["cx"], settled["cy"], settled["zoom"])
+                context_boxes = [region_point_box(regions.get(name)) for name in show_regions]
+                context_boxes.extend(_people(chosen_region)["keep"] or [])
+                number_boxes = [box for name in number_names if (box := region_point_box(regions.get(name)))
+                                and _number_has_room_outside(box, pose)]
+                boxes = [*mark_boxes, *number_boxes, *(box for box in context_boxes if box)]
+                if not boxes or not all(box_inside_box(box, pbox_edge) for box in mark_boxes):
+                    return
+                whole_zoom = whole_painting_frame(w, h, pbox_edge)[2]
+                for alternative in _mark_view_candidates(boxes, pose, pbox_edge, whole_zoom):
+                    if (all(box_inside_frame(box, *alternative, tol=0)[0] for box in boxes)
+                            and not any(head_cut(box, alternative) for box in shot_heads)
+                            and all(_number_has_room_outside(box, alternative) for box in number_boxes)):
+                        cx, cy, zoom = alternative
+                        yield {"cx": cx, "cy": cy, "zoom": zoom, "at": {"rel": 0.0}, "ease": "linear"}
+
+            resolved_marks = resolve_camera(params["camera"])
+            if any(not _box_visible_during(box, resolved_marks, at, stop) for box, at, stop in point_windows):
+                boxes = list(dict.fromkeys(box for box, _, _ in point_windows))
+                alternate = next(held_mark_views(boxes, params["camera"]), None)
+                if alternate:
+                    params["camera"] = [alternate]
+                    notes.append({"moment": moment["id"], "rule": "C3", "what": "held a frame that keeps the requested pointer regions visible"})
             last = params["camera"][-1]
             for name in number_names:
                 box = region_point_box(regions.get(name))
@@ -1468,21 +1565,51 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     if len(avoid_list) >= 24:
                         break
                 from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs
-                resolved_cam = [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in cam_for_key]
-                pose = camera_at(resolved_cam, min(end, ov_start + max(row["at"] for row in labels)))
+                def label_layout(camera):
+                    resolved = resolve_camera(camera)
+                    boxes = [region_point_box(main_regs_lbl.get(row["ref"])) for row in labels]
+                    outside = {i for i, (box, row) in enumerate(zip(boxes, labels))
+                               if not _box_visible_during(box, resolved, ov_start + row["at"], ov_end)}
+                    missing = set(outside)
+                    far = set()
+                    times = sorted({ov_end, *(ov_start + row["at"] for row in labels),
+                                    *(k[0] for k in resolved if ov_start < k[0] < ov_end)})
+                    samples = sorted([*times, *((a + b) / 2 for a, b in zip(times, times[1:]))])
+                    layouts = {}
+                    for t in samples:
+                        pose = camera_at(resolved, t)
+                        if pose not in layouts:
+                            layouts[pose] = key_layout_inputs(labels, assets[main], pose, bundle,
+                                                              ov_end - ov_start, avoid_list, project_dir)
+                        positions, far_side = key_label_layout(*layouts[pose][:-1], t - ov_start + 1e-6)
+                        missing.update(i for i, row in enumerate(labels)
+                                       if row["at"] <= t - ov_start + 1e-6 and i not in positions)
+                        far.update(far_side)
+                    return missing, outside, far
+
                 while labels:
-                    layout_inputs = key_layout_inputs(labels, assets[main], pose, bundle, ov_end - ov_start, avoid_list, project_dir)
-                    positions, far_labels = key_label_layout(*layout_inputs)
-                    missing = [i for i in range(len(labels)) if i not in positions]
+                    missing, outside, far_labels = label_layout(cam_for_key)
+                    if missing:
+                        boxes = [region_point_box(main_regs_lbl[row["ref"]]) for row in labels]
+                        boxes.extend(box for box, _, _ in point_windows)
+                        chosen = None
+                        for candidate in held_mark_views([box for box in boxes if box], cam_for_key):
+                            remaining, offscreen, far = label_layout([candidate])
+                            if len(remaining) < len(missing):
+                                chosen = candidate
+                                missing, outside, far_labels = remaining, offscreen, far
+                            if not missing:
+                                break
+                        if chosen:
+                            cam_for_key = shot["params"]["camera"] = [chosen]
+                            prev = (chosen["cx"], chosen["cy"], chosen["zoom"])
+                            notes.append({"moment": moment["id"], "rule": "C7", "what": "held a frame with room for the requested labels"})
                     if not missing:
                         break
-                    anchors = layout_inputs[4]
-                    outside = [i for i in missing if not (0 <= anchors[i][0] < W and 0 <= anchors[i][1] < H)]
                     # Remove invisible parts first; their geometry may have crowded the others.
-                    missing = outside or missing[:1]
-                    for i in missing:
-                        x, y = anchors[i][:2]
-                        reason = "outside_frame" if not (0 <= x < W and 0 <= y < H) else "no_space"
+                    missing = outside or {min(missing)}
+                    for i in sorted(missing):
+                        reason = "outside_frame" if i in outside else "no_space"
                         notes.append({"moment": label_moments[labels[i]["ref"], labels[i]["text"]], "rule": "C7", "region": labels[i]["ref"], "reason": reason,
                                       "what": "label %s omitted: %s" % (labels[i]["text"], "part outside frame" if reason == "outside_frame" else "no space inside frame")})
                     labels = [row for i, row in enumerate(labels) if i not in missing]
@@ -1568,8 +1695,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         )
         main_regs = assets[main].get("regions", {})
         keys = shot["params"].get("camera", []) if key == main and tid not in ("LAY-01", "MAP-01") else []
-        resolved = ([(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in keys]
-                    if keys else [])
+        resolved = resolve_camera(keys)
         pending_counts = {}
         valid_groups = []
         group_seq = 0
@@ -1777,6 +1903,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     dur = math.floor((dur + 1e-9) * 1000) / 1000
                 if dur <= 0 or (not next_name and p is step[-1] and not p["list_short"] and dur < POINTER_SHOWN_MIN_S + 0.2 - 1e-9):
                     notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: hold does not fit", "region": p["region"], "reason": "hold"})
+                    continue
+                if not _box_visible_during(p["box"], resolved, at, at + dur):
+                    notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: outside during its hold", "region": p["region"], "reason": "outside"})
                     continue
                 under_strip = False
                 for strip in shot["overlays"]:

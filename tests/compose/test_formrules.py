@@ -6,8 +6,9 @@ from copy import deepcopy
 from bti.compose import compose
 from bti.draft.camera import ensure_no_one_sided_edge
 from bti.engine import registry, storyboard
+from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs
 from bti.engine.timing import Timing
-from bti.engine.viewchecks import camera_at
+from bti.engine.viewchecks import box_inside_frame, camera_at, region_point_box
 from bti.scorecard.pointer import pointer_metrics
 
 
@@ -45,6 +46,62 @@ def _make_scene(durations, *, width=3840, height=5253, regions=None, cast=None, 
         "moments": moments,
     }
     return visual, timing, picks
+
+
+def test_pull_reframes_to_keep_a_single_point_visible_for_its_overlay():
+    regions = {
+        "LOW": {"x": 1900, "y": 2950, "rx": 250, "ry": 250},
+        "SUBJECT": {"x": 1800, "y": 2250, "rx": 760, "ry": 1490},
+        "DETAIL": {"x": 2850, "y": 250, "rx": 140, "ry": 90},
+    }
+    visual, timing, picks = _make_scene([5, 10], height=3800, regions=regions)
+    first, second = visual["moments"]
+    first["show"] = {"region": "LOW"}
+    second.update(show={"region": "SUBJECT"}, move="pull", **{"from": "previous"},
+                  say=[{"point": [{"region": "DETAIL", "word": second["w0"] + 4}]}])
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    shot = next(shot for shot in sb["shots"] if shot["moment"] == second["id"])
+    mark = next((ov for ov in shot["overlays"] if ov["params"].get("at") == "DETAIL"), None)
+    assert mark is not None
+    tm = Timing(timing)
+    keys = [(tm.resolve(k["at"], shot["start"]["t"], timing["duration"]),
+             k["cx"], k["cy"], k["zoom"], k["ease"]) for k in shot["params"]["camera"]]
+    box = region_point_box(regions["DETAIL"])
+    for i in range(21):
+        pose = camera_at(keys, mark["start"]["t"] + i * mark["dur"] / 20)
+        assert box_inside_frame(box, *pose, tol=0)[0]
+
+
+def test_camera_makes_vertical_label_room_for_three_adjacent_parts():
+    regions = {
+        "GROUP": {"x": 2100, "y": 1000, "rx": 335, "ry": 265},
+        "LEFT": {"x": 1890, "y": 1000, "rx": 125, "ry": 265},
+        "MIDDLE": {"x": 2100, "y": 1000, "rx": 60, "ry": 265},
+        "RIGHT": {"x": 2310, "y": 1000, "rx": 125, "ry": 265},
+    }
+    visual, timing, picks = _make_scene([12], regions=regions)
+    visual["moments"][0].update(show={"region": "GROUP"}, move="push", say=[{"labels": [
+        {"region": "RIGHT", "text": "Right", "word": 5},
+        {"region": "MIDDLE", "text": "Middle", "word": 12},
+        {"region": "LEFT", "text": "Left", "word": 18},
+    ]}])
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    mark = next(ov for ov in sb["shots"][0]["overlays"] if ov["technique"] == "KEY-01")
+    assert [row["ref"] for row in mark["params"]["labels"]] == ["RIGHT", "MIDDLE", "LEFT"]
+    last = sb["shots"][0]["params"]["camera"][-1]
+    inputs = key_layout_inputs(mark["params"]["labels"], sb["assets"]["A"],
+                               (last["cx"], last["cy"], last["zoom"]), registry.load_bundle("gae"),
+                               mark["dur"], mark["params"]["avoid_regions"])
+    positions, _ = key_label_layout(*inputs)
+    _, mid_baseline, _ = positions[1]
+    group_top, group_bottom = inputs[5][1], inputs[5][3]
+    assert mid_baseline < group_top or mid_baseline > group_bottom
+    metric = pointer_metrics(sb, visual, timing, picks)[-1]
+    assert metric["drawn"] == 3 and metric["value"] == 0
 
 
 def test_rule1_key01_frames_union_uses_word_field_avoids_regions_and_cuts_long_labels():
@@ -244,9 +301,9 @@ def test_key_precheck_omits_each_offscreen_label_with_reason(monkeypatch):
             {'at': {'rel': 1}, 'cx': 1920, 'cy': 1000, 'zoom': 1.5, 'ease': 'linear'}]
     monkeypatch.setattr(composer, 'build_main_camera', lambda *args, **kwargs: deepcopy(keys))
     regions = {
-        'LEFT': {'x': 50, 'y': 1000, 'rx': 10, 'ry': 10},
+        'LEFT': {'x': -500, 'y': 1000, 'rx': 10, 'ry': 10},
         'MID': {'x': 1920, 'y': 1000, 'rx': 10, 'ry': 10},
-        'RIGHT': {'x': 3790, 'y': 1000, 'rx': 10, 'ry': 10},
+        'RIGHT': {'x': 4340, 'y': 1000, 'rx': 10, 'ry': 10},
     }
     visual, timing, picks = _make_scene([8], regions=regions)
     visual['moments'][0].update(show={'region': 'MID'}, say=[{'labels': [
@@ -258,9 +315,8 @@ def test_key_precheck_omits_each_offscreen_label_with_reason(monkeypatch):
     overlay = next(o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01')
     refs = {row['ref'] for row in overlay['params']['labels']}
     omitted = {n.get('region') for n in notes if n.get('reason') == 'outside_frame'}
-    assert omitted
-    assert omitted.isdisjoint(refs)
-    assert omitted | refs == set(regions)
+    assert omitted == {'LEFT', 'RIGHT'}
+    assert refs == {'MID'}
     assert all('outside' in n['what'] for n in notes if n.get('reason') == 'outside_frame')
 
 
