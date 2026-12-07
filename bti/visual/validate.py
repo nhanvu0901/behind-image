@@ -6,6 +6,7 @@ claims that cannot be decided from these inputs remain a matter for review.
 from __future__ import annotations
 
 from collections import Counter
+from bti import textfold
 from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
@@ -34,7 +35,7 @@ def _region_area_share(region: dict, asset: dict) -> float | None:
 
 
 def _tokens(text):
-    return re.findall(r"[^\W_]+", str(text).casefold(), re.UNICODE)
+    return textfold.words_no_possessive(text)
 
 
 def _contains(text, phrase):

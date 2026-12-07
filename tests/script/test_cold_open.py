@@ -233,3 +233,58 @@ def test_first_sentence_can_span_beats():
     n, o = _cold_doc([("b0001", "This is the Arnolfini Portrait,"), ("b0002", "painted by Jan van Eyck in 1434. But what happened here?")])
     assert "cold_open_first_sentence_names" not in _warn_codes(n, o)
     assert "cold_open_first_line_long" not in _warn_codes(n, o)
+
+
+def test_possessive_titles_and_painter_names():
+    # Exact Belshazzar regression: curly possessive title vs straight or curly spoken title, and painter Rembrandt van Rijn.
+    assert cold_open.title_tokens("Belshazzar’s Feast") == ["belshazzar", "feast"]
+    assert cold_open.title_tokens("Belshazzar's Feast") == ["belshazzar", "feast"]
+    assert cold_open.title_spoken("This is Belshazzar's Feast, painted by Rembrandt van Rijn around 1635.", "Belshazzar’s Feast")
+    assert cold_open.title_spoken("This is Belshazzar’s Feast, painted by Rembrandt van Rijn around 1635.", "Belshazzar’s Feast")
+    assert not cold_open.title_spoken("Look at the glowing Hebrew letters painted on the dark banquet wall.", "Belshazzar’s Feast")
+
+    # Full validation check on the real Belshazzar opening sentence.
+    belshazzar_brief = {
+        "painting": {"title": "Belshazzar’s Feast", "artist": "Rembrandt van Rijn", "year": "c. 1635", "meta": {}},
+        "sources": [],
+    }
+    text = (
+        "This is Belshazzar's Feast, painted by Rembrandt van Rijn around 1635. "
+        "The king turns in shock toward glowing Hebrew letters floating on the dark banquet wall while wine spills from a vessel. "
+        "Why does the writing run downward instead of across?"
+    )
+    n, o = _cold_doc([("b0001", text)])
+    assert _warn_codes(n, o, brief=belshazzar_brief) == []
+
+    # Unspoken title still fails both cold_open_missing_name and cold_open_first_sentence_names.
+    missing_text = (
+        "Painted by Rembrandt van Rijn around 1635, this dark canvas shows a startled king at a crowded banquet table. "
+        "Wine pours from a tipped gold vessel as glowing letters appear on the wall behind him. "
+        "Why does the writing run downward instead of across?"
+    )
+    n_miss, o_miss = _cold_doc([("b0001", missing_text)])
+    miss_codes = set(_warn_codes(n_miss, o_miss, brief=belshazzar_brief))
+    assert {"cold_open_missing_name", "cold_open_first_sentence_names"} <= miss_codes
+
+    # No-possessive title ("The Ambassadors") and plural possessive ("The Ambassadors'").
+    assert cold_open.title_tokens("The Ambassadors") == ["ambassadors"]
+    assert cold_open.title_spoken("This is The Ambassadors, painted by Hans Holbein the Younger in 1533.", "The Ambassadors")
+    assert cold_open.title_spoken("In The Ambassadors' foreground stretches a strange grey shape.", "The Ambassadors")
+    assert not cold_open.title_spoken("Two men stand beside a double-tiered table in 1533.", "The Ambassadors")
+
+    # Parenthetical alternate title: "Venus at her Mirror (The Rokeby Venus)".
+    rokeby = "Venus at her Mirror (The Rokeby Venus)"
+    assert cold_open.title_spoken("This is Venus at her Mirror, painted by Diego Velázquez.", rokeby)
+    assert cold_open.title_spoken("This is The Rokeby Venus, painted by Diego Velázquez.", rokeby)
+    assert cold_open.title_spoken("This is Venus’s Mirror, painted by Diego Velázquez.", rokeby)
+    assert not cold_open.title_spoken("A reclining figure looks into a glass held by Cupid.", rokeby)
+    assert not cold_open.title_spoken("Venus reclines on a dark silk cloth in Velázquez's canvas.", rokeby)
+
+    # Painter "Rembrandt van Rijn" spoken as "Rembrandt's" (straight and curly) and trailing s' possessives.
+    assert "rembrandt" in cold_open.painter_surnames("Rembrandt van Rijn")
+    assert cold_open.painter_spoken("Rembrandt's light catches the tipped goblet in mid-air.", "Rembrandt van Rijn")
+    assert cold_open.painter_spoken("Rembrandt’s light catches the tipped goblet in mid-air.", "Rembrandt van Rijn")
+    assert not cold_open.painter_spoken("A Dutch master painted the banquet in Amsterdam.", "Rembrandt van Rijn")
+    assert cold_open.painter_spoken("Rubens' brushwork sweeps across the oak panel.", "Peter Paul Rubens")
+    assert cold_open.painter_spoken("Rubens’s brushwork sweeps across the oak panel.", "Peter Paul Rubens")
+    assert cold_open.painter_spoken("O'Keeffe's petals fill the frame.", "Georgia O’Keeffe")

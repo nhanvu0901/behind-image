@@ -12,12 +12,36 @@ import unicodedata
 _SPECIAL = str.maketrans({"đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "ħ": "h", "Ħ": "H",
                           "ı": "i", "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "þ": "th", "Þ": "TH", "’": "'"})
 _NOT_WORD = re.compile(r"[\W_]+")
+_WORD_APOS = re.compile(r"(?:[^\W_]|')+", re.UNICODE)
+_APOS_FOLD = str.maketrans({"‘": "'", "ʼ": "'", "′": "'"})
 
 
 def fold(s) -> str:
     """Case-folded text without accents; everything else is kept (spaces, punctuation)."""
     s = unicodedata.normalize("NFKD", str(s or "").translate(_SPECIAL).casefold())
     return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def strip_possessive(word: str) -> str:
+    """Fold case, accents and apostrophes on one token, then drop a final possessive ('s or trailing ')."""
+    w = fold(word).translate(_APOS_FOLD).rstrip("'")
+    if w.endswith("'s"):
+        w = w[:-2]
+    return w.strip("'")
+
+
+def words_no_possessive(s) -> list[str]:
+    """Fold case, accents and apostrophes, split into words, and drop a final possessive ('s or trailing ') on each."""
+    folded = fold(s).translate(_APOS_FOLD)
+    out: list[str] = []
+    for raw in _WORD_APOS.findall(folded):
+        w = raw.rstrip("'")
+        if w.endswith("'s"):
+            w = w[:-2]
+        w = w.strip("'")
+        if w:
+            out.append(w)
+    return out
 
 
 def squash(s) -> str:

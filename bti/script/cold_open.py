@@ -31,6 +31,10 @@ _PARTICLES = frozenset({"van", "von", "da", "del", "della", "di", "de", "der", "
 _EPITHETS = re.compile(r"\b(?:the\s+(?:younger|elder)|il\s+(?:vecchio|giovane))\b", re.I)
 _PLACEHOLDER_TITLES = frozenset({"unknown", "untitled", "none", "n/a", "na", "null", "test"})
 _PLACEHOLDER_ARTISTS = frozenset({"unknown", "anonymous", "various", "unknown artist", "anonymous artist", "none", "n/a"})
+# Painters commonly named in speech by their given/first name rather than their toponym or family name.
+_FIRST_NAME_PAINTERS = frozenset({
+    "rembrandt", "leonardo", "michelangelo", "raphael", "raffaello", "giotto", "titian", "donatello", "zhang",
+})
 
 # Explicit quoted spans (preserving apostrophes like Holbein's and Bruegel's)
 _DBL_QUOTES = re.compile(r'["“][^"”\n]*["”]')
@@ -58,10 +62,6 @@ _ROADMAP += [re.compile(p, re.I) for p in (
     r"\bwe(?:'re|\s+are|\s+will|'ll)\s+(?:going\s+to\s+)?(?:explore|examine|dive\s+into|look\s+at)\b",
     r"\bwelcome\s+back\b", r"\bin\s+the\s+next\s+(?:few|\d+)\s+minutes\b",
 )]
-
-
-def _words_folded(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", textfold.fold(text))
 
 
 def find_cold_open(n: Narration, outline: Outline | None) -> NChapter | None:
@@ -108,7 +108,7 @@ def title_tokens(title: str) -> list[str]:
     raw = (title or "").strip()
     if not raw or textfold.fold(raw).strip() in _PLACEHOLDER_TITLES:
         return []
-    toks = [w.strip("'") for w in _words_folded(raw) if w.strip("'") and w.strip("'") not in _STOP_WORDS]
+    toks = [w for w in textfold.words_no_possessive(raw) if w not in _STOP_WORDS]
     reduced = [w for w in toks if w not in _PARTICLES]
     if len(reduced) >= 2:
         return reduced
@@ -120,7 +120,7 @@ def title_spoken(unquoted_text: str, title: str) -> bool:
     req = title_tokens(title)
     if not req:
         return True
-    have = {w[:-2] if w.endswith("'s") else w.strip("'") for w in _words_folded(unquoted_text)}
+    have = set(textfold.words_no_possessive(unquoted_text))
     if len(req) <= 3:
         return all(t in have for t in req)
     hits = sum(1 for t in req if t in have)
@@ -135,13 +135,17 @@ def painter_surnames(artist: str) -> list[str]:
     cleaned = _EPITHETS.sub(" ", raw).strip(" ,.")
     pairs = sourcenames.surnames(cleaned)
     out: list[str] = []
-    for sur, _ in pairs:
+    for sur, given in pairs:
         parts = re.split(r"[-‐-―\s]+", textfold.fold(sur).strip())
-        last = (parts[-1] if parts else "").strip("'")
-        if len(last) >= 2 and last not in _PARTICLES and last not in _PLACEHOLDER_ARTISTS:
+        last = textfold.strip_possessive(parts[-1]) if parts else ""
+        if len(last) >= 2 and last not in _PARTICLES and last not in _PLACEHOLDER_ARTISTS and last not in out:
             out.append(last)
+        for g in given:
+            first = textfold.strip_possessive(g)
+            if first in _FIRST_NAME_PAINTERS and first not in out:
+                out.append(first)
     if not out:
-        toks = [w.strip("'") for w in _words_folded(cleaned) if w.strip("'") and w.strip("'") not in _STOP_WORDS]
+        toks = [w for w in textfold.words_no_possessive(cleaned) if w not in _STOP_WORDS]
         if toks:
             out.append(toks[-1])
     return out
@@ -152,7 +156,7 @@ def painter_spoken(unquoted_text: str, artist: str) -> bool:
     surs = painter_surnames(artist)
     if not surs:
         return True
-    have = {w[:-2] if w.endswith("'s") else w.strip("'") for w in _words_folded(unquoted_text)}
+    have = set(textfold.words_no_possessive(unquoted_text))
     return any(s in have for s in surs)
 
 
