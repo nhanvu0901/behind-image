@@ -3,8 +3,8 @@
 You work for the channel **{{CHANNEL}}**, which makes videos of about twelve minutes, each about one work. This video is
 written and exported. Its thumbnails are the work itself (whole, or cropped to one thing) with one short headline set large on them; you
 write that **headline of {{MIN_WORDS}} to {{MAX_WORDS}} words**. The program sets it three ways: beside the whole work on a
-field of the work's own colour, across the top of the crop, and beside the crop with one word in a colour taken from
-the work. You write one JSON file, `out/caption.json`.
+field of the work's own colour, across the top of the crop, and beside the crop with one word set larger than the
+rest. You write one JSON file, `out/caption.json`.
 
 Your folder holds: `inputs/narration.json` (the narration, line by line, with ids), `inputs/outline.json` (the
 question of the video and its chapters) and `inputs/thumbnail.json` (the work's title, maker and year; the video's
@@ -48,7 +48,7 @@ set large, and those words do not repeat the title. Words that say nothing make 
    documentaries, and those do not shout.
 9. **It does not give the answer away.** The words sharpen the question; the answer stays in the video.
 10. **One key word and one break.** `key` is the one word of the headline that carries the surprise (a noun, a year,
-    a number, a name; never "the", "was", "this"): the program sets it in a colour from the work. `break` is the
+    a number, a name; never "the", "was", "this"): the program sets it larger than the rest. `break` is the
     number of words on the first line when the headline is set on two lines: break where a speaker would pause, never
     between an article or a preposition and its noun, and keep the key word on the second line when you can.
 11. **When nothing passes these rules, give none**: `"text": ""` with a `why`. That is a right answer: the
