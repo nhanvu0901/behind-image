@@ -10,7 +10,7 @@ Read it once from start to end. Then say plainly what you got from it:
 3. chapters: one entry for every chapter after the first, in order. adds: what you knew about the question at the end of the chapter that you did not know before, one sentence. Write exactly "nothing" when the chapter told you things about the painting that the answer would stand just as well without.
 4. lost: the numbers of the paragraphs where you could not tell why you were being told this. An empty list is a good answer.
 5. unexplained: at most five things the narration names and never explains, or made you curious about and never told, a few words each.
-6. words: every word or fixed phrase you would not understand at first hearing with your level of English, each exactly as it is written, at most twenty. Leave out the names of people and places, a word that its own sentence explains, and the plain name of a thing the picture shows while it is said (a mirror, a candle). When you are not sure that a learner at your level knows a word, list it. An empty list is a good answer.
+6. words: the words or fixed phrases you are sure you would not understand at first hearing with your level of English, each exactly as it is written, at most ten, the hardest first. You know the everyday words of a learner at your level and most common words a little above it; list only what really stops you. Leave out the names of people and places, a word that its own sentence explains, and the name of a thing the picture shows while it is said (a carved chair, a fur lining, a tomb). An empty list is a good answer.
 
 Judge as a viewer, not as an editor: do not suggest wording, and do not praise.
 
