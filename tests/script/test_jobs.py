@@ -45,7 +45,7 @@ def test_outline_job_with_the_mock_provider(tproj):
     j = make_outline_job(jobs, tproj)
     assert j.state == "done" and j.progress == 1.0 and j.chapters[0]["state"] == "done" and j.chapters[0]["attempts"] == 1
     o = store.load_outline(tproj)
-    assert o.source["kind"] == "model" and o.source["model"] == "mock" and len(o.chapters) == 6 and not o.approval["approved"]
+    assert o.source["kind"] == "model" and o.source["model"] == "mock" and len(o.chapters) == 7 and not o.approval["approved"]
     assert all(f.sources for f in o.facts) and any(f.certainty == "disputed" and f.conflict for f in o.facts)
     assert {s for f in o.facts for s in f.sources} <= {p for p in json.loads(json.dumps(__import__("bti.script.brief", fromlist=["x"]).build_brief(tproj)["paragraph_ids"]))}
 
@@ -137,14 +137,14 @@ def test_narration_job_per_chapter_progress_and_approval_gate(approved):
     jobs, d = approved
     o = store.load_outline(d)
     j = run(jobs, "narration", d, lambda job: generate.run_narration(job, d, MOCK))
-    assert j.state == "done" and [c["state"] for c in j.chapters] == ["done"] * 6 and j.progress == 1.0
-    assert all(c["words"] > 50 for c in j.chapters[:-2]) and all(c["words"] > 0 for c in j.chapters[-2:])
+    assert j.state == "done" and [c["state"] for c in j.chapters] == ["done"] * 7 and j.progress == 1.0
+    assert all(c["words"] > 50 for c in j.chapters[:-3]) and all(c["words"] > 0 for c in j.chapters[-3:])
     n = store.load_narration(d)
     assert [c.id for c in n.chapters] == [c.id for c in o.chapters] and n.source["model"] == "mock"
     assert n.source["outline_sha1"] == o.rev()
     assert not n.approval["approved"]
     ids = [b.id for c in n.chapters for b in c.beats]
-    assert len(ids) == len(set(ids)) and all(b.facts and b.show for c in n.chapters for b in c.beats)
+    assert len(ids) == len(set(ids)) and all(b.show and bool(b.facts) == (c.role != "outro") for c in n.chapters for b in c.beats)
     # a later chapter prompt carries the earlier chapters as context
     last = [c for c in mock_mod.CALLS if "Chapters to write now: c06" in c["user"]][0]["user"]
     assert "THE CHAPTERS ALREADY WRITTEN" in last and "## c01 COLD OPEN" in last
@@ -189,10 +189,10 @@ def test_second_validation_failure_stops_the_job_but_keeps_what_was_written(appr
     assert "[PAUSE]" in store.read_paste(d, "narration")                                   # the failed answer is kept for the owner
     # run again for the rest: the finished chapters stay, ids continue
     first_ids = [b.id for c in n.chapters for b in c.beats]
-    j2 = run(jobs, "narration", d, lambda job: generate.run_narration(job, d, MOCK, ["c03", "c04", "c05", "c06"]))
+    j2 = run(jobs, "narration", d, lambda job: generate.run_narration(job, d, MOCK, ["c03", "c04", "c05", "c06", "c07"]))
     assert j2.state == "done"
     n2 = store.load_narration(d)
-    assert [c.id for c in n2.chapters] == ["c01", "c02", "c03", "c04", "c05", "c06"]
+    assert [c.id for c in n2.chapters] == ["c01", "c02", "c03", "c04", "c05", "c06", "c07"]
     assert [b.id for c in n2.chapters[:2] for b in c.beats] == first_ids
     assert store.read_paste(d, "narration") == ""
 

@@ -102,6 +102,15 @@ def load_inputs(project_dir: Path, *, need_approval: bool = True) -> Inputs:
         meta = store.read_object(project_dir / "project.json", "project") or {}
     except store.DocumentCorrupt:
         meta = {}
+    if not any(c.get("role") == "outro" for c in (timing.get("chapters") or [])):
+        from bti.visual.helpers import timing_with_chapter_roles
+        try:
+            role_timing = timing_with_chapter_roles(timing, project_dir)
+        except store.DocumentCorrupt:
+            pass
+        else:
+            if any(c.get("role") == "outro" for c in role_timing["chapters"]):
+                timing = role_timing
     return Inputs(sb, compute_rev(sb), timing, audio, file_signature(audio), meta)
 
 

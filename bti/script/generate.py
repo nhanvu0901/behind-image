@@ -20,7 +20,7 @@ from .runner import Job, JobError
 from .stats import WPS_DEFAULT, count_words
 from .store import (NARRATION_READER_FILE, DocumentCorrupt, NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
                     save_narration, save_outline, script_dir, script_lock, write_json_atomic)
-from .validate import (blocking, markup_in, outline_gate, repetition_issues, ground_repetition_issues, validate_outline,
+from .validate import (blocking, markup_in, outline_gate, outro_issues, repetition_issues, ground_repetition_issues, validate_outline,
                        voice_issues)
 
 PER_CALL_TIMEOUT = 300.0
@@ -180,6 +180,10 @@ def _read_chapter(text: str, outline, oc, pdir: Path, counter_start: int):
     if res.ok:
         ch = res.narration.chapter(oc.id)
         problem = chapter_problems(ch, oc.id)
+        if problem is None and oc.role == "outro":
+            problems = blocking(outro_issues(ch))
+            if problems:
+                problem = problems[0]["message"]
     return res, ch, problem
 
 

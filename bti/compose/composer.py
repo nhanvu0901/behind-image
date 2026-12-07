@@ -28,7 +28,7 @@ from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
 from bti.engine.vfx import H, W, layout_label_strip
 from bti.visual.helpers import (
-    borrowed_show, closing_lines, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
+    borrowed_show, closing_lines, lines_in_role, opening_bridge_start, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
     thing_shown, timing_with_chapter_roles, visible_pair_parts,
 )
 from bti.visual.views import (
@@ -321,9 +321,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         return ""
 
     main_box = box_of(assets[main], project_dir)
+    role_timing = timing_with_chapter_roles(timing, project_dir) if project_dir is not None else timing
     if closing_line_ids is None:
-        role_timing = timing_with_chapter_roles(timing, project_dir) if project_dir is not None else timing
         closing_line_ids = closing_lines(role_timing)
+    outro_line_ids = lines_in_role(role_timing, "outro")
+    cold_line_ids = lines_in_role(role_timing, "cold_open")
+    bridge_start = opening_bridge_start(role_timing)
+    outro_start = next((b["w0"] for b in timing.get("beats", []) if b["id"] in outro_line_ids), None)
+    hold_times = [float(words[index]["s"]) for index in (bridge_start, outro_start) if index is not None]
     chapters = timing.get("chapters") or []
     opening = zones.opening_span(chapters, words)
     cfg = identity.read(bundle.style)
@@ -339,7 +344,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         label_until = None
     entries = []
     initial_notes = []
-    for m in visual["moments"]:
+    moments = []
+    for original in visual["moments"]:
+        m = original
+        held = m["line"] in outro_line_ids or (bridge_start is not None and m["line"] in cold_line_ids
+                                                 and m["w0"] >= bridge_start)
+        if held and moments:
+            m = {**m, "show": moments[-1]["show"], "move": "hold", "from": "previous", "about": None, "say": []}
+        moments.append(m)
         show = deepcopy(m["show"])
         for part in show.get("pair", [show]):
             if "want" in part and part["want"] not in wanted:
@@ -573,6 +585,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
 
     def _find_cast_word(member, m_item):
         w0_idx, w1_idx = m_item["w0"], m_item["w1"]
+        if bridge_start is not None and m_item["line"] in cold_line_ids:
+            w1_idx = min(w1_idx, bridge_start)
         span_toks = [_toks(words[k].get("w", "")) for k in range(w0_idx, w1_idx)]
         flat = [(k, t) for k, ts in enumerate(span_toks, start=w0_idx) for t in ts]
         for alias in [member.get("name", ""), *(member.get("also") or [])]:
@@ -585,7 +599,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         return None
 
     named_events = []
-    for m_item in visual["moments"]:
+    for m_item in moments:
+        if m_item["line"] in outro_line_ids:
+            continue
         for it in m_item.get("say", []):
             for pt in (*it.get("point", []), *it.get("labels", [])):
                 if pt.get("region") in main_regions_all and 0 <= pt.get("word", -1) < len(words):
@@ -1985,6 +2001,17 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                           "opening_strip_floor": label_until}, defaults=bundle.param_defaults)
     from bti.compose.text_guard import text_fields, has_vietnamese
     for index, shot in enumerate(doc["shots"]):
+        if hold_times and not shot.get("locked") and (camera := shot.get("params", {}).get("camera")):
+            at = tm.resolve(shot["start"])
+            until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
+            hold_at = next((t for t in hold_times if at <= t < until), None)
+            if hold_at is not None:
+                # Finish the move at the invitation, then hold the settled frame.
+                for key in camera:
+                    relative = (tm.resolve(key["at"], at, until) - at) / (until - at)
+                    key["at"] = {"rel": round(relative * (hold_at - at) / (until - at), 6)}
+                if hold_at == at:
+                    camera[:] = camera[-1:]
         if shot.get("technique") == "MAP-01" and any(has_vietnamese(place.get("name", "")) for place in shot.get("params", {}).get("places", [])):
             # An owner-locked map can predate the visual script. Do not replace
             # a required name with an invalid empty string; use the painting.

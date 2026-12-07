@@ -12,7 +12,7 @@ from typing import Any, Callable
 from . import words
 from bti.script.stats import minutes, WPS_DEFAULT
 
-ROLE_WORD = {"cold_open": "mở đầu", "ground": "Nền", "chapter": "chương", "closing": "kết"}
+ROLE_WORD = {"cold_open": "mở đầu", "ground": "Nền", "chapter": "chương", "closing": "kết", "outro": "lời mời cuối"}
 CERTAINTY_WORD = {"established": "chắc chắn", "likely": "có thể đúng", "disputed": "còn tranh cãi", "view": "nhận định của tác giả"}
 FACT_MARK_WORD = {"ground": "nền", "step": "bước", "other": "phía kia", "aside": "bên lề", "background": "bối cảnh"}
 

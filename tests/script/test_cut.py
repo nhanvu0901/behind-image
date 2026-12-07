@@ -60,7 +60,7 @@ def test_a_normal_run_stays_under_every_budget_and_asks_for_no_cut(approved):
     jobs, d = approved
     j = narrate(jobs, d)
     assert j.state == "done" and "shortened" not in j.result and "shortened" not in j.public()["result"]
-    assert not [c for c in mock_mod.CALLS if c["cut"]] and len(script_calls()) == 6          # one call per chapter, nothing more
+    assert not [c for c in mock_mod.CALLS if c["cut"]] and len(script_calls()) == 7          # one call per chapter, nothing more
     w, b = words_of(d), budgets_of(d)
     assert b["c01"] <= cold_open.MAX_WORDS
     assert all(w[c] <= b[c] for c in b) and all(w[c] >= 0.8 * b[c] for c in b if c not in ("c05", "c06"))                # inside the window, and the chapters come near it
@@ -104,7 +104,7 @@ def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_h
     j = narrate(jobs, d, notes="[mock:long c02]")
     assert j.state == "done", j.error
     cuts = [c for c in mock_mod.CALLS if c["cut"]]
-    assert len(cuts) == 1 and not cuts[0]["retry"] and len(script_calls()) == 6 + 1          # one call more, counted as a model call
+    assert len(cuts) == 1 and not cuts[0]["retry"] and len(script_calls()) == 7 + 1          # one call more, counted as a model call
     rec = j.result["shortened"]
     assert len(rec) == 1 and rec[0]["chapter"] == "c02" and rec[0]["kept"] == "rewrite"
     b = budgets_of(d)["c02"]
@@ -119,7 +119,7 @@ def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_h
     c02 = next(c for c in j.chapters if c["id"] == "c02")
     assert c02["attempts"] == 2 and c02["state"] == "done" and c02["message"] == f"đã cắt từ {rec[0]['words']} xuống {rec[0]['after']} từ (ngân sách {b})"
     assert all(c["attempts"] == 1 and c["message"] == "" for c in j.chapters if c["id"] != "c02")      # only the chapter that was over
-    assert j.public()["result"]["shortened"] == rec and j.result["written"] == ["c01", "c02", "c03", "c04", "c05", "c06"]
+    assert j.public()["result"]["shortened"] == rec and j.result["written"] == ["c01", "c02", "c03", "c04", "c05", "c06", "c07"]
     assert not [i for i in codes(d, "chapter_off_budget") if i["chapter"] not in ("c05", "c06")]
 
 
@@ -183,7 +183,7 @@ def test_a_retry_whose_call_fails_leaves_the_first_text_and_the_job_goes_on(appr
     assert j.state == "done", j.error
     rec = j.result["shortened"][0]
     assert rec["kept"] == "first" and rec["why"] == "the second call failed (http)"
-    assert j.result["written"] == ["c01", "c02", "c03", "c04", "c05", "c06"]                  # the other chapters were written as usual
+    assert j.result["written"] == ["c01", "c02", "c03", "c04", "c05", "c06", "c07"]                  # the other chapters were written as usual
     assert words_of(d)["c02"] == rec["words"] and next(c for c in j.chapters if c["id"] == "c02")["state"] == "done"
 
 

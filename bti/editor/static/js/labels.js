@@ -1569,3 +1569,29 @@ export const THUMBNAIL_LABELS = {
     jpeg_size_limit: 'Tệp ảnh vượt quá 2 MB.',
   },
 };
+
+// worker bridge
+Object.assign(CODE, {
+  cold_open_no_closing_question: 'Mở đầu thiếu câu hỏi mở',
+  cold_open_bridge_missing: 'Mở đầu thiếu câu dẫn',
+  cold_open_bridge_length: 'Câu dẫn sai độ dài',
+  bridge_generic: 'Câu dẫn còn chung chung',
+  bridge_repeats: 'Câu dẫn trùng lời video trước',
+  bridge_view_changes: 'Câu dẫn đổi góc nhìn',
+  outro_missing: 'Thiếu lời mời cuối',
+  outro_order: 'Sai vị trí lời mời cuối',
+  outro_role: 'Sai vai trò lời mời cuối',
+  outro_card: 'Lời mời cuối có thẻ chương',
+  outro_facts: 'Lời mời cuối có dữ kiện',
+  outro_budget: 'Ngân sách lời mời cuối sai',
+  outro_beats: 'Lời mời cuối có nhiều đoạn',
+  outro_word_count: 'Lời mời cuối sai độ dài',
+  outro_sentences: 'Lời mời cuối có quá hai câu',
+  outro_two_asks: 'Lời mời cuối có hai lời nhờ',
+  outro_banned: 'Lời mời cuối dùng câu sáo',
+  outro_tells_fact: 'Lời mời cuối kể dữ kiện',
+  outro_repeats: 'Lời mời cuối trùng lời video trước',
+  closing_view_outro_marks: 'Lời mời cuối có dấu chỉ hoặc chữ',
+  closing_last_not_view: 'Đoạn kết chưa khép lại bằng nhận định',
+  hard_words: 'Có từ tiếng Anh khó',
+});

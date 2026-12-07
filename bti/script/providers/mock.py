@@ -22,7 +22,7 @@ import time
 from itertools import cycle, islice
 
 from .. import cold_open
-from ..limits import ANSWER_MAX_WORDS, CLOSING_MAX_WORDS
+from ..limits import ANSWER_MAX_WORDS
 from ..stats import count_words
 from . import ProviderError
 
@@ -83,7 +83,7 @@ def _mock_outline(user: str, retry: bool) -> str:
         paras = [("PAY-01", "The picture rewards a long look.")]
     title = (re.search(r"^Title: (.+)$", user, re.M) or [0, "the painting"])[1]
     details = re.findall(r"^(D\d+) (.+?)  \[", user, re.M)
-    chap_titles = ["COLD OPEN", "THE GROUND", "THE ROOM", "THE MIRROR", "TWO READINGS", "CLOSING"]
+    chap_titles = ["COLD OPEN", "THE GROUND", "THE ROOM", "THE MIRROR", "TWO READINGS", "CLOSING", "OUTRO"]
     n = len(chap_titles)
     chunk = max(1, len(paras) // 8)
     facts, certs = [], ["established", "likely", "disputed", "established"]
@@ -97,22 +97,28 @@ def _mock_outline(user: str, retry: bool) -> str:
         facts.append(line)
     b0 = max(70, round(target * 0.06)) if target >= 700 else round(target * 0.10)
     b0 = min(cold_open.MAX_WORDS, max(cold_open.MIN_WORDS, b0))
-    rem = max(target - b0, 1)
+    outro = 18
+    rem = max(target - b0 - outro, 1)
     ground = round(rem * 0.13)
     answer = min(ANSWER_MAX_WORDS, round(rem * 0.23))
-    closing = min(CLOSING_MAX_WORDS, round(rem * 0.21))
+    closing = min(40, round(rem * 0.21))
     body = max(rem - ground - answer - closing, 2)
-    budgets = [b0, ground, round(body * 0.21 / 0.43), body - round(body * 0.21 / 0.43), answer, closing]
+    budgets = [b0, ground, round(body * 0.21 / 0.43), body - round(body * 0.21 / 0.43), answer, closing, outro]
     L = ["Here is the outline.", "", "```", "OUTLINE", "", f"THESIS: What is {title} really showing, and how much of it can the sources prove?", "",
          "HOOKS", f"h1: Look at the mirror on the back wall of {title}, and ask who is standing in it.",
          "h2: Most people call this a wedding portrait, but almost nothing in the room says so.",
          "h3: A painter signed his name above a mirror as if he were a witness.", "HOOK CHOICE: h1", "", "FACTS"] + facts + ["", "CHAPTERS"]
     for i, t in enumerate(chap_titles):
-        role = "cold_open" if i == 0 else "ground" if i == 1 else "closing" if i == n - 1 else "chapter"
+        if i == n - 1:
+            ask = "comment, ask what draws the eye first" if sum(map(ord, title)) % 2 else "subscribe"
+            L += [f"## c{i + 1:02d} {t}", "ROLE: outro", "CARD: no", f"BUDGET: {outro}", f"PURPOSE: {ask}",
+                  "FACTS: none", "SHOW: the view of the close, held", ""]
+            continue
+        role = "cold_open" if i == 0 else "ground" if i == 1 else "closing" if i == n - 2 else "chapter"
         fs = ", ".join(f"f{(i + k) % 8 + 1:02d}" for k in range(2))
-        show = "; ".join(filter(None, [details[i][0] if i < len(details) else "", "the whole painting" if i in (0, n - 1) else "a detail of the room"]))
-        L += [f"## c{i + 1:02d} {t}", f"ROLE: {role}", f"CARD: {'no' if i == 0 else 'yes'}", f"BUDGET: {budgets[i]}",
-              f"PURPOSE: {'Open on a puzzle the viewer can see' if i == 0 else 'Close on what the sources allow' if i == n - 1 else 'Carry the argument by one object at a time'}.",
+        show = "; ".join(filter(None, [details[i][0] if i < len(details) else "", "the whole painting" if i in (0, n - 2) else "a detail of the room"]))
+        L += [f"## c{i + 1:02d} {t}", f"ROLE: {role}", f"CARD: {'no' if role == 'cold_open' else 'yes'}", f"BUDGET: {budgets[i]}",
+              f"PURPOSE: {'Open on a puzzle the viewer can see' if i == 0 else 'Close on what the sources allow' if role == 'closing' else 'Carry the argument by one object at a time'}.",
               f"FACTS: {fs}", f"SHOW: {show}", ""]
     L += [f"TARGET WORDS: {target}", "```", "", "Word count: n/a"]
     return "\n".join(L)
@@ -123,7 +129,12 @@ def _cold_open_beats(target: int, bad: bool, title: str, artist: str) -> list[st
     first = _clean(f"This is {title}, painted by {artist}.")
     first = " ".join(first.split()[:cold_open.MAX_FIRST_LINE_WORDS]).rstrip(",.!?") + "."
     question = "What does this painting actually show?"
-    remaining = target - count_words(first) - count_words(question)
+    bridge = (
+        "Let's watch where the light falls in this room.",
+        "Start at the back of the room and follow the light.",
+        "Come and stand with those two people for a moment.",
+    )[sum(map(ord, title)) % 3]
+    remaining = target - count_words(first) - count_words(question) - count_words(bridge)
     scene = (
         "Two figures stand together in a quiet room as light falls across the wall.",
         "At first the two people seem to be alone and at ease with each other.",
@@ -140,7 +151,8 @@ def _cold_open_beats(target: int, bad: bool, title: str, artist: str) -> list[st
         remaining -= len(words)
     if bad:
         first = f"[PAUSE] **{first}** <b>"
-    return [first, " ".join([*middle, question])]
+    opening = [first, *middle]
+    return [" ".join(opening[i:i + 3]) for i in range(0, len(opening), 3)] + [f"{question} {bridge}"]
 
 
 def _chapter_beats(cid: str, title: str, budget: int, claims: list[str], bad: bool, factor: float = 1.0) -> list[str]:
@@ -204,6 +216,7 @@ def _deattribute(text: str) -> str:
 def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
     sec = user.split("THE APPROVED OUTLINE", 1)[-1].split("YOUR TASK", 1)[0]
     sec = sec.split("\nTHE CHAPTERS ALREADY WRITTEN (context only;", 1)[0]
+    sec = sec.split("\nTHE BRIDGES AND OUTROS OF EARLIER VIDEOS (", 1)[0]
     from ..parse import parse_outline
     o = parse_outline(sec).outline
     m = re.search(r"Chapters to write now: ([\w, ]+)", user)
@@ -224,6 +237,12 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
             lo, hi = word_range(o, c)
             target = max(hi, c.word_budget) * 3 // 2 if long_ else min(hi, max(lo, c.word_budget))
             beats = _cold_open_beats(target, bad, title, artist)
+        elif c.role == "outro":
+            if c.purpose.lower().startswith("comment"):
+                text = "Which of those two faces would you look at first in that quiet room? Tell me below."
+            else:
+                text = "For another painting seen as slowly as we saw this room, you can subscribe here."
+            beats = [text]
         elif c.id in ending and not long_:          # the answer and the closing keep their own word limits (prompting.word_range)
             beats = [MOCK_CLOSE if c.role == "closing" else MOCK_ANSWER]
             if bad:
@@ -232,7 +251,7 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
             claims = [_deattribute(facts[f].claim) for f in c.facts if f in facts]
             beats = _chapter_beats(c.id, c.title, c.word_budget, claims, bad, 1.5 if long_ else 1.0)
         for k, t in enumerate(beats):
-            fs = ", ".join(c.facts[k % max(1, len(c.facts)):][:2]) if c.facts else ""
+            fs = ", ".join(c.facts[k % max(1, len(c.facts)):][:2]) if c.facts else "none" if c.role == "outro" else ""
             show = (c.show[k % len(c.show)] if c.show else "the whole painting")
             out += [t, f">> facts: {fs} | show: {show}", ""]
     out += ["WORD COUNT: n/a"]

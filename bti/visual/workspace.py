@@ -95,19 +95,27 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
           'source_size': [sw, sh], 'image': 'images/main.jpg', 'image_size': [cw, ch], 'large': 'inputs/main_large.jpg',
           'regions': regions})
     write_catalogue(root, inp.pdir, inp.picks)
+    validation = project_validation_inputs(
+        inp.pdir, timing, evidence={'facts': inp.facts, 'sources': source_text(inp.pdir) if sources is None else sources})
+    from .helpers import lines_in_role, opening_bridge_start
+    outro_lines = lines_in_role(validation['timing'], 'outro')
+    bridge_start = opening_bridge_start(validation['timing'])
     words = timing['words']
     sentences = []
     for beat in timing['beats']:
         start = beat['w0']
         for i in range(beat['w0'], beat['w1']):
             if re.search(r'[.!?][\"\u2019\u201d)]*$', words[i]['w']) or i == beat['w1'] - 1:
-                sentences.append({'line': beat['id'], 'w0': start, 'w1': i + 1,
-                                  'text': ' '.join(w['w'] for w in words[start:i+1])})
+                sentence = {'line': beat['id'], 'w0': start, 'w1': i + 1,
+                            'text': ' '.join(w['w'] for w in words[start:i+1])}
+                if beat['id'] in outro_lines:
+                    sentence['role'] = 'outro'
+                elif start == bridge_start:
+                    sentence['role'] = 'bridge'
+                sentences.append(sentence)
                 start = i + 1
     timing_beats = {b['id']: b for b in timing['beats']}
     _json(root / 'inputs/narration.json', {'lines': [{'id': b['id'], 'text': b['text'], 'w0': timing_beats[b['id']]['w0'], 'w1': timing_beats[b['id']]['w1']} for b in inp.beats], 'sentences': sentences})
-    validation = project_validation_inputs(
-        inp.pdir, timing, evidence={'facts': inp.facts, 'sources': source_text(inp.pdir) if sources is None else sources})
     _json(root / 'inputs/timing.json', validation['timing'])
     _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']})
     _json(root / 'inputs/facts.json', validation['facts'])

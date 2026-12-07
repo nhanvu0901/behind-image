@@ -10,7 +10,7 @@ from bti import textfold
 from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, moment_words, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
+from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, moment_words, opening_bridge_start, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
 from .schema import VALIDATOR
 
 SUBTITLE_MAX_WORDS = 8
@@ -184,6 +184,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     beats = {b.get("id"): b for b in timing.get("beats", [])}
     cold_ids = {c.get("id") for c in timing.get("chapters", []) if c.get("role") == "cold_open"}
     closing_line_ids = closing_lines(timing)
+    outro_line_ids = lines_in_role(timing, "outro")
+    bridge_start = opening_bridge_start(timing)
     closing_shows = []
     cursor = 0
     regions = Counter()
@@ -312,9 +314,27 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 if _moment_span(view_words, timing) < OPENING_VIEW_MIN_S - 1e-9:
                     issue("V9", mid, f"{mid}: opening view lasts under {OPENING_VIEW_MIN_S:g} seconds. {advice}",
                           code="opening_view_short", args={"moment": mid, "min_seconds": OPENING_VIEW_MIN_S}, fix=advice)
-            if _moment_span(m, timing) < floor_s - 1e-9:
+            held = m["line"] in outro_line_ids or (bridge_start is not None and w0 >= bridge_start and beat and beat.get("chapter") in cold_ids)
+            if not held and _moment_span(m, timing) < floor_s - 1e-9:
                 issue("V2", mid, f"{mid}: extend the speech span to at least {floor_s:g} seconds.")
         show, about = m["show"], m["about"]
+        if valid and bridge_start is not None and beat and beat.get("chapter") in cold_ids and w1 > bridge_start:
+            previous = doc["moments"][index - 1] if index else None
+            in_bridge = w0 >= bridge_start
+            changes_view = in_bridge and previous and (show != previous["show"] or m["move"] != "hold")
+            marks_bridge = in_bridge and bool(m["say"])
+            for intent in m["say"]:
+                if "read" in intent or "number" in intent or intent.get("word", -1) >= bridge_start:
+                    marks_bridge = True
+                if any(mark.get("word", bridge_start) >= bridge_start
+                       for mark in [*intent.get("point", []), *intent.get("labels", [])]):
+                    marks_bridge = True
+            if changes_view or marks_bridge:
+                fix = "Keep the question's view through the bridge, with hold and no new marks or text."
+                issue("V9", mid, f"{mid}: {fix}", code="bridge_view_changes", fix=fix)
+        if m["line"] in outro_line_ids and m["say"]:
+            fix = "Keep the closing view unmarked during the outro. Remove new marks and text."
+            issue("V9", mid, f"{mid}: {fix}", code="closing_view_outro_marks", fix=fix)
         if index == 0 and show.get("whole") is not True:
             issue("V9", mid, f"{mid}: show the whole painting in the first moment.",
                   code="first_moment_not_whole", args={"moment": mid},

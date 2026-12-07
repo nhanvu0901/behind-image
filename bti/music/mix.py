@@ -60,7 +60,10 @@ def _envelope(cue):
     """A one-second raised plateau in a 1.2s pause; smooth both edges."""
     windows = [(max(cue["start"], x["start"]), min(cue["end"], x["end"]))
                for x in cue.get("pauses", []) if cue["role"] == "bed" and x["end"] - x["start"] >= 1.2]
-    if cue["role"] == "ending" and cue.get("voice_end") is not None:
+    outro_start = cue.get("outro_start")
+    if outro_start is not None:
+        windows = [(start, min(end, outro_start)) for start, end in windows]
+    if cue["role"] == "ending" and cue.get("voice_end") is not None and outro_start is None:
         windows.append((max(cue["start"], cue["voice_end"]), cue["end"]))
     terms = []
     for start, end in windows:
@@ -80,6 +83,9 @@ def _build_filters(cues, levels, duration):
         expr = "%.6f" % gain
         if cue["role"] in ("bed", "ending"):
             expr += "+6*(%s)" % _envelope(cue)
+        if cue["role"] == "ending" and cue.get("outro_start") is not None:
+            quiet_at = cue["outro_start"] - cue["start"]
+            expr += "-6*clip((t-%.4f)/0.5,0,1)" % (quiet_at - 0.5)
         track = ("[%d:a]atrim=start=%.6f:duration=%.6f,asetpts=PTS-STARTPTS,"
                  "volume='pow(10,(%s)/20)':eval=frame" % (i, cue["offset"], length, expr))
         if cue["fade_in"]:

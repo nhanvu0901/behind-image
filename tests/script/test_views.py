@@ -106,7 +106,7 @@ def test_the_video_ends_on_the_view_kept_for_the_close():
     found = [i for i in voice_issues(n, o) if i['code'] == 'closing_last_not_view']
     assert len(found) == 1 and found[0]['level'] == 'warning'
     assert (found[0]['chapter'], found[0]['beat'], found[0]['fact']) == ('c03', last.id, 'f99')
-    assert found[0]['message'] == ('c03: the video must end on the view kept for the close (f99). Make it the last sentence, in a beat that cites it, '
+    assert found[0]['message'] == ('c03: the close must end on the view kept for it (f99). Make it the last sentence, in a beat that cites it, '
                                    'and put nothing after it: "The room keeps a promise."')
     last.facts = ['f99']
     assert not [i for i in voice_issues(n, o) if i['code'] == 'closing_last_not_view']
@@ -117,7 +117,7 @@ def test_the_video_ends_on_the_view_kept_for_the_close():
 
 def test_the_gate_stops_on_a_close_that_does_not_end_on_its_view_and_tolerates_the_rest():
     from bti.auto_run.checks import STOPS, TOLERATED
-    assert STOPS['narration']['closing_last_not_view'] == ('the video does not end on the view kept for the close', 'video không kết ở ý nghĩa của cả bức tranh')
+    assert STOPS['narration']['closing_last_not_view'] == ('the close does not end on its reserved view', 'đoạn kết chưa khép lại bằng nhận định dành cho nó')
     assert 'closing_last_not_view' not in TOLERATED['narration']
     assert {'view_unused', 'fact_untold'} <= TOLERATED['narration'] and 'closing_extra_facts' in TOLERATED['outline']
     assert '20%' in STOPS['narration']['words_off_target'][0] and 'lệch quá 20%' in STOPS['narration']['words_off_target'][1]
@@ -141,7 +141,7 @@ def test_a_listed_fact_and_view_left_untold_reach_the_repair_round(tproj):
     o = store.load_outline(tproj)
     src = o.facts[0].sources
     o.facts += [Fact('f90', 'The picture may keep a promise.', src, 'view'), Fact('f91', 'The mirror is convex.', src, 'established')]
-    answer = o.chapters[-2]                                    # the answer chapter: the mock writes one beat citing its first two facts
+    answer = o.chapters[-3]                                    # the answer chapter: the mock writes one beat citing its first two facts
     answer.facts += ['f90', 'f91']
     store.save_outline(tproj, o)
     o = store.load_outline(tproj)

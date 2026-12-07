@@ -298,7 +298,8 @@ def test_only_the_answer_and_the_closing_chapters_get_the_card(painted):
     o = store.load_outline(painted)
     store.approve(painted, "outline", o.rev())
     ans, clo = EC.answer_and_closing(o)
-    assert (ans, clo) == (o.chapters[-2].id, o.chapters[-1].id)
+    assert (ans, clo) == (o.chapters[-3].id, o.chapters[-2].id)
+    assert o.chapters[-1].role == "outro"
     mock_mod.CALLS.clear()
     j = wait(ScriptJobs().start("narration", painted.name, "mock", lambda job: generate.run_narration(job, painted, MOCK)))
     assert j.state == "done", j.error

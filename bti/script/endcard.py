@@ -1,5 +1,5 @@
 """The ending card of a painting (worker endcard; owner decision 2026-12-03): for each question a video can ask of the painting, the plan of its
-ending, made from the books by a model BEFORE the outline (prompts/ending_card.md), then given to the outline and to the two last chapters of the
+ending, made from the books by a model BEFORE the outline (prompts/ending_card.md), then given to the outline and to the answer and closing chapters of the
 narration (the answer and the close). This module holds the parts that call no model: where a card is kept, which card is current, the prompt,
 the reading and checking of the model's JSON, the blocks the prompts receive, and the two checks of the close. The job that calls the model is
 `endcard_job.py`.

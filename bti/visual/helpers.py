@@ -163,24 +163,44 @@ OPENING_REGION_MIN_AREA = 1 / 4  # A figure or group in a crowded painting may c
 CLOSING_VIEW_GUIDANCE = (
     "Keep one view through the whole closing chapter: frame the subject of the video in the painting, "
     "using the whole painting only if no narrower view holds it. The first moment may arrive from the previous view "
-    "with a pull or push. After that, keep the same show and use hold. Mark named details on that view."
+    "with a pull or push. After that, keep the same show and use hold. Mark named details on that view through the close. Keep it unchanged and unmarked during the outro."
 )
 
 
+def lines_in_role(timing: dict, role: str) -> set[str]:
+    chapters = {c["id"] for c in timing.get("chapters", []) if c.get("role") == role and c.get("id")}
+    return {beat["id"] for beat in timing.get("beats", []) if beat.get("chapter") in chapters}
+
+
 def closing_lines(timing: dict) -> set[str]:
-    """Return the closing chapter's lines, falling back to the last spoken chapter."""
+    """The closing view spans the story's close and the outro."""
     beats = timing.get("beats", [])
-    if not beats:
-        return set()
-    closing = next((chapter["id"] for chapter in timing.get("chapters", [])
-                    if chapter.get("role") == "closing" and chapter.get("id")), None)
-    if closing is not None:
-        lines = {beat["id"] for beat in beats if beat.get("chapter") == closing}
-        if lines:
-            return lines
-    last = beats[-1]
-    chapter = last.get("chapter")
-    return {beat["id"] for beat in beats if beat.get("chapter") == chapter} if chapter else {last["id"]}
+    outros = lines_in_role(timing, "outro")
+    closing = lines_in_role(timing, "closing")
+    story_beats = [b for b in beats if b["id"] not in outros]
+    if not closing and story_beats:
+        last = story_beats[-1]
+        chapter = last.get("chapter")
+        closing = {b["id"] for b in story_beats if b.get("chapter") == chapter} if chapter else {last["id"]}
+    return closing | outros
+
+
+def opening_bridge_start(timing: dict) -> int | None:
+    """Find the first timed word spoken after the opening's penultimate question."""
+    from bti.script.cold_open import bridge_index
+    cold = lines_in_role(timing, "cold_open")
+    words = timing.get("words") or []
+    spans = []
+    for beat in timing.get("beats", []):
+        if beat["id"] not in cold or not 0 <= beat["w0"] < beat["w1"] <= len(words):
+            continue
+        start = beat["w0"]
+        while start < beat["w1"]:
+            end = min(beat["w1"], sentence_for_word(timing, start)[1])
+            spans.append((start, " ".join(w["w"] for w in words[start:end])))
+            start = end
+    at = bridge_index([s for _, s in spans])
+    return spans[at][0] if at is not None else None
 
 
 def timing_with_chapter_roles(timing: dict, project) -> dict:
@@ -190,6 +210,6 @@ def timing_with_chapter_roles(timing: dict, project) -> dict:
     roles = {c.id: c.role for c in narration.chapters} if narration else {}
     outline = load_outline(project)
     if outline:
-        roles.update({c.id: c.role for c in outline.chapters if c.role == "closing"})
+        roles.update({c.id: c.role for c in outline.chapters if c.role == "closing" and roles.get(c.id) != "outro"})
     return {**timing, "chapters": [{**c, **({"role": roles[c.get("id")]} if c.get("id") in roles else {})}
                                     for c in timing.get("chapters", [])]}

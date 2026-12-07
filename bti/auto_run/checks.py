@@ -59,7 +59,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         "words_off_target": (f"the narration is more than {_WINDOW_PCT}% away from the sum of the outline’s chapter budgets",
                              f"số từ lời dẫn lệch quá {_WINDOW_PCT}% so với dàn ý"),
         # owner 2026-12-03: the video ends on the meaning of the whole picture; a close that ends elsewhere is cheap to fix now and an hour of voice later
-        "closing_last_not_view": ("the video does not end on the view kept for the close", "video không kết ở ý nghĩa của cả bức tranh"),
+        "closing_last_not_view": ("the close does not end on its reserved view", "đoạn kết chưa khép lại bằng nhận định dành cho nó"),
         "unknown_fact": ("a line cites a fact that is not in the outline", "có dòng nhắc dữ kiện không có trong dàn ý"),
         # worker fixscript: the voice that follows is about an hour of machine time and says every word of the line, so a name or a remark that should not be
         # spoken is cheap to take out now and an hour to take out later; the viewer has never heard of the books, and these two read like a review of three books
@@ -70,7 +70,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         # worker introrules: cold-open hook and naming rules
         "cold_open_missing_name": ("the cold open does not speak both the painting's name and the painter's name in ordinary speech outside quotations",
                                    "mở đầu chưa đọc tên bức tranh hoặc tên họa sĩ ngoài ngoặc kép"),
-        "cold_open_no_closing_question": ("the cold open does not close on an open question",
+        "cold_open_no_closing_question": ("the cold open is missing the open question before the bridge",
                                           "mở đầu chưa kết bằng một câu hỏi mở"),
         "cold_open_roadmap": ("the cold open uses a plan-of-the-video phrase instead of opening inside the painting and puzzle",
                               "mở đầu nói câu giới thiệu kế hoạch video thay vì đi thẳng vào tranh"),
@@ -208,6 +208,12 @@ TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"closing_on_do_not_use"
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"close_on_do_not_use"})
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
     "off_line_over", "reader_chapter_adds_nothing", "reader_lost", "reader_answer_unprepared",
+})
+# New script measures are warnings. Older projects can still run with their original script structure.
+TOLERATED["outline"] |= frozenset({"outro_missing"})
+TOLERATED["narration"] |= frozenset({
+    "cold_open_bridge_missing", "cold_open_bridge_length", "bridge_generic", "bridge_repeats",
+    "outro_two_asks", "outro_banned", "outro_tells_fact", "outro_repeats", "hard_words",
 })
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
