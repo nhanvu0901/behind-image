@@ -603,3 +603,30 @@ def test_visual_checks_match_possessive_and_curly_apostrophe_names():
         'show': {'region': 'RIVER'}, 'about': 'river', 'move': 'hold', 'say': [], 'why': 'follows goblet',
     })
     assert not [i for i in validate(doc, spoken) if i['rule'] in ('V5', 'V6') and i.get('level') != 'review']
+
+
+def test_bridge_and_outro_hold_the_view_without_new_marks():
+    doc = valid()
+    first = doc["moments"][0]
+    doc["moments"] = [
+        {**first, "id": f"m{i}", "line": beat, "w0": i * 3, "w1": (i + 1) * 3}
+        for i, beat in enumerate(["opening", "bridge", "close", "outro"])
+    ]
+    speech = "What happened here? Follow the river. That is home. Tell me below.".split()
+    time = {
+        "words": [{"w": w, "s": i * 2, "e": (i + 1) * 2} for i, w in enumerate(speech)],
+        "beats": [{**{k: m[k] for k in ("w0", "w1")}, "id": m["line"],
+                   "chapter": "cold_open" if i < 2 else ("closing" if i == 2 else "outro")}
+                  for i, m in enumerate(doc["moments"])],
+        "chapters": [{"id": role, "role": role} for role in ("cold_open", "closing", "outro")],
+        "duration": 32,
+    }
+    ending_checks = {"bridge_view_changes", "closing_view_changes", "closing_view_outro_marks"}
+
+    def found():
+        return {i.get("code") for i in validate(doc, time)} & ending_checks
+
+    assert not found()
+    doc["moments"][1].update(show={"region": "RIVER"}, move="pull")
+    doc["moments"][-1].update(show={"region": "RIVER"}, say=[{"point": [{"word": 9, "region": "RIVER"}]}])
+    assert found() == ending_checks

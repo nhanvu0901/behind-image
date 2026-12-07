@@ -665,3 +665,28 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# Bridge and outro checks.
+HINTS.update({
+    "cold_open_no_closing_question": _t("after_fix", "Put an open question immediately before the bridge."),
+    "cold_open_bridge_missing": _t("after_fix", "Add one short bridge after the cold-open question."),
+    "cold_open_bridge_length": _t("after_fix", "Keep the bridge between 6 and 14 words."),
+    "bridge_generic": _t("after_fix", "Name a detail of this painting in the bridge."),
+    "bridge_repeats": _t("after_fix", "Give the bridge a fresh opening and wording."),
+    "bridge_view_changes": _t("after_fix", "Hold the question's view through the bridge with no new marks or text."),
+    "outro_missing": _t("after_fix", "Add an outro with one ask after the closing chapter."),
+    "outro_order": _t("after_fix", "End with one closing chapter followed by one outro."),
+    "outro_role": _t("after_fix", "Keep the outro role from the outline."),
+    "outro_card": _t("after_fix", "Set CARD: no for the outro."),
+    "outro_facts": _t("after_fix", "Set FACTS: none for the outro."),
+    "outro_budget": _t("after_fix", "Give the outro a 12 to 28 word budget."),
+    "outro_beats": _t("after_fix", "Write the outro as one beat."),
+    "outro_word_count": _t("after_fix", "Keep the outro between 12 and 28 words."),
+    "outro_sentences": _t("after_fix", "Keep the outro to one or two sentences."),
+    "outro_two_asks": _t("after_fix", "Make only one ask in the outro."),
+    "outro_banned": _t("after_fix", "Replace the stock phrase with wording specific to the work."),
+    "outro_tells_fact": _t("after_fix", "Leave out numbers and facts, and write facts: none."),
+    "outro_repeats": _t("after_fix", "Give the outro a fresh opening and wording."),
+    "closing_view_outro_marks": _t("after_fix", "Hold the closing view through the outro with no new marks or text."),
+    "hard_words": _t("after_fix", "Replace the uncommon word with one that is easy to understand by ear."),
+})

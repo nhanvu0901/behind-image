@@ -77,7 +77,7 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
         finding = []
         if chapter.role == "chapter" and answer["chapters"].get(chapter.id, "").lower() == "nothing":
             finding.append("Of this chapter they said that it told them nothing the answer needs.")
-        if chapter.role != "cold_open" and chapter.id in first_lost:
+        if chapter.role not in ("cold_open", "outro") and chapter.id in first_lost:
             finding.append(f'At the paragraph that begins "{first_lost[chapter.id]}" they could not tell why they were being told this.')
         if finding:
             notes[chapter.id] = (
@@ -112,7 +112,7 @@ def review_issues(narration: Narration) -> list[dict]:
                                  f"The first-time viewer found that chapter {chapter.id} tells them nothing the answer needs.", chapter=chapter.id))
     lost = {v for v in _items(answer.get("lost")) if type(v) is int}
     for number, (chapter, beat) in numbered_beats(narration):
-        if number in lost:
+        if number in lost and chapter.role != "outro":
             out.append(issue("warning", "reader_lost", f"The first-time viewer could not tell why paragraph {number} was there.",
                              chapter=chapter.id, beat=beat.id, args={"paragraph": number}))
     if answer.get("follows") is False:

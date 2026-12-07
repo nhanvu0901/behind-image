@@ -42,7 +42,8 @@ def load(pdir, *, need_library=True):
             if not isinstance(chapter, dict):
                 continue
             ident = chapter.get("id")
-            chapters.append({"id": ident, "title": chapter.get("name"), "start": chapter.get("start"), "end": chapter.get("end"),
+            role = {"role": chapter["role"]} if chapter.get("role") else {}
+            chapters.append({**role, "id": ident, "title": chapter.get("name"), "start": chapter.get("start"), "end": chapter.get("end"),
                              "lines": [b for b in timing.beats if isinstance(b, dict) and b.get("chapter") == ident]})
         return {"painting": identity, "narration": chapters, "timing": timing.data, "storyboard": sb, "duration": duration,
                 "landmarks": marks, "pauses": pauses(timing.words), "library": rows}

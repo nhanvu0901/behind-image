@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from .stats import count_words
 from .. import textfold
-from .store import (CERTAINTY, CHAPTER_ID_SRC, FACT_MARKS, MAX_NOTE_CHARS, MAX_NOTES, Beat, Fact, Hook, NChapter, Narration, OChapter, Outline, doc_problem,
+from .store import (CERTAINTY, CHAPTER_ID_SRC, FACT_MARKS, MAX_NOTE_CHARS, MAX_NOTES, ROLES, Beat, Fact, Hook, NChapter, Narration, OChapter, Outline, doc_problem,
                     now_iso)
 
 FINAL_RE = re.compile(r"^(?:_|[^\w\n])*FINAL\s+SCRIPT(?:_|[^\w\n])*$", re.I | re.M)       # never across lines: [\W_] used to eat the newlines
@@ -269,7 +269,7 @@ def parse_script(text: str, outline: Outline | None = None, *, project: str = ""
         else:
             key = cid or f"c{len(order) + 1:02d}"
             title_ = ttl or key.upper()
-            role = "cold_open" if "cold open" in _norm(title_) else "closing" if _norm(title_) in ("closing", "close", "outro") else "chapter"
+            role = "cold_open" if "cold open" in _norm(title_) else "closing" if _norm(title_) in ("closing", "close") else "outro" if _norm(title_) == "outro" else "chapter"
             card = False
         if key in placed:
             res.add("warning", "chapter_twice", f"chapter {key} appears twice in the text; its paragraphs were joined", chapter=key)
@@ -471,7 +471,8 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
                 k, v = _KEYS[km.group(1).strip().lower()], km.group(2).strip()
                 last_key = k
                 if k == "role":
-                    cur.role = v.lower().replace(" ", "_") if v.lower().replace(" ", "_") in ("cold_open", "ground", "chapter", "closing") else "chapter"
+                    role = v.lower().replace(" ", "_")
+                    cur.role = role if role in ROLES else "chapter"
                 elif k == "card":
                     cur.card = _yes(v)
                 elif k == "budget":
@@ -502,8 +503,9 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
         seen.add(c.id)
     if chapters[0].role == "chapter" and "cold open" in _norm(chapters[0].title):
         chapters[0].role = "cold_open"
-    if chapters[-1].role == "chapter" and _norm(chapters[-1].title) in ("closing", "close", "conclusion"):
-        chapters[-1].role = "closing"
+    story = [c for c in chapters if c.role != "outro"]
+    if story and story[-1].role == "chapter" and _norm(story[-1].title) in ("closing", "close", "conclusion"):
+        story[-1].role = "closing"
     budgets = [c.word_budget for c in chapters if c.word_budget > 0]
     share = round(sum(budgets) / len(budgets)) if budgets else 1
     defaulted = [c for c in chapters if c.word_budget <= 0]
@@ -512,7 +514,9 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
     # Keep the ending short without redistributing the removed words.
     for index, chapter in enumerate(chapters):
         if chapter.role == "closing":
-            chapter.word_budget = min(chapter.word_budget, 40)
+            # Preserve the historical cap on imported outlines without an outro.
+            if len(story) == len(chapters):
+                chapter.word_budget = min(chapter.word_budget, 40)
             if index:
                 chapters[index - 1].word_budget = min(chapters[index - 1].word_budget, 60)
     for c in defaulted:

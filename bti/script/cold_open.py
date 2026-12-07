@@ -3,7 +3,7 @@
 Rules checked on the cold-open chapter:
   * first sentence short (<= 25 words), naming the painting and painter outside quotations;
   * painting's title (by distinguishing words) and painter's name (by surname) both spoken outside quotations, and both within the first 72 words;
-  * closes on an open question ("?" in the cold open's last line);
+  * ends with an open question and a bridge;
   * no stock or plan-of-the-video phrases;
   * cold-open word count between 35 and 90 words.
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from .stats import count_words
+from .stats import count_words, sentences
 from .store import Beat, NChapter, Narration, Outline
 from . import sourcenames
 from .. import textfold
@@ -20,6 +20,8 @@ MIN_WORDS = 35
 MAX_WORDS = 90
 MAX_FIRST_LINE_WORDS = 25
 EARLY_WINDOW_WORDS = 72
+BRIDGE_MIN_WORDS = 6
+BRIDGE_MAX_WORDS = 14
 
 _STOP_WORDS = frozenset({
     "the", "a", "an", "of", "in", "on", "at", "to", "by", "for", "and", "or", "with", "from", "into",
@@ -51,14 +53,14 @@ _INSCRIPTION_QUOTE = re.compile(
 )
 
 STOCK_PHRASES = (
-    "today we", "in this video", "let's find out", "let's dive", "join me",
+    "in this video", "let's dive", "join me",
     "testament to", "delve", "tapestry of",
     "hidden meaning", "secrets of", "more than meets the eye",
 )
 _ROADMAP = [re.compile(r"\b" + re.escape(p).replace(r"\ ", r"\s+") + r"\b", re.I) for p in STOCK_PHRASES]
 _ROADMAP += [re.compile(p, re.I) for p in (
     r"\bin\s+this\s+(?:episode|film|essay|talk)\b",
-    r"\blet(?:'s|\s+us)\s+(?:explore|take\s+a\s+look\s+at)\b",
+    r"^\W*let['’]s\s+find\s+out\W*$",
     r"\bwe(?:'re|\s+are|\s+will|'ll)\s+(?:going\s+to\s+)?(?:explore|examine|dive\s+into|look\s+at)\b",
     r"\bwelcome\s+back\b", r"\bin\s+the\s+next\s+(?:few|\d+)\s+minutes\b",
 )]
@@ -160,11 +162,32 @@ def painter_spoken(unquoted_text: str, artist: str) -> bool:
     return any(s in have for s in surs)
 
 
-def find_roadmap(text: str) -> list[str]:
+# "Come" in an ordinary description (the hunters come home) is not an invitation.
+_INVITATION = re.compile(r"\b(?:today|let's)\b|^\W*come\b|\b(?:now|please)\s+come\b|\bcome\s+(?:along|with\s+me|and\s+look)\b", re.I)
+_QUESTION_END = re.compile(r'''\?["”’')\]]*$''')
+
+
+def opening_sentences(ch: NChapter) -> list[tuple[Beat, str]]:
+    return [(beat, sentence) for beat in ch.beats for sentence in sentences(beat.text)]
+
+
+def bridge_index(parts: list[str]) -> int | None:
+    if len(parts) >= 2 and _QUESTION_END.search(parts[-2]) and not _QUESTION_END.search(parts[-1]):
+        return len(parts) - 1
+    return None
+
+
+def bridge_sentence(ch: NChapter) -> str:
+    parts = [s for _, s in opening_sentences(ch)]
+    return parts[-1] if bridge_index(parts) is not None else ""
+
+
+def find_roadmap(text: str, *, bridge: bool = False) -> list[str]:
     """Return matching plan-of-the-video phrases found in `text`, in appearance order."""
     hits: list[tuple[int, str]] = []
-    for rx in _ROADMAP:
-        m = rx.search(text or "")
+    normalized = (text or "").replace("’", "'")
+    for rx in _ROADMAP if bridge else [*_ROADMAP, _INVITATION]:
+        m = rx.search(normalized)
         if m:
             hits.append((m.start(), m.group(0)))
     hits.sort(key=lambda x: x[0])
@@ -215,11 +238,16 @@ def inspect(ch: NChapter | None, brief: dict | None) -> dict:
             if has_artist_need and not painter_spoken(unquoted_early, artist):
                 late.append("artist")
 
-    roadmap_hits: list[tuple[str, list[str]]] = []
-    for b in non_empty:
-        found = find_roadmap(b.text)
-        if found:
-            roadmap_hits.append((b.id, found))
+    rows = opening_sentences(ch)
+    parts = [s for _, s in rows]
+    bridge_at = bridge_index(parts)
+    roadmap_hits: dict[str, list[str]] = {}
+    for index, (beat, sentence) in enumerate(rows):
+        for phrase in find_roadmap(sentence, bridge=index == bridge_at):
+            found = roadmap_hits.setdefault(beat.id, [])
+            if phrase not in found:
+                found.append(phrase)
+    ends_on_question = bool(parts and _QUESTION_END.search(parts[-1]))
 
     return {
         "present": True,
@@ -228,11 +256,14 @@ def inspect(ch: NChapter | None, brief: dict | None) -> dict:
         "first_beat_words": count_words(first_sentence),
         "first_sentence_missing": [name for name, ok in (("title", title_spoken(unquoted_first, title)), ("artist", painter_spoken(unquoted_first, artist))) if not ok],
         "last_beat_id": last_beat.id,
-        "has_closing_question": "?" in last_beat.text,
+        "has_closing_question": ends_on_question or bridge_at is not None,
+        "bridge_missing": ends_on_question,
+        "bridge": parts[-1] if bridge_at is not None else "",
+        "before_bridge": " ".join(parts[:-1]) if bridge_at is not None else "",
         "total_words": total_words,
         "missing_names": missing,
         "late_names": late,
         "title": title,
         "artist": artist,
-        "roadmap": roadmap_hits,
+        "roadmap": list(roadmap_hits.items()),
     }

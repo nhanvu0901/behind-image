@@ -127,3 +127,18 @@ def test_pronounce_table_changes_only_the_chunks_with_that_word(project, cfg):
     b = make_plan(project, cfg=cfg, provider="fake")
     changed = [x.id for x, y in zip(a.chunks, b.chunks) if x.id != y.id]
     assert 0 < len(changed) < len(a.chunks)
+
+
+def test_outro_voice_plan_adds_end_screen_silence(project, cfg):
+    from bti.script import store
+
+    old = make_plan(project, cfg=cfg, provider="fake")
+    assert old.cfg["silence"]["tail"] == cfg["silence"]["tail"]
+    old.narration.chapters[-1].role = "closing"
+    old.narration.chapters.append(store.NChapter("c09", "outro", beats=[
+        store.Beat("b0099", "Which face do you remember from the painting? Leave your answer below.")
+    ]))
+    plan = make_plan(project, cfg=cfg, provider="fake", narration=old.narration)
+    assert plan.cfg["silence"]["tail"] == 8.0
+    assert plan.assemble_sig != old.assemble_sig
+    assert cfg["silence"]["tail"] == old.cfg["silence"]["tail"]

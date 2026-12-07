@@ -10,12 +10,25 @@ from bti.title.check import Report
 from .document import MusicError, validate
 
 
+def validate_ending(cues, landmarks):
+    outro = landmarks.get("outro")
+    closing = landmarks.get("closing")
+    if outro is None or closing is None:
+        return
+    for cue in cues:
+        if cue["role"] == "swell" and cue["end"] > outro:
+            raise MusicError("Finish the final swell during the closing, before the outro.")
+        if cue["role"] == "ending" and not (cue["start"] < outro and cue["end"] > closing):
+            raise MusicError("Let the ending cue play during the closing, then fade under the outro or the end screen.")
+
+
 def run_check(root):
     report = Report()
     try:
         data = json.loads((Path(root) / "inputs" / "context.json").read_text(encoding="utf-8"))
         doc = json.loads((Path(root) / "out" / "music.json").read_text(encoding="utf-8"))
-        validate(doc, data["library"], Timing(data["timing"]), data["duration"], data["landmarks"])
+        cues = validate(doc, data["library"], Timing(data["timing"]), data["duration"], data["landmarks"])
+        validate_ending(cues, data["landmarks"])
         report.value = doc
     except (OSError, ValueError, KeyError, TypeError, MusicError) as exc:
         report.errors.append(str(exc))

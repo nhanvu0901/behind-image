@@ -36,6 +36,9 @@ def _workspace(data):
     (root / "out").mkdir()
     (root / "inputs" / "context.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     task = (REPO_ROOT / "skills" / "music" / "TASK.template.md").read_text(encoding="utf-8")
+    if {"closing", "outro"} <= data["landmarks"].keys():
+        task += ("\nUse the closing and outro times in landmarks. Place any ending cue during the closing, and finish "
+                 "the final swell before the outro. Keep the outro quiet and fade the ending under the last view.\n")
     (root / "TASK.md").write_text(task, encoding="utf-8")
     if os.name == "nt":
         (root / "check.cmd").write_text('@echo off\r\nset "PYTHONPATH=%s"\r\n"%s" -m bti.music.helper check\r\n' % (REPO_ROOT, sys.executable), encoding="utf-8")

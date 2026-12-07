@@ -247,8 +247,10 @@ def outline_facts_all_used(o, min_share):
 
 @criterion("outline.roles", needs=("outline",), params={"first": P("str", "cold_open"), "last": P("str", "closing")})
 def outline_roles(o, first, last):
-    """The first chapter has the role `first` (a cold open) and the last one `last` (a closing)."""
+    """The first chapter has role `first`, and the final story chapter has role `last`."""
     ch = _outline(o).get("chapters") or []
+    if last == "closing" and ch and ch[-1].get("role") == "outro":
+        ch = ch[:-1]
     got = [ch[0].get("role"), ch[-1].get("role")] if ch else [None, None]
     return _ok(got == [first, last], got, "opens with %s, closes with %s" % (first, last), "roles are %s, wanted %s and %s" % (got, first, last))
 

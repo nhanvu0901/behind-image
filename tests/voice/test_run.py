@@ -318,3 +318,25 @@ def test_clean_stop_past_28_minutes_finishes_sentence_and_creates_new_part(proje
     assert files.mix_path(project).is_file() and files.timing_path(project).is_file()
     assert describe(project, cfg=cfg, server={}, provider_name="fake")["state"] == "done"
 
+
+
+def test_outro_is_timed_with_eight_seconds_of_silence(project, mgr, cfg):
+    from bti.script import store
+
+    outline = store.load_outline(project)
+    narration = store.load_narration(project)
+    narration.chapters[-1].role = "closing"
+    outline.chapters = [store.OChapter(c.id, c.role, c.title, c.card, word_budget=30) for c in narration.chapters]
+    outline.chapters.append(store.OChapter("c09", "outro", "At the door", word_budget=14))
+    narration.chapters.append(store.NChapter("c09", "outro", "At the door", beats=[
+        store.Beat("b0099", "Which face do you remember from the painting? Leave your answer below.")
+    ]))
+    store.save_outline(project, outline)
+    store.approve(project, "outline", outline.rev())
+    store.save_narration(project, narration)
+    store.approve(project, "narration", narration.rev())
+    rec = go(project, mgr, cfg)
+    assert rec["state"] == "done", rec
+    timing = json.loads(files.timing_path(project).read_text(encoding="utf-8"))
+    assert [c["role"] for c in timing["chapters"][-2:]] == ["closing", "outro"]
+    assert timing["duration"] - timing["words"][-1]["e"] == pytest.approx(8, abs=.1)

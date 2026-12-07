@@ -1243,3 +1243,29 @@ Object.assign(BUILD, {
   reader_question: (i) => `Người xem lần đầu hiểu câu hỏi là “${i.args?.question || 'chưa rõ'}” và câu trả lời là “${i.args?.answer || 'chưa rõ'}”.`,
   reader_skipped: () => 'Chưa có nhận xét của người xem lần đầu.',
 });
+
+// worker bridge
+Object.assign(BUILD, {
+  cold_open_no_closing_question: () => 'Đặt một câu hỏi mở ngay trước câu dẫn vào video.',
+  cold_open_bridge_missing: () => 'Thêm một câu dẫn sau câu hỏi mở đầu.',
+  cold_open_bridge_length: () => 'Giữ câu dẫn trong 6–14 từ.',
+  bridge_generic: () => 'Gọi tên một chi tiết của tác phẩm trong câu dẫn.',
+  bridge_repeats: (i) => `Viết câu dẫn bằng lời mới. Câu này trùng cách nói trong video ${w(i.previous)}.`,
+  bridge_view_changes: () => 'Giữ góc nhìn của câu hỏi đến hết câu dẫn. Bỏ dấu chỉ và chữ mới.',
+  outro_missing: () => 'Thêm một lời mời sau đoạn kết.',
+  outro_order: () => 'Đặt đúng một đoạn kết, rồi đến đúng một lời mời cuối.',
+  outro_role: () => 'Giữ vai trò lời mời cuối như trong dàn ý.',
+  outro_card: () => 'Tắt thẻ chương cho lời mời cuối.',
+  outro_facts: () => 'Bỏ mọi dữ kiện khỏi lời mời cuối.',
+  outro_budget: () => 'Đặt ngân sách lời mời cuối là 12–28 từ.',
+  outro_beats: () => 'Viết lời mời cuối trong một đoạn.',
+  outro_word_count: () => 'Giữ lời mời cuối trong 12–28 từ.',
+  outro_sentences: () => 'Viết lời mời cuối bằng một hoặc hai câu.',
+  outro_two_asks: () => 'Chỉ mời người xem bình luận hoặc đăng ký kênh.',
+  outro_banned: () => 'Thay câu sáo trong lời mời cuối bằng lời của video này.',
+  outro_tells_fact: () => 'Bỏ con số và dữ kiện khỏi lời mời cuối.',
+  outro_repeats: (i) => `Viết lời mời cuối bằng lời mới. Đoạn này trùng cách nói trong video ${w(i.previous)}.`,
+  closing_view_outro_marks: () => 'Giữ nguyên góc nhìn của đoạn kết. Bỏ dấu chỉ và chữ mới trong lời mời cuối.',
+  closing_last_not_view: (i) => `Đặt nhận định ${w(i.fact)} ở câu cuối của đoạn kết, trong một đoạn có dẫn nhận định đó.`,
+  hard_words: (i) => `Thay “${w(i.word)}” bằng một từ tiếng Anh thông dụng hơn.`,
+});

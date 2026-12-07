@@ -166,7 +166,7 @@ def test_one_sentence_limit_in_the_prompts_and_the_checks(tproj):
         assert "{{" not in t and f"none over {limit}" in t and "none over 28" not in t
     for f in ("outline.md", "script.md", "rules_voice.md", "rules_format.md"):
         raw = (prompting.PROMPTS / f).read_text(encoding="utf-8")
-        assert "28" not in raw and "none over 25" not in raw                          # the number is said once, through the word MAX_SENTENCE_WORDS
+        assert "28" not in raw.replace("12 to 28 words", "") and "none over 25" not in raw                          # the number is said once, through the word MAX_SENTENCE_WORDS
     n = make_narration()
     n.chapters[0].beats[0].text = " ".join(["Word"] * (stats.MAX_SENTENCE_WORDS + 1)) + "."
     assert f"more than {limit}" in [i for i in validate.validate_narration(n, make_outline(approved=True)) if i["code"] == "long_sentence"][0]["message"]
@@ -261,7 +261,8 @@ def test_ground_prompt_contract():
     assert "never in a late chapter" in outline
     assert "THE GROUND comes straight after the cold open (ROLE: ground" in voice
     assert "Later chapters use the ground in a clause, never tell it again" in voice
-    assert "cold_open, ground, chapter or closing" in fmt
+    assert "cold_open, ground, chapter, closing or outro" in fmt
+    assert "the last two are the closing and the outro" in fmt
 
 
 def test_unified_cold_open_and_answer_rules_are_in_one_place():

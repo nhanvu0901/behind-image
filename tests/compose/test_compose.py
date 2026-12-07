@@ -1129,3 +1129,23 @@ def test_opening_label_has_three_fully_visible_seconds_before_painter(opening_cu
         assert 0 < continuation["dur"] <= 1.5
     else:
         assert not continued
+
+
+def test_outro_keeps_the_closing_view_without_new_overlays():
+    visual, timing, picks = fixture("landscape")
+    close, outro = visual["moments"][-2:]
+    close.update(show={"whole": True}, move="hold", about=None, say=[])
+    outro.update(show={"region": "CLOUD"}, move="push", say=[{"number": {"text": "1", "of": "Cloud"}}])
+    for role, moment in (("closing", close), ("outro", outro)):
+        line = next(b for b in timing["beats"] if b["id"] == moment["line"])
+        line["chapter"] = role
+        timing["chapters"].append({"id": role, "role": role, "start": timing["words"][moment["w0"]]["s"]})
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    assert sb["shots"][-1]["slots"]["image"] == {"asset": picks["main_asset"]}
+    assert sb["shots"][-1].get("moment") != outro["id"]
+    end = sb["end"]["t"]
+    start = sb["shots"][-1]["start"]["t"]
+    keys = sb["shots"][-1]["params"]["camera"]
+    assert keys[-1]["at"]["rel"] < 1
+    assert start + keys[-1]["at"]["rel"] * (end - start) == pytest.approx(timing["words"][outro["w0"]]["s"], abs=.001)
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]

@@ -65,3 +65,30 @@ def test_short_recordings_are_only_for_swells():
         validate({"cues": [cue()]}, {"one": {"duration": 44}}, timing, 10)
     assert validate({"cues": [cue(role="swell")]}, {"one": {"duration": 44}}, timing, 10)
     assert validate({"cues": [cue()]}, {"one": {"duration": 45}}, timing, 10)
+
+
+def test_auto_music_lets_the_close_swell_and_keeps_the_outro_quiet():
+    from bti.music.helper import validate_ending
+
+    marks = {"closing": 20, "outro": 32}
+    validate_ending([{"role": "ending", "start": 20, "end": 46}], marks)
+    validate_ending([{"role": "swell", "start": 22, "end": 32}], marks)
+    with pytest.raises(MusicError, match="outro"):
+        validate_ending([{"role": "swell", "start": 29, "end": 34}], marks)
+    with pytest.raises(MusicError, match="closing"):
+        validate_ending([{"role": "ending", "start": 35, "end": 46}], marks)
+
+
+def test_outro_music_landmarks_and_quiet_fade():
+    from bti.music.export import landmarks
+    from bti.music.mix import _build_filters, _envelope
+
+    timing = Timing({"chapters": [{"id": "c1", "role": "closing", "start": 20}, {"id": "c2", "role": "outro", "start": 32}],
+                     "beats": [{"chapter": "c1", "start": 20.5}, {"chapter": "c2", "start": 33}]})
+    marks = landmarks({}, timing)
+    assert marks == {"chapters": [20, 32], "closing": 20.5, "outro": 33}
+    ending = {**cue(role="ending"), "start": 20, "end": 46, "outro_start": 33, "voice_end": 38}
+    assert _envelope(ending) == "0"
+    filters = _build_filters([("ending.wav", ending)], [-18], 46)
+    assert "-6*clip((t-12.5000)/0.5,0,1)" in filters
+    assert "afade=t=out:st=25.000000:d=1.000000" in filters

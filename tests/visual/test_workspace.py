@@ -119,3 +119,19 @@ def test_plan_and_edit_receive_the_same_numbered_source_text(tmp_path):
     edit = build_workspace(inp, timing, {}, [], 'Adjust the introduction.', root=tmp_path / 'edit')
     for folder in (plan, edit):
         assert (folder / 'inputs/sources.md').read_text(encoding='utf-8').strip() == expected
+
+
+def test_plan_input_labels_bridge_and_outro_sentences(tmp_path):
+    source = Path(__file__).parent / 'fixtures' / 'landscape' / 'media' / 'painting.png'
+    p = SimpleNamespace(key='A', file=source, title='T', artist='A', year='', regions={})
+    inp = SimpleNamespace(pdir=tmp_path, painting=p, facts={}, identity={}, details=[],
+                          picks={'main_asset': 'A', 'assets': {'A': {'file': str(source)}}}, narration_rev='narration-rev',
+                          beats=[{'id': 'b1', 'text': 'Where does it go? Follow the river.'}, {'id': 'b2', 'text': 'Tell me below.'}])
+    timing = {'words': [{'w': w, 's': i, 'e': i + 1} for i, w in enumerate('Where does it go? Follow the river. Tell me below.'.split())],
+              'beats': [{'id': 'b1', 'chapter': 'c01', 'w0': 0, 'w1': 7}, {'id': 'b2', 'chapter': 'c02', 'w0': 7, 'w1': 10}],
+              'chapters': [{'id': 'c01', 'role': 'cold_open'}, {'id': 'c02', 'role': 'outro'}]}
+    root = build_plan(inp, timing, root=tmp_path / 'work', instruction='x')
+    sentences = json.loads((root / 'inputs/narration.json').read_text())['sentences']
+    assert [(s['text'], s.get('role')) for s in sentences] == [
+        ('Where does it go?', None), ('Follow the river.', 'bridge'), ('Tell me below.', 'outro'),
+    ]

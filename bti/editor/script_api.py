@@ -86,7 +86,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                     "approval_reason": None, "approved_outline_rev": None, "chapter_diff": store.chapter_diff(None, o),
                     "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None}
         wps = wps_for(d)
-        issues = validate.validate_narration(n, o, wps=wps, brief=brief, card=card_for(d, brief) if brief is not None else None)
+        issues = validate.validate_narration(n, o, wps=wps, brief=brief, project_dir=d, card=card_for(d, brief) if brief is not None else None)
         rev = n.rev()
         na = store.narration_approval(n, o)
         written_for = n.source.get("outline_sha1") if isinstance(n.source, dict) else None
@@ -454,7 +454,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
             if n is None:
                 raise ApiError(404, "no narration to approve", code="no_narration")
             o = store.load_outline(d)
-            issues = validate.validate_narration(n, o, wps=wps_for(d), brief=brief_for(d))     # the same list as GET .../narration: a refusal shows the warnings too
+            issues = validate.validate_narration(n, o, wps=wps_for(d), brief=brief_for(d), project_dir=d)     # the same list as GET .../narration: a refusal shows the warnings too
             errs = validate.blocking(issues)
             if errs:
                 diff = store.chapter_diff(n, o)

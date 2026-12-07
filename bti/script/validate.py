@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from pathlib import Path
 
-from . import cold_open, reader, sourcenames
+from . import cold_open, earlier_lines, reader, sourcenames, vocabulary
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
 from .limits import (
     ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS,
-    ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, OFF_LINE_MAX, OFF_LINE_TOLERANCE, SOFTENERS_PER_1000, WORDS_PER_THING,
+    ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, OFF_LINE_MAX, OFF_LINE_TOLERANCE, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING,
 )
 from .prompting import is_body, word_range
 from .store import FACT_MARKS, Narration, Outline, chapter_order_differs
@@ -82,7 +83,7 @@ def _outline_line_issues(o: Outline) -> list[dict]:
             count = sum(mark in OFF_LINE_MARKS for mark in chapter_marks)
             if count:
                 off_line_words.append((c.id, c.word_budget * count / len(chapter_marks)))
-    budget = sum(max(c.word_budget, 0) for c in o.chapters)
+    budget = sum(max(c.word_budget, 0) for c in o.chapters if c.role != "outro")
     share = sum(words for _, words in off_line_words) / budget if budget else 0
     if share > OFF_LINE_MAX:
         level = "error" if share > OFF_LINE_MAX + OFF_LINE_TOLERANCE else "warning"
@@ -100,6 +101,8 @@ def _narration_line_issues(n: Narration, outline: Outline) -> list[dict]:
     counts = dict.fromkeys((*FACT_MARKS, "unmarked"), 0.0)
     total = 0
     for c in n.chapters:
+        if c.role == "outro":
+            continue
         for b in c.beats:
             cited = [marks.get(fid, "unmarked") for fid in dict.fromkeys(b.facts)] or ["unmarked"]
             words = count_words(b.text)
@@ -125,6 +128,17 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
         out.append(issue("error", "no_thesis", "The thesis is empty: write the one question this video answers."))
     if not o.chapters:
         out.append(issue("error", "no_chapters", "The outline has no chapters."))
+    outros = [c for c in o.chapters if c.role == "outro"]
+    if not outros:
+        out.append(issue("warning", "outro_missing", "Add an outro after the close, with one ask."))
+    else:
+        out.extend(_outro_structure(o.chapters))
+        for c in outros:
+            if c.facts:
+                out.append(issue("error", "outro_facts", "Write FACTS: none for the outro.", chapter=c.id))
+            if not OUTRO_MIN_WORDS <= c.word_budget <= OUTRO_MAX_WORDS:
+                out.append(issue("error", "outro_budget", f"Budget {OUTRO_MIN_WORDS} to {OUTRO_MAX_WORDS} words for the outro.", chapter=c.id))
+    story = [c for c in o.chapters if c.role != "outro"]
     # A cold-open fact whose sole return is in the last 40% is late, except for the closing's turn back.
     ground = o.chapters[1] if len(o.chapters) > 1 and o.chapters[1].role == "ground" else None
     if ground is None:
@@ -148,8 +162,8 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
                              f"Cold open {cold.id} budgets {cold.word_budget} words; use at most {cold_open.MAX_WORDS}.",
                              chapter=cold.id, args={"words": cold.word_budget, "max": cold_open.MAX_WORDS}))
     for fid in sorted(set(cold.facts) if cold else set()):
-        other = [(i, c) for i, c in enumerate(o.chapters) if c is not cold and fid in c.facts]
-        if len(other) == 1 and other[0][0] >= 0.6 * len(o.chapters) and (ground is None or fid not in ground.facts):
+        other = [(i, c) for i, c in enumerate(story) if c is not cold and fid in c.facts]
+        if len(other) == 1 and other[0][0] >= 0.6 * len(story) and (ground is None or fid not in ground.facts):
             c = other[0][1]
             if c.role != "closing":
                 out.append(issue("error", "ground_fact_late", f"Fact {fid} appears in the cold open and only returns late in {c.id}; tell it in the ground.", fact=fid, chapter=c.id))
@@ -279,7 +293,7 @@ def source_overlap(n: Narration, brief: dict, size: int = 8) -> float:
     """Share of narration words inside an 8-word run copied from an included source (information only)."""
     tok = lambda s: re.findall(r"[a-z0-9']+", textfold.fold(s))     # same folding on both sides (đ is d, not a word break)
     src: set[tuple] = set()
-    for s in brief["sources"]:
+    for s in brief.get("sources", []):
         if s["included"]:
             src |= _ngrams(tok(" ".join(p["text"] for p in s["paragraphs"])), size)
     covered = total = 0
@@ -398,9 +412,79 @@ def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict
     return out
 
 
-def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None, card: dict | None = None) -> list[dict]:
-    """`card` (worker endcard): the painting's ending card current for these sources, for the warning `close_on_do_not_use`."""
-    out: list[dict] = []
+def _outro_structure(chapters) -> list[dict]:
+    roles = [c.role for c in chapters]
+    if "outro" not in roles:
+        return []
+    out = []
+    if roles[-2:] != ["closing", "outro"] or roles.count("outro") != 1 or roles.count("closing") != 1:
+        out.append(issue("error", "outro_order", "Keep one closing chapter followed by one outro at the end."))
+    for c in chapters:
+        if c.role == "outro" and c.card:
+            out.append(issue("error", "outro_card", "Set CARD: no for the outro.", chapter=c.id))
+    return out
+
+
+_OUTRO_BANNED = re.compile(r"\b(?:thanks for watching|in summary|don't forget|smash|hit the|bell|like button|like and subscribe)\b")
+_OUTRO_COMMENT = re.compile(r"\b(?:comment(?:s|ing)?|below|tell me)\b")
+_OUTRO_SUBSCRIBE = re.compile(r"\bsubscrib(?:e|es|ed|ing|er|ers)\b")
+
+
+def outro_issues(ch, history=()) -> list[dict]:
+    if len(ch.beats) != 1:
+        return [issue("error", "outro_beats", "Write the outro as one beat.", chapter=ch.id)]
+    beat = ch.beats[0]
+    text = beat.text
+    normalized = " ".join(textfold.fold(text).split())
+    where = {"chapter": ch.id, "beat": beat.id}
+    out = []
+    if not OUTRO_MIN_WORDS <= count_words(text) <= OUTRO_MAX_WORDS:
+        out.append(issue("error", "outro_word_count", f"Keep the outro to {OUTRO_MIN_WORDS} to {OUTRO_MAX_WORDS} words.", **where))
+    if len(sentences(text)) > 2:
+        out.append(issue("error", "outro_sentences", "Keep the outro to one or two sentences.", **where))
+    if _OUTRO_COMMENT.search(normalized) and _OUTRO_SUBSCRIBE.search(normalized):
+        out.append(issue("warning", "outro_two_asks", "Ask for a comment or a subscription, once.", **where))
+    if match := _OUTRO_BANNED.search(normalized):
+        out.append(issue("warning", "outro_banned", f"Replace the stock outro phrase {match[0]!r} with your own words.", **where))
+    if beat.facts:
+        out.append(issue("error", "outro_facts", "Write facts: none for the outro beat.", **where))
+    if re.search(r"\d", text) or beat.facts:
+        out.append(issue("warning", "outro_tells_fact", "Keep numbers and facts out of the outro and write facts: none.", **where))
+    if previous := earlier_lines.repeated_from(text, "outro", history):
+        out.append(issue("warning", "outro_repeats", f"Write a fresh outro. This one repeats wording from {previous}.", **where, previous=previous))
+    return out
+
+
+def _bridge_issues(co, outline, brief, history) -> list[dict]:
+    where = {"chapter": co["chapter"], "beat": co["last_beat_id"]}
+    if co["bridge_missing"]:
+        return [issue("warning", "cold_open_bridge_missing", "Add a short bridge right after the question.", **where)]
+    bridge = co["bridge"]
+    if not bridge:
+        return []
+    out = []
+    if not cold_open.BRIDGE_MIN_WORDS <= count_words(bridge) <= cold_open.BRIDGE_MAX_WORDS:
+        out.append(issue("warning", "cold_open_bridge_length",
+                         f"Use {cold_open.BRIDGE_MIN_WORDS} to {cold_open.BRIDGE_MAX_WORDS} words for the bridge.", **where))
+    ch = outline.chapter(co["chapter"]) if outline else None
+    context = [co["before_bridge"], *([ch.purpose, *ch.show] if ch else []),
+               *(detail["name"] for detail in (brief or {}).get("details", []) if detail.get("name"))]
+    content = set(earlier_lines.words(bridge)) - earlier_lines.STOP_WORDS - {"painting", "picture", "work", "video"}
+    if not content.intersection(earlier_lines.words(" ".join(context))):
+        out.append(issue("warning", "bridge_generic", "Name a detail of this painting in the bridge.", **where))
+    if previous := earlier_lines.repeated_from(bridge, "bridge", history):
+        out.append(issue("warning", "bridge_repeats", f"Write a fresh bridge. This one repeats wording from {previous}.", **where, previous=previous))
+    return out
+
+
+def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None, card: dict | None = None,
+                       project_dir: Path | None = None) -> list[dict]:
+    """Check the narration, including variation against stored projects when a project path is given."""
+    out = _outro_structure(n.chapters)
+    opening = cold_open.find_cold_open(n, outline)
+    co = cold_open.inspect(opening, brief)
+    uses_history = co.get("bridge") or any(c.role == "outro" for c in n.chapters)
+    history = earlier_lines.load(project_dir) if project_dir is not None and uses_history else []
     gate = outline_gate(outline)
     if gate:
         out.append(gate)
@@ -412,6 +496,8 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
             if c is None:
                 out.append(issue("error", "chapter_missing", f"Chapter {oc.id} {oc.title} is missing from the narration.", chapter=oc.id,
                                  args={"chapter": oc.id}))
+            elif (c.role == "outro") != (oc.role == "outro"):
+                out.append(issue("error", "outro_role", "Keep the outro role from the outline.", chapter=oc.id))
             elif not any(b.text.strip() for b in c.beats):
                 out.append(issue("error", "empty_chapter", f"Chapter {oc.id} {oc.title} has no text in the narration.", chapter=oc.id,
                                  args={"chapter": oc.id}))
@@ -427,6 +513,8 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     known = outline.fact_ids() if outline else None
     authors = sourcenames.author_names(brief)           # without the brief (an approval, a test) the names of the books are not known: only the phrases are checked
     for c in n.chapters:
+        if c.role == "outro":
+            out.extend(outro_issues(c, history))
         for b in c.beats:
             where = {"chapter": c.id, "beat": b.id}
             w = count_words(b.text)
@@ -492,8 +580,10 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
         lo, hi = word_range(outline, oc)
         if not lo <= ch["words"] <= hi:
             out.append(issue("warning", "chapter_off_budget", f"Chapter {ch['id']} {ch['title']} has {ch['words']} words; its budget is {ch['budget']} (outside {lo} to {hi}).", chapter=ch["id"]))
-    co = cold_open.inspect(cold_open.find_cold_open(n, outline), brief)
+    for word, chapter, beat in vocabulary.hard_words(n, opening, brief):
+        out.append(issue("warning", "hard_words", f"Replace {word!r} with a more common word.", chapter=chapter, beat=beat, word=word))
     if co["present"]:
+        out.extend(_bridge_issues(co, outline, brief, history))
         cid = co["chapter"]
         if co["missing_names"]:
             what = " and ".join({"title": "the painting's name", "artist": "the painter's name"}[k] for k in co["missing_names"])
@@ -516,7 +606,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                              args={"chapter": cid, "beat": co["first_beat_id"], "words": co["first_beat_words"], "max": cold_open.MAX_FIRST_LINE_WORDS}))
         if not co["has_closing_question"]:
             out.append(issue("warning", "cold_open_no_closing_question",
-                             f"Cold open {cid} does not end on an open question (? in {co['last_beat_id']}).",
+                             f"Cold open {cid} needs an open question just before its final bridge.",
                              chapter=cid, beat=co["last_beat_id"], args={"chapter": cid, "beat": co["last_beat_id"]}))
         for bid, found in co["roadmap"]:
             out.append(issue("warning", "cold_open_roadmap",
@@ -536,7 +626,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
         cited = {fid for c in n.chapters for b in c.beats for fid in b.facts}
         used_paras = {p for f in outline.facts if f.id in cited for p in f.sources}
         parts = []
-        for s in brief["sources"]:
+        for s in brief.get("sources", []):
             ids = {p["id"] for p in s["paragraphs"]}
             if ids and s["included"]:
                 parts.append(f"{s['code']} {len(ids & used_paras)}/{len(ids)}")
@@ -568,7 +658,7 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     so = [(c,b,s) for c,b,s in rows if re.match(r'^\W*so\b', s, re.I)]
     # Count sentences, not occurrences, and discard quoted speech before splitting.
     spoken = (cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
-              for c in n.chapters for b in c.beats)
+              for c in n.chapters if c.role != "outro" for b in c.beats)
     i_sentences = sum(bool(NARRATOR_I.search(s)) for text in spoken for s in sentences(text))
     views = {f.id for f in outline.facts if f.certainty == "view"} if outline else set()
     listed_views = views.intersection(fid for c in outline.chapters for fid in c.facts) if outline else set()
@@ -600,6 +690,8 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
             elif ending_words >= ENDING_MIN_WORDS:
                 out.append(issue('info', 'ending_length', f'The answer and close have {ending_words} words.', chapter=c.id, words=ending_words))
     for c in n.chapters:
+        if c.role == "outro":
+            continue
         for b in c.beats:
             unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
             for s in sentences(unquoted):
@@ -629,13 +721,15 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
         kept = [fid for fid in closing.facts if fid in views] if closing else []
         if kept and c and c.beats and not set(kept).intersection(c.beats[-1].facts):
             fid, claim = kept[0], claims.get(kept[0], '')
-            out.append(issue('warning', 'closing_last_not_view', f'{c.id}: the video must end on the view kept for the close ({fid}). Make it the last sentence, in a beat that cites it, and put nothing after it: "{claim}"', chapter=c.id, beat=c.beats[-1].id, fact=fid))
+            out.append(issue('warning', 'closing_last_not_view', f'{c.id}: the close must end on the view kept for it ({fid}). Make it the last sentence, in a beat that cites it, and put nothing after it: "{claim}"', chapter=c.id, beat=c.beats[-1].id, fact=fid))
     # Match only the explicit forms; leave sentence-to-fact certainty mapping alone,
     # since a beat can contain multiple sentences and multiple cited facts.
     bookish = re.compile(r"\b(?:I\s+read\s+(?:this\b|[^.!?]+?\s+as\b)|my\s+reading|one\s+reads|I\s+interpret|I\s+would\s+argue|I['’]d\s+argue|I\s+contend|arguably|it\s+can\s+be\s+argued|in\s+my\s+reading)\b", re.I)
     form = re.compile(r"^\W*(I think|I believe|to me|for me|I['’]d say|this shows|it looks like|it looks as if|this can be seen as|you could take it as|what it does is)\b", re.I)
     form_counts = {}
     for c in n.chapters:
+        if c.role == "outro":
+            continue
         for b in c.beats:
             unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
             for s in sentences(unquoted):
@@ -671,6 +765,8 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
         if (len(so) > 4 and (c,b,s) in so) or re.match(r'^\W*or\b', s, re.I):
             add('opener_repeated', c,b,s, 'Vary sentence openings; do not start with Or.')
     for c in n.chapters:
+        if c.role == "outro":
+            continue
         thin = sum(len(sentences(b.text)) == 1 and count_words(b.text) < 14 for b in c.beats)
         if thin * 2 > len(c.beats):
             out.append(issue('warning', 'beats_too_thin', f'{c.id}: {thin} of {len(c.beats)} beats are single sentences under 14 words.', chapter=c.id, count=thin, total=len(c.beats)))

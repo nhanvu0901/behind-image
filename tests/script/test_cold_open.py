@@ -74,7 +74,7 @@ def test_real_texts_current_arnolfini_warns_and_study_rewrite_warns():
     assert {
         "cold_open_missing_name",
         "cold_open_first_sentence_names",
-        "cold_open_no_closing_question",
+        "cold_open_bridge_length",
         "cold_open_word_count",
     } <= bad_codes
 
@@ -215,7 +215,7 @@ def test_new_open_and_first_sentence_name_checks():
     text = ("This is the Arnolfini Portrait, painted by Jan van Eyck in 1434. "
             "It seems to show Giovanni Arnolfini, an Italian merchant, standing beside his wife Costanza. "
             "But Costanza died in 1433, the year before the date on the wall. "
-            "So is this a wedding, or a memory of a woman already gone?")
+            "So is this a wedding, or a memory of a woman already gone? Start with these two people and see what they share.")
     n, o = _cold_doc([("b0001", text)])
     assert _warn_codes(n, o) == []
     n, o = _cold_doc([("b0001", '"The Arnolfini Portrait, by Jan van Eyck." It shows two people, but what is their story?')])
@@ -251,7 +251,7 @@ def test_possessive_titles_and_painter_names():
     text = (
         "This is Belshazzar's Feast, painted by Rembrandt van Rijn around 1635. "
         "The king turns in shock toward glowing Hebrew letters floating on the dark banquet wall while wine spills from a vessel. "
-        "Why does the writing run downward instead of across?"
+        "Why does the writing run downward instead of across? Look at the wall where the king sees those letters."
     )
     n, o = _cold_doc([("b0001", text)])
     assert _warn_codes(n, o, brief=belshazzar_brief) == []

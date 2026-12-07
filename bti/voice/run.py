@@ -185,7 +185,7 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
         cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
         if assemble_current():
             return None
-        res = assemble(pdir, cur.chunks, cur.settings, cfg, ctx.workdir, ctx)
+        res = assemble(pdir, cur.chunks, cur.settings, cur.cfg, ctx.workdir, ctx)
         info = {"sig": cur.assemble_sig, "duration": res["duration"], "loudness": res["loudness"], "spans": res["spans"],
                 "mix_bytes": res["mix_bytes"], "at": store.now_iso()}
 

@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import earlier_lines
 from .brief import REPO_ROOT, build_brief, load_options, render_brief
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT
-from .limits import ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_WORDS, GROUND_TARGET, OFF_LINE_MAX, SOFTENERS_PER_1000, WORDS_PER_THING
+from .limits import ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_WORDS, GROUND_TARGET, OFF_LINE_MAX, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING
 from .store import NChapter, Narration, Outline
 
 PROMPTS = REPO_ROOT / "prompts"
@@ -56,7 +57,7 @@ def render_outline(o: Outline) -> str:
     L += ["", "CHAPTERS"]
     for c in o.chapters:
         L += [f"## {c.id} {c.title}", f"ROLE: {c.role}", f"CARD: {'yes' if c.card else 'no'}", f"BUDGET: {c.word_budget}",
-              f"PURPOSE: {c.purpose}", f"FACTS: {', '.join(c.facts)}", f"SHOW: {'; '.join(c.show)}", ""]
+              f"PURPOSE: {c.purpose}", f"FACTS: {', '.join(c.facts) or ('none' if c.role == 'outro' else '')}", f"SHOW: {'; '.join(c.show)}", ""]
     L.append(f"TARGET WORDS: {o.budget_total}")
     return "\n".join(L)
 
@@ -73,7 +74,7 @@ def render_chapter(c: NChapter) -> str:
     """One written chapter in the layout the model answers in (its own answer, given back to it to be cut)."""
     out = [f"## {c.id} {c.title}"]
     for b in c.beats:
-        out += [b.text, ">> facts: " + ", ".join(b.facts) + " | show: " + "; ".join(b.show), ""]
+        out += [b.text, ">> facts: " + (", ".join(b.facts) or ("none" if c.role == "outro" else "")) + " | show: " + "; ".join(b.show), ""]
     return "\n".join(out).strip()
 
 
@@ -82,6 +83,8 @@ def word_range(outline: Outline, chapter) -> tuple[int, int]:
     keeps that window clipped to its own limits; the answer (the chapter right before the closing) and the closing have only a top."""
     budget = chapter.word_budget
     lo, hi = round(budget * (1 - BUDGET_WINDOW)), round(budget * (1 + BUDGET_WINDOW))
+    if chapter.role == "outro":
+        return OUTRO_MIN_WORDS, OUTRO_MAX_WORDS
     if chapter.role == "closing":
         return 0, min(CLOSING_MAX_WORDS, hi)
     if chapter.role == "cold_open":
@@ -102,13 +105,13 @@ def answer_id(outline: Outline) -> str | None:
 
 def is_body(outline: Outline, chapter) -> bool:
     """A chapter with the budget window: not the cold open, the answer or the closing (they keep their own limits)."""
-    return chapter.role not in ("cold_open", "closing") and chapter.id != answer_id(outline)
+    return chapter.role not in ("cold_open", "closing", "outro") and chapter.id != answer_id(outline)
 
 
 def task_line(outline: Outline, chapter) -> str:
     """The line of the script prompt's task that gives a chapter its length."""
     lo, hi = word_range(outline, chapter)
-    if chapter.role == "cold_open" or is_body(outline, chapter):
+    if chapter.role in ("cold_open", "outro") or is_body(outline, chapter):
         return f"- {chapter.id} {chapter.title}: about {chapter.word_budget} words ({lo} to {hi})"
     return f"- {chapter.id} {chapter.title}: at most {hi} words"
 
@@ -155,7 +158,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
     limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),
               "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100)), "OFF_LINE_PERCENT": str(round(OFF_LINE_MAX * 100))}
     vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
-            "NOTES": _notes(notes, opts["notes"]), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
+            "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": earlier_lines.render(earlier_lines.load(pdir)), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
     if phase == "outline":
         vals["FORMAT_OUTLINE"] = _format_section("outline", root)
         if ending_card:                     # worker endcard: "When an ENDING CARD is given below the sources" (prompts/outline.md, point 6)
