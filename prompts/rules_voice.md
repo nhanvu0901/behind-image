@@ -62,7 +62,7 @@ A point is one thing on the painting together with what you say about it (a skul
 - THE TELLING. Each point is told in full exactly once, in the chapter the outline gives it. That is the only place its meaning is explained.
 - THE RETURN. A point may come back one more time in the whole script, and only where it serves a new purpose (the answer chapter). The return is shorter than the telling, never explains the point again, and is written in new words: it shares no run of four words with the telling.
 - NEVER A THIRD TIME. When you need something already told twice, speak of it as a group in a few words ("everything on the upper shelf", "all that cost money") without naming or explaining any one of them again.
-- The cold open counts as a first mention. A date, a number or "no record survives" counts like an object: said once, and it may return once in other words ("ten years after the fire").
+- The cold open counts as a first mention, with one exception: its turn. The cold open only states the turn, in one plain sentence; the ground then tells that fact in full, with what stands behind it, and the two together are one telling. The ground tells it in its own words: it shares no run of four words with the cold open's sentence. A date, a number or "no record survives" counts like an object: said once, and it may return once in other words ("ten years after the fire").
 - No refrain: never reuse a sentence, an image or a turn of phrase of your own. The names of the people and the title of the painting are not points: use them as often as the sentences need.
 
 Bad -> Good (portrait — *The Ambassadors*):

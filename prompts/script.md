@@ -54,7 +54,7 @@ THE OUTRO (chapter with ROLE: outro)
 Follow THE OUTRO in HOW THIS CHANNEL NARRATES. Its PURPOSE in the outline says which ask it makes. It is one beat, and its >> line reads `facts: none | show: the view of the close, held`.
 
 BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
-- For every fact id, count the beats whose >> line cites it. More than two: cut or regroup. Where there are two, the second is shorter, explains nothing again and shares no run of four words with the first.
+- For every fact id, count the chapters whose beats cite it (two beats of one chapter that tell one fact are one telling). More than two: cut or regroup. Where there are two, the second is shorter, explains nothing again and shares no run of four words with the first. The one exception is the turn of the cold open, which the ground tells in full: there the ground is the longer one, and it still shares no run of four words with the cold open.
 - For every chapter, read its FACTS line: each fact listed there is cited by a beat of that chapter, each view listed there is said, and a thing told there in full has what it is or meant. A thing that is only said to be there has not been told.
 - Count the softeners (probably, could, may, might, seems, perhaps). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
 - Search for lean, tip, weigh, scale, evidence, verdict and "in our view". None may remain.
