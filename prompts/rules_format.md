@@ -42,7 +42,7 @@ TARGET WORDS: 1840
 
 Rules:
 - A fact line has five parts separated by |, in this order: id, what the fact does for the question (ground, step, other, aside or background), certainty (established, likely, disputed, or view for an author's own opinion), the source paragraph ids separated by commas, the claim. A sixth part starting with "conflict:" is added only when sources disagree.
-- Chapter ids are c01, c02, ... in order. ROLE is cold_open, ground, chapter or closing. CARD is yes or no (yes means the video shows a chapter card); the cold open, the answer chapter and the closing have no. The first chapter is the cold open, the second is the ground and the last is the closing.
+- Chapter ids are c01, c02, ... in order. ROLE is cold_open, ground, chapter, closing or outro. CARD is yes or no (yes means the video shows a chapter card); the cold open, the answer chapter, the closing and the outro have no. The first chapter is the cold open, the second is the ground, and the last two are the closing and the outro. The outro's FACTS line reads none.
 - SHOW lists what the camera can point at: named details (D1, D2, ...) from the brief, or plain words.
 - Budgets are words of narration, set by what each chapter has to tell (the instructions say how). TARGET WORDS is their sum and nothing more: there is no length to reach.
 - NOTE lines (none, or at most three, each one sentence, written after the last chapter) are for the owner and nobody else: the owner reads them with the checks of the outline, and the narrator never sees them. A fact, a conflict and a purpose hold no remark to the owner and no instruction.
@@ -66,5 +66,5 @@ Next paragraph.
 Rules:
 - A line starting with ## begins a chapter. Copy the chapter id and the title from the outline unchanged.
 - Each paragraph is one beat: a blank line before and after, one to three sentences, at most 90 words.
-- The line starting with >> after a paragraph is its metadata: the fact ids from the outline that the paragraph rests on, and a short plain-words hint of what is on screen, parts separated by ;. Give both for every beat.
+- The line starting with >> after a paragraph is its metadata: the fact ids from the outline that the paragraph rests on, and a short plain-words hint of what is on screen, parts separated by ;. Give both for every beat; the beat of the outro rests on no fact and writes facts: none.
 - Spoken words only in the paragraphs. No hook lists, no audit tables, no word counts and no commentary anywhere in the answer. A remark meant for the owner never goes into a paragraph: if one is needed, the beat's >> line may carry it as a last part, note: one short sentence (it is kept as a private note of the line and is not read aloud).
