@@ -86,8 +86,10 @@ Validity (checked when the model writes it, with messages a model can act on; no
   uses an unfamiliar term for it and explains it (owner, 2026-11-27: "weird word must have"); never for an idea or text.
 - V7 `sub` is at most 6 words, does not contain the name or an `also`, never claims more certainty than the narration.
 - V8 `point` regions lie inside the moment's frame (the composer frames the union for a list); never a person.
-- V9 `whole` is for a moment that is about the whole painting, the end of the cold open, one chapter opening, the last
-  moment. The scorecard counts it.
+- V9 requires `whole` for the first moment. Keep the closing chapter on one view of the video's subject, with an
+  optional pull or push from the previous view at its first moment and holds thereafter. Use a region of at least
+  10% of the painting, or use `whole` when no narrower view holds the subject. The validator reviews whole-painting
+  moments elsewhere. The scorecard counts them.
 - V10 the same region as `show` on more than four moments is reported to the planner (use a closer or wider region of
   the same thing, or another thing of the sentence).
 - V11 `map` only for a journey or a tie between two or more named places; `pair` for two pictures compared or two

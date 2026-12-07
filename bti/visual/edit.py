@@ -1,6 +1,8 @@
 """Scope handling for edits to a visual script."""
 from __future__ import annotations
 
+from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
+
 
 def scope_ids(visual: dict, scope: dict) -> list[str]:
     """Resolve a single explicit scope to moment ids in script order."""
@@ -130,6 +132,7 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_
         text = text.replace('Do not create regions here.', 'When a detail has no region, create it in out/regions.json as described in inputs/PLAN.md. Give it a new name and use that name in the repaired moments.')
     text += ('\nInspect a detail with `{{CROP_CMD}} --box 0.1,0.1,0.5,0.5 -o look/detail.jpg` '
              'or use `{{CROP_CMD}} --grid -o look/grid.jpg`.\n')
+    text += '\n' + CLOSING_VIEW_GUIDANCE + '\n'
     text += '\nOwner request:\n' + instruction + '\n'
     root = workspace.build_plan(inp, timing, root=root, instruction=text)
     workspace._json(root / 'inputs/visual.json', visual)

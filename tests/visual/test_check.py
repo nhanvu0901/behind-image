@@ -32,10 +32,10 @@ def test_region_replay_passes_and_prints_one_info_line(tmp_path, monkeypatch, ca
     visual['moments'] = [dict(first, w1=2),
                          dict(first, id='m2', w0=2, w1=4, show={'region': name}, about='walkers',
                               say=[{'point': [{'region': name, 'word': 3}]}]),
-                         dict(first, id='m3', w0=4, w1=6)]
+                         dict(first, id='m3', line='b2', w0=4, w1=6)]
     timeline = {'words': [{'w': word, 's': i * 1.5, 'e': (i + 1) * 1.5}
                           for i, word in enumerate('A landscape, three walkers, a seashore.'.split())],
-                 'beats': [{'id': 'b1', 'w0': 0, 'w1': 6}]}
+                 'beats': [{'id': 'b1', 'w0': 0, 'w1': 4}, {'id': 'b2', 'w0': 4, 'w1': 6}]}
     _region_workspace(tmp_path, visual, {name: {'box': [.1, .1, .5, .5], **fields}}, timeline=timeline)
     monkeypatch.chdir(tmp_path)
     assert main() == 0
@@ -111,9 +111,9 @@ def test_check_refuses_errors_but_reports_whole_without_refusal(tmp_path):
     doc = valid()
     first = doc['moments'][0]
     first.update(about=None, show={'whole': True}, w1=4)
-    doc['moments'] = [first, {**first, 'id': 'm2', 'w0': 4, 'w1': 8}, {**first, 'id': 'm3', 'w0': 8, 'w1': 12}]    # a whole view in the middle is a review note
+    doc['moments'] = [first, {**first, 'id': 'm2', 'w0': 4, 'w1': 8}, {**first, 'id': 'm3', 'line': 'b2', 'w0': 8, 'w1': 12}]
     long = {"words": [{"w": w, "s": i * .8, "e": (i + 1) * .8} for i, w in enumerate(["A", "river", "flows", "towards", "Bruges", "and", "the", "sea", "under", "a", "grey", "sky."])],
-            "beats": [{"id": "b1", "w0": 0, "w1": 12}]}
+            "beats": [{"id": "b1", "w0": 0, "w1": 8}, {"id": "b2", "w0": 8, "w1": 12}]}
     (tmp_path / 'inputs/timing.json').write_text(json.dumps(long), encoding='utf-8')
     (tmp_path / 'out/visual.json').write_text(json.dumps(doc), encoding='utf-8')
     report = run_check(tmp_path)

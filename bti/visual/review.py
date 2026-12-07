@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 
 from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_warning
+from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
 
 VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless',
                       'mark_unneeded': 'review_mark_unneeded', 'mark_missing': 'review_mark_missing'}
@@ -152,6 +153,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                             'Thêm nhãn (`labels`) hoặc dấu chỉ (`point`) cho chi tiết nhỏ hay một vật trong số nhiều vật giống nhau '
                             'khi lời dẫn gọi tên. Đặt chữ đọc, nhãn hoặc dấu chỉ trên góc nhìn có chi tiết đó. '
                             'Không đánh dấu tay, mặt, thân người, quần áo hoặc vật đã thấy rõ.')
+        instruction += '\n' + CLOSING_VIEW_GUIDANCE
         result = edit(ids, instruction)
         rounds += 1
         for row, problem in affected:

@@ -102,7 +102,7 @@ def needed_boxes(item, cast, asset, heads) -> list:
     return need
 
 
-def keep_view_runs(items, asset, box, cast) -> list:
+def keep_view_runs(items, asset, box, cast, *, closing_line_ids=()) -> list:
     """For each item (a moment with a resolved `show`, in order, all within one stretch between program marks), the id of
     the earlier moment whose view it keeps, or None when it starts a view of its own."""
     from bti.draft.camera import region_view_pose
@@ -113,9 +113,10 @@ def keep_view_runs(items, asset, box, cast) -> list:
     pbox = box or (0, 0, w, h)
     cover = cover_zoom(w, h, pbox) if w and h else 0.0
     members = cast if isinstance(cast, dict) else {m.get("id"): m for m in cast or [] if isinstance(m, dict)}
-    out, first = [], None            # first: (id, show, pose)
+    out, first = [], None            # first: (id, show, pose, in_closing)
     for item in items:
         show = item.get("show") or {}
+        in_closing = item.get("line") in closing_line_ids
         on_main = show.get("region") in regions or show.get("whole") is True
         if not on_main:
             first = None
@@ -124,6 +125,8 @@ def keep_view_runs(items, asset, box, cast) -> list:
         if first is not None and show == first[1]:
             out.append(first[0])
             continue
+        if first is not None and in_closing and not first[3]:
+            first = None  # A distinct closing view belongs to the subject of the video.
         pose = None
         target = _box(regions, show.get("region"))
         if target and w and h:
@@ -140,7 +143,7 @@ def keep_view_runs(items, asset, box, cast) -> list:
                 if all(any(box_inside_frame(b, *first[2], tol=1.0)[0] for b in options) for options in needs):
                     out.append(first[0])
                     continue
-        first = (item.get("id"), show, pose)
+        first = (item.get("id"), show, pose, in_closing)
         out.append(None)
     return out
 

@@ -172,6 +172,8 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   outline, narration, voice, pictures with the web search on).
 
 ### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
+The December 6 decision supersedes the visual ending rule below. The closing chapter holds one view of the video's subject.
+
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
   Code `07014c0` (prompts `291ca96`: the last sentence of the video is the view kept for the close and the last view
   is the whole painting; a named thing keeps the meaning the fact table gives it, seen and meaning as two facts;

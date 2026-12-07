@@ -1,6 +1,7 @@
 {
  "compose": {
   "shot_min_s": 2.5,
+  "closing_region_min_area": 0.10,
   "borrowed_min_s": 3.0,
   "device_min_s": 3.0,
   "strip_line_min_s": 1.5,

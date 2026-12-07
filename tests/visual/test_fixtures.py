@@ -15,7 +15,7 @@ def test_invented_painting_is_valid(painting):
     base = ROOT / painting
     visual, timing, picks = (read(base / f"{name}.json") for name in ("visual", "timing", "picks"))
     visual["moments"][0].update(show={"whole": True}, about=None, say=[])
-    visual["moments"][-1].update(show={"whole": True}, about=None, say=[])      # the video ends on the whole painting (last_moment_not_whole)
+    visual["moments"][-1].update(show={"whole": True}, about=None, say=[])  # The fixture's regions are all small details.
     assert 8 <= len(visual["moments"]) <= 12
     assert not [i for i in validate(visual, timing, picks) if i.get("level") != "review"]
 

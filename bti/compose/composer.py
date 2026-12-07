@@ -28,8 +28,8 @@ from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
 from bti.engine.vfx import H, W, layout_label_strip
 from bti.visual.helpers import (
-    borrowed_show, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
-    thing_shown, visible_pair_parts,
+    borrowed_show, closing_lines, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
+    thing_shown, timing_with_chapter_roles, visible_pair_parts,
 )
 from bti.visual.views import (
     cast_heads, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
@@ -295,7 +295,7 @@ def _fit_picture_above_strips(params, asset, strips, bundle):
         key.update(cx=w / 2, cy=round(h / 2 + (540 - strip_top / 2) / zoom, 2), zoom=zoom)
 
 
-def compose(visual, timing, picks, style, current=None, *, project_dir=None):
+def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None):
     """Compose a storyboard and its notes from in-memory documents."""
     style_id = style.get("id", "gae") if isinstance(style, dict) else style
     bundle = registry.load_bundle(style_id)
@@ -321,6 +321,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
         return ""
 
     main_box = box_of(assets[main], project_dir)
+    if closing_line_ids is None:
+        role_timing = timing_with_chapter_roles(timing, project_dir) if project_dir is not None else timing
+        closing_line_ids = closing_lines(role_timing)
     chapters = timing.get("chapters") or []
     opening = zones.opening_span(chapters, words)
     cfg = identity.read(bundle.style)
@@ -414,7 +417,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None):
             if left <= item["start"] < right:
                 item["start"] = right
                 initial_notes.append({"moment": item["id"], "rule": "C1", "what": "start moved after a chapter mark"})
-    barriers = [left for left, _ in mark_spans]
+    # Schedule a distinct closing view independently, even when the preceding shot
+    # needs extra reading time or is visually close enough for C3 to reuse.
+    boundaries = {left for left, _ in mark_spans}
+    for previous, item in zip(entries, entries[1:]):
+        if (item["line"] in closing_line_ids and previous["line"] not in closing_line_ids
+                and item["show"] != previous["show"] and ("region" in item["show"] or "whole" in item["show"])):
+            boundaries.add(item["start"])
+    barriers = sorted(boundaries)
     groups = {}
     for item in entries:
         groups.setdefault(bisect_right(barriers, item["start"]), []).append(item)

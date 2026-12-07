@@ -1385,7 +1385,13 @@ Object.assign(CODE, { beats_too_thin: 'Nhiều dòng quá ngắn' });
 // worker echofix: narrator I measures.
 Object.assign(CODE, { i_in_ground: 'Ngôi tôi trong phần bối cảnh', i_concludes_nothing: 'Ngôi tôi chưa đưa ra kết luận' });
 // worker holdfix: opening painting validation.
-Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh', last_moment_not_whole: 'Đoạn cuối chưa hiện cả bức tranh' });
+Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh' });
+
+// worker closeview: closing view validation.
+Object.assign(CODE, {
+  closing_view_changes: 'Đoạn kết đổi góc nhìn',
+  closing_view_detail: 'Góc nhìn đoạn kết chưa bao quát chủ thể',
+});
 
 // worker viewfact: source authors' views.
 Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'Nhận định trong phần mở đầu hoặc bối cảnh', closing_no_view: 'Đoạn kết thiếu nhận định', i_without_view: 'Ngôi tôi thiếu nhận định có nguồn', view_unused: 'Nhận định chưa được kể', fact_untold: 'Dữ kiện chưa được kể', closing_extra_facts: 'Đoạn kết ghi quá một dữ kiện', closing_last_not_view: 'Video chưa kết bằng nhận định' });

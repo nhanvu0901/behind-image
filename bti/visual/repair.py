@@ -8,6 +8,7 @@ from pathlib import Path
 from bti.picks import doc
 from bti.picks.auto import write
 from bti.visual import check, workspace
+from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
 
 
 def captioned_picks(visual: dict, picks: dict) -> tuple[dict, list[dict]]:
@@ -43,6 +44,8 @@ def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=
     workspace.write_catalogue(root, inp.pdir, captioned_picks(visual, picks)[0])
     for name, template in (('TASK.md', 'REPAIR'), ('inputs/PLAN.md', 'PLAN')):
         instruction = (templates / f'{template}.template.md').read_text(encoding='utf-8')
+        if template == 'REPAIR':
+            instruction += '\n' + CLOSING_VIEW_GUIDANCE + '\n'
         (root / name).write_text(workspace.render_instruction(instruction, style), encoding='utf-8')
     return root
 

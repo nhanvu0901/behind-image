@@ -130,20 +130,22 @@ def test_rule5_number_frames_counted_region_keeps_bright_sits_outside_or_omits()
 
 def test_rule3_last_ring_of_list_held_at_least_2_5s_and_passes_pointer_scorecard():
     regs = {
+        "CLOSING": {"x": 1920, "y": 2600, "rx": 1200, "ry": 1100, "label": "main subject"},
         "LEFT": {"x": 1820, "y": 1570, "rx": 180, "ry": 300, "label": "left side"},
         "R1": {"x": 1946, "y": 1800, "rx": 36, "ry": 36, "label": "one"},
         "R2": {"x": 1712, "y": 1484, "rx": 36, "ry": 36, "label": "two"},
         "R3": {"x": 1950, "y": 1324, "rx": 36, "ry": 36, "label": "three"},
     }
-    # Last ring word (index 7) is at ~3.6s, sentence ends at 4.0s, shot 1 has plenty of slack (6.0s).
+    # The last ring word is near 3.6s. The next shot can lend time before the closing line.
     visual, timing, picks = _make_scene(
-        [4.0, 6.0], regions=regs,
+        [4.0, 6.0, 3.0], regions=regs,
         words_list=[["Look", "at", "one", "and", "two", "and", "also", "three"], ["Then", "the", "next", "thing", "begins", "here", "after", "that"]],
     )
     visual["moments"][0].update(
         show={"region": "LEFT"}, move="push",
         say=[{"point": [{"region": "R1", "word": 2}, {"region": "R2", "word": 4}, {"region": "R3", "word": 7}]}],
     )
+    visual["moments"][-1]["show"] = {"region": "CLOSING"}
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     rings = [o for o in sb["shots"][0]["overlays"] if o["technique"] == "AN-01"]
     assert len(rings) == 3
@@ -156,13 +158,14 @@ def test_rule3_last_ring_of_list_held_at_least_2_5s_and_passes_pointer_scorecard
 
     # Tight boundary: the final ring cannot hold 2.5 seconds and is omitted.
     v2, t2, p2 = _make_scene(
-        [4.0, 3.0], regions=regs,
+        [4.0, 3.0, 3.0], regions=regs,
         words_list=[["Look", "at", "one", "and", "two", "and", "also", "three"], ["Short", "next", "shot", "only", "three", "seconds"]],
     )
     v2["moments"][0].update(
         show={"region": "LEFT"}, move="push",
         say=[{"point": [{"region": "R1", "word": 2}, {"region": "R2", "word": 4}, {"region": "R3", "word": 7}]}],
     )
+    v2["moments"][-1]["show"] = {"region": "CLOSING"}
     sb2, _ = compose(v2, t2, p2, {"id": "gae"})
     rings2 = [o for o in sb2["shots"][0]["overlays"] if o["technique"] == "AN-01"]
     assert len(rings2) == 2

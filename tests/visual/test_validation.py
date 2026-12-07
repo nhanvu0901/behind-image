@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from bti.visual.check import run_check
 from bti.visual.validate import validate
 
@@ -86,7 +88,10 @@ def test_whole_in_middle_is_reviewed():
     doc["moments"] = [{**first, "id": "m1", "w0": 0, "w1": 1},
                       {**first, "id": "m2", "w0": 1, "w1": 4, "about": None, "show": {"whole": True}},
                       {**first, "id": "m3", "w0": 4, "w1": 5}]
-    assert any(i["rule"] == "V9" and i["moment"] == "m2" for i in validate(doc, timing()))
+    spoken = timing()
+    spoken["beats"] = [{"id": "b1", "w0": 0, "w1": 4}, {"id": "close", "w0": 4, "w1": 5}]
+    doc["moments"][-1]["line"] = "close"
+    assert any(i["rule"] == "V9" and i["moment"] == "m2" for i in validate(doc, spoken))
 
 
 def test_shape_errors_do_not_hide_independent_timing_violation():
@@ -208,17 +213,27 @@ def test_v12_rejects_asset_keys_and_camera_ids():
         assert any(i['rule'] == 'V12' and i.get('level') != 'review' for i in validate(doc, timing(), {'assets': {'A123': {}}})), text
 
 
-def three_moments():
+def closing_example():
     doc = valid()
-    first = doc['moments'][0]
-    first.update(w1=2)
-    doc['moments'] = [first, {**first, 'id': 'm2', 'w0': 2, 'w1': 4}, {**first, 'id': 'm3', 'w0': 4, 'w1': 5}]
-    return doc
+    first = doc["moments"][0]
+    # The closing chapter covers two lines, each with a moment of its own.
+    chapters = ("opening", "answer", "ending", "ending")
+    doc["moments"] = [{**first, "id": f"m{i + 1}", "line": f"b{i + 1}", "w0": i * 4, "w1": (i + 1) * 4}
+                      for i in range(len(chapters))]
+    spoken = {
+        "words": [{"w": "word", "s": i, "e": i + .8} for i in range(16)],
+        "beats": [{"id": m["line"], "chapter": chapter, "w0": m["w0"], "w1": m["w1"]}
+                  for m, chapter in zip(doc["moments"], chapters)],
+        "chapters": [{"id": "opening"}, {"id": "answer"}, {"id": "ending", "role": "closing"}],
+    }
+    return doc, spoken
 
 
-def test_whole_view_is_reported_in_the_middle_but_not_at_the_start_or_the_end():
-    reviewed = [i['moment'] for i in validate(three_moments(), timing()) if i['rule'] == 'V9' and i.get('level') == 'review' and 'whole painting view' in i['message']]
-    assert reviewed == ['m2']                                     # the first and the last moment are the whole painting by rule
+def test_whole_view_is_reviewed_except_at_the_start_and_in_the_closing_chapter():
+    doc, spoken = closing_example()
+    reviewed = [i["moment"] for i in validate(doc, spoken)
+                if i["rule"] == "V9" and i.get("level") == "review" and "whole painting view" in i["message"]]
+    assert reviewed == ["m2"]
 
 
 def test_map_requires_fallback_and_accepts_pool_picture():
@@ -289,15 +304,62 @@ def test_first_moment_must_show_whole_painting():
     assert not [i for i in validate(doc, timing()) if i.get('code') == 'first_moment_not_whole']
 
 
-def test_last_moment_must_show_whole_painting():
-    doc = three_moments()
-    doc['moments'][-1]['show'] = {'region': 'RIVER'}
-    errors = [i for i in validate(doc, timing()) if i.get('code') == 'last_moment_not_whole']
-    assert len(errors) == 1 and errors[0]['moment'] == 'm3' and errors[0]['rule'] == 'V9' and 'level' not in errors[0]   # an error, as the first moment's
-    assert errors[0]['message'] == 'm3: show the whole painting in the last moment.'
-    assert errors[0]['fix'] == 'End the video on the whole painting: give the last moment the whole view; when its sentence names a detail, point at it there.'
-    doc['moments'][-1]['show'] = {'whole': True}
-    assert not [i for i in validate(doc, timing()) if i.get('code') == 'last_moment_not_whole']
+@pytest.mark.parametrize("arrival", ["hold", "push", "pull"])
+def test_closing_can_hold_a_subject_region(arrival):
+    doc, spoken = closing_example()
+    for moment in doc["moments"][-2:]:
+        moment.update(show={"region": "RIVER"}, move="hold", **{"from": "previous"})
+    doc["moments"][-2]["move"] = arrival
+    picks = {"main_asset": "A", "assets": {"A": {"width": 100, "height": 100,
+             "regions": {"RIVER": {"x": 50, "y": 50, "rx": 25, "ry": 25}}}}}
+    assert not [i for i in validate(doc, spoken, picks) if i.get("level") != "review"]
+
+
+@pytest.mark.parametrize(("index", "change"), [
+    (-2, {"move": "travel"}),
+    (-2, {"move": "pull", "from": "RIVER"}),
+    (-1, {"move": "pull"}),
+    (-1, {"show": {"region": "RIVER"}}),
+])
+def test_closing_rejects_each_change_of_view_or_later_move(index, change):
+    doc, spoken = closing_example()
+    doc["moments"][index].update(change)
+    errors = [i for i in validate(doc, spoken) if i.get("code") == "closing_view_changes"]
+    assert [(i["moment"], i["rule"], i.get("level", "error")) for i in errors] == [
+        (doc["moments"][index]["id"], "V9", "error")]
+    assert errors[0]["fix"] == ("Give the whole closing chapter one view: the subject of the video as a whole. "
+                                "Mark the things its sentences name on that view.")
+
+
+def test_closing_uses_role_and_falls_back_to_last_lines_chapter():
+    doc, spoken = closing_example()
+    spoken["chapters"][1]["role"] = "closing"
+    del spoken["chapters"][2]["role"]
+    doc["moments"][-1]["move"] = "push"
+    assert not [i for i in validate(doc, spoken) if i.get("code") == "closing_view_changes"]
+    del spoken["chapters"][1]["role"]
+    assert [i["moment"] for i in validate(doc, spoken) if i.get("code") == "closing_view_changes"] == ["m4"]
+
+
+@pytest.mark.parametrize(("show", "region", "is_detail"), [
+    ({"whole": True}, {}, False),
+    ({"region": "RIVER"}, {"x": 40, "y": 40, "rx": 10, "ry": 25}, False),  # exactly 10%
+    ({"region": "RIVER"}, {"x": 40, "y": 40, "rx": 10, "ry": 20}, True),
+    ({"region": "RIVER"}, {"box": [0.1, 0.1, 0.3, 0.5]}, True),
+    ({"region": "RIVER"}, {"x": 40, "y": 40}, True),
+    ({"picture": "B"}, {}, True),
+    ({"map": {"places": ["Bruges", "Lucca"]}, "else": {"whole": True}}, {}, True),
+    ({"pair": [{"picture": "B"}, {"picture": "C"}]}, {}, True),
+])
+def test_closing_detail_uses_main_painting_box_area(show, region, is_detail):
+    doc, spoken = closing_example()
+    for moment in doc["moments"][-2:]:
+        moment["show"] = show
+    picks = {"main_asset": "A", "assets": {"A": {"width": 100, "height": 100, "regions": {"RIVER": region}},
+                                          "B": {"caption": "A portrait"}, "C": {"caption": "A city"}}}
+    errors = [i for i in validate(doc, spoken, picks) if i.get("code") == "closing_view_detail"]
+    assert [(i["moment"], i["rule"], i.get("level", "error")) for i in errors] == (
+        [("m3", "V9", "error")] if is_detail else [])
 
 
 def test_person_can_be_introduced_over_whole_painting():
@@ -395,8 +457,9 @@ def test_cold_open_refuses_detail_crops_and_allows_figures_or_whole(tmp_path):
     doc['cast'] = []
     doc['moments'] = [{**base, 'id': f'm{i}', 'line': f'b{i}', 'w0': i * 5, 'w1': (i + 1) * 5} for i in range(3)]
     timing = {'words': [{'w': 'word.' if i % 5 == 4 else 'word', 's': i, 'e': i + 1} for i in range(15)],
-              'chapters': [{'id': 'c1', 'role': 'cold_open'}],
+              'chapters': [{'id': 'c1', 'role': 'cold_open'}, {'id': 'c2', 'role': 'closing'}],
               'beats': [{'id': f'b{i}', 'chapter': 'c1', 'w0': i * 5, 'w1': (i + 1) * 5} for i in range(3)]}
+    timing['beats'][-1]['chapter'] = 'c2'
     # The saved Arnolfini boxes, using the project's region names.
     bounds = {'MAN_FIGURE': (1238, 2662, 992, 2108), 'WOMAN_FIGURE': (2926, 3025, 912, 2111),
               'COUPLE_DRESS': (1978, 2004, 1640, 1444), 'TABARD': (1108, 2714, 844, 1414),

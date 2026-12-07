@@ -445,10 +445,24 @@ def test_caption_remains_fully_visible_through_borrowed_shot():
 
 def test_similar_small_fixture_views_are_kept():
     visual, timing, picks = fixture("landscape")
+    visual["moments"][-1].update(show={"whole": True}, about=None, say=[])
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
-    assert [s["slots"]["image"]["region"] for s in sb["shots"]] == ["VILLAGE", "CLOUD"]
+    assert [s["slots"]["image"].get("region") for s in sb["shots"]] == ["VILLAGE", "CLOUD", None]
     assert any(n["rule"] == "C3" and "kept the view" in n["what"] for n in notes)
 
+
+
+def test_closing_view_starts_on_time_when_its_mark_needs_a_longer_shot():
+    visual, timing, picks = fixture("landscape")
+    visual["moments"][-2].update(show={"whole": True}, about=None, say=[])
+    closing = visual["moments"][-1]
+    closing.update(show={"region": "WINDOW"}, about=None, say=[{"number": {"text": "1", "of": "window"}}])
+    picks["assets"]["A"]["regions"]["WINDOW"].update(rx=85, ry=55)
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    assert sb["shots"][-1]["slots"]["image"]["region"] == "WINDOW"
+    assert sb["shots"][-1]["start"] == {"t": timing["words"][closing["w0"]]["s"]}
 
 
 def test_filled_fixture_cameras_still_target_distinct_regions():
