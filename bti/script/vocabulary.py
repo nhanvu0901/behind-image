@@ -18,6 +18,87 @@ ART_WORDS = frozenset("""
 _WORD = re.compile(r"(?<!\w)[^\W\d_]+(?:['’][^\W\d_]+)*(?!\w)")
 _CLITIC = re.compile(r"(?:n't|'ve|'d|'ll|'re|'m|'s)$")
 _CONTRACTED_BASES = {"ca": "can", "wo": "will", "sha": "shall", "ai": "be"}
+_IRREGULAR_VERBS = {
+    form: base
+    for base, forms in (
+        ("be", "am is are was were been"),
+        ("bear", "bore borne born"),
+        ("begin", "began begun"),
+        ("bite", "bit bitten"),
+        ("blow", "blew blown"),
+        ("break", "broke broken"),
+        ("bring", "brought"),
+        ("build", "built"),
+        ("buy", "bought"),
+        ("catch", "caught"),
+        ("choose", "chose chosen"),
+        ("come", "came"),
+        ("do", "did done"),
+        ("draw", "drew drawn"),
+        ("drink", "drank drunk"),
+        ("drive", "drove driven"),
+        ("eat", "ate eaten"),
+        ("fall", "fell fallen"),
+        ("feel", "felt"),
+        ("fight", "fought"),
+        ("find", "found"),
+        ("fly", "flew flown"),
+        ("forget", "forgot forgotten"),
+        ("forgive", "forgave forgiven"),
+        ("freeze", "froze frozen"),
+        ("get", "got gotten"),
+        ("give", "gave given"),
+        ("go", "went gone"),
+        ("grow", "grew grown"),
+        ("hang", "hung"),
+        ("have", "has had"),
+        ("hear", "heard"),
+        ("hide", "hid hidden"),
+        ("hold", "held"),
+        ("keep", "kept"),
+        ("know", "knew known"),
+        ("lay", "laid"),
+        ("lead", "led"),
+        ("leave", "left"),
+        ("lend", "lent"),
+        ("lie", "lay lain"),
+        ("lose", "lost"),
+        ("make", "made"),
+        ("mean", "meant"),
+        ("meet", "met"),
+        ("pay", "paid"),
+        ("ride", "rode ridden"),
+        ("rise", "rose risen"),
+        ("run", "ran"),
+        ("say", "said"),
+        ("see", "saw seen"),
+        ("sell", "sold"),
+        ("send", "sent"),
+        ("shake", "shook shaken"),
+        ("shoot", "shot"),
+        ("show", "shown"),
+        ("sing", "sang sung"),
+        ("sit", "sat"),
+        ("sleep", "slept"),
+        ("speak", "spoke spoken"),
+        ("spend", "spent"),
+        ("stand", "stood"),
+        ("steal", "stole stolen"),
+        ("swim", "swam swum"),
+        ("take", "took taken"),
+        ("teach", "taught"),
+        ("tear", "tore torn"),
+        ("tell", "told"),
+        ("think", "thought"),
+        ("throw", "threw thrown"),
+        ("understand", "understood"),
+        ("wake", "woke woken"),
+        ("wear", "wore worn"),
+        ("win", "won"),
+        ("write", "wrote written"),
+    )
+    for form in forms.split()
+}
 
 
 @lru_cache(maxsize=1)
@@ -28,6 +109,8 @@ def common_words() -> frozenset[str]:
 
 def stems(word: str):
     """Yield simple candidate bases, including restored e, y and doubled consonants."""
+    if word in _IRREGULAR_VERBS:
+        yield _IRREGULAR_VERBS[word]
     if len(word) < 4:
         return
     if word.endswith("s") and word[:-1].endswith(("er", "ing")):
@@ -45,8 +128,21 @@ def stems(word: str):
             yield base + "e"
             if base[-1] == base[-2] and base[-1] not in "aeiou":
                 yield base[:-1]
+        if suffix == "ly":
+            yield base + "le"  # simply → simple
+            yield base + "e"  # truly → true
+            if word.endswith("lly"):
+                yield word[:-1]  # fully → full
+            if word.endswith("ically"):
+                yield word[:-4]  # basically → basic
         if base.endswith("i"):
             yield base[:-1] + "y"
+
+
+def _is_common_compound(word: str, common: frozenset[str]) -> bool:
+    # Skip single-letter articles and initials.
+    return any(word[:split] in common and word[split:] in common
+               for split in range(2, len(word) - 1))
 
 
 def _unquoted(text):
@@ -64,7 +160,8 @@ def hard_words(narration, opening, brief):
         for alias in person.get("also") or []:
             names.update(textfold.tokens(alias))
     names.update(textfold.tokens(narration.title))
-    common = common_words() | ART_WORDS | names
+    frequency_words = common_words()
+    common = frequency_words | ART_WORDS | names
     bridge_rows = cold_open.opening_sentences(opening) if opening else []
     bridge_at = cold_open.bridge_index([s for _, s in bridge_rows])
     bridge = bridge_rows[bridge_at] if bridge_at is not None else None
@@ -86,7 +183,8 @@ def hard_words(narration, opening, brief):
                     base = _CLITIC.sub("", word)
                     if base != word:
                         base = _CONTRACTED_BASES.get(base, base)
-                    if base in common or any(s in common for s in stems(base)):
+                    if any(candidate in common or _is_common_compound(candidate, frequency_words)
+                           for candidate in (base, *stems(base))):
                         continue
                     difficult += 1
                     if word not in found or (urgent and not found[word][2]):

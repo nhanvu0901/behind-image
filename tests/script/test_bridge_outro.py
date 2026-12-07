@@ -1,6 +1,6 @@
 import pytest
 
-from bti.script import cold_open, parse, prompting, store, validate
+from bti.script import cold_open, parse, prompting, store, validate, vocabulary
 
 
 def opening(text):
@@ -151,6 +151,36 @@ def test_hard_words_include_locations_and_skip_names_quotes_and_inflections():
         "painting": {"title": "Xanthippe"}, "sources": [],
     }) if i["code"] == "hard_words"]
     assert [(i["beat"], i["word"]) for i in result] == [("b0001", "scrutinize")]
+
+
+def test_hard_words_distinguish_common_b2_words():
+    common = "frightened nickname drowned forgave starving wicked mocked insult shrinks vanish bribe courtroom".split()
+    difficult = "leprosy harassed pamphlets obedience captive reign martyrs defiant".split()
+    text = ", ".join(common + difficult) + "."
+    n = store.Narration(chapters=[
+        store.NChapter("c01", "outro", beats=[store.Beat("b0001", text)]),
+    ])
+    flagged = {i["word"] for i in validate.validate_narration(n, None) if i["code"] == "hard_words"}
+    assert flagged.isdisjoint(common), sorted(flagged.intersection(common))
+    assert flagged == set(difficult)
+
+
+def test_hard_words_checks_base_forms_and_both_compound_parts(monkeypatch):
+    monkeypatch.setattr(vocabulary, "common_words", lambda: frozenset({
+        "forgive", "freeze", "drown", "stop", "hope", "try", "study", "thin", "wide",
+        "happy", "simple", "court", "room", "nick", "name", "up", "hill",
+    }))
+    n = store.Narration(chapters=[
+        store.NChapter("c01", "outro", beats=[store.Beat(
+            "b0001",
+            "Forgave, froze, drowned, stopped, hoped, tries, studied, thinner, widest, "
+            "happily, simply, courtrooms, nickname, courtroom, uphill, nicknimbus, nimbusroom.",
+        )]),
+    ])
+    assert vocabulary.hard_words(n, None, None) == [
+        ("nicknimbus", "c01", "b0001"),
+        ("nimbusroom", "c01", "b0001"),
+    ]
 
 
 def test_outro_structure_checks_both_documents():
