@@ -1,5 +1,5 @@
-from bti.script.store import Beat
-from bti.script.validate import validate_outline, validate_narration
+from bti.script.store import Beat, NChapter, Narration, OChapter, Outline
+from bti.script.validate import repetition_issues, validate_outline, validate_narration
 from script_helpers import make_outline, make_narration
 
 
@@ -20,6 +20,70 @@ def test_repeated_fact_and_words_are_reported():
     issues = validate_narration(n, o)
     for code in ('fact_said_too_often', 'return_same_words', 'sentence_repeated'):
         assert any(i['code'] == code for i in issues)
+
+
+def test_dog_telling_can_span_two_beats_before_its_planned_return():
+    n = Narration(chapters=[
+        NChapter('c06', 'chapter', 'The dog', True, [
+            Beat('b0553', 'But on late medieval tombs, a small dog was often carved lying at the feet '
+                 'of the woman buried there. People believed it would follow her.', ['f53'], []),
+            Beat('b0554', 'This little dog may stand where those carved dogs lay, at the feet of the dead.', ['f53'], []),
+        ]),
+        NChapter('c09', 'closing', 'Closing', False, [
+            Beat('b0521', 'The dog beside her could be keeping her company beyond death.', ['f53'], []),
+        ]),
+    ])
+    o = Outline(chapters=[OChapter(c.id, c.role, c.title, c.card, facts=['f53']) for c in n.chapters])
+    assert repetition_issues(n, outline=o) == []
+
+
+def test_cold_open_question_can_echo_the_scene():
+    cold = NChapter('c01', 'cold_open', 'Opening', False, [
+        Beat('b0487', 'They stand hand in hand in their home, as if on their wedding day.', ['f01'], []),
+        Beat('b0489', 'Is this a couple on their wedding day, or a husband beside a wife already dead?', ['f01'], []),
+    ])
+    assert repetition_issues(Narration(chapters=[cold])) == []
+
+
+def test_same_chapter_still_warns_for_a_copied_full_sentence():
+    chapter = NChapter('c06', 'chapter', 'The dog', True, [
+        Beat('b0553', 'There is a dog at her feet. It faces the door.', ['f53'], []),
+        Beat('b0554', 'There is a dog at her feet. It could be waiting.', ['f53'], []),
+    ])
+    issues = repetition_issues(Narration(chapters=[chapter]))
+    assert [(i['code'], i['words']) for i in issues] == [
+        ('sentence_repeated', 'there is a dog at her feet'),
+    ]
+
+
+def test_inscription_return_in_another_chapter_still_warns():
+    n = Narration(chapters=[
+        NChapter('c01', 'cold_open', 'Opening', False, [
+            Beat('b0488', 'Above the mirror the painter wrote the year 1434.', ['f05'], []),
+        ]),
+        NChapter('c02', 'ground', 'Ground', True, [
+            Beat('b0525', 'Above the mirror the painter wrote in Latin.', ['f05'], []),
+        ]),
+    ])
+    issues = repetition_issues(n)
+    assert any(i['code'] == 'return_same_words' and i['beats'] == ['b0488', 'b0525'] for i in issues)
+    n.chapters[1].beats[0].text = 'Above the mirror the year is written in Latin.'
+    issue, = repetition_issues(n)
+    assert (issue['code'], issue['words']) == ('return_same_words', 'above the mirror the')
+
+
+def test_third_chapter_still_warns_and_repairs_only_that_chapter():
+    from bti.script.generate import repetition_repairs
+
+    n = make_narration(per_chapter=1)
+    for c, text in zip(n.chapters, ['They face us.', 'The pair stands upright.', 'Both stay on their feet.']):
+        c.beats[0].text = text
+    n.chapters[0].beats.append(Beat('b0489', 'Their eyes meet ours.', ['f01'], []))
+    issue, = repetition_issues(n)
+    assert issue['code'] == 'fact_said_too_often'
+    assert issue['chapters'] == ['c01', 'c02', 'c03']
+    assert issue['beat'] == n.chapters[2].beats[0].id
+    assert set(repetition_repairs(n, None)) == {'c03'}
 
 
 def test_repair_plan_targets_later_chapters_with_specific_evidence():
@@ -55,7 +119,7 @@ def test_planned_closing_return_only_repairs_copied_sentences_and_extra_mentions
     cold.beats[0].text, cold.beats[0].facts = 'The painter chose this room.', []
     home.beats[0].text = 'Here the mirror on the far wall holds two people.'
     home.beats[0].facts = close.beats[0].facts = ['f02']
-    close.beats[0].text = ('Now the mirror on the far wall holds their promise. '
+    close.beats[0].text = ('Now the mirror on the wall holds their promise. '
                            'Two people who came together will remain joined in this little room '
                            'even after everyone who saw them has gone home.')
     assert close.id not in repetition_repairs(n, None, o)
@@ -96,7 +160,8 @@ def test_job_repairs_repetition_with_evidence(tproj):
     job = wait(jobs.start('narration', tproj.name, 'mock', lambda j: generate.run_narration(j, tproj, spec)))
     retries = [c['user'] for c in mock.CALLS if c['retry']]
     assert job.result['repetition_repaired'] and retries
-    assert any('Each point may be said at most twice' in text and 'Fact f' in text and 'b0' in text for text in retries)
+    assert any('Each point may be said at most twice' in text and 'Beats b0' in text and ' repeat ' in text
+               for text in retries)
 
 
 def test_brief_uses_known_visual_cast_for_name_exemption(tproj):
