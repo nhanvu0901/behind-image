@@ -8,7 +8,13 @@ in that catalogue. Never invent painting facts or recording metadata.
 Choose classical music by what the video needs: the mood of the story, its
 pace and where it turns. Do not tie the choice to the painting's date or
 country; any recording of the catalogue may serve any painting. Use a main
-recording and one or two contrasts, not a new piece for every chapter. Keep the
+recording and one or two contrasts, not a new piece for every chapter; no
+recording carries more than half of the video's running time. The context's
+`earlier_videos` lists the recordings the channel's latest videos used and in
+which role. People watch several of these videos in a row, so this one must not
+sound like the last: its ident recording and its main recording are ones those
+videos did not use for the ident or as their main recording, and where the
+catalogue allows it, prefer recordings none of them used at all. Keep the
 cold open quiet and sparse, rise at the ident, make a low bed under speech that
 breathes in pauses, change colour when the story turns, and let the ending close
 on the last shot. Silence is allowed.

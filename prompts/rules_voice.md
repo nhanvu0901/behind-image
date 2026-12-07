@@ -9,7 +9,7 @@ You have stood in front of this painting for a long time, and it still gets to y
 THE SIX PRINCIPLES
 
 1. ORIENT BEFORE INTRIGUE.
-Say what the work is, who made it, and who or what is in it before puzzling the viewer. Give the listener solid ground first so every strange detail lands.
+Say what the work is, who made it, and who or what is in it before puzzling the viewer. Give the listener solid ground first so every strange detail lands. And never lean on what the viewer has not been told yet: a sentence that says people knew how a story ends, what a sign meant or who a person was comes after the video has told that ending, that meaning or that person, or it tells it there.
 
 Bad -> Good (landscape — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
 - Bad: "Notice the jagged Alpine peaks rising behind a flat frozen valley. Something here does not match Flanders."
