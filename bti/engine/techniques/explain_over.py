@@ -973,7 +973,8 @@ def key_layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, proj
             return W / 2 + (x - cx) * z, H / 2 + (y - cy) * z
 
     img = SimpleNamespace(levels=None)
-    if project_dir:
+    multi_outer = len(labels) >= 2 or bool(avoid_regions)
+    if project_dir and not multi_outer:
         try:
             img = ctx.image("picture")
         except (OSError, ValueError, KeyError):
@@ -981,12 +982,13 @@ def key_layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, proj
     view = StillView(img)
     shot = SimpleNamespace(view=lambda t: view)
     ov = {"_t0": 0.0, "_t1": duration,
-          "params": {"labels": labels, "avoid_regions": avoid_regions}}
+          "params": {"labels": labels, "avoid_regions": avoid_regions, "spoken_timing": True}}
     renderer = LabelsKey("KEY-01", ov, shot, ctx)
-    sides = renderer.plan(view)
-    if len(labels) >= 2 or avoid_regions:
+    if multi_outer:
+        sides = {}  # Automatic hairline labels choose a side in the layout itself.
         anchors, object_box, extra = renderer._object_and_avoid(view)
     else:
+        sides = renderer.plan(view)
         anchors = {i: anchor_of(ctx, view, lb["ref"], POINT_R * H)
                    for i, lb in enumerate(renderer.labels)
                    if not isinstance(lb["ref"], str) or lb["ref"] in regions_of(ctx, view)}

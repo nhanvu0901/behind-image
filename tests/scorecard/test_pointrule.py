@@ -22,7 +22,10 @@ def test_person_and_fills_are_accepted_omissions():
     camera = [{"at": {"rel": 0}, "cx": 500, "cy": 500, "zoom": 1}, {"at": {"rel": 1}, "cx": 500, "cy": 500, "zoom": 1}]
     sb = {"shots": [{"id": "s", "start": {"t": 0}, "slots": {"image": {"asset": "main"}}, "params": {"camera": camera}}], "compose_notes": [{"moment": "m1", "region": "A", "reason": "fills"}]}
     metrics = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
-    assert metrics["pointers_asked_vs_drawn"]["ok"]
+    metric = metrics["pointers_asked_vs_drawn"]
+    assert metric["ok"] and metric["value"] == 0
+    assert metric["asked"] == metric["shown_by_camera"] == 1
+    assert metric["drawn"] == 0
 
 
 def test_ring_with_manual_center_must_enclose_requested_box():

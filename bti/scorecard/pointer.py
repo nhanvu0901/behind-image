@@ -119,6 +119,7 @@ def pointer_metrics(sb, visual, timing, picks):
             bad_ring.append({"shot": mark["shot"], "region": mark["region"], "time": mark["time"], "message": "Vòng tròn chưa bao hết vùng được chỉ."})
     off, omitted = [], []
     drawn = 0
+    shown_by_camera = 0
     notes = sb.get("compose_notes") or []
     for req in requests:
         options = [m for m in marks if not m["used"] and m["region"] == req["region"]]
@@ -141,6 +142,8 @@ def pointer_metrics(sb, visual, timing, picks):
             reason = "unknown"
         if reason in ("person", "fills") and current_ladder(req) != reason:
             reason = "unknown"
+        if reason == "fills":
+            shown_by_camera += 1
         omitted.append({**req, "reason": reason, "message": REASONS.get(reason, REASONS["unknown"]), "acceptable": reason in ("person", "fills")})
     for m in marks:
         if not m["used"]:
@@ -151,5 +154,6 @@ def pointer_metrics(sb, visual, timing, picks):
     return [
         {"key": "pointer_not_enclosing", "value": len(bad_ring), "target": 0, "ok": not bad_ring, "items": bad_ring},
         {"key": "pointer_off_word", "value": len(off), "target": 0, "ok": not off, "items": off},
-        {"key": "pointers_asked_vs_drawn", "value": failures, "target": 0, "asked": len(requests), "drawn": drawn, "split": split, "ok": failures == 0, "items": omitted},
+        {"key": "pointers_asked_vs_drawn", "value": failures, "target": 0, "asked": len(requests),
+         "drawn": drawn, "shown_by_camera": shown_by_camera, "split": split, "ok": failures == 0, "items": omitted},
     ]
