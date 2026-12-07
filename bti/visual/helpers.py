@@ -157,11 +157,36 @@ def visible_pair_parts(pair: list[dict], wanted: dict[str, dict]) -> list[tuple[
 OPENING_VIEW_MIN_S = 5.0
 OPENING_REGION_MIN_AREA = 1 / 4  # A figure or group in a crowded painting may cover only a quarter of the image.
 
+CLOSING_VIEW_GUIDANCE = (
+    "Keep one view through the whole closing chapter: frame the subject of the video in the painting, "
+    "using the whole painting only if no narrower view holds it. The first moment may arrive from the previous view "
+    "with a pull or push. After that, keep the same show and use hold. Mark named details on that view."
+)
+
+
+def closing_lines(timing: dict) -> set[str]:
+    """Return the closing chapter's lines, falling back to the last spoken chapter."""
+    beats = timing.get("beats", [])
+    if not beats:
+        return set()
+    closing = next((chapter["id"] for chapter in timing.get("chapters", [])
+                    if chapter.get("role") == "closing" and chapter.get("id")), None)
+    if closing is not None:
+        lines = {beat["id"] for beat in beats if beat.get("chapter") == closing}
+        if lines:
+            return lines
+    last = beats[-1]
+    chapter = last.get("chapter")
+    return {beat["id"] for beat in beats if beat.get("chapter") == chapter} if chapter else {last["id"]}
+
 
 def timing_with_chapter_roles(timing: dict, project) -> dict:
-    """Attach narration roles without changing the persisted timing or its hash."""
-    from bti.script.store import load_narration
+    """Attach chapter roles without changing the persisted timing or its hash."""
+    from bti.script.store import load_narration, load_outline
     narration = load_narration(project)
     roles = {c.id: c.role for c in narration.chapters} if narration else {}
+    outline = load_outline(project)
+    if outline:
+        roles.update({c.id: c.role for c in outline.chapters if c.role == "closing"})
     return {**timing, "chapters": [{**c, **({"role": roles[c.get("id")]} if c.get("id") in roles else {})}
                                     for c in timing.get("chapters", [])]}

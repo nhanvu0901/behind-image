@@ -15,7 +15,7 @@ def no_frame_render(monkeypatch):
 
 def valid_opening(visual):
     visual["moments"][0].update(show={"whole": True}, about=None, say=[])
-    visual["moments"][-1].update(show={"whole": True}, about=None, say=[])          # and the video ends on the whole painting (last_moment_not_whole)
+    visual["moments"][-1].update(show={"whole": True}, about=None, say=[])  # The fixture's last region is a small window.
     return visual
 
 
@@ -28,12 +28,21 @@ def test_compose_action_saves_and_retains_history(tmp_path):
         copyfile(root / name, project / name)
     copyfile(root / "media" / "painting.png", project / "media" / "painting.png")
     vp = project / "visual.json"
-    vp.write_text(json.dumps(valid_opening(json.loads(vp.read_text(encoding="utf-8")))), encoding="utf-8")
+    visual = valid_opening(json.loads(vp.read_text(encoding="utf-8")))
+    visual["moments"][-1].update(show={"region": "VILLAGE_VIEW"}, move="pull", **{"from": "previous"})
+    vp.write_text(json.dumps(visual), encoding="utf-8")
+    pp = project / "picks.json"
+    picks = json.loads(pp.read_text(encoding="utf-8"))
+    painting = picks["assets"][picks["main_asset"]]
+    painting["regions"]["VILLAGE_VIEW"] = {"x": 120, "y": 150, "rx": 85, "ry": 55, "label": "Village and fields"}
+    pp.write_text(json.dumps(picks), encoding="utf-8")
     client = TestClient(create_app(projects_root=tmp_path, engine_module=None, media_module=None, output_root=False))
     result = client.post("/api/projects/demo/storyboard/compose", json={"base_rev": None})
     assert result.status_code == 200, result.text
     first = json.loads((project / "storyboard.json").read_text(encoding="utf-8"))
-    assert first["shots"]
+    last = first["shots"][-1]
+    assert last["slots"]["image"]["region"] == "VILLAGE_VIEW"
+    assert last["params"]["camera"][-1]["zoom"] > min(1920 / painting["width"], 1080 / painting["height"])
     from bti.editor.common import compute_rev
     assert result.json()["rev"] == compute_rev(first)
     assert client.post("/api/projects/demo/storyboard/compose", json={"base_rev": "stale"}).status_code == 409

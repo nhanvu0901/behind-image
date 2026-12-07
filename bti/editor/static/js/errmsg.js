@@ -1124,8 +1124,11 @@ Object.assign(BUILD, { review_mark_missing: (i) => `${fdShot(i.args || {})}: Thi
 
 // worker holdfix: opening painting validation.
 Object.assign(BUILD, { first_moment_not_whole: () => 'Đoạn đầu cần hiện cả bức tranh. Hãy đổi hình của đoạn đầu thành cả bức tranh.' });
-// owner 2026-12-03: the video ends on the whole painting.
-Object.assign(BUILD, { last_moment_not_whole: () => 'Đoạn cuối cần hiện cả bức tranh. Hãy đổi hình của đoạn cuối thành cả bức tranh.' });
+// worker closeview: closing view validation.
+Object.assign(BUILD, {
+  closing_view_changes: () => 'Giữ một góc nhìn bao quát chủ thể của video suốt đoạn kết. Đánh dấu những gì lời dẫn gọi tên ngay trên góc nhìn đó.',
+  closing_view_detail: () => 'Chọn vùng đủ rộng trong tranh để thấy chủ thể của video. Dùng toàn tranh nếu vùng hẹp hơn không bao quát được chủ thể.',
+});
 
 // worker viewfact: source authors' views.
 const VIEWFACT_SENTENCES = {

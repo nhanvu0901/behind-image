@@ -9,25 +9,28 @@ from collections import Counter
 from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S, borrowed_show, cast_member, moment_words, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
+from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, moment_words, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
 from .schema import VALIDATOR
 
 SUBTITLE_MAX_WORDS = 8
+CLOSING_VIEW_FIX = ("Give the whole closing chapter one view: the subject of the video as a whole. "
+                    "Mark the things its sentences name on that view.")
 _YEAR_NUMBER = re.compile(r"(?<!\w)\d{2,}(?!\w)")
 _SOURCE_PARAGRAPH_ID = re.compile(r"^\[[A-Z]+-\d+\]", re.MULTILINE)
 _PICTURE_TEXT_FIELDS = ("caption", "title", "description", "artist", "maker", "year", "date", "period")
 
 
-def _opening_region_too_small(region: dict, asset: dict) -> bool:
+def _region_area_share(region: dict, asset: dict) -> float | None:
     if "box" in region:      # A new region in out/regions.json is already in fractions of the painting.
-        box, _ = clean_box(region["box"], "opening region")
+        box, _ = clean_box(region["box"], "region")
     else:
         box = region_to_box(region, asset.get("width"), asset.get("height"))
         if box is None:
             from bti.engine.viewchecks import region_point_box
             point = region_point_box(region)
-            return bool(point and point[:2] == point[2:] and not region.get("rx"))
-    return bool(box and (box[2] - box[0]) * (box[3] - box[1]) < OPENING_REGION_MIN_AREA)
+            if point and point[:2] == point[2:] and not region.get("rx"):
+                return 0.0
+    return (box[2] - box[0]) * (box[3] - box[1]) if box else None
 
 
 def _tokens(text):
@@ -137,6 +140,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     region_repeat_max = (style.get("quality") or {}).get("region_repeat_max", load_targets(style_id)["region_repeat_max"]) if isinstance(style, dict) else load_targets(style_id)["region_repeat_max"]
     floor_s = float(cfg["shot_min_s"])
     label_max_words = int(cfg.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
+    closing_min_area = float(cfg.get("closing_region_min_area", DEFAULT_STYLE["compose"]["closing_region_min_area"]))
     def issue(rule, moment, message, path=None, subject=None, level="error", **extra):
         row = {"rule": rule, "moment": moment, "message": message}
         if path is not None:
@@ -178,6 +182,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     words = timing.get("words", [])
     beats = {b.get("id"): b for b in timing.get("beats", [])}
     cold_ids = {c.get("id") for c in timing.get("chapters", []) if c.get("role") == "cold_open"}
+    closing_line_ids = closing_lines(timing)
+    closing_shows = []
     cursor = 0
     regions = Counter()
     intros = set()
@@ -256,7 +262,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     for items in groups.values():
         if main in assets:
             from bti.media.contentbox import box_of
-            for item, kept in zip(items, keep_view_runs(items, assets[main], box_of(assets[main]), members)):
+            for item, kept in zip(items, keep_view_runs(items, assets[main], box_of(assets[main]), members,
+                                                       closing_line_ids=closing_line_ids)):
                 kept_view[item["id"]] = kept
         runs = []
         for item in items:
@@ -311,10 +318,30 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V9", mid, f"{mid}: show the whole painting in the first moment.",
                   code="first_moment_not_whole", args={"moment": mid},
                   fix="Show the whole painting in the first moment.")
-        if index == len(doc["moments"]) - 1 and show.get("whole") is not True:      # owner 2026-12-03: the video ends on the whole painting
-            issue("V9", mid, f"{mid}: show the whole painting in the last moment.",
-                  code="last_moment_not_whole", args={"moment": mid},
-                  fix="End the video on the whole painting: give the last moment the whole view; when its sentence names a detail, point at it there.")
+        in_closing = m["line"] in closing_line_ids
+        if in_closing:
+            move = m.get("move")
+            if closing_shows:
+                changes_view = show != closing_shows[0] or move != "hold"
+            else:
+                changes_view = move != "hold" and (move not in ("pull", "push") or m.get("from") != "previous")
+            if changes_view:
+                issue("V9", mid, f"{mid}: the closing chapter changes view or moves again. {CLOSING_VIEW_FIX}",
+                      code="closing_view_changes", args={"moment": mid}, fix=CLOSING_VIEW_FIX)
+            if show not in closing_shows:
+                closing_shows.append(show)
+                region = show.get("region")
+                if region is not None:
+                    area = _region_area_share(main_regions[region], main_picture) if region in main_regions else None
+                    detail = area is not None and area + 1e-9 < closing_min_area
+                else:
+                    detail = show.get("whole") is not True
+                if detail:
+                    fix = ("Frame the video’s subject in a wider region of the painting. "
+                           "Use the whole painting if no narrower view holds the subject.")
+                    issue("V9", mid, f"{mid}: the closing view must be the whole painting or a region covering "
+                          f"at least {closing_min_area:.0%} of it. {fix}", code="closing_view_detail",
+                          args={"moment": mid, "region": region}, fix=fix)
         if picks is not None:
             refs = [show, *show.get('pair', [])]
             refs += [ref['else'] for ref in list(refs) if 'else' in ref]
@@ -323,7 +350,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     issue('V3', mid, f"{mid}: show an existing painting region or pool picture.")
             if valid and beat and beat.get("chapter") in cold_ids:
                 for region in dict.fromkeys(ref.get("region") for ref in refs):
-                    if region in main_regions and _opening_region_too_small(main_regions[region], main_picture):
+                    area = _region_area_share(main_regions[region], main_picture) if region in main_regions else None
+                    if area is not None and area < OPENING_REGION_MIN_AREA:
                         fix = "Phần mở đầu chỉ dùng toàn tranh, cả nhóm người hoặc trọn một nhân vật; chỉ vật nhỏ bằng `point` trong khung rộng."
                         issue("V9", mid, f"{mid}: region {region} is too small for an opening view. {fix}",
                               code="opening_close_view", args={"moment": mid, "region": region}, fix=fix)
@@ -366,7 +394,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     regions[show["region"]] += 1
             elif previous_show != show:
                 regions[show["region"]] += 1   # without the painting, only equal neighbours are one view
-        if "whole" in show and 0 < index < len(doc["moments"]) - 1:      # the first and the last moment are the whole painting by rule
+        if "whole" in show and index > 0 and not in_closing:
             issue("V9", mid, f"{mid}: whole painting view; verify it serves the narration.", level="review")
         if "map" in show and show["map"].get("picture") and show["map"]["picture"] not in assets:
             issue("V11", mid, f"{mid}: map picture must exist in the pool.")

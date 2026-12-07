@@ -927,6 +927,8 @@ or budgets more than 90 words (`cold_open_budget`). A side fact stops automatic 
 The visual plan's V9 check reports `opening_close_view` when a cold-open view uses a main-painting region covering less than one quarter of the image area.
 The planner receives the error in its repair round and can use the whole painting, the group, or a whole figure, with `point` for a small detail in that wider view.
 
+The closing chapter uses one view of the subject throughout. V9 reports `closing_view_changes` when the view changes or the camera moves after the first closing moment. The first closing moment can hold or arrive from the previous view with a pull or push. V9 reports `closing_view_detail` for views outside the main painting and for a region below the style's `compose.closing_region_min_area` (10% in GAE). Use the whole painting when no narrower view holds the subject. The validator uses the closing role and falls back to the last narration line's chapter.
+
 ## 12. The video's title (`title.generate`, `title.set`)
 
 The video's title is the line the channel-name beat shows under the channel's name. After the narration is approved an agent reads it and writes the title by a written skill (`skills/title/TASK.template.md`, the task the agent itself reads; `skills/title/SKILL.md` is the operator's document, `bti doc title`). The project's document is `projects/<pid>/title.json` (schema `bti.title/1`; never edited by hand). It has no gate: nobody approves a title.

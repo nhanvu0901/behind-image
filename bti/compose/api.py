@@ -43,21 +43,23 @@ def compose_project(project: Path, body: dict | None = None, *, visual_edit: tup
         if "base_rev" in body and body["base_rev"] != (compute_rev(current) if current else None):
             raise ApiError(409, "storyboard revision changed", code="stale_revision")
         from bti.visual import check
-        from bti.visual.workspace import project_evidence, project_validation_inputs
+        from bti.visual.helpers import closing_lines
+        from bti.visual.workspace import project_validation_inputs
+        validation = project_validation_inputs(project, timing)
         if visual_edit is None:
-            visual_issues = check.validate(visual, timing, picks, **project_evidence(project))
+            visual_issues = check.validate(visual, picks=picks, **validation)
         else:
             from bti.visual import edit, store
             saved_rev, before, ids, input_picks = visual_edit
             if store.revision(visual) != saved_rev:
                 raise ApiError(409, "Kịch bản hình đã thay đổi.", code="stale_revision")
-            visual_issues = edit.validate_edit(before, visual, ids, input_picks=input_picks, picks=picks,
-                                               **project_validation_inputs(project, timing))
+            visual_issues = edit.validate_edit(before, visual, ids, input_picks=input_picks, picks=picks, **validation)
         errors = check.blocking_issues(visual_issues)
         if errors:
             raise ApiError(422, "Kịch bản hình còn lỗi. Hãy xem và sửa danh sách lỗi.", code="validation_failed", issues=errors)
         style = (current or {}).get("style", "gae")
-        doc, notes = compose(visual, timing, picks, {"id": style}, current, project_dir=project)
+        doc, notes = compose(visual, timing, picks, {"id": style}, current, project_dir=project,
+                             closing_line_ids=closing_lines(validation["timing"]))
         doc["project"], doc["timing"] = pid, "timing.json"
         if (project / "audio" / "mix.m4a").is_file():
             doc["audio"] = "audio/mix.m4a"
