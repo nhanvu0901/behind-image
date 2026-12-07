@@ -132,3 +132,10 @@ def test_narration_line_and_reader_warnings_do_not_stop_the_run():
     verdict, stopping, tolerated = checks.vet("narration", [{"level": "warning", "code": c} for c in codes])
     assert verdict == "ok" and stopping == []
     assert set(checks.tally(tolerated)) == codes
+
+
+def test_plain_viewer_and_duplicate_fact_warnings_are_tolerated():
+    for gate, codes in {"outline": ("facts_overlap",), "narration": ("hard_words", "reader_lost")}.items():
+        verdict = checks.vet(gate, [{"level": "warning", "code": code, "message": "m"} for code in codes])
+        assert verdict[0] == "ok"
+        assert checks.tally(verdict[2]) == dict.fromkeys(codes, 1)

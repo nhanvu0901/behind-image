@@ -24,7 +24,6 @@ from .validate import (blocking, markup_in, outline_gate, outro_issues, repetiti
                        voice_issues)
 
 PER_CALL_TIMEOUT = 300.0
-MAX_READER_REWRITES = 3
 log = logging.getLogger("bti.script")
 
 # THE length rule of the narration job: the budget of a chapter is a guide with a window (`prompting.word_range`: limits.BUDGET_WINDOW under or over it;
@@ -236,7 +235,7 @@ def _read_as_viewer(job: Job, pdir: Path, spec: dict, narr: Narration) -> dict:
     try:
         p = build_prompt("reader", pdir, narration=narr)
         text = call_model(spec, p["system"], p["user"], job)
-        answer = reader.parse_reader(text, {c.id for c in narr.chapters}, sum(len(c.beats) for c in narr.chapters))
+        answer = reader.parse_reader(text, narr)
     except Exception as e:      # The optional reader must never fail the narration.
         if job.cancel.is_set():
             raise JobError("cancelled", "cancelled") from e
@@ -437,14 +436,10 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
     if "answer" in review:
         targets = reader.rewrite_notes(review["answer"], narr, outline)
         reviewed_rev = review["rev"]
-        attempted = 0
+        # The limit is one request per chapter: rewrite_notes already merges its findings.
         for cid, message in targets.items():
-            if job.stopped or narr.rev() != reviewed_rev or attempted == MAX_READER_REWRITES:
+            if job.stopped or narr.rev() != reviewed_rev:
                 break
-            chapter = narr.chapter(cid)
-            if any(b.locked for b in chapter.beats):
-                continue
-            attempted += 1
             try:
                 rev = repair_chapter(cid, message, viewer=True)
             except (DocumentCorrupt, OSError, JobError) as e:
@@ -457,8 +452,9 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
                 reviewed_rev = rev
                 reader_repaired.append(cid)
                 job.result = result_of(rev)
-        if reader_repaired and not job.stopped and complete(narr):
+        if reader_repaired and not job.stopped and narr.rev() == reviewed_rev and complete(narr):
             review = _read_as_viewer(job, pdir, spec, narr)
+            review["rewritten"] = reader_repaired
 
     with script_lock(pdir):
         if job.stopped:

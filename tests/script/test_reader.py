@@ -25,20 +25,24 @@ def test_reader_prompt_shows_numbered_spoken_text_only(tproj):
 def test_reader_parser_takes_first_object_and_filters_unknown_ids():
     from bti.script.reader import parse_reader
 
+    n = make_narration(sizes=(20, 20), per_chapter=1)
+    n.chapters[0].beats[0].text = "They handed out Leaflets and a prayer book."
     data = dict(question="What is it?", answer="A mirror.", follows="no", missing="A reflection",
                 chapters=[{"id": "c02", "adds": "nothing"}, {"id": "c09", "adds": "unknown"}],
-                lost=[0, 2, 3, True, "1", 2], unexplained=["The frame", 9])
-    answer = parse_reader("Before {broken} ```json\n" + json.dumps(data) + "\n``` After {}", {"c02"}, 2)
+                lost=[0, 2, 3, True, "1", 2], unexplained=["The frame", 9],
+                words=[" Leaflets ", "LEAFLETS", "prayer book", "leaflet", "booklet", 2, ""])
+    answer = parse_reader("Before {broken} ```json\n" + json.dumps(data) + "\n``` After {}", n)
     assert answer == dict(question="What is it?", answer="A mirror.", follows=False, missing="A reflection",
-                          chapters={"c02": "nothing"}, lost=[2, 1], unexplained=["The frame"])
-    assert parse_reader('{"follows": true}', {"c02"}, 2)["chapters"] == {}
+                          chapters={"c02": "nothing"}, lost=[2, 1], unexplained=["The frame"],
+                          words=["Leaflets", "prayer book"])
+    assert parse_reader('{"follows": true}', n)["chapters"] == {}
 
 
 def test_reader_parser_rejects_broken_json():
     from bti.script.reader import parse_reader
 
     with pytest.raises(ValueError):
-        parse_reader("I could not answer. {", {"c02"}, 2)
+        parse_reader("I could not answer. {", make_narration())
 
 
 def test_reader_does_not_warn_when_cold_open_and_closing_add_nothing():
@@ -80,6 +84,7 @@ def test_reader_rewrites_one_chapter_and_keeps_the_second_answer(approved):
     _, pdir = approved
     n = store.load_narration(pdir)
     o = store.load_outline(pdir)
+    assert n.reader_review["rewritten"] == ["c03"]
     issues = {i["code"]: i for i in validate_narration(n, o) if i["code"].startswith("reader_")}
     assert issues["reader_question"]["args"]["answer"] == "Two figures."
     assert issues["reader_chapter_adds_nothing"]["chapter"] == "c04"
@@ -91,7 +96,7 @@ def test_reader_rewrites_one_chapter_and_keeps_the_second_answer(approved):
     assert not any(i["code"].startswith("reader_") for i in validate_narration(store.load_narration(pdir), o))
 
 
-def test_reader_caps_rewrites_at_three_in_outline_order(approved, monkeypatch):
+def test_reader_rewrites_all_lost_body_chapters_in_outline_order(approved, monkeypatch):
     first = {"question": "What is it?", "follows": "yes",
              "chapters": [{"id": cid, "adds": "nothing"} for cid in ("c05", "c04", "c03")]}
     # Flag the first beat of every chapter, including the cold open.
@@ -107,10 +112,15 @@ def test_reader_caps_rewrites_at_three_in_outline_order(approved, monkeypatch):
     assert job.state == "done", job.error
     assert len(_reader_calls()) == 2
     calls = _rewrite_calls()
-    assert [t.split("Chapters to write now: ")[1].splitlines()[0] for t in calls] == ["c02", "c03", "c04"]
+    assert [t.split("Chapters to write now: ")[1].splitlines()[0] for t in calls] == ["c02", "c03", "c04", "c05", "c06"]
     assert 'At the paragraph that begins "' in calls[0]
     assert "they said that it told them nothing the answer needs." in calls[1]
     assert "they could not tell why they were being told this." in calls[1]
+    assert "Keep every fact marked step or other, the budget and the voice rules" in calls[1]
+    assert "Keep every fact of the chapter's FACTS line" not in calls[1]
+    assert (" If the paragraph they were lost at rests on a fact marked ground, aside or background that this chapter "
+            "does not need there, say that fact as a short clause inside the sentence that uses it, or leave it out of "
+            "this chapter. Every fact marked step or other stays.") in calls[1]
 
 
 @pytest.mark.parametrize("fail", ["call", "parse"])
@@ -160,3 +170,88 @@ def test_reader_feedback_never_overwrites_a_concurrent_owner_edit(approved, monk
     assert current.chapter("c03").beats[0].text == first_text
     assert "reader" not in job.result
     assert not any(i["code"].startswith("reader_") for i in validate_narration(current, store.load_outline(pdir)))
+
+
+def test_word_notes_reach_every_chapter_and_merge_with_other_findings():
+    from script_helpers import make_outline
+
+    n = make_narration(sizes=(20, 20, 20), per_chapter=1)
+    o = make_outline()
+    n.chapters.append(store.NChapter("c04", "outro", beats=[store.Beat("b0004", "Did you see the leaflets?")]))
+    o.chapters.append(store.OChapter("c04", "outro"))
+    for chapter in n.chapters[:3]:
+        chapter.beats[0].text = "The leaflets have arrived."
+    answer = reader.parse_reader(json.dumps({"words": ["leaflets"], "lost": [2]}), n)
+    notes = reader.rewrite_notes(answer, n, o)
+    note = ("A listener whose English is at an upper-intermediate level (B2, about IELTS 6.5) did not understand "
+            "these words at first hearing: leaflets. Say the same things with everyday words in their place. "
+            "When a thing has no everyday name, keep its name and say in the same sentence what it is. "
+            "Change only the sentences that hold these words; keep every fact, the order of the sentences, "
+            "the budget and the voice rules.")
+    assert notes["c01"] == note + " Keep the first sentence's names, the question and the bridge."
+    assert notes["c03"] == note
+    assert notes["c04"] == note + " Keep its one ask."
+    assert note in notes["c02"] and "At the paragraph that begins" in notes["c02"]
+    n.reader_review = {"rev": n.rev(), "answer": answer}
+    warning, = [i for i in reader.review_issues(n) if i["code"] == "hard_words"]
+    assert warning == {"level": "warning", "code": "hard_words", "word": "leaflets",
+                       "chapter": "c01", "beat": "b0001",
+                       "message": "The first-time viewer did not understand 'leaflets'."}
+
+
+def test_word_findings_are_capped_after_filtering():
+    n = make_narration(sizes=(20,), per_chapter=1)
+    words = [f"word{i}" for i in range(23)]
+    n.chapters[0].beats[0].text = " ".join(words)
+    assert reader.parse_reader(json.dumps({"words": ["absent", *words]}), n)["words"] == words[:20]
+
+
+def test_word_only_rewrites_use_a_second_read_of_the_cold_open_and_outro(approved, monkeypatch):
+    original = mock._mock_script
+    prompts = []
+
+    def respond(user, retry, cut=False):
+        text = original(user, retry, cut)
+        if "Chapters to write now: c01" in user:
+            if "A listener whose English" not in user:
+                text = text.replace("does this painting actually show?", "do these wall leaflets show?")
+            else:
+                prompts.append(user)
+        if "Chapters to write now: c07" in user:
+            if "A listener whose English" in user:
+                prompts.append(user)
+            text = text.replace("that quiet room", "that labyrinth").replace("saw this room", "saw this labyrinth")
+        return text
+
+    monkeypatch.setattr(mock, "_mock_script", respond)
+    mock.set_reader_canned(['{"words":["leaflets","labyrinth"]}', '{"words":["leaflets","labyrinth"]}'])
+    try:
+        job = _read_job(approved)
+    finally:
+        mock.set_reader_canned([])
+    assert job.state == "done", job.error
+    assert len(_reader_calls()) == 2
+    assert len(prompts) == 2
+    assert "Keep the first sentence's names, the question and the bridge." in prompts[0]
+    assert "Keep its one ask." in prompts[1]
+    assert job.result["reader_repaired"] == ["c01", "c07"]
+    warnings = [i for i in job.result["issues"] if i["code"] == "hard_words"]
+    assert [(i["chapter"], i["word"]) for i in warnings] == [("c07", "labyrinth")]
+
+
+@pytest.mark.parametrize("mark", ["ground", "aside", "background", "step", "other"])
+def test_missing_fact_severity_uses_only_current_viewer_rewrite(mark):
+    from script_helpers import make_outline
+
+    o = make_outline()
+    o.facts[1].does = mark
+    n = make_narration()
+    n.reader_review = {"rev": n.rev(), "rewritten": ["c02"]}
+    issues = validate_narration(n, o)
+    missing, = [i for i in issues if i.get("fact") == "f02" and i["code"] in {"fact_untold", "fact_left_out_for_viewer"}]
+    if mark in {"ground", "aside", "background"}:
+        assert (missing["code"], missing["level"]) == ("fact_left_out_for_viewer", "info")
+    else:
+        assert (missing["code"], missing["level"]) == ("fact_untold", "warning")
+    n.chapters[1].beats[0].text += " The owner changed it."
+    assert any(i["code"] == "fact_untold" and i.get("fact") == "f02" for i in validate_narration(n, o))

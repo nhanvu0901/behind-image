@@ -20,7 +20,9 @@ import urllib.request
 from pathlib import Path
 
 from bti.media.http import USER_AGENT
+from bti.textfold import norm
 from . import library
+from .describe import recording_description, work_description
 
 API = "https://commons.wikimedia.org/w/api.php"
 HEADERS = {"User-Agent": USER_AGENT}
@@ -52,9 +54,20 @@ def licence(meta):
 
 def seed_plan():
     data = json.loads(Path(__file__).with_name("seeds.json").read_text(encoding="utf-8"))
-    return [{"period": period, "composed": entry["composed"], "forces": entry["forces"],
-             "composer": composer, "title": title, "query": composer + " " + title}
-            for period, entry in data.items() for composer, title in entry["works"]]
+    seeds = []
+    for category, entry in data.items():
+        for work in entry["works"]:
+            if isinstance(work, dict):
+                composer, title = work["composer"], work["title"]
+                seed = {**work, "category": category, "query": composer + " " + title}
+                description = work_description(composer, title)
+                seed["forces"] = description[1]["forces"] if description else "unknown"
+            else:
+                composer, title = work
+                seed = {"period": category, "composed": entry["composed"], "forces": entry["forces"],
+                        "composer": composer, "title": title, "query": composer + " " + title}
+            seeds.append(seed)
+    return seeds
 
 
 def build_record(seed, ident, filename, meta, source, duration, loudness):
@@ -83,6 +96,14 @@ def build_record(seed, ident, filename, meta, source, duration, loudness):
             "source": source, "credit": credit}
     if performer:
         record["performer"] = performer
+    description = recording_description(record)
+    planned = work_description(composer, seed["title"])
+    if description:
+        record.update(description[1])
+    elif planned:
+        record.update(forces=planned[1]["forces"], character=planned[1]["character"])
+    else:
+        record["character"] = record["forces"] or "unknown"
     return record
 
 
@@ -101,13 +122,21 @@ def candidates(seed):
 
 
 def _matches(page, seed):
-    # The Commons search engine may return unrelated works. Require the composer's surname and
-    # every significant title word in the file name; uncertain candidates remain for manual review.
-    name = _plain(page.get("title", "")).casefold()
-    surname = seed["composer"].split()[-1].casefold()
-    words = [x for x in re.findall(r"[^\W_]+", seed["title"].casefold()) if len(x) > 3 or x.isdigit()]
-    name_words = set(re.findall(r"[^\W_]+", name))
-    return surname in name_words and bool(words) and all(w in name_words for w in words)
+    # Require the composer's surname and a recognized title or every significant title word.
+    name = _plain(page.get("title", ""))
+    composer_words = norm(seed["composer"]).split()
+    if not composer_words:
+        return False
+    surname = composer_words[-1]
+    name_words = set(norm(name).split())
+    if surname not in name_words:
+        return False
+    planned = work_description(seed["composer"], seed["title"])
+    actual = work_description(seed["composer"], name)
+    if planned and actual:
+        return planned[0] == actual[0]
+    words = [x for x in norm(seed["title"]).split() if len(x) > 3 or x.isdigit()]
+    return bool(words) and all(w in name_words for w in words)
 
 
 def _download(url, destination, limit):
@@ -192,21 +221,24 @@ def _category_page(category, continuation):
         time.sleep(delay)
 
 
-def _save_state(root, state):
+def _save_state(path, state):
     from bti.script.store import write_json_atomic
-    write_json_atomic(root / "fetch-state.json", state)
+    write_json_atomic(path, state)
 
 
-def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_total_bytes=500*1024*1024):
+def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_total_bytes=500*1024*1024, variety=False):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     rows = library.read(root)
     known = {r.get("source") for r in rows}
     entries = categories if categories is not None else CATEGORIES
     entries = [(entry, "", "", "unknown") if isinstance(entry, str) else tuple(entry) for entry in entries]
-    state_path = root / "fetch-state.json"
+    state_path = root / ("fetch-variety-state.json" if variety else "fetch-state.json")
     if state_path.exists():
         state = json.loads(state_path.read_text(encoding="utf-8"))
+    elif variety:
+        state = {"queue": [{"seed": seed} for seed in seed_plan() if seed.get("category") == "variety"],
+                 "pending": [], "bytes": 0}
     else:
         state = {"queue": [{"category": c, "composer": composer, "period": period, "forces": forces,
                             "continue": {}, "depth": 0} for c, composer, period, forces in entries],
@@ -214,19 +246,38 @@ def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_to
     # Checkpoints can outlive the catalogue's category descriptions.
     category_forces = {category: forces for category, _, _, forces in entries}
     for item in [*state["queue"], *state["pending"]]:
-        if item["category"] in category_forces:
+        if item.get("category") in category_forces:
             item["forces"] = category_forces[item["category"]]
+    known_works = set()
+    if variety:
+        for row in rows:
+            if row.get("license") in ("CC0", "Public domain") and (found := recording_description(row)):
+                known_works.add(found[0])
     added = downloads = 0
     max_downloads = max_downloads if max_downloads is not None else limit * 5
     while (state["queue"] or state["pending"]) and added < limit and downloads < max_downloads:
         if not state["pending"]:
             item = state["queue"][0]
+            if variety:
+                seed = item["seed"]
+                found = work_description(seed["composer"], seed["title"])
+                print("work: " + seed["query"], flush=True)
+                try:
+                    pages = [] if found and found[0] in known_works else _retry(lambda: candidates(seed))
+                except (OSError, ValueError) as exc:
+                    print("search failed: %s" % exc, flush=True)
+                    _save_state(state_path, state)
+                    break
+                state["pending"] = [{"page": page, "seed": seed} for page in pages if _matches(page, seed)]
+                state["queue"].pop(0)
+                _save_state(state_path, state)
+                continue
             print("category: " + item["category"], flush=True)
             try:
                 result = _category_page(item["category"], item["continue"])
             except (OSError, ValueError) as exc:
                 print("category failed: %s" % exc, flush=True)
-                _save_state(root, state)
+                _save_state(state_path, state)
                 break
             time.sleep(1)
             pages = result.get("query", {}).get("pages", [])
@@ -242,9 +293,11 @@ def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_to
                 item["continue"] = continuation
             else:
                 state["queue"].pop(0)
-            _save_state(root, state)
+            _save_state(state_path, state)
             continue
         pending = state["pending"][0]
+        seed = pending.get("seed")
+        work = work_description(seed["composer"], seed["title"]) if seed else None
         page = pending["page"]
         info = (page.get("imageinfo") or [{}])[0]
         meta = info.get("extmetadata") or {}
@@ -253,7 +306,8 @@ def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_to
         size = info.get("size", max_bytes + 1)
         mime = info.get("mime", "")
         if (not ok or not (mime.startswith("audio/") or mime == "application/ogg") or
-            not isinstance(size, int) or size > max_bytes or not source.startswith("https://commons.wikimedia.org/") or source in known):
+            not isinstance(size, int) or size > max_bytes or not source.startswith("https://commons.wikimedia.org/") or source in known or
+            (work and work[0] in known_works)):
             print("skipped %s: %s" % (title, reason if not ok else "known, not audio, missing source, or too large"), flush=True)
         elif state["bytes"] + size > max_total_bytes:
             print("download byte limit reached; checkpoint saved", flush=True)
@@ -272,14 +326,16 @@ def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_to
                         converted = Path(f.name)
                     downloads += 1
                     state["bytes"] += size
-                    _save_state(root, state)
+                    _save_state(state_path, state)
                     _retry(lambda: _download(info.get("url", ""), raw, max_bytes))
                     time.sleep(5)
                     duration, loudness = _convert(raw, converted)
-                    composer = _plain(_value(meta, "Composer")) or pending["composer"]
-                    seed = {"title": title, "composer": composer, "composed": "", "period": pending["period"], "forces": pending["forces"]}
+                    if seed is None:
+                        composer = _plain(_value(meta, "Composer")) or pending["composer"]
+                        seed = {"title": title, "composer": composer, "composed": "",
+                                "period": pending["period"], "forces": pending["forces"]}
                     record = build_record(seed, ident, filename, meta, source, duration, loudness)
-                    record["category"] = pending["category"]
+                    record["category"] = pending.get("category") or seed.get("category")
                     converted.replace(dest)
                     try:
                         library.write(rows + [record], root)
@@ -288,6 +344,8 @@ def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_to
                         raise
                     rows.append(record)
                     known.add(source)
+                    if work:
+                        known_works.add(work[0])
                     added += 1
                     print("added %s (%s, %.1f LUFS)" % (title, reason, loudness), flush=True)
                 except (OSError, ValueError, subprocess.CalledProcessError) as exc:
@@ -298,7 +356,7 @@ def fetch(limit, root, max_bytes, max_downloads=None, *, categories=None, max_to
                     if converted is not None:
                         converted.unlink(missing_ok=True)
         state["pending"].pop(0)
-        _save_state(root, state)
+        _save_state(state_path, state)
     print("added %d recording(s); downloaded %.1f MB" % (added, state["bytes"] / 1024**2), flush=True)
     return added
 
@@ -310,10 +368,12 @@ def main(argv=None):
     parser.add_argument("--max-mb", type=int, default=20)
     parser.add_argument("--max-downloads", type=int, default=None)
     parser.add_argument("--max-total-mb", type=int, default=500)
+    parser.add_argument("--variety", action="store_true", help="search for the works in the variety seed list")
     args = parser.parse_args(argv)
     if args.limit < 1 or args.max_mb < 1 or args.max_total_mb < 1 or (args.max_downloads is not None and args.max_downloads < 1):
         parser.error("limits must be positive")
-    fetch(args.limit, args.directory or library.directory(), args.max_mb * 1024 * 1024, args.max_downloads, max_total_bytes=args.max_total_mb * 1024 * 1024)
+    fetch(args.limit, args.directory or library.directory(), args.max_mb * 1024 * 1024, args.max_downloads,
+          max_total_bytes=args.max_total_mb * 1024 * 1024, variety=args.variety)
 
 
 if __name__ == "__main__":

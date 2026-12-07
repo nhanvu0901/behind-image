@@ -92,3 +92,40 @@ def test_outro_music_landmarks_and_quiet_fade():
     filters = _build_filters([("ending.wav", ending)], [-18], 46)
     assert "-6*clip((t-12.5000)/0.5,0,1)" in filters
     assert "afade=t=out:st=25.000000:d=1.000000" in filters
+
+
+@pytest.mark.parametrize("role, limit, error", [("ident", 45, "ident_repeats"), ("bed", 180, "main_repeats"),
+                                                ("ending", 180, "main_repeats")])
+def test_music_variety_needs_an_available_alternative(role, limit, error):
+    earlier = [{"ident": "one", "main": "one"}]
+    doc = {"cues": [cue(role=role, start={"t": 0})]}
+    rows = {"one": {"duration": 180}, "two": {"duration": limit - 1}}
+    assert validate(doc, rows, Timing({}), 10, earlier_videos=earlier)
+    rows["two"]["duration"] = limit
+    with pytest.raises(MusicError) as exc:
+        validate(doc, rows, Timing({}), 10, earlier_videos=earlier)
+    assert exc.value.code == error
+    assert validate(doc, rows, Timing({}), 10)  # saved and hand-placed documents still load
+    rows["two"]["hidden"] = True
+    assert validate(doc, rows, Timing({}), 10, earlier_videos=earlier)
+
+
+def test_variety_checks_main_across_bed_and_ending_and_checks_total_coverage():
+    rows = {key: {"duration": 180} for key in ("one", "two", "three")}
+    doc = {"cues": [cue(start={"t": 0}, end={"t": 20}),
+                    cue(recording="two", start={"t": 20}, end={"t": 55}),
+                    cue(role="ending", start={"t": 55}, end={"t": 72})]}
+    with pytest.raises(MusicError) as exc:
+        validate(doc, rows, Timing({}), 80, earlier_videos=[{"main": "one"}])
+    assert exc.value.code == "main_repeats"
+    doc["cues"].append(cue(role="swell", start={"t": 72}, end={"t": 76}))
+    assert validate(doc, rows, Timing({}), 80)
+    with pytest.raises(MusicError) as exc:
+        validate(doc, rows, Timing({}), 80, earlier_videos=[])
+    assert exc.value.code == "recording_over_half"
+
+
+def test_same_recording_crossfade_counts_once_toward_half():
+    doc = {"cues": [cue(start={"t": 0}, end={"t": 5}),
+                    cue(start={"t": 4}, end={"t": 8})]}
+    assert validate(doc, {"one": {"duration": 80}}, Timing({}), 16, earlier_videos=[])

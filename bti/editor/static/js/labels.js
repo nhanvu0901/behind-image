@@ -1595,3 +1595,9 @@ Object.assign(CODE, {
   closing_last_not_view: 'Đoạn kết chưa khép lại bằng nhận định',
   hard_words: 'Có từ tiếng Anh khó',
 });
+
+// worker plain
+Object.assign(CODE, {
+  facts_overlap: 'Hai dữ kiện nói trùng',
+  fact_left_out_for_viewer: 'Dữ kiện được lược sau lượt đọc thử',
+});

@@ -6,6 +6,7 @@ import re
 
 from .store import Narration, Outline
 
+MAX_WORDS = 20
 SYSTEM = ("You watch documentary videos about paintings as an ordinary first-time viewer. "
           "You know nothing about the painting beyond what the narration tells you. "
           "You judge plainly, and you answer with one JSON object and nothing else.")
@@ -46,9 +47,34 @@ def _items(value) -> list:
     return value if isinstance(value, list) else []
 
 
-def parse_reader(text: str, chapter_ids, beat_count: int) -> dict:
+def word_findings(words, narration: Narration):
+    """Map each reported word or phrase to the first matching beat of each chapter."""
+    beats = list(numbered_beats(narration))
+    findings = {}
+    seen = set()
+    for value in _items(words):
+        word = _text(value)
+        key = " ".join(word.casefold().split())
+        if not key or key in seen or not any(c.isalnum() for c in key):
+            continue
+        seen.add(key)
+        pattern = r"\s+".join(re.escape(part) for part in key.split())
+        match = re.compile(r"(?<!\w)" + pattern + r"(?!\w)")
+        chapters = {}
+        for _, (chapter, beat) in beats:
+            if chapter.id not in chapters and match.search(beat.text.casefold()):
+                chapters[chapter.id] = beat.id
+        if chapters:
+            findings[word] = chapters
+            if len(findings) == MAX_WORDS:
+                break
+    return findings
+
+
+def parse_reader(text: str, narration: Narration) -> dict:
     data = _first_object(text)
-    known = set(chapter_ids)
+    known = {chapter.id for chapter in narration.chapters}
+    beat_count = sum(len(chapter.beats) for chapter in narration.chapters)
     chapters = {}
     for row in _items(data.get("chapters")):
         if isinstance(row, dict) and (cid := _text(row.get("id"))) in known:
@@ -63,7 +89,8 @@ def parse_reader(text: str, chapter_ids, beat_count: int) -> dict:
     return {"question": _text(data.get("question")), "answer": _text(data.get("answer")),
             "follows": follows is True or _text(follows).lower() == "yes", "missing": _text(data.get("missing")),
             "chapters": chapters, "lost": lost,
-            "unexplained": [s for value in _items(data.get("unexplained")) if (s := _text(value))]}
+            "unexplained": [s for value in _items(data.get("unexplained")) if (s := _text(value))],
+            "words": list(word_findings(data.get("words"), narration))}
 
 
 def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[str, str]:
@@ -72,29 +99,62 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
     for number, (chapter, beat) in numbered_beats(narration):
         if number in lost:
             first_lost.setdefault(chapter.id, " ".join(beat.text.split()[:8]))
+    words_by_chapter = {}
+    for word, locations in word_findings(answer.get("words"), narration).items():
+        for chapter in locations:
+            words_by_chapter.setdefault(chapter, []).append(word)
     notes = {}
     for chapter in outline.chapters:
         finding = []
+        parts = []
+        has_lost = chapter.role not in ("cold_open", "outro") and chapter.id in first_lost
         if chapter.role == "chapter" and answer["chapters"].get(chapter.id, "").lower() == "nothing":
             finding.append("Of this chapter they said that it told them nothing the answer needs.")
-        if chapter.role not in ("cold_open", "outro") and chapter.id in first_lost:
+        if has_lost:
             finding.append(f'At the paragraph that begins "{first_lost[chapter.id]}" they could not tell why they were being told this.')
         if finding:
-            notes[chapter.id] = (
+            keep = ("every fact marked step or other, the budget and the voice rules" if has_lost
+                    else "every fact of the chapter's FACTS line, its budget and the voice rules")
+            parts.append(
                 f"A first-time viewer read the whole narration without the outline. They took the video's question to be: {answer['question']} "
                 + " ".join(finding)
                 + " Write this chapter again so that it is a step toward the answer: build it on its facts marked step or other, tell for each "
-                  "the human fact that makes it bear on the question, and keep any aside to a sentence or two in the middle. Keep every fact "
-                  "of the chapter's FACTS line, its budget and the voice rules, and do not announce the reasoning."
+                  f"the human fact that makes it bear on the question, and keep any aside to a sentence or two in the middle. Keep {keep}, "
+                  "and do not announce the reasoning."
             )
+        if chapter.id in words_by_chapter:
+            words = ", ".join(words_by_chapter[chapter.id])
+            note = (
+                "A listener whose English is at an upper-intermediate level (B2, about IELTS 6.5) did not understand these words at first hearing: "
+                f"{words}. Say the same things with everyday words in their place. When a thing has no everyday name, keep its name and say in the "
+                "same sentence what it is. Change only the sentences that hold these words; keep every fact, the order of the sentences, the budget "
+                "and the voice rules."
+            )
+            if chapter.role == "cold_open":
+                note += " Keep the first sentence's names, the question and the bridge."
+            elif chapter.role == "outro":
+                note += " Keep its one ask."
+            parts.append(note)
+        if has_lost:
+            parts.append(
+                "If the paragraph they were lost at rests on a fact marked ground, aside or background that this chapter does not need there, "
+                "say that fact as a short clause inside the sentence that uses it, or leave it out of this chapter. Every fact marked step or other stays."
+            )
+        if parts:
+            notes[chapter.id] = " ".join(parts)
     return notes
+
+
+def current_review(narration: Narration) -> dict:
+    review = narration.reader_review
+    return review if review and review.get("rev") == narration.rev() else {}
 
 
 def review_issues(narration: Narration) -> list[dict]:
     from .validate import issue
 
-    review = narration.reader_review
-    if not review or review.get("rev") != narration.rev():
+    review = current_review(narration)
+    if not review:
         return []
     if review.get("skipped"):
         return [issue("info", "reader_skipped", "The first-time viewer check could not be completed.")]
@@ -123,4 +183,8 @@ def review_issues(narration: Narration) -> list[dict]:
     if unexplained:
         out.append(issue("info", "reader_unexplained", f"The first-time viewer wanted to know more about: {', '.join(unexplained)}.",
                          args={"unexplained": unexplained}))
+    for word, locations in word_findings(answer.get("words"), narration).items():
+        chapter = next(iter(locations))
+        out.append(issue("warning", "hard_words", f"The first-time viewer did not understand {word!r}.",
+                         chapter=chapter, beat=locations[chapter], word=word))
     return out
