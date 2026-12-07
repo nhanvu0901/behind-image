@@ -34,6 +34,7 @@ from .brief import PARA_ID_RE, render_brief
 from .limits import ENDING_MAX_WORDS, ENDING_MIN_WORDS
 from .stats import count_words
 from .store import DocumentCorrupt, now_iso, read_object, write_json_atomic
+from .. import textfold
 
 SCHEMA = "bti.ending_card/1"
 ROLE = "ending_card"                  # the agent role, and the step of config/agent_choices.json (default agent: Sonnet 5.5 High)
@@ -465,7 +466,7 @@ _STOP = set("a an the of in on at to for by with and or but is are was were be b
 
 
 def _words(s: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9']+", (s or "").lower()) if w not in _STOP and len(w) > 2}
+    return {w for w in textfold.words_no_possessive(s) if w not in _STOP and len(w) > 2}
 
 
 def match_entry(card: dict | None, thesis: str) -> tuple[dict | None, float]:

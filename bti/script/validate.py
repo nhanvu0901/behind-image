@@ -313,7 +313,7 @@ def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline 
     """Compare distinct beats in order, using whole sentences for a closing turn back."""
     beats = [(c.id, b) for c in n.chapters for b in c.beats]
     turn_backs = _closing_turn_backs(n, outline)
-    tokens = textfold.tokens
+    tokens = textfold.words_no_possessive
     painting = (brief or {}).get("painting", {})
     names = [painting.get("title", "") or n.title, painting.get("artist", "")]
     for person in (brief or {}).get("cast", []):

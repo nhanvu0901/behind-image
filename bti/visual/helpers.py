@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from bti import textfold
+
 
 PERSON_MIN_REGION_COVERAGE = 1 / 4  # Small details inside a figure's rectangle can belong to the background.
 
@@ -80,13 +82,14 @@ def thing_repeated_later(member: dict, line: str, timing: dict) -> bool:
         return False
     later = set(chapters[chapters.index(current) + 1:])
     words = timing.get('words', [])
-    names = [n for n in [member.get('name', ''), *(member.get('also') or [])] if n]
+    name_toks = [t for n in [member.get('name', ''), *(member.get('also') or [])] if n and (t := textfold.words_no_possessive(n))]
     for beat in beats:
         if beat.get('chapter') not in later:
             continue
         spoken = ' '.join(w.get('w', '') for w in words[beat.get('w0', 0):beat.get('w1', 0)])
-        for name in names:
-            if re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', spoken, re.IGNORECASE):
+        have = textfold.words_no_possessive(spoken)
+        for nt in name_toks:
+            if any(have[i:i + len(nt)] == nt for i in range(len(have) - len(nt) + 1)):
                 return True
     return False
 

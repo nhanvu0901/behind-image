@@ -104,3 +104,13 @@ def test_brief_uses_known_visual_cast_for_name_exemption(tproj):
     from bti.script.brief import build_brief
     (tproj / 'visual.json').write_text(json.dumps({'cast': [{'name': 'Giovanni di Arnolfini', 'also': []}]}), encoding='utf-8')
     assert build_brief(tproj)['cast'][0]['name'] == 'Giovanni di Arnolfini'
+
+
+def test_possessive_painting_and_artist_names_stay_exempt_from_same_word_returns():
+    from bti.script.validate import repetition_issues
+    n = make_narration(per_chapter=1)
+    n.chapters = n.chapters[:2]
+    n.chapters[0].beats[0].text = "Rembrandt van Rijn's Belshazzar’s Feast."
+    n.chapters[1].beats[0].text = "Rembrandt van Rijn’s Belshazzar's Feast."
+    brief = {'painting': {'title': 'Belshazzar’s Feast', 'artist': 'Rembrandt van Rijn'}, 'cast': []}
+    assert not [i for i in repetition_issues(n, brief) if i['code'] == 'return_same_words']

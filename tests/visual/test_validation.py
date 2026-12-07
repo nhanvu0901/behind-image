@@ -575,3 +575,31 @@ def test_name_subtitle_years_use_outline_source_paragraphs():
     assert issue['fix'] == 'take the years from inputs/sources.md or the fact table, or leave the second line empty'
     member['sub'] += ' then'
     assert any('8 words' in i['message'] for i in validate(doc, timing(), sources=evidence))
+
+
+def test_visual_checks_match_possessive_and_curly_apostrophe_names():
+    doc = valid()
+    doc['cast'][0].update(kind='thing', name='Belshazzar’s goblet', strip=True, shown_by=[{'region': 'RIVER'}])
+    doc['moments'][0].update(show={'region': 'RIVER'}, w0=0, w1=4, say=[{'intro': 'river', 'word': 0}])
+    spoken = {
+        'chapters': [{'id': 'c1'}, {'id': 'c2'}],
+        'beats': [
+            {'id': 'b1', 'chapter': 'c1', 'w0': 0, 'w1': 4},
+            {'id': 'b2', 'chapter': 'c2', 'w0': 4, 'w1': 8},
+        ],
+        'words': [
+            {'w': "Belshazzar's", 's': 0.0, 'e': 0.8},
+            {'w': 'goblet', 's': 0.8, 'e': 1.6},
+            {'w': 'tips', 's': 1.6, 'e': 2.4},
+            {'w': 'over.', 's': 2.4, 'e': 3.5},
+            {'w': 'Later', 's': 3.6, 'e': 4.2},
+            {'w': "Belshazzar's", 's': 4.2, 'e': 5.0},
+            {'w': 'goblet', 's': 5.0, 'e': 5.8},
+            {'w': 'falls.', 's': 5.8, 'e': 6.8},
+        ],
+    }
+    doc['moments'].append({
+        'id': 'm2', 'line': 'b2', 'w0': 4, 'w1': 8,
+        'show': {'region': 'RIVER'}, 'about': 'river', 'move': 'hold', 'say': [], 'why': 'follows goblet',
+    })
+    assert not [i for i in validate(doc, spoken) if i['rule'] in ('V5', 'V6') and i.get('level') != 'review']

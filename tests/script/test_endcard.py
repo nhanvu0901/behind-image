@@ -651,3 +651,16 @@ def test_three_question_card_without_material_is_readable_but_replaced(painted):
     j = outline_job(painted)
     assert j.state == "done", j.error
     assert len(EC.current(painted, brief)["questions"]) == 2
+
+
+def test_match_entry_normalizes_possessives_and_curly_apostrophes():
+    card = {
+        "questions": [
+            {"question": "Why does Belshazzar’s hand freeze before Rembrandt’s wall?"},
+            {"question": "Who commissioned the banquet table?"},
+        ]
+    }
+    entry, score = EC.match_entry(card, "Why does Belshazzar's hand freeze before Rembrandt's wall?")
+    assert entry is card["questions"][0] and score == 1.0
+    entry2, score2 = EC.match_entry(card, "Why does Belshazzar freeze before Rembrandt on this wall?")
+    assert entry2 is card["questions"][0] and score2 >= 0.75
