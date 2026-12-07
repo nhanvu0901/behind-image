@@ -17,6 +17,17 @@ def test_valid_cue_resolves_word_anchor():
     assert result[0]["end"] == 5
 
 
+@pytest.mark.parametrize("flags", [{"calm": False}, {}, {"calm": "true"}, {"calm": True, "hidden": True}])
+def test_automatic_document_requires_visible_calm_recording(flags):
+    doc = {"cues": [cue(start={"t": 0})]}
+    rows = {"one": {"duration": 180, **flags}}
+    with pytest.raises(MusicError) as exc:
+        validate(doc, rows, Timing({}), 10, earlier_videos=[])
+    assert exc.value.code == "recording_not_calm"
+    assert exc.value.field == "cues[0]"
+    assert validate(doc, rows, Timing({}), 10)
+
+
 @pytest.mark.parametrize("change", [
     {"recording": "unknown"}, {"end": {"t": 12}}, {"offset": 58},
     {"level": "invalid"}, {"fade_in": -1}, {"role": "bad"},
@@ -99,9 +110,12 @@ def test_outro_music_landmarks_and_quiet_fade():
 def test_music_variety_needs_an_available_alternative(role, limit, error):
     earlier = [{"ident": "one", "main": "one"}]
     doc = {"cues": [cue(role=role, start={"t": 0})]}
-    rows = {"one": {"duration": 180}, "two": {"duration": limit - 1}}
+    rows = {"one": {"duration": 180, "calm": True}, "two": {"duration": limit - 1, "calm": True}}
     assert validate(doc, rows, Timing({}), 10, earlier_videos=earlier)
     rows["two"]["duration"] = limit
+    rows["two"]["calm"] = False
+    assert validate(doc, rows, Timing({}), 10, earlier_videos=earlier)
+    rows["two"]["calm"] = True
     with pytest.raises(MusicError) as exc:
         validate(doc, rows, Timing({}), 10, earlier_videos=earlier)
     assert exc.value.code == error
@@ -111,7 +125,7 @@ def test_music_variety_needs_an_available_alternative(role, limit, error):
 
 
 def test_variety_checks_main_across_bed_and_ending_and_checks_total_coverage():
-    rows = {key: {"duration": 180} for key in ("one", "two", "three")}
+    rows = {key: {"duration": 180, "calm": True} for key in ("one", "two", "three")}
     doc = {"cues": [cue(start={"t": 0}, end={"t": 20}),
                     cue(recording="two", start={"t": 20}, end={"t": 55}),
                     cue(role="ending", start={"t": 55}, end={"t": 72})]}
@@ -128,4 +142,4 @@ def test_variety_checks_main_across_bed_and_ending_and_checks_total_coverage():
 def test_same_recording_crossfade_counts_once_toward_half():
     doc = {"cues": [cue(start={"t": 0}, end={"t": 5}),
                     cue(start={"t": 4}, end={"t": 8})]}
-    assert validate(doc, {"one": {"duration": 80}}, Timing({}), 16, earlier_videos=[])
+    assert validate(doc, {"one": {"duration": 80, "calm": True}}, Timing({}), 16, earlier_videos=[])

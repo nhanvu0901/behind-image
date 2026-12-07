@@ -9,6 +9,11 @@ import tempfile
 from pathlib import Path
 
 
+# Owner: "Nhạc không dâng".
+ROLE_DB = dict.fromkeys(("bed", "swell", "ident", "ending"), -20)
+LEVEL_DB = {"soft": -3, "normal": 0, "strong": 0}
+
+
 def mix_command(ffmpeg, voice, cues, out, duration):
     """Return a cancellable worker command; its plan is stored alongside the output."""
     if not cues:
@@ -122,9 +127,7 @@ def render(plan):
                 _level_bed(ffmpeg, path, cue, bed_path)
                 path, cue = str(bed_path), {**cue, "offset": 0}
             recording, _ = _measure(ffmpeg, path, cue["offset"], cue["end"]-cue["start"])
-            role = {"bed": -20, "swell": -8, "ident": -8, "ending": -12}[cue["role"]]
-            step = {"soft": -3, "normal": 0, "strong": 3}[cue["level"]]
-            levels.append(voice_loudness + role + step - recording)
+            levels.append(voice_loudness + ROLE_DB[cue["role"]] + LEVEL_DB[cue["level"]] - recording)
             prepared.append((path, cue))
         cues = prepared
         for suffix in (".wav", ".filter"):

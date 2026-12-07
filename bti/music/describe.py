@@ -12,6 +12,12 @@ from bti.textfold import norm
 from . import library
 
 
+_KEYBOARDS = {"keyboard", "harpsichord", "piano"}
+_EXCLUDED_FORCES = {"bassoon", "brass", "choir", "choral", "clarinet", "flute", "oboe", "organ",
+                    "saxophone", "trombone", "trumpet", "tuba", "vocal", "voice", "wind", "winds", "woodwinds"}
+_ORCHESTRAL = {"orchestra", "orchestral", "orchestrated", "orchestration"}
+
+
 @lru_cache(maxsize=1)
 def _works():
     table = json.loads(Path(__file__).with_name("characters.json").read_text(encoding="utf-8"))
@@ -56,7 +62,10 @@ def recording_description(row):
             forces = "piano"
         elif row.get("forces") in {"harpsichord", "piano"}:
             forces = row["forces"]
-    return key, {"forces": forces, "character": details["character"]}
+    # A recognizable work title can also name an arrangement with other forces.
+    calm = (details["calm"] and not (title & _EXCLUDED_FORCES) and
+            not (forces in _KEYBOARDS and title & _ORCHESTRAL))
+    return key, {"forces": forces, "character": details["character"], "calm": calm}
 
 
 def _duration(row):
@@ -74,6 +83,7 @@ def describe(directory):
             row.update(fields)
         else:
             key = norm(row.get("composer")), norm(row.get("title"))
+            row["calm"] = False
         if all(key):
             groups[key].append(row)
     for group in groups.values():
@@ -82,7 +92,7 @@ def describe(directory):
         licensed = [row for row in group if row.get("license") in {"CC0", "Public domain"}]
         if not licensed:
             continue
-        winner = max(licensed, key=_duration)
+        winner = max(licensed, key=lambda row: (row.get("calm") is True, _duration(row)))
         winner.pop("hidden", None)
         for row in group:
             if row is not winner:
@@ -90,6 +100,8 @@ def describe(directory):
     changed = []
     for old, new in zip(before, rows):
         fields = [key for key in ("character", "forces", "hidden") if old.get(key) != new.get(key)]
+        if old.get("calm") is not new["calm"]:
+            fields.append("calm")
         if fields:
             details = ", ".join(f"{key}={new.get(key, False)!r}" for key in fields)
             changed.append(f"{new['id']} {new.get('title', '')}: {details}")
