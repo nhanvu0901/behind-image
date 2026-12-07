@@ -220,3 +220,29 @@ def test_warning_long_sentence_and_median_summary():
     assert "Median sentence length" in med_iss[0]["message"]
 
 
+
+
+def test_outline_reports_the_shared_birth_statement():
+    from bti.script.store import Fact, Outline
+
+    outline = Outline(facts=[
+        Fact("f02", "Rembrandt van Rijn, born in Leiden in 1606 and trained in Leiden..."),
+        Fact("f27", "When Rembrandt was born in Leiden in 1606, the war had all but stopped"),
+    ])
+    overlap, = [i for i in validate.validate_outline(outline) if i["code"] == "facts_overlap"]
+    assert overlap["level"] == "warning"
+    assert overlap["facts"] == ["f02", "f27"]
+    assert "f02" in overlap["message"] and "f27" in overlap["message"]
+    assert "born in leiden in 1606" in overlap["message"]
+
+
+@pytest.mark.parametrize("shared,painting", [
+    ("it was so that they", {}),
+    ("Juan de la Cruz y García", {}),
+    ("the return of the prodigal son", {"title": "The Return of the Prodigal Son"}),
+])
+def test_outline_ignores_names_titles_and_stop_words(shared, painting):
+    from bti.script.store import Fact, Outline
+
+    outline = Outline(facts=[Fact("f01", f"First {shared} walked left."), Fact("f02", f"Then {shared} came back.")])
+    assert "facts_overlap" not in codes(validate.validate_outline(outline, {"painting": painting}))

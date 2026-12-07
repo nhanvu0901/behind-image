@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from itertools import combinations, groupby
 from pathlib import Path
 
-from . import cold_open, earlier_lines, reader, sourcenames, vocabulary
+from . import cold_open, earlier_lines, reader, sourcenames
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
 from .limits import (
     ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS,
@@ -121,6 +122,59 @@ def _narration_line_issues(n: Narration, outline: Outline) -> list[dict]:
     return out
 
 
+_FACT_STOP_WORDS = earlier_lines.STOP_WORDS | {"it", "he", "him", "them", "youre", "im", "hers", "ours", "theirs", "yours"}
+_NAME_PARTICLES = cold_open._PARTICLES | {"al", "bin", "dos", "du", "e", "ibn", "le", "of", "y"}
+
+
+def _name_runs(claim: str):
+    """Find name-like sequences in prose for people beyond the painting's known artist."""
+    tokens = re.findall(r"[^\W\d_]\.(?=\s)|[^\W\d_]+(?:[’'-][^\W\d_]+)*|\S", claim)
+
+    def capitalized(token):
+        return token[0].isupper() and (not token.isupper() or token.endswith("."))
+
+    for is_name, group in groupby(tokens, key=lambda w: capitalized(w) or w in _NAME_PARTICLES or w in {"&", "-"}):
+        if is_name:
+            run = list(group)
+            names = [i for i, token in enumerate(run) if capitalized(token)]
+            if len(names) > 1:
+                yield tuple(earlier_lines.words(" ".join(run[names[0]:names[-1] + 1])))
+
+
+def _inside_name(run, names):
+    length = len(run)
+    return any(run == name[i:i + length] for name in names for i in range(len(name) - length + 1))
+
+
+def _fact_overlaps(outline: Outline, painting: dict):
+    """Find the longest substantive shared run for each pair of claims."""
+    size = 5
+    facts = [(fact.id, tuple(earlier_lines.words(fact.claim)), set(_name_runs(fact.claim))) for fact in outline.facts]
+    known = {tuple(earlier_lines.words(painting.get(key))) for key in ("artist", "title")}
+    for (first, a, names_a), (second, b, names_b) in combinations(facts, 2):
+        if len(a) < size or len(b) < size or first == second:
+            continue
+        positions = {}
+        for j in range(len(b) - size + 1):
+            positions.setdefault(b[j:j + size], []).append(j)
+        best = ()
+        for i in range(len(a) - size + 1):
+            for j in positions.get(a[i:i + size], ()):
+                if i and j and a[i - 1] == b[j - 1]:
+                    continue  # this run already started at the preceding word
+                length = size
+                while i + length < len(a) and j + length < len(b) and a[i + length] == b[j + length]:
+                    length += 1
+                run = a[i:i + length]
+                if length <= len(best) or all(w in _FACT_STOP_WORDS for w in run):
+                    continue
+                if _inside_name(run, known) or (_inside_name(run, names_a) and _inside_name(run, names_b)):
+                    continue
+                best = run
+        if best:
+            yield first, second, " ".join(best)
+
+
 def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = None) -> list[dict]:
     """`card` (worker endcard): the painting's ending card current for these sources (bti/script/endcard.py), for the warning `closing_on_do_not_use`."""
     out: list[dict] = []
@@ -179,6 +233,9 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
     fids = [f.id for f in o.facts]
     if len(set(fids)) != len(fids):
         out.append(issue("error", "duplicate_fact", "Two facts share an id."))
+    for first, second, words in _fact_overlaps(o, (brief or {}).get("painting") or {}):
+        out.append(issue("warning", "facts_overlap", f"Facts {first} and {second} share the words {words!r}.",
+                         facts=[first, second], words=words))
     known_f = set(fids)
     views = {f.id for f in o.facts if f.certainty == "view"}
     if not views:
@@ -580,8 +637,6 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
         lo, hi = word_range(outline, oc)
         if not lo <= ch["words"] <= hi:
             out.append(issue("warning", "chapter_off_budget", f"Chapter {ch['id']} {ch['title']} has {ch['words']} words; its budget is {ch['budget']} (outside {lo} to {hi}).", chapter=ch["id"]))
-    for word, chapter, beat in vocabulary.hard_words(n, opening, brief):
-        out.append(issue("warning", "hard_words", f"Replace {word!r} with a more common word.", chapter=chapter, beat=beat, word=word))
     if co["present"]:
         out.extend(_bridge_issues(co, outline, brief, history))
         cid = co["chapter"]
@@ -704,15 +759,21 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
                 if NON_CONCLUSION_RE.search(s):
                     add('i_concludes_nothing', c, b, s, 'Make the narrator’s I say something that reaches a conclusion.')
     if outline is not None:
-        claims = {f.id: f.claim for f in outline.facts}
+        facts = {f.id: f for f in outline.facts}
+        rewritten = reader.current_review(n).get("rewritten")
+        if not isinstance(rewritten, list):
+            rewritten = []
         for chapter in outline.chapters:
             narrated = n.chapter(chapter.id)
             if chapter.role == 'closing' or not narrated or not narrated.beats:
                 continue                        # the closing's view is checked by closing_last_not_view below
             cited = {fid for b in narrated.beats for fid in b.facts}
-            for fid in dict.fromkeys(f for f in chapter.facts if f not in cited and f in claims):
-                claim = claims[fid]
-                if fid in views:
+            for fid in dict.fromkeys(f for f in chapter.facts if f not in cited and f in facts):
+                claim = facts[fid].claim
+                if chapter.id in rewritten and facts[fid].does in {"ground", *OFF_LINE_MARKS}:
+                    out.append(issue("info", "fact_left_out_for_viewer",
+                                     f"{chapter.id}: the first-time viewer's rewrite left out fact {fid}.", fact=fid, chapter=chapter.id))
+                elif fid in views:
                     out.append(issue('warning', 'view_unused', f'{chapter.id}: view {fid} is listed for this chapter but no beat says it. Say it there once, in one sentence, as the opinion it is and at its author\'s own distance: "{claim}"', fact=fid, chapter=chapter.id))
                 else:
                     out.append(issue('warning', 'fact_untold', f'{chapter.id}: fact {fid} is listed for this chapter but no beat cites it. Tell it there, the thing together with what it is or meant, or cite it in the beat that already tells it: "{claim}"', fact=fid, chapter=chapter.id))
@@ -720,7 +781,8 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
         c = n.chapter(closing.id) if closing else None
         kept = [fid for fid in closing.facts if fid in views] if closing else []
         if kept and c and c.beats and not set(kept).intersection(c.beats[-1].facts):
-            fid, claim = kept[0], claims.get(kept[0], '')
+            fid = kept[0]
+            claim = facts[fid].claim
             out.append(issue('warning', 'closing_last_not_view', f'{c.id}: the close must end on the view kept for it ({fid}). Make it the last sentence, in a beat that cites it, and put nothing after it: "{claim}"', chapter=c.id, beat=c.beats[-1].id, fact=fid))
     # Match only the explicit forms; leave sentence-to-fact certainty mapping alone,
     # since a beat can contain multiple sentences and multiple cited facts.

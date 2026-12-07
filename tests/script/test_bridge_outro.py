@@ -1,6 +1,6 @@
 import pytest
 
-from bti.script import cold_open, parse, prompting, store, validate, vocabulary
+from bti.script import cold_open, parse, prompting, store, validate
 
 
 def opening(text):
@@ -139,50 +139,6 @@ def test_history_is_shared_by_prompts_and_repeat_warnings(tmp_path):
     assert not {"bridge_repeats", "outro_repeats"} & checks(n, project_dir=project).keys()
 
 
-def test_hard_words_include_locations_and_skip_names_quotes_and_inflections():
-    n = store.Narration(chapters=[
-        opening("The hunters saw Aldebar. Why did they leave? Let's scrutinize the mirror behind the two hunters."),
-        store.NChapter("c02", "closing", beats=[store.Beat("b0002", 'The panel showed "pulchritudinous" trunks and faded 1642.')]),
-        store.NChapter("c03", "outro", beats=[store.Beat(
-            "b0003", "If you want more walks through paintings like Xanthippe, subscribe and stay with us."
-        )]),
-    ])
-    result = [i for i in validate.validate_narration(n, None, brief={
-        "painting": {"title": "Xanthippe"}, "sources": [],
-    }) if i["code"] == "hard_words"]
-    assert [(i["beat"], i["word"]) for i in result] == [("b0001", "scrutinize")]
-
-
-def test_hard_words_distinguish_common_b2_words():
-    common = "frightened nickname drowned forgave starving wicked mocked insult shrinks vanish bribe courtroom".split()
-    difficult = "leprosy harassed pamphlets obedience captive reign martyrs defiant".split()
-    text = ", ".join(common + difficult) + "."
-    n = store.Narration(chapters=[
-        store.NChapter("c01", "outro", beats=[store.Beat("b0001", text)]),
-    ])
-    flagged = {i["word"] for i in validate.validate_narration(n, None) if i["code"] == "hard_words"}
-    assert flagged.isdisjoint(common), sorted(flagged.intersection(common))
-    assert flagged == set(difficult)
-
-
-def test_hard_words_checks_base_forms_and_both_compound_parts(monkeypatch):
-    monkeypatch.setattr(vocabulary, "common_words", lambda: frozenset({
-        "forgive", "freeze", "drown", "stop", "hope", "try", "study", "thin", "wide",
-        "happy", "simple", "court", "room", "nick", "name", "up", "hill",
-    }))
-    n = store.Narration(chapters=[
-        store.NChapter("c01", "outro", beats=[store.Beat(
-            "b0001",
-            "Forgave, froze, drowned, stopped, hoped, tries, studied, thinner, widest, "
-            "happily, simply, courtrooms, nickname, courtroom, uphill, nicknimbus, nimbusroom.",
-        )]),
-    ])
-    assert vocabulary.hard_words(n, None, None) == [
-        ("nicknimbus", "c01", "b0001"),
-        ("nimbusroom", "c01", "b0001"),
-    ]
-
-
 def test_outro_structure_checks_both_documents():
     close = store.OChapter("c02", "closing", "Close", word_budget=35)
     outro = store.OChapter("c03", "outro", "At the door", card=True, word_budget=29, facts=["f01"])
@@ -199,22 +155,6 @@ def test_outro_structure_checks_both_documents():
     assert "outro_sentences" in checks(n)
     n.chapters[-1].role = "chapter"
     assert "outro_role" in checks(n, outline)
-
-
-def test_hard_word_density_is_strict_and_outro_words_are_always_checked():
-    text = "The quiet room holds the light for us to see. " * 11
-    body = store.NChapter("c01", "chapter", beats=[store.Beat("b0001", text + "The picture is ineffable.")])
-    n = store.Narration(chapters=[body])
-    assert "hard_words" not in checks(n)
-    body.beats[0].text += " The picture is ineffable."
-    hard = [i for i in validate.validate_narration(n, None) if i["code"] == "hard_words"]
-    assert [(i["word"], i["beat"]) for i in hard] == [("ineffable", "b0001")]
-    body.beats[0].text = text
-    n.chapters.extend([
-        store.NChapter("c02", "closing", beats=[store.Beat("b0002", "The room is still.")]),
-        store.NChapter("c03", "outro", beats=[store.Beat("b0003", "Does that ineffable look stay with you when you leave the room? Tell me below.")]),
-    ])
-    assert checks(n)["hard_words"]["beat"] == "b0003"
 
 
 def test_repetition_ignores_all_stop_word_runs_and_keeps_the_newest_opening():

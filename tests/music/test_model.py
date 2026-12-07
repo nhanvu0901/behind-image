@@ -54,7 +54,8 @@ def test_agent_writes_valid_music_and_receives_timed_inputs(tmp_path, monkeypatc
     (project / "project.json").write_text(json.dumps({"title": "Landscape", "artist": "Painter", "year": "1850", "place": "France"}))
     lib = tmp_path / "music"
     lib.mkdir()
-    (lib / "library.json").write_text(json.dumps([{"id": "one", "duration": 60, "title": "Piece", "forces": "solo piano"}]))
+    (lib / "library.json").write_text(json.dumps([{"id": "one", "duration": 60, "title": "Piece", "forces": "solo piano"},
+                                                 {"id": "two", "duration": 180}]))
     monkeypatch.setattr(library, "directory", lambda: lib)
     resolved = SimpleNamespace(model="mock", public=lambda: {"id": "fake", "model": "mock"})
     monkeypatch.setattr(draft, "_resolve", lambda p, role, model: resolved)
@@ -97,6 +98,18 @@ def test_agent_writes_valid_music_and_receives_timed_inputs(tmp_path, monkeypatc
     with pytest.raises(PartError) as exc:
         job.start("p", project, manager=Manager())
     assert exc.value.code == "stale_revision"
+    assert store.read(project)["cues"] == [cue]
+
+    # Another project may finish its music between the check and the atomic save.
+    (project / "storyboard.json").write_text(json.dumps({"end": {"t": 10}, "shots": []}))
+    def new_history_session(root, **kwargs):
+        result = fake_session(root, **kwargs)
+        monkeypatch.setattr(job.inputs, "earlier_videos", lambda *_: [{"main": "one"}])
+        return result
+    monkeypatch.setattr(session, "run_session", new_history_session)
+    with pytest.raises(PartError) as exc:
+        job.start("p", project, manager=Manager())
+    assert exc.value.code == "main_repeats"
     assert store.read(project)["cues"] == [cue]
 
 
@@ -151,3 +164,54 @@ def test_state_lists_music_actions_only_with_storyboard_and_marks_busy(tmp_path,
     ctx.agent_busy = lambda kind: True
     assert "no_running_job" in state.b_music_auto(ctx)["needs"]
     assert {"music.auto", "music.set", "music.clear"}.issubset(state.SPEC)
+
+
+def test_recent_music_context_skips_damage_and_keeps_hidden_history(tmp_path, monkeypatch):
+    import os
+    from bti.music.inputs import load
+
+    library_path = tmp_path / "library"
+    rows = [{"id": "one", "title": "Hidden Piece", "duration": 210, "hidden": True},
+            {"id": "two", "title": "Other Piece", "duration": 60}]
+    library.write(rows, library_path)
+    monkeypatch.setattr(library, "directory", lambda: library_path)
+    root = tmp_path / "projects"
+    for i in range(7):
+        project = root / str(i)
+        project.mkdir(parents=True)
+        (project / "project.json").write_text(json.dumps({"title": f"Painting {i}"}))
+        (project / "storyboard.json").write_text(json.dumps({"end": {"t": 120}, "shots": []}))
+        (project / "timing.json").write_text(json.dumps({"words": [{"w": "here", "s": 4}], "chapters": []}) if i != 5 else "{")
+        base = {"offset": 0, "level": "normal", "fade_in": 0, "fade_out": 0, "why": "Music."}
+        cues = [{**base, "recording": "two", "role": "ident", "start": {"w": 0, "text": "here"}, "end": {"t": 8}},
+                {**base, "recording": "one", "role": "bed", "start": {"t": 9}, "end": {"t": 49}},
+                {**base, "recording": "one", "role": "ending", "start": {"t": 100}, "end": {"end": True}}]
+        path = project / "music.json"
+        path.write_text(json.dumps({"cues": cues}) if i != 4 else '{"cues":"damaged"}')
+        os.utime(path, (100 + i, 100 + i))
+    data = load(root / "6")
+    assert list(data["library"]) == ["two"]
+    history = data["earlier_videos"]
+    assert [video["project"] for video in history] == ["3", "2", "1"]
+    assert history[0] == {"project": "3", "title": "Painting 3", "ident": "two", "main": "one",
+                          "recordings": [{"recording": "two", "title": "Other Piece", "role": "ident", "seconds": 4.0},
+                                         {"recording": "one", "title": "Hidden Piece", "role": "bed", "seconds": 40.0},
+                                         {"recording": "one", "title": "Hidden Piece", "role": "ending", "seconds": 20.0}]}
+    assert set(load(root / "6", need_library=False)["library"]) == {"one", "two"}
+
+
+def test_task_check_prints_variety_error_code(tmp_path):
+    from bti.music.helper import run_check
+
+    (tmp_path / "inputs").mkdir()
+    (tmp_path / "out").mkdir()
+    context = {"library": {"one": {"duration": 60}, "two": {"duration": 180}}, "timing": {}, "duration": 12,
+               "landmarks": {}, "earlier_videos": [{"ident": "one", "main": "one"}]}
+    base = {"recording": "one", "offset": 0, "level": "normal", "fade_in": 0, "fade_out": 0, "why": "Music."}
+    saved = {"cues": [{**base, "start": {"t": 0}, "end": {"t": 5}, "role": "ident"},
+                      {**base, "start": {"t": 5}, "end": {"t": 7}, "role": "bed"}]}
+    (tmp_path / "inputs" / "context.json").write_text(json.dumps(context))
+    (tmp_path / "out" / "music.json").write_text(json.dumps(saved))
+    report = run_check(tmp_path)
+    assert not report.ok and report.value is None
+    assert report.errors == ["ident_repeats", "main_repeats", "recording_over_half"]

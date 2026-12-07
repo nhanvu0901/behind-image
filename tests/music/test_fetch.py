@@ -181,3 +181,75 @@ def test_resume_uses_current_category_character_metadata(tmp_path, monkeypatch):
     monkeypatch.setattr(fetch.time, "sleep", lambda _: None)
     assert fetch.fetch(1, tmp_path, 100, categories=[("Category:Test", "", "", "unknown")]) == 1
     assert library.read(tmp_path)[0]["forces"] == "unknown"
+
+
+def test_describe_keeps_the_longest_licensed_version_and_finds_current_catalogue_works(tmp_path):
+    from bti.music import describe, library
+
+    rows = [
+        {"id": "first", "title": "Bach, J S - Goldberg Variations, BWV988 - 01. Aria (Shelley Katz)",
+         "composer": "Johann Sebastian Bach", "duration": 292, "license": "Public domain"},
+        {"id": "second", "title": "Bach, J S - Goldberg Variations, BWV988 - 32. Aria Da Capo (Shelley Katz)",
+         "composer": "Johann Sebastian Bach", "duration": 340, "license": "CC0"},
+        {"id": "third", "title": "Bach.Aria.Goldberg-Variationen.WerckmeisterIII.Harpsichord",
+         "composer": "Johann Sebastian Bach", "duration": 600},
+        {"id": "fourth", "title": "Antonin Dvorak - symphony no. 9 in e minor 'from the new world', op. 95 - ii. largo",
+         "composer": "", "duration": 694, "license": "Public domain"},
+    ]
+    library.write(rows, tmp_path)
+    assert describe.describe(tmp_path)
+    first, second, third, fourth = library.read(tmp_path)
+    assert first["hidden"] is True and "hidden" not in second
+    assert third["hidden"] is True and third["forces"] == "harpsichord"
+    assert fourth["forces"] == "orchestra" and "cor anglais" in fourth["character"]
+    assert describe.describe(tmp_path) == []
+
+
+def test_every_seed_has_a_character():
+    from bti.music.describe import work_description
+
+    missing = [(seed["composer"], seed["title"]) for seed in seed_plan()
+               if work_description(seed["composer"], seed["title"]) is None]
+    assert missing == []
+    variety = [seed for seed in seed_plan() if seed.get("category") == "variety"]
+    assert 35 <= len(variety) <= 45
+
+
+def test_describe_hides_exact_unknown_duplicates_without_guessing_their_character(tmp_path):
+    from bti.music import describe, library
+
+    rows = [{"id": "one", "composer": "Unknown Composer", "title": "Untitled Work", "duration": 80, "license": "CC0"},
+            {"id": "two", "composer": "Unknown Composer", "title": "Untitled Work!", "duration": 90, "license": "CC0"}]
+    library.write(rows, tmp_path)
+    describe.describe(tmp_path)
+    first, second = library.read(tmp_path)
+    assert first["hidden"] is True and "hidden" not in second
+    assert all("character" not in row for row in (first, second))
+
+
+def test_fetch_uses_description_of_the_downloaded_work():
+    seed = {"title": "Moonlight sonata adagio", "composer": "Ludwig van Beethoven", "composed": "", "period": "classical", "forces": "unknown"}
+    source = "https://commons.wikimedia.org/wiki/File:Beethoven_Piano_Sonata_No._14_Mvt._1.ogg"
+    row = build_record(seed, "one", "one.opus", metadata("CC0"), source, 315, -24)
+    assert row["forces"] == "piano" and "slow" in row["character"]
+
+
+def test_variety_fetch_uses_the_seed_and_keeps_recording_licence_filter(tmp_path, monkeypatch):
+    from bti.music import fetch, library
+
+    seed = next(seed for seed in seed_plan() if seed["title"] == "Symphony 7 allegretto")
+    monkeypatch.setattr(fetch, "seed_plan", lambda: [seed])
+    monkeypatch.setattr(fetch.time, "sleep", lambda _: None)
+    def page(suffix, license_name):
+        title = f"Beethoven Symphony No. 7 - II. Allegretto ({suffix}).ogg"
+        return {"title": f"File:{title}", "imageinfo": [{"descriptionurl": f"https://commons.wikimedia.org/wiki/File:{title}",
+                "url": f"https://upload.wikimedia.org/{suffix}.ogg", "size": 10, "mime": "audio/ogg",
+                "extmetadata": metadata(license_name)}]}
+    monkeypatch.setattr(fetch, "candidates", lambda seen: [page("first", "CC BY-SA 4.0"), page("second", "CC0")])
+    monkeypatch.setattr(fetch, "_download", lambda url, path, size: path.write_bytes(b"test"))
+    monkeypatch.setattr(fetch, "_convert", lambda source, path: (400, -22.0))
+    assert fetch.fetch(2, tmp_path, 100, variety=True) == 1
+    saved, = library.read(tmp_path)
+    assert saved["license"] == "CC0" and saved["forces"] == "orchestra"
+    assert saved["character"]
+    assert (tmp_path / "fetch-variety-state.json").exists()

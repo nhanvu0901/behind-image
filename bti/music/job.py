@@ -94,7 +94,7 @@ def start(pid, pdir, *, actor=None, model=None, by_run=False, manager=None, **se
             raise PartError("stale_revision", "Dữ liệu dựng nhạc đã thay đổi. Hãy chọn nhạc lại.")
         try:
             doc = store.set_document(pdir, report.value, current["library"], Timing(current["timing"]), current["duration"],
-                                     landmarks=current["landmarks"], base_rev=base_rev)
+                                     landmarks=current["landmarks"], base_rev=base_rev, earlier_videos=current["earlier_videos"])
         except MusicError as exc:
             raise PartError(exc.code, exc.detail) from exc
         ctx.progress(1.0, "Đã chọn nhạc.")

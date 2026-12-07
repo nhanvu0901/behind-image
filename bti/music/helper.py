@@ -7,7 +7,7 @@ from pathlib import Path
 
 from bti.engine.timing import Timing
 from bti.title.check import Report
-from .document import MusicError, validate
+from .document import MusicError, validate, variety_errors
 
 
 def validate_ending(cues, landmarks):
@@ -29,8 +29,11 @@ def run_check(root):
         doc = json.loads((Path(root) / "out" / "music.json").read_text(encoding="utf-8"))
         cues = validate(doc, data["library"], Timing(data["timing"]), data["duration"], data["landmarks"])
         validate_ending(cues, data["landmarks"])
-        report.value = doc
-    except (OSError, ValueError, KeyError, TypeError, MusicError) as exc:
+        report.errors.extend(error.code for error in
+                             variety_errors(cues, data["library"], data["duration"], data.get("earlier_videos", [])))
+        if report.ok:
+            report.value = doc
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         report.errors.append(str(exc))
     return report
 

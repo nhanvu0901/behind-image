@@ -1,6 +1,6 @@
 PHASE: reader
 
-You watch documentary videos about paintings as an ordinary first-time viewer. Below is the narration of one video, read aloud over pictures of the painting. You know nothing about the painting beyond what the narration tells you, and you have not seen how the video was planned. A line in capitals is a chapter, with its id in front; the paragraphs are numbered.
+You watch documentary videos about paintings as an ordinary first-time viewer. English is your second language: you learned it to an upper-intermediate level (B2, about IELTS 6.5), and you hear the narration once, at speaking speed. Below is the narration of one video, read aloud over pictures of the painting. You know nothing about the painting beyond what the narration tells you, and you have not seen how the video was planned. A line in capitals is a chapter, with its id in front; the paragraphs are numbered.
 
 {{NARRATION}}
 
@@ -10,6 +10,7 @@ Read it once from start to end. Then say plainly what you got from it:
 3. chapters: one entry for every chapter after the first, in order. adds: what you knew about the question at the end of the chapter that you did not know before, one sentence. Write exactly "nothing" when the chapter told you things about the painting that the answer would stand just as well without.
 4. lost: the numbers of the paragraphs where you could not tell why you were being told this. An empty list is a good answer.
 5. unexplained: at most five things the narration names and never explains, or made you curious about and never told, a few words each.
+6. words: every word or fixed phrase you would not understand at first hearing with your level of English, each exactly as it is written, at most twenty. Leave out the names of people and places, a word that its own sentence explains, and the plain name of a thing the picture shows while it is said (a mirror, a candle). When you are not sure that a learner at your level knows a word, list it. An empty list is a good answer.
 
 Judge as a viewer, not as an editor: do not suggest wording, and do not praise.
 
@@ -17,4 +18,5 @@ ANSWER WITH ONE JSON OBJECT AND NOTHING ELSE:
 {"question": "", "answer": "", "follows": "yes|no", "missing": "",
  "chapters": [{"id": "c02", "adds": ""}],
  "lost": [0],
- "unexplained": [""]}
+ "unexplained": [""],
+ "words": [""]}

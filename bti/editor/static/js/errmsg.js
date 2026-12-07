@@ -1269,3 +1269,15 @@ Object.assign(BUILD, {
   closing_last_not_view: (i) => `Đặt nhận định ${w(i.fact)} ở câu cuối của đoạn kết, trong một đoạn có dẫn nhận định đó.`,
   hard_words: (i) => `Thay “${w(i.word)}” bằng một từ tiếng Anh thông dụng hơn.`,
 });
+
+// worker plain
+Object.assign(BUILD, {
+  facts_overlap: (i) => `Hai dữ kiện ${w(i.facts?.[0])} và ${w(i.facts?.[1])} cùng nói “${w(i.words)}”.`,
+  fact_left_out_for_viewer: (i) => `Chương ${w(i.chapter)} lược dữ kiện ${w(i.fact)} sau lượt đọc thử.`,
+  hard_words: (i) => `Người xem lần đầu chưa hiểu “${w(i.word)}”.`,
+});
+Object.assign(STAGE_CODES.export, {
+  ident_repeats: 'Nhạc nhận diện đã dùng gần đây. Hãy chọn bản thu khác.',
+  main_repeats: 'Nhạc nền chính đã dùng gần đây. Hãy chọn bản thu khác.',
+  recording_over_half: 'Một bản thu chiếm quá nửa video. Hãy rút ngắn hoặc đổi bớt nhạc.',
+});

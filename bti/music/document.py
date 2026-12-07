@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 
 
 class MusicError(ValueError):
     """A structured refusal suitable for conversion to the API error shape."""
 
-    def __init__(self, detail, *, field=None):
+    def __init__(self, detail, *, field=None, code="music_invalid"):
         super().__init__(detail)
-        self.code = "music_invalid"
+        self.code = code
         self.detail = detail
         self.fix = "Correct the music cue and try again."
         self.retry = "after_fix"
@@ -20,11 +21,51 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def validate(doc, library, timing, duration, landmarks=None):
+def recording_seconds(cues, *, by_role=False):
+    """Measure a recording's time in the video, counting its own cross-fade once."""
+    spans = defaultdict(list)
+    for cue in cues:
+        key = (cue["recording"], cue["role"]) if by_role else cue["recording"]
+        spans[key].append((cue["start"], cue["end"]))
+    seconds = {}
+    for key, intervals in spans.items():
+        edge = total = 0.0
+        for start, end in sorted(intervals):
+            total += max(0.0, end - max(start, edge))
+            edge = max(edge, end)
+        seconds[key] = total
+    return seconds
+
+
+def main_recording(cues):
+    seconds = recording_seconds(c for c in cues if c["role"] in ("bed", "ending"))
+    return max(seconds, key=seconds.get, default=None)
+
+
+def variety_errors(cues, library, duration, history):
+    """Report variety errors together so the placement can be repaired in one pass."""
+    ident = {c["recording"] for c in cues if c["role"] == "ident"}
+    main = main_recording(cues)
+    for role, selected, minimum in (("ident", ident, 45), ("main", {main} if main else set(), 180)):
+        recent = {video.get(role) for video in history}
+        if recent & selected and any(key not in recent and not row.get("hidden") and
+                                     _number(row.get("duration")) and row["duration"] >= minimum
+                                     for key, row in library.items()):
+            yield MusicError(f"Choose a different {role} recording. The current choice was used for that role in a recent video.",
+                             field="cues", code=f"{role}_repeats")
+    for recording, seconds in recording_seconds(cues).items():
+        half = duration / 2
+        if seconds > half and not math.isclose(seconds, half, rel_tol=0.0, abs_tol=1e-9):
+            yield MusicError(f"Recording {recording!r} covers more than half of the video. Use a shorter passage or different recordings.",
+                             field="cues", code="recording_over_half")
+
+
+def validate(doc, library, timing, duration, landmarks=None, *, earlier_videos=None):
     """Validate and resolve cues; raise MusicError without changing the document.
 
     Standard timing anchors work alongside {"chapter": index}, {"ident": true}
     and {"end": true}; landmarks supplies ident and chapter times.
+    Supplying earlier_videos enables the checks for new automatic placements.
     """
     if not isinstance(doc, dict) or not isinstance(doc.get("cues"), list):
         raise MusicError("cues must be a list", field="cues")
@@ -94,4 +135,8 @@ def validate(doc, library, timing, duration, landmarks=None):
             raise MusicError("overlap exceeds the cross-fade", field="cues[%d]" % (i + 1))
         if i and result[i - 1]["end"] > b["start"]:
             raise MusicError("three cues overlap", field="cues[%d]" % (i + 1))
+    if earlier_videos is not None:
+        error = next(variety_errors(result, library, duration, earlier_videos), None)
+        if error:
+            raise error
     return result

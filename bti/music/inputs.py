@@ -5,10 +5,13 @@ import math
 from pathlib import Path
 
 from bti.editor.common import read_json
+from bti.engine.errors import DataError
 from bti.engine.timing import Timing
 from bti.picks import context
-from . import library
-from .document import MusicError
+from bti.script.store import DocumentCorrupt
+from bti.title.store import chosen_text
+from . import library, store
+from .document import MusicError, main_recording, recording_seconds, validate
 from .export import landmarks
 
 
@@ -21,15 +24,52 @@ def pauses(words, minimum=1.2):
     return out
 
 
+def _timed_inputs(project):
+    storyboard = read_json(project / "storyboard.json")
+    timing = Timing.load(project / "timing.json")
+    return storyboard, timing, timing.resolve(storyboard["end"]), landmarks(storyboard, timing)
+
+
+def earlier_videos(pdir, rows):
+    candidates = []
+    current = Path(pdir).resolve()
+    for path in current.parent.glob("*/music.json"):
+        try:
+            if path.parent.resolve() != current:
+                candidates.append((path.stat().st_mtime_ns, path.parent))
+        except OSError:
+            continue
+
+    result = []
+    for _, project in sorted(candidates, reverse=True):
+        try:
+            doc = store.read(project)
+            if doc is None:
+                continue
+            _, timing, duration, marks = _timed_inputs(project)
+            cues = validate(doc, rows, timing, duration, marks)
+            title = chosen_text(project) or context.project_json(project).get("title") or project.name
+        except (DataError, DocumentCorrupt, OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
+            continue
+        recordings = [{"recording": recording, "title": rows[recording].get("title") or recording,
+                       "role": role, "seconds": round(seconds, 4)}
+                      for (recording, role), seconds in recording_seconds(cues, by_role=True).items()]
+        result.append({"project": project.name, "title": title,
+                       "ident": next((cue["recording"] for cue in cues if cue["role"] == "ident"), None),
+                       "main": main_recording(cues), "recordings": recordings})
+        if len(result) == 3:
+            break
+    return result
+
+
 def load(pdir, *, need_library=True):
     pdir = Path(pdir)
     try:
-        sb = read_json(pdir / "storyboard.json")
-        timing = Timing.load(pdir / "timing.json")
-        duration = timing.resolve(sb["end"])
-        marks = landmarks(sb, timing)
+        sb, timing, duration, marks = _timed_inputs(pdir)
+        catalogue = library.index()
+        # Manual placements and saved documents can still refer to hidden recordings.
         rows = {key: {**row, "character": row.get("character") or row.get("forces") or "unknown"}
-                for key, row in library.index().items()}
+                for key, row in catalogue.items() if not need_library or not row.get("hidden")}
         if need_library and not rows:
             raise MusicError("the music library is empty")
         project = context.project_json(pdir)
@@ -46,7 +86,8 @@ def load(pdir, *, need_library=True):
             chapters.append({**role, "id": ident, "title": chapter.get("name"), "start": chapter.get("start"), "end": chapter.get("end"),
                              "lines": [b for b in timing.beats if isinstance(b, dict) and b.get("chapter") == ident]})
         return {"painting": identity, "narration": chapters, "timing": timing.data, "storyboard": sb, "duration": duration,
-                "landmarks": marks, "pauses": pauses(timing.words), "library": rows}
+                "landmarks": marks, "pauses": pauses(timing.words), "library": rows,
+                "earlier_videos": earlier_videos(pdir, catalogue) if need_library else []}
     except MusicError:
         raise
     except Exception as exc:
