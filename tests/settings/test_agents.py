@@ -63,11 +63,13 @@ def test_the_tracked_file_is_the_contract():
                                                            ("opusmedapi", "Opus 5.5 Medium · API key", "claudeapi:claude-opus-5-5@medium"),
                                                            ("neon", "Gemini Orchestrator Neon", "agy:gemini-pro-orchestrator-neon"),
                                                            ("hydrogen", "Gemini 4 Hydrogen XHigh", "agy:gemini-4-hydrogen-xhigh"),   # owner 12-03: the Orchestrators left Antigravity
-                                                           ("sonnet", "Sonnet 5.5 High", "claude:claude-sonnet-5-5@high")]      # worker endcard
+                                                           ("sonnet", "Sonnet 5.5 High", "claude:claude-sonnet-5-5@high"),      # worker endcard
+                                                           ("neonhigh", "Gemini 4 Neon High", "agy:gemini-4-neon-high")]       # owner 12-06: the video viewer
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
                                                         "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
                                                         "ending_card": ["ending_card"]}                                                    # worker endcard
-    assert c.step_defaults == (("ending_card", "sonnet"),) and c.step_default("ending_card") == "sonnet" and c.step_default("script") is None
+    assert c.step_defaults == (("ending_card", "sonnet"), ("review", "neonhigh")) and c.step_default("ending_card") == "sonnet" and c.step_default("script") is None
+    assert c.step_default("review") == "neonhigh"
     assert c.step_of("edit.deep") == "storyboard" and c.step_of("review") == "review" and c.step_of("library.restore") is None
 
 
@@ -371,16 +373,14 @@ def test_review_step_falls_back_to_picks_when_unset(proj, settings_file):
     r_neon = AG.model_for_project(proj, "review")
     assert (r_neon.agent_id, r_neon.model, r_neon.source) == ("neon", "agy:gemini-pro-orchestrator-neon", "step")
     assert AG.model_for_project(proj, "picks").agent_id == "opus"
+    # owner 12-06: without a choice for picks or review, the viewer is the review step's own default, Gemini 4 Neon High
     choose(proj, agent="argon")
-    assert AG.model_for_project(proj, "review").agent_id == "argon"
+    r = AG.model_for_project(proj, "review")
+    assert (r.agent_id, r.model, r.source) == ("neonhigh", "agy:gemini-4-neon-high", "step_default")
     choose(proj)
     S.set_machine_agent("opusmed")
-    assert AG.model_for_project(proj, "review").agent_id == "opusmed"
+    assert AG.model_for_project(proj, "review").agent_id == "neonhigh"
     S.set_machine_agent(None)
-    S.save_model_settings({"picks": "agy:gemini-pro-orchestrator-g1-pro"})
-    assert AG.model_for_project(proj, "review").model == "agy:gemini-pro-orchestrator-g1-pro"
-    S.save_model_settings({"review": "agy:gemini-pro-orchestrator-neon"})
-    assert AG.model_for_project(proj, "review").model == "agy:gemini-pro-orchestrator-neon"
 
 
 # ---------------------------------------------------------------- worker endcard: a step's own default agent (`step_defaults`)
