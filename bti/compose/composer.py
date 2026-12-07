@@ -42,7 +42,7 @@ from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
 
 from .schedule import schedule
-from .pointer import classify, window, dim_contains_box, ring_hits_box, box_inside_box, tight_pointer
+from .pointer import classify, window, dim_contains_box, ring_hits_box, box_inside_box
 
 OPENING_STRIP_CONTINUATION_S = 1.5
 
@@ -508,8 +508,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     mark_height_cap = load_targets(style_id)["mark_max_height_pct"]
     ring_defaults = bundle.param_defaults("AN-01")
     list_member_s = POINTER_SHOWN_MIN_S + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
-    pointer_config = {**config, "pointer_min_s": POINTER_SHOWN_MIN_S + 0.2, "pointer_early_s": 1.0}
-    detail_pointer_config = {**pointer_config, "pointer_early_s": min(1.0, config["pointer_word_tolerance_s"])}
+    # Leave room for rounding against the scorecard's word timing limit.
+    pointer_word_slack = max(0.0, config["pointer_word_tolerance_s"] - 0.05)
+    pointer_early_s = min(1.0, pointer_word_slack)
+    pointer_config = {**config, "pointer_min_s": POINTER_SHOWN_MIN_S + 0.2, "pointer_early_s": pointer_early_s}
     main_regions_early = assets[main].get("regions", {})
     label_max_words = int(config.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
     for i, entry in enumerate(entries):
@@ -532,8 +534,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     _, sentence_end = sentence_for_word(timing, points[0]["word"])
                     sent_end_t = float(words[sentence_end - 1]["e"])
                     span = window(
-                        times, entry["start"], end_now, sent_end_t, hard_end,
-                        detail_pointer_config if tight_pointer(member, assets[main], cast) else pointer_config,
+                        times, entry["start"], end_now, sent_end_t, hard_end, pointer_config,
                         list_member_s=list_member_s if len(points) > 1 else None,
                     )
                     if span and span[1] > end_now + 1e-9:
@@ -1266,7 +1267,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     if not group:
                         continue
                     group_times = [float(words[p["word"]]["s"]) for p in group]
-                    tight = tight_pointer(member, asset, cast)
                     for point in group:
                         name = point["region"]
                         box = region_point_box(regions.get(name))
@@ -1282,8 +1282,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         if len(group_times) > 1:
                             stop = max(stop, max(group_times) + list_member_s)
                         # A word just before a cut can need some of the hold before it.
-                        early = (detail_pointer_config if name == tight else pointer_config)["pointer_early_s"]
-                        first = max(start, at - early, min(at, end - pointer_config["pointer_min_s"]))
+                        first = max(start, at - pointer_early_s, min(at, end - pointer_config["pointer_min_s"]))
                         point_windows.append((box, first, min(end, stop)))
 
             def held_mark_views(mark_boxes, keys):
@@ -1700,7 +1699,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         valid_groups = []
         group_seq = 0
         for item in all_shot_members:
-            tight = tight_pointer(item, assets[main], cast) if resolved else None
             for intent in item.get("say", []):
                 points = intent.get("point") or []
                 if not points:
@@ -1741,7 +1739,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     item_info = {
                         "moment_id": item["id"], "group_id": group_seq, "region": name,
                         "word_s": word_s, "sent_end": float(words[sent_end_idx - 1]["e"]),
-                        "box": box, "center": (cx, cy), "form": form, "tight": name == tight,
+                        "box": box, "center": (cx, cy), "form": form,
                     }
                     if form == "ring":
                         item_info["radius"] = max(5.0, config["ring_min_frame_width"] * 1920.0 / pose[2], config["pointer_ring_margin"] * math.hypot(rx, ry))
@@ -1802,8 +1800,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     return when, region_name
             return limit, None
 
-        early = pointer_config["pointer_early_s"]
-        tol = config["pointer_word_tolerance_s"]
         min_s = POINTER_SHOWN_MIN_S + 0.2
         max_s = config["pointer_max_s"]
         seq_min_s = 0.5
@@ -1812,8 +1808,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             w0 = min(p["word_s"] for p in step)
             w_last = max(p["word_s"] for p in step)
             sent_end = max(p["sent_end"] for p in step)
-            step_early = detail_pointer_config["pointer_early_s"] if step[0]["tight"] else early
-            lower = max(cursor, start, w0 - step_early)
+            lower = max(cursor, start, w0 - pointer_early_s)
             req_min = seq_min_s if len(step) == 1 and step[0]["list_short"] else min_s
             if resolved and any(not box_inside_frame(p["box"], *camera_at(resolved, lower), tol=0)[0] for p in step):
                 lower = max(cursor, start, w0)
@@ -1854,7 +1849,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             if ring_other:
                 upper = ring_stop
                 req_min = min(req_min, 0.2)
-            latest_start = max(cursor, w0 + tol - 0.05)
+            latest_start = max(cursor, w0 + pointer_word_slack)
             if upper - lower < req_min - 1e-9 or lower > latest_start + 1e-9 or (len(step) > 1 and upper < w_last + 0.1 - 1e-9):
                 for p in step:
                     notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: hold does not fit", "region": p["region"], "reason": "hold"})
@@ -1891,10 +1886,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 at = round(step_start if p["word_s"] == w0 else max(step_start, p["word_s"]), 6)
                 if len(step) > 1 and p["form"] == "ring" and fu - at < min_s + 0.2 - 1e-9:
                     min_allowed = step_start if prev_at is None else max(step_start, prev_at + 0.05)
-                    shifted = max(min_allowed, p["word_s"] - early, fu - (min_s + 0.5))
+                    shifted = max(min_allowed, p["word_s"] - pointer_early_s, fu - (min_s + 0.5))
                     if shifted < at - 1e-6:
                         at = round(shifted, 6)
                         notes.append({"moment": p["moment_id"], "rule": "C6", "what": "ring %s started %.2fs early so it holds %.1fs" % (p["region"], p["word_s"] - at, min_s)})
+                at = max(at, p["word_s"] - pointer_early_s)
                 prev_at = at
                 mark_end, next_name = (next_ring_name(p, fu) if p["form"] == "ring" else (fu, None))
                 next_name = next_name or ring_other
