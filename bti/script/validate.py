@@ -381,9 +381,22 @@ def _closing_turn_backs(n: Narration, outline: Outline | None) -> dict[str, set[
 
 
 def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline | None = None) -> list[dict]:
-    """Compare distinct beats in order, using whole sentences for a closing turn back."""
+    """Count tellings by chapter and compare the wording of beats in order."""
     beats = [(c.id, b) for c in n.chapters for b in c.beats]
     turn_backs = _closing_turn_backs(n, outline)
+    ground_facts = {f.id for f in outline.facts if f.does == "ground"} if outline else set()
+    other_facts = outline.fact_ids() - ground_facts if outline else set()
+    chapter_roles = {c.id: c.role for c in outline.chapters} if outline else {}
+    tellings = {}
+    for c in n.chapters:
+        later = chapter_roles.get(c.id, c.role) not in ("cold_open", "ground")
+        for b in c.beats:
+            cited = set(b.facts)
+            if later and cited & other_facts:
+                cited -= ground_facts
+            for fact in cited:
+                tellings.setdefault(fact, {})[c.id] = b
+
     tokens = textfold.words_no_possessive
     painting = (brief or {}).get("painting", {})
     names = [painting.get("title", "") or n.title, painting.get("artist", "")]
@@ -400,21 +413,24 @@ def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline 
         return len(run) in reachable
 
     words = [tokens(b.text) for _, b in beats]
-    full_sentences = [{tuple(tokens(s)) for s in sentences(b.text)} for _, b in beats] if any(turn_backs.values()) else []
+    full_sentences = [{tuple(tokens(s)) for s in sentences(b.text)} for _, b in beats]
     out = []
-    facts = sorted({f for _, b in beats for f in b.facts})
-    for fact in facts:
-        matches = [(c, b) for c, b in beats if fact in b.facts]
-        if len(matches) > 2:
+    for fact, chapters in sorted(tellings.items()):
+        if len(chapters) > 2:
+            matches = list(chapters.items())
             places = [f"{c}/{b.id}: {' '.join(b.text.split()[:8])}" for c, b in matches]
-            out.append(issue("warning", "fact_said_too_often", f"Fact {fact} is cited in {', '.join(places)}; keep at most two mentions.", fact=fact, beats=[b.id for _, b in matches], chapters=[c for c, _ in matches], places=places, chapter=matches[-1][0], beat=matches[-1][1].id))
+            out.append(issue("warning", "fact_said_too_often", f"Fact {fact} is cited in {', '.join(places)}; keep at most two mentions.", fact=fact, beats=[b.id for _, b in matches], chapters=list(chapters), places=places, chapter=matches[-1][0], beat=matches[-1][1].id))
     for i, (c1, b1) in enumerate(beats):
         for j in range(i + 1, len(beats)):
             c2, b2 = beats[j]
             common = sorted(set(b1.facts) & set(b2.facts))
             details = dict(chapter=c2, beat=b2.id, chapters=[c1, c2], beats=[b1.id, b2.id], facts=common)
-            if c1 != c2 and turn_backs.get(c2, set()).intersection(common):
+            same_telling = c1 == c2 and bool(common)
+            closing_return = c1 != c2 and not turn_backs.get(c2, set()).isdisjoint(common)
+            if same_telling or closing_return:
                 for sentence in sorted(full_sentences[i] & full_sentences[j]):
+                    if same_telling and len(sentence) < 6:
+                        continue
                     phrase = ' '.join(sentence)
                     out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.",
                                      words=phrase, **details))
@@ -439,7 +455,7 @@ def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline 
 
 
 def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict]:
-    """Flag long ground returns and allow short ground-only returns when first and planned."""
+    """Flag ground retellings while allowing short planned returns and closing clauses."""
     chapters = outline.chapters if outline else n.chapters
     if len(chapters) < 2 or chapters[1].role != "ground":
         return []
@@ -449,22 +465,42 @@ def ground_repetition_issues(n: Narration, outline: Outline | None) -> list[dict
     facts = {f for b in ground.beats for f in b.facts}
     if outline:
         facts.update(chapters[1].facts)
-    later = {c.id: set(c.facts) if outline else set() for c in chapters[2:]}
+    ground_facts = facts | ({f.id for f in outline.facts if f.does == "ground"} if outline else set())
+    ground_runs: dict[str, set[tuple]] = {}
+    for b in ground.beats:
+        runs = _ngrams(textfold.words_no_possessive(b.text), 5)
+        for fid in b.facts:
+            ground_runs.setdefault(fid, set()).update(runs)
+    later = {c.id: c for c in chapters[2:]}
     turn_backs = _closing_turn_backs(n, outline)
     returned: set[str] = set()
     out = []
     for c in n.chapters:
-        if c.id not in later:
+        plan = later.get(c.id)
+        if plan is None:
             continue
+        planned_facts = set(plan.facts) if outline else set()
+        closing = plan.role == "closing"
         closing_returns = turn_backs.get(c.id, set())
         for b in c.beats:
-            beat_facts = set(b.facts) - closing_returns
+            beat_facts = set(b.facts)
             shared = facts & beat_facts
             if not shared:
                 continue
-            planned_first_return = shared <= later[c.id] and shared.isdisjoint(returned)
-            if count_words(b.text) > 30 or (shared == beat_facts and not planned_first_return):
-                out.append(issue("warning", "ground_told_again", f"Beat {b.id} in {c.id} retells ground facts {', '.join(sorted(shared))}; keep only a short return serving a new point.", chapter=c.id, beat=b.id, facts=sorted(shared), chapters=[ground.id, c.id]))
+            retold = set()
+            if closing:
+                runs = _ngrams(textfold.words_no_possessive(b.text), 5)
+                retold = {fid for fid in shared if runs.intersection(ground_runs.get(fid, ()))}
+                if not retold and beat_facts - ground_facts:
+                    continue
+            shared -= closing_returns
+            beat_facts -= closing_returns
+            planned_first_return = shared <= planned_facts and shared.isdisjoint(returned)
+            ground_only = beat_facts <= (ground_facts if closing else facts)
+            if shared and (count_words(b.text) > 30 or (ground_only and not planned_first_return)):
+                retold.update(shared)
+            if retold:
+                out.append(issue("warning", "ground_told_again", f"Beat {b.id} in {c.id} retells ground facts {', '.join(sorted(retold))}; keep only a short return serving a new point.", chapter=c.id, beat=b.id, facts=sorted(retold), chapters=[ground.id, c.id]))
             returned.update(shared)
     return out
 
