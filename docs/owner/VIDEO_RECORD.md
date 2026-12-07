@@ -764,3 +764,14 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - File: `~/Desktop/Claude Render/friedrich-chalk-cliffs-on-rugen.mp4`.
 - Owner comments: "the intro raking light miss the title Rügen check why". Cause: a new visual project took the painting's title from the Commons file name (54 characters), which the channel beat then dropped silently. Fixed in `ede16f8` (title from the artwork record; long text is fitted, never dropped).
 - 19:41: exported again with code `ede16f8` (only the first minute rendered again, the review was not run again: the two leftovers above are still in the video). Opening label and channel beat now read "Chalk Cliffs on Rügen / Caspar David Friedrich, c. 1818". Thumbnails made again: five per video; the accent layout marks the key word by size only (owner's choice b).
+
+## 2026-12-07 (13:05): Belshazzar's Feast, full automatic run (project belshazzar)
+
+- What went in: code `1cdc1d3` (bridge, outro, B2 words, 8 s end-screen tail), `1edf549` (B2 word list), `8178252` (pointer framing); prompts `ad73cff` (Fable). Script Opus 5.5 High, review Gemini 4 Neon High (agy). 7:46.
+- Bridge: "Let's go back to Babylon, to the night of this feast." Outro (subscribe): "If you like looking at one painting this closely, and reading it the way its first viewers in Amsterdam did, please subscribe to the channel."
+- Narration approved by the coordinator at the owner's word ("a") with one warning: b0108 in c06 retells ground fact f07.
+- Storyboard stopped twice on pointers_asked_vs_drawn (TEKEL_COLUMN no_space, WRITING outside); fixed in code `8178252`, then exported.
+- Leftover accepted by the run: 7:10 s_m74 picture_mismatch (the camera starts too low as the narration speaks of the glowing writing; the writing is out of frame and the king's head is cut until mid-shot).
+- 13 pictures carry a size/licence flag. Thumbnails: split, headline, whole; detail (detail_crop_impossible) and accent (caption_no_quiet_slot) were not made.
+- File: `~/Desktop/Claude Render/rembrandt-belshazzar-s-feast/rembrandt-belshazzar-s-feast.mp4`.
+- Owner comments: (waiting)
