@@ -775,3 +775,15 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - 13 pictures carry a size/licence flag. Thumbnails: split, headline, whole; detail (detail_crop_impossible) and accent (caption_no_quiet_slot) were not made.
 - File: `~/Desktop/Claude Render/rembrandt-belshazzar-s-feast/rembrandt-belshazzar-s-feast.mp4`.
 - Owner comments: (waiting)
+
+## 2026-12-07 (20:40): The Arnolfini Portrait, redo with the current pipeline (project arnolfini-opus)
+
+- What went in: code up to `fb25946` (calm music `11383cb`, repeat checks count tellings `fbbc196`, pointer start within tolerance `fb25946`); prompts `32b4d00` (B2 reader), `670e1f7` (music never rises), `59a56c1` (cold open's turn and the ground are one telling). Script Opus 5.5 Medium, review Gemini 4 Neon High. 11:22. Loudness -14.1 LUFS, LRA 3.3.
+- Bridge: "Come into their room, and stand close to the two of them." Outro (comment): "When you look at Giovanni's hand around hers, do you see a wedding or a goodbye? Tell me in the comments below."
+- Narration approved by the owner on the page with one warning: return_same_words b0606/b0645 ("died in 1433, and"). Reader: 10 hard words (frilled, bulges, dyers, clings, glimpses, disputed, dearest, prized, keeps watch over, mourning), 3 paragraphs not clear to the reader (13, 17, 37).
+- Storyboard stopped once on pointer_off_word (ring on WOMAN_SHOES 1.0 s before its word; composer allowed 1.0 s against the 0.8 s check); fixed in code `fb25946`, composed again, exported.
+- Music (all calm, every cue soft, no swell): Debussy "Des pas sur la neige" (ident and opening), Mozart Eine kleine Nachtmusik Romanze (strings), Grieg Holberg Suite Air (strings), Bach Cello Suite No. 1 Sarabande (ending).
+- Leftover accepted by the run: 8:28 s_m74 picture_mismatch (the narration names the small dog while the camera is still on the upper dress; the dog is out of frame).
+- 14 pictures carry a size/licence flag. All five thumbnails made. The painting's output folder belongs to arnolfini-v3; this record is the project's own.
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait.mp4`.
+- Owner comments: (waiting)
