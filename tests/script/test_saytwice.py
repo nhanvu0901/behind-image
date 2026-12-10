@@ -1,3 +1,5 @@
+import pytest
+
 from bti.script.store import Beat, NChapter, Narration, OChapter, Outline
 from bti.script.validate import repetition_issues, validate_outline, validate_narration
 from script_helpers import make_outline, make_narration
@@ -68,8 +70,7 @@ def test_inscription_return_in_another_chapter_still_warns():
     issues = repetition_issues(n)
     assert any(i['code'] == 'return_same_words' and i['beats'] == ['b0488', 'b0525'] for i in issues)
     n.chapters[1].beats[0].text = 'Above the mirror the year is written in Latin.'
-    issue, = repetition_issues(n)
-    assert (issue['code'], issue['words']) == ('return_same_words', 'above the mirror the')
+    assert repetition_issues(n) == []  # Only the location phrase is shared.
 
 
 def test_third_chapter_still_warns_and_repairs_only_that_chapter():
@@ -179,3 +180,35 @@ def test_possessive_painting_and_artist_names_stay_exempt_from_same_word_returns
     n.chapters[1].beats[0].text = "Rembrandt van Rijn’s Belshazzar's Feast."
     brief = {'painting': {'title': 'Belshazzar’s Feast', 'artist': 'Rembrandt van Rijn'}, 'cast': []}
     assert not [i for i in repetition_issues(n, brief) if i['code'] == 'return_same_words']
+
+
+@pytest.mark.parametrize("run, expected", [
+    ("model of the planets", set()),
+    ("the scream of nature", set()),
+    ("hands to its head", set()),
+    ("on the counter in front of", set()),
+    ("the woman at the cliff edge", set()),
+    ("the man by the tree on", set()),
+    ("the room in that age a", set()),
+    ("the brothers paid for a picture of their", {"sentence_repeated", "return_same_words"}),
+    ("three walkers in old fashioned clothes stand at the", {"sentence_repeated", "return_same_words"}),
+    ("died in 1433 and", {"return_same_words"}),
+])
+def test_shared_runs_distinguish_short_names_from_repeated_claims(run, expected):
+    n = Narration(chapters=[
+        NChapter('c01', 'chapter', 'First', True, [Beat('b0001', f'Before {run} begins.', ['f01'], [])]),
+        NChapter('c02', 'chapter', 'Second', True, [Beat('b0002', f'After {run} ends.', ['f01'], [])]),
+    ])
+    assert {i['code'] for i in repetition_issues(n)} == expected
+
+
+@pytest.mark.parametrize("same_chapter", [True, False])
+def test_even_a_short_whole_sentence_repeated_between_beats_warns(same_chapter):
+    first = Beat('b0001', 'A green dress. The woman stands back.', ['f01'], [])
+    second = Beat('b0002', 'Her face is still. A green dress.', ['f01'], [])
+    chapters = [NChapter('c01', 'chapter', 'First', True, [first])]
+    if not same_chapter:
+        chapters.append(NChapter('c02', 'chapter', 'Second', True, []))
+    chapters[-1].beats.append(second)
+    assert any(i['code'] == 'sentence_repeated' and i['words'] == 'a green dress'
+               for i in repetition_issues(Narration(chapters=chapters)))

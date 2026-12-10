@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -288,3 +289,19 @@ def test_possessive_titles_and_painter_names():
     assert cold_open.painter_spoken("Rubens' brushwork sweeps across the oak panel.", "Peter Paul Rubens")
     assert cold_open.painter_spoken("Rubens’s brushwork sweeps across the oak panel.", "Peter Paul Rubens")
     assert cold_open.painter_spoken("O'Keeffe's petals fill the frame.", "Georgia O’Keeffe")
+
+
+@pytest.mark.parametrize("title, spoken", [
+    ("St. Eligius", "Saint Eligius"),
+    ("St Eligius", "Saint Eligius"),
+    ("Ste. Catherine", "Sainte Catherine"),
+    ("Sainte Catherine", "Ste. Catherine"),
+])
+def test_saint_titles_with_or_without_the_library_abbreviation(title, spoken):
+    brief = {"painting": {"title": title, "artist": "Petrus Christus"}, "sources": []}
+    name_codes = {"cold_open_missing_name", "cold_open_first_sentence_names"}
+    n, o = _cold_doc([("b0001", f"This is {spoken}, painted by Petrus Christus in 1449.")])
+    assert name_codes.isdisjoint(_warn_codes(n, o, brief=brief))
+
+    n, o = _cold_doc([("b0001", "This is Saint Barbara, painted by Petrus Christus in 1449.")])
+    assert name_codes <= set(_warn_codes(n, o, brief=brief))

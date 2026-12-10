@@ -32,6 +32,8 @@ _STOP_WORDS = frozenset({
 _PARTICLES = frozenset({"van", "von", "da", "del", "della", "di", "de", "der", "den", "ter", "ten", "la", "le"})
 _EPITHETS = re.compile(r"\b(?:the\s+(?:younger|elder)|il\s+(?:vecchio|giovane))\b", re.I)
 _PLACEHOLDER_TITLES = frozenset({"unknown", "untitled", "none", "n/a", "na", "null", "test"})
+_SAINT_ABBREVIATIONS = {"st": "saint", "ste": "sainte"}
+_FIRST_SENTENCE_END = re.compile(r"""(?:(?<!\bSt)(?<!\bSte)\.|[!?])["”’')\]]*(?=\s|$)""", re.I)
 _PLACEHOLDER_ARTISTS = frozenset({"unknown", "anonymous", "various", "unknown artist", "anonymous artist", "none", "n/a"})
 # Painters commonly named in speech by their given/first name rather than their toponym or family name.
 _FIRST_NAME_PAINTERS = frozenset({
@@ -105,12 +107,16 @@ def first_n_words(beats: list[Beat], limit: int = EARLY_WINDOW_WORDS) -> tuple[s
     return " ".join(early_parts), total
 
 
+def _title_words(text: str) -> list[str]:
+    return [_SAINT_ABBREVIATIONS.get(word, word) for word in textfold.words_no_possessive(text)]
+
+
 def title_tokens(title: str) -> list[str]:
     """Distinguishing tokens of a painting title (e.g. 'Hunters in the Snow' -> ['hunters', 'snow'])."""
     raw = (title or "").strip()
     if not raw or textfold.fold(raw).strip() in _PLACEHOLDER_TITLES:
         return []
-    toks = [w for w in textfold.words_no_possessive(raw) if w not in _STOP_WORDS]
+    toks = [w for w in _title_words(raw) if w not in _STOP_WORDS]
     reduced = [w for w in toks if w not in _PARTICLES]
     if len(reduced) >= 2:
         return reduced
@@ -122,7 +128,7 @@ def title_spoken(unquoted_text: str, title: str) -> bool:
     req = title_tokens(title)
     if not req:
         return True
-    have = set(textfold.words_no_possessive(unquoted_text))
+    have = set(_title_words(unquoted_text))
     if len(req) <= 3:
         return all(t in have for t in req)
     hits = sum(1 for t in req if t in have)
@@ -210,7 +216,7 @@ def inspect(ch: NChapter | None, brief: dict | None) -> dict:
     last_beat = non_empty[-1]
     early_text, total_words = first_n_words(non_empty, EARLY_WINDOW_WORDS)
     full_text = " ".join((b.text or "").strip() for b in non_empty)
-    end = re.search(r"[.!?][\"”’')\]]*(?=\s|$)", full_text)
+    end = _FIRST_SENTENCE_END.search(full_text)
     first_sentence = full_text[:end.end()] if end else full_text
     unquoted_first = strip_quotations(first_sentence)
     unquoted_full = strip_quotations(full_text)

@@ -1,3 +1,5 @@
+import pytest
+
 from script_helpers import make_narration, make_outline
 from bti.script.parse import _parse_fact_line, ParseResult
 from bti.script.prompting import render_outline
@@ -196,3 +198,35 @@ def test_ending_outline_budgets_are_warnings_at_limits():
     assert issues['answer_budget_high']['chapter'] == answer.id
     assert issues['closing_budget_high']['chapter'] == close.id
     assert issues['answer_budget_high']['level'] == issues['closing_budget_high']['level'] == 'warning'
+
+
+@pytest.mark.parametrize("role, text, expected", [
+    ("cold_open", "What are they doing? Come into their house with me, and look at the two of them.", set()),
+    ("cold_open", "I think they are leaving. What are they doing? Come into their house with me.", {"i_without_view"}),
+    ("ground", "Come into their house with me, and look at the two of them.", {"i_without_view", "i_in_ground"}),
+    ("ground", "Two men stand out there, about where you and I stand as we look at the painting.", set()),
+    ("ground", "The painter puts you and me opposite the window.", set()),
+    ("ground", "In English it reads, Petrus Christus made me in the year 1449.", set()),
+    ("ground", "In English it reads Petrus Christus made me in the year 1449.", set()),
+    ("ground", "Munch wrote, I cannot decide.", set()),
+    ("ground", "The inscription says, I do not know.", set()),
+    ("ground", "The inscription says I do not know.", set()),
+    ("ground", 'She wrote, “I am not sure. I cannot tell.”', set()),
+    ("ground", 'She wrote, “I cannot tell.” I think she finished the letter.',
+     {"i_without_view", "i_in_ground"}),
+    ("ground", "You and I stand there, but I cannot tell what the dog means.",
+     {"i_without_view", "i_in_ground", "i_concludes_nothing"}),
+    ("ground", "I think the dog is a tomb dog.", {"i_without_view", "i_in_ground"}),
+    ("chapter", "For Dutch viewers, I believe this king could be the king of Spain.", {"i_without_view"}),
+    ("ground", "I cannot tell what the inscription says, but a date is visible.",
+     {"i_without_view", "i_in_ground", "i_concludes_nothing"}),
+])
+def test_narrator_i_distinguishes_views_from_bridges_shared_looking_and_quotes(role, text, expected):
+    o = make_outline()
+    n = make_narration(per_chapter=1)
+    chapter = n.chapters[0 if role == "cold_open" else 1]
+    chapter.role = o.chapter(chapter.id).role = role
+    beat = chapter.beats[0]
+    beat.text = text
+    codes = {"i_without_view", "i_in_ground", "i_concludes_nothing"}
+    assert {i["code"] for i in voice_issues(n, o) if i.get("beat") == beat.id} & codes == expected
