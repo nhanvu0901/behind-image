@@ -153,3 +153,23 @@ def test_no_arnolfini_text_in_prompts_title_template_or_techniques_text():
         eng_notes = (t.get("engine") or {}).get("notes")
         if isinstance(eng_notes, str):
             assert not forbidden.findall(eng_notes), (t["id"], "engine.notes", forbidden.findall(eng_notes))
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("His angry critics said that, if he was right, the universe was nothing but a machine.", []),
+    ("Munch probably wrote that line to answer critics who had seen The Scream and asked whether he was sane.", []),
+    ("Newton’s critics called his universe a machine.", []),
+    ("Critics of Newton called his universe a machine.", []),
+    ("Critics see the lemon as a warning.", ["Critics"]),
+    ("Historians think she was his second wife.", ["Historians"]),
+    ("This is thought to be his wife.", ["is thought to"]),
+    ("According to tradition, they carried the bones out wrapped in pork.", ["According to"]),
+    ("One reading sees a warning here.", ["One reading"]),
+    ("Critics who see a warning here point to the lemon.", ["Critics"]),
+    ("His critics objected. Critics see the lemon as a warning.", ["Critics"]),
+])
+def test_attribution_distinguishes_people_in_the_story(sentence, expected):
+    n, o, brief = _doc([("b0002", sentence)])
+    issues = [i["found"] for i in validate.validate_narration(n, o, brief=brief)
+              if i["code"] == "attribution_phrase"]
+    assert issues == ([expected] if expected else [])

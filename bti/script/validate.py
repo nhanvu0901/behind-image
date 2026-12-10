@@ -36,6 +36,8 @@ MARKUP = [
     (re.compile(r"\|"), "a table bar"),
 ]
 NARRATOR_I = re.compile(r"\b(?:I(?:['’](?:m|ve))?|my|me)\b", re.I)
+_SHARED_LOOKING = re.compile(r"\byou\s+and\s+(?:i|me)\b(?!['’]\w)", re.I)
+_UNMARKED_QUOTE = re.compile(r"\b(?:reads|wrote|says)\s*,\s*(?=\w).*$", re.I)
 NON_CONCLUSIONS = (
     r"i\s+cannot\s+decide", r"i\s+can['’]t\s+decide",
     r"i\s+am\s+not\s+sure", r"i['’]m\s+not\s+sure",
@@ -380,6 +382,21 @@ def _closing_turn_backs(n: Narration, outline: Outline | None) -> dict[str, set[
     return returns
 
 
+_COMMON_VERBS = frozenset("""
+    am are be been being is was were has have had do does did can could may might must shall should will would
+    come comes get gets give gives go goes keep keeps know knows lie lies live lives look looks make makes
+    mean means paid put puts remain remains say says said see sees seen show shows sit sits stand stands stood
+    take takes took think thinks thought tell tells told wear wears wore write writes wrote
+""".split())
+
+
+def _short_reference(run: tuple[str, ...]) -> bool:
+    # Up to three content words can be a short name or location even with
+    # several connecting words. A common verb or regular past tense can make it a claim.
+    return (sum(word not in _FACT_STOP_WORDS for word in run) <= 3
+            and not any(word in _COMMON_VERBS or (len(word) > 3 and word.endswith("ed")) for word in run))
+
+
 def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline | None = None) -> list[dict]:
     """Count tellings by chapter and compare the wording of beats in order."""
     beats = [(c.id, b) for c in n.chapters for b in c.beats]
@@ -427,15 +444,14 @@ def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline 
             details = dict(chapter=c2, beat=b2.id, chapters=[c1, c2], beats=[b1.id, b2.id], facts=common)
             same_telling = c1 == c2 and bool(common)
             closing_return = c1 != c2 and not turn_backs.get(c2, set()).isdisjoint(common)
+            repeated_sentences = full_sentences[i] & full_sentences[j]
             if same_telling or closing_return:
-                for sentence in sorted(full_sentences[i] & full_sentences[j]):
-                    if same_telling and len(sentence) < 6:
-                        continue
+                for sentence in sorted(repeated_sentences):
                     phrase = ' '.join(sentence)
                     out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.",
                                      words=phrase, **details))
                 continue
-            runs = []
+            runs = set(repeated_sentences)
             for a in range(len(words[i])):
                 for b in range(len(words[j])):
                     if words[i][a] != words[j][b] or (a and b and words[i][a-1] == words[j][b-1]):
@@ -444,12 +460,16 @@ def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline 
                     while a+k < len(words[i]) and b+k < len(words[j]) and words[i][a+k] == words[j][b+k]:
                         k += 1
                     if k >= 4:
-                        runs.append(tuple(words[i][a:a+k]))
-            for run in sorted(set(runs), key=lambda x: (-len(x), x)):
+                        runs.add(tuple(words[i][a:a+k]))
+            for run in sorted(runs, key=lambda x: (-len(x), x)):
+                whole_sentence = run in repeated_sentences
+                named_run = only_names(run)
+                if not whole_sentence and (named_run or _short_reference(run)):
+                    continue
                 phrase = ' '.join(run)
-                if len(run) >= 6:
+                if len(run) >= 6 or whole_sentence:
                     out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.", words=phrase, **details))
-                if common and not only_names(run):
+                if common and len(run) >= 4 and not named_run:
                     out.append(issue("warning", "return_same_words", f"Beats {b1.id} and {b2.id} cite {', '.join(common)} and repeat '{phrase}'; paraphrase the return for a new reason.", words=phrase, **details))
     return out
 
@@ -731,6 +751,35 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
 def blocking(issues: list[dict]) -> list[dict]:
     return [i for i in issues if i["level"] == "error"]
 
+
+def _without_direct_speech(text: str) -> str:
+    def keep_sentence_end(match: re.Match) -> str:
+        end = match[0][-2]
+        return end if end in ".?!" else " "
+
+    return cold_open._SGL_QUOTES.sub(keep_sentence_end, cold_open._DBL_QUOTES.sub(keep_sentence_end, text))
+
+
+def _narrator_sentences(n: Narration, outline: Outline | None):
+    """Yield sentences with a first-person narrator and the words used to check that voice."""
+    cold = cold_open.find_cold_open(n, outline)
+    opening = cold_open.opening_sentences(cold) if cold is not None else []
+    bridge_at = cold_open.bridge_index([sentence for _, sentence in opening])
+    bridge_beat, bridge = opening[bridge_at] if bridge_at is not None else (None, "")
+    unquoted_bridge = _without_direct_speech(bridge).strip()
+    for c in n.chapters:
+        if c.role == "outro":
+            continue
+        for b in c.beats:
+            parts = sentences(_without_direct_speech(b.text or ""))
+            if b is bridge_beat and parts and parts[-1] == unquoted_bridge:
+                parts.pop()
+            for s in parts:
+                spoken = _SHARED_LOOKING.sub(" ", _UNMARKED_QUOTE.sub(" ", cold_open.strip_quotations(s)))
+                if NARRATOR_I.search(spoken):
+                    yield c, b, s, spoken
+
+
 # narrcheck: observational measures; these never block approval. An automatic run tolerates them, except `closing_last_not_view`, which stops it at the
 # narration gate (bti/auto_run/checks.py). The narration job's repair round writes a chapter again for most of these warnings (generate.run_narration).
 def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
@@ -780,20 +829,13 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
                     f'Keep the answer and close together to {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS} words.', words=ending_words)
             elif ending_words >= ENDING_MIN_WORDS:
                 out.append(issue('info', 'ending_length', f'The answer and close have {ending_words} words.', chapter=c.id, words=ending_words))
-    for c in n.chapters:
-        if c.role == "outro":
-            continue
-        for b in c.beats:
-            unquoted = cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
-            for s in sentences(unquoted):
-                if not NARRATOR_I.search(s):
-                    continue
-                if outline is not None and not views.intersection(b.facts):
-                    add('i_without_view', c, b, s, 'This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I.')
-                if c.role == 'ground':
-                    add('i_in_ground', c, b, s, 'The ground is record: tell it plainly, without I.')
-                if NON_CONCLUSION_RE.search(s):
-                    add('i_concludes_nothing', c, b, s, 'Make the narrator’s I say something that reaches a conclusion.')
+    for c, b, s, spoken in _narrator_sentences(n, outline):
+        if outline is not None and not views.intersection(b.facts):
+            add('i_without_view', c, b, s, 'This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I.')
+        if c.role == 'ground':
+            add('i_in_ground', c, b, s, 'The ground is record: tell it plainly, without I.')
+        if NON_CONCLUSION_RE.search(spoken):
+            add('i_concludes_nothing', c, b, s, 'Make the narrator’s I say something that reaches a conclusion.')
     if outline is not None:
         facts = {f.id: f for f in outline.facts}
         rewritten = reader.current_review(n).get("rewritten")

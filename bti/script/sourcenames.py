@@ -232,12 +232,27 @@ _ATTRIBUTION: list[re.Pattern] = [
     for p in ATTRIBUTION_PHRASES
 ]
 
+_PEOPLE_OF_THE_STORY = {"critics", "historians", "scholars"}
+_STORY_POSSESSIVE = re.compile(
+    r"\b(?:his|her|their|(?-i:[A-Z])\w*['’]s)\s+(?:(?!and\b|or\b)\w+\s+){0,2}$",
+    re.I,
+)
+_STORY_QUALIFIER = re.compile(
+    r"\s+(?:of\s+(?-i:[A-Z][a-z]+)\b|who\s+(?:[a-z]{2,}ed|had|did|was|were|said|saw|wrote|thought|came|went|knew)\b)",
+    re.I,
+)
+
 
 def find_attribution(text: str) -> list[str]:
     """Return attribution / literature-review phrases in `text`, in order of first appearance (case-insensitively deduplicated)."""
+    text = text or ""
     hits: list[tuple[int, str]] = []
     for rx in _ATTRIBUTION:
-        for m in rx.finditer(text or ""):
+        for m in rx.finditer(text):
+            if m.group(0).lower() in _PEOPLE_OF_THE_STORY and (
+                _STORY_POSSESSIVE.search(text[:m.start()]) or _STORY_QUALIFIER.match(text, m.end())
+            ):
+                continue
             hits.append((m.start(), m.group(0)))
     hits.sort(key=lambda x: x[0])
     seen: set[str] = set()
