@@ -53,7 +53,8 @@ def make(job: Job, pdir: Path, spec: dict, brief: dict, *, key: str, sha: str, a
     twice (recorded, so that nothing automatic asks again for these sources) or the call failed (not recorded: nothing was learnt about the card)."""
     from .generate import call_model
     prompt = EC.build_prompt(brief)
-    ids = set(brief["paragraph_ids"])
+    ids = {para["id"] for source in brief["sources"] if source.get("kind") != "painter_bio"
+           for para in source["paragraphs"]}
     problems: list[str] = []
     text = ""
     for attempt in (1, 2):

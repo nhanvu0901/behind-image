@@ -16,7 +16,7 @@ to the built-in list below), data addresses, SVG, GIF, and the furniture of a pa
 address says it is a small thumbnail is not offered; one that turns out smaller than 600 px on its long side after its (thumbnail) download is dropped
 by the search (`bti.picks.auto.search`).
 
-Safety: the search is PAID, so it runs only inside `ticket()` (the automatic picks job takes one while its owner's switch `auto_web_search` is on) and
+Safety: the search is PAID, so it runs only inside `ticket()` (the picks and painter biography jobs take one while the owner's `auto_web_search` switch is on) and
 a call outside it is refused (`web_off`); without a key it is refused (`web_no_key`); with `BTI_NO_REAL_MODELS=1` the client refuses itself. The
 download of a picture takes only a public address (no address that names a private or local machine, also after a redirect), an image content type
 (not SVG), at most 25 MB, the generic User-Agent of `bti.media.http` and a time-out.
@@ -82,7 +82,7 @@ class WebOff(WebError):
     code = "web_off"
 
     def __init__(self):
-        super().__init__("the web search is paid: it runs only inside the automatic choice of pictures, with the owner's switch on")
+        super().__init__("the web search is paid: it requires the owner's web-search switch")
 
 
 class WebNoKey(WebError):
@@ -102,7 +102,7 @@ class UnsafeURL(WebError):
 
 @contextlib.contextmanager
 def ticket():
-    """The permission to make a paid web search, held only by the code that checked the owner's switch (the automatic picks job)."""
+    """The permission to make a paid web search, held only by code that checked the owner's switch."""
     token = _TICKET.set(True)
     try:
         yield
@@ -354,11 +354,13 @@ class WebSource:
     name = "web"
 
     def __init__(self, *, client=None, opener: Callable | None = None, sleep: Callable[[float], None] = time.sleep, blocked: Any = None,
+                 search_timeout: float = SEARCH_TIMEOUT,
                  require_ticket: bool = True, key: Callable[[], str | None] | None = None):
         self._client, self._opener, self._sleep = client, opener, sleep
         self._blocked_extra = blocked
         self.require_ticket = require_ticket
         self._key = key
+        self._search_timeout = search_timeout
         self.searches = 0                           # how many requests this source sent to You.com
 
     # ------------------------------------------------------------------------------------------------------------- the search
@@ -370,11 +372,13 @@ class WebSource:
         key = (self._key() if self._key else env.get_key("YDC_API_KEY")) or ""
         if not key:
             raise WebNoKey()
-        return YouComClient(api_key=key, timeout=SEARCH_TIMEOUT)
+        return YouComClient(api_key=key, timeout=self._search_timeout)
 
-    def _call(self, query: str) -> dict:
+    def _call(self, query: str, *, before_request: Callable[[], None] | None = None) -> dict:
         """One You.com search (paid). -> the payload; raises on a refusal or a failed call."""
         client = self._make_client()
+        if before_request is not None:
+            before_request()
         self.searches += 1
         try:
             raw = client.search(query, None)
@@ -393,20 +397,29 @@ class WebSource:
     def search(self, query: str, kind: str = "image", limit: int = 24) -> list[dict]:
         if kind != "image":
             return []
+        return self.candidates_from(self._search_payload(query), limit=limit)
+
+    def _search_payload(self, query: str, *, before_request: Callable[[], None] | None = None) -> dict:
         if self.require_ticket and not has_ticket():
             raise WebOff()
         query = " ".join(str(query or "").split())
-        if not query:
-            return []
-        payload = self._call(query)
-        return self.candidates_from(payload, limit=limit)
+        return self._call(query, before_request=before_request) if query else {}
+
+    def search_pages(self, query: str, *, before_request: Callable[[], None] | None = None) -> list[dict]:
+        """Search for text using the same ticket, timeout and request count as picture search."""
+        return self._pages(self._search_payload(query, before_request=before_request))
+
+    @staticmethod
+    def _pages(payload: dict) -> list[dict]:
+        results = payload.get("results")
+        rows = results.get("web") if isinstance(results, dict) else None
+        return [row for row in rows if isinstance(row, dict) and row.get("url")] if isinstance(rows, list) else []
 
     # ------------------------------------------------------------------------------------------------------------- an answer -> candidates
     def candidates_from(self, payload: dict, *, limit: int = 24, report: list | None = None) -> list[dict]:
         """Candidate metas (the shape of `commons.parse_page`, plus `page_title`, `site`, `snippet`, `via`) from the best pages of an answer, in the
         order of the pages. `report`, when given, collects what was left out: `{"page": url, "picture": address | None, "why": sentence}`."""
         blocked = blocked_hosts(self._blocked_extra)
-        results = ((payload.get("results") or {}).get("web") if isinstance(payload.get("results"), dict) else None) or []
         out: list[dict] = []
         seen: set = set()
 
@@ -437,7 +450,7 @@ class WebSource:
             seen.add(key)
             out.append(meta)
 
-        for res in [r for r in results if isinstance(r, dict) and r.get("url")][:PAGES]:
+        for res in self._pages(payload)[:PAGES]:
             page = str(res["url"])
             host = host_of(page)
             title = " ".join(str(res.get("title") or "").split()) or site_name(host)

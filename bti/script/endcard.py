@@ -75,7 +75,8 @@ def card_path(key: str, pdir: Path) -> Path:
 
 def brief_sha(brief: dict) -> str:
     """Hash the source text and card format. Cards from older formats stay readable but stale."""
-    return hashlib.sha1(("ending card: two questions with material and an opening\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    return hashlib.sha1(("ending card: two questions with material and an opening\n"
+                         + render_brief(brief, include_bio=False)).encode("utf-8")).hexdigest()
 
 
 _LOCKS: dict[str, threading.Lock] = {}
@@ -192,9 +193,9 @@ def state_of(pdir: Path, brief: dict | None = None) -> dict | None:
 
 # ----------------------------------------------------------------------------------------------------------------------- the prompt
 def build_prompt(brief: dict, root: Path | None = None) -> str:
-    """prompts/ending_card.md with {{BRIEF}} filled by the SAME source block as the outline's (so the paragraph ids are the outline's)."""
+    """Fill the ending card prompt with the brief's book sources."""
     from .prompting import _fill, _read
-    text = _fill(_read("ending_card.md", root), {"BRIEF": render_brief(brief)})
+    text = _fill(_read("ending_card.md", root), {"BRIEF": render_brief(brief, include_bio=False)})
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 

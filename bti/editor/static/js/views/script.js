@@ -316,7 +316,7 @@ function srcBody() {
   $('#src-note').textContent = `${b.totals.paragraphs} đoạn, ${b.totals.words} từ`;
   const kids = [];
   const p = b.painting;
-  if (b.totals.included === 0) kids.push(h('div', { class: 'conf', role: 'alert', text: 'Chưa có nguồn nào được dùng. Dự án này chỉ có bản dịch máy: tick "Dùng sách này làm nguồn" ở sách bên dưới (nếu chấp nhận rủi ro) rồi mới lập dàn ý.' }));
+  if (!b.sources.some((s) => s.included && s.kind !== 'painter_bio')) kids.push(h('div', { class: 'conf', role: 'alert', text: 'Chưa có nguồn nào được dùng. Dự án này chỉ có bản dịch máy: tick "Dùng sách này làm nguồn" ở sách bên dưới (nếu chấp nhận rủi ro) rồi mới lập dàn ý.' }));
   if (b.no_normal_source) kids.push(h('div', { class: 'conf', text: NO_NORMAL_SOURCE }));       // every source given to the model is restored and/or low
   kids.push(h('h3', { class: 'sh', text: 'Tác phẩm' }), h('div', null, h('b', { text: p.title }), h('div', { class: 'muted', text: [p.artist, p.year].filter(Boolean).join(', ') })));
   kids.push(h('div', { class: 'fieldrow', style: { marginTop: '8px' } },
@@ -328,17 +328,18 @@ function srcBody() {
   }
   kids.push(h('h3', { class: 'sh', text: 'Chi tiết có tên' }),
     h('div', null, b.details.length ? b.details.map((d) => h('span', { class: 'det', title: d.where.map((w) => `${w.src}: ${w.paras.join(', ')}`).join('; '), onclick: () => focusParas(d.where.flatMap((w) => w.paras)) }, h('b', { text: d.id }), d.name)) : h('span', { class: 'muted', text: 'Không có' })));
-  kids.push(h('h3', { class: 'sh', text: 'Sách' }),
-    h('div', { class: 'tabs' }, b.sources.map((s) => h('button', { class: (s.code === S.tab ? 'active ' : '') + (s.low_trust ? 'low' : ''), title: trustLabel(s.trust), onclick: () => { S.tab = s.code; renderSources(); }, text: `${s.code} ${s.book_id.split('_')[0]}` }))));
+  kids.push(h('h3', { class: 'sh', text: 'Nguồn' }),
+    h('div', { class: 'tabs' }, b.sources.map((s) => h('button', { class: (s.code === S.tab ? 'active ' : '') + (s.low_trust ? 'low' : ''), title: s.kind === 'painter_bio' ? 'Tra cứu tiểu sử họa sĩ trên web' : trustLabel(s.trust), onclick: () => { S.tab = s.code; renderSources(); }, text: s.kind === 'painter_bio' ? 'BIO' : `${s.code} ${s.book_id.split('_')[0]}` }))));
   if (src) {
+    const bio = src.kind === 'painter_bio';
     const chkLabel = src.low_trust
       ? 'Dùng sách này làm nguồn (đã đọc và chấp nhận rủi ro)'
       : 'Dùng sách này làm nguồn';
-    kids.push(h('div', { class: 'src-head' }, h('b', { text: src.book_title }), h('span', { class: 'muted', text: `${src.paragraphs.length} đoạn, ${src.words} từ` }),
+    kids.push(h('div', { class: 'src-head' }, h('b', { text: bio ? 'Tiểu sử họa sĩ' : src.book_title }), h('span', { class: 'muted', text: `${src.paragraphs.length} đoạn, ${src.words} từ` }),
       src.low_trust ? h('span', { class: 'tag lowtrust', title: src.trust_note, text: 'bản dịch máy, không dùng làm nguồn sự kiện' }) : trustOf(src.trust) === 'restored' ? restoredTag(src.trust_note) : null),
       trustOf(src.trust) === 'restored' ? h('div', { class: 'muted', style: { margin: '4px 0' }, text: trustNote('restored', src.trust_note) + ' ' + RESTORED_TEXT }) : null,
-      h('label', { class: 'chk', style: { display: 'flex', gap: '6px', marginBottom: '6px' } }, h('input', { type: 'checkbox', checked: src.included, 'data-src': src.book_id, onchange: (e) => toggleSource(src, e.target) }), chkLabel),
-      h('input', { type: 'search', placeholder: 'Tìm trong sách này (không cần gõ dấu)', value: S.search, style: { width: '100%', marginBottom: '8px' }, oninput: (e) => { S.search = e.target.value; renderParas(); } }),
+      bio ? null : h('label', { class: 'chk', style: { display: 'flex', gap: '6px', marginBottom: '6px' } }, h('input', { type: 'checkbox', checked: src.included, 'data-src': src.book_id, onchange: (e) => toggleSource(src, e.target) }), chkLabel),
+      h('input', { type: 'search', placeholder: bio ? 'Tìm trong tiểu sử' : 'Tìm trong sách này (không cần gõ dấu)', value: S.search, style: { width: '100%', marginBottom: '8px' }, oninput: (e) => { S.search = e.target.value; renderParas(); } }),
       h('div', { id: 'paras' }));
   }
   body.replaceChildren(...kids.filter(Boolean));
@@ -354,7 +355,8 @@ function renderParas() {
     if (p.section !== cur) { cur = p.section; if (cur) out.push(h('div', { class: 'para-sec', text: cur })); }
     const tx = h('span', { class: 'tx' });
     if (hit) tx.append(p.text.slice(0, hit[0]), h('mark', { text: p.text.slice(hit[0], hit[1]) }), p.text.slice(hit[1])); else tx.textContent = p.text;
-    out.push(h('div', { class: 'para' + (p.kind === 'quote' ? ' quote' : '') + (S.hl.includes(p.id) ? ' hl' : ''), id: 'para-' + p.id }, h('span', { class: 'pid mono', text: p.id, title: 'Bấm để chép mã vào bộ nhớ tạm', onclick: () => navigator.clipboard?.writeText(p.id).catch(() => {}) }), tx));
+    out.push(h('div', { class: 'para' + (p.kind === 'quote' ? ' quote' : '') + (S.hl.includes(p.id) ? ' hl' : ''), id: 'para-' + p.id }, h('span', { class: 'pid mono', text: p.id, title: 'Bấm để chép mã vào bộ nhớ tạm', onclick: () => navigator.clipboard?.writeText(p.id).catch(() => {}) }), tx,
+      p.url ? h('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer', text: 'Nguồn' }) : null));
   }
   box.replaceChildren(...(out.length ? out : [h('div', { class: 'muted', text: 'Không có đoạn nào khớp.' })]));
 }
@@ -645,6 +647,10 @@ async function jobEnded(j) {
       const a = await reconcile('outline', o, B.outline, 'Tác vụ mô hình vừa ghi vào dàn ý.');
       const b = await reconcile('narr', n, B.narr, 'Tác vụ mô hình vừa ghi vào lời dẫn.');
       changed = a || b;
+      if (j.kind === 'outline') {
+        S.brief = await J(`${P()}/brief`);
+        changed = true;
+      }
     });
   } catch (e) { errorToast(e, 'Không tải lại được kết quả của tác vụ: '); }
   currentJob = null;
@@ -679,7 +685,7 @@ function retryLast(kind = null) { if (!lastRun && kind) lastRun = { kind, body: 
 
 function runDialog(kind, chapters) {
   const agent = S.pick?.effective();
-  if (S.brief && S.brief.totals.included === 0) return toast('Chưa có nguồn nào được dùng, mô hình sẽ không có gì để viết. Ở cột Nguồn, tick "Dùng sách này làm nguồn" cho một sách dịch máy (nếu chấp nhận rủi ro).', 'err', 10000);
+  if (S.brief && !S.brief.sources.some((s) => s.included && s.kind !== 'painter_bio')) return toast('Chưa có nguồn nào được dùng, mô hình sẽ không có gì để viết. Ở cột Nguồn, tick "Dùng sách này làm nguồn" cho một sách dịch máy (nếu chấp nhận rủi ro).', 'err', 10000);
   const chs = chapters ? [].concat(chapters) : null;
   const exists = kind === 'outline' ? !!D.outline : !!D.narr && !chs;
   const notes = h('textarea', { rows: 4, placeholder: kind === 'outline' ? 'Ví dụ: tập trung vào chiếc gương, bỏ phần giả kim thuật' : 'Ví dụ: ngắn hơn, bớt tiểu sử, thêm một cách đọc khác' });

@@ -11,7 +11,10 @@ import threading
 import time
 from pathlib import Path
 
-from . import reader
+from bti.media.errors import RealModelsOff
+from bti.media.sources.web import WebSource
+
+from . import painter_bio, reader
 from .brief import build_brief
 from .parse import parse_outline, parse_script
 from .prompting import build_prompt, cut_note, word_range
@@ -24,6 +27,7 @@ from .validate import (blocking, markup_in, outline_gate, outro_issues, repetiti
                        voice_issues)
 
 PER_CALL_TIMEOUT = 300.0
+PAINTER_BIO_TIMEOUT = painter_bio.TIMEOUT
 log = logging.getLogger("bti.script")
 
 # THE length rule of the narration job: the budget of a chapter is a guide with a window (`prompting.word_range`: limits.BUDGET_WINDOW under or over it;
@@ -71,16 +75,56 @@ def _retry_text(msg: str, limit: int = 1500) -> str:
 _UNSET = object()
 
 
-def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float = WPS_DEFAULT, base_rev=_UNSET, make_card: bool = False) -> None:
+def _prepare_painter_bio(job: Job, pdir: Path, library_root: Path | None) -> list[dict]:
+    """Bound the outline's wait even when an upstream socket fails to return."""
+    deadline = time.monotonic() + PAINTER_BIO_TIMEOUT
+    source = WebSource(search_timeout=painter_bio.REQUEST_TIMEOUT)
+    warnings: list[dict] = []
+
+    def warn(reason: str) -> None:
+        warnings.append({"code": "painter_bio_failed",
+                         "message": f"The painter biography could not be looked up ({reason})."})
+
+    def lookup() -> None:
+        try:
+            painter_bio.lookup(pdir, library_root=library_root, deadline=deadline,
+                               web_source=source, warnings=warnings, cancel=job.cancel)
+        except RealModelsOff:
+            pass                       # offline mode can still use the cache
+        except Exception as error:     # an optional reference never blocks the outline
+            warn(type(error).__name__)
+
+    worker = threading.Thread(target=lookup, daemon=True, name="painter-bio")
+    worker.start()
+    while worker.is_alive():
+        if job.stopped:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            warn("timeout")
+            break
+        worker.join(min(0.1, remaining))
+    if source.searches:
+        job.result["web"] = {"on": True, "max": 1, "searches": source.searches, "stopped": None}
+    if job.stopped:
+        raise JobError("cancelled", "cancelled")
+    return list(warnings)
+
+
+def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float = WPS_DEFAULT, base_rev=_UNSET,
+                make_card: bool = False, library_root: Path | None = None) -> None:
     """`base_rev`: the revision of outline.json (None = no file) the owner's request started from. The route fixes it BEFORE it
     returns the job id; this thread never decides what the base was (R3B-014). Left out, it is read here (direct callers).
     `make_card` (worker endcard): for a project made from a library painting, make the painting's ending card first when it has none for these
     sources (the route sets it; `endcard_job.for_outline`); a card being made for the painting is waited for in any case, a current card is used.
     A card that cannot be made never stops the outline: it is made without one, and `result.warnings` says so."""
     from . import endcard, endcard_job
-    brief = build_brief(pdir)
     start_rev = disk_rev(script_dir(pdir) / "outline.json", "outline") if base_rev is _UNSET else base_rev
     job.chapters = [{"id": "outline", "title": "Dàn ý", "state": "running", "attempts": 0, "words": 0, "message": ""}]
+    warnings = _prepare_painter_bio(job, pdir, library_root)
+    if warnings:
+        job.result["warnings"] = warnings
+    brief = build_brief(pdir, library_root=library_root)
     try:
         card_entry, card_warning = endcard_job.for_outline(job, pdir, brief, make_card=make_card)
     except JobError:
@@ -126,11 +170,11 @@ def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float
                 clear_paste(pdir, "outline")
             job.set_chapter("outline", state="done", message=f"{len(o.chapters)} chương, {len(o.facts)} dữ kiện"
                             + ("; có thẻ kết" if card else "; không có thẻ kết" if card_warning else ""))
-            job.result = {"rev": rev, "issues": res.issues + endcard.outline_issues(o, card) + blocking(validate_outline(o, brief, card))}
+            job.result.update(rev=rev, issues=res.issues + endcard.outline_issues(o, card) + blocking(validate_outline(o, brief, card)))
             if first is not None and res is not first[0]:
                 job.result["repaired"] = True        # a second attempt made because of the gate's errors
             if card_warning:
-                job.result["warnings"] = [card_warning]
+                job.result.setdefault("warnings", []).append(card_warning)
             return
         retry = _retry_text(res.error or "the outline could not be read")
         job.set_chapter("outline", message="retry: " + retry.splitlines()[0][:160])
@@ -245,7 +289,7 @@ def _read_as_viewer(job: Job, pdir: Path, spec: dict, narr: Narration) -> dict:
 
 
 def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None = None, notes: str = "", *,
-                  wps: float = WPS_DEFAULT, base_locked=_UNSET) -> None:
+                  wps: float = WPS_DEFAULT, base_locked=_UNSET, library_root: Path | None = None) -> None:
     """`base_locked`: the ids of the beats that were locked when the owner's request started (fixed by the route before the
     job id was returned); a beat locked after that, while the model ran, makes its chapter be skipped (R3B-014)."""
     from . import endcard
@@ -253,7 +297,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
     gate = outline_gate(outline)
     if gate:
         raise JobError("conflict", gate["message"])
-    brief = build_brief(pdir)
+    brief = build_brief(pdir, library_root=library_root)
     card = endcard.current(pdir, brief)       # worker endcard: the painting's card for these sources (the answer and the closing chapters get it)
     narr = load_narration(pdir) or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
     want = [c.id for c in outline.chapters if (not chapters or c.id in chapters)]

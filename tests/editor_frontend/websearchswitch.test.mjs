@@ -16,7 +16,7 @@ test('every word of the switch is Vietnamese and shows no id, file or parameter 
     assert.ok(VI.test(text), `${k}: "${text}" has no Vietnamese letter`);
     assert.ok(!looksRaw(text), `${k}: "${text}" looks raw`);
   }
-  assert.equal(T.on, 'Tìm hình trên web khi chọn hình tự động');
+  assert.equal(T.on, 'Cho phép tìm trên web bằng You.com');
 });
 
 test('the hint says it costs money and how many searches one run may make', () => {
@@ -24,6 +24,7 @@ test('the hint says it costs money and how many searches one run may make', () =
   assert.match(webSearchHint({ auto_web_search_max: 80 }), /tối đa 80 lượt/);
   assert.match(webSearchHint({ auto_web_search_max: 12 }), /tối đa 12 lượt/);
   assert.match(webSearchHint(null), /tối đa 80 lượt/);
+  assert.match(webSearchHint(null), /thêm một lượt để tìm tiểu sử họa sĩ/);
 });
 
 test('the switch is off unless the server says it is on', () => {
