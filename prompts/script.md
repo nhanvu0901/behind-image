@@ -13,10 +13,11 @@ YOUR TASK
 {{TASK}}
 
 HOW TO FOLLOW THE OUTLINE
-- Follow the six voice principles and everything else in HOW THIS CHANNEL NARRATES (below): how the narrator speaks is written there, once. This list only says how the outline binds you.
-- EACH POINT AT MOST TWICE IN THE WHOLE SCRIPT. The outline lists a fact in the chapter that tells it and, at most, in one later chapter that returns to it. Tell a fact in full only in the first of them. In the second, return to it in one short clause of new words, from another side, and only to answer that chapter's question (in the close, one short sentence of its turn back). A fact the outline does not list for the chapter you are writing is not spoken there at all, not even in passing. When THE CHAPTERS ALREADY WRITTEN are shown, read them first and note which points are told and which have used their return: you may not say those again, and you never reuse a sentence or an image from them.
-- The PURPOSE lines of the outline are your plan, never words to speak.
-- Keep the chapters, their order and their ids. Each chapter's budget is a guide, not a wall: a chapter may run up to {{BUDGET_WINDOW}} percent under or over it, and inside that window its length follows its facts. Every fact a chapter's FACTS line lists is said in that chapter, and where it is told in full it is told whole: a thing together with what it is or meant, a view as a view. When words run short, tighten the wording or leave out a piece of background, never the meaning of a thing you name. The cold open, the answer, the close and the outro keep their own word limits, whatever their budget. The whole narration comes to about {{TARGET_WORDS}} words (the sum of the outline's budgets).
+- Follow the six voice principles and THE SHAPE OF THE WHOLE in HOW THIS CHANNEL NARRATES (below): how the narrator speaks and what each part holds is written there, once. This list only says how the outline binds you.
+- The PURPOSE lines of the outline are your plan, never words to speak. A step's PURPOSE names the thing it starts from and what the viewer gains: begin the chapter at that thing, and make sure the gain is told.
+- Keep the chapters, their order and their ids. A fact is spoken only in the chapters whose FACTS line lists it: in full in the first of them, and as a short return in the second (principle 5). A fact the outline does not list for the chapter you are writing is not spoken there at all, not even in passing. The facts the cold open lists have used their first mention there. When THE CHAPTERS ALREADY WRITTEN are shown, read them first and note which points are told and which have used their return.
+- Every fact a chapter's FACTS line lists is said in that chapter: a thing together with what it is or meant, a view as a view, a detail in its one sentence. When words run short, tighten the wording, never drop the meaning of a thing you name.
+- Each chapter's budget is a guide, not a wall: a chapter may run up to {{BUDGET_WINDOW}} percent under or over it, and inside that window its length follows its facts. The cold open, the answer, the close and the outro keep their own word limits, whatever their budget. The whole narration comes to about {{TARGET_WORDS}} words (the sum of the outline's budgets).
 - Use only the facts in the fact table, and only as certain as their certainty word says: follow HOW SURE YOU SOUND, also where a fact has a conflict note. Do not add a fact that is not in the table, and give no opinion that is not a fact marked view.
 - Cite the fact ids a paragraph rests on, in its >> line. Never put source ids (such as PAY-07) or fact ids in the spoken text.
 - Sources marked LOW TRUST are not a basis for any statement.
@@ -54,14 +55,17 @@ THE OUTRO (chapter with ROLE: outro)
 Follow THE OUTRO in HOW THIS CHANNEL NARRATES. Its PURPOSE in the outline says which ask it makes. It is one beat, and its >> line reads `facts: none | show: the view of the close, held`.
 
 BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
-- For every fact id, count the chapters whose beats cite it (two beats of one chapter that tell one fact are one telling). More than two: cut or regroup. Where there are two, the second is shorter, explains nothing again and shares no run of four words with the first. The one exception is the turn of the cold open, which the ground tells in full: there the ground is the longer one, and it still shares no run of four words with the cold open.
-- For every chapter, read its FACTS line: each fact listed there is cited by a beat of that chapter, each view listed there is said, and a thing told there in full has what it is or meant. A thing that is only said to be there has not been told.
-- Count the softeners (probably, could, may, might, seems, perhaps). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
-- Search for lean, tip, weigh, scale, evidence, verdict and "in our view". None may remain.
-- Every "I" sentence says a fact marked view, cited in its >> line, and is no surer than that fact. Read the opinions in a row: about half are "I", and no opening comes more than three times.
-- Count the words of the answer and the close together: at most 140, and 90 or more when the close has its turn back. Read the close alone: no sentence in it only describes what the picture shows, and the things of its turn back can all be seen in one wide view. Read the question, then the last sentence of the close: it is about the subject of the question as a whole.
-- Read the bridge and the outro alone. Each could belong to no other video, neither tells a fact, the outro makes one ask, and every word in them is everyday English.
-- No sentence, image or phrase of yours appears twice anywhere in the script, and no phrase of these instructions is spoken.
+Each line names the rule to check against; the rule and its numbers are written there.
+- The line: read the first and last sentence of every step. Each step begins at a thing on the picture and ends knowing one thing more about the question (THE CHAPTERS).
+- Each point once: for every fact id, count the chapters whose beats cite it. More than two: cut or regroup. Where there are two, the second is a short return that says something new (principle 5).
+- Each fact told: for every chapter, each fact of its FACTS line is cited by a beat of that chapter, each view is said, and each thing named has what it is or meant (principle 3).
+- Each detail short: no detail runs past two sentences, interrupts another thing or ends a chapter (principle 3).
+- How sure: count the softeners (HOW SURE YOU SOUND). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
+- The "I": every "I" sentence says a fact marked view, cited in its >> line, and is no surer than that fact (THE NARRATOR'S "I").
+- Silent reasoning and own voice: no word of weighing, and no statement handed to unnamed people (principles 2 and 6).
+- The ending: count the words of the answer and the close against their limits, and run the test of THE CLOSE.
+- The bridge and the outro: each could belong to no other video, and neither tells a fact.
+- No sentence, image or phrase of yours appears twice anywhere in the script.
 
 {{NOTES}}
 
