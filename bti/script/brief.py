@@ -260,6 +260,8 @@ def build_brief(pdir: Path, *, library_root: Path | None = None, include_low: li
 
 def _build_brief(pdir: Path, *, library_root: Path | None = None, include_low: list[str] | None = None,
                  exclude: list[str] | None = None) -> dict:
+    from . import painter_bio
+
     pdir = Path(pdir)
     lib = Path(library_root) if library_root else REPO_ROOT / "library"
     proj = _read_json(pdir / "project.json", "project")
@@ -328,27 +330,43 @@ def _build_brief(pdir: Path, *, library_root: Path | None = None, include_low: l
         cast = cast if isinstance(cast, list) else []
     except (OSError, ValueError):
         cast = []
+    no_normal_source = any(s["included"] for s in sources) and not any(
+        s["included"] and s["trust"] == "normal" for s in sources)
+    bio_code = painter_bio.SOURCE_CODE
+    # Keep existing book codes and citations even if a legacy book already uses BIO.
+    artist = proj.get("artist")
+    bio = (painter_bio.cached(pdir, library_root=library_root, artist=artist)
+           if bio_code not in taken and isinstance(artist, str) and artist.strip() else None)
+    if bio and bio["paragraphs"]:
+        paras = [{**p, "n": n, "section": None, "kind": "body"} for n, p in enumerate(bio["paragraphs"], 1)]
+        code_map[bio_code] = "painter_bio"
+        sources.append({"code": bio_code, "work_id": "painter_bio", "book_id": "", "kind": "painter_bio",
+                        "book_title": "Painter biography", "author": "", "trust": "normal", "trust_note": "",
+                        "low_trust": False, "restored": False, "included": True, "excluded": False, "file": "",
+                        "title": "Painter biography", "sections": [], "detail_headings": [],
+                        "words": sum(len(p["text"].split()) for p in paras), "paragraphs": paras})
     return {"project": proj.get("id") or pdir.name, "built_at": now_iso(),
             "cast": cast,
             "shape": "dossier" if dossier else ("project" if proj.get("sources") else "files"),
             "painting": painting, "sources": sources, "code_map": code_map, "details": det_list,
             "conflicts": conflicts, "options": {**opts, "include_low": sorted(ticked), "exclude": sorted(excluded)},
             # the sources the model is given are all restored or low trust: every fact of the painting needs care
-            "no_normal_source": any(s["included"] for s in sources) and not any(s["included"] and s["trust"] == "normal" for s in sources),
+            "no_normal_source": no_normal_source,
             "paragraph_ids": sorted(p["id"] for s in sources for p in s["paragraphs"]),
             "totals": {"sources": len(sources), "included": sum(1 for s in sources if s["included"]),
                        "paragraphs": sum(len(s["paragraphs"]) for s in sources),
                        "words": sum(s["words"] for s in sources if s["included"])}}
 
 
-def render_brief(brief: dict) -> str:
+def render_brief(brief: dict, *, include_bio: bool = True) -> str:
     """The text block put into the prompts."""
     p = brief["painting"]
     L = ["THE PAINTING", f"Title: {p['title']}", f"Artist: {p['artist']}", f"Year: {p['year']}"]
     for code, lines in p["meta"].items():
         L.append(f"Meta ({code}): " + "; ".join(str(x) for x in lines))
     L += ["", "SOURCES (code = source work)"]
-    for s in brief["sources"]:
+    sources = [s for s in brief["sources"] if include_bio or s.get("kind") != "painter_bio"]
+    for s in sources:
         flag = "" if s["included"] else "  [NOT INCLUDED, text withheld]"
         low = f"  [LOW TRUST: {s['trust_note']}]" if s["low_trust"] else ""
         if s.get("trust") == "restored":
@@ -365,8 +383,12 @@ def render_brief(brief: dict) -> str:
         L += ["", "CONFLICTS BETWEEN SOURCES (on identity; do not resolve silently)"]
         for c in brief["conflicts"]:
             L.append(f"{c['field']}: " + " vs ".join(f"{v.get('src') or v.get('work_id')} says {v.get('value')!r}" for v in c["values"]))
-    for s in brief["sources"]:
+    for s in sources:
         if not s["included"]:
+            continue
+        if s.get("kind") == "painter_bio":
+            L += ["", "=== SOURCE BIO: web lookup of the painter's life ==="]
+            L += [f"[{para['id']}] {para['text']} ({para['url']})" for para in s["paragraphs"]]
             continue
         L += ["", f"=== SOURCE {s['code']}: {s['book_title']} ({s['work_id']})" + (" [LOW TRUST]" if s["low_trust"] else " [RESTORED]" if s.get("trust") == "restored" else "") + " ==="]
         cur = None

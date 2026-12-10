@@ -1317,7 +1317,7 @@ def cost_about(spec: Spec, c: Ctx | None = None) -> str:
         if has_parts or c.work("export") in ("stale", "done"):
             return "only changed ~60 s parts (full export: about 25 minutes)"
     visual_review = spec.id == "storyboard.review" and c is not None and c.pipeline["value"] == "visual"
-    if spec.id in {"picks.auto", "visual.plan", "visual.edit"} or visual_review:
+    if spec.id in {"outline.generate", "picks.auto", "visual.plan", "visual.edit"} or visual_review:
         from bti.picks import websettings
         from bti.picks.auto import webround
         try:
@@ -1325,7 +1325,7 @@ def cost_about(spec: Spec, c: Ctx | None = None) -> str:
         except Exception:       # noqa: BLE001 - a damaged settings file never breaks the state answer
             on = {"on": False, "max": 0}
         if on["on"]:
-            about += webround.cost_line(on["max"])
+            about += webround.cost_line(1 if spec.id == "outline.generate" else on["max"])
     return about
 
 

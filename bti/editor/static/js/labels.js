@@ -904,9 +904,9 @@ PICKS_PAGE_LABELS.issue.outsideNoPicture = (line) => `${line} nói về thứ ng
 // ---- websearch: the web search of the automatic choice of pictures (bti/picks/auto/webround.py): the one switch in the settings dialog (websearchswitch.js)
 export const WEBSEARCH_LABELS = {
   loading: 'Đang tải...',
-  title: 'Chọn hình tự động',
-  on: 'Tìm hình trên web khi chọn hình tự động',
-  hint: (n) => `Khi bật, lúc agent chọn hình tự động mà Wikipedia và các nguồn ảnh miễn phí chưa có hình đúng, ứng dụng tìm thêm trên web bằng dịch vụ You.com. Việc này tốn tiền: mỗi lần chạy tối đa ${n} lượt tìm. Tắt thì không tốn khoản nào. Hình tìm được trên web chưa rõ giấy phép nên được đánh dấu để bạn xem lại.`,
+  title: 'Tìm trên web',
+  on: 'Cho phép tìm trên web bằng You.com',
+  hint: (n) => `Khi bật, chọn hình tự động có thể dùng tối đa ${n} lượt You.com mỗi lần chạy. Khi lập dàn ý, ứng dụng có thể dùng thêm một lượt để tìm tiểu sử họa sĩ nếu Wikipedia chưa có kết quả và thư viện chưa lưu lần tra cứu. Các lượt You.com đều tốn tiền. Hình chưa rõ giấy phép được đánh dấu để bạn xem lại.`,
   saved: 'Đã lưu.',
   saveFail: 'Chưa lưu được: ',
   loadFail: 'Chưa đọc được cài đặt này: ',

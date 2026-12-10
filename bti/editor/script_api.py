@@ -246,7 +246,8 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         # worker endcard: the outline job makes the painting's ending card first when it has none for these sources (more time for the two calls),
         # and it may start while the card is being made: it waits for it
         more = {"timeout": jobs.hard_timeout + endcard_job.JOB_TIMEOUT} if endcard_job.needs_making(d) else {}
-        return start_job("outline", pid, spec, lambda job: generate.run_outline(job, d, spec, notes, wps=wps, base_rev=base_rev, make_card=True), res,
+        return start_job("outline", pid, spec, lambda job: generate.run_outline(job, d, spec, notes, wps=wps, base_rev=base_rev,
+                                                                                make_card=True, library_root=library_root), res,
                          allow=(endcard.JOB_KIND,), **more)
 
     # ------------------------------------------------------------ the ending card (worker endcard)
@@ -357,7 +358,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         wps = wps_for(d)
         base_locked = sorted(b.id for c in n.chapters for b in c.beats if b.locked) if n else []     # fixed here, not in the thread
         return start_job("narration", pid, spec, lambda job: generate.run_narration(job, d, spec, chapters, notes, wps=wps,
-                                                                                     base_locked=base_locked), res)
+                                                                                     base_locked=base_locked, library_root=library_root), res)
 
     @r.post("/projects/{pid}/narration/import")
     def narration_import(pid: str, body: dict = Body(...)):
