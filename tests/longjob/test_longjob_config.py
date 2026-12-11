@@ -12,7 +12,7 @@ def test_windows_block_of_the_shipped_file():
     assert c.voice.reference_voice.endswith("machiavelli_ref.wav")
     assert (c.voice.exaggeration, c.voice.cfg_weight, c.voice.temperature, c.voice.seed) == (0.35, 0.5, 0.7, 42)
     assert c.aligner.python == "D:/code/behind-the-image/.venv-align/Scripts/python.exe" and c.aligner.model == "small.en"
-    assert c.render_threads == 4 and c.part_seconds == 60
+    assert c.render_threads == 10 and c.part_seconds == 60
 
 
 def test_default_block_has_no_server_programs():
