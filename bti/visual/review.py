@@ -109,6 +109,9 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     rounds = resume.get('rounds', 0)
     cleared_moments = set()
     reviewed_after_repair = set()
+    # Shots an edit left unchanged, and moments it reported it cannot fix, are not sent to the next edit again.
+    left_by_edit = set()
+    refused_moments = set()
     missing_by_shot = {}
     fallback_codes = {"picture_mismatch", "context_missing"}
 
@@ -207,7 +210,8 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         if not outstanding or rounds == 2:
             break
         affected = [(current[sid], p) for sid, p in outstanding.items()
-                    if 'opposing_review' not in p and sid in current and _row_moments(current[sid])]
+                    if 'opposing_review' not in p and sid in current and _row_moments(current[sid])
+                    and sid not in left_by_edit and not refused_moments.intersection(_row_moments(current[sid]))]
         if not affected:
             break
         ids = list(dict.fromkeys(mid for row, _ in affected for mid in _row_moments(row)))
@@ -222,7 +226,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                             'Thêm nhãn (`labels`) hoặc dấu chỉ (`point`) cho chi tiết nhỏ hay một vật trong số nhiều vật giống nhau '
                             'khi lời dẫn gọi tên. Đặt chữ đọc, nhãn hoặc dấu chỉ trên góc nhìn có chi tiết đó. '
                             'Không đánh dấu tay, mặt, thân người, quần áo hoặc vật đã thấy rõ.')
-        instruction += '\n' + CLOSING_VIEW_GUIDANCE
+        # The edit workspace adds CLOSING_VIEW_GUIDANCE to the task itself.
         # Reserve the attempt before the edit can commit any project changes.
         rounds += 1
         if checkpoint:
@@ -241,6 +245,9 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         edit_notes.extend({'round': rounds, 'moment': issue['moment'], 'note': issue['message']}
                           for issue in result.get('issues', []) if issue.get('outside_scope'))
         cannot_fix.extend({**item, 'round': rounds} for item in result.get('cannot_fix', []) if isinstance(item, dict))
+        refused_moments.update(item['moment'] for item in result.get('cannot_fix', [])
+                               if isinstance(item, dict) and isinstance(item.get('moment'), str))
+        sent = {row['id']: row.get('fingerprint') for row, _ in affected}
         missing = result.get('missing') or {}
         previous = current
         current = {r['id']: r for r in rows_now()}
@@ -249,6 +256,8 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
             sid for sid, row in current.items()
             if sid not in previous or row.get('fingerprint') != previous[sid].get('fingerprint')
         }
+        left_by_edit.update(sid for sid, fingerprint in sent.items()
+                            if sid in current and sid not in changed and current[sid].get('fingerprint') == fingerprint)
         affected = changed
         if incremental:
             affected = _with_neighbours(list(current), changed) | _with_neighbours(list(previous), removed)
@@ -285,6 +294,29 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         if not pending:
             break
     return snapshot()
+
+
+def _storyboard_notes(pdir):
+    import json
+    from pathlib import Path
+    try:
+        storyboard = json.loads((Path(pdir) / 'storyboard.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    notes = storyboard.get('compose_notes') if isinstance(storyboard, dict) else None
+    return notes if isinstance(notes, list) else []
+
+
+def omitted_marks_note(notes, ids):
+    """Tell the edit which marks the composer left out, so it does not add the same mark back."""
+    wanted = set(ids)
+    omitted = [n for n in notes if isinstance(n, dict) and n.get('moment') in wanted
+               and isinstance(n.get('what'), str) and 'omitted' in n['what']]
+    if not omitted:
+        return ''
+    lines = '\n'.join(f"{n['moment']}: {n['what']}" for n in omitted)
+    return ('\nChương trình dựng cảnh đã bỏ các dấu sau. Thêm lại đúng dấu đó trên cùng góc nhìn sẽ bị bỏ lần nữa: '
+            'hãy đổi góc nhìn khi thật sự cần, hoặc ghi vào out/cannot_fix.json.\n' + lines)
 
 
 def sample_time(shot, t0, t1):
@@ -851,6 +883,7 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
         nonlocal revision, inputs
         ctx.new_window()
         check_current()
+        instruction += omitted_marks_note(_storyboard_notes(pdir), ids)
         old_shots = open_project(pdir).resolve().get('shots') or []
         before = {m['id']: m for m in store.load(pdir).get('moments', [])}
         fn = edit_fn or edit.run_edit

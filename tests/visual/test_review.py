@@ -535,3 +535,37 @@ def test_prepare_sheets_lists_drawn_marks_in_shots_json(tmp_path):
         {'kind': 'label', 'region': 'MIRROR', 'text': 'Convex mirror', 'word': 'mirror'},
         {'kind': 'label', 'region': 'WINDOW', 'text': 'Glass window', 'word': 'window.'},
     ]
+
+
+def test_second_edit_skips_shots_the_first_edit_left_or_could_not_fix():
+    rows = [{**row('s1', 'm1', 'first'), 'fingerprint': 'f1'}, {**row('s2', 'm2', 'second'), 'fingerprint': 'f2'},
+            {**row('s3', 'm3', 'third'), 'fingerprint': 'f3'}]
+    state = {'s3': 'f3'}
+    edits = []
+
+    def current():
+        return [rows[0], rows[1], {**rows[2], 'fingerprint': state['s3']}]
+
+    def review(ids):
+        return {'shots': [{'id': s, 'problems': [{'code': 'picture_mismatch', 'detail': 'wrong thing'}]} for s in ids]}
+
+    def edit(ids, instruction):
+        edits.append(ids)
+        if len(edits) == 1:
+            state['s3'] = 'f3-new'  # only s3 changes; m2 is reported as not fixable
+            return {'changed': [], 'cannot_fix': [{'moment': 'm2', 'finding': 'too small'}]}
+        return {'changed': []}
+
+    review_and_repair(current, review, edit)
+    assert edits[0] == ['m1', 'm2', 'm3']
+    assert edits[1] == ['m3']
+
+
+def test_omitted_marks_note_names_only_the_marks_the_composer_dropped():
+    from bti.visual.review import omitted_marks_note
+    notes = [{'moment': 'm1', 'rule': 'C6', 'what': 'point dog omitted: region already pointed to twice'},
+             {'moment': 'm1', 'rule': 'C3', 'what': 'framed the union of labelled parts'},
+             {'moment': 'm9', 'rule': 'C6', 'what': 'point cat omitted: fills'}]
+    text = omitted_marks_note(notes, ['m1'])
+    assert 'm1: point dog omitted' in text and 'union' not in text and 'cat' not in text
+    assert omitted_marks_note(notes, ['m2']) == ''
