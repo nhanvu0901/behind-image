@@ -1289,7 +1289,7 @@ def _text_windows(c, tid, p, span, spec):
     if tid == "KEY-01":
         labels=[dict(it,at=_resolved_at(c,it.get("at"),t0)) for it in p.get("labels",[]) if isinstance(it,dict)]
         fade=float(p.get("fade_s",.3)); spoken = p.get("spoken_timing", False)
-        leave=0.0 if spoken else float(p.get("leave_s",.5))
+        leave=0.0 if spoken and not p.get("spoken_leave") else float(p.get("leave_s",.5))
         for it, at in zip(labels,plan_label_times(labels,t0,dur,fade,leave,spoken_timing=spoken)):
             yield str(it.get("text", "")), max(0.0,dur-leave-at-fade)
         return
