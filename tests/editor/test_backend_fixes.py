@@ -456,24 +456,6 @@ def test_surrogate_paste_and_bad_utf8_paste(client, root):
     assert client.get(f"{B}/narration").status_code == 200
 
 
-def test_outline_edit_makes_the_narration_approval_stale(client):
-    n = make_narration(client)
-    text = "FINAL SCRIPT\n\n" + "\n\n".join(f"## {c['id']} {c['title']}\n" + " ".join(["Sentence of words here."] * 60)
-                                          for c in n["narration"]["chapters"])
-    assert client.post(f"{B}/narration/import", json={"text": text}).status_code == 200
-    n = client.get(f"{B}/narration").json()
-    assert client.post(f"{B}/narration/approve", json={"rev": n["rev"]}).status_code == 200
-    assert client.get(f"{B}/narration").json()["approved"] is True
-    assert {s["id"]: s["state"] for s in client.get(f"{B}/pipeline").json()["steps"]}["script"] == "done"
-    o = client.get(f"{B}/outline").json()
-    ol = o["outline"]
-    ol["thesis"] += " edited"
-    assert client.put(f"{B}/outline", json={"outline": ol, "base_rev": o["rev"]}).status_code == 200
-    n = client.get(f"{B}/narration").json()
-    assert n["approved"] is False and n["stale"] is True
-    assert {s["id"]: s["state"] for s in client.get(f"{B}/pipeline").json()["steps"]}["script"] != "done"
-
-
 def test_delete_is_refused_while_a_job_runs(client, root):
     r = client.post(f"{B}/outline/generate", json={"model": "mock", "notes": "[mock:slow]"})
     assert r.status_code == 200

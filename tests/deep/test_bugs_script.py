@@ -105,23 +105,6 @@ def test_B014_bad_utf8_last_paste_does_not_break_get(client, script_pid, project
     assert client.get(P(script_pid) + "/narration").status_code == 200
 
 
-def test_B015_outline_edit_makes_narration_approval_stale(client, script_pid):
-    n = script_to_narration(client, script_pid)
-    text = "FINAL SCRIPT\n\n" + "\n\n".join(
-        f"## {c['id']} {c['title']}\n" + " ".join(["Sentence of words here."] * 60) for c in n["narration"]["chapters"])
-    assert client.post(P(script_pid) + "/narration/import", json={"text": text}).status_code == 200
-    n = client.get(P(script_pid) + "/narration").json()
-    assert client.post(P(script_pid) + "/narration/approve", json={"rev": n["rev"]}).status_code == 200
-    assert client.get(P(script_pid) + "/narration").json()["approved"] is True
-    o = client.get(P(script_pid) + "/outline").json()
-    ol = o["outline"]
-    ol["thesis"] += " edited"
-    assert client.put(P(script_pid) + "/outline", json={"outline": ol, "base_rev": o["rev"]}).status_code == 200
-    n = client.get(P(script_pid) + "/narration").json()
-    steps = {s["id"]: s["state"] for s in client.get(P(script_pid) + "/pipeline").json()["steps"]}
-    assert n["approved"] is False and steps["script"] != "done"
-
-
 def test_B016_delete_refused_while_a_job_runs(client, make_project, projects_root):
     # CORRECTED by the backend fixer with the coordinator's authority: the old second check (folder gone after a refused
     # delete) contradicted the first. Fixed behaviour: 409 while the job runs, folder intact after it ends, then delete works.

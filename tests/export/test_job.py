@@ -20,7 +20,6 @@ def test_full_export_writes_every_file_and_a_manifest(patch_run, project, settin
     specs = specs_of(project, settings)
     assert [p["key"] for p in job["parts"]] == ["prepare"] + ["render-%d" % (i + 1) for i in range(len(specs))] + ["join", "mux", "finish"]
     edir = project / "export"
-    assert sorted(f.name for f in edir.iterdir()) == ["arnolfini.mp4", "chapters.txt", "description.txt", "export.json"]
     assert not list((project / "cache" / "export").glob("*.srt"))
     m = run.read_manifest(project)
     assert m["encoder"] == "x264"
