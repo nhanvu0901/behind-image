@@ -1059,7 +1059,7 @@ export const NARRCHECK_SENTENCES = {
   ledger_words: (i) => `Dòng ${w(i.beat)} dùng từ cân đo: “${i.sentence || ''}”. Hãy nói bằng hình ảnh cụ thể.`,
   instruction_echo: (i) => `Dòng ${w(i.beat)} lặp lời hướng dẫn “${i.found || ''}”. Hãy viết lại bằng lời mới.`,
   too_many_things: (i) => `Dòng ${w(i.beat)} có thể nhắc quá nhiều thứ quá nhanh: “${i.sentence || ''}”. Hãy tách câu hoặc giảm số hình.`,
-  opener_repeated: (i) => `Dòng ${w(i.beat)} mở câu bằng So hoặc Or quá nhiều: “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
+  opener_repeated: (i) => `Dòng ${w(i.beat)} có câu mở bằng Or hoặc là câu thứ ba liên tiếp trong chương mở bằng cùng một từ (And, But, So hoặc Now): “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
 };
 // worker ivoice: narration voice and closing measures.
 Object.assign(NARRCHECK_SENTENCES, {
