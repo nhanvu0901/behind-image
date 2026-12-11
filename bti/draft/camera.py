@@ -20,6 +20,9 @@ HOLD_MIN_SHARE = 0.55           # or 55% of the shot (matches VC.ARRIVE_MIN_SHAR
 MIN_TRAVEL_S = 0.60             # shorter than this cannot comfortably ease across a painting
 MAX_TRAVEL_SPEED = 0.35         # frame-widths / second (derived from stored Arnolfini storyboard speeds)
 ZOOM_RATE_MAX = 1.0             # octaves / second: abs(log2(end_zoom / start_zoom)) / travel_s <= 1.0
+# The two limits above are checked on a move's average speed. A travel eases in and out, so its fastest moment is the
+# ease's peak times the average: inout_cubic peaks at 3x (a whip at the limit), inout_sine at about 1.57x.
+TRAVEL_EASE = "inout_sine"
 HOLD_PUSH_PCT = 0.04            # gentle push after early arrival so the frame stays alive without losing the detail
 SAME_REGION_PUSH_PCT = 0.08     # start 8% wider on same-region push / no-race fallback
 PULL_START_PCT = 0.18           # default tighter start when CAM-03 has no prior frame
@@ -484,11 +487,17 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
             return [_key(0.0, start, ease), _key(1.0, end_pushed, "linear")]
         return [_key(0.0, start, ease), _key(1.0, end, "linear")]
 
-    def travel_to_end(start: tuple[float, float, float], travel_ease: str = "inout_cubic",
+    def travel_to_end(start: tuple[float, float, float], travel_ease: str = TRAVEL_EASE,
                       fallback_pct: float = SAME_REGION_PUSH_PCT, fallback_ease: str = "inout_sine") -> list[dict]:
         dist = _dist_fw(start, end)
         z_ratio = abs(end[2] / max(1e-6, start[2]) - 1.0)
         if dist < 0.05 and z_ratio < 0.08:
+            # Nearly the view the camera is already on: drift on from it. Starting 8% wider would pop out and push back.
+            if rbox is None or VC.box_inside_frame(rbox, *start)[0]:
+                if dist < 0.01 and z_ratio < 0.01:
+                    drift_end = ensure_rbox(clamp(end[0], end[1], min(z_cap, max(end[2], start[2]) * (1.0 + STATIC_DRIFT_PCT))), end)
+                    return [_key(0.0, start, "inout_sine"), _key(1.0, drift_end, "linear")]
+                return [_key(0.0, start, "inout_sine"), _key(1.0, end, "linear")]
             return push_on_end(fallback_pct, fallback_ease)
         if t_arr < MIN_TRAVEL_S:
             return push_on_end(fallback_pct, fallback_ease)
@@ -551,7 +560,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
             if (t_arr >= MIN_TRAVEL_S and _dist_fw(start, pose) / t_arr <= MAX_TRAVEL_SPEED + 1e-9
                     and _zoom_rate(start, pose, t_arr) <= ZOOM_RATE_MAX + 1e-9):
                 arrive_rel = max(0.05, min(0.90, t_arr / dur))
-                return [_key(0.0, start, "inout_cubic"), _key(arrive_rel, pose, "linear"), _key(1.0, pose, "linear")]
+                return [_key(0.0, start, TRAVEL_EASE), _key(arrive_rel, pose, "linear"), _key(1.0, pose, "linear")]
         return [_key(0.0, pose, "linear"), _key(1.0, held_drift(pose, keep_all), "linear")]
 
     def held_drift(pose, keep_all) -> tuple[float, float, float]:
@@ -680,7 +689,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
             return hold_head(head_pose, STATIC_DRIFT_PCT, "linear")
 
         prior_start: tuple[float, float, float] | None = None
-        prior_ease = "inout_cubic"
+        prior_ease = TRAVEL_EASE
         if tid == "CAM-01":
             prior_ease = "inout_sine"
             if from_ref is not None:
@@ -688,7 +697,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
             elif prev_frame is not None and prev_frame[2] <= head_pose[2] * 1.02 and (not can_fill or prev_frame[2] >= z_cov - 1e-5):
                 prior_start = prev_frame
         elif tid == "CAM-03":
-            prior_ease = "inout_cubic"
+            prior_ease = TRAVEL_EASE
             if from_ref is not None:
                 prior_start = resolve_from(from_ref)
             elif prev_frame is not None and prev_frame[2] > head_pose[2] * 1.04:
@@ -698,7 +707,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
             if from_ref is not None:
                 prior_start = resolve_from(from_ref)
         else:
-            prior_ease = "inout_cubic"
+            prior_ease = TRAVEL_EASE
             prior_start = resolve_from(from_ref) if from_ref is not None else prev_frame
 
         if prior_start is not None:
@@ -767,7 +776,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
                 start = VC.fit_frame_to_box(whole[0], whole[1], min(z_pull_max, whole[2] * 1.35), w, h, pbox, fit_pct=fit_pct, z_cap=z_pull_max)
             if abs(start[2] - end[2]) < 1e-3 and _dist_fw(start, end) < 0.02:
                 start = VC.fit_frame_to_box(whole[0], whole[1], min(z_pull_max, whole[2] * (1.0 + PULL_START_PCT)), w, h, pbox, fit_pct=fit_pct, z_cap=z_pull_max)
-            return [_key(0.0, start, "inout_cubic"), _key(1.0, end, "linear")]
+            return [_key(0.0, start, TRAVEL_EASE), _key(1.0, end, "linear")]
         # Pulling back to a wider band/region: arrive early at the filling region frame so the named region sits cleanly in frame.
         dist = _dist_fw(start, end)
         if (dist >= 0.05 or start[2] > end[2] * 1.08) and t_arr >= MIN_TRAVEL_S and (dist / t_arr) <= MAX_TRAVEL_SPEED + 1e-9 and _zoom_rate(start, end, t_arr) <= ZOOM_RATE_MAX + 1e-9:
@@ -776,7 +785,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
             arr = clamp(end[0], end[1], z_arr)
             if rbox is not None and not VC.box_inside_frame(rbox, *arr)[0]:
                 arr = end
-            return [_key(0.0, start, "inout_cubic"), _key(arrive_rel, arr, "linear"), _key(1.0, end, "linear")]
+            return [_key(0.0, start, TRAVEL_EASE), _key(arrive_rel, arr, "linear"), _key(1.0, end, "linear")]
         if fitted and from_ref not in (None, "whole", "previous") and from_ref in regs:
             if _travel_speed_fw(start, end, dur) <= MAX_TRAVEL_SPEED and _zoom_rate(start, end, dur) <= ZOOM_RATE_MAX:
                 return [_key(0.0, start, "inout_sine"), _key(1.0, end, "linear")]
@@ -828,7 +837,7 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
 
     # Default (`CAM-05` Zoom and shift): travel from `from_ref` (default "previous", else filling default) -> `end`.
     eff_from = from_ref or "previous"
-    return travel_to_end(resolve_from(eff_from), "inout_cubic")
+    return travel_to_end(resolve_from(eff_from), TRAVEL_EASE)
 
 
 _UNSET_REGION = object()

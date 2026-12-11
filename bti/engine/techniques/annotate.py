@@ -158,17 +158,18 @@ class DimensionAnnotation(OverlayRenderer):
         x0, y0, x1, y1 = self._rect(view)
         ov = np.zeros((H, W), np.uint8)
         c, th = 255, int(p["line_px"])
-        cv2.line(ov, (int(x0), int(y0 - 24)), (int(x1), int(y0 - 24)), c, th, cv2.LINE_AA)
-        cv2.line(ov, (int(x0 - 40), int(y0)), (int(x0 - 40), int(y1)), c, th, cv2.LINE_AA)
-        for a, b in (((x0, y0 - 38), (x0, y0 - 10)), ((x1, y0 - 38), (x1, y0 - 10)),
+        def fp(x, y):                              # 1/16 px fixed point (cv2 shift=4): the lines glide with the camera
+            return int(round(x * 16)), int(round(y * 16))
+        for a, b in (((x0, y0 - 24), (x1, y0 - 24)), ((x0 - 40, y0), (x0 - 40, y1)),
+                     ((x0, y0 - 38), (x0, y0 - 10)), ((x1, y0 - 38), (x1, y0 - 10)),
                      ((x0 - 54, y0), (x0 - 26, y0)), ((x0 - 54, y1), (x0 - 26, y1))):
-            cv2.line(ov, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), c, th, cv2.LINE_AA)
+            cv2.line(ov, fp(*a), fp(*b), c, th, cv2.LINE_AA, 4)
         a = (ov.astype(np.float32) / 255 * e)[:, :, None]
         f = f * (1 - a) + 255 * a
         cx, cy = W // 2, H // 2
-        self.L_w.apply(f, e, 0, int(y0 - 62) - cy)
-        self.L_h.apply(f, e, int(x0 - 150) - cx, 0)
-        self.L_c.apply(f, e, int(x1 + 330) - cx, int(y0 + 60) - cy)
+        self.L_w.apply(f, e, 0, (y0 - 62) - cy)
+        self.L_h.apply(f, e, (x0 - 150) - cx, 0)
+        self.L_c.apply(f, e, (x1 + 330) - cx, (y0 + 60) - cy)
         return f
 
     @classmethod

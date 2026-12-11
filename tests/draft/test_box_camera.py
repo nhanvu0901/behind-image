@@ -195,7 +195,7 @@ def test_all_five_offered_camera_techniques_and_early_arrival(proj):
     # With spotlight starting at w16 -> arrives at <= w16 - 0.3s using 3 keys
     s_hi, a_hi, b_hi = by_sid[sh[1]["id"]]
     cams_hi = s_hi["params"]["camera"]
-    assert len(cams_hi) == 3 and cams_hi[0]["ease"] == "inout_cubic"
+    assert len(cams_hi) == 3 and cams_hi[0]["ease"] == CAM.TRAVEL_EASE
     t_arr_hi = a_hi + cams_hi[1]["at"]["rel"] * (b_hi - a_hi)
     assert t_arr_hi <= tm.word_start(16) - 0.30 + 0.02
 

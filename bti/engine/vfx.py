@@ -172,6 +172,25 @@ def window(t, t0, t1, fin=0.1, fout=0.1):
 
 
 # ----------------------------------------------------------------------------- source images
+LEVEL_BLEND = 0.15      # octaves either side of a pyramid level switch over which the two levels are cross-faded
+
+
+def level_mix(zoom, n_levels):
+    """(k, k2, w): draw pyramid level k, cross-faded with weight w toward level k2. w is 0 away from a switch point.
+    Matches the old nearest-level choice (round(log2(1/zoom))) wherever w is 0."""
+    if zoom >= 1 or n_levels < 2:
+        return 0, 0, 0.0
+    lg = math.log2(1.0 / zoom)
+    lo = int(math.floor(lg))
+    frac = lg - lo
+    k = max(0, min(int(round(lg)), n_levels - 1))
+    if lo + 1 > n_levels - 1 or abs(frac - 0.5) >= LEVEL_BLEND:
+        return k, k, 0.0
+    u = (frac - (0.5 - LEVEL_BLEND)) / (2 * LEVEL_BLEND)        # 0..1 across the band
+    u = u * u * (3 - 2 * u)                                      # smoothstep
+    return lo, lo + 1, float(u)
+
+
 class Img:
     """Full-resolution source with an area-averaged pyramid."""
 
@@ -190,16 +209,23 @@ class Img:
         """Where the source rectangle lands on the canvas: (x0, y0, x1, y1) in canvas px."""
         return (ow / 2 + (0 - cx) * zoom, oh / 2 + (0 - cy) * zoom, ow / 2 + (self.w - cx) * zoom, oh / 2 + (self.h - cy) * zoom)
 
-    def _warp(self, cx, cy, zoom, ow, oh):
-        check_pixels(ow, oh, "view")
-        k = int(round(math.log2(1.0 / zoom))) if zoom < 1 else 0
-        k = max(0, min(k, len(self.levels) - 1))
+    def _warp_level(self, k, cx, cy, zoom, ow, oh):
         s = zoom * (2 ** k)
         lv = self.levels[k]
         sx = (cx / 2 ** k)
         sy = (cy / 2 ** k)
         M = np.array([[s, 0, ow / 2 - s * sx], [0, s, oh / 2 - s * sy]], np.float64)
         return cv2.warpAffine(lv, M, (ow, oh), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+
+    def _warp(self, cx, cy, zoom, ow, oh):
+        """Nearest pyramid level, except within LEVEL_BLEND octaves of the switch point, where the two neighbouring
+        levels are cross-faded: a zoom that crosses the switch then sharpens or softens gradually, not in one frame."""
+        check_pixels(ow, oh, "view")
+        k, k2, w = level_mix(zoom, len(self.levels))
+        out = self._warp_level(k, cx, cy, zoom, ow, oh)
+        if w <= 0.0:
+            return out
+        return cv2.addWeighted(out, 1.0 - w, self._warp_level(k2, cx, cy, zoom, ow, oh), w, 0.0)
 
     def view(self, cx, cy, zoom, ow=W, oh=H, bg=None, region=None):
         """Render the source into an ow x oh canvas. (cx,cy)=source point at canvas centre, zoom=out px per source px.
@@ -298,6 +324,9 @@ class Cam:
 
 
 # ----------------------------------------------------------------------------- overlay layers (pre-rendered RGBA, alpha-blended with an envelope)
+LAYER_SUBPX = 4         # a layer moved by a fractional offset is drawn at quarter-pixel positions (as KEY-01 text is)
+
+
 class Layer:
     def __init__(self, rgba, x0=0, y0=0):
         a = np.asarray(rgba)
@@ -305,19 +334,50 @@ class Layer:
         self.rgb = a[:, :, :3][:, :, ::-1].astype(np.float32)  # to BGR
         self.a = (a[:, :, 3:4].astype(np.float32) / 255.0)
 
+    def _shifted(self, qx, qy):
+        """(premultiplied BGR, alpha) moved right/down by (qx, qy) / LAYER_SUBPX px, one pixel larger each way. Cached."""
+        cache = self.__dict__.setdefault("_shift_cache", {})
+        got = cache.get((qx, qy))
+        if got is None:
+            h, w = self.a.shape[:2]
+            M = np.array([[1, 0, qx / LAYER_SUBPX], [0, 1, qy / LAYER_SUBPX]], np.float64)
+            kw = dict(flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            pre = cv2.warpAffine(self.rgb * self.a, M, (w + 1, h + 1), **kw)
+            a = cv2.warpAffine(self.a[:, :, 0], M, (w + 1, h + 1), **kw)[:, :, None]
+            if len(cache) >= LAYER_SUBPX * LAYER_SUBPX:
+                cache.clear()
+            got = cache[(qx, qy)] = (pre, a)
+        return got
+
     def apply(self, frame, env=1.0, dx=0, dy=0):
+        """Blend onto frame at (x0 + dx, y0 + dy). A fractional offset is drawn at a 1/LAYER_SUBPX px position, so a
+        layer that follows the sub-pixel camera glides with the painting instead of stepping a whole pixel at a time."""
         if env <= 0.001:
             return frame
-        h, w = self.a.shape[:2]
-        x0, y0 = self.x0 + int(dx), self.y0 + int(dy)
+        ox, oy = self.x0 + dx, self.y0 + dy
+        x0, y0 = int(math.floor(ox)), int(math.floor(oy))
+        qx, qy = int(round((ox - x0) * LAYER_SUBPX)), int(round((oy - y0) * LAYER_SUBPX))
+        if qx >= LAYER_SUBPX:
+            x0, qx = x0 + 1, 0
+        if qy >= LAYER_SUBPX:
+            y0, qy = y0 + 1, 0
+        if qx == 0 and qy == 0:
+            rgb, al, pre = self.rgb, self.a, False
+        else:
+            rgb, al = self._shifted(qx, qy)
+            pre = True
+        h, w = al.shape[:2]
         fx0, fy0 = max(x0, 0), max(y0, 0)
         fx1, fy1 = min(x0 + w, frame.shape[1]), min(y0 + h, frame.shape[0])
         if fx1 <= fx0 or fy1 <= fy0:
             return frame
         sl = (slice(fy0 - y0, fy1 - y0), slice(fx0 - x0, fx1 - x0))
-        a = self.a[sl] * env
+        a = al[sl] * env
         reg = frame[fy0:fy1, fx0:fx1]
-        frame[fy0:fy1, fx0:fx1] = reg * (1 - a) + self.rgb[sl] * a
+        if pre:
+            frame[fy0:fy1, fx0:fx1] = reg * (1 - a) + rgb[sl] * env
+        else:
+            frame[fy0:fy1, fx0:fx1] = reg * (1 - a) + rgb[sl] * a
         return frame
 
 
