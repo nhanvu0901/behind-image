@@ -391,6 +391,7 @@ def _input_signature(project_dir):
 
 
 def load_report(project_dir, revision):
+    """Load the saved report for this revision. The visual worker reads checkpoints separately."""
     import json
     path = _report_path(project_dir, revision)
     if path is None:
@@ -399,7 +400,8 @@ def load_report(project_dir, revision):
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
         return None
-    if not (isinstance(doc, dict) and doc.get("revision") == revision and doc.get("inputs") == _input_signature(project_dir)
+    if not (isinstance(doc, dict) and not doc.get("checkpoint")
+            and doc.get("revision") == revision and doc.get("inputs") == _input_signature(project_dir)
             and isinstance(doc.get("warnings"), list)):
         return None
     if doc.get("review_kind") == "visual":

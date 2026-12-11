@@ -71,70 +71,136 @@ def _with_neighbours(ids, changed):
     return {sid for i, sid in enumerate(ids) if changed.intersection(ids[max(0, i - 1):i + 2])}
 
 
-def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_run_id=None):
+def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_run_id=None, checkpoint=None):
     """Review once, then edit the affected moments at most twice."""
     rows = rows_now()
     current = {r['id']: r for r in rows}
     ids = list(current)
-    fingerprints = (previous_report or {}).get('shot_fingerprints', {})
-    old_order = (previous_report or {}).get('shot_order', [])
+    baseline = previous_report or {}
+    resume = baseline if baseline.get('checkpoint') else {}
+    fingerprints = baseline.get('shot_fingerprints', {})
+    old_order = baseline.get('shot_order', [])
     removed = set(old_order) - current.keys()
     changed = {sid for sid in ids if sid not in fingerprints or current[sid].get('fingerprint') != fingerprints[sid]}
-    if len(changed) + len(removed) > len(ids) / 2:
+    if resume:
+        pending = [sid for sid in ids if sid in changed]
+    elif len(changed) + len(removed) > len(ids) / 2:
         pending = ids
     else:
         affected = _with_neighbours(ids, changed) | _with_neighbours(old_order, removed)
         pending = [sid for sid in ids if sid in affected]
     carried = set(ids) - set(pending)
-    incremental = bool(carried)
+    incremental = resume.get('incremental', bool(carried))
     verified = set(carried)
-    outstanding = {}
-    first_round = {}
+    outstanding = {sid: problem for sid, problem in resume.get('active_findings', {}).items() if sid in carried}
+    resumed_findings = {finding['shot']: finding for finding in resume.get('standing', []) if finding['shot'] in outstanding}
+    first_round = {(sid, finding['code']): finding['first_round'] for sid, finding in resumed_findings.items()}
     first_moment = {}
-    repaired_marks = {}
+    evidence = {sid: finding.get('evidence_run_id') for sid, finding in resumed_findings.items()}
+    repaired_marks = {tuple(key): value for key, value in resume.get('repaired_marks', [])}
     warnings = []
-    history = []
+    history = list(resume.get('history', []))
     cannot_fix = []
-    repairs = []
-    edit_notes = []
-    rounds = 0
+    repairs = list(resume.get('repairs', []))
+    edit_notes = list(resume.get('edit_notes', []))
+    rounds = resume.get('rounds', 0)
     cleared_moments = set()
     reviewed_after_repair = set()
     missing_by_shot = {}
     fallback_codes = {"picture_mismatch", "context_missing"}
 
-    while pending:
-        answer = review(pending)
-        findings = _validate_answer(pending, answer)
-        if answer.get('incomplete'):
-            warnings.append(_incomplete_warning(answer['incomplete']))
-        history.append(findings)
-        unread = set(answer.get('unreviewed') or [])
-        for sid in pending:
-            if sid in unread:
-                continue
-            verified.add(sid)
-            outstanding.pop(sid, None)
-            row = current[sid]
-            if rounds:
-                reviewed_after_repair.update(_row_moments(row))
-            if row.get('pictures_not_found') or sid in missing_by_shot:
-                findings[sid] = [p for p in findings[sid] if p['code'] not in fallback_codes]
-            if not findings[sid]:
-                cleared_moments.update(_row_moments(row))
-            if findings[sid]:
-                problem = findings[sid][0]
-                seen = [first_moment[(mid, problem['code'])] for mid in _row_moments(current.get(sid, {}))
-                        if (mid, problem['code']) in first_moment]
-                first_round.setdefault((sid, problem['code']), min(seen, default=len(history)))
-                for mid in _row_moments(current.get(sid, {})):
-                    first_moment.setdefault((mid, problem['code']), first_round[(sid, problem['code'])])
-                target = _mark_target(row, problem)
-                if target:
-                    prior = repaired_marks.get((*target, MARK_OPPOSITES[problem['code']]))
-                    if prior:
-                        problem = {**problem, 'opposing_review': prior}
-                outstanding[sid] = problem
+    def snapshot():
+        pictures_not_found = []
+        for sid, row in current.items():
+            if row.get('pictures_not_found'):
+                pictures_not_found.extend({**want, 'shot': sid} for want in row['pictures_not_found'])
+            elif sid in missing_by_shot:
+                pictures_not_found.append(missing_by_shot[sid])
+        from .leftovers import _finding_key
+        still_affected = {(mid, _finding_key(problem)) for sid, problem in outstanding.items()
+                          for mid in _row_moments(current.get(sid, {}))}
+        checked = reviewed_after_repair | cleared_moments
+        remaining_notes = [note for note in cannot_fix if note.get('moment') not in checked
+                           or (note.get('moment'), _finding_key(note)) in still_affected]
+        report_warnings = list(warnings)
+        standing = []
+        for sid, problem in outstanding.items():
+            row = current.get(sid, {})
+            if 'moment' in problem and problem['moment'] not in _row_moments(row):
+                problem = {key: value for key, value in problem.items() if key != 'moment'}
+            if prior := problem.get('opposing_review'):
+                detail = (f"{problem['detail']} Giữ kết quả sau lượt sửa {prior['round']}. "
+                          f"Nhận xét trước khi sửa: {prior['detail']}")
+                problem = {**problem, 'detail': detail}
+            report_warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[problem['code']], 'shot': sid,
+                                    'words': row.get('words', ''), 'message': f"{LABELS[problem['code']]}: {problem['detail']}"})
+            standing.append({**problem, 'shot': sid, 'first_round': first_round.get((sid, problem['code']), 1),
+                             'row': row, **({'evidence_run_id': evidence[sid]} if evidence.get(sid) else {})})
+        # Findings inherited from a finished review retain their original evidence.
+        inherited = carried - outstanding.keys()
+        for finding in baseline.get('standing', []):
+            if finding.get('shot') in inherited:
+                mid = current[finding['shot']].get('moment')
+                attempts = [r for r in baseline.get('repairs', []) if mid in r.get('moments', [])]
+                standing.append({**finding, 'evidence_run_id': finding.get('evidence_run_id') or baseline.get('run_id'),
+                                 'repair_attempts': finding.get('repair_attempts', attempts)})
+        report_warnings.extend(w for w in baseline.get('warnings', []) if w.get('shot') in inherited)
+        carried_moments = {mid for sid in carried for mid in _row_moments(current[sid])}
+        remaining_notes.extend(note for note in baseline.get('cannot_fix', []) if note.get('moment') in carried_moments)
+        reported_missing = {item.get('shot') for item in pictures_not_found}
+        pictures_not_found.extend(item for item in baseline.get('pictures_not_found', [])
+                                  if item.get('shot') in carried and item.get('shot') not in reported_missing)
+        if evidence_run_id is not None:
+            verified_fingerprints = {sid: row['fingerprint'] for sid, row in current.items()
+                                     if sid in verified and 'fingerprint' in row}
+        else:
+            verified_fingerprints = {}
+        return {'rounds': rounds, 'warnings': report_warnings, 'history': history, 'cannot_fix': remaining_notes,
+                'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes,
+                'pictures_not_found': pictures_not_found, 'carried_over_shots': len(carried),
+                'shot_order': list(current), 'shot_fingerprints': verified_fingerprints}
+
+    def save_progress(*, repair_next=True):
+        checkpoint({**snapshot(), 'checkpoint': True, 'incremental': incremental,
+                    'active_findings': outstanding if repair_next else {},
+                    'repaired_marks': list(repaired_marks.items())})
+
+    while pending or outstanding:
+        if pending:
+            answer = review(pending)
+            findings = _validate_answer(pending, answer)
+            if answer.get('incomplete'):
+                warnings.append(_incomplete_warning(answer['incomplete']))
+            history.append(findings)
+            unread = set(answer.get('unreviewed') or [])
+            for sid in pending:
+                if sid in unread:
+                    continue
+                verified.add(sid)
+                evidence[sid] = evidence_run_id
+                outstanding.pop(sid, None)
+                row = current[sid]
+                if rounds:
+                    reviewed_after_repair.update(_row_moments(row))
+                if row.get('pictures_not_found') or sid in missing_by_shot:
+                    findings[sid] = [p for p in findings[sid] if p['code'] not in fallback_codes]
+                if not findings[sid]:
+                    cleared_moments.update(_row_moments(row))
+                if findings[sid]:
+                    problem = findings[sid][0]
+                    seen = [first_moment[(mid, problem['code'])] for mid in _row_moments(current.get(sid, {}))
+                            if (mid, problem['code']) in first_moment]
+                    first_round.setdefault((sid, problem['code']), min(seen, default=len(history)))
+                    for mid in _row_moments(current.get(sid, {})):
+                        first_moment.setdefault((mid, problem['code']), first_round[(sid, problem['code'])])
+                    target = _mark_target(row, problem)
+                    if target:
+                        prior = repaired_marks.get((*target, MARK_OPPOSITES[problem['code']]))
+                        if prior:
+                            problem = {**problem, 'opposing_review': prior}
+                    outstanding[sid] = problem
+            if checkpoint:
+                save_progress()
         if not outstanding or rounds == 2:
             break
         affected = [(current[sid], p) for sid, p in outstanding.items()
@@ -154,8 +220,11 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                             'khi lời dẫn gọi tên. Đặt chữ đọc, nhãn hoặc dấu chỉ trên góc nhìn có chi tiết đó. '
                             'Không đánh dấu tay, mặt, thân người, quần áo hoặc vật đã thấy rõ.')
         instruction += '\n' + CLOSING_VIEW_GUIDANCE
-        result = edit(ids, instruction)
+        # Reserve the attempt before the edit can commit any project changes.
         rounds += 1
+        if checkpoint:
+            save_progress()
+        result = edit(ids, instruction)
         for row, problem in affected:
             target = _mark_target(row, problem)
             if target:
@@ -181,7 +250,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         if incremental:
             affected = _with_neighbours(list(current), changed) | _with_neighbours(list(previous), removed)
         verified.intersection_update(current)
-        verified.difference_update(affected)
+        verified.difference_update(changed)
         carried.intersection_update(verified)
         missing_by_shot = {sid: item for sid, item in missing_by_shot.items() if sid in current and sid not in changed}
         pending = []
@@ -204,53 +273,15 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                 cleared_moments.update(_row_moments(row))
         # The loop makes one final look at the changed shots after the second repair.
         # A recorded fallback can still have unrelated text or camera faults.
-    pictures_not_found = []
-    for sid, row in current.items():
-        if row.get('pictures_not_found'):
-            pictures_not_found.extend({**want, 'shot': sid} for want in row['pictures_not_found'])
-        elif sid in missing_by_shot:
-            pictures_not_found.append(missing_by_shot[sid])
-    from .leftovers import _finding_key
-    still_affected = {(mid, _finding_key(problem)) for sid, problem in outstanding.items()
-                      for mid in _row_moments(current.get(sid, {}))}
-    checked = reviewed_after_repair | cleared_moments
-    cannot_fix = [note for note in cannot_fix if note.get('moment') not in checked
-                  or (note.get('moment'), _finding_key(note)) in still_affected]
-    standing = []
-    for sid, problem in outstanding.items():
-        row = current.get(sid, {})
-        if 'moment' in problem and problem['moment'] not in _row_moments(row):
-            problem = {key: value for key, value in problem.items() if key != 'moment'}
-        if prior := problem.get('opposing_review'):
-            detail = (f"{problem['detail']} Giữ kết quả sau lượt sửa {prior['round']}. "
-                      f"Nhận xét trước khi sửa: {prior['detail']}")
-            problem = {**problem, 'detail': detail}
-        warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[problem['code']], 'shot': sid,
-                         'words': row.get('words', ''), 'message': f"{LABELS[problem['code']]}: {problem['detail']}"})
-        standing.append({**problem, 'shot': sid, 'first_round': first_round.get((sid, problem['code']), 1),
-                         'row': row, **({'evidence_run_id': evidence_run_id} if evidence_run_id else {})})
-    # Older findings stay publishable with their original evidence and cannot trigger another repair.
-    baseline = previous_report or {}
-    for finding in baseline.get('standing', []):
-        if finding.get('shot') in carried:
-            mid = current[finding['shot']].get('moment')
-            attempts = [r for r in baseline.get('repairs', []) if mid in r.get('moments', [])]
-            standing.append({**finding, 'evidence_run_id': finding.get('evidence_run_id') or baseline.get('run_id'),
-                             'repair_attempts': finding.get('repair_attempts', attempts)})
-    warnings.extend(w for w in baseline.get('warnings', []) if w.get('shot') in carried)
-    carried_moments = {mid for sid in carried for mid in _row_moments(current[sid])}
-    cannot_fix.extend(note for note in baseline.get('cannot_fix', []) if note.get('moment') in carried_moments)
-    reported_missing = {item.get('shot') for item in pictures_not_found}
-    pictures_not_found.extend(item for item in baseline.get('pictures_not_found', [])
-                              if item.get('shot') in carried and item.get('shot') not in reported_missing)
-    if evidence_run_id is not None:
-        verified_fingerprints = {sid: row['fingerprint'] for sid, row in current.items()
-                                 if sid in verified and 'fingerprint' in row}
-    else:
-        verified_fingerprints = {}
-    return {'rounds': rounds, 'warnings': warnings, 'history': history, 'cannot_fix': cannot_fix, 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes,
-            'pictures_not_found': pictures_not_found, 'carried_over_shots': len(carried),
-            'shot_order': list(current), 'shot_fingerprints': verified_fingerprints}
+        if checkpoint:
+            save_progress(repair_next=bool(pending))
+        # A live incremental run also checks nearby cuts. Its checkpoint only
+        # invalidates shots changed by the edit.
+        verified.difference_update(affected)
+        carried.intersection_update(verified)
+        if not pending:
+            break
+    return snapshot()
 
 
 def sample_time(shot, t0, t1):
@@ -720,7 +751,7 @@ def changed_shots(before, after):
 
 
 def _previous_review(pdir, revision):
-    """Read the latest visual review even when the saved storyboard has since changed."""
+    """Read the latest visual verdicts, including checkpoints, across revisions."""
     import json
     from bti.draft.review import _report_path
     folder = _report_path(pdir, revision).parent
@@ -787,10 +818,18 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
             raise Cancelled()
         return _rows(open_project(pdir), store.load(pdir))
     def check_current():
+        if ctx.cancelled():
+            raise Cancelled()
         if legacy._revision(pdir) != revision or legacy._input_signature(pdir) != inputs:
             raise ReviewError('project changed during visual review')
+    def save_progress(result):
+        with save_lock(pdir):
+            check_current()
+            legacy.save_report(pdir, {**result, 'revision': revision, 'inputs': inputs, 'review_kind': 'visual',
+                                      'run_id': root.name, 'reviewed_at': datetime.now(timezone.utc).isoformat()})
     def review_shots(ids):
         nonlocal counter
+        ctx.new_window()
         check_current()
         directory = root / str(counter); counter += 1
         if review_round:
@@ -807,6 +846,7 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
         return result
     def edit_moments(ids, instruction):
         nonlocal revision, inputs
+        ctx.new_window()
         check_current()
         old_shots = open_project(pdir).resolve().get('shots') or []
         before = {m['id']: m for m in store.load(pdir).get('moments', [])}
@@ -832,13 +872,11 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
         return {'changed': changed, 'changes': changes, 'missing': result.get('missing_moments', {}),
                 'kept_pictures': result.get('kept_pictures', []), 'issues': result.get('issues', []),
                 'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
-    result = review_and_repair(current_rows, review_shots, edit_moments, previous_report=previous, evidence_run_id=root.name)
+    result = review_and_repair(current_rows, review_shots, edit_moments, previous_report=previous,
+                               evidence_run_id=root.name, checkpoint=save_progress)
     snapshot = {key: result.pop(key) for key in ('shot_order', 'shot_fingerprints')}
     result['web'] = web_budget.public()
-    with save_lock(pdir):
-        check_current()
-        legacy.save_report(pdir, {**result, **snapshot, 'revision': revision, 'inputs': inputs, 'review_kind': 'visual', 'run_id': root.name,
-                                  'reviewed_at': datetime.now(timezone.utc).isoformat()})
+    save_progress({**result, **snapshot})
     from bti.output import hooks
     hooks.notify(pdir.parent, pid, 'visual review done', force=True)
     ctx.progress(1.0, 'Đã xem lại storyboard.')

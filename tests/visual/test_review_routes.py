@@ -60,7 +60,7 @@ def test_automatic_visual_review_repairs_share_owners_web_budget(tmp_path, monke
         return {}
     def review_round(ids, directory):
         return {'shots': [{'id': 's1', 'problems': [{'code': 'picture_mismatch', 'detail': 'wrong subject'}]}]}
-    ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *a: None)
+    ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *a: None, new_window=lambda: None)
     class Manager:
         def start(self, **kwargs):
             return kwargs['parts'][0].run(ctx)
@@ -187,7 +187,7 @@ def test_review_reuses_distant_verdicts_after_a_small_revision(tmp_path, monkeyp
     def fake_edit(*args, **kwargs):
         edits.append(args[3]['moments'])
         return {}
-    ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *a: None)
+    ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *a: None, new_window=lambda: None)
     def run():
         (p / 'storyboard.json').write_text(json.dumps({'shots': shots}), encoding='utf-8')
         return review.run_job('p', p, 'fake', ctx, review_round=fake_review, edit_fn=fake_edit,
@@ -218,3 +218,115 @@ def test_review_reuses_distant_verdicts_after_a_small_revision(tmp_path, monkeyp
         timed_words[i]['w'] = f'changed{i}'
     assert run()['carried_over_shots'] == 0
     assert calls[0] == [s['id'] for s in shots]
+
+
+@pytest.mark.parametrize('interrupt_at', ['edit', 'committed_edit', 'next_review'])
+def test_timed_out_visual_review_resumes_from_round_one(tmp_path, monkeypatch, interrupt_at):
+    import json
+    import time
+    from types import SimpleNamespace
+
+    from bti.auto_run.loop import Run
+    from bti.draft import review as legacy, run
+    from bti.editor import export_api, state_api
+    from bti.longjob import Cancelled, LongJobManager
+    from bti.longjob.fakes import FakeClock
+    from bti.picks.auto import session
+    from bti.visual import review, store
+
+    p = tmp_path / 'p1'
+    p.mkdir()
+    (p / 'project.json').write_text('{"pipeline": "visual"}', encoding='utf-8')
+    shots = [{'id': f's{i}', 'moment': f'm{i}', '_t0': i, '_t1': i + 1} for i in range(3)]
+
+    def save_storyboard():
+        (p / 'storyboard.json').write_text(json.dumps({'shots': shots}), encoding='utf-8')
+
+    save_storyboard()
+    monkeypatch.setattr(store, 'load', lambda p: {'moments': [{'id': s['moment']} for s in shots]})
+    monkeypatch.setattr('bti.engine.api.open_project', lambda p: SimpleNamespace(
+        resolve=lambda: {'shots': [dict(s) for s in shots]}, timing=lambda: {}))
+    monkeypatch.setattr(run, '_resolve', lambda *a: SimpleNamespace(model='fake', public=lambda: {}))
+    monkeypatch.setattr(session, 'check_installed', lambda *a: None)
+    monkeypatch.setattr('bti.output.hooks.notify', lambda *a, **k: None)
+    monkeypatch.setattr('bti.output.hooks.output_root_of', lambda p: None)
+
+    clock = FakeClock()
+    manager = LongJobManager(projects_root=tmp_path, clock=clock, part_limit=100)
+    reviews, edits = [], []
+    resuming = False
+    ctx = None
+
+    def time_out():
+        clock.advance(101)
+        deadline = time.monotonic() + 2
+        while not ctx.cancelled() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ctx.cancelled()
+        raise Cancelled()
+
+    def review_round(ids, directory):
+        reviews.append(ids)
+        if not resuming and len(reviews) == 2:
+            time_out()
+        return {'shots': [{'id': sid, 'problems': [{'code': 'text_wrong', 'detail': f'Finding {sid}'}]
+                          if sid != 's0' else []} for sid in ids]}
+
+    def edit_round(pid, pdir, instruction, scope, **kwargs):
+        nonlocal ctx
+        ctx = kwargs['ctx']
+        edits.append(scope['moments'])
+        assert 'Finding s1' in instruction and 'Finding s2' in instruction
+        if not resuming:
+            if interrupt_at == 'edit':
+                time_out()
+            shots[2]['params'] = {'sub': 'changed by repair'}
+            save_storyboard()
+            if interrupt_at == 'committed_edit':
+                time_out()
+        return {}
+
+    def start(manager):
+        return manager.wait(review.start('p1', p, manager=manager, review_round=review_round,
+                                         edit_fn=edit_round, web={'on': False, 'max': 0}), 3)
+
+    first_revision = legacy._revision(p)
+    result = start(manager)
+    assert result['state'] == 'error' and result['error_code'] == 'part_timeout'
+    assert legacy.load_report(p, first_revision) is None
+    revision = legacy._revision(p)
+    assert (revision != first_revision) == (interrupt_at != 'edit')
+    report_path = legacy._report_path(p, revision if interrupt_at == 'next_review' else first_revision)
+    checkpoint = report_path.read_text(encoding='utf-8')
+    review.capture_review_baseline(p)
+    assert report_path.read_text(encoding='utf-8') == checkpoint
+    payload = export_api.review_leftovers_payload(p)
+    assert payload['reviewed'] is False and payload['reason'] == 'not_reviewed' and payload['items'] == []
+
+    monkeypatch.setattr(state_api, '_sb_ok', lambda c: True)
+    monkeypatch.setattr(state_api, 'visual_composition_needs', lambda d: [])
+    pipeline = {'value': 'visual'}
+    state_context = SimpleNamespace(d=p, sb_rev=revision, pipeline=pipeline, imported=False, sb_old_narration=False,
+                                    sb_approval=None, agent_busy=lambda _: False, agent=lambda _: {'usable': True},
+                                    draft_ready={'voice': True, 'picks': True}, sb_off=False, actor=lambda _: 'agent:auto')
+    action = state_api.b_storyboard_review(state_context)
+    auto = Run(None, 'p1', run_id='run', log_=None)
+    refusal, next_action = auto._decide({'pipeline': pipeline, 'auto': {'enabled': True}, 'next_actions': [
+        {**action, 'id': 'storyboard.review', 'ready': not action['needs'], 'auto_ok': True},
+        {'id': 'storyboard.approve', 'ready': True, 'advances': True},
+        {'id': 'export.start', 'ready': True, 'advances': True},
+    ]})
+    assert refusal is None and next_action['id'] == 'storyboard.review'
+
+    resuming = True
+    reviews.clear()
+    restarted = LongJobManager(projects_root=tmp_path, clock=clock, part_limit=100)
+    result = start(restarted)
+    assert result['state'] == 'done'
+    assert reviews == ([] if interrupt_at == 'edit' else [['s2']])
+    assert len(edits) == 2 and set(edits[-1]) == {'m1', 'm2'}
+    report = legacy.load_report(p, revision)
+    assert report['rounds'] == 2
+    assert {finding['shot'] for finding in report['standing']} == {'s1', 's2'}
+    assert set(report['shot_fingerprints']) == {'s0', 's1', 's2'}
+    assert export_api.review_leftovers_payload(p)['reviewed'] is True
