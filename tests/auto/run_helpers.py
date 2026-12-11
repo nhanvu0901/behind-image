@@ -87,7 +87,10 @@ class World:
         import bti.editor.jobs as jobs_mod
         import bti.export.run as export_run
         import bti.voice.run as voice_run
+        from types import SimpleNamespace
+
         from bti.library import projects as projects_mod
+        from bti.media import api as media_api
         from bti.picks import service
         self.c, self.delay, self.pid = c, delay, PID
         self.title = title
@@ -116,6 +119,8 @@ class World:
         monkeypatch.setattr(export_run, "start", lambda d, *a, **k: self._job("export", d, Path(d).name, lambda: self.flags.update(export=True)))
         monkeypatch.setattr(jobs_mod, "render_preview", lambda *a, **k: "/api/projects/x/files/cache/previews/p.mp4")
         monkeypatch.setattr(service, "search", lambda *a, **k: {"items": [], "errors": []})
+        monkeypatch.setitem(media_api._SOURCES, "commons", SimpleNamespace(search=lambda *a, **k: []))
+        monkeypatch.setitem(media_api._SOURCES, "wikipedia", SimpleNamespace(search_leads=lambda query: []))
 
     # ---- the fake long jobs
     def _clean(self, sb: dict) -> dict:

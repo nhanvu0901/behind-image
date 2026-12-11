@@ -291,7 +291,7 @@ def other_agent_job(pid: str, own_kind: str, manager=None, *, run_ok: bool = Fal
             rec = m.active(pid, kind)
         except Exception:       # noqa: BLE001 - a registry that cannot answer never blocks a start
             continue
-        if rec and (kind != "picks" or ((rec.get("meta") or {}).get("action") in ("auto", "tighten") or (rec.get("meta") or {}).get("visual_action") == "edit")):
+        if rec and (kind != "picks" or ((rec.get("meta") or {}).get("action") in ("auto", "tighten", "main_auto") or (rec.get("meta") or {}).get("visual_action") == "edit")):
             return rec
     return None
 

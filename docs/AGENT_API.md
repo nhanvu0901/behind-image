@@ -184,6 +184,7 @@ loop:
 | `voice.generate` | voice | `POST /api/projects/{pid}/voice/generate` |  | yes |  | machine_time: about 1 hour | Once the narration is approved. Ready unless a voice job runs. Advances while the voice is not made or is out of date; when it is done the body re-reads everything. |
 | `voice.cancel` | voice | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a voice job of the project runs. |
 | `picks.search` | picks | `POST /api/projects/{pid}/picks/search` |  |  |  |  | Once the picks step is open. Always ready; the body searches the painting's title when the project knows it. |
+| `picks.main_auto` | picks | `POST /api/projects/{pid}/picks/main-auto` |  | yes |  |  | Once the picks step is open and no picks or agent job runs. Advances while the main painting is missing, before visual.plan. Searches Commons and Wikipedia's lead images for the whole painting, then imports the best match in one logged batch. Free, without a model. If no suitable image is found, choose the main painting on the page and run again. |
 | `picks.import` | picks | `POST /api/projects/{pid}/picks/import` |  |  |  |  | Once the picks step is open. The caller supplies a source and source_id from a search (`fill`). |
 | `picks.import_book_image` | picks | `POST /api/projects/{pid}/picks/import-book-image` |  |  |  |  | Once the picks step is open. The caller supplies a source_id from GET .../picks/book-images (`fill`). |
 | `picks.import_clip` | picks | `POST /api/projects/{pid}/picks/import-clip` |  | yes |  | machine_time: about 1 minute | Once the picks step is open. Ready unless a picks job runs. The caller supplies the link and the range (`fill`). |
@@ -251,6 +252,7 @@ rendered variant in `thumbnails.json` records `"accent": {"reason": "size_only"}
 | `narration_approved` | The narration is not approved, or it changed after it was approved. | Call narration.approve. |
 | `voice_done` | The voice is not made (or is out of date). | Call voice.generate and wait for its job. |
 | `picks` | There are no picks yet. | Import the main painting: picks.import (as_main) or picks.import_book_image. |
+| `main_asset_missing` | A main painting is already chosen. | Use the existing main painting, or clear it on the page to choose another. |
 | `main_asset` | No main painting is chosen in the picks. | Import a picture with as_main true (picks.import), or send picks.put with main_asset. |
 | `picks_errors` | The picks have errors other than the main painting (a missing file, an unknown asset or region). | Read `issues` of GET /api/projects/{pid}/picks and fix them. |
 | `picks_approved` | The picks are not approved, or they changed after they were approved. | Call picks.approve. |
@@ -473,6 +475,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `longjob_not_found` | no | Use the job id the start call answered with (GET /api/projects/{pid}/longjobs lists the jobs of a project). |
 | `longjob_running` | later | Cancel the long job (POST /api/longjobs/{job_id}/cancel) or wait until it is finished, then call again. |
 | `look_invites` | after_fix | Bring the thing in by where it is; keep the invitations to look for the far moves of the eye. |
+| `main_asset_already_set` | after_fix | Use the main painting already chosen for this project. |
+| `main_asset_not_found` | after_fix | Choose the main painting on the page, then run again. |
 | `main_asset_unreadable` | after_fix | The main painting has no readable file: import it again (POST /api/projects/{pid}/picks/import with as_main). |
 | `map_place_unknown` | after_fix | Search for the place again (POST /api/projects/{pid}/picks/search with source osm) and import the result it gives. |
 | `merge_refused` | after_fix | Read `detail`: choose two different artworks that can be merged. |
@@ -884,6 +888,7 @@ neither stops the run.
 | `quality_warning` | needs_owner | The {gate} gate has {count} warning(s) that stop an automatic run: {first_en} | Ask the owner to look at the {gate} document (step {step}) and approve it, or fix it and run again. |
 | `quality_error` | needs_owner | The {gate} document has {count} error(s): {first_en} | Ask the owner to fix the errors listed in `issues` (step {step}), then run again. |
 | `gate_refused` | needs_owner | The server refused to approve the {gate} gate: {error_code} ({error_detail}). | Ask the owner to fix what the refusal names (step {step}), then run again. |
+| `main_asset_not_found` | needs_owner | No Wikimedia image matches the whole painting. | Choose the main painting on the page, then run again. |
 | `repair_needed` | needs_owner | storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it. | Ask the owner to restore the storyboard on the page (step {step}), then run again. |
 | `review_leftovers_need_owner` | needs_owner | The owner must review the findings on this project's export page before export. | Ask the owner to review the findings and allow export on the project's export page. |
 | `nothing_to_do` | nothing_to_do | No action moves the project forward now: it waits for {waiting_en}. | Meet what `waiting_for` names (step {step}), then run again. |

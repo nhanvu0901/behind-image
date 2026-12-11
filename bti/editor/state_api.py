@@ -51,6 +51,7 @@ NEEDS: dict[str, tuple[str, str]] = {
     "narration_approved": ("The narration is not approved, or it changed after it was approved.", "Call narration.approve."),
     "voice_done": ("The voice is not made (or is out of date).", "Call voice.generate and wait for its job."),
     "picks": ("There are no picks yet.", "Import the main painting: picks.import (as_main) or picks.import_book_image."),
+    "main_asset_missing": ("A main painting is already chosen.", "Use the existing main painting, or clear it on the page to choose another."),
     "main_asset": ("No main painting is chosen in the picks.", "Import a picture with as_main true (picks.import), or send picks.put with main_asset."),
     "picks_errors": ("The picks have errors other than the main painting (a missing file, an unknown asset or region).", "Read `issues` of GET /api/projects/{pid}/picks and fix them."),
     "picks_approved": ("The picks are not approved, or they changed after they were approved.", "Call picks.approve."),
@@ -169,6 +170,10 @@ SPECS: list[Spec] = [
     # ---- picks
     Spec("picks.search", "picks", "Tìm hình", "POST", P + "/picks/search",
          when="Once the picks step is open. Always ready; the body searches the painting's title when the project knows it."),
+    Spec("picks.main_auto", "picks", "Tự chọn ảnh tranh chính", "POST", P + "/picks/main-auto", long_job=True, follow=LONGJOBS,
+         when="Once the picks step is open and no picks or agent job runs. Advances while the main painting is missing, before visual.plan. "
+              "Searches Commons and Wikipedia's lead images for the whole painting, then imports the best match in one logged batch. "
+              "Free, without a model. If no suitable image is found, choose the main painting on the page and run again."),
     Spec("picks.import", "picks", "Nhập hình", "POST", P + "/picks/import",
          when="Once the picks step is open. The caller supplies a source and source_id from a search (`fill`)."),
     Spec("picks.import_book_image", "picks", "Nhập hình từ sách", "POST", P + "/picks/import-book-image",
@@ -703,7 +708,7 @@ def _load_agent_jobs(c: Ctx, longjobs: Any) -> None:
     if longjobs is None:
         return
     for j in longjobs.for_project(c.pid, c.d, kind="picks"):
-        if j.get("state") in ACTIVE_JOB and ((j.get("meta") or {}).get("action") in ("auto", "tighten") or (j.get("meta") or {}).get("visual_action") == "edit"):
+        if j.get("state") in ACTIVE_JOB and ((j.get("meta") or {}).get("action") in ("auto", "tighten", "main_auto") or (j.get("meta") or {}).get("visual_action") == "edit"):
             c.picks_agent_running = True
             return
 
@@ -922,6 +927,19 @@ def b_picks_search(c: Ctx):
     if query:
         return E(body={"query": query[:200], "kind": "image"})
     return E(fill=["query"], template={"query": None, "kind": "image"})
+
+
+def b_picks_main_auto(c: Ctx):
+    if not _picks_open(c):
+        return None
+    needs = []
+    if c.picks_error:
+        needs.append("documents_readable")
+    if c.picks_main:
+        needs.append("main_asset_missing")
+    if c.agent_busy("picks"):
+        needs.append("no_running_job")
+    return E(needs, {"actor": "human"}, advances=not c.picks_main)
 
 
 def b_picks_import(c: Ctx):
@@ -1435,7 +1453,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "outline.generate": b_outline_generate, "outline.import": b_outline_import, "outline.approve": b_outline_approve,
     "narration.generate": b_narration_generate, "narration.import": b_narration_import, "narration.ops": b_narration_ops,
     "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "voice.generate": b_voice_generate,
-    "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
+    "picks.main_auto": b_picks_main_auto, "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
     "picks.import_clip": b_picks_import_clip, "picks.suggest": b_picks_suggest, "picks.put": b_picks_put,
     "visual.resolve_maps": b_visual_resolve_maps,
     "visual.plan": b_visual_plan,  # planner

@@ -61,6 +61,7 @@ NEED_VI = {
     "narration_approved": "bạn duyệt lời dẫn",
     "voice_done": "giọng đọc làm xong",
     "picks": "bạn chọn hình cho dự án (chưa có hình nào)",
+    "main_asset_missing": "dự án chưa có ảnh tranh chính",
     "main_asset": "bạn chọn tranh chính",
     "picks_errors": "bạn sửa lỗi trong phần chọn hình",
     "picks_approved": "bạn duyệt chọn hình",
@@ -145,6 +146,11 @@ REASONS: dict[str, tuple[str, str, str, str | None]] = {
         "Cổng duyệt {gate_name} từ chối vì {refusal_vi}. Hãy xem ở bước \"{step_label}\" rồi bấm \"Chạy tự động\" lại.",
         "The server refused to approve the {gate} gate: {error_code} ({error_detail}).",
         "Ask the owner to fix what the refusal names (step {step}), then run again."),
+    "main_asset_not_found": (
+        "needs_owner",
+        "Hãy chọn ảnh tranh chính ở bước Chọn hình rồi bấm \"Chạy tự động\" lại vì hệ thống chưa tìm được ảnh toàn bộ tác phẩm.",
+        "No Wikimedia image matches the whole painting.",
+        "Choose the main painting on the page, then run again."),
     "repair_needed": (
         "needs_owner",
         "Dừng vì storyboard bị hỏng. Hãy xem ở bước \"{step_label}\" và khôi phục bản gần nhất rồi bấm \"Chạy tự động\" lại.",
@@ -325,6 +331,7 @@ def samples(pid: str = "arn") -> list[dict]:
         "quality_error": {"gate": "outline", "action": "outline.approve", "action_label": "Duyệt dàn ý",
                           "issues": [{"code": "no_thesis", "level": "error", "message": "The thesis is empty.", "why": "The thesis is empty.", "why_vi": "có lỗi trong tài liệu này"}], "count": 1},
         "gate_refused": {"gate": "storyboard", "action": "storyboard.approve", "action_label": "Duyệt storyboard", "error": {"status": 422, "code": "undrawable", "detail": "x"}},
+        "main_asset_not_found": {"step": "picks", "action": "picks.main_auto"},
         "repair_needed": {"step": "edit", "action": "storyboard.restore", "action_label": "Khôi phục bản gần nhất"},
         "review_leftovers_need_owner": {"step": "export", "action": "export.start"},
         "nothing_to_do": {"step": "picks", "action": "picks.approve", "action_label": "Duyệt chọn hình", "waiting_for": ["main_asset"]},

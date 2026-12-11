@@ -701,3 +701,24 @@ def test_run_stops_before_export_if_the_missing_title_cannot_be_generated(tmp_pa
     assert result["reason"] == "nothing_to_do"
     assert result["action"] == "title.generate"
     assert result["waiting_for"] == ["agent_usable"]
+
+
+def test_main_auto_runs_before_visual_plan(tmp_path):
+    main = act("picks.main_auto", "picks", body={"actor": "human"}, long_job=True)
+    plan = act("visual.plan", "picks")
+    blocked = {**plan, "ready": False, "advances": False, "needs": ["main_asset"]}
+    first = {**made_state([main, blocked], current="picks"), "pipeline": {"value": "visual"}}
+    second = {**made_state([plan], current="picks"), "pipeline": {"value": "visual"}}
+    t = Scripted(PID, [first, second, exported()], posts={main["path"]: Reply(200, {"job_id": "j1"}), plan["path"]: Reply(200, {})},
+                 jobs={"/api/longjobs/j1": [{"state": "done"}]})
+    run_loop(tmp_path, t)
+    assert posts(t) == [(main["path"], {"actor": "agent:auto"}), (plan["path"], {})]
+
+
+def test_main_auto_refusal_stops_with_manual_pick_instructions(tmp_path):
+    main = act("picks.main_auto", "picks", long_job=True)
+    t = Scripted(PID, [made_state([main], current="picks")], posts={main["path"]: Reply(200, {"job_id": "j1"})},
+                 jobs={"/api/longjobs/j1": [{"state": "error", "error_code": "main_asset_not_found", "retry": "after_fix"}]})
+    result, _, _ = run_loop(tmp_path, t)
+    assert result["outcome"] == "needs_owner" and result["reason"] == "main_asset_not_found"
+    assert "choose the main painting" in result["fix"].lower()

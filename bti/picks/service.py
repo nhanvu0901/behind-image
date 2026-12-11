@@ -196,9 +196,21 @@ def fetch_asset(pdir: Path, source: str, source_id: str) -> dict:
     return _fetch_book(pdir, source_id) if source == "book" else _fetch_source(pdir, source, source_id)
 
 
-def import_asset(pdir: Path, source: str, source_id: str, as_main: bool = False) -> dict:
+def import_asset(pdir: Path, source: str, source_id: str, as_main: bool = False, *,
+                 base_rev: str | None = None, actor: str = "human", note: str = "") -> dict:
     """Download a candidate (Commons, Met, Pexels, Pixabay, OSM) into media/ and add it to the picks. Never refused for its licence or its size:
-    the asset's `credit.flag` says what is doubtful. Returns `{asset_key, asset}`."""
+    the asset's `credit.flag` says what is doubtful. Returns `{asset_key, asset}`.
+    With a revision, import through an undoable batch using the same download and registration code and return the batch id."""
+    if base_rev is not None:
+        from bti.ops import adapters, runner
+        from bti.ops.log import ChangeLog
+
+        result = runner.run_batch(adapters.PicksAdapter(pdir), {
+            "base_rev": base_rev, "actor": actor, "note": note,
+            "ops": [{"op": "import", "source": source, "source_id": source_id, "as_main": as_main, "ref": "picture"}],
+        }, ChangeLog(pdir))
+        key = result["created"]["refs"]["picture"]
+        return {"asset_key": key, "batch": result["batch"]}
     res = _fetch_source(pdir, source, source_id)
     if as_main and res.get("asset", {}).get("kind") == "video":
         raise PicksError(422, "a video cannot be set as the main painting", "video_not_main")

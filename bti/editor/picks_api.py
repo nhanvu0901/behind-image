@@ -282,6 +282,54 @@ def get_suggestions(pid: str, request: Request):
 
 
 # ------------------------------------------------------------------ c3picks: the agent chooses the pictures ("Để agent chọn hình")
+@router.post("/projects/{pid}/picks/main-auto")
+@guard
+def auto_main_painting(pid: str, request: Request, body: dict = Body(None)):
+    from bti.auto import RUN_ACTOR
+    from bti.draft.run import other_agent_job
+    from bti.longjob import Busy, Part, PartError, manager
+    from bti.ops.errors import OpError
+    from bti.picks import doc, main_auto
+    from .auto_api import actor_of
+    from .pipeline_api import compute
+    from .state_api import OPEN
+
+    d = _pdir(request, pid)
+    actor = actor_of(body)
+    step = next(step for step in compute(d.parent, pid)["steps"] if step["id"] == "picks")
+    if step["state"] not in OPEN:
+        raise ApiError(409, "Approve the narration before choosing the main painting.", code="narration_not_approved")
+    if doc.load_or_new(d)["main_asset"]:
+        raise ApiError(409, "The project already has a main painting.", code="main_asset_already_set")
+    other = other_agent_job(pid, "picks", manager, run_ok=actor == RUN_ACTOR)
+    if other:
+        raise ApiError(409, "Another agent job is running for this project.", code="agent_job_running", job_id=other["id"])
+
+    def part(ctx):
+        try:
+            result = main_auto.select(d, actor, ctx.cancelled)
+        except PicksError as exc:
+            sentence = ("Không tìm được ảnh toàn bộ tác phẩm. Hãy chọn ảnh tranh chính trên trang Chọn hình."
+                        if exc.code == main_auto.NOT_FOUND else exc.detail)
+            raise PartError(exc.code, sentence, detail=exc.detail, fix=exc.extra.get("fix"),
+                            retry=exc.extra.get("retry") or ("later" if exc.extra.get("retryable") else "after_fix")) from exc
+        except OpError as exc:
+            if exc.code == "stale_revision" and (key := doc.load_or_new(d)["main_asset"]):
+                return {"asset_key": key}  # A manual choice made during the search wins.
+            info = exc.body()
+            raise PartError(exc.code, exc.detail, detail=exc.detail, fix=info["fix"], retry=info["retry"]) from exc
+        return result
+
+    try:
+        job = manager.start(kind="picks", pid=pid, project_dir=d,
+                            parts=[Part(key=main_auto.ACTION, title=main_auto.LABEL, run=part)],
+                            meta={"action": main_auto.ACTION, "actor": actor})
+    except Busy as exc:
+        raise ApiError(409, "A picks or agent job is already running for this project.", code="agent_job_running",
+                       job_id=exc.job_id) from exc
+    return {"job_id": job["id"]}
+
+
 @router.post("/projects/{pid}/picks/auto")
 @guard
 def auto_picks(pid: str, request: Request, body: dict = Body(None)):

@@ -209,6 +209,8 @@ HINTS: dict[str, dict] = {
     # --- tightbox (2026-11-21): picks.tighten (POST /api/projects/{pid}/picks/tighten, bti/picks/auto/tighten_job.py)
     "tighten_nothing_to_do": _t("no", "Every region on the main painting is already tight (or there are no regions to tighten)."),
     # --- join2: the one agent run of a project (the pictures agent, a prompt-box turn and a draft run one at a time)
+    "main_asset_not_found": _t("after_fix", "Choose the main painting on the page, then run again."),
+    "main_asset_already_set": _t("after_fix", "Use the main painting already chosen for this project."),
     "agent_job_running": _t("later", "Another agent job of this project is running (the agent's choice of pictures, a prompt-box turn or a draft): wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again."),
     "turn_not_escalated": _t("after_fix", "That turn did not end as `escalate` (or an agent run of it that failed): only such a turn can be handed to the pictures agent; send POST /api/projects/{pid}/picks/auto with the lines instead."),
 

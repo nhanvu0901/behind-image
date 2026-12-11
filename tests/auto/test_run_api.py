@@ -11,10 +11,10 @@ from run_helpers import (P, PID, STAGES, World, act, actions_of, finish_run, run
 from state_helpers import approve_replacement_outline
 
 EXPECTED = {
-    "new": (["outline.generate", "outline.approve", "narration.generate", "narration.approve", "voice.generate"], "nothing_to_do"),
-    "outline_waiting": (["outline.approve", "narration.generate", "narration.approve", "voice.generate"], "nothing_to_do"),
-    "narration_approved": (["voice.generate"], "nothing_to_do"),
-    "voiced": ([], "nothing_to_do"),
+    "new": (["outline.generate", "outline.approve", "narration.generate", "narration.approve", "voice.generate", "picks.main_auto"], "main_asset_not_found"),
+    "outline_waiting": (["outline.approve", "narration.generate", "narration.approve", "voice.generate", "picks.main_auto"], "main_asset_not_found"),
+    "narration_approved": (["voice.generate", "picks.main_auto"], "main_asset_not_found"),
+    "voiced": (["picks.main_auto"], "main_asset_not_found"),
     "picks_approved": (["draft.start", "proposal.apply", "storyboard.review", "storyboard.approve", "export.start"], "exported"),
     "proposal_waiting": (["proposal.apply", "storyboard.review", "storyboard.approve", "export.start"], "exported"),
     "drafted": (["storyboard.review", "storyboard.approve", "export.start"], "exported"),
@@ -64,7 +64,11 @@ def test_from_every_stage_it_takes_the_expected_actions_in_order_and_ends_as_exp
     assert actions_of(run) == actions, (run["result"]["sentence"], [(i["code"], i["message"]) for i in run["result"].get("issues") or []])
     assert run["reason"] == reason, run["result"]
     assert job["state"] == "done" and result_of(job)["reason"] == reason and job["result"]["reason"] == reason
-    assert run["ended"] and all(s["ok"] is True for s in run["steps"])
+    assert run["ended"]
+    if reason == "main_asset_not_found":
+        assert run["steps"][-1]["ok"] is False and run["steps"][-1]["code"] == reason
+    else:
+        assert all(s["ok"] is True for s in run["steps"])
     assert not any("/picks/suggest" in p for _, p, _ in client.transport.log)                    # never the paid call
     if reason == "exported":
         assert run["outcome"] == "done" and state(client)["steps"][-1]["state"] == "done"
@@ -86,8 +90,8 @@ def test_a_whole_project_from_the_first_step_to_the_export_once_the_pictures_are
     world.build("new")
     set_auto(client, enabled=True)
     _, first = run_to_end(client)
-    assert first["reason"] == "nothing_to_do" and first["result"]["waiting_for"] == ["main_asset"] and first["result"]["step"] == "picks"      # the first thing the picks step waits for is the pictures agent's own need: a main painting
-    assert first["result"]["action"] == "picks.auto" and "chọn tranh chính" in first["result"]["sentence"]
+    assert first["reason"] == "main_asset_not_found" and first["result"]["step"] == "picks"
+    assert first["result"]["action"] == "picks.main_auto" and "chọn ảnh tranh chính" in first["result"]["sentence"]
     from state_helpers import make_picks
     make_picks(client)
     world.flags["picks_ok"] = True
@@ -205,8 +209,8 @@ def test_cancel_in_the_middle_of_a_step_stops_its_job_and_start_again_continues(
     assert state(client)["jobs"] == [] and not any(a["id"] == "auto.cancel" for a in state(client)["next_actions"])
     world.hold["voice"] = 0.04                                                                    # start again: the project still stands where it did
     job2, run2 = run_to_end(client)
-    assert actions_of(run2) == ["voice.generate"] and world.flags["voice"] is True and run2["id"] != run["id"]
-    assert run2["reason"] == "nothing_to_do"
+    assert actions_of(run2) == ["voice.generate", "picks.main_auto"] and world.flags["voice"] is True and run2["id"] != run["id"]
+    assert run2["reason"] == "main_asset_not_found"
 
 
 def test_the_step_limit(client, world):
@@ -269,6 +273,7 @@ def test_a_job_cancelled_from_the_page_ends_the_run_as_cancelled(client, world):
 def test_an_advancing_action_added_to_the_state_answer_is_taken_without_a_change_in_the_run(client, world, monkeypatch):
     """The state answer decides what advancing means: a new step (the agent that chooses the pictures will be `picks.auto`) is picked up by the run as it is."""
     from bti.editor import state_api
+    monkeypatch.setitem(state_api.BUILDERS, "picks.main_auto", lambda c: None)
     spec = state_api.Spec("fake.step", "picks", "Việc giả", "POST", state_api.P + "/fake/step", when="a test")
     seen = []
 
@@ -292,6 +297,7 @@ def test_an_advancing_action_added_to_the_state_answer_is_taken_without_a_change
 
 def test_a_paid_advancing_action_is_never_called_whatever_the_answer_says(client, world, monkeypatch):
     from bti.editor import state_api
+    monkeypatch.setitem(state_api.BUILDERS, "picks.main_auto", lambda c: None)
     spec = state_api.Spec("fake.paid", "picks", "Việc tốn tiền", "POST", state_api.P + "/fake/paid", cost=("paid", "money"), when="a test")
     called = []
     monkeypatch.setattr(state_api, "SPECS", state_api.SPECS + [spec])
@@ -414,7 +420,7 @@ def test_the_run_goes_through_the_slices_of_the_runner_when_one_slice_is_not_eno
     world.hold["voice"] = 1.2
     client.app.state.auto_options = {"poll": 0.02, "slice_seconds": 0.3, "max_hours": 0.0019}          # 6.84 s in slices of 0.3 s: 23 parts
     set_auto(client, enabled=True)
-    job, run = run_to_end(client)
+    job, run = run_to_end(client, until="voice")
     parts = job["parts"]
     assert len(parts) == 23 and sum(1 for p in parts if p["state"] == "done") == len(parts)
     assert any("Đã có sẵn" in p["note"] for p in parts) and actions_of(run) == ["voice.generate"] and world.calls.count("voice") == 1        # started once, followed across slices

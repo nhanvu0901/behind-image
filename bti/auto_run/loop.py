@@ -220,7 +220,7 @@ class Run:
         # script has been composed. Do not stop at that obsolete edit step.
         if visual and target == "edit" and any(
             (a["id"] == "storyboard.compose" and (a.get("advances") or not a.get("ready"))) or
-            (a["id"] == "visual.plan" and a.get("advances")) or
+            (a["id"] in ("picks.main_auto", "visual.plan") and a.get("advances")) or
             (a["id"] == "picks.approve" and "visual_script" in (a.get("needs") or []))
             for a in acts
         ):
@@ -535,6 +535,8 @@ class Run:
             self._finish(reasons.make(reason, gate=self._gate_of_action(a["id"]), **base))
         elif code == "review_leftovers_need_owner":
             self._finish(reasons.make("review_leftovers_need_owner", pid=self.pid, step="export", action=a["id"]))
+        elif code == "main_asset_not_found" and a["id"] == "picks.main_auto":
+            self._finish(reasons.make(code, error=err, **base))
         elif code == "auto_needs_human":
             self._finish(reasons.make("auto_turned_off", **base))
         elif code == "spend_needs_human":
@@ -614,6 +616,11 @@ class Run:
             self._finish(reasons.make("job_cancelled_elsewhere", **base))
             return
         err = {"code": str(job.get("error_code") or job.get("error_kind") or state or "job_failed"), "detail": str(job.get("error") or job.get("message") or "")[:300]}
+        if a["id"] == "picks.main_auto" and err["code"] == "main_asset_not_found":
+            err.update({key: job[key] for key in ("detail", "fix", "retry") if job.get(key)})
+            self.log.update_step(rec, ok=False, code=err["code"], note=err["detail"])
+            self._finish(reasons.make(err["code"], error=err, **base))
+            return
         self._finish(reasons.make("job_failed", error=err, error_vi=(err["detail"] if reasons._is_vietnamese(err["detail"]) else ""), **base))
 
     def _cancel(self) -> dict:

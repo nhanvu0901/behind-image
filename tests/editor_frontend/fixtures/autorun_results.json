@@ -157,6 +157,20 @@
  },
  {
   "outcome": "needs_owner",
+  "reason": "main_asset_not_found",
+  "sentence": "Hãy chọn ảnh tranh chính ở bước Chọn hình rồi bấm \"Chạy tự động\" lại vì hệ thống chưa tìm được ảnh toàn bộ tác phẩm.",
+  "detail": "No Wikimedia image matches the whole painting.",
+  "fix": "Choose the main painting on the page, then run again.",
+  "step": "picks",
+  "step_label": "Chọn hình",
+  "link": "#/project/arn/picks",
+  "action": "picks.main_auto",
+  "action_label": null,
+  "gate": null,
+  "kind": null
+ },
+ {
+  "outcome": "needs_owner",
   "reason": "repair_needed",
   "sentence": "Dừng vì storyboard bị hỏng. Hãy xem ở bước \"Dựng hình\" và khôi phục bản gần nhất rồi bấm \"Chạy tự động\" lại.",
   "detail": "storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it.",

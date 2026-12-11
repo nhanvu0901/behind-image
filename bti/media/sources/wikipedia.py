@@ -117,12 +117,16 @@ class WikipediaSource:
         except ValueError as exc:
             raise http.MediaHTTPError("the answer of Wikipedia was not JSON") from exc
 
-    def _pages(self, lang: str, *, search: str | None = None, titles: list[str] | None = None) -> list[dict]:
+    def _pages(self, lang: str, *, search: str | None = None, titles: list[str] | None = None, leads_only: bool = False) -> list[dict]:
         """The pages (best first) of a search, or the named pages, with their lead image, the files they use and a few words about them."""
         params: dict[str, Any] = {
             "action": "query", "format": "json", "formatversion": "2", "redirects": "1",
             "prop": "pageimages|images|extracts|description", "piprop": "name", "pilimit": "max", "imlimit": "max",
             "exintro": "1", "explaintext": "1", "exsentences": "2", "exlimit": "max"}
+        if leads_only:
+            params.update(prop="pageimages|description|pageprops", ppprop="wikibase_item")
+            for key in ("imlimit", "exintro", "explaintext", "exsentences", "exlimit"):
+                params.pop(key)
         if search is not None:
             params.update({"generator": "search", "gsrsearch": search, "gsrnamespace": "0", "gsrlimit": str(PAGES)})
         else:
@@ -213,6 +217,44 @@ class WikipediaSource:
             return []
         pages = self._pages(self.lang, search=query)
         return self._offer(pages, self.lang, max(1, int(limit))) if pages else []
+
+    def search_leads(self, query: str) -> list[dict]:
+        """Only the lead image of each matching article, with its Wikidata item."""
+        pages = self._pages(self.lang, search=query, leads_only=True)
+        pages = [{**page, "images": []} for page in pages if page.get("pageimage")]
+        items = {page["title"]: (page.get("pageprops") or {}).get("wikibase_item") for page in pages}
+        return [{**card, "wikidata_id": items[card["page_title"]]}
+                for card in self._offer(pages, self.lang, PAGES)]
+
+    def work_aspect(self, item: str) -> float | None:
+        """Width / height of a Wikidata work if both quantities have known units."""
+        if not re.fullmatch(r"Q[1-9][0-9]*", item):
+            return None
+        data = self._get("https://www.wikidata.org/w/api.php", {
+            "action": "wbgetentities", "format": "json", "ids": item, "props": "claims",
+        })
+        claims = ((data.get("entities") or {}).get(item) or {}).get("claims") or {}
+        units = {"Q174728": 1, "Q11573": 100, "Q174789": 0.1, "Q218593": 2.54}
+
+        def dimension(prop):
+            values = sorted(claims.get(prop) or [], key=lambda claim: claim.get("rank") != "preferred")
+            for claim in values:
+                if claim.get("rank") == "deprecated":
+                    continue
+                value = ((claim.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+                if not isinstance(value, dict):
+                    continue
+                scale = units.get(str(value.get("unit")).rsplit("/", 1)[-1])
+                try:
+                    amount = float(value["amount"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if scale and 0 < amount < float("inf"):
+                    return amount * scale
+            return None
+
+        width, height = dimension("P2049"), dimension("P2048")
+        return width / height if width and height else None
 
     def page_pictures(self, title: str, lang: str | None = None, limit: int = 12) -> list[dict]:
         """The pictures of ONE named article (a Wikipedia address found by a web search): its lead image first, then the article's own pictures."""
