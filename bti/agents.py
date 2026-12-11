@@ -5,18 +5,19 @@ Contract: docs/design/2026-11-18-agent-choice.md.
                                  tests offer a mock agent there). `load_choices()` reads and validates it.
     projects/<pid>/agent.json    the project's choice: {"schema": "bti.agent/1", "agent": id | null, "steps": {step: id}}, written atomically,
                                  with a revision (sha1 of the canonical JSON, the way the script and picks documents compute theirs).
-    run/settings.json            key `agent`: the machine's default for projects without a choice (`bti.settings`).
+    run/settings.json            `agent`: the machine's default; `agent_all_steps`: whether it overrides step defaults.
 
 `model_for_project(project_dir, role)` is the ONE function that decides the model of a call of steps 2 to 5, first that applies:
     1. the model named by the request            source "request"
     2. the project's choice for the role's step  "step"
-    2b. the step's own default (`step_defaults` of the choices file: a step the owner gave a fixed agent, such as the ending card
-        written by Sonnet 5.5 High; worker endcard)  "step_default"
-    3. the project's agent                       "project"
-    4. the machine's default agent               "default"
-    5. `bti.settings.model_for(role)`            "role"
+       Review can fall back to the project's picks step choice ("project").
+    3. With `agent_all_steps` on: the project's agent ("project"), the machine's agent ("machine_all_steps"),
+       then the step's own default from `step_defaults` ("step_default").
+       With it off: the step's own default ("step_default"), the project's agent ("project"),
+       then the machine's agent ("default").
+    4. `bti.settings.model_for(role)`            "role"
 An agent id that the choices file does not list is skipped (the next rule applies) and reported as a warning by `project_view`.
-A role that belongs to no step (`library.restore`) only knows rules 1 and 5. Reading a damaged `agent.json` never breaks a call: the
+A role that belongs to no step (`library.restore`) only knows rules 1 and 4. Reading a damaged `agent.json` never breaks a call: the
 file counts as "no choice".
 """
 from __future__ import annotations
@@ -213,23 +214,24 @@ def model_availability(model: str, refresh: bool = False) -> dict:
 
 
 def public_agents(refresh: bool = False) -> dict:
-    """GET /api/agents: {agents: [{id, label, model, available, reason, reason_code}], default, machine_default, warnings}."""
+    """GET /api/agents: agent choices, machine default, all-steps switch, and warnings."""
     ch = load_choices()
-    machine = S.get_machine_agent()
+    machine, all_steps = S.get_machine_agent_settings()
     warnings = [{"code": "choices_file", "message": p} for p in ch.problems]
     if machine is not None and ch.agent(machine) is None:
         warnings.append({"code": "unknown_agent", "where": "machine", "agent": machine,
                          "message": "Agent mặc định của máy (%s) không còn trong danh sách, nên bỏ qua." % machine})
     return {"agents": [{"id": a.id, "label": a.label, "model": a.model, **model_availability(a.model, refresh)} for a in ch.agents],
-            "default": ch.default, "machine_default": machine if ch.agent(machine) else None, "warnings": warnings}
+            "default": ch.default, "machine_default": machine if ch.agent(machine) else None,
+            "agent_all_steps": all_steps, "warnings": warnings}
 
 
-def set_machine_default(agent_id: Any) -> dict:
-    """PUT /api/settings/agent: store the machine default (None clears it) and answer like `public_agents`."""
+def set_machine_default(agent_id: Any, *, agent_all_steps: bool | None = None, keep_agent: bool = False) -> dict:
+    """PUT /api/settings/agent: update the machine agent settings and answer like `public_agents`."""
     ch = load_choices()
     if agent_id is not None and ch.agent(agent_id) is None:
         raise AgentError("unknown_agent", "unknown agent %r (choose one of: %s)" % (str(agent_id)[:40], ", ".join(ch.ids)), 422, allowed=ch.ids)
-    S.set_machine_agent(agent_id)
+    S.set_machine_agent(agent_id, agent_all_steps=agent_all_steps, keep_agent=keep_agent)
     return public_agents()
 
 
@@ -313,7 +315,7 @@ def _resolved(model: str, source: str, ch: Choices) -> Resolved:
     return Resolved(model, a.id if a else None, a.label if a else label_of_model(model, ch), source)
 
 
-def _resolve(doc: dict, machine: str | None, ch: Choices, role: str, requested: str | None) -> Resolved:
+def _resolve(doc: dict, machine: str | None, all_steps: bool, ch: Choices, role: str, requested: str | None) -> Resolved:
     if isinstance(requested, str) and requested.strip():
         return _resolved(requested.strip(), "request", ch)
     step = ch.step_of(role)
@@ -322,8 +324,12 @@ def _resolve(doc: dict, machine: str | None, ch: Choices, role: str, requested: 
         candidates: list[tuple[str, Any]] = [("step", doc["steps"].get(step))]
         if fb:
             candidates.append(("project", doc["steps"].get(fb)))
-        candidates.append(("step_default", ch.step_default(step)))         # worker endcard
-        candidates.extend([("project", doc["agent"]), ("default", machine)])
+        step_default = ("step_default", ch.step_default(step))
+        project = ("project", doc["agent"])
+        if all_steps:
+            candidates.extend([project, ("machine_all_steps", machine), step_default])
+        else:
+            candidates.extend([step_default, project, ("default", machine)])
         for source, wanted in candidates:
             a = ch.agent(wanted)
             if a:
@@ -338,11 +344,11 @@ def _resolve(doc: dict, machine: str | None, ch: Choices, role: str, requested: 
 
 
 def model_for_project(project_dir: Path | str | None, role: str, requested: str | None = None, *, choices: Choices | None = None) -> Resolved:
-    """The model a call of `role` uses for this project (see the module doc for the five rules). `requested` is the model the request
-    named, if any. `project_dir` may be None (no project: only the request, the machine's default and the role's setting apply)."""
+    """The model a call of `role` uses, in the order documented above. `project_dir` may be None for a call outside a project."""
     ch = choices or load_choices()
     doc, _ = read_project(project_dir)
-    return _resolve(doc, S.get_machine_agent(), ch, role, requested)
+    machine, all_steps = S.get_machine_agent_settings()
+    return _resolve(doc, machine, all_steps, ch, role, requested)
 
 
 def _warnings(doc: dict, machine: str | None, ch: Choices, problem: str | None) -> list[dict]:
@@ -368,8 +374,8 @@ def project_view(project_dir: Path | str) -> dict:
     """GET /api/projects/{pid}/agent: {rev, agent, steps, effective: {step: {id, label, model, source}}, warnings}."""
     ch = load_choices()
     doc, problem = read_project(project_dir)
-    machine = S.get_machine_agent()
-    effective = {step: _resolve(doc, machine, ch, roles[0], None).public() for step, roles in ch.steps.items()}
+    machine, all_steps = S.get_machine_agent_settings()
+    effective = {step: _resolve(doc, machine, all_steps, ch, roles[0], None).public() for step, roles in ch.steps.items()}
     return {"rev": revision(doc), "agent": doc["agent"], "steps": doc["steps"], "effective": effective,
             "warnings": _warnings(doc, machine, ch, problem)}
 

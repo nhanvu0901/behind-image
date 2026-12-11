@@ -12,13 +12,16 @@ import { outputSwitchBox } from './outputswitch.js';          // outfolder: the 
 import { webSearchSwitchBox } from './websearchswitch.js';  // websearch: the switch of the web search of the automatic choice of pictures
 
 export function openModelSettings() {
-  const agentBox = h('div', { class: 'settings-agent', 'data-settings-agent': '' }, h('div', { class: 'hint', text: T.loading }));
+  const agentBox = h('div', { 'data-settings-agent': '' }, h('div', { class: 'hint', text: T.loading }));
+  const autoNewBox = h('div', {}, h('div', { class: 'hint', text: T.loading }));
+  const defaultsBox = h('div', { class: 'settings-agent' }, agentBox, autoNewBox);
   const advBody = h('div', { class: 'settings-adv-body' }, h('div', { class: 'hint', text: T.loading }));
   const adv = h('details', { class: 'settings-advanced' }, h('summary', { text: AL.settings.advanced }),
     h('div', { class: 'hint settings-adv-hint', text: AL.settings.advancedHint }), advBody);
-  const body = h('div', { class: 'body settings-body', style: { width: 'min(760px, 94vw)' } }, agentBox, outputSwitchBox(), webSearchSwitchBox(), adv);          // outfolder: + the switch; websearch: + the switch
+  const body = h('div', { class: 'body settings-body', style: { width: 'min(760px, 94vw)' } }, defaultsBox, outputSwitchBox(), webSearchSwitchBox(), adv);
   const dlg = modal({ title: AL.settings.title, body });
   loadAgentBox();
+  loadAutoNew();
   load();
   return dlg;
 
@@ -33,19 +36,54 @@ export function openModelSettings() {
     const v = defaultView(info);
     const note = h('div', { class: 'hint warn settings-agent-why', hidden: true });
     const sel = h('select', { id: 'settings-agent-default', class: 'settings-agent-default', 'aria-label': AL.settings.defaultTitle, disabled: v.disabled || null,
-      onchange: () => save(sel.value) });
+      onchange: () => save({ agent: sel.value }) });
     sel.replaceChildren(...v.options.map((o) => h('option', { value: o.value, text: o.text })));
     sel.value = v.value;
+    const allSteps = h('input', { type: 'checkbox', id: 'settings-agent-all-steps', checked: info.agent_all_steps === true,
+      disabled: v.disabled || null, onchange: () => {
+        const changes = { agent_all_steps: allSteps.checked };
+        if (allSteps.checked && !info.machine_default) changes.agent = sel.value;
+        save(changes);
+      } });
     const why = () => { const a = findAgent(info, sel.value); note.hidden = !(a && a.available === false); note.textContent = a ? AL.unavailable(a.label, a.reason) : ''; };
     why();
     agentBox.replaceChildren(h('h4', { text: AL.settings.defaultTitle }), h('div', { class: 'row settings-agent-row' }, h('label', { for: sel.id, text: AL.label + ':' }), sel),
-      h('div', { class: 'hint', text: AL.settings.defaultHint }), note);
+      h('div', { class: 'hint', text: AL.settings.defaultHint }), note,
+      h('div', { class: 'row settings-agent-row' }, allSteps, h('label', { for: allSteps.id, text: AL.settings.allSteps })));
     let last = v.value;
-    async function save(id) {
-      sel.disabled = true;
-      try { info = await api.put('/api/settings/agent', { agent: id }); last = id; toast(AL.settings.saved, 'ok', 2500); }
+    async function save(changes) {
+      sel.disabled = allSteps.disabled = true;
+      try {
+        info = await api.put('/api/settings/agent', changes);
+        last = defaultView(info).value;
+        toast(AL.settings.saved, 'ok', 2500);
+      }
       catch (e) { sel.value = last; toast(AL.settings.saveFail + stageErrorText('settings', e).text, 'err', 8000); }
-      finally { sel.disabled = false; why(); }
+      finally { allSteps.checked = info.agent_all_steps === true; sel.disabled = allSteps.disabled = false; why(); }
+    }
+  }
+
+  async function loadAutoNew() {
+    const path = '/api/settings/auto-new';
+    let info;
+    try { info = await api.get(path); }
+    catch (e) {
+      autoNewBox.replaceChildren(h('div', { class: 'banner warn', text: T.loadFail + stageErrorText('settings', e).text }));
+      return;
+    }
+    const toggle = h('input', { type: 'checkbox', id: 'settings-auto-new', checked: info.enabled === true, onchange: save });
+    autoNewBox.replaceChildren(
+      h('div', { class: 'row settings-agent-row' }, toggle, h('label', { for: toggle.id, text: AL.settings.autoNew })),
+      h('div', { class: 'hint', text: AL.settings.autoNewHint }));
+
+    async function save() {
+      toggle.disabled = true;
+      try {
+        info = await api.put(path, { enabled: toggle.checked });
+        toast(T.saved, 'ok', 2500);
+      }
+      catch (e) { toast(T.saveFail + stageErrorText('settings', e).text, 'err', 8000); }
+      finally { toggle.checked = info.enabled === true; toggle.disabled = false; }
     }
   }
 

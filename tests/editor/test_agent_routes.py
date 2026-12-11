@@ -83,7 +83,8 @@ def test_agents_list_has_the_shape_of_the_contract(c):
     r = c.get("/api/agents")
     assert r.status_code == 200
     d = r.json()
-    assert set(d) == {"agents", "default", "machine_default", "warnings"} and d["default"] == "gem" and d["machine_default"] is None
+    assert set(d) == {"agents", "default", "machine_default", "agent_all_steps", "warnings"}
+    assert d["default"] == "gem" and d["machine_default"] is None and d["agent_all_steps"] is False
     a = {x["id"]: x for x in d["agents"]}
     assert set(a["gem"]) == {"id", "label", "model", "available", "reason", "reason_code"}
     assert (a["gem"]["label"], a["gem"]["model"], a["gem"]["available"], a["gem"]["reason"]) == ("Gemini giả", "mock", True, None)

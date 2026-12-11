@@ -38,6 +38,9 @@ test('where the value comes from, in words (contract section 1)', () => {
   assert.deepEqual(sourceView(eff('opus', 'step')), { key: 'step', text: 'Riêng cho bước này', whole: true });
   assert.deepEqual(sourceView(eff('opus', 'project')), { key: 'project', text: 'Theo dự án', whole: false });
   assert.deepEqual(sourceView(eff('gemini', 'default')), { key: 'default', text: 'Theo mặc định', whole: false });
+  assert.deepEqual(sourceView(eff('opus', 'machine_all_steps')), {
+    key: 'machine_all_steps', text: 'Theo model mặc định cho mọi bước', whole: false,
+  });
   assert.equal(sourceView(eff('gemini', 'role')).text, 'Theo mặc định');
   assert.equal(sourceView(null).key, 'loading');
 });

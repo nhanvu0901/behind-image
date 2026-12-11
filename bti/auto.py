@@ -62,6 +62,8 @@ def normalize(raw: Any) -> dict:
     doc = default_doc()
     if isinstance(raw, dict):
         doc["enabled"] = raw.get("enabled") is True
+        if isinstance(raw.get("initialized_by"), str):
+            doc["initialized_by"] = raw["initialized_by"]
         gates = raw.get("gates") if isinstance(raw.get("gates"), dict) else {}
         spend = raw.get("spend") if isinstance(raw.get("spend"), dict) else {}
         for g in GATES:
@@ -84,6 +86,13 @@ def revision(doc: dict) -> str:
 
 def project_file(project_dir: Path | str) -> Path:
     return Path(project_dir) / FILE
+
+
+def initialize_new_project(project_dir: Path, actor: str) -> None:
+    """Write the owner's automatic-running defaults during project creation."""
+    doc = default_doc()
+    doc.update(enabled=True, initialized_by=actor)
+    sstore.write_json_atomic(project_file(project_dir), normalize(doc), levels=0)
 
 
 _LOCKS: dict[str, threading.RLock] = {}

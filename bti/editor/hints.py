@@ -363,6 +363,7 @@ HINTS: dict[str, dict] = {
     # --- c5cli: who may approve a gate and spend (bti/auto.py, bti/editor/auto_api.py)
     "gate_needs_human": _t("after_fix", "Ask the owner to approve this gate on the page, or to turn automatic running on for this project and allow the gate (the switch on the page, PUT /api/projects/{pid}/auto), then call again."),
     "auto_needs_human": _t("no", "Ask the owner to change automatic running on the page: an agent may only read it (GET /api/projects/{pid}/auto)."),
+    "setting_needs_owner": _t("no", "Ask the owner to change automatic running for new projects on the settings page."),
     "spend_needs_human": _t("no", "Ask the owner to start this call on the page. Actions of cost kind paid require the owner."),
     # c6auto: the automatic run (bti/auto_run/)
     "auto_not_enabled": _t("after_fix", "Ask the owner to turn automatic running on for this project (the switch on the page, PUT /api/projects/{pid}/auto), then call again."),

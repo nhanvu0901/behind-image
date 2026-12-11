@@ -38,6 +38,7 @@ export function sourceView(effective) {
   if (effective.source === 'step') return { key: 'step', text: L.sourceStep, whole: true };
   if (effective.source === 'project') return { key: 'project', text: L.sourceProject, whole: false };
   if (effective.source === 'step_default') return { key: 'step_default', text: L.sourceStepDefault, whole: false };   // worker endcard: the step's own default agent
+  if (effective.source === 'machine_all_steps') return { key: 'machine_all_steps', text: L.sourceMachineAllSteps, whole: false };
   return { key: 'default', text: L.sourceDefault, whole: false };            // "default" and "role": no choice was made for this project
 }
 

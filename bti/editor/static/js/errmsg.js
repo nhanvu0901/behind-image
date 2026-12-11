@@ -296,6 +296,7 @@ export const STAGE_CODES = {
   // --- draft and edit (page): the model settings
   settings: {
     invalid_payload: 'Cài đặt gửi lên không hợp lệ.',
+    setting_needs_owner: 'Chỉ chủ dự án mới được đổi cài đặt tự chạy cho dự án mới.',
     unknown_role: 'Có việc không có trong danh sách việc.',
     invalid_model: 'Có việc chưa chọn mô hình.',
     agentic_role_needs_agy: 'Việc dựng và sửa sâu cần mô hình chạy qua agy hoặc qua Claude Code.',      // worker claudeprov: Claude Code now counts

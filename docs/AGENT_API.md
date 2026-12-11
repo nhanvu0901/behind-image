@@ -582,6 +582,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `scorecard_failed` | later | The scorecard could not be built (see `detail`): check the storyboard and timing, then call POST /api/projects/{pid}/scorecard/make again. |
 | `scorecard_not_ready` | after_fix | Make the voice timing and storyboard first (GET /api/projects/{pid}/state shows what is missing), then call scorecard.make again. |
 | `script_job_running` | later | Cancel the model job (POST /api/jobs/{job_id}/cancel) or wait until it is finished, then call again. |
+| `setting_needs_owner` | no | Ask the owner to change automatic running for new projects on the settings page. |
 | `sheet_not_found` | no | Use a sheet name listed by GET /api/projects/{pid}/scorecard (`sheets`). |
 | `shot_not_found` | no | Use a shot id that exists in the storyboard (GET /api/projects/{pid}). |
 | `shot_too_short` | after_fix | Choose a time that leaves every piece at least 0.2 seconds long. |
@@ -799,6 +800,21 @@ agent wrote), `result` (`lines_total`, `lines_done`, `lines_without`) or `failed
 same kind is the long-job runner's `busy`. Both actions are model calls: they carry `cost` (`model`), `long_job` and `uses_model`, their `auto_ok` is the owner's `spend.model` (section 1, "Automatic running and who approved"), and `bti do` runs them only with `--yes-cost`.
 
 ## 9. Automatic run ("Chạy tự động")
+
+### Owner defaults
+
+- `GET /api/settings/auto-new` returns `{enabled, actor}`. `PUT /api/settings/auto-new` takes
+  `{"enabled": true | false, "actor"?: "human"}`. An omitted actor is treated as `human`, as on the settings page.
+  A declared `agent:*` or `cli:*` receives 403 `setting_needs_owner`. The actor is supplied by the caller.
+  The default is off. When enabled, project creation writes `auto.json` with the default gate and spend permissions,
+  `paid: false`, and the setting's actor in `initialized_by`. Existing projects retain their settings. A run starts through
+  the separate route below.
+- `GET /api/agents` includes `agent_all_steps` (false by default). `PUT /api/settings/agent` accepts `agent` (an id or null)
+  and/or `agent_all_steps` (a boolean). With the switch on, a configured machine agent takes priority over per-step defaults.
+  Project and per-step choices take priority over the machine agent, which is reported as `source: "machine_all_steps"`
+  in `effective` when used in this mode.
+
+### Starting and following a run
 
 One long job that walks a project from wherever it stands to a finished video by the loop of section 1 ("Walking a project"), and writes down every step. It is what the
 button "Chạy tự động" of the page starts, and what `bti run` starts. Code: `bti/auto_run/`; design: `docs/design/2026-11-18-agent-first-design.html`, "Cổng duyệt và chạy tự động".

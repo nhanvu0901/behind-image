@@ -1,7 +1,7 @@
 """Which agent works on a project (contract docs/design/2026-11-18-agent-choice.md, section 5). Mounted by `create_app` (it needs the app's
 own `pdir`, so that an unknown or deleted project is the same 404 as everywhere).
 
-    GET /api/agents                      -> {agents: [{id, label, model, available, reason, reason_code}], default, machine_default, warnings}
+    GET /api/agents                      -> {agents: [{id, label, model, available, reason, reason_code}], default, machine_default, agent_all_steps, warnings}
                                             `available` comes from what the app already caches (`agy models`, the Claude Code check); the route
                                             never calls a model. `?refresh=1` asks those two checks again.
     GET /api/projects/{pid}/agent        -> {rev, agent, steps, effective: {step: {id, label, model, source}}, warnings}

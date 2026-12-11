@@ -7,6 +7,8 @@ import re
 import shutil
 from pathlib import Path
 
+from bti import auto, settings
+
 from . import catalogue, config, dossiers
 
 PID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -129,6 +131,9 @@ def create_project(work_ids: list[str] | None, slug: str | None = None, projects
                 "library_dossier": f"library/dossiers/{key}/dossier.json"}
         if len(set(keys)) > 1:
             proj["mixed_artwork_keys"] = keys
+        auto_new = settings.get_auto_new()
+        if auto_new["enabled"]:
+            auto.initialize_new_project(d, auto_new["actor"])
         catalogue.write_json(d / "project.json", proj)
         _write_intro_silences(d)
     except BaseException:

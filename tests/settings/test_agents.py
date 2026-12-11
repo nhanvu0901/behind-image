@@ -434,3 +434,28 @@ def test_the_tracked_files_give_the_ending_card_to_sonnet(proj):
     assert AG.model_for_project(proj, "script.outline").agent_id == "opus"
     assert "ending_card" in S.ROLES and S.ROLE_LABELS["ending_card"] and "ending_card" not in S.AGENTIC_ROLES
 
+
+
+@pytest.mark.parametrize("enabled, expected", [
+    (False, [("neonhigh", "step_default"), ("sonnet", "step_default"), ("opus", "default")]),
+    (True, [("opus", "machine_all_steps")] * 3),
+])
+def test_agent_all_steps_resolution(proj, settings_file, enabled, expected):
+    settings_file.write_text(json.dumps({"agent": "opus", "agent_all_steps": enabled}), encoding="utf-8")
+    effective = AG.project_view(proj)["effective"]
+    for (role, step), (agent, source) in zip(
+        [("review", "review"), ("ending_card", "ending_card"), ("draft", "storyboard")], expected
+    ):
+        resolved = AG.model_for_project(proj, role)
+        assert (resolved.agent_id, resolved.source) == (agent, source)
+        assert effective[step] == resolved.public()
+
+
+def test_project_choices_win_with_agent_all_steps_enabled(proj, settings_file):
+    settings_file.write_text(json.dumps({"agent": "opus", "agent_all_steps": True}), encoding="utf-8")
+    choose(proj, agent="gemini", steps={"review": "neonhigh"})
+    resolved = AG.model_for_project(proj, "review")
+    assert (resolved.agent_id, resolved.source) == ("neonhigh", "step")
+    resolved = AG.model_for_project(proj, "ending_card")
+    assert (resolved.agent_id, resolved.source) == ("gemini", "project")
+    assert AG.model_for_project(proj, "ending_card", OPUS_MODEL).source == "request"

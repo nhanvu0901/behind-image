@@ -51,12 +51,17 @@ const MOCK_AGENTS = [{ id: 'gemini', label: 'Gemini 3.8 Flash', model: 'agy:gemi
   { id: 'opus', label: 'Opus 5.5 High', model: 'claude:claude-opus-5-5@high', available: true, reason: null }];
 const MOCK_STEPS = ['script', 'picks', 'storyboard', 'review'];
 let agentChoice = { agent: null, steps: {}, rev: 'mock-agent-1' };
+let machineDefault = null;
+let agentAllSteps = false;
+let autoNew = false;
+const agentSettings = () => ({ agents: MOCK_AGENTS, default: 'gemini', machine_default: machineDefault, agent_all_steps: agentAllSteps, warnings: [] });
 const agentDoc = () => {
   const eff = {};
   for (const st of MOCK_STEPS) {
-    const id = agentChoice.steps[st] || agentChoice.agent || 'gemini';
+    const id = agentChoice.steps[st] || agentChoice.agent || machineDefault || 'gemini';
     const a = MOCK_AGENTS.find((x) => x.id === id);
-    eff[st] = { id, label: a.label, model: a.model, source: agentChoice.steps[st] ? 'step' : agentChoice.agent ? 'project' : 'default' };
+    const source = agentChoice.steps[st] ? 'step' : agentChoice.agent ? 'project' : machineDefault && agentAllSteps ? 'machine_all_steps' : 'default';
+    eff[st] = { id, label: a.label, model: a.model, source };
   }
   return { rev: agentChoice.rev, agent: agentChoice.agent, steps: { ...agentChoice.steps }, effective: eff, warnings: [] };
 };
@@ -65,12 +70,22 @@ export const mockApi = {
   mode: 'mock',
   async get(path) {
     await delay(20);
-    if (path.startsWith('/api/agents')) return { agents: MOCK_AGENTS, default: 'gemini', machine_default: null, warnings: [] };
+    if (path.startsWith('/api/agents')) return agentSettings();
+    if (path === '/api/settings/auto-new') return { enabled: autoNew, actor: 'human' };
     if (/^\/api\/projects\/[^/]+\/agent$/.test(path)) return agentDoc();
     throw new ApiError(404, { detail: 'not found' }, path);
   },
   async put(path, body) {
     await delay(20);
+    if (path === '/api/settings/agent') {
+      if ('agent' in body) machineDefault = body.agent;
+      if ('agent_all_steps' in body) agentAllSteps = body.agent_all_steps;
+      return agentSettings();
+    }
+    if (path === '/api/settings/auto-new') {
+      autoNew = body.enabled;
+      return { enabled: autoNew, actor: 'human' };
+    }
     if (!/^\/api\/projects\/[^/]+\/agent$/.test(path)) throw new ApiError(404, { detail: 'not found' }, path);
     if (body?.base_rev !== agentChoice.rev) throw new ApiError(409, { detail: 'stale', code: 'stale', rev: agentChoice.rev }, path);
     if ('agent' in body) agentChoice.agent = body.agent;
