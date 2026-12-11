@@ -133,10 +133,9 @@ COUNT_NOUNS = {"people", "men", "women", "pieces", "copies", "words", "years", "
                "kilometres", "kilometers", "metres", "meters", "inches", "feet", "tons", "tonnes", "grams", "kilograms",
                "square", "cubic", "per", "times", "km", "cm", "mm", "kg", "lb", "lbs", "ft", "mph", "percent"}
 YEAR_NOT_AFTER = {"over", "nearly", "some", "than", "only", "almost", "just", "fewer", "less", "more", "exactly", "all"}
-APPROXIMATION_WORDS = {"about", "around", "approximately", "roughly", "estimated"}
-DATE_PREPOSITIONS = {"in", "from", "since", "until", "before", "after", "between", "during"}
-DATE_VERBS = {"born", "died", "painted", "made", "created", "completed", "dated", "built", "published"}
-DATE_CONTINUATIONS = DATE_PREPOSITIONS | {"and", "or", "to", "when", "at", "near", "while"}
+APPROXIMATION_WORDS = {"about", "around", "approximately", "roughly", "estimated", "circa"}
+DATE_CONTINUATIONS = {"and", "or", "to", "when", "while", "in", "at", "near", "from", "until", "before", "after",
+                      "during", "between"}
 CLAUSE_STARTERS = {"i", "we", "you", "he", "she", "it", "they", "the", "a", "an", "his", "her", "their", "this", "that"}
 QUANTITY_BEFORE_OF = {"total", "sum", "number", "crowd", "army", "fleet", "group", "population", "budget", "debt", "ransom", "out", "amount", "count", "quantity"}
 CURRENCY = {"$": ("dollar", "dollars", "cent", "cents"), "£": ("pound", "pounds", "penny", "pence"),
@@ -260,30 +259,12 @@ def _next_core(toks: list[str], i: int) -> str:
     return _split(toks[i + 1])[1] if i + 1 < len(toks) else ""
 
 
-def _approximate_year(toks: list[str], i: int, prev_low: str, nxt: str, trail: str) -> bool:
+def _approximate_year(nxt: str, trail: str) -> bool:
+    """Check for quantity cues beyond the count nouns shared by all year candidates."""
     nxt_low = nxt.lower()
-    if nxt_low in UNITS or nxt_low in SCALE_WORDS:
+    if nxt_low in UNITS or nxt_low in SCALE_WORDS or nxt_low == "of":
         return False
-    if prev_low == "circa" or prev_low in ("c", "ca"):
-        return True
-
-    clause_follows = nxt_low in CLAUSE_STARTERS or nxt[:1].isupper()
-    # A comma after a fronted date introduces a clause: "Around 1390, Jan van Eyck was born."
-    fronted_date = trail.startswith(",") and (clause_follows or not nxt)
-    # Look through the article in "in an estimated 1390".
-    before = i - 2
-    if before >= 0 and prev_low == "estimated" and _split(toks[before])[1].lower() in {"a", "an"}:
-        before -= 1
-    if before < 0:
-        return fronted_date and prev_low != "estimated"
-    _, cue, cue_trail = _split(toks[before])
-    if cue_trail.startswith((".", "!", "?")):
-        return fronted_date and prev_low != "estimated"
-    # A following noun can make this a quantity even after "in" or "painted".
-    cue = cue.lower()
-    date_ends = not nxt or bool(trail) or nxt_low in DATE_CONTINUATIONS
-    return ((cue in DATE_PREPOSITIONS and (date_ends or clause_follows))
-            or (cue in DATE_VERBS and date_ends))
+    return not nxt or bool(trail) or nxt_low in DATE_CONTINUATIONS or nxt_low in CLAUSE_STARTERS or nxt[:1].isupper()
 
 
 def _convert(toks: list[str], i: int, prev_core: str) -> tuple[int, str]:
@@ -357,8 +338,8 @@ def _convert(toks: list[str], i: int, prev_core: str) -> tuple[int, str]:
                      and prev_low not in YEAR_NOT_AFTER
                      and not (prev_low == "of" and i >= 2 and _split(toks[i - 2])[1].lower() in QUANTITY_BEFORE_OF))
         abbreviated_circa = prev_low in ("c", "ca") and i > 0 and _split(toks[i - 1])[2].startswith(".")
-        if year_like and (prev_low in APPROXIMATION_WORDS or prev_low == "circa" or abbreviated_circa):
-            year_like = _approximate_year(toks, i, prev_low, nxt, trail)
+        if year_like and (prev_low in APPROXIMATION_WORDS or abbreviated_circa):
+            year_like = _approximate_year(nxt, trail)
         if nxt_low in YEAR_LABELS and "," not in n:
             year_like = True
         return 1, _num_spoken(n, year_ok=year_like)
