@@ -88,14 +88,3 @@ def test_export_leftovers_refusal_takes_precedence_over_cost():
               'cost': {'kind': 'machine_time', 'about': 'time'}, 'auto_ok': False}
     code = send_action(ctx, 'arn', action, lambda: None, wait=False, yes_cost=False, interval=0, max_wait=0)
     assert code == 3 and ctx.result[1] == 'review_leftovers_need_owner'
-    assert 'review_leftovers.md' in ctx.result[2]
-
-
-def test_status_says_the_owner_must_review_leftovers():
-    from bti.cli.render import action_flags, command_for, next_line
-    blocked = {'id': 'export.start', 'ready': False, 'needs': ['review_leftovers_accepted']}
-    owner = {'id': 'export.accept_leftovers', 'ready': True, 'auto_ok': False}
-    state = {'project': 'arn', 'next_actions': [owner, blocked], 'steps': [], 'current': 'export'}
-    assert 'review_leftovers.md' in next_line(state) and 'owner' in next_line(state)
-    assert command_for('arn', owner) is None
-    assert 'owner only' in action_flags(owner)

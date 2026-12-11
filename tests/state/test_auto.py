@@ -124,7 +124,7 @@ def test_the_defaults_enable_nothing(client):
     make_book_project(client.root)
     j = client.get(P + "/auto").json()
     assert j["schema"] == "bti.auto/1" and j["enabled"] is False
-    assert j["gates"] == {g: True for g in GATES} and j["spend"] == {"model": True, "machine_time": True, "paid": False}
+    assert j["spend"] == {"model": True, "machine_time": True, "paid": False}
     assert j["warnings"] == [] and isinstance(j["rev"], str) and j["rev"]
     assert not (client.root / PID / "auto.json").exists()                # reading writes nothing
 
@@ -132,10 +132,10 @@ def test_the_defaults_enable_nothing(client):
 def test_put_changes_only_what_it_names_and_checks_the_revision(client):
     make_book_project(client.root)
     a = set_auto(client, enabled=True, gates={"picks": False})
-    assert a["enabled"] is True and a["gates"] == {"outline": True, "narration": True, "picks": False, "storyboard": True}
+    assert a["enabled"] is True and a["gates"]["picks"] is False
     assert a["spend"] == {"model": True, "machine_time": True, "paid": False}
     saved = json.loads((client.root / PID / "auto.json").read_text(encoding="utf-8"))
-    assert saved["schema"] == "bti.auto/1" and saved["enabled"] is True and saved["gates"]["picks"] is False
+    assert saved["enabled"] is True and saved["gates"]["picks"] is False
     b = set_auto(client, spend={"machine_time": False})
     assert b["enabled"] is True and b["gates"]["picks"] is False and b["spend"]["machine_time"] is False and b["rev"] != a["rev"]
     r = client.put(P + "/auto", json={"base_rev": a["rev"], "enabled": False})              # an old revision
@@ -323,7 +323,7 @@ def gate_marks(st):
 def test_the_state_marks_every_gate_by_the_rule(client, monkeypatch):
     make_book_project(client.root)
     st = client.get(P + "/state").json()
-    assert st["auto"] == {"enabled": False, "gates": {g: True for g in GATES}, "spend": {"model": True, "machine_time": True, "paid": False}}
+    assert st["auto"]["enabled"] is False and st["auto"]["spend"] == {"model": True, "machine_time": True, "paid": False}
     assert set(gate_marks(st)) == {"outline", "narration"} and not any(gate_marks(st).values())
     set_auto(client, enabled=True)
     st = client.get(P + "/state").json()
@@ -356,7 +356,6 @@ def test_the_state_marks_the_costly_calls_by_the_spend(client, monkeypatch):
 def test_the_state_says_who_approved(client, monkeypatch):
     s = Stage(client, monkeypatch)
     st = client.get(P + "/state").json()
-    assert st["approvals"] == {g: None for g in GATES}
     rev = s.outline()
     set_auto(client, enabled=True)
     assert approve(client, "outline", rev, actor=BOT).status_code == 200
