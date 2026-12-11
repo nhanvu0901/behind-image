@@ -143,6 +143,19 @@ def test_repeated_rate_limits_back_off_beyond_retry_after(monkeypatch):
     assert waits == [5, 10, 20]
 
 
+def test_rate_limit_waits_end_after_a_set_number(monkeypatch):
+    from urllib.error import HTTPError
+    import pytest
+    from bti.music import fetch
+    waits = []
+    def request():
+        raise HTTPError("https://commons.wikimedia.org", 429, "limited", {"Retry-After": "1"}, None)
+    monkeypatch.setattr(fetch.time, "sleep", waits.append)
+    with pytest.raises(HTTPError):
+        fetch._retry(request)
+    assert len(waits) == fetch.RATE_LIMIT_WAITS
+
+
 def test_category_fetch_resumes_unprocessed_files_in_same_page(tmp_path, monkeypatch):
     from bti.music import fetch, library
     calls = []

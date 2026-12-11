@@ -194,13 +194,16 @@ def _retry_delay(exc):
     return 60
 
 
+RATE_LIMIT_WAITS = 8     # waits for a Commons rate limit before the fetch gives up (about 15 minutes in all when Commons gives no longer Retry-After)
+
+
 def _retry(call):
     failures = 0
     while True:
         try:
             return call()
         except urllib.error.HTTPError as exc:
-            if exc.code not in (429, 503):
+            if exc.code not in (429, 503) or failures >= RATE_LIMIT_WAITS:
                 raise
             delay = max(_retry_delay(exc), min(300, 5 * 2 ** min(failures, 6)))
             failures += 1
