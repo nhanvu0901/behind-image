@@ -104,7 +104,8 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     repaired_marks = {tuple(key): value for key, value in resume.get('repaired_marks', [])}
     warnings = []
     history = list(resume.get('history', []))
-    cannot_fix = []
+    current_moments = {mid for row in rows for mid in _row_moments(row)}
+    cannot_fix = [note for note in resume.get('cannot_fix', []) if note.get('moment') in current_moments]
     repairs = list(resume.get('repairs', []))
     edit_notes = list(resume.get('edit_notes', []))
     rounds = resume.get('rounds', 0)
@@ -112,7 +113,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     reviewed_after_repair = set()
     # Shots an edit left unchanged, and moments it reported it cannot fix, are not sent to the next edit again.
     left_by_edit = set()
-    refused_moments = set()
+    refused_moments = set(resume.get('refused_moments', []))
     missing_by_shot = {}
     fallback_codes = {"picture_mismatch", "context_missing"}
 
@@ -153,7 +154,8 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                                  'repair_attempts': finding.get('repair_attempts', attempts)})
         report_warnings.extend(w for w in baseline.get('warnings', []) if w.get('shot') in inherited)
         carried_moments = {mid for sid in carried for mid in _row_moments(current[sid])}
-        remaining_notes.extend(note for note in baseline.get('cannot_fix', []) if note.get('moment') in carried_moments)
+        if not resume:
+            remaining_notes.extend(note for note in baseline.get('cannot_fix', []) if note.get('moment') in carried_moments)
         reported_missing = {item.get('shot') for item in pictures_not_found}
         pictures_not_found.extend(item for item in baseline.get('pictures_not_found', [])
                                   if item.get('shot') in carried and item.get('shot') not in reported_missing)
@@ -170,7 +172,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     def save_progress(*, repair_next=True):
         checkpoint({**snapshot(), 'checkpoint': True, 'incremental': incremental,
                     'active_findings': outstanding if repair_next else {},
-                    'repaired_marks': list(repaired_marks.items())})
+                    'repaired_marks': list(repaired_marks.items()), 'refused_moments': sorted(refused_moments)})
 
     while pending or outstanding:
         if pending:

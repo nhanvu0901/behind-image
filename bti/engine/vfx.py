@@ -210,12 +210,17 @@ class Img:
         return (ow / 2 + (0 - cx) * zoom, oh / 2 + (0 - cy) * zoom, ow / 2 + (self.w - cx) * zoom, oh / 2 + (self.h - cy) * zoom)
 
     def _warp_level(self, k, cx, cy, zoom, ow, oh):
-        s = zoom * (2 ** k)
         lv = self.levels[k]
-        sx = (cx / 2 ** k)
-        sy = (cy / 2 ** k)
-        M = np.array([[s, 0, ow / 2 - s * sx], [0, s, oh / 2 - s * sy]], np.float64)
+        M = self._level_transform(k, cx, cy, zoom, ow, oh)
         return cv2.warpAffine(lv, M, (ow, oh), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+
+    def _level_transform(self, k, cx, cy, zoom, ow, oh):
+        h, w = self.levels[k].shape[:2]
+        step_x, step_y = self.w / w, self.h / h
+        # INTER_AREA maps level pixel centres back to (index + 0.5) * step - 0.5.
+        # Use the actual per-axis step so odd source sizes stay registered too.
+        return np.array([[zoom * step_x, 0, ow / 2 + zoom * ((step_x - 1) / 2 - cx)],
+                         [0, zoom * step_y, oh / 2 + zoom * ((step_y - 1) / 2 - cy)]], np.float64)
 
     def _warp(self, cx, cy, zoom, ow, oh):
         """Nearest pyramid level, except within LEVEL_BLEND octaves of the switch point, where the two neighbouring

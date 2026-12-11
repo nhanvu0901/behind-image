@@ -882,15 +882,11 @@ def _relief_gradients(ctx, key, img, level_idx):
     return ctx.cached(("id_relief_grad", path, mt, int(level_idx)), build)
 
 
-def _warp_relief_roi(img, grad2, cx, cy, zoom, ow, oh, ix0, iy0, ix1, iy1, paint_rect=None):
+def _warp_relief_roi(img, k, grad2, cx, cy, zoom, ow, oh, ix0, iy0, ix1, iy1, paint_rect=None):
     """Warp the cached gradient map into the painting's screen ROI and return (gx, gy, paint_mask)."""
-    k = int(round(math.log2(1.0 / zoom))) if zoom < 1.0 else 0
-    k = max(0, min(k, len(img.levels) - 1))
-    s = zoom * (2 ** k)
-    sx = cx / (2 ** k)
-    sy = cy / (2 ** k)
     rw, rh = ix1 - ix0, iy1 - iy0
-    m_roi = np.array([[s, 0.0, ow / 2.0 - s * sx - ix0], [0.0, s, oh / 2.0 - s * sy - iy0]], np.float64)
+    m_roi = img._level_transform(k, cx, cy, zoom, ow, oh)
+    m_roi[:, 2] -= (ix0, iy0)
     warped = cv2.warpAffine(grad2, m_roi, (rw, rh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0.0, 0.0))
     x0, y0, x1, y1 = paint_rect if paint_rect is not None else img.rect(cx, cy, zoom, ow, oh)
     xs = np.arange(ix0, ix1, dtype=np.float32) + 0.5
@@ -1344,7 +1340,7 @@ class BrandRakingSweep(_IdBase):
         k = int(round(math.log2(1.0 / view.z))) if view.z < 1.0 else 0
         k = max(0, min(k, len(view.img.levels) - 1))
         grad2 = _relief_gradients(self.ctx, self.key, view.img, k)
-        gx, gy, pmask = _warp_relief_roi(view.img, grad2, view.cx, view.cy, view.z, W, H, ix0, iy0, ix1, iy1, paint_rect=(x0, y0, x1, y1))
+        gx, gy, pmask = _warp_relief_roi(view.img, k, grad2, view.cx, view.cy, view.z, W, H, ix0, iy0, ix1, iy1, paint_rect=(x0, y0, x1, y1))
         rel_full = cv2.resize(rel_q, (W, H), interpolation=cv2.INTER_LINEAR)
         rw = rel_full[iy0:iy1, ix0:ix1] * pmask
 

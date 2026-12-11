@@ -2,6 +2,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from bti.engine import vfx
 
@@ -23,18 +24,36 @@ def test_level_mix_never_reaches_past_the_last_level():
     assert vfx.level_mix(2.0, 3) == (0, 0, 0.0)
 
 
+@pytest.mark.parametrize('width,height', [(1024, 1024), (1025, 1027)])
+def test_pyramid_levels_sample_the_same_source_coordinates(width, height):
+    y, x = np.indices((height, width), dtype=np.float32)
+    img = vfx.Img(np.stack((x, y, x + y), axis=-1), "coordinate ramps")
+    zoom = 2 ** -0.5
+    fine = img._warp_level(0, 768, 700, zoom, 320, 180)
+    coarse = img._warp_level(1, 768, 700, zoom, 320, 180)
+    # Averaging across the crop avoids measuring cubic interpolation's subpixel ripple.
+    np.testing.assert_allclose((coarse - fine).mean(axis=(0, 1)), 0, atol=0.05)
+
+
+def _sharpness(frame):
+    frame = frame.astype(np.float32)
+    return float(np.sqrt(sum(np.mean(np.diff(frame, axis=axis) ** 2) for axis in (0, 1))))
+
+
 def test_a_zoom_across_the_level_switch_does_not_jump_in_sharpness():
     rng = np.random.RandomState(3)
     img = vfx.Img(rng.randint(0, 256, (1024, 1024, 3)).astype(np.uint8), "noise")
     cx = cy = 512.0
     z_lo, z_hi = 2 ** -0.49, 2 ** -0.51               # either side of the old round() switch, 0.02 octave apart
-    a = img._warp(cx, cy, z_lo, 320, 180).astype(np.float32)
-    b = img._warp(cx, cy, z_hi, 320, 180).astype(np.float32)
-    lv0 = img._warp_level(0, cx, cy, z_hi, 320, 180).astype(np.float32)
-    lv1 = img._warp_level(1, cx, cy, z_hi, 320, 180).astype(np.float32)
-    level_gap = float(np.abs(lv0 - lv1).mean())
+    a = img._warp(cx, cy, z_lo, 320, 180)
+    b = img._warp(cx, cy, z_hi, 320, 180)
+    lv0 = img._warp_level(0, cx, cy, z_hi, 320, 180)
+    lv1 = img._warp_level(1, cx, cy, z_hi, 320, 180)
+    # Zoom changes which noise samples land at each output pixel, even at a fixed level.
+    # Spatial gradient energy measures frame sharpness without comparing different source points.
+    level_gap = abs(_sharpness(lv0) - _sharpness(lv1))
     assert level_gap > 5                                # the two levels really differ on noise
-    assert float(np.abs(a - b).mean()) < 0.25 * level_gap
+    assert abs(_sharpness(a) - _sharpness(b)) < 0.25 * level_gap
 
 
 def _alpha_centroid_x(frame):

@@ -178,14 +178,25 @@ def test_prepare_sheets_ignores_moments_from_old_narration_lines(tmp_path):
 
 
 def test_edit_reports_cannot_fix_from_each_repair():
-    rows = [row('s1', 'm1', 'words')]
-    note = {'moment': 'm1', 'finding': 'dark', 'drawn': 'dim', 'rule': 'C6', 'tried': 'recompose'}
+    rows = [row('s1', 'm1', 'first'), row('s2', 'm2', 'second')]
+    first = {'moment': 'm1', 'finding': 'dark', 'drawn': 'dim', 'rule': 'C6', 'tried': 'recompose'}
+    second = {'moment': 'm2', 'finding': 'dark', 'drawn': 'dim', 'rule': 'C6', 'tried': 'new view'}
+    reviews, edits = [], []
+
     def review(ids):
-        return {'shots': [{'id': 's1', 'problems': [{'code': 'text_wrong', 'detail': 'dark'}]}]}
+        reviews.append(ids)
+        return {'shots': [{'id': sid, 'problems': [{'code': 'text_wrong', 'detail': 'dark'}]} for sid in ids]}
+
     def edit(ids, instruction):
-        return {'changed': ['s1'], 'cannot_fix': [note]}
+        edits.append(ids)
+        if len(edits) == 1:
+            return {'changed': ['s1', 's2'], 'cannot_fix': [first]}
+        return {'changed': ['s2'], 'cannot_fix': [second]}
+
     result = review_and_repair(lambda: rows, review, edit)
-    assert result['cannot_fix'] == [dict(note, round=1), dict(note, round=2)]
+    assert edits == [['m1', 'm2'], ['m2']]
+    assert reviews == [['s1', 's2'], ['s1', 's2'], ['s2']]
+    assert result['cannot_fix'] == [dict(first, round=1), dict(second, round=2)]
 
 
 def test_cannot_fix_report_is_optional_and_checked(tmp_path, caplog):
@@ -343,11 +354,45 @@ def test_clean_final_look_clears_old_repair_explanations():
     note = {'moment': 'm1', 'finding': 'Only Lucca', 'drawn': 'Lucca', 'rule': 'map', 'tried': 'repair'}
     def review(ids):
         calls.append(ids)
-        problem = [{'code': 'context_missing', 'detail': 'Only Lucca'}] if len(calls) < 3 else []
+        problem = [{'code': 'context_missing', 'detail': 'Only Lucca'}] if len(calls) == 1 else []
         return {'shots': [{'id': sid, 'problems': problem if sid == 's1' else []} for sid in ids]}
     result = review_and_repair(lambda: rows, review, lambda *_: {'changed': ['s1'], 'cannot_fix': [note]})
-    assert calls == [['s1', 's2'], ['s1'], ['s1']]
+    assert calls == [['s1', 's2'], ['s1']]
+    assert result['rounds'] == 1
     assert result['standing'] == result['cannot_fix'] == result['warnings'] == []
+
+
+@pytest.mark.parametrize('clean', [False, True])
+def test_final_look_after_resume_keeps_only_standing_repair_explanations(clean):
+    rows = [{**row('s1', 'm1', 'Lucca and Bruges'), 'fingerprint': 'before'}]
+    note = {'moment': 'm1', 'finding': 'Only Lucca', 'drawn': 'Lucca', 'rule': 'map', 'tried': 'repair'}
+    problem = {'code': 'context_missing', 'detail': 'Only Lucca'}
+    checkpoints = []
+
+    def review(ids):
+        if rows[0]['fingerprint'] == 'after':
+            raise TimeoutError
+        return {'shots': [{'id': 's1', 'problems': [problem]}]}
+
+    def edit(ids, instruction):
+        rows[0] = {**rows[0], 'fingerprint': 'after'}
+        return {'cannot_fix': [note]}
+
+    with pytest.raises(TimeoutError):
+        review_and_repair(lambda: rows, review, edit, evidence_run_id='first',
+                          checkpoint=checkpoints.append)
+
+    def final_review(ids):
+        assert ids == ['s1']
+        return {'shots': [{'id': 's1', 'problems': [] if clean else [problem]}]}
+
+    def unexpected_edit(*args):
+        pytest.fail('A refused moment was sent to a second edit after resume')
+
+    result = review_and_repair(lambda: rows, final_review, unexpected_edit,
+                               previous_report=checkpoints[-1], evidence_run_id='resumed')
+    assert result['rounds'] == 1
+    assert result['cannot_fix'] == ([] if clean else [dict(note, round=1)])
 
 
 def test_preexisting_fallback_does_not_become_a_review_finding():
