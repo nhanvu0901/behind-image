@@ -2,13 +2,16 @@
 from a library painting); a card that cannot be made never stops the run: the outline is made without one and the result says so. With made-up answers (the loop
 alone) and through the app with the mock model (the fixture project made from its painting)."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from bti.auto_run import reasons
 from bti.cli.transport import Reply
+from bti.media import api as media_api
 from bti.script import endcard as EC
 from bti.script.providers import mock as mock_mod
+from picks_helpers import png_bytes
 from run_helpers import P, PID, Scripted, World, act, actions_of, made_state, run_to_end, set_auto, state
 from test_loop import exported, posts, run_loop
 
@@ -66,6 +69,30 @@ def painted_world(client, world, tmp_path, monkeypatch):
     pj = json.loads(f.read_text(encoding="utf-8"))
     pj["artwork_key"] = "eyck-the-arnolfini-portrait"
     f.write_text(json.dumps(pj), encoding="utf-8")
+
+    # With the source texts installed, the run can reach picks after the card.
+    # Give the real selection action an offline Commons result and download.
+    source_id = "File:Jan van Eyck - The Arnolfini Portrait.jpg"
+    card = {"source_id": source_id, "title": "The Arnolfini Portrait", "kind": "image",
+            "author": "Jan Van Eyck", "width": 2400, "height": 3200}
+    monkeypatch.setitem(media_api._SOURCES, "commons", SimpleNamespace(search=lambda *a, **k: [card]))
+
+    def import_candidate(pdir, source, sid, *, require_root):
+        assert (source, sid, require_root) == ("commons", source_id, True)
+        image = pdir / "media" / "arnolfini.png"
+        image.parent.mkdir(exist_ok=True)
+        image.write_bytes(png_bytes(1920, 2560))
+        return {"asset_key": "MAIN", "asset": {"file": "media/arnolfini.png", "title": card["title"],
+                "kind": "image", "width": 1920, "height": 2560, "credit": {"source": "commons", "licence": "PD"}}}
+
+    monkeypatch.setattr(media_api, "import_candidate", import_candidate)
+
+    # This fixture has an outline/narration agent. The separate pictures agent
+    # is unavailable here and has its own full-run fixture in test_run_joined.
+    agents = tmp_path / "agents.json"
+    configured = json.loads(agents.read_text(encoding="utf-8"))
+    configured["picks"] = "no-picks-agent"
+    agents.write_text(json.dumps(configured), encoding="utf-8")
     mock_mod.clear_canned()
     yield world
     mock_mod.clear_canned()
@@ -76,10 +103,9 @@ def test_the_run_makes_the_card_before_the_outline(client, painted_world, saytwi
     assert st["ending_card"]["state"] == "none" and next(a for a in st["next_actions"] if a["advances"])["id"] == "ending_card.generate"
     set_auto(client, enabled=True)
     _, run = run_to_end(client)
-    # the mock narration is short of its target (`words_under`, a stop at the narration's gate in every world of this folder since 2026-11-26): what matters here
-    # is the order of the first steps, so the run is read up to the narration
+    # Check the order through narration generation even when the run advances to picks.
     assert actions_of(run)[:4] == ["ending_card.generate", "outline.generate", "outline.approve", "narration.generate"]
-    assert all(s["ok"] for s in run["steps"])
+    assert all(s["ok"] for s in run["steps"]), run["steps"]
     assert not [x for x in run["result"].get("warnings") or [] if x["code"] == "ending_card_none"]
     outline = client.get(P + "/outline").json()["outline"]
     assert outline["source"]["ending_card"]["brief_sha"]                                         # the outline was planned with the card
