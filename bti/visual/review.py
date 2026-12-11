@@ -10,6 +10,9 @@ VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen', 
                       'mark_unneeded': 'review_mark_unneeded', 'mark_missing': 'review_mark_missing'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
 MARK_OPPOSITES = {'mark_unneeded': 'mark_missing', 'mark_missing': 'mark_unneeded'}
+# A review-driven edit fixes what was flagged with pictures already in the pool: it never starts a picture
+# search, so it gets a shorter agent budget that fits inside one job window with room to spare.
+REVIEW_EDIT_LIMITS = {'minutes': 20, 'steps': 100}
 logger = logging.getLogger(__name__)
 
 def canonical_code(code):
@@ -209,8 +212,8 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
             break
         ids = list(dict.fromkeys(mid for row, _ in affected for mid in _row_moments(row)))
         instruction = ('Sửa các vấn đề khi xem video sau đây, chỉ dựa vào lời dẫn và nguồn của dự án. '
-                       'Có thể chọn vùng khác, ảnh khác trong kho, yêu cầu ảnh mới, ghép hai ảnh, '
-                       'chuyển điểm cắt hoặc bỏ một ý định hiển thị. Không thêm chữ không cần thiết.\n' +
+                       'Có thể chọn vùng khác, ảnh khác đã có trong kho hoặc bỏ một ý định hiển thị. '
+                       'Không yêu cầu ảnh mới và không thêm chữ không cần thiết.\n' +
                        '\n'.join(f"{row['id']} ({', '.join(_row_moments(row))}): {LABELS[p['code']]}: {p['detail']}" for row, p in affected))
         if any(p['code'] == 'camera_restless' for _, p in affected):
             instruction += '\nVới máy quay chuyển động không hợp lý, giữ góc trước (cùng show, hold) hoặc đổi move.'
@@ -852,7 +855,7 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
         before = {m['id']: m for m in store.load(pdir).get('moments', [])}
         fn = edit_fn or edit.run_edit
         result = fn(pid, pdir, instruction, {'moments': ids}, model=repair_model, ctx=ctx, repair_regions=True,
-                    web_budget=web_budget, **seams)
+                    web_budget=web_budget, allow_wanted=False, limits=REVIEW_EDIT_LIMITS, **seams)
         new_shots = open_project(pdir).resolve().get('shots') or []
         changed = changed_shots(old_shots, new_shots)
         revision = legacy._revision(pdir)

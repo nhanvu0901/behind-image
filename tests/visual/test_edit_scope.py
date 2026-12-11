@@ -251,3 +251,32 @@ def test_opening_subtitle_can_change_when_the_painter_is_only_mentioned_later():
     after['moments'][1] = copy.deepcopy(before['moments'][1])
     after['cast'][0]['name'] = 'Jan van Eyck'
     assert check_scope(before, after, ['m01'])
+
+
+def test_review_driven_edit_cannot_add_wanted_pictures(tmp_path):
+    from bti.visual.edit import scope_issues
+    before = {'moments': [{'id': 'm1', 'w0': 0, 'w1': 2}], 'wanted': []}
+    after = {'moments': [{'id': 'm1', 'w0': 0, 'w1': 2, 'show': {'want': 'w1'}}],
+             'wanted': [{'id': 'w1', 'status': 'open', 'picture': None, 'search': 'a pine marten'}]}
+    blocked = scope_issues(tmp_path, before, after, ['m1'], {'allow_wanted': False})
+    assert [i['message'] for i in blocked] == ['This edit cannot add wanted pictures; use an existing region or a pool picture.']
+    assert scope_issues(tmp_path, before, after, ['m1'], {}) == []
+
+
+def test_edit_workspace_without_wanted_pictures_says_so(tmp_path):
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+    from bti.visual.edit import build_workspace
+    image = Path(__file__).parent / 'fixtures/landscape/media/painting.png'
+    painting = SimpleNamespace(key='A', file=image, title='T', artist='A', year='', regions={})
+    inp = SimpleNamespace(pdir=tmp_path, painting=painting, facts={}, identity={}, details=[],
+                          picks={'main_asset': 'A', 'assets': {'A': {'file': str(image)}}},
+                          narration_rev='rev', beats=[{'id': 'b1', 'text': 'A town.'}])
+    timing = {'words': [{'w': 'A', 's': 0, 'e': 1}, {'w': 'town.', 's': 1, 'e': 2}],
+              'beats': [{'id': 'b1', 'w0': 0, 'w1': 2}]}
+    root = build_workspace(inp, timing, {'moments': [{'id': 'm1', 'line': 'b1'}]}, ['m1'], 'Fix m1',
+                           root=tmp_path / 'edit', allow_wanted=False)
+    task = (root / 'TASK.md').read_text(encoding='utf-8')
+    assert 'cannot add wanted pictures' in task and 'add an open wanted picture' not in task
+    assert json.loads((root / 'inputs/context.json').read_text(encoding='utf-8'))['allow_wanted'] is False

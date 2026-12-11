@@ -119,7 +119,7 @@ def validate_edit(before, after, ids, *, input_picks, picks, **validation):
     return scoped
 
 
-def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_regions=False):
+def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_regions=False, allow_wanted=True):
     """Prepare the same evidence and checks as planning, plus the edit request."""
     import json
     from bti.visual import workspace
@@ -130,6 +130,9 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_
         'script to out/visual.json and run {{CHECK_CMD}}.\n')
     if repair_regions:
         text = text.replace('Do not create regions here.', 'When a detail has no region, create it in out/regions.json as described in inputs/PLAN.md. Give it a new name and use that name in the repaired moments.')
+    if not allow_wanted:
+        text = text.replace('Use existing regions or pool pictures, or add an open wanted picture with a sensible fallback.',
+                            'Use existing regions or pool pictures only: this edit cannot add wanted pictures.')
     text += ('\nInspect a detail with `{{CROP_CMD}} --box 0.1,0.1,0.5,0.5 -o look/detail.jpg` '
              'or use `{{CROP_CMD}} --grid -o look/grid.jpg`.\n')
     text += '\n' + CLOSING_VIEW_GUIDANCE + '\n'
@@ -146,6 +149,7 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_
     context_data = json.loads(context_path.read_text(encoding='utf-8'))
     context_data['made_from'] = visual.get('made_from')
     context_data['repair_regions'] = repair_regions
+    context_data['allow_wanted'] = allow_wanted
     context_path.write_text(json.dumps(context_data, ensure_ascii=False), encoding='utf-8')
     # Keep the command the model runs identical to the programmatic gate.
     import stat
@@ -172,6 +176,8 @@ def scope_issues(root, before, after, ids, context):
         issues.append({'rule': 'scope', 'moment': None, 'message': 'Use an existing region or a wanted picture; new regions are not supported by this edit.'})
     if any(w.get('status') != 'open' or w.get('picture') is not None for w in after.get('wanted', []) if w['id'] not in old_wants):
         issues.append({'rule': 'scope', 'moment': None, 'message': 'New wanted entries must be open with a null picture.'})
+    if context.get('allow_wanted') is False and any(w['id'] not in old_wants for w in after.get('wanted', [])):
+        issues.append({'rule': 'scope', 'moment': None, 'message': 'This edit cannot add wanted pictures; use an existing region or a pool picture.'})
     new_wants = {w['id']: w for w in after.get('wanted', [])}
     if any(new_wants.get(k) != v for k, v in old_wants.items()):
         issues.append({'rule': 'scope', 'moment': None, 'message': 'Existing wanted entries must remain unchanged.'})
@@ -289,7 +295,8 @@ def read_cannot_fix(workspace):
     return read_cannot_fix_report(workspace)[0]
 
 
-def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair_regions=False, web_budget=None, **seams):
+def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair_regions=False, web_budget=None,
+             allow_wanted=True, limits=None, **seams):
     """Run an edit in an existing agent job, including search, save and compose."""
     import json
     from pathlib import Path
@@ -314,8 +321,8 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     if base_rev is not None and base_rev != rev:
         raise PartError('picks_auto_stale', 'Kịch bản hình đã thay đổi.')
     ids = scope_ids(before, scope)
-    ws = build_workspace(inp, timing, before, ids, instruction, repair_regions=repair_regions)
-    limits = session.Limits(minutes=30, steps=140, repairs=2)
+    ws = build_workspace(inp, timing, before, ids, instruction, repair_regions=repair_regions, allow_wanted=allow_wanted)
+    limits = session.Limits(**{'minutes': 30, 'steps': 140, 'repairs': 2, **(limits or {})})
 
     def invoke(root, checker, label):
         def problems():
