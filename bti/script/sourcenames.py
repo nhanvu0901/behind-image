@@ -231,12 +231,13 @@ _ATTRIBUTION: list[re.Pattern] = [
      else re.compile(r"\b" + re.escape(p).replace(r"\ ", r"\s+") + r"\b", re.I))
     for p in ATTRIBUTION_PHRASES
 ]
-_ATTRIBUTION.append(re.compile(
+_SINGULAR_ATTRIBUTION = re.compile(
     r"\b(?:a|an|one|the)\s+(?:art\s+historian|historian|scholar|researcher|expert|critic|curator|writer|author)\b"
     r"(?=\s+(?:claimed|suggested|argued|proposed|said|wrote|believed|thought|read|saw|called|"
     r"asserted|concluded|maintained|contended|interpreted|described)\b)",
     re.I,
-))
+)
+_ATTRIBUTION.append(_SINGULAR_ATTRIBUTION)
 
 _PEOPLE_OF_THE_STORY = {"critics", "historians", "scholars"}
 _STORY_POSSESSIVE = re.compile(
@@ -248,6 +249,26 @@ _STORY_QUALIFIER = re.compile(
     re.I,
 )
 
+# Familiarity and audience phrases take a person or thing as their object. Require the phrase
+# to end there so a following claim (even without "that") or a reading "as" something still counts.
+_FAMILIARITY_END = r"(?=\s*(?:[.!?;]|$))"
+_FAMILIARITY_AFTER = re.compile(
+    r"\s+(?:(?:can|could|may|might|will|would|do|does|did|has|have|had|still|already|ever|never|not)\s+)*"
+    r"(?:(?:knows?|knew|known)(?:\s+of)?|remembers?|remembered|reads?|study|studies|studied|visits?|visited|(?:hears?|heard)\s+of)"
+    r"\s+(?:him|her|them|it|"
+    r"(?:his|her|their|its|the|this|that|a|an)\s+"
+    r"(?:(?:name|artist|painter|sculptor|author|work|painting|picture|portrait|panel|altarpiece|book|museum)s?|"
+    r"canvas(?:es)?|galler(?:y|ies))|"
+    r"(?-i:[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+)*))\b" + _FAMILIARITY_END,
+    re.I,
+)
+_FAMILIARITY_BEFORE = re.compile(
+    r"\b(?:known(?:\s+of)?|remembered|heard\s+of|read|studied|visited)\s+(?:only\s+)?(?:by|to)\s+"
+    r"(?:(?:a\s+handful\s+of|a\s+few|few|some|many|most|the)\s+)?(?:art\s+)?$",
+    re.I,
+)
+_FAMILIARITY_AT_END = re.compile(_FAMILIARITY_END)
+
 
 def find_attribution(text: str) -> list[str]:
     """Return attribution / literature-review phrases in `text`, in order of first appearance (case-insensitively deduplicated)."""
@@ -257,6 +278,11 @@ def find_attribution(text: str) -> list[str]:
         for m in rx.finditer(text):
             if m.group(0).lower() in _PEOPLE_OF_THE_STORY and (
                 _STORY_POSSESSIVE.search(text[:m.start()]) or _STORY_QUALIFIER.match(text, m.end())
+            ):
+                continue
+            if (m.group(0).lower() in _PEOPLE_OF_THE_STORY or rx is _SINGULAR_ATTRIBUTION) and (
+                _FAMILIARITY_AFTER.match(text, m.end())
+                or (_FAMILIARITY_AT_END.match(text, m.end()) and _FAMILIARITY_BEFORE.search(text[:m.start()]))
             ):
                 continue
             hits.append((m.start(), m.group(0)))
