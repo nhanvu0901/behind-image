@@ -61,6 +61,10 @@ def _doc(beats: list[tuple[str, str]], title: str = "Hunters in the Snow", artis
     ("it has been suggested", "It has been suggested that the commission came from a banker."),
     ("is thought to", "The patron is thought to have owned six seasonal panels."),
     ("is believed", "The chapel wing is believed to have opened only on feast days."),
+    ("an art historian", "In 1934 an art historian claimed the painting was a legal record of a wedding."),
+    ("a scholar", "A scholar argued that the painter had copied another picture."),
+    ("one expert", "One expert read the red dress as a sign of wealth."),
+    ("the curator", "The curator called the scene a wedding."),
 ])
 def test_every_attribution_phrase_triggers_warning(phrase, sentence):
     found = sourcenames.find_attribution(sentence)
@@ -160,6 +164,11 @@ def test_no_arnolfini_text_in_prompts_title_template_or_techniques_text():
     ("Munch probably wrote that line to answer critics who had seen The Scream and asked whether he was sane.", []),
     ("Newton’s critics called his universe a machine.", []),
     ("Critics of Newton called his universe a machine.", []),
+    ("A critic of his own day called him a fraud.", []),
+    ("A critic at the time wrote that the portrait was too dark.", []),
+    ("The painter's critic said the dress looked too bright.", []),
+    ("His rival said the portrait looked unfinished.", []),
+    ("A researcher examined the back of the panel.", []),
     ("Critics see the lemon as a warning.", ["Critics"]),
     ("Historians think she was his second wife.", ["Historians"]),
     ("This is thought to be his wife.", ["is thought to"]),

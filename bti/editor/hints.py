@@ -396,6 +396,7 @@ HINTS.update({
     "too_many_things": _t("after_fix", "Name fewer things in this beat, or give each a sentence that says something about it."),
     "beats_too_thin": _t("after_fix", "Combine or develop short beats to give the narration room to flow."),
     "opener_repeated": _t("after_fix", "Vary the opening when three sentences in a row in a chapter start with the same word (And, But, So or Now). Avoid starting a sentence with Or."),
+    "look_invites": _t("after_fix", "Bring the thing in by where it is; keep the invitations to look for the far moves of the eye."),
     "i_too_few": _t("after_fix", "Use the narrator’s I for the available views, at most ten times."),
     "closing_too_long": _t("after_fix", f"Keep the close to at most {CLOSING_MAX_WORDS} words and the last sentence to at most {MAX_SENTENCE_WORDS} words. Leave out recaps and new history."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),

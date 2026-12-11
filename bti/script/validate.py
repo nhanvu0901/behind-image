@@ -14,7 +14,7 @@ from . import cold_open, earlier_lines, reader, sourcenames
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
 from .limits import (
     ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS,
-    ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, OFF_LINE_MAX, OFF_LINE_TOLERANCE, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING,
+    ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, LOOK_INVITES_MAX, OFF_LINE_MAX, OFF_LINE_TOLERANCE, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING,
 )
 from .prompting import is_body, word_range
 from .store import FACT_MARKS, Narration, Outline, chapter_order_differs
@@ -36,6 +36,11 @@ MARKUP = [
     (re.compile(r"\|"), "a table bar"),
 ]
 NARRATOR_I = re.compile(r"\b(?:I(?:['’](?:m|ve))?|my|me)\b", re.I)
+LOOK_INVITE_RE = re.compile(
+    r"^\W*(?:(?:and|but|so|now|then)(?:\s*,\s*|\s+))?"
+    r"(?:look|turn|come\s+back|go\s+back|follow|notice|see|watch)\b",
+    re.I,
+)
 _SHARED_LOOKING = re.compile(r"\byou\s+and\s+(?:i|me)\b(?!['’]\w)", re.I)
 _UNMARKED_QUOTE = re.compile(r"\b(?:reads|wrote|says)\s*,\s*(?=\w).*$", re.I)
 NON_CONCLUSIONS = (
@@ -884,7 +889,10 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     prompt_runs = _instruction_runs()
     previous_chapter = previous_opener = None
     opener_run = 0
-    for c,b,s in rows:
+    cold = cold_open.find_cold_open(n, outline)
+    bridge_row = max((i for i, (c, _, _) in enumerate(rows) if c is cold), default=-1)
+    look_invites = 0
+    for row, (c, b, s) in enumerate(rows):
         count = voice_counts(s)[0]
         if count >= 2: add('softener_stack', c,b,s, 'Use at most one necessary softener.', count=count)
         found = LEDGER_RE.findall(s)
@@ -913,6 +921,11 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
             add('opener_repeated', c, b, s,
                 'Vary the opening when three sentences in a row in a chapter start with the same word (And, But, So or Now). Avoid starting a sentence with Or.')
         previous_chapter, previous_opener = c, opener
+        if c.role != 'outro' and row != bridge_row and LOOK_INVITE_RE.match(s):
+            look_invites += 1
+            if look_invites > LOOK_INVITES_MAX:
+                add('look_invites', c, b, s,
+                    'Bring the thing in by where it is; keep the invitations to look for the far moves of the eye.')
     for c in n.chapters:
         if c.role == "outro":
             continue

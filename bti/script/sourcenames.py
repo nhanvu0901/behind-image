@@ -231,6 +231,12 @@ _ATTRIBUTION: list[re.Pattern] = [
      else re.compile(r"\b" + re.escape(p).replace(r"\ ", r"\s+") + r"\b", re.I))
     for p in ATTRIBUTION_PHRASES
 ]
+_ATTRIBUTION.append(re.compile(
+    r"\b(?:a|an|one|the)\s+(?:art\s+historian|historian|scholar|researcher|expert|critic|curator|writer|author)\b"
+    r"(?=\s+(?:claimed|suggested|argued|proposed|said|wrote|believed|thought|read|saw|called|"
+    r"asserted|concluded|maintained|contended|interpreted|described)\b)",
+    re.I,
+))
 
 _PEOPLE_OF_THE_STORY = {"critics", "historians", "scholars"}
 _STORY_POSSESSIVE = re.compile(

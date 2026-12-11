@@ -278,7 +278,7 @@ def test_unified_cold_open_and_answer_rules_are_in_one_place():
 
 
 def test_instruction_limits_use_placeholders(tproj):
-    from bti.script.limits import GROUND_TARGET, SOFTENERS_PER_1000, WORDS_PER_THING
+    from bti.script.limits import GROUND_TARGET, LOOK_INVITES_MAX, SOFTENERS_PER_1000, WORDS_PER_THING
     voice = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
     script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
@@ -288,6 +288,7 @@ def test_instruction_limits_use_placeholders(tproj):
         text = build_prompt(phase, tproj, outline=make_outline(approved=True))["text"]
         assert f"{GROUND_TARGET[0]} to {GROUND_TARGET[1]} percent" in text
         assert f"at least {WORDS_PER_THING} words" in text
+        assert f"at most {LOOK_INVITES_MAX} in a script" in text
         if phase == "script":
             assert f"More than {SOFTENERS_PER_1000} in a thousand" in text
         assert "{{" not in text
