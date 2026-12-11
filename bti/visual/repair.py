@@ -39,7 +39,7 @@ def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=
         ('out/visual.json', with_settled_shows(visual)),
         ('out/regions.json', picks['assets'][picks['main_asset']]['regions']),
     ):
-        workspace._json(root / name, value)
+        workspace._json(root / name, value, compact=name in ('inputs/timing.json', 'inputs/picks.json'))
     (root / 'inputs/sources.md').write_text(sources, encoding='utf-8')
     workspace.write_catalogue(root, inp.pdir, captioned_picks(visual, picks)[0])
     for name, template in (('TASK.md', 'REPAIR'), ('inputs/PLAN.md', 'PLAN')):

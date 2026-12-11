@@ -209,6 +209,8 @@ def run_check(root: Path, *, edit_scope: tuple[dict, list[str]] | None = None) -
                 except SystemExit as e:
                     issues.append({'rule': 'region', 'moment': None, 'message': str(e).replace('look/', 'tighten/look/')})
             return {'ok': not issues, 'issues': issues}
+        from bti.visual.workspace import check_context
+        context_data = check_context(root, context_data)
         timing = json.loads((root / 'inputs/timing.json').read_text(encoding='utf-8'))
         picks = json.loads((root / 'inputs/picks.json').read_text(encoding='utf-8'))
         input_picks = picks
