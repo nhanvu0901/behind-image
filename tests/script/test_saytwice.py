@@ -97,15 +97,59 @@ def test_repair_plan_targets_later_chapters_with_specific_evidence():
     assert 'f01' in plan['c03'] and 'b0001' in plan['c03'] and 'little dog' in plan['c03']
 
 
-def test_cast_and_painting_names_alone_are_not_same_word_returns():
+@pytest.mark.parametrize('text', [
+    'Giovanni di Arnolfini The Arnolfini Portrait.',
+    'Giovanni di Arnolfini, 1433.',
+    'Costanza, 12 June 1433.',
+    'Costanza, June 12th, 1433.',
+    '1433.',
+])
+def test_names_and_dates_alone_are_not_repetition(text):
     n = make_narration(per_chapter=1)
     n.chapters = n.chapters[:2]
     for c in n.chapters:
-        c.beats[0].text = 'Giovanni di Arnolfini The Arnolfini Portrait.'
-    brief = {'painting': {'title': 'The Arnolfini Portrait'}, 'cast': [{'name': 'Giovanni di Arnolfini'}]}
-    from bti.script.validate import repetition_issues
-    assert not [i for i in repetition_issues(n, brief) if i['code'] == 'return_same_words']
-    assert [i for i in repetition_issues(n, brief) if i['code'] == 'sentence_repeated']
+        c.beats[0].text = text
+    brief = {'painting': {'title': 'The Arnolfini Portrait'},
+             'cast': [{'name': 'Giovanni di Arnolfini'}, {'name': 'Costanza'}]}
+    assert repetition_issues(n, brief) == []
+
+
+@pytest.mark.parametrize('later, code, run', [
+    ('By the time Costanza died in 1433, the painting was still unfinished.',
+     'return_same_words', 'costanza died in 1433'),
+    ('Records survive. His first wife, Costanza, died in 1433.',
+     'sentence_repeated', 'his first wife costanza died in 1433'),
+])
+def test_cold_open_turn_repair_quotes_the_earlier_sentence_for_the_later_chapter(later, code, run):
+    from bti.script.generate import repetition_repairs
+
+    n = make_narration(per_chapter=1)
+    n.chapters = n.chapters[:2]
+    cold, ground = n.chapters
+    turn = 'His first wife, Costanza, died in 1433.'
+    cold.beats[0].text = f'The painter signed the panel. {turn}'
+    ground.beats[0].text = later
+    if code == 'sentence_repeated':
+        ground.beats[0].facts = ['f02']
+    brief = {'cast': [{'name': 'Costanza'}]}
+    assert [(i['code'], i['words']) for i in repetition_issues(n, brief)] == [(code, run)]
+    plan = repetition_repairs(n, brief)
+    assert set(plan) == {ground.id}
+    assert f'"{turn}"' in plan[ground.id] and f'"{run}"' in plan[ground.id]
+    assert 'The painter signed the panel.' not in plan[ground.id]
+    assert 'in new words' in plan[ground.id]
+
+
+def test_repeated_sentence_inside_cold_open_does_not_target_a_cold_open_repair():
+    from bti.script.generate import repetition_repairs
+
+    n = make_narration(per_chapter=1)
+    n.chapters = n.chapters[:1]
+    first = n.chapters[0].beats[0]
+    first.text = 'His first wife, Costanza, died in 1433.'
+    n.chapters[0].beats.append(Beat(n.new_beat_id(), first.text, first.facts))
+    assert any(i['code'] == 'sentence_repeated' for i in repetition_issues(n))
+    assert repetition_repairs(n, None) == {}
 
 
 def test_planned_closing_return_only_repairs_copied_sentences_and_extra_mentions():
@@ -162,6 +206,7 @@ def test_job_repairs_repetition_with_evidence(tproj):
     retries = [c['user'] for c in mock.CALLS if c['retry']]
     assert job.result['repetition_repaired'] and retries
     assert any('Each point may be said at most twice' in text and 'Beats b0' in text and ' repeat ' in text
+               and 'Earlier wording: "' in text and 'Here is the chapter to revise:' in text
                for text in retries)
 
 

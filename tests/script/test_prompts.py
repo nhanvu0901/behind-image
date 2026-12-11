@@ -199,6 +199,28 @@ def test_retry_message_is_appended(tproj):
     assert t.rstrip().splitlines()[-2].startswith(prompting.RETRY_MARK) and "beat b1 has markup" in t
 
 
+def test_task_quotes_written_cold_open_for_matching_outline_facts(tproj):
+    o = make_outline()
+    o.chapters[1].facts = ['f01']
+    n = make_narration(per_chapter=1)
+    turn = 'His first wife, Costanza, died in 1433.'
+    cold = n.chapters[0]
+    cold.beats[0].text = turn
+    cold.beats.append(store.Beat(n.new_beat_id(), 'Who is standing here?', ['f02']))
+
+    def task(chapters, narration=n):
+        prompt = build_prompt('script', tproj, outline=o, narration=narration, chapters=chapters)['text']
+        return prompt.split('YOUR TASK', 1)[1]
+
+    later = task(['c02'])
+    assert turn in later and 'f01' in later and 'Who is standing here?' not in later
+    assert 'in full here in new words' in later and 'no run of four words' in later
+    assert 'except names, numbers and dates' in later
+    assert turn not in task(['c03'])
+    assert turn not in task(['c01', 'c02'])
+    assert turn not in task(['c02'], None)
+
+
 def test_errors(tproj):
     with pytest.raises(PromptError):
         build_prompt("script", tproj, outline=None)

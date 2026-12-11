@@ -11,16 +11,17 @@ import threading
 import time
 from pathlib import Path
 
+from bti import textfold
 from bti.media.errors import RealModelsOff
 from bti.media.sources.web import WebSource
 
 from . import painter_bio, reader
 from .brief import build_brief
 from .parse import parse_outline, parse_script
-from .prompting import build_prompt, cut_note, word_range
+from .prompting import build_prompt, cut_note, render_chapter, word_range
 from .providers import ProviderError, get_provider
 from .runner import Job, JobError
-from .stats import WPS_DEFAULT, count_words
+from .stats import WPS_DEFAULT, count_words, sentences
 from .store import (NARRATION_READER_FILE, DocumentCorrupt, NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
                     save_narration, save_outline, script_dir, script_lock, write_json_atomic)
 from .validate import (blocking, markup_in, outline_gate, outro_issues, repetition_issues, ground_repetition_issues, validate_outline,
@@ -263,13 +264,29 @@ def _cut_message(rec: dict) -> str:
 
 def repetition_repairs(narr: Narration, brief: dict | None, outline: Outline | None = None) -> dict[str, str]:
     """One repair request per later chapter, with the original evidence in each request."""
+    beats = {b.id: b for c in narr.chapters for b in c.beats}
+    cold_opens = {c.id for c in narr.chapters if c.role == "cold_open"}
     plan: dict[str, list[str]] = {}
     for problem in repetition_issues(narr, brief, outline) + ground_repetition_issues(narr, outline):
         chapters = problem["chapters"]
+        message = problem["message"]
+        if problem["code"] in ("return_same_words", "sentence_repeated"):
+            if chapters[-1] in cold_opens:
+                continue
+            first, later = problem["beats"]
+            phrase = problem["words"]
+            earlier = beats[first].text
+            # A run can span sentences. Quote the whole beat in that case.
+            quoted = next((s for s in sentences(earlier) if f" {phrase} " in
+                           f" {' '.join(textfold.words_no_possessive(s))} "), earlier)
+            facts = problem["facts"]
+            cited = f" cite {', '.join(facts)} and" if facts else ""
+            message = (f'Beats {first} and {later}{cited} repeat "{phrase}". '
+                       f'Earlier wording: "{quoted}" Rewrite the wording of {later} in new words.')
         targets = chapters[2:] if problem["code"] == "fact_said_too_often" else chapters[-1:]
         for cid in dict.fromkeys(targets):
-            plan.setdefault(cid, []).append(problem["message"])
-    return {cid: "Each point may be said at most twice. A return must use new words for a new reason; never repeat a sentence. Rewrite this chapter to fix these exact places: " + " ".join(items)
+            plan.setdefault(cid, []).append(message)
+    return {cid: "Each point may be said at most twice. A return must use new words for a new reason; never repeat a sentence. Rewrite this chapter to fix these exact places: " + " ".join(dict.fromkeys(items))
             for cid, items in plan.items()}
 
 
@@ -423,6 +440,8 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         reason = "theo nhận xét của người xem lần đầu" if viewer else "để tránh lặp"
         job.set_chapter(cid, state="retrying", message="viết lại " + reason,
                         attempts=row["attempts"] + int(viewer))
+        if not viewer:
+            retry_message += "\n\nHere is the chapter to revise:\n\n" + render_chapter(old)
         try:
             prompt = build_prompt("script", pdir, notes=notes, chapters=[cid], narration=narr, outline=outline,
                                   brief=brief, retry_message=retry_message, wps=wps, ending_card=card)
