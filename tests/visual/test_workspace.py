@@ -135,3 +135,21 @@ def test_plan_input_labels_bridge_and_outro_sentences(tmp_path):
     assert [(s['text'], s.get('role')) for s in sentences] == [
         ('Where does it go?', None), ('Follow the river.', 'bridge'), ('Tell me below.', 'outro'),
     ]
+
+
+def test_plan_inputs_are_compact_and_checker_data_stays_out_of_the_agent_inputs(tmp_path):
+    from bti.visual.workspace import CHECK_CONTEXT, check_context
+    source = Path(__file__).parent / 'fixtures' / 'landscape' / 'media' / 'painting.png'
+    p = SimpleNamespace(key='A', file=source, title='T', artist='A', year='', regions={})
+    inp = SimpleNamespace(pdir=tmp_path, painting=p, facts={}, identity={}, details=[],
+                          picks={'main_asset': 'A', 'assets': {'A': {'file': str(source)}}}, narration_rev='rev',
+                          beats=[{'id': 'b1', 'text': 'A town.'}])
+    timing = {'words': [{'w': 'A', 's': 0, 'e': 1}, {'w': 'town.', 's': 1, 'e': 2}], 'beats': [{'id': 'b1', 'w0': 0, 'w1': 2}]}
+    root = build_plan(inp, timing, root=tmp_path / 'work', instruction='x')
+    raw = (root / 'inputs/timing.json').read_text(encoding='utf-8')
+    assert '\n' not in raw and json.loads(raw)['words'][1]['w'] == 'town.'
+    context = json.loads((root / 'inputs/context.json').read_text())
+    assert set(context) == {'mode', 'made_from', 'agent_regions'}
+    assert (root / CHECK_CONTEXT).is_file()
+    merged = check_context(root, context)
+    assert {'storyboard', 'legacy_names', 'old_beats'} <= set(merged) and merged['mode'] == 'plan'

@@ -6,8 +6,9 @@ def test_instructions_cover_varied_art_and_fit_the_budget():
     root = Path(__file__).resolve().parents[2] / 'skills/visual_plan'
     plan = (root / 'PLAN.template.md').read_text(encoding='utf-8')
     choose = (root / 'CHOOSE.template.md').read_text(encoding='utf-8')
-    # The combined budget includes the bridge hold and the extension of the closing view through the outro.
-    assert len((plan + ' ' + choose).split()) <= 2707
+    # The combined budget includes the bridge hold, the extension of the closing view through the outro and the
+    # validator's own limits (caption length, opening and closing region areas, strip) stated in the plan.
+    assert len((plan + ' ' + choose).split()) <= 2750
     assert all(word in plan.lower() for word in ('portrait', 'landscape', 'religious', 'still life'))
     assert 'arnolfini' not in plan.lower()
     assert not re.search(r'\b(?:MAP|LAY|DOC|KEY|NUM|HI|AN|X-ANN)-\d', plan + choose)
@@ -41,5 +42,17 @@ def test_plan_limits_are_rendered_from_style():
     cfg = load_bundle('gae').style['compose']
     for value in (cfg['shot_min_s'], cfg['borrowed_min_s'], cfg['label_max_words'], load_targets()['region_repeat_max']):
         assert str(value) in built
-    for key in ('SHOT_MIN_S', 'BORROWED_MIN_S', 'LABEL_MAX_WORDS', 'REGION_REPEAT_MAX', 'OPENING_VIEW_MIN_S'):
+    for key in ('SHOT_MIN_S', 'BORROWED_MIN_S', 'LABEL_MAX_WORDS', 'REGION_REPEAT_MAX', 'OPENING_VIEW_MIN_S',
+                'OPENING_REGION_MIN_PCT', 'CLOSING_REGION_MIN_PCT'):
         assert '{{' + key + '}}' not in built
+    assert 'at least 25% of the painting' in built and 'at least 10% of the painting' in built
+
+
+def test_plan_states_the_validator_limits_it_used_to_contradict():
+    root = Path(__file__).resolve().parents[2] / 'skills/visual_plan'
+    plan = (root / 'PLAN.template.md').read_text(encoding='utf-8')
+    choose = (root / 'CHOOSE.template.md').read_text(encoding='utf-8')
+    assert 'twelve plain words' not in plan and 'in English, at most 60 characters' in plan
+    assert 'term: true' not in plan and '`strip` is true only' in plan
+    assert 'no new view, move, mark or text' not in plan and 'at most one `pull` or `push`' in plan
+    assert 'A concise English description' not in choose

@@ -13,8 +13,22 @@ from bti.picks.auto import images
 REPO = Path(__file__).resolve().parents[2]
 
 
-def _json(path, obj):
-    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding='utf-8')
+def _json(path, obj, *, compact=False):
+    # Large machine-read inputs (timing, picks) are written compactly: indentation alone doubled their size in
+    # every agent session that reads them.
+    text = json.dumps(obj, ensure_ascii=False, separators=(',', ':')) if compact else json.dumps(obj, ensure_ascii=False, indent=2)
+    path.write_text(text, encoding='utf-8')
+
+
+CHECK_CONTEXT = '.check/plan_context.json'
+
+
+def check_context(root: Path, context_data: dict) -> dict:
+    """The checker-only plan inputs (old storyboard, legacy names and beats), kept out of the agent's inputs."""
+    path = Path(root) / CHECK_CONTEXT
+    if path.exists():
+        return {**context_data, **json.loads(path.read_text(encoding='utf-8'))}
+    return context_data
 
 
 def source_text(project: Path) -> str:
@@ -42,9 +56,11 @@ def render_plan(text: str, style: str = "gae") -> str:
     """Fill planner limits from the same style and quality targets used by checks."""
     from bti.engine.registry import load_bundle
     from bti.scorecard.targets import load_targets
-    from .helpers import OPENING_VIEW_MIN_S
+    from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S
     cfg = load_bundle(style).style["compose"]
     values = {"OPENING_VIEW_MIN_S": OPENING_VIEW_MIN_S, "SHOT_MIN_S": cfg["shot_min_s"], "BORROWED_MIN_S": cfg["borrowed_min_s"],
+              "OPENING_REGION_MIN_PCT": round(OPENING_REGION_MIN_AREA * 100),
+              "CLOSING_REGION_MIN_PCT": round(float(cfg.get("closing_region_min_area", 0.10)) * 100),
               "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": load_targets(style)["region_repeat_max"]}
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", str(value))
@@ -116,8 +132,8 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
                 start = i + 1
     timing_beats = {b['id']: b for b in timing['beats']}
     _json(root / 'inputs/narration.json', {'lines': [{'id': b['id'], 'text': b['text'], 'w0': timing_beats[b['id']]['w0'], 'w1': timing_beats[b['id']]['w1']} for b in inp.beats], 'sentences': sentences})
-    _json(root / 'inputs/timing.json', validation['timing'])
-    _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']})
+    _json(root / 'inputs/timing.json', validation['timing'], compact=True)
+    _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']}, compact=True)
     _json(root / 'inputs/facts.json', validation['facts'])
     (root / 'inputs/sources.md').write_text(validation['sources'], encoding='utf-8')
     _json(root / 'inputs/dossier.json', {'identity': inp.identity, 'details': inp.details})
@@ -132,9 +148,9 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
     eligible = sorted(agent_regions(ChangeLog(inp.pdir), p.key, current_regions))
     legacy_names = [n for n in inp.picks.get('names', []) if isinstance(n, dict) and (not timing_lines or n.get('line') in timing_lines)]
     old_beats = {bid: beat for bid, beat in inp.picks.get('beats', {}).items() if not timing_lines or bid in timing_lines}
-    _json(root / 'inputs/context.json', {'mode': 'plan', 'made_from': made_from,
-          'agent_regions': eligible, 'storyboard': storyboard,
-          'legacy_names': legacy_names, 'old_beats': old_beats})
+    _json(root / 'inputs/context.json', {'mode': 'plan', 'made_from': made_from, 'agent_regions': eligible})
+    (root / CHECK_CONTEXT).parent.mkdir(parents=True, exist_ok=True)
+    _json(root / CHECK_CONTEXT, {'storyboard': storyboard, 'legacy_names': legacy_names, 'old_beats': old_beats}, compact=True)
     windows = sys.platform == 'win32'
     for command in ('check', 'crop'):
         module = 'bti.visual.check' if command == 'check' else 'bti.picks.auto.helper'

@@ -19,7 +19,7 @@
       "beam_size": 5
     },
     "comic_repo": "D:/code/comic-book-pipeline",
-    "render_threads": 4,
+    "render_threads": 10,
     "part_seconds": 60
   },
   "default": {

@@ -118,6 +118,16 @@ def test_agent_writes_valid_music_and_receives_timed_inputs(tmp_path, monkeypatc
     assert exc.value.code == "main_repeats"
     assert store.read(project)["cues"] == [cue]
 
+    # A rate-limited agent: the job records when the quota resets, as the other agent steps do.
+    def limited_session(root, **kwargs):
+        return SimpleNamespace(status="error", code="agy_rate_limit", message="limited", retry_after_seconds=3600,
+                               steps=0, turns=0, repairs=0, elapsed=1)
+    monkeypatch.setattr(session, "run_session", limited_session)
+    Ctx.meta = {}
+    with pytest.raises(PartError):
+        job.start("p", project, manager=Manager())
+    assert Ctx.meta["retry_after_seconds"] == 3600 and Ctx.meta["retry_at"]
+
 
 def test_agent_refuses_when_another_agent_is_working(tmp_path, monkeypatch):
     from types import SimpleNamespace

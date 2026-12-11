@@ -190,9 +190,14 @@ def screen_audit(sb, timing, picks, visual=None):
     return {"named": len(seen), "skipped": skipped, "unmeasured": unmeasured, "counts": counts, "items": items, "sizes": sizes}
 
 
-def measure_frame(sb, timing, main, regions, region_names, t):
+def frame_spans(sb, timing):
+    """What measure_frame reads from the storyboard: work it out once for many frames and pass it as `spans`."""
+    return _spans(sb, timing)
+
+
+def measure_frame(sb, timing, main, regions, region_names, t, *, spans=None):
     """Screen facts at the exact review frame; unknown measurements remain null."""
-    tm, spans = _spans(sb, timing)
+    tm, spans = spans if spans is not None else _spans(sb, timing)
     row = next((x for x in spans if x[0] <= t < x[1]), None)
     result = {"size_frame_height": None, "in_frame": None, "darkened": None}
     boxes = [region_point_box(regions.get(name)) for name in region_names]

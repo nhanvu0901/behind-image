@@ -112,7 +112,7 @@ def test_prepare_sheets_renders_one_frame_per_naming_moment_and_handles_named_no
     assert rows[0]["moments"] == ["m1", "m2"]
     assert rows[0]["frames"][3]["moment"] == "m1" and rows[0]["frames"][3]["thing"] == "lit candle"
     assert rows[0]["frames"][4]["moment"] == "m2" and rows[0]["frames"][4]["thing"] == "roundels"
-    assert times == [0.82, 2.75, 4.67, 0.6, 2.9]  # word 1 (0.3) + 0.3, word 5 (2.6) + 0.3
+    assert sorted(times) == sorted([0.82, 2.75, 4.67, 0.6, 2.9])  # word 1 (0.3) + 0.3, word 5 (2.6) + 0.3; drawn in parallel
     assert rows[0]["compose_notes"] == [{"moment": "m2", "what": "joined"}]
 
     edits = []

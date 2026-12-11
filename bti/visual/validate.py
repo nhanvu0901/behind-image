@@ -373,7 +373,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 for region in dict.fromkeys(ref.get("region") for ref in refs):
                     area = _region_area_share(main_regions[region], main_picture) if region in main_regions else None
                     if area is not None and area < OPENING_REGION_MIN_AREA:
-                        fix = "Phần mở đầu chỉ dùng toàn tranh, cả nhóm người hoặc trọn một nhân vật; chỉ vật nhỏ bằng `point` trong khung rộng."
+                        fix = ("In the opening use only the whole painting, the group of people or one whole figure, "
+                               f"in a region covering at least {OPENING_REGION_MIN_AREA:.0%} of the painting; mark a small thing with `point` inside that wider view.")
                         issue("V9", mid, f"{mid}: region {region} is too small for an opening view. {fix}",
                               code="opening_close_view", args={"moment": mid, "region": region}, fix=fix)
         if picks is not None:

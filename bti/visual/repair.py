@@ -39,7 +39,7 @@ def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=
         ('out/visual.json', with_settled_shows(visual)),
         ('out/regions.json', picks['assets'][picks['main_asset']]['regions']),
     ):
-        workspace._json(root / name, value)
+        workspace._json(root / name, value, compact=name in ('inputs/timing.json', 'inputs/picks.json'))
     (root / 'inputs/sources.md').write_text(sources, encoding='utf-8')
     workspace.write_catalogue(root, inp.pdir, captioned_picks(visual, picks)[0])
     for name, template in (('TASK.md', 'REPAIR'), ('inputs/PLAN.md', 'PLAN')):
@@ -77,6 +77,12 @@ def with_settled_shows(visual: dict) -> dict:
     return out
 
 
+def _cast_without_text(cast):
+    if not isinstance(cast, list):
+        return cast
+    return [{k: v for k, v in c.items() if k not in ('sub', 'strip')} if isinstance(c, dict) else c for c in cast]
+
+
 def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sources,
              region_changes: list[str] | None = None) -> tuple[dict, list[dict], list[dict]]:
     """Check the repair answer and return the script and new region operations."""
@@ -94,9 +100,12 @@ def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sour
         visual, regions, changes = check.read_plan_answer(root, picks, repair=True)
         if region_changes is not None:
             region_changes.extend(changes)
-        for field in ('wanted', 'cast', 'made_from'):
+        for field in ('wanted', 'made_from'):
             if visual.get(field) != before[field]:
                 refuse(f'Keep {field} unchanged during repair.')
+        # A name's second line and its strip flag can only be fixed in the cast (V6, V7), so those two may change.
+        if _cast_without_text(visual.get('cast')) != _cast_without_text(before['cast']):
+            refuse('Keep the cast unchanged during repair, except a sub or strip that an issue names.')
         changed = sorted(name for name, row in old.items() if regions.get(name) != row)
         if changed:
             refuse('Keep the stored region boxes and labels unchanged: ' + ', '.join(changed) + '.', 'region')

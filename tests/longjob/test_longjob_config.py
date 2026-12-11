@@ -9,7 +9,7 @@ def test_windows_block_of_the_shipped_file():
     assert c.lock_dir == "D:/bench/_heavy.lock" and c.memory_floor_kb == 12_000_000
     assert "_chatterbox_worker" in c.production_patterns and len(c.production_patterns) == 3
     assert c.aligner.python == "D:/code/behind-the-image/.venv-align/Scripts/python.exe" and c.aligner.model == "small.en"
-    assert c.render_threads == 4 and c.part_seconds == 60
+    assert c.render_threads == 10 and c.part_seconds == 60
 
 
 def test_default_block_has_no_server_programs():

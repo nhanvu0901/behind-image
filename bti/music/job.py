@@ -83,6 +83,9 @@ def start(pid, pdir, *, actor=None, model=None, by_run=False, manager=None, **se
             raise PartError(exc.code, session.refuse_text(exc)) from exc
         if result.status == "cancelled" or ctx.cancelled():
             return None
+        wait = getattr(result, "retry_after_seconds", None)
+        if result.status in ("error", "timeout") and wait and hasattr(ctx, "meta"):
+            ctx.meta.update(draft_run.rate_limit_fields(wait))      # the job records when the quota resets, as the other steps do
         report = helper.run_check(root)
         if result.status != "ok" or not report.ok:
             raise PartError(getattr(result, "code", None) or "music_no_output", getattr(result, "message", "") or report.text())
