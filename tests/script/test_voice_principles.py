@@ -182,3 +182,24 @@ def test_attribution_distinguishes_people_in_the_story(sentence, expected):
     issues = [i["found"] for i in validate.validate_narration(n, o, brief=brief)
               if i["code"] == "attribution_phrase"]
     assert issues == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("He's remembered as the Goethe Tischbein, and without this one painting, only a handful of art historians would know his name.", []),
+    ("Few historians know of him.", []),
+    ("Few historians have heard of Goethe Tischbein.", []),
+    ("Some scholars have heard of the painting.", []),
+    ("Few historians remember him.", []),
+    ("An art historian read it.", []),
+    ("Scholars still study it.", []),
+    ("Historians visit the museum.", []),
+    ("The painting was studied by art historians.", []),
+    ("His name is known only to art historians.", []),
+    ("Art historians know that the panel was cut.", ["historians"]),
+    ("Art historians know the panel was cut.", ["historians"]),
+    ("Art historians know his name and claim he painted the panel.", ["historians"]),
+    ("Few historians know of him. Historians believe he painted the panel.", ["Historians"]),
+    ("The panel is known by historians to have been cut.", ["historians"]),
+])
+def test_attribution_distinguishes_familiarity_from_claims(sentence, expected):
+    assert sourcenames.find_attribution(sentence) == expected
