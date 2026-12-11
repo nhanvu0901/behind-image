@@ -134,12 +134,12 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
     limits_plan = session.Limits(minutes=30, steps=140, repairs=2)
     limits_choose = session.Limits(minutes=30, steps=200, repairs=2)
 
-    def run_session(root, ctx, limits, label, problems):
+    def run_session(root, ctx, limits, label, problems, *, allow=None):
         from bti.draft.inputs import DraftError
         try:
             outcome = session.run_session(root, model=resolved.model, project_dir=pdir, ctx=ctx, label=label,
                                           limits=limits, check_fn=problems, python=seams.get('python'),
-                                          guard_factory=seams.get('guard_factory'))
+                                          guard_factory=seams.get('guard_factory'), allow=allow)
         except DraftError as e:
             raise PartError(e.code, session.refuse_text(e)) from e
         if outcome.retry_after_seconds:
@@ -270,7 +270,57 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         if doc.revision(doc.load_or_new(pdir)) != doc.revision(picks):
             raise PartError('picks_auto_stale', 'Chọn hình đã thay đổi trong lúc agent làm việc.')
 
+    def retry_dropped_regions(ctx):
+        from tempfile import TemporaryDirectory
+        from bti.picks.auto import helper, workspace as picks_workspace
+
+        choices = state['region_choices']
+        entries = [
+            {'name': name, 'raw': {'rough': row['rough_px']}, 'label': row['what'], 'thing': row['thing']}
+            for name, row in choices.items() if row['action'] == 'drop'
+        ]
+        if not entries or ctx.cancelled():
+            return
+        chosen = cache['parts'].get('choose', {})
+        if 'wider_choices' in chosen:
+            choices.update(chosen['wider_choices'])
+            return
+
+        asset = inp.picks['assets'][inp.painting.key]
+        limits = session.Limits(minutes=10, steps=80, repairs=2)
+        label = 'Agent đang tìm lại vùng trong ảnh cắt rộng hơn'
+        ctx.progress(0, label)
+        ctx.log(label)
+        recovered = {}
+        try:
+            with TemporaryDirectory(prefix='bti-visual-wider-') as root:
+                ws, _ = picks_workspace.build_tighten(pdir, asset, entries, limits, root=Path(root), retry_wider=True)
+                outcome = run_session(ws.root, ctx, limits, label, lambda: helper.run_check(ws.root).problems(),
+                                      allow=session.allow_rules(helpers=('check',)))
+                if outcome.status == 'tampered':
+                    raise PartError(outcome.code, outcome.message)
+                report = helper.run_check(ws.root)
+                if report.ok and not ctx.cancelled():
+                    recovered = {name: row for name, row in report.value['regions'].items()
+                                 if row['action'] == 'tight' and row['confirmed']}
+                elif outcome.message:
+                    ctx.log(outcome.message)
+        except (OSError, picks_workspace.WorkspaceError) as exc:
+            ctx.log(f'Không thể mở lượt tìm vùng trong ảnh cắt rộng hơn: {exc}')
+        except PartError as exc:
+            if exc.code == 'picks_auto_tampered':
+                raise
+            ctx.log(exc.message)
+        if chosen and not ctx.cancelled():
+            chosen['wider_choices'] = recovered
+            checkpoint.save(pdir, cache, cancelled=ctx.cancelled)
+        choices.update(recovered)
+
     def prepare_write(ctx):
+        require_current(inp.picks)
+        retry_dropped_regions(ctx)
+        if ctx.cancelled():
+            return
         require_current(inp.picks)
         writer = write.Writer(pdir, 'agent:' + resolved.model, redo=True)
         visual = state['visual']
@@ -322,23 +372,37 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             timing_lines=timing_lines, names=current.get('names', []), beats=current.get('beats', {}),
         )
         keep, dropped = write.final_regions({'regions': state['regions']}, {'regions': state.get('region_choices', {})})
-        if dropped:
-            raise PartError('validation_failed', 'Có vùng không tìm thấy trong tranh; hãy sửa kịch bản và chạy lại.')
         without = {**asset, 'regions': {n: r for n, r in old_regions.items() if n not in removed}}
         additions, names, _ = write.region_ops(key, without, keep, inp.painting.width, inp.painting.height)
-        if any(names.get(k) != k for k in state['regions']):
+        if any(names.get(k) != k for k in keep):
             raise PartError('picks_auto_stale', 'Tên vùng đã thay đổi; hãy chạy lại.')
         simulated = copy.deepcopy(current)
         for name in removed:
             simulated['assets'][key]['regions'].pop(name, None)
         for op in additions:
             simulated['assets'][key]['regions'][op['region']] = repair.stored_region(op)
-        state['write'] = (writer, visual, current, key, removed, additions, simulated, map_notes)
+        fallback_notes = []
+        if dropped:
+            from bti.engine.viewchecks import region_point_box
+            region_choices = state['region_choices']
+            candidates = {}
+            for name in state['regions'].keys() & keep.keys():
+                stored = keep[name].get('stored_box') or region_point_box(simulated['assets'][key]['regions'][name])
+                rough = region_choices.get(name, {}).get('rough_px') or stored
+                # Tightening can shift a box over an unrelated detail, or away
+                # from a detail it was supposed to contain.
+                candidates[name] = (rough, stored)
+            missing_boxes = {name: region_choices[name]['rough_px'] for name in dropped}
+            fallback_notes = region_cleanup.apply_region_fallbacks(visual, missing_boxes, candidates)
+        state['write'] = (writer, visual, current, key, removed, additions, simulated, map_notes, fallback_notes)
+        if fallback_notes:
+            notes = [note for part in cache['parts'].values() for note in part['result'].get('notes', [])]
+            return {'notes': notes + fallback_notes}
 
     def run_write(ctx):
         from bti.visual import regions as region_cleanup
 
-        writer, visual, current, key, removed, additions, simulated, map_notes = state['write']
+        writer, visual, current, key, removed, additions, simulated, map_notes, fallback_notes = state['write']
         require_current(current)
         validation_inputs = workspace.project_validation_inputs(
             pdir, timing, evidence={'facts': inp.facts, 'sources': evidence})
@@ -389,23 +453,30 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             current = doc.load_or_new(pdir)
         proj = projection.project(visual, timing, key)
         ops = projection.operations(proj)
+        fallback_note = '. '.join(fallback_notes)
+        projection_note = 'Agent viết kịch bản hình: chọn hình theo đoạn'
+        replacement_note = 'Agent viết kịch bản hình: thay vùng chi tiết'
+        if fallback_note:
+            projection_note += '. ' + fallback_note
+            replacement_note += '. ' + fallback_note
         if removed:
             region_ops, rest = region_cleanup.replacement_batch(current, key, removed, additions, ops, keep_beats=timing_lines)
             if len(region_ops) + len(rest) <= 200:
-                writer.send(region_ops + rest, 'Agent viết kịch bản hình: thay vùng chi tiết', expected_rev=doc.revision(current))
+                writer.send(region_ops + rest, replacement_note, expected_rev=doc.revision(current))
             else:
                 if len(region_ops) > 200:
                     raise PartError('validation_failed', 'Quá nhiều thay đổi vùng để lưu trong một lô; hãy dùng lại các vùng hiện có.')
-                writer.send(region_ops, 'Agent viết kịch bản hình: thay vùng chi tiết', expected_rev=doc.revision(current))
+                writer.send(region_ops, replacement_note, expected_rev=doc.revision(current))
                 for offset in range(0, len(rest), 200):
-                    writer.send(rest[offset:offset + 200], 'Agent viết kịch bản hình: chọn hình theo đoạn')
+                    writer.send(rest[offset:offset + 200], projection_note)
         elif additions and len(additions) + len(ops) <= 200:
-            writer.send([ops[0]] + additions + ops[1:], 'Agent viết kịch bản hình: chọn hình theo đoạn')
+            writer.send([ops[0]] + additions + ops[1:], projection_note)
         else:
             if additions:
                 writer.send(additions, 'Agent viết kịch bản hình: vùng chi tiết')
-            projection.send_projection(writer, ops, current, 'Agent viết kịch bản hình: chọn hình theo đoạn')
-        store.save(pdir, visual, base_rev=base_rev, actor='agent:' + resolved.model)
+            projection.send_projection(writer, ops, current, projection_note)
+        note_fields = {'note': fallback_note} if fallback_note else {}
+        store.save(pdir, visual, base_rev=base_rev, actor='agent:' + resolved.model, **note_fields)
         checkpoint.discard(pdir)
         missing = missing_sentences(visual) + map_notes
         return {'sentence': 'Đã viết kịch bản hình.', 'missing': missing, **result}

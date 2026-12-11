@@ -316,7 +316,7 @@ def build_choose(inp: Inputs, plan: dict, search: dict, limits, *, books: list, 
 
 
 def build_tighten(pdir: Path, main_asset: dict, entries: list[dict], limits, *, root: Path | None = None,
-                  template: Path | None = None) -> tuple[Workspace, dict]:
+                  template: Path | None = None, retry_wider: bool = False) -> tuple[Workspace, dict]:
     """Work folder for standalone `picks.tighten`: only non-tight regions on the main painting, gridded full-res cut-outs, and `./check`."""
     from bti.media import contentbox as pcb
     root = Path(root) if root else Path(tempfile.mkdtemp(prefix=PREFIX))
@@ -338,8 +338,9 @@ def build_tighten(pdir: Path, main_asset: dict, entries: list[dict], limits, *, 
         name = entry["name"]
         raw_r = entry["raw"]
         rough_px = tighten.region_to_rough_px(raw_r, (sw, sh), surface)
-        geom = tighten.cutout_geom(rough_px, (sw, sh), surface, margin=tighten.MARGIN_INITIAL)
-        dest = "images/d_%s.jpg" % name
+        margin = 0.75 if retry_wider else tighten.MARGIN_INITIAL
+        geom = tighten.cutout_geom(rough_px, (sw, sh), surface, margin=margin)
+        dest = f"look/d_{name}_wider.jpg" if retry_wider else f"images/d_{name}.jpg"
         tighten.render_cutout(src_file, geom, root / dest, with_grid=True, full_im=full_im)
         line_texts = entry.get("line_texts") or {}
         cutouts[name] = {
@@ -354,6 +355,10 @@ def build_tighten(pdir: Path, main_asset: dict, entries: list[dict], limits, *, 
             "lines": list(entry.get("lines") or []), "line_texts": line_texts,
             "cutout": dest, "cutout_size": list(geom["cutout_size"]), "rough_px": list(geom["rough_px"]),
         })
+    if retry_wider:
+        # Use the existing wider state so a further `wider` answer points to
+        # the cut-out already supplied, and tight boxes use its coordinates.
+        _json(root / tighten.STATE_FILE, {"wider": cutouts})
     tctx = {"regions": list(cutouts), "cutouts": cutouts}
     _json(root / "inputs" / "painting.json", {
         "title": str(main_asset.get("title") or ""), "artist": str(main_asset.get("artist") or ""),

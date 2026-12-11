@@ -714,3 +714,148 @@ def test_edit_write_reports_all_issues_and_limits_detail_to_ten_lines(tmp_path, 
     assert all(refusal[key] == result[key] for key in ('code', 'detail', 'fix', 'retry'))
     assert refusal['job']['result']['issues'] == issues
     assert store.load(pdir) == visual
+
+
+@pytest.mark.parametrize('found', [False, True], ids=['garden-drops', 'wider-hit'])
+def test_visual_plan_resumes_dropped_garden_regions(tmp_path, monkeypatch, found):
+    from PIL import Image
+    from bti.draft.guard import Guard
+    from bti.longjob import PartError
+    from bti.ops.log import ChangeLog
+    from bti.picks import doc
+    from bti.picks.auto import search, session
+    from bti.visual import check, checkpoint, job, store
+
+    pdir, visual, manager = _personpoint_project(tmp_path)
+    # Reduced Garden checkpoint with the original rough and confirmed pixel boxes.
+    # PRINCE_OF_HELL's rough box contains PRINCE_HEAD, but its confirmed box does not.
+    dropped = {
+        'ADAM_FEET': [268, 1509, 576, 1705],
+        'MAN_BITES_BERRY': [1459, 1443, 1767, 1705],
+        'MUSIC_SINNER': [2941, 1420, 3149, 1574],
+        'PRINCE_HEAD': [3398, 1268, 3590, 1442],
+        'TREE_MAN_FACE': [3245, 744, 3437, 918],
+        'EDGE_DETAIL': [0, 30, 96, 110],
+    }
+    confirmed = {
+        'LEFT_PANEL': ([0, 30, 968, 2156], [25, 30, 901, 2156]),
+        'GOD_ADAM_EVE': ([192, 1203, 788, 1705], [231, 1374, 753, 1780]),
+        'RIGHT_PANEL': ([2872, 30, 3840, 2156], [2935, 30, 3823, 2156]),
+        'PRINCE_OF_HELL': ([3360, 1268, 3724, 1836], [3511, 1324, 3756, 1810]),
+        'HARP_LUTE': ([2942, 1136, 3226, 1574], [2947, 1179, 3205, 1620]),
+        'HELL_INSTRUMENTS': ([2941, 1093, 3533, 1661], [2943, 1177, 3596, 1630]),
+        'TREE_MAN': ([3033, 481, 3571, 1137], [3099, 558, 3552, 1132]),
+        'GIANT_FRUIT_GROUP': ([1459, 1202, 2535, 1792], [1435, 1230, 2417, 1797]),
+        'CENTRE_CROWD': ([922, 1202, 2918, 2156], [927, 1186, 2916, 2156]),
+        'CENTRE_PANEL': ([906, 30, 2934, 2156], [916, 30, 2932, 2156]),
+    }
+    choices = {}
+    regions = {}
+    for name, (rough, stored) in {**confirmed, **{n: (b, None) for n, b in dropped.items()}}.items():
+        label = name.lower().replace('_', ' ')
+        choices[name] = {'action': 'tight' if stored else 'drop', 'box': None, 'stored_box': stored,
+                         'rough_px': rough, 'confirmed': bool(stored), 'wider': False, 'existing': True,
+                         'thing': label, 'what': label, 'reason': 'Không thấy chi tiết trong ảnh cắt.' if not stored else ''}
+        regions[name] = {'box': [x / d for x, d in zip(rough, (3840, 2186, 3840, 2186))], 'what': label}
+    picks = doc.load(pdir)
+    main = picks['assets']['A']
+    main.update(width=3840, height=2186, content_box={'x0': 0, 'y0': 30, 'x1': 3840, 'y1': 2156, 'how': 'set'})
+    Image.new('RGB', (3840, 2186), (100, 120, 140)).save(pdir / main['file'])
+    with doc.Held(pdir):
+        doc.save(pdir, picks)
+
+    feet, head, edge, berry, music = visual['moments'][1:6]
+    timing_path = pdir / 'timing.json'
+    timing = json.loads(timing_path.read_bytes())
+    timing['words'][feet['w0']]['w'] = 'Adam'
+    timing['words'][feet['w0'] + 1]['w'] = 'feet.'
+    timing_path.write_text(json.dumps(timing), encoding='utf-8')
+    feet.update(show={'region': 'ADAM_FEET'}, say=[{'point': [{'region': 'ADAM_FEET', 'word': feet['w0']}]}])
+    head.update(show={'region': 'PRINCE_HEAD'}, move='push', **{'from': 'ADAM_FEET'})
+    edge.update(show={'region': 'EDGE_DETAIL'}, move='pull', **{'from': 'EDGE_DETAIL'})
+    berry.update(show={'region': 'MAN_BITES_BERRY'}, **{'from': 'TREE_MAN_FACE'})
+    music.update(show={'region': 'MUSIC_SINNER'}, say=[{'point': [{'region': 'MUSIC_SINNER', 'word': music['w0']}]}])
+    for name, moment in [('ADAM_FEET', feet), ('EDGE_DETAIL', edge)]:
+        ident = name.lower()
+        visual['cast'].append({'id': ident, 'kind': 'thing', 'name': choices[name]['thing'], 'also': [],
+                               'strip': False, 'sub': '', 'shown_by': [{'region': name}]})
+        moment['about'] = ident
+
+    parts = {
+        'plan': {'state': {'visual': visual, 'regions': regions}, 'files': [], 'result': {}},
+        'search': {'state': {'search': search.new_state()}, 'files': [], 'result': {}},
+        'choose': {'state': {'choice': {}, 'region_context': {}, 'region_choices': choices}, 'files': [], 'result': {}},
+    }
+    monkeypatch.setattr(checkpoint, 'key_for', lambda *a, **kw: 'garden')
+    checkpoint.save(pdir, {'key': 'garden', 'narration': checkpoint.narration_hash(pdir), 'parts': parts},
+                    cancelled=lambda: False)
+
+    calls = []
+
+    class Agent:
+        def run(self, ws, *, check, model, **kwargs):
+            data = json.loads((ws / 'inputs/context.json').read_bytes())
+            assert data['mode'] == 'tighten'
+            calls.append(model)
+            cutouts = data['tighten']['cutouts']
+            assert set(cutouts) == set(dropped)
+            assert cutouts['ADAM_FEET']['crop_px'] == [37, 1362, 807, 1852]
+            assert cutouts['EDGE_DETAIL']['crop_px'][:2] == [0, 30]
+            rows = [{'name': name, 'action': 'drop', 'reason': 'Vẫn không thấy chi tiết trong ảnh cắt.'} for name in cutouts]
+            if found:
+                # The detail is below the original crop, inside the new one.
+                rows[0] = {'name': 'ADAM_FEET', 'action': 'tight', 'box': [420, 500, 585, 620]}
+            target = ws / 'out/tighten.json'
+            target.write_text(json.dumps({'regions': rows}), encoding='utf-8')
+            if found:
+                assert 'check_sheet_ready' in check(1)
+                rows[0]['confirmed'] = True
+                target.write_text(json.dumps({'regions': rows}), encoding='utf-8')
+            assert check(2) is None
+            return SimpleNamespace(status='ok', steps=2, turns=2, repairs=0, elapsed=0)
+
+    monkeypatch.setattr(session, 'agent_module', lambda _: Agent())
+    monkeypatch.setattr(session, 'check_installed', lambda _: None)
+    def run():
+        rec = job.start(pdir.name, pdir, manager=manager, web={'on': False},
+                        guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent))
+        return manager.wait(rec['id'], 60), rec['meta']['model']
+
+    if found:
+        def interrupt_write(*args, **kwargs):
+            raise PartError('test_write_failure', 'Test interruption after preparing the fallback')
+
+        with monkeypatch.context() as transient:
+            transient.setattr(check, 'validate', interrupt_write)
+            interrupted, _ = run()
+            assert interrupted['error_code'] == 'test_write_failure'
+    result, model = run()
+    assert result['state'] == 'done', result.get('error')
+    assert calls == [model]
+    assert result['result']['resumed_from'] == 'choose'
+    saved = store.load(pdir)
+    feet, head, edge, berry, music = saved['moments'][1:6]
+    feet_region = 'ADAM_FEET' if found else 'GOD_ADAM_EVE'
+    assert feet['show'] == {'region': feet_region}
+    assert saved['cast'][0]['shown_by'] == [{'region': feet_region}]
+    assert bool(feet['say']) == found
+    assert head['show'] == {'region': 'RIGHT_PANEL'}
+    assert head['from'] == feet_region
+    assert edge['show'] == {'whole': True} and edge['from'] == 'whole'
+    assert edge['about_not_shown']
+    assert saved['cast'][1]['shown_by'] == []
+    assert berry['show'] == {'region': 'GIANT_FRUIT_GROUP'} and berry['from'] == 'TREE_MAN'
+    assert music['show'] == {'region': 'RIGHT_PANEL'} and music['say'] == []
+    stored = doc.load(pdir)['assets']['A']['regions']
+    assert set(stored) == set(confirmed) | ({'ADAM_FEET'} if found else set())
+    if found:
+        assert stored['ADAM_FEET']['tight'] is True
+        assert stored['ADAM_FEET']['y'] > 1705
+    else:
+        assert any('ADAM_FEET' in note and 'bỏ 1 dấu chỉ' in note for note in result['result']['notes'])
+    for name, fallback in {'PRINCE_HEAD': 'RIGHT_PANEL', 'MAN_BITES_BERRY': 'GIANT_FRUIT_GROUP',
+                           'MUSIC_SINNER': 'RIGHT_PANEL', 'TREE_MAN_FACE': 'TREE_MAN',
+                           'EDGE_DETAIL': 'toàn cảnh tranh'}.items():
+        note = f'Không tìm thấy vùng {name}; dùng {fallback}'
+        assert any(note in row for row in result['result']['notes'])
+        assert any(note in row['note'] for row in ChangeLog(pdir).records('picks'))
