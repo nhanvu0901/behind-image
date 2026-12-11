@@ -569,3 +569,20 @@ def test_omitted_marks_note_names_only_the_marks_the_composer_dropped():
     text = omitted_marks_note(notes, ['m1'])
     assert 'm1: point dog omitted' in text and 'union' not in text and 'cat' not in text
     assert omitted_marks_note(notes, ['m2']) == ''
+
+
+def test_sheet_frames_are_drawn_in_parallel_and_kept_in_order(monkeypatch):
+    import threading
+    import time
+    from bti.visual import review as R
+    monkeypatch.setattr(R.os, 'cpu_count', lambda: 8)
+    seen = set()
+
+    class Project:
+        def frame_at(self, t, width):
+            seen.add(threading.get_ident())
+            time.sleep(0.02 * (5 - t))                 # later times finish first
+            return t
+
+    assert R._render_frames(Project(), [0, 1, 2, 3, 4], lambda: False) == [0, 1, 2, 3, 4]
+    assert len(seen) > 1

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_warning
 from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
@@ -537,6 +538,26 @@ def _shot_marks(shot, covered, words):
     return out
 
 
+SHEET_THREADS = 6      # frames drawn at once for the contact sheets
+
+
+def _render_frames(project, times, cancelled):
+    """project.frame_at(t, 640) for every time, drawn on up to SHEET_THREADS threads, in the order given."""
+    from concurrent.futures import ThreadPoolExecutor
+    from bti.longjob import Cancelled
+
+    def one(t):
+        if cancelled():
+            raise Cancelled()
+        return project.frame_at(t, 640)
+
+    workers = min(SHEET_THREADS, max(1, (os.cpu_count() or 2) // 2), len(times))
+    if workers <= 1:
+        return [one(t) for t in times]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, times))
+
+
 def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancelled=lambda: False):
     """Render three movement frames and an additional frame for each named moment."""
     from pathlib import Path
@@ -554,16 +575,17 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             regions.update(asset['regions'])
     resolved_shots = project.resolve().get('shots') or []
     shot_map, moments = _shot_moments(resolved_shots, visual, timing)
-    from bti.scorecard.audit import measure_frame
+    from bti.scorecard.audit import frame_spans, measure_frame
     import json
     try:
         picks = json.loads((project.dir / 'picks.json').read_text(encoding='utf-8'))
     except (AttributeError, OSError, ValueError):
         picks = {}
     main = picks.get('main_asset')
-    rows, sheets, paths = [], [], []
+    rows, sheets, paths, plans = [], [], [], []
     frame_no = 0
     previous_camera = None
+    spans = frame_spans(storyboard or {}, timing)
     for shot in resolved_shots:
         if cancelled():
             raise Cancelled()
@@ -607,11 +629,15 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             t = sample_time(shot, t0, t1)
             if all(abs(t - c[1]) > 0.4 for c in candidates):
                 candidates.append((shot.get('moment'), t, spoken, about.get('name')))
+        plans.append((shot, sid, t0, t1, covered, spoken, moment, about, candidates, asset_id, keys, previous_keys))
+    # The frames are drawn in parallel (the scene draws frames from several threads, as draw_check does), then laid out in order.
+    frames = iter(_render_frames(project, [c[1] for plan in plans for c in plan[8]], cancelled))
+    for shot, sid, t0, t1, covered, spoken, moment, about, candidates, asset_id, keys, previous_keys in plans:
         shot_frames, shot_tiles = [], []
         for index, (m_id, t, f_words, thing) in enumerate(candidates):
             frame_no += 1
             tw, th = (SMALL_W, SMALL_H) if index < 3 else (BIG_W, BIG_H)
-            frame = project.frame_at(t, 640)
+            frame = next(frames)
             if frame is None or getattr(frame, 'ndim', 0) != 3:
                 raise ReviewError('could not render shot ' + str(sid))
             image = Image.fromarray(frame[:, :, ::-1].astype('uint8')).convert('RGB').resize((tw, th - 32))
@@ -624,8 +650,8 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             names = [entry.get('region') for entry in subject.get('shown_by', []) if entry.get('region')]
             for intent in frame_moment.get('say', []):
                 names.extend(mark['region'] for mark in (*intent.get('point', []), *intent.get('labels', [])) if mark.get('region'))
-            facts = measure_frame(storyboard, timing, main, regions, names, t)
-            facts['regions'] = [{'region': name, **measure_frame(storyboard, timing, main, regions, [name], t)}
+            facts = measure_frame(storyboard, timing, main, regions, names, t, spans=spans)
+            facts['regions'] = [{'region': name, **measure_frame(storyboard, timing, main, regions, [name], t, spans=spans)}
                                 for name in dict.fromkeys(names)]
             shot_frames.append({'number': frame_no, 'moment': m_id, 'time': t, 'screen': facts,
                                 'words': f_words, 'thing': thing})
