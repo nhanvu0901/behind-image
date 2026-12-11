@@ -188,7 +188,7 @@ SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 # worker narrcheck: measure on multiple paintings before considering a gate.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
     "softener_density", "softener_stack", "ledger_words", "instruction_echo",
-    "too_many_things", "beats_too_thin", "opener_repeated", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "view_unused", "fact_untold",
+    "too_many_things", "beats_too_thin", "opener_repeated", "look_invites", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "view_unused", "fact_untold",
 })
 
 # worker echofix: observational narrator I measures remain warnings.

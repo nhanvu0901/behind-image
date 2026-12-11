@@ -1060,6 +1060,7 @@ export const NARRCHECK_SENTENCES = {
   instruction_echo: (i) => `Dòng ${w(i.beat)} lặp lời hướng dẫn “${i.found || ''}”. Hãy viết lại bằng lời mới.`,
   too_many_things: (i) => `Dòng ${w(i.beat)} có thể nhắc quá nhiều thứ quá nhanh: “${i.sentence || ''}”. Hãy tách câu hoặc giảm số hình.`,
   opener_repeated: (i) => `Dòng ${w(i.beat)} có câu mở bằng Or hoặc là câu thứ ba liên tiếp trong chương mở bằng cùng một từ (And, But, So hoặc Now): “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
+  look_invites: (i) => `Dòng ${w(i.beat)} có lời mời nhìn vượt giới hạn: “${i.sentence || ''}”. Hãy dẫn vào chi tiết bằng vị trí của nó, và chỉ mời người xem nhìn khi cần chuyển mắt sang một chỗ xa.`,
 };
 // worker ivoice: narration voice and closing measures.
 Object.assign(NARRCHECK_SENTENCES, {
