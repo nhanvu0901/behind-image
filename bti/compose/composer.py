@@ -1564,28 +1564,67 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     if len(avoid_list) >= 24:
                         break
                 from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs
-                def label_layout(camera):
+                def label_layout(camera, rows=None, first=None, last=None):
+                    """(missing, outside, far) indexes of `rows` (default: every label) laid out from `first` to `last`."""
+                    rows = labels if rows is None else rows
+                    first = ov_start if first is None else first
+                    last = ov_end if last is None else last
                     resolved = resolve_camera(camera)
-                    boxes = [region_point_box(main_regs_lbl.get(row["ref"])) for row in labels]
-                    outside = {i for i, (box, row) in enumerate(zip(boxes, labels))
-                               if not _box_visible_during(box, resolved, ov_start + row["at"], ov_end)}
+                    boxes = [region_point_box(main_regs_lbl.get(row["ref"])) for row in rows]
+                    outside = {i for i, (box, row) in enumerate(zip(boxes, rows))
+                               if not _box_visible_during(box, resolved, first + row["at"], last)}
                     missing = set(outside)
                     far = set()
-                    times = sorted({ov_end, *(ov_start + row["at"] for row in labels),
-                                    *(k[0] for k in resolved if ov_start < k[0] < ov_end)})
+                    times = sorted({last, *(first + row["at"] for row in rows),
+                                    *(k[0] for k in resolved if first < k[0] < last)})
                     samples = sorted([*times, *((a + b) / 2 for a, b in zip(times, times[1:]))])
                     layouts = {}
                     for t in samples:
                         pose = camera_at(resolved, t)
                         if pose not in layouts:
-                            layouts[pose] = key_layout_inputs(labels, assets[main], pose, bundle,
-                                                              ov_end - ov_start, avoid_list, project_dir)
-                        positions, far_side = key_label_layout(*layouts[pose][:-1], t - ov_start + 1e-6)
-                        missing.update(i for i, row in enumerate(labels)
-                                       if row["at"] <= t - ov_start + 1e-6 and i not in positions)
+                            layouts[pose] = key_layout_inputs(rows, assets[main], pose, bundle,
+                                                              last - first, avoid_list, project_dir)
+                        positions, far_side = key_label_layout(*layouts[pose][:-1], t - first + 1e-6)
+                        missing.update(i for i, row in enumerate(rows)
+                                       if row["at"] <= t - first + 1e-6 and i not in positions)
                         far.update(far_side)
                     return missing, outside, far
 
+                key_fade = float(bundle.param_defaults("KEY-01").get("fade_s", 0.3))
+
+                def staged_labels(camera):
+                    """Labels spoken over a long view (often moments joined by C1/C3) that do not all fit at once are shown as
+                    consecutive keys: each key holds two or more labels, ends when the next key's first label is spoken, and
+                    leaves its last label its reading time. The fewest keys that fit, or None when no such split exists."""
+                    count = len(labels)
+                    if count < 4:
+                        return None
+                    at_abs = [ov_start + row["at"] for row in labels]
+                    fits = {}
+
+                    def fit(lo, hi):
+                        if (lo, hi) not in fits:
+                            stop = ov_end if hi == count else at_abs[hi]
+                            rows = [dict(row, at=round(at_abs[k] - at_abs[lo], 6)) for k, row in enumerate(labels[lo:hi], lo)]
+                            fits[lo, hi] = None
+                            if hi == count or stop - at_abs[hi - 1] - key_fade + 1e-6 >= min_read_seconds(labels[hi - 1]["text"]):
+                                missing_s, _, far_s = label_layout(camera, rows, at_abs[lo], stop)
+                                if not missing_s:
+                                    fits[lo, hi] = (rows, at_abs[lo], stop, far_s)
+                        return fits[lo, hi]
+
+                    best = {0: []}
+                    for hi in range(2, count + 1):
+                        options = [best[lo] + [(lo, hi)] for lo in range(0, hi - 1)
+                                   if lo in best and fit(lo, hi) is not None]
+                        if options:
+                            best[hi] = min(options, key=len)
+                    parts = best.get(count)
+                    if not parts or len(parts) < 2:
+                        return None
+                    return [fit(lo, hi) for lo, hi in parts]
+
+                stages = None
                 while labels:
                     missing, outside, far_labels = label_layout(cam_for_key)
                     if missing:
@@ -1605,6 +1644,13 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             notes.append({"moment": moment["id"], "rule": "C7", "what": "held a frame with room for the requested labels"})
                     if not missing:
                         break
+                    if not outside:
+                        # Too many labels at once (no part is out of frame): show them in turn before dropping any.
+                        stages = staged_labels(cam_for_key)
+                        if stages:
+                            notes.append({"moment": moment["id"], "rule": "C7",
+                                          "what": "labels shown in %d consecutive keys so each has room" % len(stages)})
+                            break
                     # Remove invisible parts first; their geometry may have crowded the others.
                     missing = outside or {min(missing)}
                     for i in sorted(missing):
@@ -1613,17 +1659,20 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                       "what": "label %s omitted: %s" % (labels[i]["text"], "part outside frame" if reason == "outside_frame" else "no space inside frame")})
                     labels = [row for i, row in enumerate(labels) if i not in missing]
                 if labels:
-                    for idx in sorted(far_labels):
-                        notes.append({"moment": moment["id"], "rule": "C7", "region": labels[idx]["ref"], "reason": "far_side", "what": "label %s placed on far side because the near side and vertical sides had no safe space" % labels[idx]["text"]})
+                    if not stages:
+                        stages = [(labels, ov_start, ov_end, far_labels)]
                     key_dim_floor = float(bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2))
-                    overlay("KEY-01", {
-                        "labels": labels,
-                        "leader": "hairline",
-                        "spoken_timing": True,
-                        "highlight_parts": True,
-                        "avoid_regions": avoid_list,
-                        "dim_picture_to": key_dim_floor,
-                    }, ov_start, ov_end - ov_start, allow_short=True)
+                    for stage_rows, stage_start, stage_end, stage_far in stages:
+                        for idx in sorted(stage_far):
+                            notes.append({"moment": moment["id"], "rule": "C7", "region": stage_rows[idx]["ref"], "reason": "far_side", "what": "label %s placed on far side because the near side and vertical sides had no safe space" % stage_rows[idx]["text"]})
+                        overlay("KEY-01", {
+                            "labels": stage_rows,
+                            "leader": "hairline",
+                            "spoken_timing": True,
+                            "highlight_parts": True,
+                            "avoid_regions": avoid_list,
+                            "dim_picture_to": key_dim_floor,
+                        }, stage_start, stage_end - stage_start, allow_short=True)
 
         intro_cards.sort(key=lambda row: row[0])
         card_end = max((o["start"]["t"] + o["dur"] for o in shot["overlays"] if o["technique"] == "X-ANN-01"), default=start)

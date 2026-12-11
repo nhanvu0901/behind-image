@@ -6,7 +6,7 @@ from copy import deepcopy
 from bti.compose import compose
 from bti.draft.camera import ensure_no_one_sided_edge
 from bti.engine import registry, storyboard
-from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs
+from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs, min_read_seconds
 from bti.engine.timing import Timing
 from bti.engine.viewchecks import box_inside_frame, camera_at, region_point_box
 from bti.scorecard.pointer import pointer_metrics
@@ -339,3 +339,57 @@ def test_key_precheck_notes_every_label_without_space(monkeypatch):
         assert 'no space inside frame' in note['what']
         assert note['region'] == 'CENTRE'
         assert any(row['text'] in note['what'] for row in rows if row['text'] not in kept)
+
+
+def _six_labelled_moments(monkeypatch, *, factor=8, spoken_apart=True):
+    """Six moments on the whole painting (C1 joins them into one shot), one label each; the labels are drawn `factor` times
+    larger than normal so that the six do not fit on screen at once, as on a triptych shown whole with a crowded avoid list."""
+    from bti.engine.techniques import explain_over
+    original_art = explain_over.Art
+    monkeypatch.setattr(explain_over, 'Art', lambda text, kind, cap, *args: original_art(text, kind, cap * factor, *args))
+    regions = {'P%d' % (k + 1): {'x': 700 + 1200 * (k % 3), 'y': 900 + 600 * (k // 3), 'rx': 80, 'ry': 80} for k in range(6)}
+    visual, timing, picks = _make_scene([6] * 6, width=3840, height=2400, regions=regions)
+    first = visual['moments'][0]
+    for k, moment in enumerate(visual['moments']):
+        word = moment['w0'] + 1 if spoken_apart else first['w0'] + 1 + k
+        label = {'region': 'P%d' % (k + 1), 'text': 'Part%d' % (k + 1), 'word': word}
+        moment.update(show={'whole': True}, say=[{'labels': [label]}])
+    return visual, timing, picks
+
+
+def test_joined_moments_show_crowded_labels_in_turn_instead_of_dropping_one(monkeypatch):
+    visual, timing, picks = _six_labelled_moments(monkeypatch)
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert len(sb['shots']) == 1
+    shot = sb['shots'][0]
+    keys = [o for o in shot['overlays'] if o['technique'] == 'KEY-01']
+    assert not [n for n in notes if n.get('reason') in ('no_space', 'outside_frame')]
+    assert len(keys) >= 2
+    assert any('consecutive keys' in n['what'] for n in notes)
+    shown = [row['text'] for key in keys for row in key['params']['labels']]
+    assert shown == ['Part%d' % k for k in range(1, 7)]
+    words = timing['words']
+    spoken = {'Part%d' % (k + 1): words[m['w0'] + 1]['s'] for k, m in enumerate(visual['moments'])}
+    fade = float(keys[0]['params'].get('fade_s', 0.3))
+    for key, following in zip(keys, keys[1:] + [None]):
+        rows = key['params']['labels']
+        assert len(rows) >= 2                                   # never a one-label key (device_too_little)
+        start, stop = key['start']['t'], key['start']['t'] + key['dur']
+        for row in rows:
+            assert abs(start + row['at'] - spoken[row['text']]) < 1e-3
+        if following is not None:
+            assert abs(stop - following['start']['t']) < 1e-3      # keys follow each other without overlap
+            last = rows[-1]
+            assert stop - (start + last['at']) - fade >= min_read_seconds(last['text']) - 1e-6
+    metrics = {m['key']: m for m in pointer_metrics(sb, visual, timing, picks)}
+    assert metrics['pointers_asked_vs_drawn']['ok']
+
+
+def test_crowded_labels_spoken_close_together_are_not_split(monkeypatch):
+    # Labels a word apart leave no reading time between keys, so the crowded key keeps the old rule and drops labels.
+    visual, timing, picks = _six_labelled_moments(monkeypatch, spoken_apart=False)
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    keys = [o for s in sb['shots'] for o in s['overlays'] if o['technique'] == 'KEY-01']
+    assert len(keys) == 1
+    assert [n for n in notes if n.get('reason') == 'no_space']
+    assert not any('consecutive keys' in n['what'] for n in notes)
