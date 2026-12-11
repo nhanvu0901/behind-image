@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import earlier_lines
 from .brief import REPO_ROOT, build_brief, load_options, render_brief
-from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT
+from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, sentences
 from .limits import ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_WORDS, GROUND_TARGET, LOOK_INVITES_MAX, OFF_LINE_MAX, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING
 from .store import NChapter, Narration, Outline
 
@@ -184,6 +184,18 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
         else:
             task = "Write ONLY the chapters listed here. Do not write the others.\n"
         vals["TASK"] = f"{task}{budgets}\nChapters to write now: {', '.join(want)}"
+        cold = next((c for c in narration.chapters if c.role == "cold_open" and c.id in rest), None) if narration else None
+        if cold:
+            for c in outline.chapters:
+                if c.id not in want:
+                    continue
+                for beat in cold.beats:
+                    shared = [fid for fid in c.facts if fid in beat.facts]
+                    quoted = ' '.join(f'"{s}"' for s in sentences(beat.text)) if shared else ''
+                    if quoted:
+                        vals["TASK"] += (f"\n- {c.id}: The cold open cites {', '.join(shared)}: {quoted} "
+                                         "Tell the cited facts in full here in new words. Share no run of four words "
+                                         "with these sentences except names, numbers and dates.")
         if ending_card:                     # worker endcard: the answer and the closing chapters only (prompts/rules_voice.md, THE ENDING CARD)
             from . import endcard
             ans, clo = endcard.answer_and_closing(outline)

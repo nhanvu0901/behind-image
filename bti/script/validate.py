@@ -393,6 +393,8 @@ _COMMON_VERBS = frozenset("""
     mean means paid put puts remain remains say says said see sees seen show shows sit sits stand stands stood
     take takes took think thinks thought tell tells told wear wears wore write writes wrote
 """.split())
+_MONTHS = frozenset("january february march april may june july august september october november december".split())
+_DATE_NUMBER = re.compile(r"\d+(?:st|nd|rd|th)?")
 
 
 def _short_reference(run: tuple[str, ...]) -> bool:
@@ -427,11 +429,18 @@ def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline 
             aliases = person.get("also")
             names.extend([person.get("name", ""), *(aliases if isinstance(aliases, list) else [])])
     exempt = {tuple(tokens(name)) for name in names if name and tokens(name)}
-    def only_names(run):
+    def only_names_and_dates(run):
         reachable = {0}
-        for i in range(len(run)):
+        for i, word in enumerate(run):
             if i in reachable:
                 reachable.update(i + len(name) for name in exempt if run[i:i + len(name)] == name)
+                if _DATE_NUMBER.fullmatch(word):
+                    reachable.add(i + 1)
+                elif word in _MONTHS and (
+                    (i > 0 and _DATE_NUMBER.fullmatch(run[i - 1]))
+                    or (i + 1 < len(run) and _DATE_NUMBER.fullmatch(run[i + 1]))
+                ):
+                    reachable.add(i + 1)
         return len(run) in reachable
 
     words = [tokens(b.text) for _, b in beats]
@@ -452,6 +461,8 @@ def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline 
             repeated_sentences = full_sentences[i] & full_sentences[j]
             if same_telling or closing_return:
                 for sentence in sorted(repeated_sentences):
+                    if only_names_and_dates(sentence):
+                        continue
                     phrase = ' '.join(sentence)
                     out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.",
                                      words=phrase, **details))
@@ -468,13 +479,12 @@ def repetition_issues(n: Narration, brief: dict | None = None, outline: Outline 
                         runs.add(tuple(words[i][a:a+k]))
             for run in sorted(runs, key=lambda x: (-len(x), x)):
                 whole_sentence = run in repeated_sentences
-                named_run = only_names(run)
-                if not whole_sentence and (named_run or _short_reference(run)):
+                if only_names_and_dates(run) or (not whole_sentence and _short_reference(run)):
                     continue
                 phrase = ' '.join(run)
                 if len(run) >= 6 or whole_sentence:
                     out.append(issue("warning", "sentence_repeated", f"Beats {b1.id} and {b2.id} repeat '{phrase}'; rewrite the later wording.", words=phrase, **details))
-                if common and len(run) >= 4 and not named_run:
+                if common and len(run) >= 4:
                     out.append(issue("warning", "return_same_words", f"Beats {b1.id} and {b2.id} cite {', '.join(common)} and repeat '{phrase}'; paraphrase the return for a new reason.", words=phrase, **details))
     return out
 
