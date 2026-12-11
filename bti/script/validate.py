@@ -795,7 +795,6 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
         for count, c, b, s in ranked[:10]:
             if count:
                 add('softener_density', c, b, s, f'{soft * 1000 / total:.1f} softeners per 1000 words; remove unnecessary hedges and state supported facts plainly.', count=count)
-    so = [(c,b,s) for c,b,s in rows if re.match(r'^\W*so\b', s, re.I)]
     # Count sentences, not occurrences, and discard quoted speech before splitting.
     spoken = (cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
               for c in n.chapters if c.role != "outro" for b in c.beats)
@@ -883,6 +882,8 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
                     if count > 3:
                         add('view_form_repeated', c, b, s, f'The opening {opening!r} occurs {count} times; rewrite this beat using another allowed form.', form=opening, count=count)
     prompt_runs = _instruction_runs()
+    previous_chapter = previous_opener = None
+    opener_run = 0
     for c,b,s in rows:
         count = voice_counts(s)[0]
         if count >= 2: add('softener_stack', c,b,s, 'Use at most one necessary softener.', count=count)
@@ -902,8 +903,16 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
                 spans.append((i, best))
         for a,z in spans:
             add('instruction_echo', c,b,s, 'Rewrite the borrowed instruction in fresh words.', found=' '.join(words[a:z]))
-        if (len(so) > 4 and (c,b,s) in so) or re.match(r'^\W*or\b', s, re.I):
-            add('opener_repeated', c,b,s, 'Vary sentence openings; do not start with Or.')
+        match = re.match(r'^\W*(and|but|so|now|or)\b', s, re.I)
+        opener = match.group(1).lower() if match else None
+        if opener and c is previous_chapter and opener == previous_opener:
+            opener_run += 1
+        else:
+            opener_run = 1
+        if opener == 'or' or opener_run == 3:
+            add('opener_repeated', c, b, s,
+                'Vary the opening when three sentences in a row in a chapter start with the same word (And, But, So or Now). Avoid starting a sentence with Or.')
+        previous_chapter, previous_opener = c, opener
     for c in n.chapters:
         if c.role == "outro":
             continue

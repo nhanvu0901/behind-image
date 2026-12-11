@@ -1,3 +1,5 @@
+import pytest
+
 from script_helpers import make_narration
 from bti.script.stats import count_words, narration_stats
 from bti.script.validate import voice_issues
@@ -16,6 +18,43 @@ def test_voice_measures_find_places_and_leave_warnings():
     assert codes <= TOLERATED["narration"]
     st = narration_stats(n)
     assert st['softeners_per_1000'] > 9 and st['ledger_words'] >= 2
+
+
+def test_five_scattered_so_openers_do_not_warn():
+    n = make_narration()
+    for beat in [b for c in n.chapters for b in c.beats][:5]:
+        beat.text = 'So the light falls on the floor. The room is still.'
+    assert not any(i['code'] == 'opener_repeated' for i in voice_issues(n))
+
+
+@pytest.mark.parametrize('opener', ['And', 'But', 'So', 'Now'])
+def test_repeated_opener_warns_once_on_the_third_sentence(opener):
+    n = make_narration()
+    c = n.chapters[0]
+    c.beats[0].text = f'{opener} the door opens. {opener.upper()} the light comes in.'
+    third = f'{opener} the room grows brighter.'
+    c.beats[1].text = f'{third} {opener} the shadows recede.'
+
+    warnings = [i for i in voice_issues(n) if i['code'] == 'opener_repeated']
+    assert [(i['chapter'], i['beat'], i['sentence']) for i in warnings] == [
+        (c.id, c.beats[1].id, third),
+    ]
+
+
+def test_repeated_opener_resets_at_a_chapter_boundary():
+    n = make_narration()
+    n.chapters[0].beats[-1].text = 'So the door opens. So the light comes in.'
+    n.chapters[1].beats[0].text = 'So the room grows brighter. So the shadows recede.'
+    assert not any(i['code'] == 'opener_repeated' for i in voice_issues(n))
+
+
+def test_or_opener_warns_on_its_sentence():
+    n = make_narration()
+    beat = n.chapters[0].beats[0]
+    sentence = 'Or the room is darker than it looks.'
+    beat.text = f'Ordinary light fills the room. {sentence}'
+    warnings = [i for i in voice_issues(n) if i['code'] == 'opener_repeated']
+    assert [(i['beat'], i['sentence']) for i in warnings] == [(beat.id, sentence)]
 
 
 def test_echo_identifies_original_sentence_and_beliefs_are_allowed():
