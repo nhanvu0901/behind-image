@@ -1170,6 +1170,24 @@ def test_key_late_saved_labels_are_planned_earlier_when_rendered(tmp_path):
     assert [lb['at'] for lb in r.labels] == pytest.approx([4.45, 4.7])
 
 
+def test_spoken_key_stays_to_the_end_of_the_shot_unless_another_key_follows(tmp_path):
+    labels = [lab("Alpha one", "A", "e", 0.5), lab("Beta two", "B", "e", 2.0)]
+    flat = np.full((H, W, 3), GREY, np.uint8)
+    stays = make_project(tmp_path, "KEY-01", {"labels": labels, "spoken_timing": True}, dur=4.0, name="stays")
+    leaves = make_project(tmp_path, "KEY-01", {"labels": labels, "spoken_timing": True, "spoken_leave": True}, dur=4.0, name="leaves")
+    assert errors(stays) == [] and errors(leaves) == []
+    assert not [issue for issue in stays.validate() if issue["code"] == "text_too_brief"]
+    assert [issue["args"]["text"] for issue in leaves.validate() if issue["code"] == "text_too_brief"] == ["Beta two"]
+    # both show the labels on a dimmed picture while they are spoken
+    assert not np.array_equal(frame(stays, 3.0), flat) and not np.array_equal(frame(leaves, 3.0), flat)
+    # after the overlay's end the spoken key stays (the default), the one followed by another key is gone
+    assert not np.array_equal(frame(stays, 6.0), flat)
+    assert np.array_equal(frame(leaves, 6.0), flat)
+    # it leaves by a fade over the last leave_s, not by a cut
+    mid = gray(frame(leaves, 4.0 - 0.25)).mean()
+    assert gray(frame(leaves, 3.0)).mean() < mid < GREY
+
+
 def test_key_outside_union_avoid_regions_and_highlight_parts(tmp_path):
     regions = dict(
         REGIONS,

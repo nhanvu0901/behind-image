@@ -848,7 +848,9 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         if view is None or not self.labels:
             return f
         tau = t - self.t0
-        leave = 1.0 if self.spoken_timing else 1.0 - seg(t, self.t1 - self.leave, self.leave)
+        # A spoken key stays to the end of the shot, unless another key follows it on the same view (`spoken_leave`).
+        stays = self.spoken_timing and not self.p.get("spoken_leave")
+        leave = 1.0 if stays else 1.0 - seg(t, self.t1 - self.leave, self.leave)
         if tau < 0 or leave <= 0:
             return f
         dim_at = self.first_at if self.spoken_timing else max(0.0, self.first_at - 0.4)

@@ -361,6 +361,8 @@ def test_joined_moments_show_crowded_labels_in_turn_instead_of_dropping_one(monk
     visual, timing, picks = _six_labelled_moments(monkeypatch)
     sb, notes = compose(visual, timing, picks, {'id': 'gae'})
     assert len(sb['shots']) == 1
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle('gae'))
+    assert not [issue for issue in issues if issue['level'] == 'error']
     shot = sb['shots'][0]
     keys = [o for o in shot['overlays'] if o['technique'] == 'KEY-01']
     assert not [n for n in notes if n.get('reason') in ('no_space', 'outside_frame')]
@@ -375,14 +377,33 @@ def test_joined_moments_show_crowded_labels_in_turn_instead_of_dropping_one(monk
         rows = key['params']['labels']
         assert len(rows) >= 2                                   # never a one-label key (device_too_little)
         start, stop = key['start']['t'], key['start']['t'] + key['dur']
+        assert shot['start']['t'] <= start < stop <= timing['duration'] + 1e-6
         for row in rows:
             assert abs(start + row['at'] - spoken[row['text']]) < 1e-3
+        leave = float(key['params'].get('leave_s', 0.5))
         if following is not None:
-            assert abs(stop - following['start']['t']) < 1e-3      # keys follow each other without overlap
+            # the key starts leaving when the next one starts and is gone leave_s later (a cross-fade, never stacked to the end)
+            assert key['params'].get('spoken_leave') is True
+            assert abs(stop - leave - following['start']['t']) < 1e-6
             last = rows[-1]
-            assert stop - (start + last['at']) - fade >= min_read_seconds(last['text']) - 1e-6
+            assert following['start']['t'] - (start + last['at']) - fade >= min_read_seconds(last['text']) - 1e-6
+        else:
+            assert not key['params'].get('spoken_leave')            # the last key stays to the end of the shot
     metrics = {m['key']: m for m in pointer_metrics(sb, visual, timing, picks)}
     assert metrics['pointers_asked_vs_drawn']['ok']
+
+
+def test_crowded_labels_are_not_split_if_the_next_key_is_too_short(monkeypatch):
+    visual, timing, picks = _six_labelled_moments(monkeypatch)
+    for moment in visual['moments'][3:]:
+        moment['say'][0]['labels'][0]['word'] = len(timing['words']) - 1
+
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle('gae'))
+    assert not [issue for issue in issues if issue['level'] == 'error']
+    keys = [ov for shot in sb['shots'] for ov in shot['overlays'] if ov['technique'] == 'KEY-01']
+    assert len(keys) == 1
+    assert not keys[0]['params'].get('spoken_leave')
 
 
 def test_crowded_labels_spoken_close_together_are_not_split(monkeypatch):

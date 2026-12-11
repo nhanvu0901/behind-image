@@ -1590,7 +1590,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         far.update(far_side)
                     return missing, outside, far
 
-                key_fade = float(bundle.param_defaults("KEY-01").get("fade_s", 0.3))
+                key_defaults = bundle.param_defaults("KEY-01")
+                key_fade = float(key_defaults.get("fade_s", 0.3))
+                key_leave = float(key_defaults.get("leave_s", 0.5))
+                key_min = bundle.spec("KEY-01")["timing"]["min_s"]
 
                 def staged_labels(camera):
                     """Labels spoken over a long view (often moments joined by C1/C3) that do not all fit at once are shown as
@@ -1605,9 +1608,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     def fit(lo, hi):
                         if (lo, hi) not in fits:
                             stop = ov_end if hi == count else at_abs[hi]
+                            rendered_stop = stop if hi == count else min(stop + key_leave, ov_end)
                             rows = [dict(row, at=round(at_abs[k] - at_abs[lo], 6)) for k, row in enumerate(labels[lo:hi], lo)]
                             fits[lo, hi] = None
-                            if hi == count or stop - at_abs[hi - 1] - key_fade + 1e-6 >= min_read_seconds(labels[hi - 1]["text"]):
+                            if rendered_stop - at_abs[lo] + 1e-6 < key_min:
+                                return None
+                            if hi == count or rendered_stop - key_leave - at_abs[hi - 1] - key_fade + 1e-6 >= min_read_seconds(labels[hi - 1]["text"]):
                                 missing_s, _, far_s = label_layout(camera, rows, at_abs[lo], stop)
                                 if not missing_s:
                                     fits[lo, hi] = (rows, at_abs[lo], stop, far_s)
@@ -1662,7 +1668,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     if not stages:
                         stages = [(labels, ov_start, ov_end, far_labels)]
                     key_dim_floor = float(bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2))
-                    for stage_rows, stage_start, stage_end, stage_far in stages:
+                    for n_stage, (stage_rows, stage_start, stage_end, stage_far) in enumerate(stages):
+                        # A key followed by another fades out over leave_s from the moment the next one starts, so its last
+                        # label keeps its reading time and the two cross over instead of stacking to the end of the shot.
+                        follows = n_stage + 1 < len(stages)
+                        if follows:
+                            stage_end = min(stage_end + key_leave, ov_end)
                         for idx in sorted(stage_far):
                             notes.append({"moment": moment["id"], "rule": "C7", "region": stage_rows[idx]["ref"], "reason": "far_side", "what": "label %s placed on far side because the near side and vertical sides had no safe space" % stage_rows[idx]["text"]})
                         overlay("KEY-01", {
@@ -1672,6 +1683,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             "highlight_parts": True,
                             "avoid_regions": avoid_list,
                             "dim_picture_to": key_dim_floor,
+                            **({"spoken_leave": True} if follows else {}),
                         }, stage_start, stage_end - stage_start, allow_short=True)
 
         intro_cards.sort(key=lambda row: row[0])
