@@ -477,7 +477,8 @@ def test_cold_open_refuses_detail_crops_and_allows_figures_or_whole(tmp_path):
         middle['show'] = {'region': name}
         errors = [i for i in validate(doc, timing, picks) if i.get('level') != 'review']
         assert [(i.get('code'), i['rule'], i['moment']) for i in errors] == [('opening_close_view', 'V9', 'm1')]
-        assert errors[0]['fix'] == 'Phần mở đầu chỉ dùng toàn tranh, cả nhóm người hoặc trọn một nhân vật; chỉ vật nhỏ bằng `point` trong khung rộng.'
+        assert errors[0]['fix'] == ('In the opening use only the whole painting, the group of people or one whole figure, '
+                                    'in a region covering at least 25% of the painting; mark a small thing with `point` inside that wider view.')
     timing['words'][5]['w'] = 'beads'
     middle.update(show={'whole': True}, say=[{'point': [{'region': 'BEADS', 'word': 5}]}])
     assert not [i for i in validate(doc, timing, picks) if i.get('level') != 'review']

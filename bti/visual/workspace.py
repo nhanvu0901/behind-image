@@ -42,9 +42,11 @@ def render_plan(text: str, style: str = "gae") -> str:
     """Fill planner limits from the same style and quality targets used by checks."""
     from bti.engine.registry import load_bundle
     from bti.scorecard.targets import load_targets
-    from .helpers import OPENING_VIEW_MIN_S
+    from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S
     cfg = load_bundle(style).style["compose"]
     values = {"OPENING_VIEW_MIN_S": OPENING_VIEW_MIN_S, "SHOT_MIN_S": cfg["shot_min_s"], "BORROWED_MIN_S": cfg["borrowed_min_s"],
+              "OPENING_REGION_MIN_PCT": round(OPENING_REGION_MIN_AREA * 100),
+              "CLOSING_REGION_MIN_PCT": round(float(cfg.get("closing_region_min_area", 0.10)) * 100),
               "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": load_targets(style)["region_repeat_max"]}
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", str(value))

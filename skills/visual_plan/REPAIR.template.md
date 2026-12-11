@@ -12,7 +12,7 @@ You wrote this visual script. Since then the program looked for the pictures you
 
 1. Read `inputs/issues.json`. Each entry names a rule, a moment and what is wrong. Read that moment and its neighbours in `out/visual.json`, and look at the regions it uses with {{CROP_CMD}} before you change anything.
 2. Repair each problem by the principles in `inputs/PLAN.md`, the same ones you wrote the script by. Change WHAT is shown, as little as the problem needs: join a moment with its neighbour, give neighbouring moments one view that holds the things of both, choose another existing region or pool picture, move or drop a mark. When no existing region frames what the moment needs, you may add one to `out/regions.json`; never change or remove a region that is there.
-3. Keep every moment that no problem names exactly as it is, unless a repair next to it forces a change. Keep `made_from`, the cast and the chosen pictures. Keep every word of the narration covered, in order, without gaps.
+3. Keep every moment that no problem names exactly as it is, unless a repair next to it forces a change. Keep `made_from`, the cast and the chosen pictures. The one change allowed in the cast is a name's second line (`sub`) or its `strip` flag, when an issue names it. Keep every word of the narration covered, in order, without gaps.
 4. Never repair by making the picture worse for the viewer: do not move to the whole painting, drop a name or take out a mark only to quiet the check when a better view exists.
 5. Write the complete script to `out/visual.json`. Run {{CHECK_CMD}}: it now checks against the regions as stored. Fix every ERROR and check again. REPORT entries do not prevent completion.
 
