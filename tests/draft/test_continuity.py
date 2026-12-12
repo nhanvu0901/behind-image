@@ -1,5 +1,6 @@
 import json
 
+from bti.draft.camera import DRIFT_MAX_PCT
 from bti.draft.compile import compile_specs
 from bti.draft.inputs import load_inputs
 from helpers import clean_spec, shot, spec
@@ -26,7 +27,9 @@ def test_repeated_region_holds_previous_stored_frame(proj):
     shots = [s for s in result.storyboard["shots"] if s.get("source") == "agent" and s.get("technique") == "CAM-05"]
     first, second = [s["params"]["camera"] for s in shots[:2]]
     assert pose(second[0]) == pose(first[-1])
-    assert pose(second[-1]) == pose(first[-1])
+    # it holds that view and only drifts: same centre, at most a gentle push
+    assert pose(second[-1])[:2] == pose(first[-1])[:2]
+    assert 1.0 <= pose(second[-1])[2] / pose(first[-1])[2] <= 1.0 + DRIFT_MAX_PCT + 1e-6
 
 
 def test_small_step_starts_at_previous_frame():
