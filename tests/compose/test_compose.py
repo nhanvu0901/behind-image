@@ -46,8 +46,9 @@ def test_intro_and_picture_caption_are_only_sourced_from_script_and_pool():
     visual["moments"][1]["show"] = {"picture": "B"}
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     assert sb["shots"][0]["overlays"][0]["params"]["text"] == "Village"
-    assert sb["shots"][0]["overlays"][0]["params"]["pop_in_s"] == 0
-    assert sb["shots"][0]["overlays"][0]["params"]["fade_out_s"] == 0
+    # name strips fade as measured (style label_strip): 0.1 s in, 0.2 s out
+    assert sb["shots"][0]["overlays"][0]["params"]["pop_in_s"] == pytest.approx(0.1)
+    assert sb["shots"][0]["overlays"][0]["params"]["fade_out_s"] == pytest.approx(0.2)
     assert sb["shots"][1]["overlays"][0]["params"]["title"] == "A river view"
     issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
     assert not [issue for issue in issues if issue["level"] == "error"]
@@ -885,6 +886,7 @@ def test_late_intro_continues_into_next_shot_with_same_subject_and_validates():
     assert o2["params"]["fade_out_s"] == 0.0
     assert o3["start"]["t"] == pytest.approx(s3["start"]["t"])
     assert o3["params"]["pop_in_s"] == 0.0
+    assert o2["params"]["pop_in_s"] == pytest.approx(0.1) and o3["params"]["fade_out_s"] == pytest.approx(0.2)
     assert o2["dur"] + o3["dur"] == pytest.approx(15.0 - 11.3, abs=1e-2)
     assert any(n["rule"] == "C4" and n["moment"] == "m2" and "continued into next shot" in n["what"] for n in notes)
     issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))

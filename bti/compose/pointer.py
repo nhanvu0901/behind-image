@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from bti.engine.viewchecks import mark_band, screen_box, visible_mark_box
-from bti.style_defaults import DEFAULT_STYLE
+from bti.style_defaults import DEFAULT_STYLE, POINTER_SHOWN_MIN_S
+
+POINTER_RAMP_MIN_S = 0.1                                       # the shortest draw, fade or dim ramp a pointer gets
+POINTER_SLOT_MIN_S = POINTER_SHOWN_MIN_S + 2 * POINTER_RAMP_MIN_S   # the shortest pointer: shown time plus a shortest ramp in and out
 
 
 def classify(box, pose, person, config):
@@ -77,3 +80,37 @@ def box_inside_box(inner: tuple[float, float, float, float], outer: tuple[float,
     """True when `inner` lies completely inside `outer`."""
     return (float(outer[0]) - 1e-6 <= float(inner[0]) and float(inner[2]) <= float(outer[2]) + 1e-6
             and float(outer[1]) - 1e-6 <= float(inner[1]) and float(inner[3]) <= float(outer[3]) + 1e-6)
+
+
+def ring_times(dur: float, def_draw: float, def_fade: float, *, keep_min: bool) -> tuple[float, float, float]:
+    """(draw_s, fade_s, hold_s) of an AN-01 ring lasting `dur`: the hold keeps `POINTER_SHOWN_MIN_S` when `keep_min` and the
+    duration allows it, the draw and fade shrinking (never under `POINTER_RAMP_MIN_S`) to make room."""
+    lo = POINTER_RAMP_MIN_S
+    if keep_min and dur >= POINTER_SLOT_MIN_S - 1e-9:
+        budget = dur - POINTER_SHOWN_MIN_S
+        if budget >= def_draw + def_fade - 1e-9:
+            draw = round(def_draw, 3)
+            fade = round(def_fade, 3)
+        else:
+            scale = max(1e-6, def_draw + def_fade)
+            draw = round(max(lo, min(def_draw, budget * def_draw / scale)), 3)
+            if draw + lo > budget + 1e-9:
+                draw = round(max(lo, budget - lo), 3)
+            fade = round(max(lo, budget - draw), 3)
+        hold = round(max(0.0, min(20.0, dur - draw - fade)), 3)
+        return draw, fade, hold
+    draw = round(max(lo, min(def_draw, dur / 3.0)), 3)
+    fade = round(max(lo, min(def_fade, dur / 3.0)), 3)
+    hold = round(max(0.0, min(20.0, dur - draw - fade)), 3)
+    return draw, fade, hold
+
+
+def dim_ramp(dur: float, *, short: bool) -> float:
+    """Ramp in (and out) of an X-HI-01 dim lasting `dur`: what is left of it after the shown time, split in two, at most
+    0.5 s; a short sequenced list step takes a quarter of its time."""
+    return round(max(POINTER_RAMP_MIN_S, min(0.5, dur / 4 if short else (dur - POINTER_SHOWN_MIN_S) / 2)), 3)
+
+
+def clamp_dim_ramp(ramp: float, dur: float) -> float:
+    """A dim's ramp once its overlay is cut to `dur`: at most a quarter of it, never under `POINTER_RAMP_MIN_S`."""
+    return round(max(POINTER_RAMP_MIN_S, min(float(ramp), dur * 0.25)), 3)
