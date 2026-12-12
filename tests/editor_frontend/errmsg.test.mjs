@@ -90,7 +90,8 @@ test('every code the server can raise has a Vietnamese sentence', () => {
     /* worker fixscript */ 'source_author_named', 'source_talk', 'fact_for_owner', 'outline_note',
     /* worker saytwice */ 'fact_in_too_many_chapters', 'fact_said_too_often', 'return_same_words', 'sentence_repeated',
     /* worker voiceplain */ 'attribution_phrase',
-    /* worker stalechap */ 'chapter_not_in_outline'];
+    /* worker stalechap */ 'chapter_not_in_outline',
+    /* fix 4-B */ 'chapter_title_shrunk', 'chapter_title_dropped'];
   for (const code of codes) { const t = issueText({ code, message: 'x', chapter: 'c01', fact: 'f01', beat: 'b1' }); assert.ok(!t.generic, code); assert.ok(isVietnamese(t.text) || /\d|c01|f01|b1/.test(t.text), code); }
 });
 test('failed model jobs', () => {

@@ -246,3 +246,17 @@ def test_outline_ignores_names_titles_and_stop_words(shared, painting):
 
     outline = Outline(facts=[Fact("f01", f"First {shared} walked left."), Fact("f02", f"Then {shared} came back.")])
     assert "facts_overlap" not in codes(validate.validate_outline(outline, {"painting": painting}))
+
+
+def test_a_chapter_title_too_long_for_the_card_is_warned_shrunk_or_dropped():
+    """Fix 4-B: only the length is judged. A title that the chapter mark shrinks is tolerated; one it cannot draw at all is its own code."""
+    o = make_outline()
+    assert not [i for i in validate.validate_outline(o) if i["code"].startswith("chapter_title_")]
+    o.chapters[1].title = "THE MERCHANT WHO WANTED TO BE SEEN BY THE WHOLE OF BRUGES AND BEYOND"
+    got = [i for i in validate.validate_outline(o) if i["code"].startswith("chapter_title_")]
+    assert [(i["code"], i["level"], i["chapter"]) for i in got] == [("chapter_title_shrunk", "warning", "c02")]
+    o.chapters[1].title = "WORD " * 40
+    got = [i for i in validate.validate_outline(o) if i["code"].startswith("chapter_title_")]
+    assert [i["code"] for i in got] == ["chapter_title_dropped"]
+    o.chapters[0].title = "WORD " * 40                    # a chapter without a card shows no title on screen: not judged
+    assert [i["chapter"] for i in validate.validate_outline(o) if i["code"].startswith("chapter_title_")] == ["c02"]

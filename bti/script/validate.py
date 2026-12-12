@@ -182,6 +182,22 @@ def _fact_overlaps(outline: Outline, painting: dict):
             yield first, second, " ".join(best)
 
 
+def _chapter_title_fit(c, number: int) -> list[dict]:
+    """A warning when the title of a chapter with a card does not fit the chapter mark at its type size (fix 4-B). Only the length is
+    judged, never the meaning: the engine shrinks a line that is too wide and drops one that does not fit even when shrunk."""
+    from ..identity import markfit
+    if not markfit.font_available():
+        return []
+    fit = markfit.title_fit(c.title, number)
+    if fit == markfit.FULL:
+        return []
+    if fit == markfit.SHRUNK:
+        return [issue("warning", "chapter_title_shrunk", f"The title of chapter {c.id} is too long for one line of the chapter card at its type "
+                      "size, so the card shows it smaller than the other titles; use fewer words.", chapter=c.id, chars=len(c.title.strip()))]
+    return [issue("warning", "chapter_title_dropped", f"The title of chapter {c.id} is too long for the chapter card even when shrunk, so the "
+                  "card shows no title; use fewer words.", chapter=c.id, chars=len(c.title.strip()))]
+
+
 def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = None) -> list[dict]:
     """`card` (worker endcard): the painting's ending card current for these sources (bti/script/endcard.py), for the warning `closing_on_do_not_use`."""
     out: list[dict] = []
@@ -228,13 +244,16 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
             c = other[0][1]
             if c.role != "closing":
                 out.append(issue("error", "ground_fact_late", f"Fact {fid} appears in the cold open and only returns late in {c.id}; tell it in the ground.", fact=fid, chapter=c.id))
-    seen = set()
+    seen, card_number = set(), 0
     for c in o.chapters:
+        card_number += 1 if c.card else 0
         if not c.id or c.id in seen:
             out.append(issue("error", "duplicate_chapter", f"Chapter id {c.id!r} is empty or used twice.", chapter=c.id))
         seen.add(c.id)
         if not c.title.strip():
             out.append(issue("error", "chapter_no_title", f"Chapter {c.id} has no title.", chapter=c.id))
+        elif c.card:
+            out.extend(_chapter_title_fit(c, card_number))
         if c.word_budget <= 0:
             out.append(issue("error", "chapter_no_budget", f"Chapter {c.id} has no word budget.", chapter=c.id))
     fids = [f.id for f in o.facts]
