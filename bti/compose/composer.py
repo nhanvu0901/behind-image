@@ -2036,7 +2036,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if p["form"] == "ring":
                     defaults = bundle.param_defaults("AN-01")
                     draw, fade, hold = _ring_times_for_dur(dur, float(defaults["draw_s"]), float(defaults["fade_s"]), POINTER_SHOWN_MIN_S, keep_min=len(step) > 1 or not p["list_short"])
-                    made = overlay("AN-01", {"at": p["region"], "radius": p["radius"], "color": "#ffffff", "draw_s": draw, "fade_s": fade, "hold_s": hold}, at, dur)
+                    made = overlay("AN-01", {"at": p["region"], "radius": p["radius"], "draw_s": draw, "fade_s": fade, "hold_s": hold}, at, dur)
                 else:
                     rin = round(max(0.1, min(0.5, (dur - POINTER_SHOWN_MIN_S) / 2 if not p["list_short"] else dur / 4)), 3)
                     rout = rin
