@@ -349,6 +349,11 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
         out.append(issue("warning", "outline_short", f"The chapter budgets add up to {o.budget_total} words, below the usual minimum of about 900.", words=o.budget_total))
     for i, note in enumerate(o.notes, 1):
         out.append(issue("warning", "outline_note", f"Note for the owner: {note}", note=i))
+    for i, item in enumerate(o.left_out, 1):               # fix 7-A: shown beside the notes; info, so it is not a problem and never stops a run
+        src = f" ({', '.join(item['sources'])})" if item.get("sources") else ""
+        why = f": {item['reason']}" if item.get("reason") else ""
+        out.append(issue("info", "outline_left_out", f"Left out: {item['thing']}{src}{why}", left_out=i, thing=item["thing"],
+                         sources=list(item.get("sources") or []), reason=item.get("reason") or ""))
     if card:
         from .endcard import outline_issues
         out.extend(outline_issues(o, card))

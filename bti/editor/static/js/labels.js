@@ -869,7 +869,7 @@ export const PICKS_PAGE_LABELS = {
 /* worker fixscript: the labels of the new checks of the script step */
 export const CODE_FIXSCRIPT = {
   source_author_named: 'Lời dẫn nêu tên tác giả sách nguồn', source_talk: 'Lời dẫn nói về chính các nguồn',
-  fact_for_owner: 'Dữ kiện có lời nhắn cho người duyệt', outline_note: 'Ghi chú của mô hình cho bạn',
+  fact_for_owner: 'Dữ kiện có lời nhắn cho người duyệt', outline_note: 'Ghi chú của mô hình cho bạn', outline_left_out: 'Chi tiết dàn ý bỏ qua',
 };
 Object.assign(CODE, CODE_FIXSCRIPT);
 

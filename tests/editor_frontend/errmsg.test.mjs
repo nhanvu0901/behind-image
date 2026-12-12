@@ -91,8 +91,14 @@ test('every code the server can raise has a Vietnamese sentence', () => {
     /* worker saytwice */ 'fact_in_too_many_chapters', 'fact_said_too_often', 'return_same_words', 'sentence_repeated',
     /* worker voiceplain */ 'attribution_phrase',
     /* worker stalechap */ 'chapter_not_in_outline',
-    /* fix 4-B */ 'chapter_title_shrunk', 'chapter_title_dropped'];
+    /* fix 4-B */ 'chapter_title_shrunk', 'chapter_title_dropped',
+    /* fix 7-A */ 'outline_left_out'];
   for (const code of codes) { const t = issueText({ code, message: 'x', chapter: 'c01', fact: 'f01', beat: 'b1' }); assert.ok(!t.generic, code); assert.ok(isVietnamese(t.text) || /\d|c01|f01|b1/.test(t.text), code); }
+});
+test('a LEFT OUT line of the outline reads in Vietnamese with the thing, its sources and the reason (fix 7-A)', () => {
+  const t = issueText({ level: 'info', code: 'outline_left_out', left_out: 1, thing: 'the carved figures on the bench', sources: ['HOD-11'], reason: 'a third detail.', message: 'Left out: x' }).text;
+  assert.match(t, /^Dàn ý bỏ qua: the carved figures on the bench \(HOD-11\)\. Lý do: a third detail\. Nếu muốn giữ/);
+  assert.match(issueText({ level: 'info', code: 'outline_left_out', thing: 'the brush', message: 'Left out: the brush' }).text, /^Dàn ý bỏ qua: the brush\. Nếu muốn giữ/);
 });
 test('failed model jobs', () => {
   assert.match(jobErrorText({ error_kind: 'timeout', error: 'no answer within 300 seconds' }).text, /không trả lời kịp/);

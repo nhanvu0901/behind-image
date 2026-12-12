@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from .stats import count_words
 from .. import textfold
-from .store import (CERTAINTY, CHAPTER_ID_SRC, FACT_MARKS, MAX_NOTE_CHARS, MAX_NOTES, ROLES, Beat, Fact, Hook, NChapter, Narration, OChapter, Outline, doc_problem,
+from .store import (CERTAINTY, CHAPTER_ID_SRC, FACT_MARKS, MAX_LEFT_OUT, MAX_LEFT_OUT_CHARS, MAX_NOTE_CHARS, MAX_NOTES, ROLES, Beat, Fact, Hook, NChapter, Narration, OChapter, Outline, doc_problem,
                     now_iso)
 
 FINAL_RE = re.compile(r"^(?:_|[^\w\n])*FINAL\s+SCRIPT(?:_|[^\w\n])*$", re.I | re.M)       # never across lines: [\W_] used to eat the newlines
@@ -401,6 +401,26 @@ def _parse_fact_line(line: str, fallback_id: str, res: ParseResult, known_paras:
     return Fact(fid, claim, sources, cert or "likely", conflict, mark)
 
 
+LEFT_OUT_RE = re.compile(r"^(?:[-*•]\s*)?left[\s-]*out\s*:\s*(\S.*)$", re.I)
+
+
+def _left_out_item(rest: str) -> dict | None:
+    """'the carved figures on the bench | HOD-11 | a third detail in a chapter that holds two' -> {"thing", "sources", "reason"}.
+    The parts are the thing, the paragraph ids and the reason; a line with fewer parts keeps what it has (ids found anywhere in a short line are kept)."""
+    parts = [p.strip() for p in rest.split("|")]
+    thing = parts[0] if parts else ""
+    if not thing:
+        return None
+    if len(parts) >= 3:
+        sources, reason = PARA_ID_RE.findall(parts[1]), " | ".join(parts[2:])
+    elif len(parts) == 2:
+        ids = PARA_ID_RE.findall(parts[1])
+        sources, reason = (ids, "") if ids and not PARA_ID_RE.sub("", parts[1]).strip(" ,;") else ([], parts[1])
+    else:
+        sources, reason = [], ""
+    return {"thing": thing[:MAX_LEFT_OUT_CHARS], "sources": sources, "reason": reason.strip()[:MAX_LEFT_OUT_CHARS]}
+
+
 def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = None) -> ParseResult:
     res = ParseResult(False)
     if not text or not text.strip():
@@ -409,6 +429,7 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
     body = _after_marker(text, OUTLINE_RE)
     thesis, hooks, hook_choice, facts, chapters = "", [], None, [], []
     notes: list[str] = []
+    left_out: list[dict] = []
     section, cur, last_key = None, None, None
     fact_n = 0
 
@@ -451,6 +472,13 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
         m = re.match(r"^(?:[-*•]\s*)?(?:owner\s+)?notes?\s*:\s*(\S.*)$", low)           # a remark of the model to the owner: kept apart, never part of a fact, a purpose or the narration
         if m:
             notes.append(line.split(":", 1)[1].strip()[:MAX_NOTE_CHARS])
+            last_key = None
+            continue
+        m = LEFT_OUT_RE.match(line)                    # fix 7-A: a visible thing the outline does not tell, for the owner; never a fact, a SHOW item or narration
+        if m:
+            item = _left_out_item(m.group(1))
+            if item:
+                left_out.append(item)
             last_key = None
             continue
         if section == "hooks":
@@ -540,6 +568,7 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
         hook_choice = hook_choice.lower()
     o = Outline(thesis, hooks, hook_choice, chapters, facts, sum(c.word_budget for c in chapters), {"kind": "paste", "model": "", "created_at": now_iso()})
     o.notes = notes[:MAX_NOTES]
+    o.left_out = left_out[:MAX_LEFT_OUT]
     bad = doc_problem("outline", o.to_dict())            # ids, roles and flags the page would refuse are refused here too
     if bad:
         return _fail(res, f"The outline produced a document that cannot be stored ({bad}).", body, "The outline could not be read.")

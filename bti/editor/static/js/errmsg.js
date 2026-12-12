@@ -679,6 +679,7 @@ export const FIXSCRIPT_ISSUES = {
   source_talk: (i) => `Dòng ${w(i.beat)} nói về chính các sách hoặc đoạn nguồn${Array.isArray(i.found) && i.found.length ? ' ("' + i.found.join('", "') + '")' : ''}, hoặc có lời nhắn dành cho chủ kênh. Lời dẫn không nói về nguồn: hãy kể thành hai cách đọc cùng một vật.`,
   fact_for_owner: (i) => `Dữ kiện ${w(i.fact)} có lời nhắn hoặc lời dặn dành cho người duyệt${Array.isArray(i.found) && i.found.length ? ' ("' + i.found.join('", "') + '")' : ''}. Lời dẫn được viết từ dữ kiện nên có thể đọc to nó: hãy xóa câu ấy khỏi dữ kiện.`,
   outline_note: (i, r) => `Ghi chú của mô hình cho bạn: ${String(r || '').replace(/^Note for the owner:\s*/i, '')}`,
+  outline_left_out: (i) => `Dàn ý bỏ qua: ${w(i.thing)}${Array.isArray(i.sources) && i.sources.length ? ' (' + i.sources.join(', ') + ')' : ''}${i.reason ? '. Lý do: ' + String(i.reason).replace(/[.\s]+$/, '') : ''}. Nếu muốn giữ, hãy ghi vào ghi chú cho mô hình rồi tạo lại dàn ý.`,
 };
 Object.assign(BUILD, FIXSCRIPT_ISSUES);
 

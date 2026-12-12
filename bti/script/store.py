@@ -35,6 +35,8 @@ FACT_ID_RE = re.compile(r"f\d{1,8}")
 HOOK_ID_RE = re.compile(r"h\d{1,6}")
 MAX_NOTES = 5                       # remarks to the owner an outline keeps (the prompt asks for at most three)
 MAX_NOTE_CHARS = 600
+MAX_LEFT_OUT = 8                    # LEFT OUT lines an outline keeps (fix 7-A; the prompt asks for at most six)
+MAX_LEFT_OUT_CHARS = 300            # each part of a LEFT OUT line
 
 
 # ---------------------------------------------------------------- locks
@@ -307,6 +309,9 @@ class Outline:
     # remarks of the model to the OWNER (the `NOTE:` lines of the outline layout): something that is not a fact or a conflict, such as a source that looks
     # wrong. They are shown in the checks of the page, and the narration never sees them. Absent from the file (and from the revision) when there are none.
     notes: list[str] = field(default_factory=list)
+    # things a viewer can see on the picture that the sources explain and no chapter tells (the `LEFT OUT:` lines of the outline layout, fix 7-A):
+    # {"thing", "sources", "reason"}. For the owner only, shown beside the notes; never given to the narration. Absent from the file when there are none.
+    left_out: list[dict] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Outline":
@@ -333,6 +338,7 @@ class Outline:
         o = cls(_str(d.get("thesis")), hooks, d.get("hook_choice") or None, chapters, facts,
                 _int(d.get("target_words"), sum(c.word_budget for c in chapters)), _source(d.get("source")), _approval(d.get("approval")))
         o.notes = _strs(d.get("notes"))[:MAX_NOTES]
+        o.left_out = left_out_items(d.get("left_out"))
         c = d.get("counters") if isinstance(d.get("counters"), dict) else {}
         o.counters = {"chapter": max(_int(c.get("chapter")), max([_numeric_tail(x.id) for x in chapters], default=0)),
                       "fact": max(_int(c.get("fact")), max([_numeric_tail(x.id) for x in facts], default=0))}
@@ -342,6 +348,8 @@ class Outline:
         d = self._to_dict()
         if self.notes:                      # only when there are some: an outline without notes keeps the revision (and the approval) it always had
             d["notes"] = self.notes
+        if self.left_out:                   # the same for the LEFT OUT lines (fix 7-A)
+            d["left_out"] = self.left_out
         return d
 
     def _to_dict(self) -> dict:
@@ -511,6 +519,19 @@ def chapter_diff(n: "Narration | None", o: "Outline | None") -> dict:
 
 
 # ---------------------------------------------------------------- shape check of a document sent by a client
+def left_out_items(v: Any) -> list[dict]:
+    """The LEFT OUT items of a stored outline, cleaned: each {"thing", "sources", "reason"} with a non-empty thing, at most MAX_LEFT_OUT."""
+    out = []
+    for x in v if isinstance(v, list) else []:
+        if not isinstance(x, dict):
+            continue
+        thing = _str(x.get("thing")).strip()[:MAX_LEFT_OUT_CHARS]
+        if thing:
+            out.append({"thing": thing, "sources": [s.strip() for s in _strs(x.get("sources")) if s.strip()],
+                        "reason": _str(x.get("reason")).strip()[:MAX_LEFT_OUT_CHARS]})
+    return out[:MAX_LEFT_OUT]
+
+
 def _is_str_list(v) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
@@ -618,6 +639,17 @@ def doc_problem(kind: str, d) -> str | None:
             return f"{name}.hook_choice must be a string or null"
         if "notes" in d and not (_is_str_list(d["notes"]) and len(d["notes"]) <= MAX_NOTES):
             return f"{name}.notes must be a list of at most {MAX_NOTES} strings"
+        if "left_out" in d:
+            lo = d["left_out"]
+            if not (isinstance(lo, list) and len(lo) <= MAX_LEFT_OUT and all(isinstance(x, dict) for x in lo)):
+                return f"{name}.left_out must be a list of at most {MAX_LEFT_OUT} objects"
+            for i, x in enumerate(lo):
+                if not isinstance(x.get("thing"), str) or not x["thing"].strip():
+                    return f"{name}.left_out[{i}].thing must be a non-empty string"
+                if "reason" in x and not isinstance(x["reason"], str):
+                    return f"{name}.left_out[{i}].reason must be a string"
+                if "sources" in x and not _is_str_list(x["sources"]):
+                    return f"{name}.left_out[{i}].sources must be a list of strings"
     else:
         for k in ("project", "title", "language"):
             if k in d and d[k] is not None and not isinstance(d[k], str):

@@ -377,3 +377,18 @@ def test_selected_api_agent_reports_missing_key_before_a_script_job(c, monkeypat
     r = c.post(P + "/outline/generate", json={})
     assert r.status_code == 409 and r.json()["code"] == "claude_api_key_missing"
     assert c.get(P + "/script/jobs").json() == []
+
+
+# ------------------------------------------------------------------------------------------------------------ fix 7-A: LEFT OUT lines
+def test_left_out_lines_are_kept_shown_and_never_given_to_the_narrator(c):
+    text = OUTLINE_WITH_NOTE.replace("TARGET WORDS: 200", "LEFT OUT: the carved figures on the bench | PAY-02 | a third detail in a chapter that holds two\nTARGET WORDS: 200")
+    o = c.post(P + "/outline/import", json={"text": text}).json()
+    assert o["outline"]["left_out"] == [{"thing": "the carved figures on the bench", "sources": ["PAY-02"], "reason": "a third detail in a chapter that holds two"}]
+    assert o["outline"]["notes"] == ["Paragraph PAY-02 seems to describe another painting."]
+    got = {i["code"]: i for i in o["issues"]}
+    assert got["outline_left_out"]["level"] == "info" and got["outline_left_out"]["thing"] == "the carved figures on the bench"
+    saved = c.put(P + "/outline", json={"outline": {**o["outline"], "thesis": "T2"}, "base_rev": o["rev"]}).json()      # a save from the page keeps them
+    assert saved["outline"]["left_out"] == o["outline"]["left_out"]
+    assert c.post(P + "/outline/approve", json={"rev": saved["rev"]}).status_code == 200
+    t = c.get(P + "/prompt", params={"phase": "script"}).text
+    assert "carved figures" not in t
