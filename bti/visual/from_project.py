@@ -152,11 +152,31 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
                 rows = params.get("rows") or []
                 if not rows:
                     notes.append(f"{shot.get('id')}: number overlay has no rows")
+                good = []
                 for row in rows:
                     if isinstance(row, dict) and row.get("value") is not None and str(row["value"]) and row.get("label"):
-                        say.append({"number": {"text": str(row["value"]), "of": str(row["label"])}})
+                        good.append(row)
                     else:
                         notes.append(f"{shot.get('id')}: number row lacks a value or label")
+                if len(good) == 1:
+                    say.append({"number": {"text": str(good[0]["value"]), "of": str(good[0]["label"])}})
+                elif len(good) >= 2:
+                    # Several rows compare numbers: one intent, each row on its own spoken word.
+                    starts_s = [w["s"] for w in tm.words]
+                    base_s = tm.words[at]["s"] if at is not None and at < len(tm.words) else None
+                    converted = []
+                    for row in good[:3]:
+                        word = at
+                        offset = row.get("at")
+                        if base_s is not None and isinstance(offset, (int, float)) and not isinstance(offset, bool):
+                            word = max(w0, min(w1 - 1, bisect.bisect_left(starts_s, base_s + offset)))
+                        item = {"text": str(row["value"]), "of": str(row["label"])}
+                        if word is not None:
+                            item["word"] = word
+                        converted.append(item)
+                    if len(good) > 3:
+                        notes.append(f"{shot.get('id')}: number has more than three rows; kept the first three")
+                    say.append({"number": {"rows": converted}})
             elif typ in ("MAP-01", "LAY-01"):
                 notes.append(f"{shot.get('id')}: {typ} overlay has no corresponding INTENT in the contract")
         camera = (shot.get("params") or {}).get("camera") or []

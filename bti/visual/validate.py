@@ -10,7 +10,7 @@ from bti import textfold
 from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, moment_words, opening_bridge_start, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
+from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, moment_words, number_rows, opening_bridge_start, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
 from .schema import VALIDATOR
 
 SUBTITLE_MAX_WORDS = 8
@@ -563,6 +563,12 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                             args={"moment": mid, "region": label["region"], "text": label["text"], "words": word_count, "max_words": label_max_words},
                             fix=f"Shorten label {label['text']!r} on {mid} ({label['region']}) to the part's own name in at most {label_max_words} words.",
                         )
+            if "number" in intent:
+                row_words = [row["word"] for row in number_rows(intent["number"]) if "word" in row]
+                if any(not valid or not w0 <= word < w1 for word in row_words):
+                    issue("V12", mid, f"{mid}: put each number row's word inside the moment.")
+                elif row_words != sorted(row_words):
+                    issue("V12", mid, f"{mid}: order the number rows as the voice says them (each number row on its word).")
             for text in texts:
                 evidence = narration + " " + fact_claims + " " + " ".join(str(value) for a in assets.values() for key, value in a.items() if key in ("caption", "title", "description"))
                 if forbidden_text(text):

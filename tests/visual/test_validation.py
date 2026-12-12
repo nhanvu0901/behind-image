@@ -704,3 +704,21 @@ def test_explainer_kinds_reads_dates_relations_and_compared_numbers():
     assert explainer_kinds({'show': {'relations': {}}, 'say': []}) == ['family tree']
     assert explainer_kinds({'show': {'whole': True}, 'say': [{'number': {'text': '3', 'of': 'x'}}]}) == []
     assert explainer_kinds({'show': {'whole': True}, 'say': [{'number': {'rows': [{}, {}]}}]}) == ['comparison of numbers']
+
+
+def test_number_rows_each_need_a_word_inside_the_moment():
+    from bti.visual.helpers import number_rows
+    assert number_rows({"text": "6", "of": "painted"}) == [{"text": "6", "of": "painted"}]
+    doc = valid()
+    doc["moments"][0]["say"] = [{"number": {"rows": [{"text": "6", "of": "rivers", "word": 1},
+                                                       {"text": "2", "of": "towns", "word": 3}]}}]
+    rows_issue = lambda d: [i for i in validate(d, timing()) if "number row" in i["message"]]
+    assert not [i for i in validate(doc, timing()) if i["rule"] == "shape"]
+    assert not rows_issue(doc)
+    doc["moments"][0]["say"][0]["number"]["rows"][1]["word"] = 9
+    assert rows_issue(doc)
+    doc["moments"][0]["say"][0]["number"]["rows"] = [{"text": "6", "of": "rivers", "word": 3},
+                                                      {"text": "2", "of": "towns", "word": 1}]
+    assert rows_issue(doc)
+    doc["moments"][0]["say"][0]["number"]["rows"] = [{"text": "6", "of": "rivers"}]
+    assert [i for i in validate(doc, timing()) if i["rule"] == "shape"]

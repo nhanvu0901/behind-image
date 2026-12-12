@@ -1151,3 +1151,19 @@ def test_outro_keeps_the_closing_view_without_new_overlays():
     assert keys[-1]["at"]["rel"] < 1
     assert start + keys[-1]["at"]["rel"] * (end - start) == pytest.approx(timing["words"][outro["w0"]]["s"], abs=.001)
     assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
+
+
+def test_compared_numbers_make_one_overlay_with_each_row_on_its_word():
+    visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
+    w1 = visual["moments"][0]["w1"]
+    visual["moments"][0]["say"] = [{"number": {"rows": [{"text": "12", "of": "houses", "word": 0},
+                                                         {"text": "3", "of": "boats", "word": w1 - 1}]}}]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    overlays = [ov for ov in sb["shots"][0]["overlays"] if ov["technique"] == "NUM-01"]
+    assert len(overlays) == 1
+    rows = overlays[0]["params"]["rows"]
+    assert [row["value"] for row in rows] == ["12", "3"]
+    assert rows[1]["at"] >= rows[0]["at"] + 1.2 - 1e-9
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"]

@@ -157,6 +157,20 @@ def visible_pair_parts(pair: list[dict], wanted: dict[str, dict]) -> list[tuple[
     return pictures or parts[:1]
 
 
+NUMBER_ROWS_MIN_S = 5.0     # a number that compares 2 to 3 values stays at least this long (NUM-01: 5 to 9 s for two rows)
+NUMBER_ROW_GAP_S = 1.2      # the next row never starts before the marks of the one before have run out (1.1 s)
+NUMBER_LAST_ROW_S = 2.5     # the last row stays readable at least this long before the overlay ends
+
+
+def number_rows(data: dict) -> list[dict]:
+    """The rows of a `number` intent: one row (`text`, `of`), or the 2 to 3 compared rows, each with its word."""
+    if not isinstance(data, dict):
+        return []
+    if isinstance(data.get("rows"), list):
+        return [r for r in data["rows"] if isinstance(r, dict)]
+    return [{"text": data.get("text", ""), "of": data.get("of", "")}]
+
+
 OPENING_VIEW_MIN_S = 5.0
 OPENING_REGION_MIN_AREA = 1 / 4  # A figure or group in a crowded painting may cover only a quarter of the image.
 # One whole part of the work (a panel of a triptych, one bank of a river) may be narrow but runs most of the height or width.

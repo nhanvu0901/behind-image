@@ -35,7 +35,8 @@ from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
 from bti.engine.vfx import H, W, layout_label_strip
 from bti.visual.helpers import (
-    borrowed_show, closing_lines, lines_in_role, opening_bridge_start, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
+    NUMBER_LAST_ROW_S, NUMBER_ROW_GAP_S, NUMBER_ROWS_MIN_S, borrowed_show, closing_lines, lines_in_role, number_rows,
+    opening_bridge_start, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
     thing_shown, timing_with_chapter_roles, visible_pair_parts,
 )
 from bti.visual.views import (
@@ -474,7 +475,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         "start": words[m["w0"]]["s"], "orig_start": words[m["w0"]]["s"],
                         "sentence_start": words[sentence_start]["s"], "sentence_end": words[sentence_end - 1]["e"],
                         "intro_start": intro_start, "intro_end": intro_end,
-                        "min_duration": config["device_min_s"] if any("read" in it or "number" in it for it in m.get("say", [])) else config["shot_min_s"]})
+                        "min_duration": (max(config["device_min_s"], NUMBER_ROWS_MIN_S)
+                                         if any(len(number_rows(it.get("number"))) >= 2 for it in m.get("say", []))
+                                         else config["device_min_s"] if any("read" in it or "number" in it for it in m.get("say", []))
+                                         else config["shot_min_s"])})
     if entries:
         entries[0]["start"] = opening["dur"] if opening else 0.0
     normalized = normalize_timing(timing)
@@ -1486,9 +1490,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     raw_labels.extend((row, item["id"]) for row in intent["labels"])
                 elif "number" in intent:
                     data = intent["number"]
-                    if len(data["text"]) > 16 or len(data["of"]) > 60:
+                    rows = number_rows(data)
+                    if any(len(r["text"]) > 16 or len(r["of"]) > 60 for r in rows):
                         notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: text exceeds the engine limit"})
                         continue
+                    # Each compared row comes on the word that states it, never sooner than the marks of the row before have run out.
+                    num_rows, row_at = [], 0.0
+                    for r in rows:
+                        wi = r.get("word")
+                        at = float(words[wi]["s"]) - start if isinstance(wi, int) and 0 <= wi < len(words) else 0.0
+                        at = max(0.0, at, row_at + NUMBER_ROW_GAP_S if num_rows else 0.0)
+                        at = min(at, max(0.0, end - start - NUMBER_LAST_ROW_S))
+                        num_rows.append({"value": r["text"], "label": r["of"], "units": "", "count": 0, "at": round(at, 3)})
+                        row_at = at
+                    if len(num_rows) >= 2:
+                        notes.append({"moment": item["id"], "rule": "C7", "what": "number compares %d rows, each on its word" % len(num_rows)})
                     if key == main and tid not in ("LAY-01", "MAP-01"):
                         main_regs_num = assets[main].get("regions", {})
                         num_reg = item["show"].get("region") if isinstance(item.get("show"), dict) else None
@@ -1509,12 +1525,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: counted region %s cannot be shown legibly" % num_reg})
                             continue
                         align_num = "left" if left_a >= right_a else "right"
-                        made_num = overlay("NUM-01", {"rows": [{"value": data["text"], "label": data["of"], "units": "", "count": 0, "at": 0}],
+                        made_num = overlay("NUM-01", {"rows": num_rows,
                                                       "caption": "", "source": "", "align": align_num, "highlight_regions": [num_reg]}, start, end - start)
                         if made_num:
                             notes.append({"moment": item["id"], "rule": "C7", "what": "number keeps counted region %s bright and sits outside it (%s)" % (num_reg, align_num)})
                     else:
-                        overlay("NUM-01", {"rows": [{"value": data["text"], "label": data["of"], "units": "", "count": 0, "at": 0}],
+                        overlay("NUM-01", {"rows": num_rows,
                                            "caption": "", "source": ""}, start, end - start)
                 else:
                     notes.append({"moment": item["id"], "rule": "C7", "what": "intent omitted because this picture cannot show it"})

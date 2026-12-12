@@ -62,3 +62,17 @@ def test_unconvertible_number_overlay_is_reported():
     doc, _ = convert(storyboard, timing, picks, "n", "t", notes)
     assert any("number" in note for note in notes)
     assert "kiểm tra" in doc["moments"][0]["why"]
+
+
+def test_number_overlay_with_rows_becomes_one_compared_number():
+    words = ["Six", "were", "painted", "and", "two", "survive", "today", "now."]
+    timing = {"duration": 8, "words": [{"w": w, "s": i, "e": i + .8} for i, w in enumerate(words)],
+              "beats": [{"id": "b1", "w0": 0, "w1": 8}]}
+    picks = {"main_asset": "A", "assets": {"A": {}}, "beats": {}}
+    rows = [{"value": "6", "label": "painted", "at": 0}, {"value": "2", "label": "survive", "at": 4}]
+    storyboard = {"shots": [{"id": "s1", "start": {"w": 0}, "technique": "CAM-01",
+                              "slots": {"image": {"asset": "A", "region": "R"}},
+                              "overlays": [{"technique": "NUM-01", "start": {"w": 0}, "params": {"rows": rows}}]}]}
+    doc, _ = convert(storyboard, timing, picks, "n", "t")
+    assert doc["moments"][0]["say"] == [{"number": {"rows": [{"text": "6", "of": "painted", "word": 0},
+                                                              {"text": "2", "of": "survive", "word": 4}]}}]

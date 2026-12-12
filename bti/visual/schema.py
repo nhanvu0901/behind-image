@@ -22,7 +22,9 @@ LABEL = obj({"region": STR, "text": STR})
 KEY_LABEL = obj({"region": STR, "text": STR, "word": INDEX}, ["region", "text"])
 INTENT = {"oneOf": [obj({"intro": STR, "word": INDEX}), obj({"point": array(POINT, 1)}),
                     obj({"read": LABEL}), obj({"labels": array(KEY_LABEL, 1)}),
-                    obj({"number": obj({"text": STR, "of": STR})})]}
+                    obj({"number": {"oneOf": [obj({"text": STR, "of": STR}),
+                                              # 2 to 3 values the sentence compares, each shown on the word that states it
+                                              obj({"rows": array(obj({"text": STR, "of": STR, "word": INDEX}), 2) | {"maxItems": 3}})]}})]}
 CAST = obj({"id": STR, "kind": {"enum": ["person", "place", "work", "thing", "idea", "text"]},
             "name": STR, "also": array(STR), "strip": {"type": "boolean"},
             "sub": {"type": "string"}, "shown_by": array({"oneOf": [REGION, PICTURE]}), "term": {"type": "boolean"}},
