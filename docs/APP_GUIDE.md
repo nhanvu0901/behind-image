@@ -542,7 +542,7 @@ The style is applied to the saved storyboard under the same lock, revision rule 
 
 Phần mở đầu dài 35 đến 90 từ. Câu đầu nói tên tranh và họa sĩ trong tối đa 25 từ. Lời dẫn kể người xem thấy gì trước, dùng một dữ kiện dẫn vào câu hỏi nếu sách có dữ kiện phù hợp, rồi kết bằng câu hỏi mở.
 
-Kịch bản hình báo **Cảnh mở đầu quá cận** (`opening_close_view`) nếu vùng được chọn chiếm dưới một phần tư diện tích ảnh. Trình lập kế hoạch nhận lỗi ở lượt sửa. Hãy dùng khung toàn tranh, cả nhóm người hoặc trọn một nhân vật. Với vật nhỏ, dùng dấu chỉ trong khung rộng.
+Kịch bản hình báo **Cảnh mở đầu quá cận** (`opening_close_view`) nếu vùng được chọn chiếm dưới một phần tư diện tích ảnh và không chạy hết (90%) chiều cao hay chiều ngang của tranh (trọn một tấm của bộ tranh ba tấm thì được). Riêng câu kể điểm ngoặt của phần mở đầu được tiến gần đến vật nhỏ. Trình lập kế hoạch nhận lỗi ở lượt sửa. Hãy dùng khung toàn tranh, cả nhóm người hoặc trọn một nhân vật. Với vật nhỏ, dùng dấu chỉ trong khung rộng.
 
 **Tên kênh giữ lâu hơn và có tựa video.** Đoạn hiện tên kênh nay dài khoảng 9 giây: vệt sáng quét một lần hiện tên kênh, giữ một lúc, quét lần nữa hiện **tựa video** ở dòng dưới, rồi giữ thêm. Dưới tựa có một dòng nhỏ chữ hoa: tên bức tranh và tên họa sĩ, năm. Chưa đặt tựa video thì dòng tựa là tên bức tranh. Tựa video là một dòng, tối đa 60 ký tự khi gõ ở khung **Tựa video** (có ở trang Kịch bản và trang Dựng hình, xem mục 5.9); một agent có thể đặt bằng lệnh `title.set` hoặc `PUT /api/projects/{pid}/identity` với `video_title` (tối đa 90 ký tự, gõ `""` để bỏ). Đổi tựa thì chữ ở đoạn tên kênh đổi theo; việc đổi là một lần lưu (bản trước nằm trong `history/`).
 

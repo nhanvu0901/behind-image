@@ -159,6 +159,21 @@ def visible_pair_parts(pair: list[dict], wanted: dict[str, dict]) -> list[tuple[
 
 OPENING_VIEW_MIN_S = 5.0
 OPENING_REGION_MIN_AREA = 1 / 4  # A figure or group in a crowded painting may cover only a quarter of the image.
+# One whole part of the work (a panel of a triptych, one bank of a river) may be narrow but runs most of the height or width.
+OPENING_REGION_MIN_SPAN = 0.9  # 0.8 would let a tall thing through (the saved Arnolfini bed runs 84% of the height)
+
+
+def opening_region_fits(box) -> bool:
+    """True when a region (x0, y0, x1, y1 in fractions of the painting) is wide enough for an opening view."""
+    width, height = box[2] - box[0], box[3] - box[1]
+    return (width * height + 1e-9 >= OPENING_REGION_MIN_AREA
+            or height + 1e-9 >= OPENING_REGION_MIN_SPAN or width + 1e-9 >= OPENING_REGION_MIN_SPAN)
+
+
+def turn_lines(timing: dict) -> set[str]:
+    """The cold-open lines that tell the outline's turn (marked by `timing_with_chapter_roles`)."""
+    cold = lines_in_role(timing, "cold_open")
+    return {beat["id"] for beat in timing.get("beats", []) if beat.get("turn") and beat.get("id") in cold}
 
 CLOSING_VIEW_GUIDANCE = (
     "Keep one view through the whole closing chapter: frame the subject of the video in the painting, "
@@ -203,13 +218,44 @@ def opening_bridge_start(timing: dict) -> int | None:
     return spans[at][0] if at is not None else None
 
 
+_FACT_ID = re.compile(r"\b[fF]\d+\b")
+_TURN_FACT = re.compile(r"\bturn\b\W+(?:\w+\W+){0,6}?([fF]\d+)\b", re.IGNORECASE)
+
+
+def outline_turn_fact(outline) -> str | None:
+    """The fact id the cold open's PURPOSE names as its turn, or None when it cannot be told apart."""
+    cold = next((c for c in getattr(outline, "chapters", []) or [] if c.role == "cold_open"), None)
+    if cold is None:
+        return None
+    purpose = cold.purpose or ""
+    named = _TURN_FACT.search(purpose)
+    if named:
+        return named.group(1).lower()
+    ids = list(dict.fromkeys(i.lower() for i in _FACT_ID.findall(purpose)))
+    listed = [i for i in ids if i in {f.lower() for f in cold.facts}] or ids
+    return listed[0] if len(listed) == 1 else None
+
+
+def turn_beats(narration, outline) -> set[str]:
+    """Cold-open beats whose facts include the outline's turn fact (empty when the turn is unknown)."""
+    fact = outline_turn_fact(outline) if outline else None
+    if not fact or narration is None:
+        return set()
+    return {b.id for c in narration.chapters if c.role == "cold_open" for b in c.beats
+            if fact in {f.lower() for f in b.facts}}
+
+
 def timing_with_chapter_roles(timing: dict, project) -> dict:
-    """Attach chapter roles without changing the persisted timing or its hash."""
+    """Attach chapter roles, and the cold-open lines that tell the turn, without changing the persisted timing or its hash."""
     from bti.script.store import load_narration, load_outline
     narration = load_narration(project)
     roles = {c.id: c.role for c in narration.chapters} if narration else {}
     outline = load_outline(project)
     if outline:
         roles.update({c.id: c.role for c in outline.chapters if c.role == "closing" and roles.get(c.id) != "outro"})
-    return {**timing, "chapters": [{**c, **({"role": roles[c.get("id")]} if c.get("id") in roles else {})}
-                                    for c in timing.get("chapters", [])]}
+    turns = turn_beats(narration, outline)
+    out = {**timing, "chapters": [{**c, **({"role": roles[c.get("id")]} if c.get("id") in roles else {})}
+                                   for c in timing.get("chapters", [])]}
+    if turns and "beats" in timing:
+        out["beats"] = [{**b, "turn": True} if b.get("id") in turns else b for b in timing["beats"]]
+    return out

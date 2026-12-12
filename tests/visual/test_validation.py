@@ -477,8 +477,10 @@ def test_cold_open_refuses_detail_crops_and_allows_figures_or_whole(tmp_path):
         middle['show'] = {'region': name}
         errors = [i for i in validate(doc, timing, picks) if i.get('level') != 'review']
         assert [(i.get('code'), i['rule'], i['moment']) for i in errors] == [('opening_close_view', 'V9', 'm1')]
-        assert errors[0]['fix'] == ('In the opening use only the whole painting, the group of people or one whole figure, '
-                                    'in a region covering at least 25% of the painting; mark a small thing with `point` inside that wider view.')
+        assert errors[0]['fix'] == ('In the opening use only the whole painting, the group of people, one whole figure or one whole part of the work, '
+                                    'in a region covering at least 25% of the painting or running at least 90% of its height or width; '
+                                    'mark a small thing with `point` inside that wider view. '
+                                    'Only the sentence that tells the turn may travel closer, to a thing too small to make out in the wide view.')
     timing['words'][5]['w'] = 'beads'
     middle.update(show={'whole': True}, say=[{'point': [{'region': 'BEADS', 'word': 5}]}])
     assert not [i for i in validate(doc, timing, picks) if i.get('level') != 'review']
@@ -631,3 +633,74 @@ def test_bridge_and_outro_hold_the_view_without_new_marks():
     doc["moments"][1].update(show={"region": "RIVER"}, move="pull")
     doc["moments"][-1].update(show={"region": "RIVER"}, say=[{"point": [{"word": 9, "region": "RIVER"}]}])
     assert found() == ending_checks
+
+
+def _triptych_opening():
+    """A three-panel painting: whole, one wing, a travel to a small thing, whole again; then a closing line."""
+    base = valid()['moments'][0]
+    doc = valid()
+    doc['cast'] = []
+    shows = [{'whole': True}, {'region': 'LEFT_WING'}, {'region': 'MONSTER'}, {'whole': True}, {'whole': True}]
+    moves = ['hold', 'push', 'travel', 'pull', 'hold']
+    doc['moments'] = [{**base, 'id': f'm{i}', 'line': f'b{i}', 'w0': i * 5, 'w1': (i + 1) * 5, 'show': shows[i], 'move': moves[i]}
+                      for i in range(5)]
+    timing = {'words': [{'w': 'word.' if i % 5 == 4 else 'word', 's': i, 'e': i + 1} for i in range(25)],
+              'chapters': [{'id': 'c1', 'role': 'cold_open'}, {'id': 'c2', 'role': 'closing'}],
+              'beats': [{'id': f'b{i}', 'chapter': 'c1' if i < 4 else 'c2', 'w0': i * 5, 'w1': (i + 1) * 5} for i in range(5)]}
+    # 6000 x 3300: each wing is a fifth of the width and runs the full height (a fifth of the area).
+    boxes = {'LEFT_WING': (600, 1650, 600, 1650), 'MONSTER': (900, 2400, 150, 150),
+             'HELL_LOWER': (5400, 2475, 600, 825)}
+    asset = {'width': 6000, 'height': 3300, 'regions': {k: dict(zip(('x', 'y', 'rx', 'ry'), b)) for k, b in boxes.items()}}
+    return doc, timing, {'main_asset': 'A', 'assets': {'A': asset}}
+
+
+def _errors(doc, timing, picks):
+    return [(i.get('code'), i['moment']) for i in validate(doc, timing, picks) if i.get('level') != 'review']
+
+
+def test_opening_allows_a_whole_panel_and_a_travel_to_the_turn():
+    doc, timing, picks = _triptych_opening()
+    # Without a known turn, the one-panel view passes (full height) and the small thing is refused.
+    assert _errors(doc, timing, picks) == [('opening_close_view', 'm2')]
+    timing['beats'][2]['turn'] = True
+    assert _errors(doc, timing, picks) == []
+    # A small part that is neither a whole part of the work nor the turn still fails V9.
+    doc['moments'][1]['show'] = {'region': 'HELL_LOWER'}
+    assert _errors(doc, timing, picks) == [('opening_close_view', 'm1')]
+    # The turn line outside the opening grants nothing.
+    timing['beats'][2]['chapter'] = 'c3'
+    from bti.visual.helpers import turn_lines
+    assert turn_lines(timing) == set()
+
+
+def test_opening_region_fits_by_area_or_span():
+    from bti.visual.helpers import opening_region_fits
+    assert opening_region_fits((0, 0, 0.5, 0.5))          # a quarter of the area
+    assert opening_region_fits((0, 0, 0.2, 1.0))          # a narrow panel, full height
+    assert opening_region_fits((0, 0.4, 0.95, 0.6))       # a band across the width
+    assert not opening_region_fits((0, 0, 0.2, 0.85))
+    assert not opening_region_fits((0.1, 0.1, 0.3, 0.3))
+
+
+def test_turn_beats_follow_the_cold_open_purpose():
+    from types import SimpleNamespace as NS
+    from bti.visual.helpers import outline_turn_fact, turn_beats
+    def outline(purpose, facts=('f01', 'f02')):
+        return NS(chapters=[NS(role='cold_open', purpose=purpose, facts=list(facts)), NS(role='ground', purpose='f09', facts=['f09'])])
+    narration = NS(chapters=[NS(role='cold_open', beats=[NS(id='b1', facts=['f01']), NS(id='b2', facts=['f02', 'f01'])]),
+                             NS(role='ground', beats=[NS(id='b3', facts=['f02'])])])
+    assert outline_turn_fact(outline('The scene f01, then the turn is f02, then the question.')) == 'f02'
+    assert outline_turn_fact(outline('Opens on the scene; turn: F02.')) == 'f02'
+    assert outline_turn_fact(outline('Only f02 is named.')) == 'f02'
+    assert outline_turn_fact(outline('f01 and f02, no word for which.')) is None
+    assert turn_beats(narration, outline('the turn f02')) == {'b2'}
+    assert turn_beats(narration, outline('no fact named')) == set()
+    assert turn_beats(None, outline('the turn f02')) == set()
+
+
+def test_explainer_kinds_reads_dates_relations_and_compared_numbers():
+    from bti.visual.validate import explainer_kinds
+    assert explainer_kinds({'show': {'dates': {}}, 'say': []}) == ['time axis']
+    assert explainer_kinds({'show': {'relations': {}}, 'say': []}) == ['family tree']
+    assert explainer_kinds({'show': {'whole': True}, 'say': [{'number': {'text': '3', 'of': 'x'}}]}) == []
+    assert explainer_kinds({'show': {'whole': True}, 'say': [{'number': {'rows': [{}, {}]}}]}) == ['comparison of numbers']
