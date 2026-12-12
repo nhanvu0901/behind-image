@@ -58,7 +58,7 @@ export const CODE = {
   unknown_fact: 'Mã dữ kiện không có trong dàn ý', no_show: 'Dòng chưa có gợi ý hình', unknown_chapter: 'Chương không có trong dàn ý',
   spoken_chars: 'Dấu câu giọng đọc không ngắt được', length: 'Độ dài', sentence_profile: 'Nhịp câu', source_share: 'Phần nguồn đã dùng',
   overlap: 'Trùng với văn bản nguồn', no_thesis: 'Chưa có câu hỏi chính', no_chapters: 'Chưa có chương', duplicate_chapter: 'Trùng mã chương',
-  chapter_no_title: 'Chương chưa có tên', chapter_no_budget: 'Chương chưa có ngân sách từ', duplicate_fact: 'Trùng mã dữ kiện',
+  chapter_no_title: 'Chương chưa có tên', chapter_title_shrunk: 'Tên chương bị thu nhỏ trên thẻ chương', chapter_title_dropped: 'Tên chương quá dài, thẻ chương không có tên', chapter_no_budget: 'Chương chưa có ngân sách từ', duplicate_fact: 'Trùng mã dữ kiện',
   fact_no_source: 'Dữ kiện không dẫn đoạn nguồn', unknown_source_id: 'Mã đoạn nguồn không có trong tập sách', disputed_no_conflict: 'Dữ kiện tranh cãi chưa mô tả mâu thuẫn',
   fact_unused: 'Dữ kiện chưa chương nào dùng', no_hook_choice: 'Chưa chọn câu mở', budget_sum: 'Tổng ngân sách lệch mục tiêu',
 };
@@ -869,7 +869,7 @@ export const PICKS_PAGE_LABELS = {
 /* worker fixscript: the labels of the new checks of the script step */
 export const CODE_FIXSCRIPT = {
   source_author_named: 'Lời dẫn nêu tên tác giả sách nguồn', source_talk: 'Lời dẫn nói về chính các nguồn',
-  fact_for_owner: 'Dữ kiện có lời nhắn cho người duyệt', outline_note: 'Ghi chú của mô hình cho bạn',
+  fact_for_owner: 'Dữ kiện có lời nhắn cho người duyệt', outline_note: 'Ghi chú của mô hình cho bạn', outline_left_out: 'Chi tiết dàn ý bỏ qua',
 };
 Object.assign(CODE, CODE_FIXSCRIPT);
 

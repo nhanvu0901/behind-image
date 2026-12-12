@@ -48,6 +48,9 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         "ground_mark_elsewhere": ("a fact marked as ground is outside the cold open and ground",
                                   "có dữ kiện nền nằm ngoài phần mở đầu và phần Nền"),
         "cold_open_side_fact": ("the cold open uses an aside or background fact", "phần mở đầu có dữ kiện bên lề hoặc bối cảnh"),
+        # fix 4-B (2026-12-12): the engine draws no title on a chapter card whose title does not fit even when shrunk; a shorter title is a ten-second edit now
+        "chapter_title_dropped": ("a chapter title is too long for the chapter card even when shrunk, so the card would show no title",
+                                  "có tên chương quá dài, thẻ chương sẽ không hiện tên"),
     },
     "narration": {
         # worker ground: a ground fact must not be retold before voice generation.
@@ -197,6 +200,8 @@ TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_c
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
 # worker ground: legacy outlines and budget deviations remain warnings.
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})
+# fix 4-B: a title the engine shrinks still shows, only smaller than the others; the log keeps the count
+TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"chapter_title_shrunk"})
 # worker pointseq: measure named_not_seen first without blocking automatic runs.
 # worker echofix: observational narrator I measures remain warnings.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
