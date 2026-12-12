@@ -886,19 +886,21 @@ def _edge_bulge(half: float, z0: float, z1: float) -> float:
 
 def drift_candidates(pose, ratio: float, fit):
     """Other ends of a drift from `pose`: a push by `ratio` and a pull about the centre, else with one edge or corner
-    of the frame fixed (pushes first), each passed through `fit(cx, cy, z)`. An end whose zoom `fit` had to change is
-    no drift (it would be a pan) and is skipped."""
+    of the frame fixed (pushes first; each also with the fixed edge set out by its mid-zoom swing, `_edge_bulge`), each
+    passed through `fit(cx, cy, z)`. An end whose zoom `fit` had to change is no drift (it would be a pan) and is
+    skipped."""
     anchors = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1))
     order = [(ratio, (0, 0)), (1.0 / ratio, (0, 0))] + [(r, a) for r in (ratio, 1.0 / ratio) for a in anchors]
     for r, (ax, ay) in order:
         z1 = pose[2] * r
         dw = 960.0 / pose[2] - 960.0 / z1
         dh = 540.0 / pose[2] - 540.0 / z1
-        dw += math.copysign(_edge_bulge(960.0, pose[2], z1), dw) if ax else 0.0
-        dh += math.copysign(_edge_bulge(540.0, pose[2], z1), dh) if ay else 0.0
-        cand = fit(pose[0] + ax * dw, pose[1] + ay * dh, z1)
-        if abs(math.log(cand[2] / z1)) <= 1e-4:
-            yield cand
+        for bulge in ((False, True) if ax or ay else (False,)):
+            ex = math.copysign(_edge_bulge(960.0, pose[2], z1), dw) if ax and bulge else 0.0
+            ey = math.copysign(_edge_bulge(540.0, pose[2], z1), dh) if ay and bulge else 0.0
+            cand = fit(pose[0] + ax * (dw + ex), pose[1] + ay * (dh + ey), z1)
+            if abs(math.log(cand[2] / z1)) <= 1e-4:
+                yield cand
 
 
 def _path_ok(a, b, ref, accept, steps: int = 12) -> bool:
@@ -1029,8 +1031,17 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
 
 def drift_accepts(heads, keep, inside, pbox):
     """`accept(view, pose)` for `keep_alive`: a pose on the drift cuts no head the held view does not cut, keeps whole
-    what the view keeps whole, keeps inside the frame every box of `inside` that the view shows whole, and shows no less
-    of a box of `inside` that the view already cuts. A view that shows only painting never drifts past the painting."""
+    what the view keeps whole, and keeps each box of `inside` within the frame along every axis on which the view
+    holds it (within a screen pixel); a view that shows only painting never drifts past the painting."""
+    def spans(pose):
+        hw, hh = 960.0 / pose[2], 540.0 / pose[2]
+        return ((pose[0] - hw, pose[0] + hw), (pose[1] - hh, pose[1] + hh))
+
+    def held(b, pose, tol):
+        (fx0, fx1), (fy0, fy1) = spans(pose)
+        t = tol / pose[2]
+        return (fx0 - t <= b[0] and b[2] <= fx1 + t, fy0 - t <= b[1] and b[3] <= fy1 + t)
+
     def accept(view, pose) -> bool:
         if _share_inside(_pose_rect(view), pbox) >= 1.0 - 1e-9 and _share_inside(_pose_rect(pose), pbox) < 1.0 - 1e-6:
             return False
@@ -1041,10 +1052,8 @@ def drift_accepts(heads, keep, inside, pbox):
                for b in keep):
             return False
         for b in inside:
-            if VC.box_inside_frame(b, *view, tol=0)[0]:
-                if not VC.box_inside_frame(b, *pose, tol=0)[0]:
-                    return False
-            elif _share_inside(b, _pose_rect(pose)) < _share_inside(b, _pose_rect(view)) - 1e-9:
+            was, now = held(b, view, 0.5), held(b, pose, 1.0)
+            if (was[0] and not now[0]) or (was[1] and not now[1]):
                 return False
         return True
     return accept
