@@ -927,8 +927,10 @@ def keep_alive(keys: list[dict], dur: float, accept, fit) -> list[dict]:
     keep_end = len(keys) > 2 and float(a["at"]["rel"]) > 0.0
     view = end if keep_end else start
     ratio = drift_ratio(held)
+    # after an arrival that zoomed out the drift pulls on out; otherwise it pushes in (pulls only where it cannot)
+    pull_on = keep_end and float(a["zoom"]) < float(keys[-3]["zoom"]) * 0.999
     for tries in (ratio, math.sqrt(ratio)):
-        for cand in drift_candidates(view, 1.0 / tries if keep_end else tries, fit):
+        for cand in drift_candidates(view, (tries if pull_on else 1.0 / tries) if keep_end else tries, fit):
             p0, p1 = (cand, view) if keep_end else (view, cand)
             if edge_speed(p0, p1, held) >= DRIFT_MIN_PX_S * 0.5 and _path_ok(p0, p1, view, accept):
                 if keep_end:
