@@ -1511,6 +1511,7 @@ Object.assign(CODE, {
   cold_open_side_fact: 'Mở đầu có dữ kiện bên lề hoặc bối cảnh',
   cold_open_budget: 'Ngân sách từ của phần mở đầu quá cao',
   opening_close_view: 'Cảnh mở đầu quá cận',
+  explainer_misplaced: 'Sơ đồ đặt sai chỗ',
   card_first_sight_missing: 'Thẻ thiếu cái nhìn đầu tiên',
   card_opening_kind_unknown: 'Loại dữ kiện mở đầu không rõ',
   card_opening_none_has_fact: 'Dữ kiện mở đầu mâu thuẫn với loại đã chọn',
