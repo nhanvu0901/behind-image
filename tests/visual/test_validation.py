@@ -722,3 +722,59 @@ def test_number_rows_each_need_a_word_inside_the_moment():
     assert rows_issue(doc)
     doc["moments"][0]["say"][0]["number"]["rows"] = [{"text": "6", "of": "rivers"}]
     assert [i for i in validate(doc, timing()) if i["rule"] == "shape"]
+
+
+def _with_explainer(words, show, *, start=40.0, cast=None):
+    """A three-line script: the whole painting, then `show` on `words` from second `start`, then the whole painting to close."""
+    before, after = ["The", "story", "starts."], ["The", "story", "ends", "here."]
+    times = [i * .8 for i in range(3)] + [start + i * .8 for i in range(len(words))] + [start + len(words) * .8 + i * .8 for i in range(4)]
+    allw = before + words + after
+    tm = {"words": [{"w": w, "s": t, "e": t + .8} for w, t in zip(allw, times)],
+          "beats": [{"id": "b0", "w0": 0, "w1": 3}, {"id": "b1", "w0": 3, "w1": 3 + len(words)},
+                    {"id": "b2", "w0": 3 + len(words), "w1": len(allw)}]}
+    base = {"about": None, "move": "hold", "from": "whole", "say": [], "why": "Tranh."}
+    doc = {"schema": "bti.visual/1", "made_from": {"narration": "abc", "timing": "def"}, "cast": cast or [], "wanted": [],
+           "moments": [dict(base, id="m1", line="b0", w0=0, w1=3, show={"whole": True}),
+                       dict(base, id="m2", line="b1", w0=3, w1=3 + len(words), show=show),
+                       dict(base, id="m3", line="b2", w0=3 + len(words), w1=len(allw), show={"whole": True})]}
+    return doc, tm
+
+
+_DATE_WORDS = ["In", "1415", "he", "was", "born,", "in", "1444", "he", "moved,", "in", "1462", "he", "joined."]
+
+
+def _dates_show():
+    return {"dates": {"items": [{"date": 1415, "label": "born", "word": 4}, {"date": 1444, "label": "moved", "word": 9},
+                                {"date": 1462, "label": "joined", "word": 13}]}, "else": {"whole": True}}
+
+
+def test_dates_show_is_checked_like_a_map():
+    doc, tm = _with_explainer(_DATE_WORDS, _dates_show())
+    m = doc["moments"][1]
+    errors = lambda d: [i for i in validate(d, tm) if i.get("level") != "review"]
+    assert not errors(doc), errors(doc)
+    m["show"]["dates"]["items"][2]["word"] = 30
+    assert any("date's word" in i["message"] for i in errors(doc))
+    m["show"]["dates"]["items"][2].update(word=13, date=1520)
+    assert any("1520" in i["message"] for i in validate(doc, tm) if i.get("level") == "review")
+    m["show"]["dates"]["items"][2]["date"] = 1462
+    m["say"] = [{"point": [{"region": "RIVER", "word": 5}]}]
+    assert any(i.get("code") == "explainer_marks" for i in errors(doc))
+
+
+def test_relations_show_ties_named_people_and_depicts_them():
+    cast = [{"id": "ada", "kind": "person", "name": "Ada", "also": [], "strip": False, "sub": "", "shown_by": []}]
+    people = [{"id": "a", "name": "Ada", "word": 3}, {"id": "b", "name": "Bo", "word": 5}, {"id": "c", "name": "Cy", "word": 9}]
+    ties = [{"from": "a", "to": "b", "kind": "marriage", "word": 4}, {"from": "a", "to": "c", "kind": "descent", "word": 8}]
+    doc, tm = _with_explainer(["Ada", "married", "Bo", "and", "their", "son", "Cy", "painted."],
+                              {"relations": {"people": people, "ties": ties}, "else": {"whole": True}}, cast=cast)
+    doc["moments"][1]["about"] = "ada"
+    errors = lambda d: [i for i in validate(d, tm) if i.get("level") != "review"]
+    assert not errors(doc), errors(doc)
+    ties[1]["to"] = "z"
+    assert any("tie joins" in i["message"] for i in errors(doc))
+
+
+def test_explainers_are_refused_in_the_first_half_minute():
+    doc, tm = _with_explainer(_DATE_WORDS, _dates_show(), start=5.0)
+    assert any(i.get("code") == "explainer_misplaced" for i in validate(doc, tm))

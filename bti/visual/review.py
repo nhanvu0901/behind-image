@@ -608,8 +608,8 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         eps = min(0.05, (t1 - t0) * 0.1)
         # Three movement frames (start, middle, end), never on a cut.
         candidates = [(shot.get('moment'), t0 + (t1-t0)*f, spoken, None) for f in (0.15, 0.5, 0.85)]
-        if shot.get('technique') == 'MAP-01':
-            # The final frame should include all places and any route drawn late in the shot.
+        if shot.get('technique') in ('MAP-01', 'TIME-01', 'TREE-01'):
+            # The final frame should include all places, dates or names and any line drawn late in the shot.
             candidates[-1] = (shot.get('moment'), t1 - eps, spoken, None)
         naming = []
         for m in covered:

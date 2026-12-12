@@ -76,3 +76,27 @@ def test_number_overlay_with_rows_becomes_one_compared_number():
     doc, _ = convert(storyboard, timing, picks, "n", "t")
     assert doc["moments"][0]["say"] == [{"number": {"rows": [{"text": "6", "of": "painted", "word": 0},
                                                               {"text": "2", "of": "survive", "word": 4}]}}]
+
+
+def test_time_axis_and_tree_shots_become_dates_and_relations_shows():
+    words = ["Born", "1415", "citizen", "1444", "guild", "1462", "his", "son", "Jan."]
+    timing = {"duration": 9, "words": [{"w": w, "s": i, "e": i + .8} for i, w in enumerate(words)],
+              "beats": [{"id": "b1", "w0": 0, "w1": 6}, {"id": "b2", "w0": 6, "w1": 9}]}
+    picks = {"main_asset": "A", "assets": {"A": {}}, "beats": {}}
+    items = [{"date": 1415, "label": "born", "at": 1.0, "side": "auto", "accent": False},
+             {"date": 1444, "label": "citizen", "at": 3.0, "side": "auto", "accent": True},
+             {"date": 1462, "label": "guild", "at": 5.0, "side": "auto", "accent": False}]
+    nodes = [{"id": "p", "name": "Pieter", "sub": "", "at": 0.1}, {"id": "m", "name": "Maria", "sub": "", "at": 0.5},
+             {"id": "j", "name": "Jan", "sub": "son", "at": 2.0, "strong": True}]
+    edges = [{"from": "p", "to": "m", "kind": "marriage", "label": "", "at": 0.6},
+             {"from": "p", "to": "j", "kind": "descent", "label": "", "at": 2.1}]
+    storyboard = {"shots": [{"id": "s1", "start": {"w": 0}, "technique": "TIME-01", "params": {"items": items}},
+                            {"id": "s2", "start": {"w": 6}, "technique": "TREE-01", "params": {"nodes": nodes, "edges": edges}}]}
+    doc, _ = convert(storyboard, timing, picks, "n", "t")
+    dates = doc["moments"][0]["show"]
+    assert dates["else"] == {"whole": True}
+    assert [(i["date"], i["word"]) for i in dates["dates"]["items"]] == [(1415, 1), (1444, 3), (1462, 5)]
+    assert dates["dates"]["items"][1]["accent"] is True
+    tree = doc["moments"][1]["show"]["relations"]
+    assert [p["word"] for p in tree["people"]] == [6, 6, 8]
+    assert [t["kind"] for t in tree["ties"]] == ["marriage", "descent"]

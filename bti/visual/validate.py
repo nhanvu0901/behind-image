@@ -10,7 +10,7 @@ from bti import textfold
 from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, moment_words, number_rows, opening_bridge_start, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
+from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
 from .schema import VALIDATOR
 
 SUBTITLE_MAX_WORDS = 8
@@ -265,6 +265,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             return any(depicts(part, member) if "want" in part else show_matches(part, member) for part in show["pair"])
         if "map" in show:
             return member["kind"] == "place"
+        if "relations" in show:
+            names = {textfold.fold(name) for name in relation_names(show)}
+            return member["kind"] == "person" and any(textfold.fold(n) in names for n in [member["name"], *member["also"]])
         return False
     # Keep the view (C3), exactly as the composer decides it: within each stretch between program marks, a moment whose
     # settled view shows mostly what the view before it shows keeps that view, and the run counts as one region visit.
@@ -455,6 +458,39 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V11", mid, f"{mid}: verify the narration compares these pictures or names both portraits within three seconds.", level="review")
         if "map" in show and len(set(show["map"]["places"])) >= 2:
             issue("V11", mid, f"{mid}: verify the narration describes a journey or a connection between these places.", level="review")
+        explainer = explainer_show(show)
+        if explainer == "dates":
+            items = show["dates"]["items"]
+            item_words = [item["word"] for item in items]
+            if len({item["date"] for item in items}) < 3:
+                issue("V11", mid, f"{mid}: a time axis needs three or more different years the narration states.")
+            if any(not valid or not w0 <= word < w1 for word in item_words):
+                issue("V11", mid, f"{mid}: put each date's word inside the moment.")
+            elif item_words != sorted(item_words):
+                issue("V11", mid, f"{mid}: order the dates as the voice says them.")
+            spoken = {w.get("w", "").strip(".,;:!?()\"'") for w in words[w0:w1]} if valid else set()
+            unspoken = [item["date"] for item in items if str(abs(item["date"])) not in spoken]
+            if unspoken:
+                issue("V11", mid, f"{mid}: verify that the narration states the years {', '.join(map(str, unspoken))} in this moment.", level="review")
+        elif explainer == "relations":
+            people, ties = show["relations"]["people"], show["relations"]["ties"]
+            ids = [person["id"] for person in people]
+            if len(set(ids)) != len(ids):
+                issue("V11", mid, f"{mid}: give each person of the tree a unique id.")
+            if any(tie["from"] not in ids or tie["to"] not in ids or tie["from"] == tie["to"] for tie in ties):
+                issue("V11", mid, f"{mid}: each tie joins two different people of the tree.")
+            if any(not valid or not w0 <= word < w1 for word in [p["word"] for p in people] + [t["word"] for t in ties if "word" in t]):
+                issue("V11", mid, f"{mid}: put each name's and tie's word inside the moment.")
+            tied = {tie[end] for tie in ties for end in ("from", "to")}
+            if set(ids) - tied:
+                issue("V11", mid, f"{mid}: verify that the narration ties {', '.join(sorted(set(ids) - tied))} to the others; leave out a person it does not tie.", level="review")
+            moment_text = " ".join(w.get("w", "") for w in words[w0:w1]) if valid else ""
+            unsaid = [person["name"] for person in people if not _contains(moment_text, person["name"])]
+            if unsaid:
+                issue("V11", mid, f"{mid}: verify that the narration names {', '.join(unsaid)} in this moment.", level="review")
+        if explainer and any("point" in intent or "labels" in intent or "read" in intent for intent in m["say"]):
+            fix = "Leave out marks on the painting while a time axis or family tree fills the screen, or show the painting here instead."
+            issue("V13", mid, f"{mid}: {fix}", code="explainer_marks", args={"moment": mid}, fix=fix)
         if valid:
             for kind in explainer_kinds(m):
                 where = ("the closing chapter" if in_closing else "the outro" if m["line"] in outro_line_ids

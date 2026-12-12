@@ -28,6 +28,56 @@ def _word(anchor, tm):
     return bisect.bisect_left([w["s"] for w in tm.words], t)
 
 
+def _explainer_show(shot, tm, w0, w1, region, notes):
+    """A TIME-01 or TREE-01 shot as a `dates` or `relations` show, or the painting when its data does not fit the script."""
+    params = shot.get("params") or {}
+    fallback = {"region": region} if region else {"whole": True}
+    t0 = tm.resolve(shot["start"]) if isinstance(shot.get("start"), dict) else None
+    starts = [w["s"] for w in tm.words]
+
+    def word_of(at):
+        if isinstance(at, dict):
+            index = _word(at, tm)
+        elif isinstance(at, (int, float)) and not isinstance(at, bool) and t0 is not None:
+            index = bisect.bisect_right(starts, t0 + float(at) + 1e-6) - 1
+        else:
+            index = None
+        return w0 if index is None else max(w0, min(w1 - 1, index))
+
+    if shot["technique"] == "TIME-01":
+        items = []
+        for item in params.get("items") or []:
+            try:
+                date = int(round(float(item.get("date"))))
+            except (TypeError, ValueError):
+                continue
+            if str(item.get("label") or "").strip():
+                row = {"date": date, "label": str(item["label"]).strip(), "word": word_of(item.get("at"))}
+                if item.get("accent"):
+                    row["accent"] = True
+                items.append(row)
+        items.sort(key=lambda row: row["word"])
+        if 3 <= len(items) <= 5:
+            return {"dates": {"items": items}, "else": fallback}
+        notes.append(f"{shot.get('id')}: time axis needs 3 to 5 dated items; used the painting")
+        return fallback
+    people = [{"id": str(node["id"]), "name": str(node["name"]).strip(), "word": word_of(node.get("at")),
+               **({"sub": str(node["sub"])} if node.get("sub") else {}), **({"strong": True} if node.get("strong") else {})}
+              for node in params.get("nodes") or [] if isinstance(node, dict) and node.get("id") and str(node.get("name") or "").strip()]
+    ids = {person["id"] for person in people}
+    ties = []
+    for edge in params.get("edges") or []:
+        if isinstance(edge, dict) and edge.get("from") in ids and edge.get("to") in ids and edge.get("kind") in ("descent", "marriage", "link"):
+            tie = {"from": edge["from"], "to": edge["to"], "kind": edge["kind"], "word": word_of(edge.get("at"))}
+            if edge.get("label"):
+                tie["label"] = str(edge["label"])
+            ties.append(tie)
+    if len(people) >= 3 and len(ties) >= 2:
+        return {"relations": {"people": people, "ties": ties}, "else": fallback}
+    notes.append(f"{shot.get('id')}: relations tree needs three people and two ties; used the painting")
+    return fallback
+
+
 def _phrase_words(phrase):
     import re
     return re.findall(r"[^\W_]+", phrase.casefold())
@@ -99,6 +149,8 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
             else:
                 show = {"whole": True}
                 notes.append(f"{shot.get('id')}: map lacks two named places")
+        elif shot.get("technique") in ("TIME-01", "TREE-01"):
+            show = _explainer_show(shot, tm, w0, w1, region, notes)
         elif key and key != main:
             show = {"picture": key}
         elif region:
@@ -169,7 +221,7 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
                         word = at
                         offset = row.get("at")
                         if base_s is not None and isinstance(offset, (int, float)) and not isinstance(offset, bool):
-                            word = max(w0, min(w1 - 1, bisect.bisect_left(starts_s, base_s + offset)))
+                            word = max(w0, min(w1 - 1, bisect.bisect_right(starts_s, base_s + offset + 1e-6) - 1))
                         item = {"text": str(row["value"]), "of": str(row["label"])}
                         if word is not None:
                             item["word"] = word

@@ -162,6 +162,20 @@ NUMBER_ROW_GAP_S = 1.2      # the next row never starts before the marks of the 
 NUMBER_LAST_ROW_S = 2.5     # the last row stays readable at least this long before the overlay ends
 
 
+EXPLAINER_SHOWS = ("dates", "relations")   # show kinds that take the painting off the screen (TIME-01, TREE-01)
+EXPLAINER_TECHNIQUES = {"dates": "TIME-01", "relations": "TREE-01"}
+
+
+def explainer_show(show: dict) -> str | None:
+    """`dates` or `relations` when the show is a time axis or a relations tree, else None."""
+    return next((kind for kind in EXPLAINER_SHOWS if isinstance(show, dict) and kind in show), None)
+
+
+def relation_names(show: dict) -> list[str]:
+    """The names a relations tree puts on the screen."""
+    return [person["name"] for person in (show.get("relations") or {}).get("people") or [] if person.get("name")]
+
+
 def number_rows(data: dict) -> list[dict]:
     """The rows of a `number` intent: one row (`text`, `of`), or the 2 to 3 compared rows, each with its word."""
     if not isinstance(data, dict):
