@@ -164,6 +164,10 @@ NUMBER_LAST_ROW_S = 2.5     # the last row stays readable at least this long bef
 
 EXPLAINER_SHOWS = ("dates", "relations")   # show kinds that take the painting off the screen (TIME-01, TREE-01)
 EXPLAINER_TECHNIQUES = {"dates": "TIME-01", "relations": "TREE-01"}
+# Shows that are not a camera on the main painting (a borrowed picture, a pair, a map, a time axis, a tree), and the base
+# techniques drawn without one. One list for the composer, the schedule and later work (fixes 5 and 6).
+OFF_PAINTING_SHOWS = ("picture", "pair", "map", *EXPLAINER_SHOWS)
+OFF_PAINTING_TECHNIQUES = ("LAY-01", "MAP-01", *EXPLAINER_TECHNIQUES.values())
 
 
 def explainer_show(show: dict) -> str | None:
