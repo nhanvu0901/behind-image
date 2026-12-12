@@ -1222,6 +1222,7 @@ Object.assign(BUILD, {
   cold_open_side_fact: (i) => `Dữ kiện ${w(i.fact ?? i.args?.fact)} thuộc phần bên lề hoặc bối cảnh. Hãy bỏ khỏi phần mở đầu.`,
   cold_open_budget: (i) => `Phần mở đầu dự kiến ${i.args?.words ?? '?'} từ. Hãy giảm xuống tối đa ${i.args?.max ?? 90} từ.`,
   opening_close_view: () => 'Phần mở đầu chỉ dùng toàn tranh, cả nhóm người, trọn một nhân vật hoặc trọn một phần của tác phẩm (một tấm của bộ tranh, chạy gần hết chiều cao hoặc chiều ngang); chỉ vật nhỏ bằng dấu chỉ trong khung rộng. Riêng câu kể điểm ngoặt được tiến gần đến vật nhỏ.',
+  explainer_marks: (i) => `Cảnh ${w(i.args?.moment ?? i.moment)} vừa hiện trục thời gian hoặc sơ đồ quan hệ vừa đánh dấu chi tiết trên tranh, nhưng lúc đó tranh không có trên màn hình. Hãy bỏ các dấu, hoặc cho hiện bức tranh ở cảnh này.`,
   explainer_misplaced: (i) => `Cảnh ${w(i.args?.moment ?? i.moment)} đặt ${i.args?.kind === 'time axis' ? 'trục thời gian' : i.args?.kind === 'family tree' ? 'cây quan hệ' : 'bảng so sánh số'} ở chỗ không được phép (30 giây đầu, chương kết hoặc phần cuối). Hãy chuyển sang một chương giữa.`,
   card_first_sight_missing: (i) => `Câu hỏi ${i.question} chưa nói người xem thấy gì đầu tiên.`,
   card_opening_kind_unknown: (i) => `Câu hỏi ${i.question} có loại dữ kiện mở đầu không rõ.`,
