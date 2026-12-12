@@ -70,6 +70,81 @@ def _mark_target(row, problem):
     return moment, ' '.join(thing.casefold().split())
 
 
+# A finding of one label of a set of labels on one view is judged with the set (fix 2): the edit gets the whole set as its scope,
+# and a set that loses a member while the others stay and the member's word is still spoken is reported (report-only, never an error).
+LABEL_SET_BROKEN = 'label_set_broken'
+_SET_STOPWORDS = frozenset({'the', 'a', 'an', 'of', 'and', 'in', 'on', 'at', 'to', 'its', 'his', 'her', 'their'})
+
+
+def _norm(text):
+    return ' '.join(str(text or '').casefold().split())
+
+
+def _label_key(label):
+    return _norm(label.get('region')), _norm(label.get('text'))
+
+
+def _label_set(row):
+    """The labels drawn on the row's one view (one shot, its moments joined), when there are two or more of them."""
+    seen, out = set(), []
+    moments = set(_row_moments(row))
+    for label in row.get('labels') or []:
+        if not isinstance(label, dict) or label.get('moment') not in moments or not label.get('text'):
+            continue
+        key = _label_key(label)
+        if key not in seen:
+            seen.add(key)
+            out.append(label)
+    return out if len(out) >= 2 else []
+
+
+def _set_member(labels, problem):
+    """The one label of `labels` a mark_unneeded finding names, or None."""
+    if problem.get('code') != 'mark_unneeded' or not labels:
+        return None
+    for text in (problem.get('thing'), problem.get('detail')):
+        said = _norm(text)
+        if not said:
+            continue
+        hits = [lb for lb in labels if _norm(lb['text']) and (_norm(lb['text']) in said or said in _norm(lb['text'])
+                                                               or (lb.get('region') and _norm(lb['region']) in said))]
+        if len(hits) == 1:
+            return hits[0]
+    return None
+
+
+def _set_scope_line(row, labels, member):
+    texts = ', '.join(f'"{lb["text"]}"' for lb in labels)
+    moments = ', '.join(dict.fromkeys(lb['moment'] for lb in labels))
+    return (f"{row['id']}: nhãn \"{member['text']}\" thuộc một bộ nhãn trên cùng góc nhìn ({texts}; moment {moments}). "
+            'Phạm vi sửa là cả bộ: xét cả bộ, không xét riêng một nhãn. Giữ đủ mọi nhãn của bộ, hoặc bỏ cả bộ khi cả bộ thật sự không cần. '
+            'Nếu lý do là vị trí (nhãn nằm đè lên vật khác hoặc bị cắt), đó là lỗi vẽ: giữ cả bộ và ghi vào out/cannot_fix.json.')
+
+
+def _words_name(words, text):
+    """True when the spoken words still name the label's part (each meaningful word of the label is spoken)."""
+    spoken = set(_norm(words).replace(',', ' ').replace('.', ' ').split())
+    wanted = [w for w in _norm(text).replace(',', ' ').split() if w not in _SET_STOPWORDS and len(w) > 1]
+    return bool(wanted) and all(w in spoken for w in wanted)
+
+
+def _broken_sets(sets, rows):
+    """For each label set held before an edit, the members missing after it while others of the set remain and the member's word is
+    still spoken over those moments. `sets`: {view key: labels}; returns [(labels, removed, kept, shot id, words)]."""
+    out = []
+    for labels in sets.values():
+        moments = {lb['moment'] for lb in labels}
+        now_rows = [r for r in rows if moments.intersection(_row_moments(r))]
+        after = {_label_key(lb) for r in now_rows for lb in r.get('labels') or [] if isinstance(lb, dict) and lb.get('moment') in moments}
+        words = ' '.join(r.get('words', '') for r in now_rows)
+        removed = [lb for lb in labels if _label_key(lb) not in after]
+        kept = [lb for lb in labels if _label_key(lb) in after]
+        removed = [lb for lb in removed if _words_name(words, lb['text'])]
+        if removed and kept and now_rows:
+            out.append((labels, removed, kept, now_rows[0]['id'], words))
+    return out
+
+
 def _with_neighbours(ids, changed):
     """Include the preceding and following shot for camera and cut context."""
     return {sid for i, sid in enumerate(ids) if changed.intersection(ids[max(0, i - 1):i + 2])}
@@ -105,7 +180,12 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     warnings = []
     history = list(resume.get('history', []))
     current_moments = {mid for row in rows for mid in _row_moments(row)}
-    cannot_fix = [note for note in resume.get('cannot_fix', []) if note.get('moment') in current_moments]
+    cannot_fix = [note for note in resume.get('cannot_fix', []) if note.get('moment') in current_moments
+                  and note.get('code') != LABEL_SET_BROKEN]
+    # Label sets an edit broke (fix 2): watched to the end of the run; a set still broken is reported, and gets a cannot_fix note when no edit
+    # wrote one for its moments. `set_repairs`: shot id -> the line that asks the next edit to make the set whole again.
+    set_watch = list(resume.get('label_set_watch', []))
+    set_repairs = dict(resume.get('label_set_repairs', {}))
     repairs = list(resume.get('repairs', []))
     edit_notes = list(resume.get('edit_notes', []))
     rounds = resume.get('rounds', 0)
@@ -131,6 +211,24 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         remaining_notes = [note for note in cannot_fix if note.get('moment') not in checked
                            or (note.get('moment'), _finding_key(note)) in still_affected]
         report_warnings = list(warnings)
+        rows_now_ = list(current.values())
+        for watched in set_watch:
+            for labels, removed, kept, sid, words in _broken_sets({0: watched['labels']}, rows_now_):
+                names = ', '.join(f'"{lb["text"]}"' for lb in removed)
+                others = ', '.join(f'"{lb["text"]}"' for lb in kept)
+                moments = sorted({lb['moment'] for lb in labels})
+                report_warnings.append({'level': 'info', 'code': LABEL_SET_BROKEN, 'shot': sid, 'words': words,
+                                        'message': f'Bộ nhãn bị thiếu: đã bỏ nhãn {names} trong khi {others} vẫn còn '
+                                                   f'và lời dẫn vẫn gọi tên phần đó (lượt sửa {watched["round"]}).'})
+                # The edit's own note on the set stays while the set is broken, even when a later look found nothing else wrong there.
+                own = [note for note in cannot_fix if note.get('moment') in moments]
+                remaining_notes.extend(note for note in own if note not in remaining_notes)
+                if not own and not any(note.get('moment') in moments for note in remaining_notes):
+                    remaining_notes.append({'moment': moments[0], 'code': LABEL_SET_BROKEN, 'round': watched['round'],
+                                            'finding': f'Bộ nhãn {", ".join(chr(34) + lb["text"] + chr(34) for lb in labels)} mất nhãn {names}.',
+                                            'drawn': f'Còn {others}.',
+                                            'rule': 'Các phần được gọi tên thành một bộ thì được gắn nhãn cả bộ, hoặc không nhãn nào.',
+                                            'tried': 'Đã yêu cầu lượt sửa đặt lại nhãn hoặc bỏ cả bộ.'})
         standing = []
         for sid, problem in outstanding.items():
             row = current.get(sid, {})
@@ -172,7 +270,8 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     def save_progress(*, repair_next=True):
         checkpoint({**snapshot(), 'checkpoint': True, 'incremental': incremental,
                     'active_findings': outstanding if repair_next else {},
-                    'repaired_marks': list(repaired_marks.items()), 'refused_moments': sorted(refused_moments)})
+                    'repaired_marks': list(repaired_marks.items()), 'refused_moments': sorted(refused_moments),
+                    'label_set_watch': set_watch, 'label_set_repairs': set_repairs})
 
     while pending or outstanding:
         if pending:
@@ -210,18 +309,40 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                     outstanding[sid] = problem
             if checkpoint:
                 save_progress()
-        if not outstanding or rounds == 2:
+        if (not outstanding and not set_repairs) or rounds == 2:
             break
         affected = [(current[sid], p) for sid, p in outstanding.items()
                     if 'opposing_review' not in p and sid in current and _row_moments(current[sid])
                     and sid not in left_by_edit and not refused_moments.intersection(_row_moments(current[sid]))]
-        if not affected:
+        listed = {row['id'] for row, _ in affected}
+        set_rows = [current[sid] for sid in set_repairs
+                    if sid in current and sid not in listed and _row_moments(current[sid])
+                    and not refused_moments.intersection(_row_moments(current[sid]))]
+        if not affected and not set_rows:
             break
-        ids = list(dict.fromkeys(mid for row, _ in affected for mid in _row_moments(row)))
+        # A mark_unneeded finding on one label of a set of labels on one view: the whole set is the edit's scope.
+        sets_before, scope_lines = {}, []
+        for row, p in affected:
+            labels = _label_set(row)
+            if labels:
+                sets_before[row['id']] = labels
+                member = _set_member(labels, p)
+                if member:
+                    scope_lines.append(_set_scope_line(row, labels, member))
+        for row in set_rows:
+            if labels := _label_set(row):
+                sets_before[row['id']] = labels
+            scope_lines.append(set_repairs[row['id']])
+        set_repairs = {}
+        ids = list(dict.fromkeys([*(mid for row, _ in affected for mid in _row_moments(row)),
+                                  *(mid for row in set_rows for mid in _row_moments(row)),
+                                  *(lb['moment'] for labels in sets_before.values() for lb in labels)]))
         instruction = ('Sửa các vấn đề khi xem video sau đây, chỉ dựa vào lời dẫn và nguồn của dự án. '
                        'Có thể chọn vùng khác, ảnh khác đã có trong kho hoặc bỏ một ý định hiển thị. '
                        'Không yêu cầu ảnh mới và không thêm chữ không cần thiết.\n' +
                        '\n'.join(f"{row['id']} ({', '.join(_row_moments(row))}): {LABELS[p['code']]}: {p['detail']}" for row, p in affected))
+        if scope_lines:
+            instruction += '\n' + '\n'.join(scope_lines)
         if any(p['code'] == 'camera_restless' for _, p in affected):
             instruction += '\nVới máy quay chuyển động không hợp lý, giữ góc trước (cùng show, hold) hoặc đổi move.'
         if any(p['code'] == 'mark_missing' for _, p in affected):
@@ -268,6 +389,15 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         verified.difference_update(changed)
         carried.intersection_update(verified)
         missing_by_shot = {sid: item for sid, item in missing_by_shot.items() if sid in current and sid not in changed}
+        for labels, removed, kept, sid, words in _broken_sets(sets_before, list(current.values())):
+            if not any(w['labels'] == labels for w in set_watch):
+                set_watch.append({'labels': labels, 'round': rounds})
+            if rounds < 2:
+                names = ', '.join(f'"{lb["text"]}"' for lb in removed)
+                set_repairs[sid] = (f"{sid}: lượt sửa trước đã bỏ nhãn {names} của bộ nhãn "
+                                    f"({', '.join(chr(34) + lb['text'] + chr(34) for lb in labels)}) trong khi các nhãn khác vẫn còn "
+                                    f"và lời dẫn vẫn gọi tên {names}. Đặt lại nhãn đó, hoặc bỏ cả bộ khi cả bộ thật sự không cần; "
+                                    'nếu không đặt được vì vị trí, ghi vào out/cannot_fix.json.')
         pending = []
         for sid, row in current.items():
             row_mids = _row_moments(row)
@@ -786,6 +916,7 @@ def _rows(project, visual=None):
     shots = resolved.get('shots') or []
     assets = resolved.get('assets') or {}
     shot_map, _ = _shot_moments(shots, visual, timing) if visual else ({}, {})
+    by_moment = {m.get('id'): m for m in (visual or {}).get('moments', []) if isinstance(m, dict)}
     out = []
     for shot in shots:
         start, end = shot.get('_t0'), shot.get('_t1')
@@ -801,8 +932,12 @@ def _rows(project, visual=None):
             regions = asset.get('regions') or {}
             pictures[key] = {**asset, 'regions': {name: regions[name] for name in sorted(regions.keys() & referenced)}}
         fingerprint = canon_hash([resolved.get('style'), resolved.get('canvas'), shot, spoken, pictures, missing])
+        # The labels the visual script asks for on this shot's view, so a finding on one of a set is judged with the set (fix 2).
+        labels = [{'moment': mid, 'region': lb.get('region'), 'text': lb.get('text')}
+                  for mid in covered for intent in (by_moment.get(mid) or {}).get('say') or [] if isinstance(intent, dict)
+                  for lb in intent.get('labels') or [] if isinstance(lb, dict) and lb.get('text')]
         out.append({'id': shot['id'], 'moment': shot.get('moment'), 'moments': covered,
-                    'words': ' '.join(w['w'] for w in spoken),
+                    'words': ' '.join(w['w'] for w in spoken), 'labels': labels,
                     'pictures_not_found': missing, 'fingerprint': fingerprint})
     return out
 
