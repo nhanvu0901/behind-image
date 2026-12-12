@@ -43,7 +43,7 @@ from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
 
 from .schedule import schedule
-from .pointer import classify, window, dim_contains_box, ring_hits_box, box_inside_box
+from .pointer import POINTER_SLOT_MIN_S, clamp_dim_ramp, classify, dim_contains_box, dim_ramp, ring_hits_box, ring_times, box_inside_box, window
 
 OPENING_STRIP_CONTINUATION_S = 1.5
 
@@ -63,27 +63,6 @@ def _label_word_indices(labels_spec, w0_bound: int, w1_bound: int, words: list[d
         else:
             out.append(None)
     return out
-
-
-def _ring_times_for_dur(dur: float, def_draw: float, def_fade: float, min_s: float, *, keep_min: bool) -> tuple[float, float, float]:
-    """Compute (draw_s, fade_s, hold_s) preserving `hold_s >= min_s` when `keep_min` and duration permits."""
-    if keep_min and dur >= min_s + 0.2 - 1e-9:
-        budget = dur - min_s
-        if budget >= def_draw + def_fade - 1e-9:
-            draw = round(def_draw, 3)
-            fade = round(def_fade, 3)
-        else:
-            scale = max(1e-6, def_draw + def_fade)
-            draw = round(max(0.1, min(def_draw, budget * def_draw / scale)), 3)
-            if draw + 0.1 > budget + 1e-9:
-                draw = round(max(0.1, budget - 0.1), 3)
-            fade = round(max(0.1, budget - draw), 3)
-        hold = round(max(0.0, min(20.0, dur - draw - fade)), 3)
-        return draw, fade, hold
-    draw = round(max(0.1, min(def_draw, dur / 3.0)), 3)
-    fade = round(max(0.1, min(def_fade, dur / 3.0)), 3)
-    hold = round(max(0.0, min(20.0, dur - draw - fade)), 3)
-    return draw, fade, hold
 
 
 def _screen_y_extrema(y, cy0, z0, cy1, z1, *, midpoint=H / 2):
@@ -529,7 +508,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     pointer_word_slack = max(0.0, config["pointer_word_tolerance_s"] - 0.05)
     mark_visible_share = config["mark_visible_area_share"]
     pointer_early_s = min(1.0, pointer_word_slack)
-    pointer_config = {**config, "pointer_min_s": POINTER_SHOWN_MIN_S + 0.2, "pointer_early_s": pointer_early_s}
+    pointer_config = {**config, "pointer_min_s": POINTER_SLOT_MIN_S, "pointer_early_s": pointer_early_s}
     main_regions_early = assets[main].get("regions", {})
     label_max_words = int(config.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
     for i, entry in enumerate(entries):
@@ -1893,7 +1872,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     return when, region_name
             return limit, None
 
-        min_s = POINTER_SHOWN_MIN_S + 0.2
+        min_s = POINTER_SLOT_MIN_S
         max_s = config["pointer_max_s"]
         seq_min_s = 0.5
         cursor = start
@@ -1992,7 +1971,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 dur = round(mark_end - at, 6)
                 if next_name and 0 < dur:
                     dur = math.floor((dur + 1e-9) * 1000) / 1000
-                if dur <= 0 or (not next_name and p is step[-1] and not p["list_short"] and dur < POINTER_SHOWN_MIN_S + 0.2 - 1e-9):
+                if dur <= 0 or (not next_name and p is step[-1] and not p["list_short"] and dur < POINTER_SLOT_MIN_S - 1e-9):
                     notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: hold does not fit", "region": p["region"], "reason": "hold"})
                     continue
                 minimum = 1 if p["form"] == "ring" else mark_visible_share
@@ -2035,10 +2014,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     continue
                 if p["form"] == "ring":
                     defaults = bundle.param_defaults("AN-01")
-                    draw, fade, hold = _ring_times_for_dur(dur, float(defaults["draw_s"]), float(defaults["fade_s"]), POINTER_SHOWN_MIN_S, keep_min=len(step) > 1 or not p["list_short"])
+                    draw, fade, hold = ring_times(dur, float(defaults["draw_s"]), float(defaults["fade_s"]), keep_min=len(step) > 1 or not p["list_short"])
                     made = overlay("AN-01", {"at": p["region"], "radius": p["radius"], "draw_s": draw, "fade_s": fade, "hold_s": hold}, at, dur)
                 else:
-                    rin = round(max(0.1, min(0.5, (dur - POINTER_SHOWN_MIN_S) / 2 if not p["list_short"] else dur / 4)), 3)
+                    rin = dim_ramp(dur, short=p["list_short"])
                     rout = rin
                     # A spotlight can indicate the centre of a long detail.
                     # Rings must keep their radius so they still enclose the box.
@@ -2103,15 +2082,15 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     if clipped and ov["dur"] - float(op.get("draw_s", 0)) - float(op.get("fade_s", 0)) < POINTER_SHOWN_MIN_S - 1e-6:
                         notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "AN-01 removed at chapter boundary because it no longer fits"})
                         continue
-                    draw_t, fade_t, hold_t = _ring_times_for_dur(ov["dur"], float(op.get("draw_s", 0.5)), float(op.get("fade_s", 0.4)), config["pointer_min_s"], keep_min=ov["dur"] >= config["pointer_min_s"] + 0.2)
-                    op["draw_s"], op["fade_s"], op["hold_s"] = draw_t, fade_t, hold_t
+                    if clipped:
+                        op["draw_s"], op["fade_s"], op["hold_s"] = ring_times(ov["dur"], float(op.get("draw_s", 0.5)), float(op.get("fade_s", 0.4)), keep_min=ov["dur"] >= POINTER_SLOT_MIN_S)
                 elif ov["technique"] == "X-HI-01":
                     op = ov.setdefault("params", {})
                     if clipped and ov["dur"] - float(op.get("ramp_in_s", 0)) - float(op.get("ramp_out_s", 0)) < POINTER_SHOWN_MIN_S - 1e-6:
                         notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "X-HI-01 removed at chapter boundary because it no longer fits"})
                         continue
-                    op["ramp_in_s"] = round(max(0.1, min(float(op.get("ramp_in_s", 0.5)), ov["dur"] * 0.25)), 3)
-                    op["ramp_out_s"] = round(max(0.1, min(float(op.get("ramp_out_s", 0.5)), ov["dur"] * 0.25)), 3)
+                    op["ramp_in_s"] = clamp_dim_ramp(op.get("ramp_in_s", 0.5), ov["dur"])
+                    op["ramp_out_s"] = clamp_dim_ramp(op.get("ramp_out_s", 0.5), ov["dur"])
                 required = ((bundle.spec(ov["technique"]) or {}).get("timing") or {}).get("min_s") or 0
                 eff_dur = _xann01_chain_dur(shots, i, ov, tm) if ov["technique"] == "X-ANN-01" else ov["dur"]
                 if ov["technique"] not in ("AN-01", "X-HI-01", "X-ANN-02") and eff_dur + 1e-6 < required:
@@ -2201,12 +2180,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     ov["dur"] = remaining
                     if ov["technique"] == "AN-01":
                         op = ov.setdefault("params", {})
-                        draw_t, fade_t, hold_t = _ring_times_for_dur(remaining, float(op.get("draw_s", 0.5)), float(op.get("fade_s", 0.4)), config["pointer_min_s"], keep_min=remaining >= config["pointer_min_s"] + 0.2)
-                        op["draw_s"], op["fade_s"], op["hold_s"] = draw_t, fade_t, hold_t
+                        op["draw_s"], op["fade_s"], op["hold_s"] = ring_times(remaining, float(op.get("draw_s", 0.5)), float(op.get("fade_s", 0.4)), keep_min=remaining >= POINTER_SLOT_MIN_S)
                     elif ov["technique"] == "X-HI-01":
                         op = ov.setdefault("params", {})
-                        op["ramp_in_s"] = round(max(0.1, min(float(op.get("ramp_in_s", 0.5)), remaining * 0.25)), 3)
-                        op["ramp_out_s"] = round(max(0.1, min(float(op.get("ramp_out_s", 0.5)), remaining * 0.25)), 3)
+                        op["ramp_in_s"] = clamp_dim_ramp(op.get("ramp_in_s", 0.5), remaining)
+                        op["ramp_out_s"] = clamp_dim_ramp(op.get("ramp_out_s", 0.5), remaining)
                 kept_overlays.append(ov)
             left["overlays"] = kept_overlays
     doc = {"schema": "bti.storyboard/1", "style": style_id, "canvas": {"w": 1920, "h": 1080, "fps": 30},

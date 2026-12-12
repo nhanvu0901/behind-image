@@ -12,7 +12,7 @@
   "pointer_fills": 0.45,
   "pointer_ring": 0.20,
   "pointer_dim_aspect": 2.0,
-  "pointer_min_s": 1.5,
+  "pointer_shown_min_s": 2.5,
   "pointer_early_s": 0.7,
   "pointer_max_s": 6.0,
   "pointer_word_tolerance_s": 0.8,
