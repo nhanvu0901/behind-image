@@ -17,6 +17,7 @@
   "pointer_early_s": 0.7,
   "pointer_max_s": 6.0,
   "pointer_word_tolerance_s": 0.8,
+  "mark_visible_area_share": 0.90,
   "pointer_ring_margin": 1.05,
   "pointer_dim_margin": 1.15,
   "ring_region_max": 2,

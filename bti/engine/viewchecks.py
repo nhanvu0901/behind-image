@@ -2314,6 +2314,41 @@ def box_inside_frame(box: tuple[float, float, float, float], cx: float, cy: floa
     return (miss <= tol, miss)
 
 
+def screen_box(box, cx, cy, zoom):
+    """Project a source box to the fixed render canvas."""
+    return tuple(middle + (edge - center) * zoom
+                 for edge, center, middle in zip(box, (cx, cy, cx, cy),
+                                                 (L.CANVAS_W / 2, L.CANVAS_H / 2) * 2))
+
+
+def visible_mark_box(box, min_share, frame=(0, 0, L.CANVAS_W, L.CANVAS_H)):
+    """Return the intersection with the frame if enough of the box is visible."""
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    left, top = max(x0, frame[0]), max(y0, frame[1])
+    right, bottom = min(x1, frame[2]), min(y1, frame[3])
+    if left > right or top > bottom:
+        return None
+    x_share = (right - left) / (x1 - x0) if x1 > x0 else 1
+    y_share = (bottom - top) / (y1 - y0) if y1 > y0 else 1
+    share = x_share * y_share
+    if share >= min_share:
+        return left, top, right, bottom
+    return None
+
+
+def mark_band(box, config, *, pointer_word=False):
+    """Classify screen-space size. C6 also has an early camera-only cutoff at the spoken word."""
+    width, height = box[2] - box[0], box[3] - box[1]
+    size = max(width, height) / L.CANVAS_H
+    fills = (size >= config["pointer_fills"] if pointer_word
+             else width >= L.CANVAS_W or height >= L.CANVAS_H)
+    if fills:
+        return "fills"
+    return "small" if size <= config["pointer_ring"] else "large"
+
+
 def _shot_target(shot: dict, t0: float, t1: float, main: str, regs: dict, rows: list) -> tuple[str | None, dict | None]:
     """`(region_name, dominant_beat)` for a main-painting shot from its `slots.image.region` or unique detail-beat pick."""
     bovs = [(min(t1, r["t1"]) - max(t0, r["t0"]), r) for r in rows]

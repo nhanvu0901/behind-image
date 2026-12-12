@@ -33,6 +33,7 @@ from .. import registry as R
 from .. import vfx
 from ..base import BaseRenderer, OverlayRenderer, hex_to_bgr
 from ..registry import technique
+from ..viewchecks import mark_band, region_point_box, screen_box, visible_mark_box
 
 W, H = 1920, 1080
 
@@ -397,7 +398,7 @@ def _key_near_side(anchor, parent):
     return 'e' if abs(parent[2] - anchor[0]) <= abs(anchor[0] - parent[0]) else 'w'
 
 
-def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau):
+def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau, obstacles):
     m, pad = EDGE_MARGIN * H, BOX_PAD * H
     parent = avoids[0] if avoids else None
     # The first avoid is the shot's region. A tighter enclosing object (for
@@ -436,6 +437,8 @@ def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau):
                     continue
                 if any(_hit(box, b, pad) for b in placed) or any(_hit(box, b, pad) for b in parts.values()):
                     continue
+                if any(_hit(box, b, pad) for b in obstacles):
+                    continue
                 if any(_hit(box, b, pad) for b in avoids[1:]
                        if not _hit(b, group) and (b[2]-b[0]) < 0.35 * W and (b[3]-b[1]) < 0.55 * H):
                     continue
@@ -470,10 +473,87 @@ def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau):
     return out, far
 
 
-def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoids, tau, leader_mode="hairline"):
-    """Compute safe positions and column leaders from immutable, screen-space inputs."""
+def _part_box(anchor):
+    x, y, rx, ry = anchor
+    return x - rx, y - ry, x + rx, y + ry
+
+
+def _clipped_anchor(anchor, clipped):
+    if clipped == _part_box(anchor):
+        return anchor
+    x0, y0, x1, y1 = clipped
+    return (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+
+
+def key_label_bands(labels, regions, pose_at, config):
+    """Keep each label's band from the time its part is named."""
+    bands, widths = {}, {}
+    margin = EDGE_MARGIN * H
+    for i, row in enumerate(labels):
+        ref = row["ref"]
+        box = region_point_box(regions.get(ref)) if isinstance(ref, str) else None
+        projected = screen_box(box, *pose_at(row["at"])) if box else None
+        bands[i] = mark_band(projected, config) if projected else "small"
+        if bands[i] == "large":
+            # Apply the same width fitting as other key text, now bounded by the part.
+            width = min(projected[2], W - margin) - max(projected[0], margin)
+            if width > 0:
+                widths[i] = width
+    return bands, widths
+
+
+def key_strip_box(bundle, strip):
+    """Screen area occupied by a name or caption strip."""
+    p = {**bundle.param_defaults(strip["technique"]), **strip["params"]}
+    return 0, p["strip_y_top_pct"] * H / 100, W, p["strip_y_bottom_pct"] * H / 100
+
+
+def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoids, tau,
+                     leader_mode="hairline", *, bands=None, min_share=None, obstacles=()):
+    """Lay out outer labels first, then place the large labels inside their visible parts."""
+    if bands is None:
+        return _key_outer_layout(labels, arts, order, sides, anchors, object_box, extra_avoids, tau, leader_mode)
+
+    parts = {i: clipped for i, anchor in anchors.items()
+             if (clipped := visible_mark_box(_part_box(anchor), min_share)) is not None}
+    small = {i: _clipped_anchor(anchor, parts[i])
+             for i, anchor in anchors.items() if bands.get(i) == "small" and i in parts}
+    small_parts = [parts[i] for i in small]
+    if object_box is not None and small_parts:
+        object_box = (min(b[0] for b in small_parts), min(b[1] for b in small_parts),
+                      max(b[2] for b in small_parts), max(b[3] for b in small_parts))
+    positions, far = _key_outer_layout(labels, arts, order, sides, small, object_box, extra_avoids,
+                                       tau, leader_mode, obstacles) if small else ({}, set())
+    placed = [(x, y - arts[i].cap, x + arts[i].width, y + arts[i].below)
+              for i, (x, y, _) in positions.items()]
+    blocked = [*obstacles, *small_parts, *placed]
+    margin, pad, gap = EDGE_MARGIN * H, BOX_PAD * H, LABEL_GAP * H
+    for i in order:
+        if bands.get(i) != "large" or i not in parts or tau < labels[i]["at"]:
+            continue
+        x0, y0, x1, y1 = parts[i]
+        a = arts[i]
+        left = max(x0, margin, min((x0 + x1 - a.width) / 2, W - margin - a.width))
+        right = left + a.width
+        if right > min(x1, W - margin):
+            continue
+        top = max(y0, margin)
+        preferred = max(top, y0 + gap)
+        height = a.cap + a.below
+        candidates = sorted({preferred, *(b[3] + pad for b in blocked if b[3] + pad > preferred)})
+        for y in (*candidates, top):
+            box = (left, y, right, y + height)
+            if box[3] <= min(y1, H - margin) and not any(_hit(box, b, pad - 1e-6) for b in blocked):
+                positions[i] = (left, y + a.cap, 1.0)
+                blocked.append(box)
+                break
+    return positions, far
+
+
+def _key_outer_layout(labels, arts, order, sides, anchors, object_box, extra_avoids, tau,
+                      leader_mode, obstacles=()):
     if object_box is not None and leader_mode != "none" and all(lb["side"] == "auto" for lb in labels):
-        return _key_safe_outer(labels, arts, order, anchors, object_box, extra_avoids, tau)
+        return _key_safe_outer(labels, arts, order, anchors, object_box, extra_avoids, tau, obstacles)
     m, pad = EDGE_MARGIN * H, BOX_PAD * H
     multi_outer = object_box is not None
     out, boxes = {}, {}
@@ -586,7 +666,7 @@ def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoi
             for y in ys:
                 b = (x, y - a.cap, x + a.width, y + a.below)
                 if (b[0] >= m and b[1] >= m and b[2] <= W - m and b[3] <= H - m
-                        and not any(_hit(b, prior, pad - 1e-6) for prior in kept)):
+                        and not any(_hit(b, prior, pad - 1e-6) for prior in (*kept, *obstacles))):
                     candidates.append(((x - left) ** 2 + (y - base) ** 2, x, y, b))
         if not candidates:
             continue
@@ -677,19 +757,27 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             self.labels.append({"text": str(it["text"]), "ref": it["ref"], "side": it.get("side", "auto"), "style": style,
                                 "at": planned_at})
         self.order = sorted(range(len(self.labels)), key=lambda i: (self.labels[i]["at"], i))
-        self.arts = []
-        for lb in self.labels:
-            cap = self.cap_px * (CAPS_SHARE if lb["style"] == "caps" else 1.0)
-            self.arts.append(art(ctx, lb["text"], KIND_OF.get(lb["style"], "eb_italic"), cap, CAPS_TRACK if lb["style"] == "caps" else 0.0,
-                                 lb["style"] == "caps", 0.8 * W))
+        self.arts = [self.label_art(lb) for lb in self.labels]
         self.first_at = min([lb["at"] for lb in self.labels] or [0.0])
         self.highlight_parts = bool(p.get("highlight_parts", False))
         self.avoid_regions = list(p.get("avoid_regions") or [])
         self.color = hex_to_bgr(INK)
         self._sides = None                                           # decided on the first frame (needs the camera), the same for every frame
         self._col_labels = set()
+        self._bands = None
+        self.mark_bands = bool(p.get("mark_bands"))
+        self.mark_visible_share = ctx.bundle.style["compose"]["mark_visible_area_share"]
+        self.strips = [(o["_t0"], o["_t1"], key_strip_box(ctx.bundle, o))
+                       for o in getattr(shot_r, "shot", {}).get("overlays", [])
+                       if self.mark_bands and o["technique"] in ("X-ANN-01", "X-ANN-02")]
 
     # -- geometry ----------------------------------------------------------------------------------------------
+    def label_art(self, label, max_width=0.8 * W):
+        caps = label["style"] == "caps"
+        cap = self.cap_px * (CAPS_SHARE if caps else 1.0)
+        return art(self.ctx, label["text"], KIND_OF.get(label["style"], "eb_italic"), cap,
+                   CAPS_TRACK if caps else 0.0, caps, min(0.8 * W, max_width))
+
     def box_for(self, side, a: Art, sx, sy, rx, ry):
         return _key_box_for(side, a, sx, sy, rx, ry)
 
@@ -830,6 +918,16 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
 
     def layout(self, view, tau):
         """Place labels using the same pure layout used by the composer."""
+        if self.mark_bands and self._bands is None:
+            def pose_at(at):
+                v = self.shot_r.view(self.t0 + at) or view
+                return v.cx, v.cy, v.z
+
+            self._bands, widths = key_label_bands(self.labels, regions_of(self.ctx, view), pose_at,
+                                                  self.ctx.bundle.style["compose"])
+            for i, width in widths.items():
+                if self.arts[i].width > width:
+                    self.arts[i] = self.label_art(self.labels[i], width)
         sides = self.plan(view)
         multi_outer = len(self.labels) >= 2 or bool(self.avoid_regions)
         if multi_outer:
@@ -840,8 +938,17 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
                        if not isinstance(lb["ref"], str) or lb["ref"] in regions_of(self.ctx, view)}
             object_box, extra_avoids = None, []
         positions, self._col_labels = key_label_layout(
-            self.labels, self.arts, self.order, sides, anchors, object_box, extra_avoids, tau, self.p["leader"])
+            self.labels, self.arts, self.order, sides, anchors, object_box, extra_avoids, tau, self.p["leader"],
+            bands=self._bands, min_share=self.mark_visible_share,
+            obstacles=[box for start, end, box in self.strips if start <= self.t0 + tau < end])
         return positions
+
+    def mark_anchor(self, view, ref):
+        anchor = anchor_of(self.ctx, view, ref, POINT_R * H)
+        if not self.mark_bands:
+            return anchor
+        clipped = visible_mark_box(_part_box(anchor), self.mark_visible_share)
+        return _clipped_anchor(anchor, clipped) if clipped else None
 
     # -- one frame ---------------------------------------------------------------------------------------------
     def apply(self, f, t, view):
@@ -853,6 +960,9 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         leave = 1.0 if stays else 1.0 - seg(t, self.t1 - self.leave, self.leave)
         if tau < 0 or leave <= 0:
             return f
+        pos = self.layout(view, tau)
+        if self._bands and all(band == "fills" for band in self._bands.values()):
+            return f
         dim_at = self.first_at if self.spoken_timing else max(0.0, self.first_at - 0.4)
         d = seg(tau, dim_at, 0.6) * leave
         floor = max(KEY_DIM_FLOOR, float(self.p["dim_picture_to"])) if self.highlight_parts else float(self.p["dim_picture_to"])
@@ -860,18 +970,22 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             from ._t2_common import soft_region
             light = np.zeros((H, W, 1), np.float32)
             regs = regions_of(self.ctx, view)
-            for lb in self.labels:
+            for i, lb in enumerate(self.labels):
                 alpha = seg(tau, lb["at"], self.fade)
-                if alpha <= 0 or (isinstance(lb["ref"], str) and lb["ref"] not in regs):
+                if (alpha <= 0 or (isinstance(lb["ref"], str) and lb["ref"] not in regs)
+                        or (self._bands and self._bands[i] == "fills")):
                     continue
-                sx, sy, rx, ry = anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
+                anchor = self.mark_anchor(view, lb["ref"])
+                if anchor is None:
+                    continue
+                sx, sy, rx, ry = anchor
                 light = np.maximum(light, (1 - soft_region(H, W, sx, sy, rx, ry, feather=0.4)) * alpha)
             f *= 1.0 - (1.0 - floor) * d * (1.0 - light)
         else:
             gain(f, 1.0 - (1.0 - floor) * d)
-        pos = self.layout(view, tau)
         mode = self.p["leader"]
-        anchors = {i: anchor_of(self.ctx, view, self.labels[i]["ref"], POINT_R * H) for i in pos} if mode == "auto" else {}
+        anchors = {i: self.mark_anchor(view, self.labels[i]["ref"]) for i in pos
+                   if not self._bands or self._bands[i] == "small"} if mode == "auto" else {}
         for i in self.order:
             if i not in pos:
                 continue
@@ -880,7 +994,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             if al <= 0:
                 continue
             a = self.arts[i]
-            if mode != "none":
+            if mode != "none" and (not self._bands or self._bands[i] == "small"):
                 self.leader(f, view, i, a, left, base, al, mode, anchors)
             draw_text(f, a, left, base, self.color, al, bool(self.p["shadow"]))
         return f
@@ -889,7 +1003,10 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         """The line a leader would follow: (px, py, ex, ey, gap, threshold), from the point of the label's box that is nearest its detail (px, py) to the edge of the detail's
         ellipse on the line to its centre (ex, ey); `gap` is the distance between the two and `threshold` the gap beyond which `leader` auto draws it. None when the centre of
         the detail lies under the label or the box touches the ellipse."""
-        sx, sy, rx, ry = anchor_of(self.ctx, view, lb["ref"], POINT_R * H)
+        anchor = self.mark_anchor(view, lb["ref"])
+        if anchor is None:
+            return None
+        sx, sy, rx, ry = anchor
         bx0, by0, bx1, by1 = left, base - a.cap, left + a.width, base + a.below
         px, py = min(max(sx, bx0), bx1), min(max(sy, by0), by1)
         dx, dy = sx - px, sy - py
@@ -959,7 +1076,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         return d
 
 
-def key_layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, project_dir=None):
+def key_layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, project_dir=None, *, widths=None):
     """Prepare the renderer's still-view layout inputs for a composer pre-check."""
     from pathlib import Path
     from types import SimpleNamespace
@@ -986,6 +1103,9 @@ def key_layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, proj
     ov = {"_t0": 0.0, "_t1": duration,
           "params": {"labels": labels, "avoid_regions": avoid_regions, "spoken_timing": True}}
     renderer = LabelsKey("KEY-01", ov, shot, ctx)
+    for i, width in (widths or {}).items():
+        if renderer.arts[i].width > width:
+            renderer.arts[i] = renderer.label_art(renderer.labels[i], width)
     if multi_outer:
         sides = {}  # Automatic hairline labels choose a side in the layout itself.
         anchors, object_box, extra = renderer._object_and_avoid(view)

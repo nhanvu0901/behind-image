@@ -1397,6 +1397,51 @@ def test_key_layout_avoids_other_parts_and_leader_crossings():
         segments.append(segment)
 
 
+@pytest.mark.parametrize("count", [1, 2])
+def test_key_places_frame_high_panels_inside_without_leaders(tmp_path, monkeypatch, count):
+    regions = {
+        "LEFT": {"x": 1050, "y": 1100, "rx": 450, "ry": 520},
+        "RIGHT": {"x": 1950, "y": 1100, "rx": 450, "ry": 520},
+    }
+    labels = [lab(ref.title(), ref, at=0.5 + i) for i, ref in enumerate(list(regions)[:count])]
+    p = make_project(tmp_path, "KEY-01", {"labels": labels, "leader": "hairline", "mark_bands": True,
+                                          "spoken_timing": True}, regions=regions)
+    r = renderer(p)
+    view = view_at(p, r.t0)
+    assert set(r.layout(view, 1.0)) == {0}
+    positions = r.layout(view, 3.0)
+    assert len(positions) == count
+    for i, (left, base, _) in positions.items():
+        sx, sy, _, ry = X.anchor_of(r.ctx, view, labels[i]["ref"])
+        assert left + r.arts[i].width / 2 == pytest.approx(sx)
+        assert sy - ry < base - r.arts[i].cap < sy
+    leaders = []
+    monkeypatch.setattr(r, "leader", lambda *args: leaders.append(args))
+    r.apply(np.full((H, W, 3), GREY, np.float32), r.t0 + 3.0, view)
+    assert leaders == []
+
+
+def test_small_key_label_keeps_its_place_beside_a_large_region():
+    from types import SimpleNamespace
+
+    config = R.load_bundle("gae").style["compose"]
+    art = SimpleNamespace(width=100, cap=26, below=7)
+    labels = [{"side": "auto", "at": 0, "ref": name} for name in ("small", "large", "fills")]
+    anchors = {0: (400, 100, 40, 25), 1: (400, 540, 380, 520), 2: (960, 540, 960, 540)}
+    group = (0, 0, W, H)
+    obstacle = (0, 0, W, 60)
+    expected, _ = X.key_label_layout(labels[:1], [art], [0], {}, {0: anchors[0]},
+                                      (360, 75, 440, 125), [], 2)
+    positions, _ = X.key_label_layout(labels, [art] * 3, [0, 1, 2], {}, anchors, group, [], 2,
+                                       bands={0: "small", 1: "large", 2: "fills"},
+                                       min_share=config["mark_visible_area_share"], obstacles=[obstacle])
+    assert positions[0] == expected[0]
+    assert 2 not in positions
+    left, base, _ = positions[1]
+    assert left + art.width / 2 == 400
+    assert base - art.cap > 125  # The inside label clears the strip and the small part.
+
+
 def test_key_far_side_is_last_and_reported_when_other_sides_are_blocked():
     from types import SimpleNamespace
     art = SimpleNamespace(width=100, cap=26, below=7)

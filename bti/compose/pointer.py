@@ -1,25 +1,28 @@
 """Shared geometry for the C6 pointer ladder."""
 from __future__ import annotations
 
-from bti.engine.viewchecks import box_inside_frame
+from bti.engine.viewchecks import mark_band, screen_box, visible_mark_box
+from bti.style_defaults import DEFAULT_STYLE
 
 
 def classify(box, pose, person, config):
     """Return (ladder step, longer side as a fraction of frame height)."""
-    cx, cy, zoom = pose
-    if not box or not box_inside_frame(box, cx, cy, zoom, tol=0)[0]:
+    if not box:
         return "outside", None
     width, height = box[2] - box[0], box[3] - box[1]
     if width <= 0 or height <= 0:
         return "outside", None
+    projected = screen_box(box, *pose)
+    band = mark_band(projected, config, pointer_word=True)
+    minimum = 1 if band == "small" and not person else config.get(
+        "mark_visible_area_share", DEFAULT_STYLE["compose"]["mark_visible_area_share"])
+    if visible_mark_box(projected, minimum) is None:
+        return "outside", None
+    zoom = pose[2]
     size = max(width, height) * zoom / 1080
     if person:
         return "person", size
-    if size >= config["pointer_fills"]:
-        return "fills", size
-    if size <= config["pointer_ring"]:
-        return "ring", size
-    return "dim", size
+    return {"small": "ring", "large": "dim", "fills": "fills"}[band], size
 
 
 def window(words, shot_start, shot_end, sentence_end, hard_end, config, *, list_member_s: float | None = None):

@@ -65,6 +65,21 @@ def test_stale_fills_note_does_not_hide_a_small_unpointed_region():
     assert metric["ok"] and metric["items"][0]["reason"] == "unknown"
 
 
+def test_frame_filling_label_is_counted_from_its_c7_note():
+    visual = {"moments": [{"id": "m", "say": [
+        {"labels": [{"region": "A", "word": 0}]}, {"point": [{"region": "A", "word": 1}]},
+    ]}]}
+    timing = {"duration": 5, "words": [{"s": 1}, {"s": 2}]}
+    sb = {"shots": [], "compose_notes": [
+        {"rule": "C6", "moment": "m", "region": "A", "reason": "outside"},
+        {"rule": "C7", "moment": "m", "region": "A", "reason": "fills"},
+    ]}
+    metric = pointer_metrics(sb, visual, timing, {})[-1]
+    assert metric["shown_by_camera"] == 1
+    assert metric["value"] == 1
+    assert [(item["reason"], item["acceptable"]) for item in metric["items"]] == [("fills", True), ("outside", False)]
+
+
 def test_only_actionable_omission_reasons_are_counted_and_split():
     reasons = ('outside', 'timing', 'group', 'device_overlap', 'group_mixed_devices', 'repeat')
     visual = {'moments': [{'id': 'm', 'say': [{'point': [{'region': str(i), 'word': i} for i in range(len(reasons))]}]}]}

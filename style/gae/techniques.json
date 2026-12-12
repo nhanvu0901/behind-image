@@ -12636,6 +12636,16 @@
      }
     },
     {
+     "name": "clip_region",
+     "type": "bool",
+     "default": false,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
+     "measured": null
+    },
+    {
      "name": "ramp_in_s",
      "type": "number",
      "default": 0.5,
@@ -16072,6 +16082,16 @@
     },
     {
      "name": "spoken_leave",
+     "type": "bool",
+     "default": false,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "mark_bands",
      "type": "bool",
      "default": false,
      "min": null,

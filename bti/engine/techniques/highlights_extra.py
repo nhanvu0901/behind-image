@@ -19,6 +19,7 @@ import numpy as np
 from .. import helpers as Hh
 from ..base import BaseRenderer, OverlayRenderer, View
 from ..registry import technique
+from ..viewchecks import region_point_box, screen_box, visible_mark_box
 from ..vfx import compose_matte, ease, ramp, blend
 from . import _t2_common as C
 from ._t2_common import numbered_slots, slot_key, soft_region
@@ -144,7 +145,22 @@ class DimIsolateRestore(OverlayRenderer):
         if a <= 0:
             return f
         sx, sy = view.to_screen(*self.ctx.point(p["at"], view.asset_key))
-        m = soft_region(self.ctx.h, self.ctx.w, sx, sy, float(p["rx"]) * view.z, float(p["ry"]) * view.z, p["shape"], float(p["feather"]))
+        rx, ry = float(p["rx"]) * view.z, float(p["ry"]) * view.z
+        if p.get("clip_region") and isinstance(p["at"], str):
+            region = (self.ctx.asset(view.asset_key).get("regions") or {}).get(p["at"])
+            box = region_point_box(region)
+            if box and box[0] < box[2] and box[1] < box[3]:
+                projected = screen_box(box, view.cx, view.cy, view.z)
+                minimum = self.ctx.bundle.style["compose"]["mark_visible_area_share"]
+                clipped = visible_mark_box(projected, minimum)
+                if clipped is None:
+                    return f
+                if clipped != projected:
+                    x0, y0, x1, y1 = clipped
+                    sx, sy = (x0 + x1) / 2, (y0 + y1) / 2
+                    rx *= (x1 - x0) / (projected[2] - projected[0])
+                    ry *= (y1 - y0) / (projected[3] - projected[1])
+        m = soft_region(self.ctx.h, self.ctx.w, sx, sy, rx, ry, p["shape"], float(p["feather"]))
         surround = m[:, :, 0] > 0.95
         if surround.any():
             sample = f[surround].mean(axis=0)

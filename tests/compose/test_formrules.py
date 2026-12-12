@@ -6,7 +6,7 @@ from copy import deepcopy
 from bti.compose import compose
 from bti.draft.camera import ensure_no_one_sided_edge
 from bti.engine import registry, storyboard
-from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs, min_read_seconds
+from bti.engine.techniques.explain_over import key_label_bands, key_label_layout, key_layout_inputs, min_read_seconds
 from bti.engine.timing import Timing
 from bti.engine.viewchecks import box_inside_frame, camera_at, region_point_box
 from bti.scorecard.pointer import pointer_metrics
@@ -74,7 +74,7 @@ def test_pull_reframes_to_keep_a_single_point_visible_for_its_overlay():
         assert box_inside_frame(box, *pose, tol=0)[0]
 
 
-def test_camera_makes_vertical_label_room_for_three_adjacent_parts():
+def test_camera_keeps_three_adjacent_large_parts_labelled_inside():
     regions = {
         "GROUP": {"x": 2100, "y": 1000, "rx": 335, "ry": 265},
         "LEFT": {"x": 1890, "y": 1000, "rx": 125, "ry": 265},
@@ -92,14 +92,22 @@ def test_camera_makes_vertical_label_room_for_three_adjacent_parts():
 
     mark = next(ov for ov in sb["shots"][0]["overlays"] if ov["technique"] == "KEY-01")
     assert [row["ref"] for row in mark["params"]["labels"]] == ["RIGHT", "MIDDLE", "LEFT"]
+    assert mark["params"]["mark_bands"]
+    bundle = registry.load_bundle("gae")
+    config = bundle.style["compose"]
     last = sb["shots"][0]["params"]["camera"][-1]
-    inputs = key_layout_inputs(mark["params"]["labels"], sb["assets"]["A"],
-                               (last["cx"], last["cy"], last["zoom"]), registry.load_bundle("gae"),
-                               mark["dur"], mark["params"]["avoid_regions"])
-    positions, _ = key_label_layout(*inputs)
-    _, mid_baseline, _ = positions[1]
-    group_top, group_bottom = inputs[5][1], inputs[5][3]
-    assert mid_baseline < group_top or mid_baseline > group_bottom
+    pose = last["cx"], last["cy"], last["zoom"]
+    rows = mark["params"]["labels"]
+    bands, widths = key_label_bands(rows, regions, lambda _: pose, config)
+    inputs = key_layout_inputs(rows, sb["assets"]["A"], pose, bundle, mark["dur"], mark["params"]["avoid_regions"],
+                               widths=widths)
+    positions, _ = key_label_layout(*inputs, bands=bands, min_share=config["mark_visible_area_share"])
+    assert set(positions) == {0, 1, 2}
+    for idx, (left, baseline, _) in positions.items():
+        sx, sy, rx, ry = inputs[4][idx]
+        art = inputs[1][idx]
+        assert sx - rx <= left <= left + art.width <= sx + rx
+        assert sy - ry <= baseline - art.cap <= baseline + art.below <= sy + ry
     metric = pointer_metrics(sb, visual, timing, picks)[-1]
     assert metric["drawn"] == 3 and metric["value"] == 0
 

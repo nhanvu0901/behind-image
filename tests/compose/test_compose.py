@@ -1012,7 +1012,7 @@ def test_far_side_layout_adds_a_composer_note(monkeypatch):
     visual, timing, picks = fixture('landscape')
     extend_first_shot(visual, timing)
     visual['moments'][0].update(show={'whole': True}, say=[{'labels': [{'region': 'VILLAGE', 'text': 'Village'}]}])
-    def layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, project_dir=None):
+    def layout_inputs(labels, asset, pose, bundle, duration, avoid_regions, project_dir=None, *, widths=None):
         art = SimpleNamespace(width=100, cap=26, below=7)
         anchors = {0: (1300, 540, 20, 20)}
         return (labels, [art], [0], {0: 'e'}, anchors, (1280, 520, 1320, 560),
