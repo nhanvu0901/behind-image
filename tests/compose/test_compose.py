@@ -1226,3 +1226,21 @@ def test_explainer_in_the_first_half_minute_uses_its_fallback():
     shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
     assert shot["technique"] != "TIME-01" and shot["slots"]["image"]["region"] == "VILLAGE"
     assert any("recorded fallback" in n["what"] for n in notes if n["moment"] == "m0001")
+
+
+def test_explainer_over_the_painting_takes_the_main_picture_and_adds_no_issue(monkeypatch):
+    def show(w0, w1):
+        return {"dates": {"items": [{"date": 1415, "label": "born", "word": w0}, {"date": 1444, "label": "citizen", "word": w0 + 1},
+                                    {"date": 1462, "label": "guild", "word": w1 - 1}]}, "else": {"region": "VILLAGE"}}
+    bundle = registry.load_bundle("gae")
+    seen = {}
+    for ground in ("dark", "painting"):
+        visual, timing, picks = _explainer_case(show)
+        monkeypatch.setitem(bundle.style, "compose", {**bundle.style.get("compose", {}), "explainer_ground": ground})
+        sb, notes = compose(visual, timing, picks, {"id": "gae"})
+        shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+        seen[ground] = (shot, {(i["code"], i["level"]) for i in storyboard.validate(sb, Timing(timing), bundle)})
+    dark, painted = seen["dark"][0], seen["painting"][0]
+    assert dark["slots"] == {} and dark["params"].get("ground", "dark") == "dark"
+    assert painted["technique"] == "TIME-01" and painted["params"]["ground"] == "painting" and list(painted["slots"]) == ["image"]
+    assert seen["painting"][1] == seen["dark"][1], "the painting under the axis changes no check"
