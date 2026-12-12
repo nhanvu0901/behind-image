@@ -316,6 +316,9 @@ def _drop_overlapping_captions(shot, tm, bundle, notes):
     shot["overlays"] = kept
 
 
+PICTURE_PUSH = 0.06     # a borrowed picture's push when its plan has none (X-LAY-01's own default)
+
+
 def _fit_picture_above_strips(params, asset, strips, bundle):
     """Fit the full source picture into the matte above the uppermost strip."""
     w, h = asset.get("width"), asset.get("height")
@@ -326,8 +329,25 @@ def _fit_picture_above_strips(params, asset, strips, bundle):
         return
     # Keep the image edge clear of the strip and pixel rounding at export.
     cap = min(1916 / w, (strip_top - 4) / h, sharp_limit(w, h))
-    for key in params.get("camera", []):
-        zoom = round(min(key["zoom"], cap), 5)
+    keys = params.get("camera") or []
+    if not keys:
+        return
+    # The picture keeps its gentle push: it ends at the largest zoom that fits (at most the planned one) and starts
+    # below it by the planned push (else PICTURE_PUSH), every key centred in the space above the strip.
+    z_max = max(float(k["zoom"]) for k in keys)
+    z_min = min(float(k["zoom"]) for k in keys)
+    z_end = min(z_max, cap)
+    if len(keys) == 1:          # a held picture (a pair fallback) stays held
+        zoom = round(z_end, 5)
+        keys[0].update(cx=w / 2, cy=round(h / 2 + (540 - strip_top / 2) / zoom, 2), zoom=zoom)
+        return
+    planned = z_max / z_min if z_min > 0 and z_max / z_min > 1.0 + 1e-4 else 0.0
+    for idx, key in enumerate(keys):
+        if planned:
+            zoom = z_end * float(key["zoom"]) / z_max
+        else:
+            zoom = z_end / (1.0 + PICTURE_PUSH) ** (1.0 - idx / (len(keys) - 1))
+        zoom = round(zoom, 5)
         key.update(cx=w / 2, cy=round(h / 2 + (540 - strip_top / 2) / zoom, 2), zoom=zoom)
 
 
