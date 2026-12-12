@@ -1397,49 +1397,72 @@ def test_key_layout_avoids_other_parts_and_leader_crossings():
         segments.append(segment)
 
 
-@pytest.mark.parametrize("count", [1, 2])
-def test_key_places_frame_high_panels_inside_without_leaders(tmp_path, monkeypatch, count):
+@pytest.mark.parametrize(("count", "setting"), [(1, "inside_fallback"), (2, "inside_fallback"), (2, "mark_bands")])
+def test_key_places_frame_high_panels_inside_without_leaders(tmp_path, monkeypatch, count, setting):
     regions = {
         "LEFT": {"x": 1050, "y": 1100, "rx": 450, "ry": 520},
         "RIGHT": {"x": 1950, "y": 1100, "rx": 450, "ry": 520},
     }
+    if count == 1:
+        regions = {"PANEL": {"x": 1500, "y": 1100, "rx": 920, "ry": 520},
+                   "FRAMING": {"x": 1500, "y": 1100, "rx": 1000, "ry": 590}}
     labels = [lab(ref.title(), ref, at=0.5 + i) for i, ref in enumerate(list(regions)[:count])]
-    p = make_project(tmp_path, "KEY-01", {"labels": labels, "leader": "hairline", "mark_bands": True,
-                                          "spoken_timing": True}, regions=regions)
+    p = make_project(tmp_path, "KEY-01", {"labels": labels, "leader": "hairline", setting: True,
+                                          "spoken_timing": True,
+                                          "avoid_regions": ["FRAMING"] if count == 1 else []}, regions=regions)
+    assert errors(p) == []
     r = renderer(p)
     view = view_at(p, r.t0)
     assert set(r.layout(view, 1.0)) == {0}
-    positions = r.layout(view, 3.0)
+    inside = set()
+    positions = r.layout(view, 3.0, inside=inside)
     assert len(positions) == count
     for i, (left, base, _) in positions.items():
         sx, sy, _, ry = X.anchor_of(r.ctx, view, labels[i]["ref"])
         assert left + r.arts[i].width / 2 == pytest.approx(sx)
         assert sy - ry < base - r.arts[i].cap < sy
+    assert inside == set(range(count))
+    assert [a.cap for a in r.arts] == [r.label_art(label).cap for label in r.labels]
     leaders = []
     monkeypatch.setattr(r, "leader", lambda *args: leaders.append(args))
     r.apply(np.full((H, W, 3), GREY, np.float32), r.t0 + 3.0, view)
     assert leaders == []
 
 
-def test_small_key_label_keeps_its_place_beside_a_large_region():
+def test_key_keeps_legacy_outer_placements_when_every_label_fits():
     from types import SimpleNamespace
 
-    config = R.load_bundle("gae").style["compose"]
     art = SimpleNamespace(width=100, cap=26, below=7)
-    labels = [{"side": "auto", "at": 0, "ref": name} for name in ("small", "large", "fills")]
-    anchors = {0: (400, 100, 40, 25), 1: (400, 540, 380, 520), 2: (960, 540, 960, 540)}
-    group = (0, 0, W, H)
+    labels = [{"side": "auto", "at": 0, "ref": name} for name in ("small", "large")]
+    anchors = {0: (650, 300, 40, 25), 1: (1050, 540, 280, 400)}
+    group = (610, 140, 1330, 940)
+    args = (labels, [art] * 2, [0, 1], {}, anchors, group, [], 2)
+    legacy = X.key_label_layout(*args)
+    assert set(legacy[0]) == {0, 1}
+    inside = set()
+    assert X.key_label_layout(*args, min_share=.90, inside=inside) == legacy
+    assert not inside
+
+
+def test_key_inside_fallback_respects_other_parts_strips_and_text_width():
+    from types import SimpleNamespace
+
+    labels = [{"side": "auto", "at": 0, "ref": name} for name in ("panel", "detail")]
+    anchors = {0: (400, 540, 380, 520), 1: (400, 100, 40, 25)}
     obstacle = (0, 0, W, 60)
-    expected, _ = X.key_label_layout(labels[:1], [art], [0], {}, {0: anchors[0]},
-                                      (360, 75, 440, 125), [], 2)
-    positions, _ = X.key_label_layout(labels, [art] * 3, [0, 1, 2], {}, anchors, group, [], 2,
-                                       bands={0: "small", 1: "large", 2: "fills"},
-                                       min_share=config["mark_visible_area_share"], obstacles=[obstacle])
-    assert positions[0] == expected[0]
-    assert 2 not in positions
-    left, base, _ = positions[1]
+    art = SimpleNamespace(width=100, cap=26, below=7)
+    too_wide = SimpleNamespace(width=800, cap=26, below=7)
+    group = (0, 0, W, H)
+    inside = set()
+    positions, _ = X.key_label_layout(labels, [art, art], [0, 1], {}, anchors, group, [], 2,
+                                       min_share=.90, obstacles=[obstacle], inside=inside)
+    assert 0 in inside
+    left, base, _ = positions[0]
     assert left + art.width / 2 == 400
-    assert base - art.cap > 125  # The inside label clears the strip and the small part.
+    assert base - art.cap >= 125
+    positions, _ = X.key_label_layout(labels, [too_wide, art], [0, 1], {}, anchors, group, [], 2,
+                                       min_share=.90, obstacles=[obstacle])
+    assert 0 not in positions
 
 
 def test_key_far_side_is_last_and_reported_when_other_sides_are_blocked():

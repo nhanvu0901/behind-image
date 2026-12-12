@@ -1646,21 +1646,19 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         avoid_list.append(rn)
                     if len(avoid_list) >= 24:
                         break
-                from bti.engine.techniques.explain_over import key_label_bands, key_label_layout, key_layout_inputs, key_strip_box
+                from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs, key_strip_box
                 strips = [(o["start"]["t"], o["start"]["t"] + o["dur"], key_strip_box(bundle, o))
                           for o in shot["overlays"] if o["technique"] in ("X-ANN-01", "X-ANN-02")]
 
-                def label_layout(camera, rows=None, first=None, last=None):
-                    """Check the same label bands, positions and strip clearance that the renderer uses."""
+                def label_layout(camera, rows=None, first=None, last=None, *, try_inside=True):
+                    """Check the same label positions and strip clearance that the renderer uses."""
                     rows = labels if rows is None else rows
                     first = ov_start if first is None else first
                     last = ov_end if last is None else last
                     resolved = resolve_camera(camera)
                     boxes = [region_point_box(main_regs_lbl.get(row["ref"])) for row in rows]
-                    bands, widths = key_label_bands(rows, main_regs_lbl, lambda at: camera_at(resolved, first + at), config)
                     outside = {i for i, (box, row) in enumerate(zip(boxes, rows))
                                if not _box_visible_during(box, resolved, first + row["at"], last, mark_visible_share)}
-                    fills = {i for i, band in bands.items() if band == "fills"} - outside
                     missing = set(outside)
                     far = set()
                     times = sorted({last, *(first + row["at"] for row in rows),
@@ -1672,14 +1670,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         pose = camera_at(resolved, t)
                         if pose not in layouts:
                             layouts[pose] = key_layout_inputs(rows, assets[main], pose, bundle,
-                                                              last - first, avoid_list, project_dir, widths=widths)
+                                                              last - first, avoid_list, project_dir)
                         positions, far_side = key_label_layout(
-                            *layouts[pose][:-1], t - first + 1e-6, bands=bands, min_share=mark_visible_share,
+                            *layouts[pose][:-1], t - first + 1e-6, min_share=mark_visible_share, try_inside=try_inside,
                             obstacles=[box for lo, hi, box in strips if lo <= t < hi])
                         missing.update(i for i, row in enumerate(rows)
-                                       if row["at"] <= t - first + 1e-6 and i not in positions and i not in fills)
+                                       if row["at"] <= t - first + 1e-6 and i not in positions)
                         far.update(far_side)
-                    return missing, outside, far, fills
+                    return missing, outside, far
 
                 key_defaults = bundle.param_defaults("KEY-01")
                 key_fade = float(key_defaults.get("fade_s", 0.3))
@@ -1705,8 +1703,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             if rendered_stop - at_abs[lo] + 1e-6 < key_min:
                                 return None
                             if hi == count or rendered_stop - key_leave - at_abs[hi - 1] - key_fade + 1e-6 >= min_read_seconds(labels[hi - 1]["text"]):
-                                missing_s, _, far_s, fills_s = label_layout(camera, rows, at_abs[lo], rendered_stop)
-                                if not missing_s and not fills_s:
+                                missing_s, _, far_s = label_layout(camera, rows, at_abs[lo], rendered_stop)
+                                if not missing_s:
                                     fits[lo, hi] = (rows, at_abs[lo], stop, far_s)
                         return fits[lo, hi]
 
@@ -1723,22 +1721,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
 
                 stages = None
                 while labels:
-                    missing, outside, far_labels, fills = label_layout(cam_for_key)
-                    if fills:
-                        for idx in sorted(fills):
-                            row = labels[idx]
-                            notes.append({"moment": label_moments[row["ref"], row["text"]], "rule": "C7",
-                                          "region": row["ref"], "reason": "fills",
-                                          "what": "label %s omitted: fills" % row["text"]})
-                        labels = [row for idx, row in enumerate(labels) if idx not in fills]
-                        continue
+                    missing, outside, far_labels = label_layout(cam_for_key, try_inside=False)
                     if missing:
                         boxes = [region_point_box(main_regs_lbl[row["ref"]]) for row in labels]
                         boxes.extend(box for box, _, _, _ in point_windows)
                         chosen = None
                         for candidate in held_mark_views([box for box in boxes if box], cam_for_key):
-                            remaining, offscreen, far, filled = label_layout([candidate])
-                            if not filled and len(remaining) < len(missing):
+                            remaining, offscreen, far = label_layout([candidate], try_inside=False)
+                            if len(remaining) < len(missing):
                                 chosen = candidate
                                 missing, outside, far_labels = remaining, offscreen, far
                             if not missing:
@@ -1747,6 +1737,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             cam_for_key = shot["params"]["camera"] = [chosen]
                             prev = (chosen["cx"], chosen["cy"], chosen["zoom"])
                             notes.append({"moment": moment["id"], "rule": "C7", "what": "held a frame with room for the requested labels"})
+                    if missing:
+                        missing, outside, far_labels = label_layout(cam_for_key)
                     if not missing:
                         break
                     if not outside:
@@ -1778,7 +1770,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         overlay("KEY-01", {
                             "labels": stage_rows,
                             "leader": "hairline",
-                            "mark_bands": True,
+                            "inside_fallback": True,
                             "spoken_timing": True,
                             "highlight_parts": True,
                             "avoid_regions": avoid_list,
