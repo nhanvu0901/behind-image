@@ -9,7 +9,6 @@
   "strip_base_words": 3,
   "strip_max_s": 4.0,
   "strip_main_s": 3.0,
-  "strip_fade_s": 0.0,
   "pointer_fills": 0.45,
   "pointer_ring": 0.20,
   "pointer_dim_aspect": 2.0,

@@ -1374,10 +1374,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             values = deepcopy(bundle.param_defaults(tid))
             values.update(params)
             if tid in ("X-ANN-01", "X-ANN-02"):
+                # Measured strip fades (style label_strip); an explicit 0 marks a seam a strip continues across.
                 if "pop_in_s" not in params:
-                    values["pop_in_s"] = config["strip_fade_s"]
+                    values["pop_in_s"] = float(bundle.sv("label_strip", "pop_in_s", values.get("pop_in_s", 0.1)))
                 if "fade_out_s" not in params:
-                    values["fade_out_s"] = config["strip_fade_s"]
+                    values["fade_out_s"] = float(bundle.sv("label_strip", "fade_out_s", values.get("fade_out_s", 0.2)))
             shot["overlays"].append({"id": "o%d" % (len(shot["overlays"]) + 1),
                                      "technique": tid, "intent": spec["intents"][0],
                                      "slots": {}, "params": values, "start": {"t": at},
