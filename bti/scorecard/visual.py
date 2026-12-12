@@ -94,6 +94,10 @@ def _moment_shows_member(moment: dict, member: dict, wanted_by_id: dict[str, dic
             show = show.get("else") or {}
     if "map" in show and member.get("kind") == "place":
         return True
+    if "relations" in show and member.get("kind") == "person":
+        from bti.textfold import fold
+        names = {fold(person.get("name", "")) for person in show["relations"].get("people") or [] if isinstance(person, dict)}
+        return any(fold(name) in names for name in [member.get("name", ""), *(member.get("also") or [])])
     return any(_show_matches_place(show, place) for place in places)
 
 

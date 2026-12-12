@@ -157,6 +157,38 @@ def visible_pair_parts(pair: list[dict], wanted: dict[str, dict]) -> list[tuple[
     return pictures or parts[:1]
 
 
+NUMBER_ROWS_MIN_S = 5.0     # a number that compares 2 to 3 values stays at least this long (NUM-01: 5 to 9 s for two rows)
+NUMBER_ROW_GAP_S = 1.2      # the next row never starts before the marks of the one before have run out (1.1 s)
+NUMBER_LAST_ROW_S = 2.5     # the last row stays readable at least this long before the overlay ends
+
+
+EXPLAINER_SHOWS = ("dates", "relations")   # show kinds that take the painting off the screen (TIME-01, TREE-01)
+EXPLAINER_TECHNIQUES = {"dates": "TIME-01", "relations": "TREE-01"}
+# Shows that are not a camera on the main painting (a borrowed picture, a pair, a map, a time axis, a tree), and the base
+# techniques drawn without one. One list for the composer, the schedule and later work (fixes 5 and 6).
+OFF_PAINTING_SHOWS = ("picture", "pair", "map", *EXPLAINER_SHOWS)
+OFF_PAINTING_TECHNIQUES = ("LAY-01", "MAP-01", *EXPLAINER_TECHNIQUES.values())
+
+
+def explainer_show(show: dict) -> str | None:
+    """`dates` or `relations` when the show is a time axis or a relations tree, else None."""
+    return next((kind for kind in EXPLAINER_SHOWS if isinstance(show, dict) and kind in show), None)
+
+
+def relation_names(show: dict) -> list[str]:
+    """The names a relations tree puts on the screen."""
+    return [person["name"] for person in (show.get("relations") or {}).get("people") or [] if person.get("name")]
+
+
+def number_rows(data: dict) -> list[dict]:
+    """The rows of a `number` intent: one row (`text`, `of`), or the 2 to 3 compared rows, each with its word."""
+    if not isinstance(data, dict):
+        return []
+    if isinstance(data.get("rows"), list):
+        return [r for r in data["rows"] if isinstance(r, dict)]
+    return [{"text": data.get("text", ""), "of": data.get("of", "")}]
+
+
 OPENING_VIEW_MIN_S = 5.0
 OPENING_REGION_MIN_AREA = 1 / 4  # A figure or group in a crowded painting may cover only a quarter of the image.
 # One whole part of the work (a panel of a triptych, one bank of a river) may be narrow but runs most of the height or width.

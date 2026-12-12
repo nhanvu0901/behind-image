@@ -1151,3 +1151,96 @@ def test_outro_keeps_the_closing_view_without_new_overlays():
     assert keys[-1]["at"]["rel"] < 1
     assert start + keys[-1]["at"]["rel"] * (end - start) == pytest.approx(timing["words"][outro["w0"]]["s"], abs=.001)
     assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
+
+
+def test_compared_numbers_make_one_overlay_with_each_row_on_its_word():
+    visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
+    w1 = visual["moments"][0]["w1"]
+    visual["moments"][0]["say"] = [{"number": {"rows": [{"text": "12", "of": "houses", "word": 0},
+                                                         {"text": "3", "of": "boats", "word": w1 - 1}]}}]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    overlays = [ov for ov in sb["shots"][0]["overlays"] if ov["technique"] == "NUM-01"]
+    assert len(overlays) == 1
+    rows = overlays[0]["params"]["rows"]
+    assert [row["value"] for row in rows] == ["12", "3"]
+    assert rows[1]["at"] >= rows[0]["at"] + 1.2 - 1e-9
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"]
+
+
+def _explainer_case(show, words_from=40.0):
+    visual, timing, picks = fixture("landscape")
+    for word in timing["words"]:
+        word["s"] += words_from
+        word["e"] += words_from
+    timing["duration"] += words_from
+    extend_first_shot(visual, timing)
+    first = visual["moments"][0]
+    first["show"] = show(first["w0"], first["w1"])
+    first["say"] = []
+    return visual, timing, picks
+
+
+def test_dates_show_composes_a_time_axis_with_each_date_on_its_word():
+    def show(w0, w1):
+        return {"dates": {"items": [{"date": 1415, "label": "born", "word": w0},
+                                    {"date": 1444, "label": "citizen", "word": w0 + 1, "accent": True},
+                                    {"date": 1462, "label": "guild", "word": w1 - 1}]}, "else": {"region": "VILLAGE"}}
+    visual, timing, picks = _explainer_case(show)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "TIME-01" and shot["slots"] == {}
+    items = shot["params"]["items"]
+    assert [i["date"] for i in items] == [1415, 1444, 1462] and items[1]["accent"] is True
+    assert items[0]["at"] <= items[1]["at"] <= items[2]["at"]
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"], issues
+
+
+def test_relations_show_composes_a_tree_and_vietnamese_names_fall_back():
+    def show(w0, w1):
+        people = [{"id": "a", "name": "Ada", "word": w0}, {"id": "b", "name": "Bo", "word": w0 + 1}, {"id": "c", "name": "Cy", "word": w1 - 1}]
+        ties = [{"from": "a", "to": "b", "kind": "marriage"}, {"from": "a", "to": "c", "kind": "descent", "label": "son"}]
+        return {"relations": {"people": people, "ties": ties}, "else": {"region": "VILLAGE"}}
+    visual, timing, picks = _explainer_case(show)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "TREE-01"
+    assert [n["name"] for n in shot["params"]["nodes"]] == ["Ada", "Bo", "Cy"]
+    assert all(e["at"] >= 0 for e in shot["params"]["edges"])
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"], issues
+    visual["moments"][0]["show"]["relations"]["people"][2]["name"] = "Người con"
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] != "TREE-01" and shot["slots"]["image"]["region"] == "VILLAGE"
+
+
+def test_explainer_in_the_first_half_minute_uses_its_fallback():
+    def show(w0, w1):
+        return {"dates": {"items": [{"date": 1415, "label": "born", "word": w0}, {"date": 1444, "label": "citizen", "word": w0 + 1},
+                                    {"date": 1462, "label": "guild", "word": w1 - 1}]}, "else": {"region": "VILLAGE"}}
+    visual, timing, picks = _explainer_case(show, words_from=0.0)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] != "TIME-01" and shot["slots"]["image"]["region"] == "VILLAGE"
+    assert any("recorded fallback" in n["what"] for n in notes if n["moment"] == "m0001")
+
+
+def test_explainer_over_the_painting_takes_the_main_picture_and_adds_no_issue(monkeypatch):
+    def show(w0, w1):
+        return {"dates": {"items": [{"date": 1415, "label": "born", "word": w0}, {"date": 1444, "label": "citizen", "word": w0 + 1},
+                                    {"date": 1462, "label": "guild", "word": w1 - 1}]}, "else": {"region": "VILLAGE"}}
+    bundle = registry.load_bundle("gae")
+    seen = {}
+    for ground in ("dark", "painting"):
+        visual, timing, picks = _explainer_case(show)
+        monkeypatch.setitem(bundle.style, "compose", {**bundle.style.get("compose", {}), "explainer_ground": ground})
+        sb, notes = compose(visual, timing, picks, {"id": "gae"})
+        shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+        seen[ground] = (shot, {(i["code"], i["level"]) for i in storyboard.validate(sb, Timing(timing), bundle)})
+    dark, painted = seen["dark"][0], seen["painting"][0]
+    assert dark["slots"] == {} and dark["params"].get("ground", "dark") == "dark"
+    assert painted["technique"] == "TIME-01" and painted["params"]["ground"] == "painting" and list(painted["slots"]) == ["image"]
+    assert seen["painting"][1] == seen["dark"][1], "the painting under the axis changes no check"

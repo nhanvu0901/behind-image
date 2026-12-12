@@ -28,14 +28,16 @@ from bti.engine import techniques  # noqa: F401 - registers renderers
 from bti.engine.techniques.explain_over import min_read_seconds
 from bti.engine.viewchecks import (
     region_point_box, box_inside_frame, fit_frame_to_box, camera_at, cover_zoom,
-    sharp_limit, region_oversized_axis, whole_painting_frame,
+    sharp_limit, region_oversized_axis, whole_painting_frame, EARLY_S,
     mark_band, screen_box, visible_mark_box,
 )
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
 from bti.engine.vfx import H, W, layout_label_strip
 from bti.visual.helpers import (
-    borrowed_show, closing_lines, lines_in_role, opening_bridge_start, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
+    EXPLAINER_SHOWS, EXPLAINER_TECHNIQUES, NUMBER_LAST_ROW_S, NUMBER_ROW_GAP_S, NUMBER_ROWS_MIN_S, OFF_PAINTING_SHOWS,
+    OFF_PAINTING_TECHNIQUES, borrowed_show, explainer_show, closing_lines, lines_in_role, number_rows,
+    opening_bridge_start, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
     thing_shown, timing_with_chapter_roles, visible_pair_parts,
 )
 from bti.visual.views import (
@@ -163,11 +165,81 @@ def _picture_names_subject(show, moment, subject):
                 and moment.get("_original_show", moment["show"]) == show))
 
 
+EXPLAINER_MIN_ITEMS = {"dates": 3, "relations": 3}
+
+
+def _settle_explainer(show, moment_id, notes):
+    """Drop dates or people whose screen text is Vietnamese (the video's text is English; an empty label is not allowed), with
+    the ties of a dropped person; fewer than three left uses the recorded fallback view."""
+    from bti.compose.text_guard import has_vietnamese
+    kind = explainer_show(show)
+    show = deepcopy(show)
+    if kind == "dates":
+        kept = [item for item in show["dates"]["items"] if not has_vietnamese(item["label"])]
+        dropped = len(show["dates"]["items"]) - len(kept)
+        show["dates"]["items"] = kept
+        count = len({item["date"] for item in kept})
+    else:
+        people = [p for p in show["relations"]["people"] if not has_vietnamese(p["name"])]
+        ids = {p["id"] for p in people}
+        dropped = len(show["relations"]["people"]) - len(people)
+        for person in people:
+            if has_vietnamese(person.get("sub", "")):
+                person["sub"] = ""
+        ties = [dict(t, label="" if has_vietnamese(t.get("label", "")) else t.get("label", "")) for t in show["relations"]["ties"]
+                if t["from"] in ids and t["to"] in ids and t["from"] != t["to"]]
+        show["relations"] = {"people": people, "ties": ties}
+        count = len(people) if ties else 0
+    if dropped:
+        notes.append({"moment": moment_id, "rule": "C8", "what": "%d Vietnamese %s omitted" % (dropped, "date labels" if kind == "dates" else "names")})
+    if count < EXPLAINER_MIN_ITEMS[kind]:
+        notes.append({"moment": moment_id, "rule": "C7", "what": "%s has fewer than three entries to show; used the recorded fallback" % kind})
+        return deepcopy(show["else"])
+    return show
+
+
+def _explainer_min_s(show, config) -> float:
+    """About one second per date or name plus three (the techniques' own usage rule), between the device floor and nine seconds."""
+    kind = explainer_show(show)
+    n = len(show["dates"]["items"]) if kind == "dates" else len(show["relations"]["people"])
+    return max(config["device_min_s"], min(9.0, 3.0 + n))
+
+
+def _explainer_params(show, words, start, end):
+    """TIME-01 or TREE-01 params from a `dates` or `relations` show: each entry appears on its word (seconds from the shot's start)."""
+    span = max(0.1, end - start)
+
+    def at(word, floor=0.0):
+        t = float(words[word]["s"]) - start if isinstance(word, int) and 0 <= word < len(words) else floor
+        return round(min(max(floor, t), max(0.0, span - 1.0)), 3)
+
+    if "dates" in show:
+        items = [{"date": int(item["date"]), "label": item["label"], "side": "auto", "at": at(item["word"]), "accent": bool(item.get("accent"))}
+                 for item in show["dates"]["items"]]
+        accents = [item["at"] for item in items if item["accent"]]
+        focus = round(min(span - 0.5, max(max(i["at"] for i in items) + 0.8, accents[0] + 0.8)), 3) if accents else round(max(0.0, span - 0.5), 3)
+        return {"items": items, "from": "", "to": "", "tick_every": 0, "focus_s": max(0.0, focus)}
+    nodes = [{"id": person["id"], "name": person["name"], "sub": person.get("sub", ""), "row": -1, "col": -1,
+              "at": at(person["word"]), "strong": bool(person.get("strong"))} for person in show["relations"]["people"]]
+    node_at = {node["id"]: node["at"] for node in nodes}
+    edges = []
+    for tie in show["relations"]["ties"]:
+        drawn = max(node_at[tie["from"]], node_at[tie["to"]]) + 0.2
+        edges.append({"from": tie["from"], "to": tie["to"], "kind": tie["kind"], "label": tie.get("label", ""),
+                      "at": at(tie.get("word"), drawn) if "word" in tie else round(min(drawn, max(0.0, span - 1.0)), 3)})
+        if edges[-1]["at"] < drawn - 0.2:
+            edges[-1]["at"] = round(min(drawn, max(0.0, span - 1.0)), 3)
+    return {"nodes": nodes, "edges": edges}
+
+
 def _entry_shows_subject(entry, subject, main_regions, members_fn) -> bool:
     """True when `entry` shows `subject` (via its resolved show, its `about` field, or a framing region)."""
     show = entry.get("show") or {}
-    if "map" in show:
+    if "map" in show or "dates" in show:
         return False
+    if "relations" in show:
+        names = {person["name"].casefold() for person in show["relations"]["people"]}
+        return subject.get("kind") == "person" and any(n.casefold() in names for n in [subject.get("name", ""), *(subject.get("also") or [])])
     shown = subject.get("shown_by") or []
     if "pair" in show:
         return any(part in shown for part in show["pair"])
@@ -457,6 +529,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 show["map"]["resolved_places"] = places
                 for missing in record.get("map_missing", []):
                     initial_notes.append({"moment": m["id"], "rule": "C7", "what": "map place not found: " + missing})
+        if explainer_show(show):
+            show = _settle_explainer(show, m["id"], initial_notes)
         sentence_start, sentence_end = sentence_for_word(timing, m["w0"])
         intro_end = 0.0
         intro_start = None
@@ -474,7 +548,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         "start": words[m["w0"]]["s"], "orig_start": words[m["w0"]]["s"],
                         "sentence_start": words[sentence_start]["s"], "sentence_end": words[sentence_end - 1]["e"],
                         "intro_start": intro_start, "intro_end": intro_end,
-                        "min_duration": config["device_min_s"] if any("read" in it or "number" in it for it in m.get("say", [])) else config["shot_min_s"]})
+                        "min_duration": (_explainer_min_s(show, config) if explainer_show(show)
+                                         else max(config["device_min_s"], NUMBER_ROWS_MIN_S)
+                                         if any(len(number_rows(it.get("number"))) >= 2 for it in m.get("say", []))
+                                         else config["device_min_s"] if any("read" in it or "number" in it for it in m.get("say", []))
+                                         else config["shot_min_s"])})
     if entries:
         entries[0]["start"] = opening["dur"] if opening else 0.0
     normalized = normalize_timing(timing)
@@ -543,7 +621,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         after = entries[i + 2]["start"] if i + 2 < len(entries) else timing["duration"]
         next_entry = entries[i + 1]
         next_floor = max(config["shot_min_s"], next_entry.get("min_duration", 0),
-                         config["borrowed_min_s"] if any(k in next_entry["show"] for k in ("picture", "pair", "map")) else 0)
+                         config["borrowed_min_s"] if any(k in next_entry["show"] for k in OFF_PAINTING_SHOWS) else 0)
         hard_end = min(boundary, next_entry.get("_segment_end", after), after - next_floor)
         for member in members(entry):
             for intent in member.get("say", []):
@@ -622,7 +700,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             ready += intro_minimum(subject["name"], subject.get("sub", ""))
         after = entries[i + 2]["start"] if i + 2 < len(entries) else timing["duration"]
         floor = max(next_entry["min_duration"], config["borrowed_min_s"] if any(
-            kind in next_entry["show"] for kind in ("picture", "pair", "map")) else config["shot_min_s"])
+            kind in next_entry["show"] for kind in OFF_PAINTING_SHOWS) else config["shot_min_s"])
         limit = min(after, next_entry.get("_segment_end", after)) - floor
         if next_entry.get("intro_start") is not None:
             limit = min(limit, next_entry["intro_start"])
@@ -719,11 +797,20 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             return [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear")
                     for k in keys]
 
+        if explainer_show(moment["show"]) and (start < EARLY_S - 1e-6 or moment["line"] in closing_line_ids
+                                               or moment["line"] in outro_line_ids):
+            # Never a time axis or a tree as the viewer arrives, in the closing view or under the outro (validator V13).
+            moment["show"] = deepcopy(moment["show"]["else"])
+            notes.append({"moment": moment["id"], "rule": "C7", "what": "explainer placed in the opening, closing or outro; used the recorded fallback"})
         show = moment["show"]
         region = show.get("region")
         key = show.get("picture", main)
         if "map" in show:
             tid, slots = "MAP-01", {}
+        elif explainer_show(show):
+            tid = EXPLAINER_TECHNIQUES[explainer_show(show)]
+            ground = config.get("explainer_ground", "dark")
+            slots = {"image": {"asset": main}} if ground == "painting" else {}
         elif "pair" in show:
             tid = "LAY-01"
             slots = {"left": {"asset": show["pair"][0]["picture"]},
@@ -821,7 +908,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                               "via": "; ".join("%s, %s" % tuple(p["lonlat"]) for p in places[4:-1]),
                               "at": last["at"], "draw_s": max(0.2, min(1.0, end - start - last["at"]))})
             params.update(places=places, route=route, region_iso=[], region_label="", sea_names=False)
-        if key == main and tid not in ("LAY-01", "MAP-01"):
+        if tid in EXPLAINER_TECHNIQUES.values():
+            params.update(_explainer_params(show, words, start, end))
+            if slots:
+                params["ground"] = "painting"      # the whole painting, dimmed, under the axis or tree (the renderer fits it)
+            notes.append({"moment": moment["id"], "rule": "C7", "what": "%s drawn from the script's %s" % (tid, explainer_show(show))})
+        if key == main and tid not in OFF_PAINTING_TECHNIQUES:
             all_members = list(members(moment))
             regions = asset.get("regions", {})
             point_names = list(dict.fromkeys(
@@ -1413,11 +1505,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         read_regions = ({intent["read"]["region"] for member in members(moment)
                          for intent in member.get("say", []) if "read" in intent
                          and intent["read"]["region"] in assets[main].get("regions", {})}
-                        if key == main and tid not in ("LAY-01", "MAP-01") else set())
+                        if key == main and tid not in OFF_PAINTING_TECHNIQUES else set())
         all_shot_members = list(members(moment))
         for item in all_shot_members:
             intents = list(item.get("say", []))
             for intent in intents:
+                if tid in EXPLAINER_TECHNIQUES.values():
+                    notes.append({"moment": item["id"], "rule": "C7", "what": "intent omitted: the time axis or tree fills the screen and carries its own names"})
+                    continue
                 if "intro" in intent:
                     subject = cast.get(intent["intro"])
                     if not subject:
@@ -1446,7 +1541,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     matches = show in shown or ("pair" in show and any(part in shown for part in show["pair"]))
                     if key != main and tid == "X-LAY-01":
                         matches = _picture_names_subject(show, item, subject)
-                    if not matches and key == main and tid not in ("MAP-01", "LAY-01"):
+                    if not matches and key == main and tid not in OFF_PAINTING_TECHNIQUES:
                         last = shot["params"]["camera"][-1]
                         for where in shown:
                             box = region_point_box(assets[main].get("regions", {}).get(where.get("region")))
@@ -1475,21 +1570,33 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     intro_cards.append((spoken_at, float(words[sent_w0]["s"]), required, text, sub, item["id"], subject, first_name))
                 elif "point" in intent:
                     continue
-                elif "read" in intent and key == main and tid not in ("LAY-01", "MAP-01"):
+                elif "read" in intent and key == main and tid not in OFF_PAINTING_TECHNIQUES:
                     data = intent["read"]
                     if data["region"] not in assets[main].get("regions", {}):
                         notes.append({"moment": item["id"], "rule": "C7", "what": "reading omitted: region " + data["region"] + " is missing"})
                         continue
                     overlay("DOC-01", {"lit": [{"ref": data["region"], "box": "", "at": 0, "hold_s": 0}],
                                        "reading": data["text"], "original": "", "reading_at": 0}, start, end - start)
-                elif "labels" in intent and key == main and tid not in ("LAY-01", "MAP-01"):
+                elif "labels" in intent and key == main and tid not in OFF_PAINTING_TECHNIQUES:
                     raw_labels.extend((row, item["id"]) for row in intent["labels"])
                 elif "number" in intent:
                     data = intent["number"]
-                    if len(data["text"]) > 16 or len(data["of"]) > 60:
+                    rows = number_rows(data)
+                    if any(len(r["text"]) > 16 or len(r["of"]) > 60 for r in rows):
                         notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: text exceeds the engine limit"})
                         continue
-                    if key == main and tid not in ("LAY-01", "MAP-01"):
+                    # Each compared row comes on the word that states it, never sooner than the marks of the row before have run out.
+                    num_rows, row_at = [], 0.0
+                    for r in rows:
+                        wi = r.get("word")
+                        at = float(words[wi]["s"]) - start if isinstance(wi, int) and 0 <= wi < len(words) else 0.0
+                        at = max(0.0, at, row_at + NUMBER_ROW_GAP_S if num_rows else 0.0)
+                        at = min(at, max(0.0, end - start - NUMBER_LAST_ROW_S))
+                        num_rows.append({"value": r["text"], "label": r["of"], "units": "", "count": 0, "at": round(at, 3)})
+                        row_at = at
+                    if len(num_rows) >= 2:
+                        notes.append({"moment": item["id"], "rule": "C7", "what": "number compares %d rows, each on its word" % len(num_rows)})
+                    if key == main and tid not in OFF_PAINTING_TECHNIQUES:
                         main_regs_num = assets[main].get("regions", {})
                         num_reg = item["show"].get("region") if isinstance(item.get("show"), dict) else None
                         num_box = region_point_box(main_regs_num.get(num_reg)) if num_reg else None
@@ -1509,12 +1616,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: counted region %s cannot be shown legibly" % num_reg})
                             continue
                         align_num = "left" if left_a >= right_a else "right"
-                        made_num = overlay("NUM-01", {"rows": [{"value": data["text"], "label": data["of"], "units": "", "count": 0, "at": 0}],
+                        made_num = overlay("NUM-01", {"rows": num_rows,
                                                       "caption": "", "source": "", "align": align_num, "highlight_regions": [num_reg]}, start, end - start)
                         if made_num:
                             notes.append({"moment": item["id"], "rule": "C7", "what": "number keeps counted region %s bright and sits outside it (%s)" % (num_reg, align_num)})
                     else:
-                        overlay("NUM-01", {"rows": [{"value": data["text"], "label": data["of"], "units": "", "count": 0, "at": 0}],
+                        overlay("NUM-01", {"rows": num_rows,
                                            "caption": "", "source": ""}, start, end - start)
                 else:
                     notes.append({"moment": item["id"], "rule": "C7", "what": "intent omitted because this picture cannot show it"})
@@ -1533,7 +1640,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                          and end < moment.get("_segment_end", timing["duration"]) - 1e-6)
             if first_name and same_next:
                 next_show = next_entry["show"]
-                same_next = not any(k in next_show for k in ("pair", "map")) and next_show.get("picture", main) == key
+                same_next = not any(k in next_show for k in ("pair", "map", *EXPLAINER_SHOWS)) and next_show.get("picture", main) == key
             elif same_next:
                 same_next = _entry_shows_subject(next_entry, subject, main_regions_all, members)
             next_end = end
@@ -1806,7 +1913,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             for o in shot["overlays"] if o["technique"] in ("KEY-01", "NUM-01", "DOC-01")
         )
         main_regs = assets[main].get("regions", {})
-        keys = shot["params"].get("camera", []) if key == main and tid not in ("LAY-01", "MAP-01") else []
+        keys = shot["params"].get("camera", []) if key == main and tid not in OFF_PAINTING_TECHNIQUES else []
         resolved = resolve_camera(keys)
         pending_counts = {}
         valid_groups = []

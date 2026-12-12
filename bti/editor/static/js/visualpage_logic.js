@@ -178,6 +178,25 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
       notFound: false,
     };
   }
+  if (show.dates && typeof show.dates === 'object') {
+    const items = (Array.isArray(show.dates.items) ? show.dates.items : [])
+      .map((it) => ({ date: it?.date, label: cleanText(it?.label), accent: Boolean(it?.accent) }))
+      .filter((it) => Number.isInteger(it.date) && it.label);
+    const text = items.map((it) => `${it.date < 0 ? `${-it.date} TCN` : it.date} ${it.label}`).join(' · ');
+    const fallback = show.else ? resolveShow(show.else, { wantedById, castById, assets, mainKey }) : null;
+    return { kind: 'dates', items, label: VL.step4.show.dates(text), fallback, borrowedCount: 0, notFound: false };
+  }
+  if (show.relations && typeof show.relations === 'object') {
+    const people = (Array.isArray(show.relations.people) ? show.relations.people : [])
+      .map((p) => ({ id: p?.id, name: cleanText(p?.name), sub: cleanText(p?.sub) })).filter((p) => p.name);
+    const byId = new Map(people.map((p) => [p.id, p.name]));
+    const ties = (Array.isArray(show.relations.ties) ? show.relations.ties : [])
+      .filter((t) => byId.has(t?.from) && byId.has(t?.to))
+      .map((t) => ({ from: byId.get(t.from), to: byId.get(t.to), kind: t.kind, label: cleanText(t.label) }));
+    const fallback = show.else ? resolveShow(show.else, { wantedById, castById, assets, mainKey }) : null;
+    return { kind: 'relations', people, ties, label: VL.step4.show.relations(people.map((p) => p.name).join(', ')),
+      fallback, borrowedCount: 0, notFound: false };
+  }
   return { kind: 'whole', label: VL.step4.show.whole, assetKey: mainKey, region: null, borrowedCount: 0, notFound: false };
 }
 
@@ -221,9 +240,15 @@ export function describeIntents(moment, { castById = new Map(), mainAsset = null
       });
       if (items.length) out.labels.push(items.join(', '));
     } else if (intent.number && typeof intent.number === 'object') {
-      const num = cleanText(intent.number.text);
-      const of = cleanText(intent.number.of);
-      out.numbers.push(of ? `${num} — ${of}` : num);
+      const rows = Array.isArray(intent.number.rows) ? intent.number.rows : [intent.number];
+      const parts = rows.map((row) => {
+        const num = cleanText(row?.text);
+        const of = cleanText(row?.of);
+        const where = wordAtText(words, row?.word);
+        const text = of ? `${num} — ${of}` : num;
+        return rows.length > 1 && where ? `${text} (“${where}”)` : text;
+      }).filter(Boolean);
+      if (parts.length) out.numbers.push(parts.join(' so với '));
     }
   }
   return out;

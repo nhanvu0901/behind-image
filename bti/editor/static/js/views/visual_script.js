@@ -103,6 +103,16 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
       return h('div', { class: 'v-vis-visual' },
         h('figure', { class: 'v-vis-pic' }, sign, h('figcaption', { class: 'v-vis-cap', text: show.label })));
     }
+    if (show.kind === 'dates' || show.kind === 'relations') {
+      const sign = h('div', { class: 'v-vis-mapsign' }, h('span', { text: show.kind === 'dates' ? W.show.datesSign : W.show.relationsSign }));
+      const figs = [h('figure', { class: 'v-vis-pic' }, sign, h('figcaption', { class: 'v-vis-cap', text: show.label }))];
+      if (show.fallback) {
+        figs.push(h('figure', { class: 'v-vis-pic' },
+          thumbBox(show.fallback.assetKey || mainKey, show.fallback.region || null, 76),
+          h('figcaption', { class: 'v-vis-cap', text: W.show.explainerFallback(show.fallback.label) })));
+      }
+      return h('div', { class: 'v-vis-visual' }, ...figs);
+    }
     if (show.kind === 'want_none' || show.kind === 'want_open') {
       const fb = show.fallback || { kind: 'whole', assetKey: mainKey, region: null, label: W.show.whole };
       return h('div', { class: 'v-vis-visual' },

@@ -1459,8 +1459,12 @@ def _name_not_shown(c):
         overlapping = [i for i, sp in enumerate(c.spans) if sp and min(sp[1], beat["end"]) > max(sp[0], beat["start"])]
         matching = [i for i in overlapping if any(isinstance(slot, dict) and slot.get("asset") == asset
                     for slot in ((c.shots[i].get("slots") or {}).values() if isinstance(c.shots[i].get("slots"), dict) else []))]
-        shown = False
-        for i in matching:
+        # A relations tree writes the names it ties on the screen: the name is shown there, whatever picture the line holds.
+        shown = any(c.shots[i].get("technique") == "TREE-01" and tokens(name)
+                    and any(tokens(str(node.get("name", ""))) == tokens(name)
+                            for node in ((c.shots[i].get("params") or {}).get("nodes") or []) if isinstance(node, dict))
+                    for i in overlapping)
+        for i in ([] if shown else matching):
             sp = c.spans[i]
             for path, si, oid, spec, params, shot in items_by_shot.get(i, []):
                 match = re.search(r"\.overlays\[(\d+)\]$", path)
@@ -1628,6 +1632,14 @@ def subject_visible_at(shot: dict, span: tuple[float, float], t: float, subject:
         names = [tokens(n) for n in [subject.get("name"), *(subject.get("also") or [])]]
         if any(label and name and all(word in name for word in label) for label in labels for name in names):
             return True
+    if shot.get("technique") in ("TIME-01", "TREE-01"):
+        # A time axis or a tree stands in for the painting while its sentence says dates or ties: a tree shows a person by
+        # name; otherwise the subject cannot be judged on it (None), so the shot never counts as hiding the subject.
+        if shot.get("technique") == "TREE-01" and subject.get("kind") == "person":
+            nodes = [tokens(n.get("name")) for n in (shot.get("params") or {}).get("nodes", []) if isinstance(n, dict)]
+            if any(tokens(n) in nodes for n in [subject.get("name"), *(subject.get("also") or [])] if n):
+                return True
+        return None
     places = subject_places(subject)
     if isinstance(subject.get("where"), list):
         results = [subject_visible_at(shot, span, t, {**subject, "where": place}, main=main, assets=assets,

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from bti.visual.helpers import OFF_PAINTING_SHOWS
+
 
 def _borrowed(show):
-    return any(key in show for key in ("picture", "pair", "map"))
+    return any(key in show for key in OFF_PAINTING_SHOWS)
 
 
 def schedule(moments: list[dict], end: float, *, floor: float,

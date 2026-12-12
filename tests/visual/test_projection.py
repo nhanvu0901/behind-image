@@ -93,3 +93,17 @@ def test_send_projection_splits_long_scripts_safely_keeping_remove_stale_first()
     assert {s['id'] for s in sent[0][0][1]['subjects']} == {'new_s', 'old_s'}
     assert sent[1][0][-1] == {'op': 'set_subjects', 'subjects': projected['subjects']}
     assert sent[1][2] is None
+
+
+def test_explainer_shows_keep_their_fallback_view_and_ask_for_their_device_kind():
+    dates = {'items': [{'date': 1415, 'label': 'born', 'word': 0}, {'date': 1444, 'label': 'citizen', 'word': 1},
+                       {'date': 1462, 'label': 'guild', 'word': 2}]}
+    doc = {'cast': [], 'wanted': [], 'moments': [
+        {'line': 'b1', 'w0': 0, 'w1': 3, 'about': None, 'show': {'dates': dates, 'else': {'region': 'SKY'}}, 'say': [], 'why': 'Mốc.'},
+        {'line': 'b2', 'w0': 3, 'w1': 4, 'about': None, 'show': {'region': 'SKY'}, 'why': 'Số.',
+         'say': [{'number': {'text': '12', 'of': 'ships'}}]}]}
+    timing = {'words': [{'w': w} for w in ['born', 'citizen', 'guild', 'ships']]}
+    lines = project(doc, timing, 'A')['lines']
+    assert lines[0]['items'] == [{'asset': 'A', 'region': 'SKY', 'role': 'detail'}]
+    assert lines[0]['kinds'] == ['dates', 'detail']
+    assert lines[1]['kinds'] == ['figure', 'detail']

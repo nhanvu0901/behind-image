@@ -14,15 +14,26 @@ REGION = obj({"region": STR})
 PICTURE = obj({"picture": STR})
 WHOLE = obj({"whole": {"const": True}})
 FALLBACK = {"oneOf": [REGION, WHOLE]}
+YEAR = {"type": "integer", "minimum": -3000, "maximum": 2100}
+DATE_ITEM = obj({"date": YEAR, "label": STR, "word": INDEX, "accent": {"type": "boolean"}}, ["date", "label", "word"])
+PERSON = obj({"id": STR, "name": STR, "sub": {"type": "string"}, "word": INDEX, "strong": {"type": "boolean"}}, ["id", "name", "word"])
+TIE = obj({"from": STR, "to": STR, "kind": {"enum": ["descent", "marriage", "link"]}, "label": {"type": "string"}, "word": INDEX},
+          ["from", "to", "kind"])
 SHOW = {"oneOf": [REGION, PICTURE, WHOLE, obj({"want": STR, "else": FALLBACK}),
                   obj({"pair": {"type": "array", "items": {"oneOf": [PICTURE, obj({"want": STR, "else": FALLBACK})]}, "minItems": 2, "maxItems": 2}}),
-                  obj({"map": obj({"places": array(STR, 1), "picture": STR}, ["places"]), "else": FALLBACK})]}
+                  obj({"map": obj({"places": array(STR, 1), "picture": STR}, ["places"]), "else": FALLBACK}),
+                  # A time axis (TIME-01): 3 to 5 dated events the narration states, each grown on the word that says it.
+                  obj({"dates": obj({"items": array(DATE_ITEM, 3) | {"maxItems": 5}}), "else": FALLBACK}),
+                  # A relations tree (TREE-01): 3 or more people and the ties the narration states between them.
+                  obj({"relations": obj({"people": array(PERSON, 3) | {"maxItems": 14}, "ties": array(TIE, 2)}), "else": FALLBACK})]}
 POINT = obj({"region": STR, "word": INDEX})
 LABEL = obj({"region": STR, "text": STR})
 KEY_LABEL = obj({"region": STR, "text": STR, "word": INDEX}, ["region", "text"])
 INTENT = {"oneOf": [obj({"intro": STR, "word": INDEX}), obj({"point": array(POINT, 1)}),
                     obj({"read": LABEL}), obj({"labels": array(KEY_LABEL, 1)}),
-                    obj({"number": obj({"text": STR, "of": STR})})]}
+                    obj({"number": {"oneOf": [obj({"text": STR, "of": STR}),
+                                              # 2 to 3 values the sentence compares, each shown on the word that states it
+                                              obj({"rows": array(obj({"text": STR, "of": STR, "word": INDEX}), 2) | {"maxItems": 3}})]}})]}
 CAST = obj({"id": STR, "kind": {"enum": ["person", "place", "work", "thing", "idea", "text"]},
             "name": STR, "also": array(STR), "strip": {"type": "boolean"},
             "sub": {"type": "string"}, "shown_by": array({"oneOf": [REGION, PICTURE]}), "term": {"type": "boolean"}},
