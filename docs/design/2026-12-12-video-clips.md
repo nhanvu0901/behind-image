@@ -34,9 +34,9 @@ choose step cannot answer a time span, and the composer never emits FOOT-01 (onl
 - **Choose (4c).** For a clip want the sheet is a contact sheet with source time codes; the answer is
   `{"pick": n, "start": s, "end": s, "caption": {"title": "...", "by": "..."}, "shows": [...], "period": ...}`, start and end in
   the source video's seconds, `end - start` from 4 to 10 s (the owner's 2026-11-18 length, carried over from the old path).
-- **One clip per chapter** (owner 2026-11-18, `shapes.py` `CLIPS_PER_CHAPTER = 1`): the visual validator warns on a second one;
-  the composer uses the second one's fallback and writes a note. Not a hard error. To be confirmed by the owner, since the decision
-  was made for the old path.
+- **No clip quota.** The old path's "one clip per chapter" (`shapes.py` `CLIPS_PER_CHAPTER = 1`, 2026-11-18) is not carried
+  over: the owner's standing decision (2026-11-26) is narrow triggers and report-only checks, no per-chapter quota as an error.
+  The scorecard only reports a chapter that holds more than one clip; nothing is dropped or refused for it.
 
 ## 2. The paid search stays behind the owner's switch
 
@@ -102,13 +102,13 @@ video's title). 6-B adds `source_start` and `source_end` (seconds in the origina
 | Stage | Files |
 |---|---|
 | 6-B find and fetch | new `bti/picks/auto/clips.py` (round two for clip wants: counted search under `ticket()`, metadata, moments, previews, sheets); `bti/media/clips.py` (fallback, cached-file check, margin, `node_missing`, credit span); `bti/visual/job.py` (`search_requests` kind clip; `prepare_write` imports a clip pick with `import_clip`); `bti/visual/workspace.py` (clip sheets in `inputs/wants.json`); `bti/visual/job.py` `choice_errors` (start/end); a CLI entry `python -m bti.picks.auto.clips "<query>"` that refuses unless the switch is on. Tests `tests/picks`, `tests/media`. |
-| 6-C show it | `bti/visual/schema.py` (`WANTED.kind` adds `clip`; `refused`); `bti/compose/composer.py` (at the tid choice, line 732: asset kind `video` gives FOOT-01, `slots.footage`, `fit: contain`, `end_behavior: hold`, `source_in_s: 0` since the file is already cut, `push_zoom = 1 + PICTURE_PUSH` when the moment pushes; the caption block at line 2081 also runs for FOOT-01, with fix 5's two lines; FOOT-01's own label strip stays empty); `bti/visual/validate.py` (one clip per chapter, warning); the editor's visual-script and picks pages (kind clip, `refused`). Tests `tests/visual`, `tests/compose`, `tests/engine`, `tests/editor_frontend`. |
+| 6-C show it | `bti/visual/schema.py` (`WANTED.kind` adds `clip`; `refused`); `bti/compose/composer.py` (at the tid choice, line 732: asset kind `video` gives FOOT-01, `slots.footage`, `fit: contain`, `end_behavior: hold`, `source_in_s: 0` since the file is already cut, `push_zoom = 1 + PICTURE_PUSH` when the moment pushes; the caption block at line 2081 also runs for FOOT-01, with fix 5's two lines; FOOT-01's own label strip stays empty); `bti/scorecard/visual.py` (report-only count of clips per chapter); the editor's visual-script and picks pages (kind clip, `refused`). Tests `tests/visual`, `tests/compose`, `tests/engine`, `tests/editor_frontend`. |
 | 6-D check it | `bti/visual/review.py` `prepare_sheets` (frames at start, middle, end of the played span); one end-to-end test project with one clip, 10 s render. |
 
 - **Fix 8** (`schedule.py` `_borrowed`, line 7-8, and `viewchecks.py` `is_borrowed_shot`, line 350-368). A resolved clip is
   `{"picture": key}`, so `_borrowed` already counts it, and `is_borrowed_shot` already returns true for a FOOT-01 shot whose
   `footage` asset is not the painting. **6-C changes neither line**; it adds tests that prove both. The schema change is in
-  `WANTED`, not in `SHOW`, where fix 8 adds `dates` and `relations`. The composer stays shared: 6-C runs after fix 8 and rebases.
+  `WANTED`, not in `SHOW`, where fix 8 adds `dates` and `relations`. The composer stays shared: 6-C runs after fix 8 and rebases. `bti/scorecard/visual.py` is shared too (fix 8 edits line 95); 6-C adds a separate count there.
 - **Fix 5** (two-line captions). 6-C does not write a caption path of its own: it calls fix 5's `picture_caption` (two lines) and
   its strip-less label on the X-ANN-02 overlay. A clip's caption: title of the film or footage, then "Dir: name, year" or
   "place, year filmed". 6-C starts after fix 5 is merged.
@@ -123,7 +123,7 @@ video's title). 6-B adds `source_start` and `source_end` (seconds in the origina
   sentence is about something that moves or is done and a still cannot show it: a craft being carried out (grinding a pigment,
   gilding, casting), a place as one walks through it, a film or staging of the event the sentence tells, archive footage of the
   thing itself. For what a person or a thing looked like, a picture from the period comes first. A clip needs a whole sentence
-  and its fallback (`else`); at most one clip in a chapter." The file-format line adds `clip` to the wanted kinds.
+  and its fallback (`else`)." The file-format line adds `clip` to the wanted kinds.
 - `CHOOSE.template.md`: "For a clip want the sheet shows frames with the time in the source video. Choose the stretch that shows
   the thing itself, 4 to 10 seconds, and answer `start` and `end` in those seconds. The caption is the film's or footage's title,
   then 'Dir: name, year' or the place and year filmed, from the candidate's record; never what the viewer can see." (In the
