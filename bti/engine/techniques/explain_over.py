@@ -519,25 +519,40 @@ def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoi
         other_parts = [part for j, part in parts.items() if j != i]
         blocked = [*obstacles, *placed]
         a = arts[i]
-        left = max(x0, margin, min((x0 + x1 - a.width) / 2, W - margin - a.width))
-        right = left + a.width
-        if right > min(x1, W - margin):
+        lo_x, hi_x = max(x0, margin), min(x1, W - margin) - a.width
+        centred = max(x0, margin, min((x0 + x1 - a.width) / 2, W - margin - a.width))
+        if centred + a.width > min(x1, W - margin):
             continue
         top = max(y0, margin)
         preferred = max(top, y0 + gap)
         height = a.cap + a.below
         candidates = sorted({preferred, *(b[3] + pad for b in blocked if b[3] + pad > preferred),
                              *(b[3] for b in other_parts if b[3] > preferred)})
-        for y in (*candidates, top):
-            box = (left, y, right, y + height)
-            if (box[3] <= min(y1, H - margin)
-                    and not any(_hit(box, b, pad - 1e-6) for b in blocked)
-                    and not any(_hit(box, part) for part in other_parts)):
-                positions[i] = (left, y + a.cap, 1.0)
-                placed.append(box)
-                if inside is not None:
-                    inside.add(i)
+        # Centred in its part first (the placement of 46af927). When a neighbouring part's box reaches into this part (regions of side by
+        # side parts often overlap at their seam), the label slides along its own part to the free stretch beside the neighbour, still
+        # inside its own part and never over the neighbour (fix 2-B).
+        lefts = sorted({min(max(x, lo_x), hi_x) for part in other_parts for x in (part[2] + pad, part[0] - pad - a.width)}
+                       | {lo_x, hi_x}, key=lambda x: (abs(x - centred), x))
+        found = None
+        for row in ((centred,), [x for x in lefts if abs(x - centred) > 1e-6]):
+            for y in (*candidates, top):
+                for left in row:
+                    box = (left, y, left + a.width, y + height)
+                    if (box[3] <= min(y1, H - margin)
+                            and not any(_hit(box, b, pad - 1e-6) for b in blocked)
+                            and not any(_hit(box, part) for part in other_parts)):
+                        found = left, y, box
+                        break
+                if found:
+                    break
+            if found:
                 break
+        if found:
+            left, y, box = found
+            positions[i] = (left, y + a.cap, 1.0)
+            placed.append(box)
+            if inside is not None:
+                inside.add(i)
     return positions, far
 
 
