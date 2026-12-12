@@ -14,7 +14,9 @@ from bti.engine.camera_motion import turned_back
 from bti.draft.camera import (
     LARGE_REGION_SHARE,
     build_main_camera,
+    ease_into_drift,
     ensure_no_one_sided_edge,
+    keep_alive,
     head_cut,
     head_safe_pose,
     strict_inside_or_matte,
@@ -1302,6 +1304,19 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         cx, cy, zoom = alternative
                         yield {"cx": cx, "cy": cy, "zoom": zoom, "at": {"rel": 0.0}, "ease": "linear"}
 
+            def _held_drift(pose_key, boxes, seconds):
+                """The held frame drifts as any held view does, keeping the pointer regions and number room."""
+                number_boxes = [box for name in number_names if (box := region_point_box(regions.get(name)))]
+
+                def accept(a, b):
+                    return (all(box_inside_frame(box, *b, tol=0)[0] for box in boxes)
+                            and not any(head_cut(box, b) for box in shot_heads)
+                            and all(_number_has_room_outside(box, b) for box in number_boxes
+                                    if _number_has_room_outside(box, a)))
+                cap = max(sharp_limit(w, h), float(pose_key["zoom"]))
+                return ease_into_drift(keep_alive([pose_key], seconds, accept,
+                                                  lambda cx, cy, z: fit_frame_to_box(cx, cy, z, w, h, pbox_edge, z_cap=cap)), seconds)
+
             resolved_marks = resolve_camera(params["camera"])
             if any(not _box_visible_during(box, resolved_marks, first, stop,
                                            1 if mark_band(screen_box(box, *camera_at(resolved_marks, at)),
@@ -1310,7 +1325,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 boxes = list(dict.fromkeys(box for box, _, _, _ in point_windows))
                 alternate = next(held_mark_views(boxes, params["camera"]), None)
                 if alternate:
-                    params["camera"] = [alternate]
+                    params["camera"] = _held_drift(alternate, boxes, end - start)
                     notes.append({"moment": moment["id"], "rule": "C3", "what": "held a frame that keeps the requested pointer regions visible"})
             last = params["camera"][-1]
             for name in number_names:

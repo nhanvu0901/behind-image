@@ -33,6 +33,11 @@ HEAD_IN_REGION = 0.70           # a head belongs to a region's view when this sh
 CUT_SLIVER = 0.05               # a head showing less than this share at a frame edge is outside the view, not cut
 LARGE_REGION_SHARE = 0.60       # a region covering this share of the painted area or more is held, never scanned
 HOLD_DRIFT_PCT = 0.02           # the slow push of a held view
+DRIFT_MIN_PX_S = 3.5            # a held view's frame edges never move slower than this (px/s at 1080p): a long hold never reads as a freeze
+DRIFT_MAX_PCT = 0.12            # ... but one shot's drift pushes (or pulls) by at most this much
+ARRIVAL_RAMP_MAX_S = 1.5        # after an eased arrival the drift speeds up from rest over this long at most ...
+ARRIVAL_RAMP_SHARE = 0.4        # ... and over at most this share of the drift
+ENDS_AT_REST = ("inout_sine", "inout_cubic", "out_cubic", "out_quad")    # eases whose speed is zero at the end
 
 
 def _share_inside(inner, outer) -> float:
@@ -843,6 +848,84 @@ def _build_main_camera(tid: str, region_name: str | None, from_ref: str | None, 
 _UNSET_REGION = object()
 
 
+def _pose(key) -> tuple[float, float, float]:
+    return (float(key["cx"]), float(key["cy"]), float(key["zoom"]))
+
+
+def edge_speed(a: tuple[float, float, float], b: tuple[float, float, float], seconds: float) -> float:
+    """How fast the frame edges move (px/s at 1080p) going from pose `a` to pose `b` in `seconds`: the push plus the pan."""
+    if seconds <= 1e-6:
+        return math.inf
+    push = 960.0 * abs(math.log(b[2] / max(1e-9, a[2])))
+    pan = math.hypot(b[0] - a[0], b[1] - a[1]) * min(a[2], b[2])
+    return (push + pan) / seconds
+
+
+def drift_ratio(seconds: float) -> float:
+    """The zoom ratio of a drift over `seconds` whose frame edges move `DRIFT_MIN_PX_S`, at most 1 + `DRIFT_MAX_PCT`."""
+    return min(1.0 + DRIFT_MAX_PCT, math.exp(DRIFT_MIN_PX_S * max(0.0, seconds) / 960.0))
+
+
+def drift_candidates(pose, ratio: float, fit):
+    """Ends of a drift from `pose`: a push by `ratio` (then a pull) about the centre, else with one edge or corner of the
+    frame fixed, each passed through `fit(cx, cy, z)`."""
+    for r in (ratio, 1.0 / ratio):
+        z1 = pose[2] * r
+        dw, dh = 960.0 / pose[2] - 960.0 / z1, 540.0 / pose[2] - 540.0 / z1
+        for ax, ay in ((0, 0), (0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+            yield fit(pose[0] + ax * dw, pose[1] + ay * dh, z1)
+
+
+def keep_alive(keys: list[dict], dur: float, accept, fit) -> list[dict]:
+    """A held end of a shot that moves slower than `DRIFT_MIN_PX_S` drifts: its last pose becomes a push (else a pull)
+    from the pose before it that `accept(start, end)` takes, scaled with the held time (`drift_ratio`). A single key
+    becomes a held pair first. Keys are returned unchanged when no drift is accepted or the hold is under a second."""
+    if not keys:
+        return keys
+    if len(keys) == 1:
+        keys = [dict(keys[0], at={"rel": 0.0}, ease="linear"), dict(keys[0], at={"rel": 1.0}, ease="linear")]
+    a, b = keys[-2], keys[-1]
+    held = (float(b["at"]["rel"]) - float(a["at"]["rel"])) * dur
+    if held < 1.0:
+        return keys
+    start, end = _pose(a), _pose(b)
+    now = edge_speed(start, end, held)
+    if now >= DRIFT_MIN_PX_S - 0.05:
+        return keys
+    ratio = drift_ratio(held)
+    for tries in (ratio, math.sqrt(ratio)):
+        best = None
+        for cand in drift_candidates(start, tries, fit):
+            speed = edge_speed(start, cand, held)
+            if speed > now + 0.5 and accept(start, cand):
+                best = cand
+                break
+        if best is not None:
+            return keys[:-1] + [_key(b["at"]["rel"], best, b["ease"])]
+    return keys
+
+
+def ease_into_drift(keys: list[dict], dur: float) -> list[dict]:
+    """No stop-then-restart at an arrival: where an eased move ends at rest and a linear drift goes on from it, the drift
+    speeds up from rest (in_quad) and joins its constant speed with no jump, along the same path."""
+    out = [dict(keys[0])] if keys else []
+    for i in range(1, len(keys)):
+        k = dict(keys[i])
+        if (i < len(keys) - 1 and keys[i - 1].get("ease") in ENDS_AT_REST and k.get("ease") == "linear"):
+            a, b = _pose(k), _pose(keys[i + 1])
+            seg = (float(keys[i + 1]["at"]["rel"]) - float(k["at"]["rel"])) * dur
+            ramp = min(ARRIVAL_RAMP_MAX_S, ARRIVAL_RAMP_SHARE * seg)
+            if a != b and ramp >= 0.2:
+                f = ramp / (2.0 * seg - ramp)       # the in_quad part covers this share of the path: its end speed is the drift's
+                mid = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, math.exp(math.log(a[2]) + (math.log(b[2]) - math.log(a[2])) * f))
+                k["ease"] = "in_quad"
+                out.append(k)
+                out.append(_key(float(k["at"]["rel"]) + ramp / dur, mid, "linear"))
+                continue
+        out.append(k)
+    return out
+
+
 def _people_args(region_name, asset, box, heads, person, keep):
     """The heads a view must never cut and the boxes it keeps, as `_build_main_camera` decides them."""
     w = float(asset.get("width") or 1920.0)
@@ -888,6 +971,46 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
     pointer targets with their word times, in any order. `fit_region` fills the frame at named endpoints, including
     the starting region of a pull, and keeps the region and point targets whole whenever they fit.
     `point_zoom_limits` gives the largest zoom at which each region can still carry a mark."""
+    keys = _continued_camera(tid, region_name, from_ref, asset, box, prev_frame, t0, t1, overlays, tm,
+                             fit_pct=fit_pct, frame_fill=frame_fill, sharp_zoom=sharp_zoom, prev_region=prev_region,
+                             heads=heads, person=person, keep=keep, points=points, fit_region=fit_region,
+                             point_zoom_limits=point_zoom_limits)
+    if not keys:
+        return keys
+    w = float(asset.get("width") or 1920.0)
+    h = float(asset.get("height") or 1080.0)
+    regs = asset.get("regions") or {}
+    known, wanted, pbox, rbox_in, _ = _people_args(region_name, asset, box, heads, person, keep)
+    z_cap = max(VC.sharp_limit(w, h, sharp_zoom=sharp_zoom), max(float(k["zoom"]) for k in keys))
+    inside = [b for b in [rbox_in] + [VC.region_point_box(regs.get(p[0])) for p in points or []
+                                      if isinstance(p, (list, tuple)) and len(p) == 2] if b]
+    accept = drift_accepts(known, wanted, inside, pbox)
+
+    def fit(cx, cy, z):
+        return VC.fit_frame_to_box(cx, cy, z, w, h, pbox, fit_pct=fit_pct, z_cap=z_cap)
+
+    dur = max(0.2, float(t1) - float(t0))
+    return ease_into_drift(keep_alive(keys, dur, accept, fit), dur)
+
+
+def drift_accepts(heads, keep, inside, pbox):
+    """`accept(start, end)` for `keep_alive`: the drift cuts no head the start does not cut, keeps whole what the start
+    keeps whole, and keeps inside the frame every box of `inside` that the start shows whole."""
+    def accept(start, end) -> bool:
+        if any(head_cut(hb, end) and not head_cut(hb, start) for hb in heads):
+            return False
+        room_s, room_e = HEAD_ROOM * 1080.0 / start[2], HEAD_ROOM * 1080.0 / end[2]
+        if any(_keeps(b, start, room_s if b in heads else 0.0, pbox[1]) and not _keeps(b, end, room_e if b in heads else 0.0, pbox[1])
+               for b in keep):
+            return False
+        return all(VC.box_inside_frame(b, *end, tol=0)[0] for b in inside if VC.box_inside_frame(b, *start, tol=0)[0])
+    return accept
+
+
+def _continued_camera(tid, region_name, from_ref, asset, box, prev_frame, t0, t1, overlays, tm, *, fit_pct,
+                      frame_fill, sharp_zoom, prev_region, heads, person, keep, points, fit_region,
+                      point_zoom_limits) -> list[dict]:
+    """`_build_main_camera`'s keys, continuing from `prev_frame` (holding it, or starting from it) where that fits."""
     if prev_frame is not None and prev_region is not _UNSET_REGION and from_ref is not None and from_ref == prev_region:
         from_ref = "previous"       # the region the camera already shows: start from where it actually is
     keys = _build_main_camera(tid, region_name, from_ref, asset, box, prev_frame, t0, t1,
