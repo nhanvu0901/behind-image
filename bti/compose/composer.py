@@ -1328,8 +1328,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 """The held frame drifts as any held view does, keeping the pointer regions and number room."""
                 number_boxes = [box for name in number_names if (box := region_point_box(regions.get(name)))]
 
+                def on_painting(pose):
+                    hw, hh = 960.0 / pose[2], 540.0 / pose[2]
+                    x0, y0, x1, y1 = pbox_edge
+                    return x0 - 1e-6 <= pose[0] - hw and pose[0] + hw <= x1 + 1e-6 and y0 - 1e-6 <= pose[1] - hh and pose[1] + hh <= y1 + 1e-6
+
                 def accept(view, pose):
-                    return (all(box_inside_frame(box, *pose, tol=0)[0] for box in boxes)
+                    return ((on_painting(pose) or not on_painting(view))
+                            and all(box_inside_frame(box, *pose, tol=0)[0] for box in boxes)
                             and not any(head_cut(box, pose) for box in shot_heads)
                             and all(_number_has_room_outside(box, pose) for box in number_boxes
                                     if _number_has_room_outside(box, view)))

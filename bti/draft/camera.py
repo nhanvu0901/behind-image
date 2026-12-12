@@ -1029,15 +1029,24 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
 
 def drift_accepts(heads, keep, inside, pbox):
     """`accept(view, pose)` for `keep_alive`: a pose on the drift cuts no head the held view does not cut, keeps whole
-    what the view keeps whole, and keeps inside the frame every box of `inside` that the view shows whole."""
+    what the view keeps whole, keeps inside the frame every box of `inside` that the view shows whole, and shows no less
+    of a box of `inside` that the view already cuts. A view that shows only painting never drifts past the painting."""
     def accept(view, pose) -> bool:
+        if _share_inside(_pose_rect(view), pbox) >= 1.0 - 1e-9 and _share_inside(_pose_rect(pose), pbox) < 1.0 - 1e-6:
+            return False
         if any(head_cut(hb, pose) and not head_cut(hb, view) for hb in heads):
             return False
         room_v, room_p = HEAD_ROOM * 1080.0 / view[2], HEAD_ROOM * 1080.0 / pose[2]
         if any(_keeps(b, view, room_v if b in heads else 0.0, pbox[1]) and not _keeps(b, pose, room_p if b in heads else 0.0, pbox[1])
                for b in keep):
             return False
-        return all(VC.box_inside_frame(b, *pose, tol=0)[0] for b in inside if VC.box_inside_frame(b, *view, tol=0)[0])
+        for b in inside:
+            if VC.box_inside_frame(b, *view, tol=0)[0]:
+                if not VC.box_inside_frame(b, *pose, tol=0)[0]:
+                    return False
+            elif _share_inside(b, _pose_rect(pose)) < _share_inside(b, _pose_rect(view)) - 1e-9:
+                return False
+        return True
     return accept
 
 
