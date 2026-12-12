@@ -719,7 +719,7 @@ def _key_outer_layout(labels, arts, order, sides, anchors, object_box, extra_avo
 class LabelsKey(NeedsCamera, OverlayRenderer):
     """Labels as a key to parts of a picture. Each label sits beside its detail, OUTSIDE the ellipse of its region on the stated side (a bare
     point gets a small radius), appears by a fade at its own time (`at`) over a still camera view. The entire picture
-    dims to `dim_picture_to` from 0.4 s before the first label (0.6 s ramp) until the overlay's last `leave_s`.
+    dims to `dim_picture_to` from `spotlight.lead_s` (0.4 s) before the first label over `spotlight.ramp_s` (0.5 s) until the overlay's last `leave_s`.
 
     Placement is the technique's job: with `side` auto each label takes, among e, w, n, s, ne, nw, se, sw (all equally near the detail), the side
     whose box clears the other labels and the frame at seven sample times of the camera (and at the label's own time) and, when several do,
@@ -943,8 +943,10 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             return f
         inside = set()
         pos = self.layout(view, tau, inside=inside)
-        dim_at = self.first_at if self.spoken_timing else max(0.0, self.first_at - 0.4)
-        d = appear(tau, dim_at, 0.6) * leave
+        # The picture dims with the spotlight's ramp, starting `lead_s` before the first label (with spoken timing: at it).
+        lead = float(self.ctx.sv("spotlight", "lead_s", 0.4))
+        dim_at = self.first_at if self.spoken_timing else max(0.0, self.first_at - lead)
+        d = appear(tau, dim_at, float(self.ctx.sv("spotlight", "ramp_s", 0.5))) * leave
         floor = max(KEY_DIM_FLOOR, float(self.p["dim_picture_to"])) if self.highlight_parts else float(self.p["dim_picture_to"])
         if self.highlight_parts and d > 0:
             from ._t2_common import soft_region

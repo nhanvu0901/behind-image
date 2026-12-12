@@ -226,6 +226,10 @@
   "ease": {
    "value": "inout_sine",
    "source": "lib/vfx.py / build_v2.py Spot"
+  },
+  "lead_s": {
+   "value": 0.4,
+   "source": "KEY-01: the picture starts to dim this long before the first label appears (the value the renderer used)"
   }
  },
  "ring": {

@@ -1681,8 +1681,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     return missing, outside, far
 
                 key_defaults = bundle.param_defaults("KEY-01")
-                key_fade = float(key_defaults.get("fade_s", 0.3))
-                key_leave = float(key_defaults.get("leave_s", 0.5))
+                key_fade = float(key_defaults["fade_s"])
+                key_leave = float(key_defaults["leave_s"])
                 key_min = bundle.spec("KEY-01")["timing"]["min_s"]
 
                 def staged_labels(camera):
