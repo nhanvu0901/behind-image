@@ -76,8 +76,8 @@ def time_scale(actual, nominal):
 
 
 def fade_window(tau, t_in, d_in, t_out, d_out):
-    """Opacity 0..1..0 (linear): in over [t_in, t_in + d_in], out over [t_out, t_out + d_out]."""
-    return ramp01(tau, t_in, d_in) * (1.0 - ramp01(tau, t_out, d_out))
+    """Text opacity 0..1..0 with the appear ease (vfx.APPEAR_EASE): in over [t_in, t_in + d_in], out over [t_out, t_out + d_out]."""
+    return vfx.appear(tau, t_in, d_in) * (1.0 - vfx.appear(tau, t_out, d_out))
 
 
 # ----------------------------------------------------------------------------- pair kerning (ID-BRAND-03's title)
@@ -504,7 +504,7 @@ class LabelPlain(OverlayRenderer):
     def envelope(self, t):
         p = self.p
         k = self.k
-        return vfx.window(t, self.t0, self.t1, float(p["fade_in_s"]) * k, float(p["fade_out_s"]) * k)
+        return vfx.appear_window(t, self.t0, self.t1, float(p["fade_in_s"]) * k, float(p["fade_out_s"]) * k)
 
     def apply(self, f, t, view):
         e = self.envelope(t)
@@ -669,7 +669,7 @@ class MarkRaking(_BandBase):
         floor, wake = float(p["floor"]), float(p["wake"])
         ahead = floor + (1.0 - floor) * rel
         behind = max(wake + (1.0 - wake) * rel, ahead)
-        e_text = 1.0 - ramp01(tau, float(p["release_at_s"]), float(p["text_fade_out_s"]))
+        e_text = 1.0 - vfx.appear(tau, float(p["release_at_s"]), float(p["text_fade_out_s"]))
         return tau, ramp01(tau, float(p["sweep_delay_s"]), float(p["sweep_s"])), ahead, behind, e_text, self.layer
 
     @classmethod
