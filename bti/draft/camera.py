@@ -37,6 +37,7 @@ DRIFT_MIN_PX_S = 3.5            # a held view's frame edges never move slower th
 DRIFT_MAX_PCT = 0.12            # ... but one shot's drift pushes (or pulls) by at most this much
 ARRIVAL_RAMP_MAX_S = 1.5        # after an eased arrival the drift speeds up from rest over this long at most ...
 ARRIVAL_RAMP_SHARE = 0.4        # ... and over at most this share of the drift
+DRIFT_HELD_PX_S = 1.0            # an end slower than this is a hold; a faster one is a designed move, left as it is
 ENDS_AT_REST = ("inout_sine", "inout_cubic", "out_cubic", "out_quad")    # eases whose speed is zero at the end
 
 
@@ -866,20 +867,52 @@ def drift_ratio(seconds: float) -> float:
     return min(1.0 + DRIFT_MAX_PCT, math.exp(DRIFT_MIN_PX_S * max(0.0, seconds) / 960.0))
 
 
+def _along(a: tuple[float, float, float], b: tuple[float, float, float], s: float) -> tuple[float, float, float]:
+    """The pose a share `s` of the way from `a` to `b`, as the engine moves: centre in a line, zoom in log space."""
+    return (a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, math.exp(math.log(a[2]) + (math.log(b[2]) - math.log(a[2])) * s))
+
+
+def _edge_bulge(half: float, z0: float, z1: float) -> float:
+    """How far a frame edge held fixed at both ends of a zoom from `z0` to `z1` swings inward on the way (zoom moves
+    in log space, so the edge does not stay put): the extra end offset outward that keeps it from crossing back."""
+    a0, a1 = half / z0, half / z1
+    worst = 0.0
+    for i in range(1, 100):
+        s = i / 100.0
+        inward = (1.0 - s) * a0 + s * a1 - half / math.exp(math.log(z0) + (math.log(z1) - math.log(z0)) * s)
+        worst = max(worst, inward / s)
+    return worst + 0.01
+
+
 def drift_candidates(pose, ratio: float, fit):
-    """Ends of a drift from `pose`: a push by `ratio` (then a pull) about the centre, else with one edge or corner of the
-    frame fixed, each passed through `fit(cx, cy, z)`."""
-    for r in (ratio, 1.0 / ratio):
+    """Other ends of a drift from `pose`: a push by `ratio` and a pull about the centre, else with one edge or corner
+    of the frame fixed (pushes first), each passed through `fit(cx, cy, z)`. An end whose zoom `fit` had to change is
+    no drift (it would be a pan) and is skipped."""
+    anchors = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1))
+    order = [(ratio, (0, 0)), (1.0 / ratio, (0, 0))] + [(r, a) for r in (ratio, 1.0 / ratio) for a in anchors]
+    for r, (ax, ay) in order:
         z1 = pose[2] * r
-        dw, dh = 960.0 / pose[2] - 960.0 / z1, 540.0 / pose[2] - 540.0 / z1
-        for ax, ay in ((0, 0), (0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
-            yield fit(pose[0] + ax * dw, pose[1] + ay * dh, z1)
+        dw = 960.0 / pose[2] - 960.0 / z1
+        dh = 540.0 / pose[2] - 540.0 / z1
+        dw += math.copysign(_edge_bulge(960.0, pose[2], z1), dw) if ax else 0.0
+        dh += math.copysign(_edge_bulge(540.0, pose[2], z1), dh) if ay else 0.0
+        cand = fit(pose[0] + ax * dw, pose[1] + ay * dh, z1)
+        if abs(math.log(cand[2] / z1)) <= 1e-4:
+            yield cand
+
+
+def _path_ok(a, b, ref, accept, steps: int = 12) -> bool:
+    """Every pose on the way from `a` to `b` (ends included) passes `accept(ref, pose)`."""
+    return all(accept(ref, _along(a, b, i / steps)) for i in range(steps + 1))
 
 
 def keep_alive(keys: list[dict], dur: float, accept, fit) -> list[dict]:
-    """A held end of a shot that moves slower than `DRIFT_MIN_PX_S` drifts: its last pose becomes a push (else a pull)
-    from the pose before it that `accept(start, end)` takes, scaled with the held time (`drift_ratio`). A single key
-    becomes a held pair first. Keys are returned unchanged when no drift is accepted or the hold is under a second."""
+    """A held end of a shot (its last two keys show the same view, or as good as) drifts so it never reads as a freeze:
+    its edges move at least `DRIFT_MIN_PX_S`, scaled with the held time (`drift_ratio`). After an arrival the designed
+    view is kept as the end and the arrival lands a little wider (or tighter) to push (pull) into it; a hold from the
+    shot's first key (which may continue the shot before) keeps its start and drifts out from it instead. Every pose on
+    the way must pass `accept(view, pose)`, `view` being the held view. A single key becomes a held pair first. Keys
+    are returned unchanged when no drift is accepted, the hold is under a second, or the end already moves."""
     if not keys:
         return keys
     if len(keys) == 1:
@@ -889,19 +922,18 @@ def keep_alive(keys: list[dict], dur: float, accept, fit) -> list[dict]:
     if held < 1.0:
         return keys
     start, end = _pose(a), _pose(b)
-    now = edge_speed(start, end, held)
-    if now >= DRIFT_MIN_PX_S - 0.05:
-        return keys
+    if edge_speed(start, end, held) >= DRIFT_HELD_PX_S:
+        return keys                     # a designed move, not a hold
+    keep_end = len(keys) > 2 and float(a["at"]["rel"]) > 0.0
+    view = end if keep_end else start
     ratio = drift_ratio(held)
     for tries in (ratio, math.sqrt(ratio)):
-        best = None
-        for cand in drift_candidates(start, tries, fit):
-            speed = edge_speed(start, cand, held)
-            if speed > now + 0.5 and accept(start, cand):
-                best = cand
-                break
-        if best is not None:
-            return keys[:-1] + [_key(b["at"]["rel"], best, b["ease"])]
+        for cand in drift_candidates(view, 1.0 / tries if keep_end else tries, fit):
+            p0, p1 = (cand, view) if keep_end else (view, cand)
+            if edge_speed(p0, p1, held) >= DRIFT_MIN_PX_S * 0.5 and _path_ok(p0, p1, view, accept):
+                if keep_end:
+                    return keys[:-2] + [_key(a["at"]["rel"], cand, a["ease"]), dict(b)]
+                return keys[:-1] + [_key(b["at"]["rel"], cand, b["ease"])]
     return keys
 
 
@@ -994,16 +1026,16 @@ def build_main_camera(tid: str, region_name: str | None, from_ref: str | None, a
 
 
 def drift_accepts(heads, keep, inside, pbox):
-    """`accept(start, end)` for `keep_alive`: the drift cuts no head the start does not cut, keeps whole what the start
-    keeps whole, and keeps inside the frame every box of `inside` that the start shows whole."""
-    def accept(start, end) -> bool:
-        if any(head_cut(hb, end) and not head_cut(hb, start) for hb in heads):
+    """`accept(view, pose)` for `keep_alive`: a pose on the drift cuts no head the held view does not cut, keeps whole
+    what the view keeps whole, and keeps inside the frame every box of `inside` that the view shows whole."""
+    def accept(view, pose) -> bool:
+        if any(head_cut(hb, pose) and not head_cut(hb, view) for hb in heads):
             return False
-        room_s, room_e = HEAD_ROOM * 1080.0 / start[2], HEAD_ROOM * 1080.0 / end[2]
-        if any(_keeps(b, start, room_s if b in heads else 0.0, pbox[1]) and not _keeps(b, end, room_e if b in heads else 0.0, pbox[1])
+        room_v, room_p = HEAD_ROOM * 1080.0 / view[2], HEAD_ROOM * 1080.0 / pose[2]
+        if any(_keeps(b, view, room_v if b in heads else 0.0, pbox[1]) and not _keeps(b, pose, room_p if b in heads else 0.0, pbox[1])
                for b in keep):
             return False
-        return all(VC.box_inside_frame(b, *end, tol=0)[0] for b in inside if VC.box_inside_frame(b, *start, tol=0)[0])
+        return all(VC.box_inside_frame(b, *pose, tol=0)[0] for b in inside if VC.box_inside_frame(b, *view, tol=0)[0])
     return accept
 
 

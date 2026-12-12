@@ -1328,11 +1328,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 """The held frame drifts as any held view does, keeping the pointer regions and number room."""
                 number_boxes = [box for name in number_names if (box := region_point_box(regions.get(name)))]
 
-                def accept(a, b):
-                    return (all(box_inside_frame(box, *b, tol=0)[0] for box in boxes)
-                            and not any(head_cut(box, b) for box in shot_heads)
-                            and all(_number_has_room_outside(box, b) for box in number_boxes
-                                    if _number_has_room_outside(box, a)))
+                def accept(view, pose):
+                    return (all(box_inside_frame(box, *pose, tol=0)[0] for box in boxes)
+                            and not any(head_cut(box, pose) for box in shot_heads)
+                            and all(_number_has_room_outside(box, pose) for box in number_boxes
+                                    if _number_has_room_outside(box, view)))
                 cap = max(sharp_limit(w, h), float(pose_key["zoom"]))
                 return ease_into_drift(keep_alive([pose_key], seconds, accept,
                                                   lambda cx, cy, z: fit_frame_to_box(cx, cy, z, w, h, pbox_edge, z_cap=cap)), seconds)
