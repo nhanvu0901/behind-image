@@ -694,7 +694,7 @@ def _panel_metadata(c: _Ctx, path: str, i: int, params: dict, shot: dict) -> lis
         main, sub = params.get("caption_%s" % side), params.get("caption_%s_sub" % side)
         if not (isinstance(a, dict) and isinstance(main, str) and isinstance(sub, str) and main.strip() and sub.strip()):
             continue
-        if sub.strip() == (a.get("caption_by") or "").strip() and main.strip() == (a.get("caption") or "").strip():
+        if sub.strip().casefold() == str(a.get("caption_by") or "").strip().casefold():
             continue
         meta = tokens("%s %s" % (a.get("artist") or "", a.get("year") or ""))
         own = set(tokens(a.get("title") or "")) | set(tokens(a.get("artist") or ""))
