@@ -56,7 +56,11 @@ def _run(cmd: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
 
 
 def decode_chunk(path: Path, tempo: float) -> np.ndarray:
-    """A chunk WAV as float32 mono at 48 kHz, with the tempo applied (ffmpeg `atempo`)."""
+    """A chunk WAV as float32 mono at 48 kHz, with the tempo applied (ffmpeg `atempo`).
+
+    The bundled Chatterbox worker has no speed parameter. Stretch its cached audio here,
+    so both the chunk spans and the aligner's dry WAV use the same rendered samples.
+    """
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path)]
     if abs(tempo - 1.0) > 1e-6:
         cmd += ["-af", "atempo=%.4f" % tempo]

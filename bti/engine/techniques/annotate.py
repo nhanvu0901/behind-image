@@ -15,7 +15,7 @@ import numpy as np
 
 from ..base import OverlayRenderer, hex_to_bgr
 from ..registry import technique
-from ..vfx import appear, ramp, ring, spotlight, text_layer
+from ..vfx import appear, put, ramp, ring, spotlight, text_layer
 
 
 def _ctx_zoom(context, asset, bundle=None):
@@ -117,6 +117,39 @@ class Ring(OverlayRenderer):
         diam = bundle.sv("ring", "diameter_pct_width", 23.4)
         d["radius"] = max(1.15 * max(float(reg.get("rx") or 0), float(reg.get("ry") or 0)), 0.012 * 1920.0 / z) if reg else float(round(diam / 100.0 * _visible_w(context, asset) / 2))      # relative to the visible frame
         return d
+
+
+@technique("AN-TEASE-01", "overlay")
+class TeaserCutout(OverlayRenderer):
+    """Pop in an undimmed sample of the painting on the surrounding matte."""
+
+    POP_S = 0.22
+    RIM = (236, 245, 255)  # warm white in BGR
+
+    def frame_state(self, t):
+        if not self.t0 <= t < self.t1:
+            return 0.0
+        return ramp(t, self.t0, self.POP_S, "out_quad")
+
+    def apply(self, f, t, view):
+        progress = self.frame_state(t)
+        if not progress or view is None:
+            return f
+        at = self.p["at"]
+        x, y = self.ctx.point(at, view.asset_key)
+        region = self.ctx.asset(view.asset_key).get("regions", {}).get(at, {}) if isinstance(at, str) else {}
+        radius = max(8, np.hypot(region.get("rx", 0) or 0, region.get("ry", 0) or 0))
+        x0, y0, x1, y1 = self.p["box"]
+        size = int(round(min(x1 - x0, y1 - y0) * (0.72 + 0.28 * progress)))
+        disc_r = size / 2
+        image, source_alpha, _ = view.img.view(x, y, 0.80 * disc_r / radius, size, size)
+        axis = np.arange(size, dtype=np.float32) + 0.5 - disc_r
+        distance = np.hypot(axis[:, None], axis[None, :])
+        edge = np.clip((disc_r - distance) / 3, 0, 1)[..., None]
+        rim = np.clip((distance - disc_r + 6) / 2, 0, 1)[..., None]
+        image = image * (1 - rim) + np.asarray(self.RIM, dtype=np.float32) * rim
+        alpha = progress * edge * np.maximum(rim, source_alpha)
+        return put(f, round((x0 + x1 - size) / 2), round((y0 + y1 - size) / 2), image, alpha)
 
 
 @technique("AN-05", "overlay")

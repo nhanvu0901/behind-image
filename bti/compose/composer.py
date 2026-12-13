@@ -49,6 +49,7 @@ from bti.visual.views import (
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
 
+from . import teaser
 from .schedule import schedule
 from .pointer import POINTER_SLOT_MIN_S, clamp_dim_ramp, classify, dim_contains_box, dim_ramp, ring_hits_box, ring_times, box_inside_box, window
 
@@ -882,6 +883,16 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             if region:
                 slots["image"]["region"] = region
         asset = assets[key]
+        cutouts = {}
+        if (teaser.TEASER_CUTOUTS_ENABLED and bundle.available(teaser.TEASER_TECHNIQUE)
+                and show.get("whole") is True and asset.get("width") and asset.get("height")):
+            for word, region_name, mid in teaser.take_cues(members(moment), cold_line_ids, asset.get("regions", {}), words, start, end):
+                if region_name in cutouts:
+                    continue
+                if len(cutouts) < teaser.MAX_CUTOUTS:
+                    cutouts[region_name] = word
+                else:
+                    notes.append({"moment": mid, "rule": "B3", "region": region_name, "what": "teaser omitted: three cut-outs already shown"})
         context = {
             "asset": {
                 "key": key,
@@ -1512,6 +1523,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if alternate:
                     params["camera"] = _held_drift(alternate, boxes, end - start)
                     notes.append({"moment": moment["id"], "rule": "C3", "what": "held a frame that keeps the requested pointer regions visible"})
+            if cutouts:
+                pose, cutout_boxes = teaser.layout(w, h, len(cutouts))
+                params["camera"] = [pose]
+                slots["image"].pop("region", None)
+                chosen_region = None
             last = params["camera"][-1]
             for name in number_names:
                 box = region_point_box(regions.get(name))
@@ -1561,8 +1577,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             shot["overlays"].append({"id": "o%d" % (len(shot["overlays"]) + 1),
                                      "technique": tid, "intent": spec["intents"][0],
                                      "slots": {}, "params": values, "start": {"t": at},
-                                     "dur": round(duration, 6 if tid in ("X-ANN-01", "X-ANN-02", "KEY-01", "DOC-01") else 3), "locked": False, "source": "agent", "note": ""})
+                                     "dur": round(duration, 6 if tid in ("X-ANN-01", "X-ANN-02", "KEY-01", "DOC-01", teaser.TEASER_TECHNIQUE) else 3), "locked": False, "source": "agent", "note": ""})
             return True
+
+        if cutouts:
+            for (region_name, word), box in zip(cutouts.items(), cutout_boxes):
+                at = float(words[word]["s"])
+                if round(end - at, 6) > 0:
+                    overlay(teaser.TEASER_TECHNIQUE, {"at": region_name, "box": box}, at, end - at)
 
         placed_cards = []
         for cont_params, cont_at, cont_dur, subject, minimum_end in pending_intro_continuations.pop(i, []):
@@ -2463,6 +2485,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         op["ramp_out_s"] = clamp_dim_ramp(op.get("ramp_out_s", 0.5), remaining)
                 kept_overlays.append(ov)
             left["overlays"] = kept_overlays
+    if (opening and len(shots) > 1 and shots[0]["id"] == zones.OPENING_ID and not shots[0].get("locked")
+            and any(ov["technique"] == teaser.TEASER_TECHNIQUE for ov in shots[1].get("overlays", []))):
+        # Start on the same whole painting before the first word, with room already reserved.
+        shots[0]["params"]["camera"] = deepcopy(shots[1]["params"]["camera"])
     doc = {"schema": "bti.storyboard/1", "style": style_id, "canvas": {"w": 1920, "h": 1080, "fps": 30},
            "assets": assets, "shots": shots, "end": {"t": timing["duration"]}, "compose_notes": notes,
            "made_from": {"visual": canon_hash(visual), "timing": canon_hash(timing), "style": canon_hash(config)}}

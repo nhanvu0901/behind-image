@@ -198,6 +198,46 @@ def _chapter_title_fit(c, number: int) -> list[dict]:
                   "card shows no title; use fewer words.", chapter=c.id, chars=len(c.title.strip()))]
 
 
+_STEP_TURN = re.compile(
+    r"\b(?:the\s+)?turn(?:\s+of\s+the\s+steps)?\s*(?::|is\b|[-–—])?\s*(?:fact\s+)?(f\d+)\b"
+    r"|\b(f\d+)\s+(?:is|marks)\s+the\s+turn\b", re.I,
+)
+_STEP_HINGE = re.compile(r"\bhinge\s*:", re.I)
+
+
+def _steps_turn(outline):
+    """Find the fact explicitly named as the turn in a step's purpose."""
+    for chapter in outline.chapters:
+        if chapter.role != "chapter" or not is_body(outline, chapter):
+            continue
+        purpose = _STEP_HINGE.split(chapter.purpose, maxsplit=1)[0]
+        match = _STEP_TURN.search(purpose)
+        if match and (fact := (match[1] or match[2]).lower()) in outline.fact_ids():
+            return chapter.id, fact
+    return None, None
+
+
+def _turn_position(turn, lengths):
+    lengths = list(lengths)
+    total = sum(max(words, 0) for _, words in lengths)
+    before = 0
+    for chapter, words in lengths:
+        if chapter == turn and words > 0:
+            if before * 100 < 45 * total or before * 100 > 65 * total:
+                pct = round(100 * before / total, 1)
+                yield issue("warning", "steps_turn_position",
+                            f"The turn chapter {turn} starts at {pct:g}% of the words. Start it between 45% and 65%.",
+                            chapter=turn, args={"pct": pct, "min": 45, "max": 65})
+            break
+        before += max(0, words)
+
+
+def _early_turn(chapter, fact, turn, **where):
+    return issue("warning", "steps_turn_revealed_early",
+                 f"{chapter} uses fact {fact} before the turn of the steps. Save it for {turn}.",
+                 chapter=chapter, fact=fact, turn_chapter=turn, **where)
+
+
 def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = None) -> list[dict]:
     """`card` (worker endcard): the painting's ending card current for these sources (bti/script/endcard.py), for the warning `closing_on_do_not_use`."""
     out: list[dict] = []
@@ -238,7 +278,13 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
             out.append(issue("warning", "cold_open_budget",
                              f"Cold open {cold.id} budgets {cold.word_budget} words; use at most {cold_open.MAX_WORDS}.",
                              chapter=cold.id, args={"words": cold.word_budget, "max": cold_open.MAX_WORDS}))
-    for fid in sorted(set(cold.facts) if cold else set()):
+    turn, turn_fact = _steps_turn(o)
+    if turn:
+        out.extend(_turn_position(turn, ((c.id, c.word_budget) for c in o.chapters)))
+        for c in o.chapters:
+            if c.role in ("cold_open", "ground") and turn_fact in c.facts:
+                out.append(_early_turn(c.id, turn_fact, turn))
+    for fid in sorted(set(cold.facts) - {turn_fact} if cold else set()):
         other = [(i, c) for i, c in enumerate(story) if c is not cold and fid in c.facts]
         if len(other) == 1 and other[0][0] >= 0.6 * len(story) and (ground is None or fid not in ground.facts):
             c = other[0][1]
@@ -643,6 +689,14 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     st = narration_stats(n, outline, wps)
     have = {c.id for c in n.chapters}
     if outline:
+        turn, turn_fact = _steps_turn(outline)
+        if turn:
+            out.extend(_turn_position(turn, ((ch["id"], ch["words"]) for ch in st["chapters"])))
+            for planned in outline.chapters:
+                if planned.role in ("cold_open", "ground") and (early := n.chapter(planned.id)):
+                    for beat in early.beats:
+                        if turn_fact in beat.facts:
+                            out.append(_early_turn(early.id, turn_fact, turn, beat=beat.id))
         for oc in outline.chapters:
             c = n.chapter(oc.id)
             if c is None:
@@ -819,16 +873,40 @@ def _narrator_sentences(n: Narration, outline: Outline | None):
                     yield c, b, s, spoken
 
 
+_DATED_REPORT = re.compile(
+    r"^In\s+(\d{4})\b[ ,]+([^,:;!?]{1,120}?)\s+"
+    r"(?:argued|asserted|concluded|described|discovered|found|identified|noted|"
+    r"proposed|reported|showed|suggested|wrote)\b", re.I,
+)
+
+
+def _after_dated_report(sentence, citations, facts):
+    """Remove the dated reporting clause from style counts when the fact table supports it."""
+    report = _DATED_REPORT.match(sentence)
+    if report:
+        year, subject = report.groups()
+        names = set(_name_runs(subject))
+        for fid in citations:
+            fact = facts.get(fid)
+            if (fact is not None and fact.certainty != "view" and re.search(rf"\b{year}\b", fact.claim)
+                    and names.intersection(_name_runs(fact.claim))):
+                return sentence[report.end():]
+    return sentence
+
+
 # narrcheck: observational measures; these never block approval. An automatic run tolerates them, except `closing_last_not_view`, which stops it at the
 # narration gate (bti/auto_run/checks.py). The narration job's repair round writes a chapter again for most of these warnings (generate.run_narration).
 def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     from .stats import LEDGER_RE, WORD_RE, voice_counts
     rows = [(c, b, s) for c in n.chapters for b in c.beats for s in sentences(b.text)]
+    facts = {f.id: f for f in outline.facts} if outline else {}
+    assessed = [_after_dated_report(s, b.facts, facts) for _, b, s in rows]
+    soft_counts = [voice_counts(s)[0] for s in assessed]
     out = []
     def add(code, c, b, s, fix, **extra):
         out.append(issue('warning', code, f'{c.id}/{b.id}: "{s}". {fix}', chapter=c.id, beat=b.id, sentence=s, **extra))
     total = sum(count_words(b.text) for c in n.chapters for b in c.beats)
-    ranked = sorted(((voice_counts(s)[0], c, b, s) for c, b, s in rows), key=lambda x: -x[0])
+    ranked = sorted(((count, c, b, s) for count, (c, b, s) in zip(soft_counts, rows)), key=lambda x: -x[0])
     soft = sum(x[0] for x in ranked)
     if total and soft * 1000 / total > SOFTENERS_PER_1000:
         for count, c, b, s in ranked[:10]:
@@ -875,7 +953,6 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
         if NON_CONCLUSION_RE.search(spoken):
             add('i_concludes_nothing', c, b, s, 'Make the narrator’s I say something that reaches a conclusion.')
     if outline is not None:
-        facts = {f.id: f for f in outline.facts}
         rewritten = reader.current_review(n).get("rewritten")
         if not isinstance(rewritten, list):
             rewritten = []
@@ -927,11 +1004,11 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     bridge_row = max((i for i, (c, _, _) in enumerate(rows) if c is cold), default=-1)
     look_invites = 0
     for row, (c, b, s) in enumerate(rows):
-        count = voice_counts(s)[0]
+        count = soft_counts[row]
         if count >= 2: add('softener_stack', c,b,s, 'Use at most one necessary softener.', count=count)
         found = LEDGER_RE.findall(s)
         if found: add('ledger_words', c,b,s, 'Replace bookkeeping words with a concrete, plain observation.', found=found)
-        words = WORD_RE.findall(s)
+        words = WORD_RE.findall(assessed[row])
         lowered = [w.lower() for w in words]
         spans = []
         for i in range(len(words) - 5):
