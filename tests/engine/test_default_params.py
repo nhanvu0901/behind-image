@@ -61,6 +61,8 @@ def test_overlay_defaults_take_region_and_style(arnolfini):
     assert sp["at"] == "MIRROR" and sp["rx"] == 440 and sp["floor"] == 0.2
     ring = arnolfini.default_params("AN-01", {"asset": "A", "region": "DOG"})
     assert ring["at"] == "DOG" and ring["radius"] > 0 and ring["hold_s"] == 2.0
+    teaser = arnolfini.default_params("AN-TEASE-01", {"asset": "A", "region": "DOG"})
+    assert teaser["at"] == "DOG"
     lab = arnolfini.default_params("X-ANN-02", {"asset": "V"})
     assert lab["title"] == "Virgin and Child with Canon van der Paele" and lab["artist_year"] == "Jan van Eyck, 1434" and lab["case"] == "upper"
     assert lab["strip_y_top_pct"] == 79.4
@@ -81,7 +83,7 @@ def test_registry_file_is_valid_and_consistent():
     schema = json.loads((REPO / "style/gae/techniques.schema.json").read_text())
     reg = json.loads((REPO / "style/gae/techniques.json").read_text())
     jsonschema.validate(reg, schema)
-    assert len(reg["techniques"]) == 88
+    assert len(reg["techniques"]) == 89
     assert all("available" in t["engine"] for t in reg["techniques"])
     b = R.load_bundle("gae")
     from bti.engine import techniques  # noqa: F401
@@ -95,7 +97,7 @@ def test_registry_file_is_valid_and_consistent():
 
 def test_load_style_shape():
     s = load_style("gae")
-    assert set(s) == {"style", "techniques", "intents"} and len(s["techniques"]) == 88 and "point_at" in s["intents"]
+    assert set(s) == {"style", "techniques", "intents"} and len(s["techniques"]) == 89 and "point_at" in s["intents"]
 
 
 def test_ring_default_radius_is_relative_to_the_visible_frame(arnolfini):

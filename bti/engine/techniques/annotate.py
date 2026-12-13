@@ -126,6 +126,17 @@ class TeaserCutout(OverlayRenderer):
     POP_S = 0.22
     RIM = (236, 245, 255)  # warm white in BGR
 
+    @classmethod
+    def default_params(cls, tid, spec, context, bundle):
+        params = super().default_params(tid, spec, context, bundle)
+        asset = context.get("asset") or {}
+        point, _ = _region_xy(context, asset)
+        if point is not None:
+            params["at"] = point
+        elif asset.get("w") and asset.get("h"):
+            params["at"] = [asset["w"] / 2, asset["h"] / 2]
+        return params
+
     def frame_state(self, t):
         if not self.t0 <= t < self.t1:
             return 0.0

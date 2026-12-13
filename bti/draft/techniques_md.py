@@ -114,7 +114,7 @@ KIND_HELP = {
     "construction": ("it explains how the picture is built (perspective, a shape, a visible technique)", "explain_mechanism"),
     "relations": ("it ties three or more people together (a family, patrons)", "context"),
 }
-PROGRAM_OTHER = "PROGRAM ONLY: written by the compiler, never by you"
+PROGRAM_OTHER = "PROGRAM ONLY"
 
 
 def listed(bundle: R.StyleBundle) -> list:

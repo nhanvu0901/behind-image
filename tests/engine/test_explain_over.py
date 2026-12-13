@@ -116,10 +116,10 @@ def ink_boxes(img, dim, thr=30):
 IDS = ["KEY-01", "NUM-01", "DOC-01"]
 
 
-def test_the_three_entries_are_the_last_of_the_registry_in_this_order_after_the_map():
+def test_the_three_entries_are_in_order_between_the_map_and_the_teaser():
     ids = [t["id"] for t in R.load_bundle("gae").techniques]
-    assert ids[-4:] == ["MAP-01", "KEY-01", "NUM-01", "DOC-01"]
-    assert len(ids) == 88
+    assert ids[-5:] == ["MAP-01", "KEY-01", "NUM-01", "DOC-01", "AN-TEASE-01"]
+    assert len(ids) == 89
 
 
 @pytest.mark.parametrize("tid", IDS)

@@ -1,5 +1,5 @@
-"""Worker catalogue (2026-11-20): the registry says which techniques a model is shown (`offered`) and, for every one it is shown, in which case to use it. The 88 entries of
-`style/gae/techniques.json`: 26 offered with four texts each (`use_when`, `needs`, `never_when`, `example`), 62 hidden with a reason. The document the model reads
+"""Worker catalogue (2026-11-20): the registry says which techniques a model is shown (`offered`) and, for every one it is shown, in which case to use it. The 89 entries of
+`style/gae/techniques.json`: 26 offered with four texts each (`use_when`, `needs`, `never_when`, `example`), 63 hidden with a reason. The document the model reads
 (`inputs/techniques.md`) shows exactly the offered set, grouped by the kind of line it serves, and the examples are real sentences of the two finished narrations."""
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ CODES = {"program", "other_format", "replaced", "no_material", "redundant"}
 KINDS = {"detail", "whole", "outside", "compare", "journey", "dates", "figure", "inscription", "construction", "relations", "idea"}
 
 
-def test_the_catalogue_has_88_entries_and_the_26_of_the_table_are_offered():
-    assert len(ALL) == 88
+def test_the_catalogue_has_89_entries_and_the_26_of_the_table_are_offered():
+    assert len(ALL) == 89
     assert sorted(i for i, t in ALL.items() if t["offered"]) == sorted(OFFERED) and len(OFFERED) == 26
     assert BUNDLE.offered_ids() and sorted(BUNDLE.offered_ids()) == sorted(OFFERED)
 
@@ -46,7 +46,7 @@ def test_every_entry_is_offered_or_has_a_reason_and_never_both():
 
 def test_the_reasons_are_counted_as_decided():
     n = {c: sum(1 for t in ALL.values() if (t.get("hidden_reason") or {}).get("code") == c) for c in CODES}
-    assert sum(n.values()) == 62 and n["program"] == 15 and n["no_material"] == 17 and n["other_format"] == 14 and n["replaced"] == 7 and n["redundant"] == 9, n
+    assert sum(n.values()) == 63 and n["program"] == 16 and n["no_material"] == 17 and n["other_format"] == 14 and n["replaced"] == 7 and n["redundant"] == 9, n
 
 
 def test_the_identity_family_and_the_cards_are_written_by_the_program():
@@ -218,7 +218,7 @@ def test_the_document_says_hidden_techniques_are_errors_and_devices_follow_kinds
 def test_the_program_section_is_short_and_marks_every_entry_program_only(md):
     sec = md[md.index("## Written by the program"):]
     heads = [l for l in sec.splitlines() if l.startswith("### ")]
-    assert len(heads) == 15 and all("PROGRAM ONLY" in l for l in heads)
+    assert len(heads) == 16 and all("PROGRAM ONLY" in l for l in heads)
     assert "- params:" not in sec and len(sec) < 6_000, "no parameters: a model never writes them"
 
 

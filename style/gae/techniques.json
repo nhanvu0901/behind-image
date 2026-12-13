@@ -16816,10 +16816,12 @@
     "point_at"
    ],
    "description": "An enlarged circular detail beside the whole painting.",
-   "channel_usage": "program",
+   "usage_rule": "The visual composer shows up to three cut-outs beside a whole painting in the cold open. Each appears on its spoken cue and stays until the view changes.",
+   "channel_usage": "occasional",
    "offered": false,
    "hidden_reason": {
     "code": "program",
+    "use": [],
     "note": "The composer adds this in the cold open."
    },
    "slots": [
@@ -16835,7 +16837,12 @@
      "name": "at",
      "type": "point",
      "default": null,
-     "required": true
+     "required": true,
+     "min": null,
+     "max": null,
+     "unit": "source pixels",
+     "values": null,
+     "measured": null
     },
     {
      "name": "box",
@@ -16845,19 +16852,31 @@
       363,
       1870,
       587
-     ]
+     ],
+     "min": null,
+     "max": null,
+     "unit": "canvas pixels",
+     "values": null,
+     "measured": null
     }
    ],
    "timing": {
     "default_s": 4.0,
     "min_s": 0.0,
+    "max_s": null,
     "anchor": "word"
    },
    "engine": {
     "status": "done",
     "available": true,
-    "impl": "bti.engine.techniques.annotate.TeaserCutout"
-   }
+    "impl": "bti.engine.techniques.annotate.TeaserCutout",
+    "reason": null,
+    "notes": "The cut-out is drawn on the matte beside the painting."
+   },
+   "preview": null,
+   "evidence": [
+    "tests/compose/test_teaser.py"
+   ]
   }
  ]
 }

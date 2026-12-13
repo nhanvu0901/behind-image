@@ -50,7 +50,7 @@
    "properties": {
     "id": {
      "type": "string",
-     "pattern": "^([A-Z]+-\\d{2}|X-[A-Z]+-\\d{2}|ID-[A-Z]+-\\d{2}|(MAP|KEY|TIME|NUM|TREE|STATE|DOC)-\\d{2})$"
+     "pattern": "^([A-Z]+-\\d{2}|X-[A-Z]+-\\d{2}|ID-[A-Z]+-\\d{2}|AN-TEASE-\\d{2}|(MAP|KEY|TIME|NUM|TREE|STATE|DOC)-\\d{2})$"
     },
     "key": {
      "type": "string",
