@@ -48,12 +48,12 @@ def _write_intro_silences(d: Path) -> None:
     Older projects and projects made by hand keep the global fallback values when they have no own settings.
     """
     from bti.voice import files as voice_files
-    from bti.voice.config import SILENCE_RANGES, load_voice_config
+    from bti.voice.config import DEFAULT_TEMPO, SILENCE_RANGES, load_voice_config
     cfg = load_voice_config()
     intro = cfg.get("intro")
     own = {k: round(float(intro[k]), 3) for k, (lo, hi) in SILENCE_RANGES.items()
            if isinstance(intro, dict) and isinstance(intro.get(k), (int, float)) and not isinstance(intro.get(k), bool) and lo <= intro[k] <= hi}
-    tempo = cfg.get("new_project_tempo", 1.1)
+    tempo = cfg.get("new_project_tempo", DEFAULT_TEMPO)
     lo, hi = cfg.get("tempo_range", [1.0, 1.2])
     if isinstance(tempo, (int, float)) and not isinstance(tempo, bool) and lo <= tempo <= hi:
         own["tempo"] = float(tempo)

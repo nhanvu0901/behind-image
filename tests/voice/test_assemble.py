@@ -50,7 +50,7 @@ def test_mix_with_pad_is_under_the_voice():
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize("tempo,pad", [(1.0, False), (1.1, True)])
+@pytest.mark.parametrize("tempo,pad", [(1.0, False), (1.12, True)])
 def test_assemble_end_to_end(project, cfg, tmp_path, tempo, pad):
     files.write_settings(project, {"tempo": tempo, "pad": pad})
     plan = make_plan(project, cfg=cfg, provider="fake")
