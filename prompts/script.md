@@ -57,7 +57,7 @@ Follow THE OUTRO in HOW THIS CHANNEL NARRATES. Its PURPOSE in the outline says w
 BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
 Each line names the rule to check against; the rule and its numbers are written there.
 - The line: read the first and last sentence of every step. Each step begins at a thing on the picture and ends knowing one thing more about the question (THE CHAPTERS).
-- Each point once: for every fact id, count the chapters whose beats cite it. More than two: cut or regroup. Where there are two, the second is a short return that says something new (principle 5).
+- Each point once: for every fact id, count the chapters whose beats cite it. More than two: cut or regroup. Where there are two, the second is a short return that says something new, and calls the thing by its name of two or three words (principle 5).
 - Each fact told: for every chapter, each fact of its FACTS line is cited by a beat of that chapter, each view is said, and each thing named has what it is or meant (principle 3).
 - Each detail short: no detail runs past two sentences, interrupts another thing or ends a chapter (principle 3).
 - How it sounds: say each beat as you would to a friend. A sentence that sounds like a label on a wall is said again as talk, with the same facts (TALK, DO NOT READ ALOUD).
