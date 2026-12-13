@@ -106,7 +106,7 @@ def start_picks_edit(d: Path, pid: str, body: dict) -> dict:
     try:
         res = draft_run.start_picks(pid, d, instruction=instruction, edit_scope=scope, model=model or None, base_rev=base_rev)
     except DraftError as e:
-        status = 409 if e.code in ("stale_revision", "agy_missing", "claude_missing", "claude_auth", "agent_job_running") else 422
+        status = 409 if e.code in ("stale_revision", "agy_missing", "claude_missing", "claude_auth", "codex_missing", "codex_auth", "agent_job_running") else 422
         extra = dict(e.extra) if e.code == "agent_job_running" else {}
         if e.code == "stale_revision":
             try:

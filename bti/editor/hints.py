@@ -251,6 +251,15 @@ HINTS: dict[str, dict] = {
     "claude_error": _t("later", "Claude Code reported an error: call again; if it repeats choose the other agent."),
     "claude_no_result": _t("later", "Claude Code stopped without an answer: call again."),
     "claude_timeout": _t("later", "The agent ran past its time limit and was stopped: call again, or work on fewer chapters."),
+    # brief 4.5, part A: the Codex runner (`codex:<model>@<effort>`)
+    "codex_missing": _t("no", "Codex (the codex command) is not installed on the server: choose another agent (PUT /api/projects/{pid}/agent)."),
+    "codex_auth": _t("after_fix", "Codex is not signed in on the server: the owner must run `codex login` there, then call again."),
+    "codex_config": _t("no", "Codex on this machine cannot be used (too old or not running): choose another agent."),
+    "codex_model": _t("after_fix", "Use a Codex model id of the form codex:<model>@<effort> that the account may use, or choose an agent."),
+    "codex_rate_limit": _t("later", "The Codex quota of the ChatGPT plan is used up: call again after `retry_after_seconds`, or choose another agent."),
+    "codex_error": _t("later", "Codex reported an error: call again; if it repeats choose another agent."),
+    "codex_no_result": _t("later", "Codex stopped without an answer: call again."),
+    "codex_timeout": _t("later", "The agent ran past its time limit and was stopped: call again, or work on fewer chapters."),
     "draft_tampered": _t("after_fix", "The agent changed files outside its workspace and its result was dropped: check the project, then run the draft again."),
     "draft_no_output": _t("later", "The agent wrote no result file: run the draft again (POST /api/projects/{pid}/draft/start)."),
     "compile_empty": _t("later", "No shot could be built from the agent's result: run the draft again."),
@@ -322,7 +331,7 @@ HINTS: dict[str, dict] = {
     "unknown_agent": _t("after_fix", "Use one of the agent ids in `allowed` (GET /api/agents lists them)."),
     "unknown_step": _t("after_fix", "Use a step id that GET /api/projects/{pid}/agent lists under `effective`."),
     "invalid_payload": _t("after_fix", "Send the body in the shape of the route: read `detail`, correct it and send again."),
-    "agentic_role_needs_agy": _t("after_fix", "Choose an agy or Claude Code model for this role (it works with files and tools)."),
+    "agentic_role_needs_agy": _t("after_fix", "Choose an agy, Claude Code or Codex model for this role (it works with files and tools)."),
     "invalid_model": _t("after_fix", "Send each role's model as a non-empty model id string."),
     "unknown_role": _t("after_fix", "Use only role names listed by GET /api/settings/models."),
 
@@ -478,7 +487,7 @@ def default_hint(status: int) -> dict:
 
 
 # codes of the job records and of the stage packages that reach an agent through a job (`error_code`), not through an HTTP error
-EXTRA_CODES = ("agy_busy", "agy_config", "claude_config", "voice_chunks_failed", "voice_chunks_missing", "frames_mismatch", "join_failed",
+EXTRA_CODES = ("agy_busy", "agy_config", "claude_config", "codex_config", "voice_chunks_failed", "voice_chunks_missing", "frames_mismatch", "join_failed",
                "mux_failed", "part_missing", "render_failed", "project_gone", "interrupted")
 
 _PID_PATH = re.compile(r"^/api/projects/([a-z0-9][a-z0-9_-]{0,63})(?:/|$)")

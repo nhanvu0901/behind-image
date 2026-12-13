@@ -50,6 +50,11 @@
       "id": "neonhigh",
       "label": "Gemini 4 Neon High",
       "model": "agy:gemini-4-neon-high"
+    },
+    {
+      "id": "solmed",
+      "label": "GPT-6.2-Sol Medium",
+      "model": "codex:gpt-6.2-sol@medium"
     }
   ],
   "steps": {

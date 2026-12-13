@@ -96,6 +96,10 @@ Runs Python tests in an isolated, private copy of the repository on the Windows 
   To use it set `HF_HOME` to that folder (the model is under `hub\`); `remote_run.py` already does.
 - Not installed anywhere on purpose: torch, chatterbox (voice uses the comic repo's `.venv-chatterbox` by file path, see `R7_build_facts.md` E4).
 - Tools on PATH (system, unchanged): ffmpeg/ffprobe 8.1 full build, git 2.53, Python 3.12 and 3.14 under `C:\Users\ADMIN\AppData\Local\Programs\Python\`.
+- Codex CLI, for the agent choice **GPT-6.2-Sol Medium** (`solmed`, model id `codex:gpt-6.2-sol@medium`; brief 4.5): not installed by any script. The owner runs these two lines once, in a terminal ON the server, in the session the app runs in:
+  `npm install -g @openai/codex`
+  `codex login`
+  Until then the choice is listed as unavailable with the reason (`GET /api/agents`), and nothing else changes. The app looks for `codex` on `PATH` and in `%APPDATA%\npm` (`BTI_CODEX_BIN` names another path), checks the sign-in with `codex login status`, and never passes `OPENAI_API_KEY` to it. To try before the first real use: whether `--sandbox workspace-write` is enforced on this Windows machine, and whether a run can read files outside its work folder (see `docs/APP_GUIDE.md` 5.4c).
 
 Final exports use the optional per-platform `encoder` in `config/server.json`, alongside `ffmpeg` and `render_threads`. Set it to `x264` to use software encoding. With `amf` or no setting, the exporter checks that FFmpeg lists `h264_amf` and can encode one frame, then caches the result for the process. It logs a failed check once per export and uses x264. If AMF fails during a render, the export retries the part with x264 and uses only x264 parts for that video. The part cache keys include the encoder, and `export.json` records the encoder and any fallback.
 
@@ -215,7 +219,7 @@ So frames are drawn correctly in parallel (byte for byte), and 4 threads give ab
 
 ## Scheduled task `bti-editor`
 
-The task starts the app in the signed-in user's desktop session, where `agy` and `claude` have their sign-ins. It runs with normal privileges, 30 seconds after that user logs on and whenever `schtasks /run /tn bti-editor` is called. Task Scheduler ignores concurrent invocations of the action. The action and the detached fallback both use `run\app.start.lock` to serialize startup across sessions. They skip launch if port 8560 already listens or the `run\app.pid` process is a live app launcher. They verify the command line so a stale PID reused by another process does not prevent startup.
+The task starts the app in the signed-in user's desktop session, where `agy`, `claude` and `codex` have their sign-ins. It runs with normal privileges, 30 seconds after that user logs on and whenever `schtasks /run /tn bti-editor` is called. Task Scheduler ignores concurrent invocations of the action. The action and the detached fallback both use `run\app.start.lock` to serialize startup across sessions. They skip launch if port 8560 already listens or the `run\app.pid` process is a live app launcher. They verify the command line so a stale PID reused by another process does not prevent startup.
 
 After the updated scripts are deployed, run the registration command on the server as `ADMIN` with rights to update the task. Add `-WhatIf` to preview either command. Registration and rollback leave the running app alone.
 

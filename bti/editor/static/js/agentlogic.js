@@ -5,7 +5,7 @@
 import { AGENT_LABELS as L } from './labels.js';
 
 /** Error codes of a failed job or turn that mean "the agent's quota is used up". */
-export const QUOTA_CODES = new Set(['rate_limit', 'agy_rate_limit', 'claude_rate_limit']);
+export const QUOTA_CODES = new Set(['rate_limit', 'agy_rate_limit', 'claude_rate_limit', 'codex_rate_limit']);
 /** The steps that call a model, as the server names them (config/agent_choices.json). */
 export const STEP_SCRIPT = 'script';
 export const STEP_PICKS = 'picks';

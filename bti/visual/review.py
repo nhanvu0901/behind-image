@@ -895,8 +895,7 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
             code = getattr(result, 'error_code', None)
             if not code:
                 code = ('draft_tampered' if result.status == 'tampered' else
-                        ('claude_timeout' if draft_run._is_claude(model) else 'agy_timeout') if result.status == 'timeout'
-                        else ('claude_error' if draft_run._is_claude(model) else 'agy_error'))
+                        draft_run.timeout_code(model) if result.status == 'timeout' else draft_run.error_code(model))
             raise DraftError(code, getattr(result, 'error_message', '') or 'viewer review failed',
                              retry_after_seconds=getattr(result, 'retry_after_seconds', None))
         try:

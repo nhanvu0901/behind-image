@@ -315,7 +315,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `accept_invalid` | after_fix | Send accept as "all" or as a list of change ids. |
 | `agent_job_running` | later | Another agent job of this project is running (the agent's choice of pictures, a prompt-box turn or a draft): wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again. |
 | `agent_unavailable` | after_fix | The agent cannot run on this machine: choose another agent (PUT /api/projects/{pid}/agent, GET /api/agents lists them). |
-| `agentic_role_needs_agy` | after_fix | Choose an agy or Claude Code model for this role (it works with files and tools). |
+| `agentic_role_needs_agy` | after_fix | Choose an agy, Claude Code or Codex model for this role (it works with files and tools). |
 | `agy_auth` | after_fix | Ask the owner to sign agy in once on the server, then call again. |
 | `agy_busy` | later | Another agent run is in progress: call again when it is finished. |
 | `agy_config` | no | The agy on this machine cannot be used (too old or not running): choose the other agent or use provider auto. |
@@ -379,6 +379,14 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `closing_no_view` | after_fix | Keep a view of the whole picture for the closing. |
 | `closing_too_long` | after_fix | Keep the close to at most 80 words and the last sentence to at most 25 words. Leave out recaps and new history. |
 | `closing_view_outro_marks` | after_fix | Hold the closing view through the outro with no new marks or text. |
+| `codex_auth` | after_fix | Codex is not signed in on the server: the owner must run `codex login` there, then call again. |
+| `codex_config` | no | Codex on this machine cannot be used (too old or not running): choose another agent. |
+| `codex_error` | later | Codex reported an error: call again; if it repeats choose another agent. |
+| `codex_missing` | no | Codex (the codex command) is not installed on the server: choose another agent (PUT /api/projects/{pid}/agent). |
+| `codex_model` | after_fix | Use a Codex model id of the form codex:<model>@<effort> that the account may use, or choose an agent. |
+| `codex_no_result` | later | Codex stopped without an answer: call again. |
+| `codex_rate_limit` | later | The Codex quota of the ChatGPT plan is used up: call again after `retry_after_seconds`, or choose another agent. |
+| `codex_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
 | `cold_open_bridge_length` | after_fix | Keep the bridge between 6 and 14 words. |
 | `cold_open_bridge_missing` | after_fix | Add one short bridge after the cold-open question. |
 | `cold_open_no_closing_question` | after_fix | Put an open question immediately before the bridge. |

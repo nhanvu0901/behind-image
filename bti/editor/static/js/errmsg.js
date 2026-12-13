@@ -265,6 +265,15 @@ export const STAGE_CODES = {
     claude_error: 'Claude Code báo lỗi khi chạy. Thử lại, hoặc dùng "Dựng tự động".',
     claude_no_result: 'Claude Code dừng mà không trả kết quả. Xem bản ghi của lần chạy rồi thử lại.',
     claude_timeout: 'Agent chạy quá thời gian cho phép nên bị dừng. Thử dựng từng chương.',
+    // brief 4.5, part A: the Codex runner (the sentences of bti/draft/run.py)
+    codex_missing: 'Chưa cài Codex (lệnh `codex`) trên máy chủ. Cài bằng lệnh `npm install -g @openai/codex`, đăng nhập một lần bằng lệnh `codex login`, rồi thử lại.',
+    codex_auth: 'Codex trên máy chủ chưa đăng nhập. Hãy đăng nhập một lần trên máy chủ bằng lệnh `codex login`, rồi thử lại.',
+    codex_rate_limit: 'Hạn mức Codex của tài khoản ChatGPT đã dùng hết hoặc bị giới hạn. Đợi hết chu kỳ hoặc chọn agent khác.',
+    codex_model: 'Codex không nhận ra tên mô hình này (hoặc tài khoản chưa được dùng nó). Chọn mô hình khác.',
+    codex_config: 'Codex trên máy chủ không dùng được cho việc này (quá cũ hoặc không chạy được). Cập nhật bằng lệnh `npm install -g @openai/codex` trên máy chủ rồi thử lại.',
+    codex_error: 'Codex báo lỗi khi chạy. Thử lại, hoặc chọn agent khác.',
+    codex_no_result: 'Codex dừng mà không trả kết quả. Xem bản ghi của lần chạy rồi thử lại.',
+    codex_timeout: 'Agent chạy quá thời gian cho phép nên bị dừng. Thử dựng từng chương.',
     edit_outside_scope: 'Agent đã thay đổi phần ngoài phạm vi được chỉ định hoặc cảnh đang khóa.',
     edit_no_storyboard: 'Chỉ sửa bằng prompt khi dự án đã có storyboard.',
     edit_bad_scope: 'Phạm vi sửa không hợp lệ (cần chọn cảnh, chương hoặc cả video).',
@@ -304,7 +313,7 @@ export const STAGE_CODES = {
     setting_needs_owner: 'Chỉ chủ dự án mới được đổi cài đặt tự chạy cho dự án mới.',
     unknown_role: 'Có việc không có trong danh sách việc.',
     invalid_model: 'Có việc chưa chọn mô hình.',
-    agentic_role_needs_agy: 'Việc dựng và sửa sâu cần mô hình chạy qua agy hoặc qua Claude Code.',      // worker claudeprov: Claude Code now counts
+    agentic_role_needs_agy: 'Việc dựng và sửa sâu cần mô hình chạy qua agy, qua Claude Code hoặc qua Codex.',      // worker claudeprov: Claude Code now counts
     unknown_model: 'Có mô hình không có trong danh sách.',
     /* worker agentpick: the agent select and the default agent */
     unknown_agent: 'Agent này không có trong danh sách agent.',
@@ -520,8 +529,8 @@ export function jobErrorText(job) {
   let text;
   switch (kind) {
     case 'timeout': text = 'Mô hình không trả lời kịp.'; break;
-    case 'rate_limit': text = /Claude Code/.test(raw) && isVietnamese(raw) ? raw : 'Mô hình bị giới hạn lượt gọi hoặc đã hết hạn mức.'; break;       // worker claudeprov: Claude Code's own sentence carries the time it opens again
-    case 'auth': text = /Claude Code/.test(raw) && isVietnamese(raw) ? raw : 'Nhà cung cấp mô hình từ chối khóa truy cập. Kiểm tra khóa và quyền của nó.'; break;
+    case 'rate_limit': text = /Claude Code|Codex/.test(raw) && isVietnamese(raw) ? raw : 'Mô hình bị giới hạn lượt gọi hoặc đã hết hạn mức.'; break;       // worker claudeprov: Claude Code's own sentence carries the time it opens again
+    case 'auth': text = /Claude Code|Codex/.test(raw) && isVietnamese(raw) ? raw : 'Nhà cung cấp mô hình từ chối khóa truy cập. Kiểm tra khóa và quyền của nó.'; break;
     case 'config': text = isVietnamese(raw) ? raw : 'Mô hình này chưa được cấu hình (thiếu khóa hoặc chưa cài công cụ).'; break;
     case 'http': text = isVietnamese(raw) ? raw : 'Lỗi khi gọi mô hình (mạng hoặc dữ liệu trả về không đúng).'; break;
     case 'empty': text = 'Mô hình không trả về chữ nào.'; break;
@@ -760,7 +769,8 @@ export const TITLESTEP_SENTENCES = {
 STAGE_CODES.title = { ...TITLESTEP_SENTENCES, agent_job_running: AGENT_JOB_RUNNING, longjob_running: 'Agent đang viết tựa cho dự án này rồi. Chờ nó xong hoặc bấm "Dừng".' };
 for (const k of Object.keys(TITLESTEP_SENTENCES)) if (k !== 'narration_not_approved' && k !== 'stale_revision') BY_CODE_HTTP[k] = () => TITLESTEP_SENTENCES[k];
 for (const k of ['agy_missing', 'agy_config', 'agy_auth', 'agy_rate_limit', 'agy_model', 'agy_error', 'agy_no_result', 'agy_timeout', 'claude_missing', 'claude_auth', 'claude_rate_limit', 'claude_model',
-  'claude_config', 'claude_outdated', 'claude_error', 'claude_no_result', 'claude_timeout', 'real_models_off']) if (STAGE_CODES.draft[k]) STAGE_CODES.title[k] = STAGE_CODES.draft[k];      // the agent's own failures: the draft's sentences
+  'claude_config', 'claude_outdated', 'claude_error', 'claude_no_result', 'claude_timeout',
+  'codex_missing', 'codex_auth', 'codex_rate_limit', 'codex_model', 'codex_config', 'codex_error', 'codex_no_result', 'codex_timeout', 'real_models_off']) if (STAGE_CODES.draft[k]) STAGE_CODES.title[k] = STAGE_CODES.draft[k];      // the agent's own failures: the draft's sentences
 
 // ---- worker catalogue (2026-11-20): the sentences of the four checks of what the `kinds` of a line call for (bti/engine/viewchecks.py `CATALOGUE_ISSUES`). A check is silent on a
 // line that has no `kinds`. The sentences use the plain names of the devices, never a technique id. They are added to BUILD like the fixdraft ones; `CATALOGUE_CODES` lists them.
