@@ -353,7 +353,10 @@ def _six_labelled_moments(monkeypatch, *, factor=8, spoken_apart=True):
     for k, moment in enumerate(visual['moments']):
         word = moment['w0'] + 1 if spoken_apart else first['w0'] + 1 + k
         label = {'region': 'P%d' % (k + 1), 'text': 'Part%d' % (k + 1), 'word': word}
-        moment.update(show={'whole': True}, say=[{'labels': [label]}])
+        owner = moment if spoken_apart else first
+        if not owner['say']:
+            owner['say'] = [{'labels': []}]
+        owner['say'][0]['labels'].append(label)
     return visual, timing, picks
 
 

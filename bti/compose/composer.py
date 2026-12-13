@@ -334,6 +334,22 @@ def _xann01_chain_dur(shots_list: list[dict], idx: int, ov: dict, tm_obj: Timing
     return total
 
 
+def _free_intervals(lo, hi, blockers):
+    spans = [(lo, hi)]
+    for b0, b1 in blockers:
+        remaining = []
+        for s0, s1 in spans:
+            if b1 <= s0 + 1e-6 or b0 >= s1 - 1e-6:
+                remaining.append((s0, s1))
+            else:
+                if b0 > s0 + 1e-6:
+                    remaining.append((s0, b0))
+                if b1 < s1 - 1e-6:
+                    remaining.append((b1, s1))
+        spans = remaining
+    return spans
+
+
 def _match_asset_region(asset_regions: dict, subject_terms: list[str]) -> str | None:
     """Find a region on a borrowed picture matching any subject name/id/alias token set."""
     if not isinstance(asset_regions, dict) or not asset_regions:
@@ -828,7 +844,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 continue
             if isinstance(name, str):
                 ring_counts[name] = ring_counts.get(name, 0) + 1
-    pending_intro_continuations: dict[int, list[tuple[dict, float, float]]] = {}
+    pending_intro_continuations: dict[int, list[tuple[dict, float, float, dict, float]]] = {}
+    pending_readings = []
+    reading_minimum = bundle.spec("DOC-01")["timing"]["min_s"]
     for i, moment in enumerate(entries):
         start = moment["start"]
         end = min(entries[i + 1]["start"] if i + 1 < len(entries) else timing["duration"],
@@ -1543,20 +1561,22 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             shot["overlays"].append({"id": "o%d" % (len(shot["overlays"]) + 1),
                                      "technique": tid, "intent": spec["intents"][0],
                                      "slots": {}, "params": values, "start": {"t": at},
-                                     "dur": round(duration, 6 if tid in ("X-ANN-01", "X-ANN-02", "KEY-01") else 3), "locked": False, "source": "agent", "note": ""})
+                                     "dur": round(duration, 6 if tid in ("X-ANN-01", "X-ANN-02", "KEY-01", "DOC-01") else 3), "locked": False, "source": "agent", "note": ""})
             return True
 
-        for cont_params, cont_at, cont_dur in pending_intro_continuations.pop(i, []):
-            overlay("X-ANN-01", cont_params, cont_at, cont_dur, allow_short=True)
+        placed_cards = []
+        for cont_params, cont_at, cont_dur, subject, minimum_end in pending_intro_continuations.pop(i, []):
+            if overlay("X-ANN-01", cont_params, cont_at, cont_dur, allow_short=True):
+                placed_cards.append((shot["overlays"][-1], subject, minimum_end))
 
         intro_cards = []
         raw_labels = []
-        read_regions = ({intent["read"]["region"] for member in members(moment)
-                         for intent in member.get("say", []) if "read" in intent
-                         and intent["read"]["region"] in assets[main].get("regions", {})}
-                        if key == main and tid not in OFF_PAINTING_TECHNIQUES else set())
         all_shot_members = list(members(moment))
+        first_word = min(item["w0"] for item in all_shot_members)
+        main_view = key == main and tid not in (*OFF_PAINTING_TECHNIQUES, *EXPLAINER_TECHNIQUES.values())
         for item in all_shot_members:
+            later_moment = item["w0"] > first_word
+            cue = max(start, float(words[item["w0"]]["s"])) if later_moment else start
             intents = list(item.get("say", []))
             for intent in intents:
                 if tid in EXPLAINER_TECHNIQUES.values():
@@ -1621,15 +1641,18 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     intro_cards.append((spoken_at, float(words[sent_w0]["s"]), required, text, sub, item["id"], subject, first_name))
                 elif "point" in intent:
                     continue
-                elif "read" in intent and key == main and tid not in OFF_PAINTING_TECHNIQUES:
+                elif "read" in intent and main_view:
                     data = intent["read"]
-                    if data["region"] not in assets[main].get("regions", {}):
+                    if data["region"] not in main_regions_all:
                         notes.append({"moment": item["id"], "rule": "C7", "what": "reading omitted: region " + data["region"] + " is missing"})
                         continue
-                    overlay("DOC-01", {"lit": [{"ref": data["region"], "box": "", "at": 0, "hold_s": 0}],
-                                       "reading": data["text"], "original": "", "reading_at": 0}, start, end - start)
+                    pending_readings.append((i, item["id"], max(start, float(words[item["w0"]]["s"])), data))
                 elif "labels" in intent and key == main and tid not in OFF_PAINTING_TECHNIQUES:
-                    raw_labels.extend((row, item["id"]) for row in intent["labels"])
+                    for row in intent["labels"]:
+                        wi = row.get("word")
+                        timed = isinstance(wi, int) and 0 <= wi < len(words)
+                        at = max(cue, float(words[wi]["s"])) if timed else cue
+                        raw_labels.append((at, row, item["id"], timed))
                 elif "number" in intent:
                     data = intent["number"]
                     rows = number_rows(data)
@@ -1638,18 +1661,24 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         continue
                     # Each compared row comes on the word that states it, never sooner than the marks of the row before have run out.
                     num_rows, row_at = [], 0.0
+                    latest_row = max(0.0, end - cue - NUMBER_LAST_ROW_S)
                     for r in rows:
                         wi = r.get("word")
-                        at = float(words[wi]["s"]) - start if isinstance(wi, int) and 0 <= wi < len(words) else 0.0
+                        at = float(words[wi]["s"]) - cue if isinstance(wi, int) and 0 <= wi < len(words) else 0.0
                         at = max(0.0, at, row_at + NUMBER_ROW_GAP_S if num_rows else 0.0)
-                        at = min(at, max(0.0, end - start - NUMBER_LAST_ROW_S))
+                        if not later_moment:
+                            at = min(at, latest_row)
                         num_rows.append({"value": r["text"], "label": r["of"], "units": "", "count": 0, "at": round(at, 3)})
                         row_at = at
+                    if later_moment and (end - cue + 1e-6 < bundle.spec("NUM-01")["timing"]["min_s"]
+                                         or row_at > latest_row + 1e-6):
+                        notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: minimum time does not fit after its cue"})
+                        continue
                     if len(num_rows) >= 2:
                         notes.append({"moment": item["id"], "rule": "C7", "what": "number compares %d rows, each on its word" % len(num_rows)})
                     if key == main and tid not in OFF_PAINTING_TECHNIQUES:
                         main_regs_num = assets[main].get("regions", {})
-                        num_reg = item["show"].get("region") if isinstance(item.get("show"), dict) else None
+                        num_reg = item.get("_original_show", item["show"]).get("region")
                         num_box = region_point_box(main_regs_num.get(num_reg)) if num_reg else None
                         cam_num = shot["params"].get("camera", [])
                         if not num_reg or not num_box or not cam_num:
@@ -1657,7 +1686,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             continue
                         res_num = [(tm.resolve(k["at"], start, end), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear") for k in cam_num]
                         min_s = float(config.get("label_part_min_size", 0.06))
-                        pose_mid = camera_at(res_num, 0.5 * (start + end))
+                        pose_mid = camera_at(res_num, 0.5 * (cue + end))
                         pose_end = camera_at(res_num, end)
                         in_mid, s_mid, left_a, right_a, _, _ = _number_room(num_box, pose_mid)
                         in_end, s_end, _, _, _, _ = _number_room(num_box, pose_end)
@@ -1670,7 +1699,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         edge_num = not all(_number_has_room_outside(num_box, pose) for pose in (pose_mid, pose_end))
                         made_num = overlay("NUM-01", {"rows": num_rows,
                                                       "caption": "", "source": "", "align": align_num, "highlight_regions": [num_reg],
-                                                      **({"frame_edge": True} if edge_num else {})}, start, end - start)
+                                                      **({"frame_edge": True} if edge_num else {})}, cue, end - cue)
                         if made_num:
                             if edge_num:
                                 notes.append({"moment": item["id"], "rule": "C7", "region": num_reg, "reason": "edge",
@@ -1679,7 +1708,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                 notes.append({"moment": item["id"], "rule": "C7", "what": "number keeps counted region %s bright and sits outside it (%s)" % (num_reg, align_num)})
                     else:
                         overlay("NUM-01", {"rows": num_rows,
-                                           "caption": "", "source": ""}, start, end - start)
+                                           "caption": "", "source": ""}, cue, end - cue)
                 else:
                     notes.append({"moment": item["id"], "rule": "C7", "what": "intent omitted because this picture cannot show it"})
 
@@ -1738,11 +1767,47 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             continuation = stop > end + 1e-6
             strip = {"text": text, "sub": sub, **({"fade_out_s": 0.0} if continuation else {})}
             if overlay("X-ANN-01", strip, at, min(stop, end) - at, allow_short=continuation):
-                card_end = shot["overlays"][-1]["start"]["t"] + shot["overlays"][-1]["dur"]
+                card = shot["overlays"][-1]
+                card_end = card["start"]["t"] + card["dur"]
+                placed_cards.append((card, subject, at + required))
                 if continuation:
                     pending_intro_continuations.setdefault(i + 1, []).append(
-                        ({"text": text, "sub": sub, "pop_in_s": 0.0}, end, stop - end))
+                        ({"text": text, "sub": sub, "pop_in_s": 0.0}, end, stop - end, subject, at + required))
                     notes.append({"moment": mid, "rule": "C4", "what": f"intro {subject['id']} continued into next shot {next_entry['id']} to fit its minimum time"})
+
+        read_regions = set()
+        if main_view and pending_readings:
+            camera = resolve_camera(shot["params"].get("camera", []))
+            deferred = []
+            for origin, mid, cue, data in sorted(pending_readings, key=lambda reading: reading[2]):
+                region_name = data["region"]
+                other_cards = [(card, minimum_end) for card, subject, minimum_end in placed_cards
+                               if {"region": region_name} not in subject.get("shown_by", [])]
+                # The card's minimum blocks the reading. Its optional tail can end at the reading cue.
+                blockers = [(card["start"]["t"], min(card["start"]["t"] + card["dur"], minimum_end))
+                            for card, minimum_end in other_cards]
+                blockers.extend((ov["start"]["t"], ov["start"]["t"] + ov["dur"])
+                                for ov in shot["overlays"] if ov["technique"] == "DOC-01")
+                box = region_point_box(main_regions_all.get(region_name))
+                span = next(((at, stop) for at, stop in _free_intervals(max(start, cue), end, blockers)
+                             if stop - at + 1e-6 >= reading_minimum
+                             and (origin == i or (box and camera and _box_visible_during(box, camera, at, stop, 1)))), None)
+                if span is None:
+                    deferred.append((origin, mid, cue, data))
+                    continue
+                at, stop = span
+                overlay("DOC-01", {"lit": [{"ref": region_name, "box": "", "at": 0, "hold_s": 0}],
+                                   "reading": data["text"], "original": "", "reading_at": 0}, at, stop - at)
+                read_regions.add(region_name)
+                for card, _ in other_cards:
+                    card_start = card["start"]["t"]
+                    if card_start < at < card_start + card["dur"]:
+                        card["dur"] = round(at - card_start, 6)
+                if origin != i:
+                    notes.append({"moment": mid, "rule": "C7", "what": "reading moved to matching shot " + moment["id"] + " to fit its minimum time"})
+                elif at > cue + 1e-6:
+                    notes.append({"moment": mid, "rule": "C7", "what": "reading delayed until the name card reached its minimum time"})
+            pending_readings = deferred
 
         if raw_labels:
             main_regs_lbl = assets[main].get("regions", {})
@@ -1751,14 +1816,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             label_moments = {}
             untimed_labels = False
             times = []
-            for label, mid in sorted(raw_labels, key=lambda row: row[0].get("word", -1)):
+
+            for at, label, mid, timed in sorted(raw_labels, key=lambda row: row[0]):
                 name, text = label["region"], label["text"]
                 signature = name, text
                 if signature in seen_labels:
                     continue
-                wi = label.get("word")
-                timed = isinstance(wi, int) and 0 <= wi < len(words)
-                at = float(words[wi]["s"]) if timed else start
                 if len(text) > 60 or len(labels) >= 12:
                     problem = "text or label count exceeds the engine limit"
                 elif name not in main_regs_lbl:
@@ -1777,7 +1840,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 notes.append({"moment": mid, "rule": "C7", "region": name, "what": "label omitted: " + problem})
             if labels:
                 if untimed_labels:
-                    notes.append({"moment": moment["id"], "rule": "C7", "what": "labels without word entries appear together at the start"})
+                    notes.append({"moment": moment["id"], "rule": "C7", "what": "labels without word entries appear together at the start of their moment"})
                 ov_start, ov_end = min(times), end
                 for row, at in zip(labels, times):
                     row["at"] = round(at - ov_start, 6)
@@ -2025,6 +2088,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     ry = (box[3] - box[1]) / 2.0
                     item_info = {
                         "moment_id": item["id"], "group_id": group_seq, "region": name,
+                        "cue_floor": float(words[item["w0"]]["s"]) if item["w0"] > first_word else start,
                         "word_s": word_s, "sent_end": float(words[sent_end_idx - 1]["e"]),
                         "box": box, "center": (cx, cy), "form": form,
                     }
@@ -2063,21 +2127,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     steps.append([p])
         steps.sort(key=lambda st: min(p["word_s"] for p in st))
 
-        def _free_intervals(lo, hi, blockers_list):
-            spans_out = [(lo, hi)]
-            for b0, b1 in blockers_list:
-                next_spans = []
-                for s0, s1 in spans_out:
-                    if b1 <= s0 + 1e-6 or b0 >= s1 - 1e-6:
-                        next_spans.append((s0, s1))
-                    else:
-                        if b0 > s0 + 1e-6:
-                            next_spans.append((s0, b0))
-                        if b1 < s1 - 1e-6:
-                            next_spans.append((b1, s1))
-                spans_out = next_spans
-            return spans_out
-
         def next_ring_name(point, limit):
             for region_name, when, _ in named_events:
                 if region_name == point["region"] or not point["word_s"] + 1e-6 < when < limit - 1e-6:
@@ -2095,12 +2144,13 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             w0 = min(p["word_s"] for p in step)
             w_last = max(p["word_s"] for p in step)
             sent_end = max(p["sent_end"] for p in step)
-            lower = max(cursor, start, w0 - pointer_early_s)
+            cue_floor = max(p["cue_floor"] for p in step)
+            lower = max(cursor, start, cue_floor, w0 - pointer_early_s)
             req_min = seq_min_s if len(step) == 1 and step[0]["list_short"] else min_s
             if resolved and any(visible_mark_box(screen_box(p["box"], *camera_at(resolved, lower)),
                                                  1 if p["form"] == "ring" else mark_visible_share) is None
                                 for p in step):
-                lower = max(cursor, start, w0)
+                lower = max(cursor, start, cue_floor, w0)
             if len(step) > 1:
                 upper = min(end, max(min(sent_end, w0 + max_s), w_last + list_member_s))
             else:
@@ -2274,6 +2324,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         # Composed strips are painted last, above any dimming overlay.
         shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
         shots.append(shot)
+    for _, mid, _, data in pending_readings:
+        notes.append({"moment": mid, "rule": "C7", "region": data["region"], "reason": "reading_minimum",
+                      "what": "reading omitted: minimum time does not fit after its cue and competing name cards in this shot or any later matching shot"})
     for chapter, placed in zip(normalized["chapters"], placement["chapters"]):
         for role, tid in (("title", "X-CARD-02"), ("card", "X-CARD-01")):
             span = placed.get(role)
