@@ -38,7 +38,8 @@ def build_workspace(root, inp, title, regions, template, *, python=None):
     write_text(root / "TASK.md", render_template(template, {
         "CHANNEL": inp.channel, "TITLE": ident["title"], "ARTIST": ident["artist"], "YEAR": ident["year"],
         "VIDEO_TITLE": title, "MIN_WORDS": helper.MIN_WORDS, "MAX_WORDS": helper.MAX_WORDS,
-        "MAX_CHARS": helper.MAX_CHARS, "MAX_STEPS": LIMITS.steps, "MAX_MINUTES": int(LIMITS.minutes),
+        "MAX_CHARS": helper.MAX_CHARS, "KICKER_MIN_WORDS": helper.KICKER_MIN_WORDS, "KICKER_MAX_WORDS": helper.KICKER_MAX_WORDS,
+        "KICKER_MAX_CHARS": helper.KICKER_MAX_CHARS, "MAX_STEPS": LIMITS.steps, "MAX_MINUTES": int(LIMITS.minutes),
         "PROMPT_MIN_WORDS": helper.PROMPT_MIN_WORDS, "PROMPT_MAX_WORDS": helper.PROMPT_MAX_WORDS, "CHECK_CMD": cmd,
     }))
 
