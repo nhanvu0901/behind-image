@@ -699,10 +699,11 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
     wanted = set(ids) if ids is not None else None
     timing = project.timing() or {}
     words = timing.get('words') or []
+    assets = (storyboard or {}).get('assets') or {}
     cast = {c['id']: c for c in (visual or {}).get('cast', []) if isinstance(c, dict) and c.get('id')}
     notes = (storyboard or {}).get('compose_notes') or []
     regions = {}
-    for asset in ((storyboard or {}).get('assets') or {}).values():
+    for asset in assets.values():
         if isinstance(asset, dict) and isinstance(asset.get('regions'), dict):
             regions.update(asset['regions'])
     resolved_shots = project.resolve().get('shots') or []
@@ -738,7 +739,19 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         eps = min(0.05, (t1 - t0) * 0.1)
         # Three movement frames (start, middle, end), never on a cut.
         candidates = [(shot.get('moment'), t0 + (t1-t0)*f, spoken, None) for f in (0.15, 0.5, 0.85)]
-        if shot.get('technique') in ('MAP-01', 'TIME-01', 'TREE-01'):
+        footage = ((shot.get('slots') or {}).get('footage') or {}).get('asset')
+        clip = assets.get(footage) or {}
+        if shot.get('technique') == 'FOOT-01' and clip.get('kind') == 'video':
+            params = shot.get('params') or {}
+            played = t1 - t0
+            duration = clip.get('duration')
+            if isinstance(duration, (int, float)) and duration > 0 and params.get('end_behavior', 'hold') == 'hold':
+                available = max(0, duration - params.get('source_in_s', 0)) / params.get('speed', 1)
+                played = min(played, available)
+            edge = min(0.001, played / 4)
+            candidates = [(shot.get('moment'), t0 + offset, spoken, None)
+                          for offset in (edge, played / 2, played - edge)]
+        elif shot.get('technique') in ('MAP-01', 'TIME-01', 'TREE-01'):
             # The final frame should include all places, dates or names and any line drawn late in the shot.
             candidates[-1] = (shot.get('moment'), t1 - eps, spoken, None)
         naming = []
@@ -789,7 +802,7 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
                                 'words': f_words, 'thing': thing})
         covered_ids = [m['id'] for m in covered] or ([shot['moment']] if shot.get('moment') else [])
         note_mids = set(covered_ids) | ({shot['moment']} if shot.get('moment') else set())
-        asset = ((storyboard or {}).get('assets') or {}).get(asset_id) or {}
+        asset = assets.get(asset_id) or {}
         camera = camera_line(keys, previous_keys, (asset.get('width'), asset.get('height')))
         # A shot's row holds its three movement frames and one named-moment frame; a sheet holds six rows and never splits a shot.
         height = SMALL_H + ((len(shot_tiles) - 3 + 1) // 2) * BIG_H
