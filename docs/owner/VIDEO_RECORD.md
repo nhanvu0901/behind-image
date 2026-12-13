@@ -817,4 +817,8 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - Leftovers accepted (5): s_m02 picture_mismatch (Costanza named while only the signature is lit; a stray "1434" floats above her name card at 0:20); s_m20 picture_mismatch (the visitors dark, the reflected couple lit with label "Couple"); s_m23 context_missing (the signature is called a legal text but not read); s_m54 picture_mismatch (closing whole view, the reflection only 9% of the frame); s_m75 mark_unneeded (ring on the dog).
 - Not told: the gargoyles (not in the outline, not even in LEFT OUT, which was full at six).
 - File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait.mp4`. Earlier renders: `D:\ClaudeRender\` on the server.
-- Owner comments: (waiting)
+- Re-export 2026-12-12 19:19 (code e1c0a37, storyboard recomposed only): the two mirror labels and the dress number are placed at the frame edge; "Two visitors" has no leader line (review leftover s_m20).
+- Owner comments (2026-12-13):
+  - Good: "Not bad".
+  - Not good: "the intro: we zoom right into the signature but then the title below shows Costanza". Found: moments m02 (intro Costanza) and m02b (read the signature, 1434) were joined into one shot and the reading starts at the shot's start, under her name card.
+  - Wants (pipeline): no generated thumbnail; after every run the agent suggests titles, the owner picks one, then the pipeline writes a prompt for ChatGPT to make the thumbnail. Brief: `~/Desktop/prompt/2.md`.
