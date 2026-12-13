@@ -808,3 +808,13 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - Owner comments (2026-12-12):
   - Not good: "the part 2000 squirrel only show the picture of squirrel it seem out of context at least have the text 2000, 600 ... explain the fact or with animation". About 4:36-4:44 the screen shows a stock photo "RED SQUIRREL", no numbers; the narration's show field asked for the fur lining at the edge of the skirt.
   - Not good: "arnolfini lost gargoyle and saint, check why". The saint lines (Saint Margaret / Saint Martha, c06) were in the 14:59 draft (41 lines) but not in the final 38; the gargoyle is in no draft found on the Mac. Cause still to find on the server.
+
+## 2026-12-12 (18:57 server time): The Arnolfini Portrait, v5 test run of fixes 1-8 (project arnolfini-v4, code f1b7ece)
+
+- Runner: Fable/Opus main agent, `bti run` (automatic, Opus 5.5 on every step), new outline, narration, voice, visual script, export. 8:35, 43 lines. Title unchanged: "A Bride or a Wife Already Dead?"
+- New in this render: chapter titles from the gain (WITNESSES IN THE MIRROR, HOLY GROUND, CHILDREN THAT NEVER CAME, DEATH ON HER SIDE, A DOG FROM A TOMB, A HUSBAND IN DARK); six LEFT OUT lines in the outline (bed, oranges, prayer beads, the lit candle, headdress, carpet); two-line italic captions under 8 borrowed pictures; no clip asked for.
+- The run stopped once before the storyboard gate (`pointers_asked_vs_drawn`: labels "Two visitors" m20 and "Van Eyck" m21 dropped, no space inside the mirror close-up; number on GREEN_DRESS m41 dropped); the owner chose "approve, then fix": approved by the agent, fix in worker `labelfill`.
+- Leftovers accepted (5): s_m02 picture_mismatch (Costanza named while only the signature is lit; a stray "1434" floats above her name card at 0:20); s_m20 picture_mismatch (the visitors dark, the reflected couple lit with label "Couple"); s_m23 context_missing (the signature is called a legal text but not read); s_m54 picture_mismatch (closing whole view, the reflection only 9% of the frame); s_m75 mark_unneeded (ring on the dog).
+- Not told: the gargoyles (not in the outline, not even in LEFT OUT, which was full at six).
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait.mp4`. Earlier renders: `D:\ClaudeRender\` on the server.
+- Owner comments: (waiting)
