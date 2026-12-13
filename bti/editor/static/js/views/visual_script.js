@@ -83,6 +83,12 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
     return el;
   }
 
+  function pictureCaption(show) {
+    return h('figcaption', { class: 'v-vis-cap' },
+      h('div', { text: show.caption || show.label }),
+      show.captionBy ? h('div', { text: show.captionBy }) : null);
+  }
+
   function renderShowVisual(show) {
     const assets = picks?.picks?.assets || {};
     const mainKey = picks?.picks?.main_asset || null;
@@ -90,7 +96,7 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
       return h('div', { class: 'v-vis-visual' },
         ...show.items.map((item) => h('figure', { class: 'v-vis-pic' },
           thumbBox(item.assetKey || mainKey, item.region || null, 76),
-          h('figcaption', { class: 'v-vis-cap', text: item.caption || item.label }))));
+          pictureCaption(item))));
     }
     if (show.kind === 'map') {
       const sign = h('div', { class: 'v-vis-mapsign' }, mapSvg(), h('span', { text: W.show.mapSign }));
@@ -124,7 +130,7 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
     return h('div', { class: 'v-vis-visual' },
       h('figure', { class: 'v-vis-pic' },
         thumbBox(key, show.region || null, 76),
-        h('figcaption', { class: 'v-vis-cap', text: show.kind === 'picture' ? (show.caption || W.show.noCaption) : show.label })));
+        show.kind === 'picture' ? pictureCaption(show) : h('figcaption', { class: 'v-vis-cap', text: show.label })));
   }
 
   function renderMoment(m, idx) {

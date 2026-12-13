@@ -180,6 +180,8 @@
 .pr-thumb.gone { background: repeating-linear-gradient(45deg, #0c0e13, #0c0e13 6px, #11141b 6px, #11141b 12px); border: 1px dashed var(--danger); border-radius: 4px; }
 .pr-flag { position: absolute; left: 3px; top: 3px; width: 15px; height: 15px; line-height: 13px; text-align: center; font-size: 11px; font-weight: 700; border-radius: 50%; background: #3a2c10; color: var(--warn); border: 1px solid #6a5410; cursor: help; }
 .pr-play { position: absolute; right: 3px; bottom: 3px; font-size: 10px; background: rgba(0, 0, 0, .7); border-radius: 3px; padding: 0 4px; pointer-events: none; }
+.pr-cap.pr-cap-editor, .pr-cap-editor .pr-cap { max-height: none; overflow: visible; }
+.pr-cap-editor input { min-width: 0; width: 100%; }
 .pr-cap { font-size: 11px; line-height: 1.25; color: var(--muted); display: flex; flex-direction: column; gap: 2px; word-break: break-word; max-height: 4.1em; overflow: hidden; }
 .pr-add { width: 64px; height: 64px; font-size: 24px; line-height: 1; color: var(--muted); background: transparent; border-style: dashed; padding: 0; }
 .pr-add:hover:not(:disabled) { color: var(--accent); }
