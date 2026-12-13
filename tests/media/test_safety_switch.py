@@ -169,7 +169,8 @@ def test_a_fake_runner_still_works_under_the_switch(tmp_path, monkeypatch):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"raw")
         return subprocess.CompletedProcess(cmd, 0, str(p) + "\n", "")
-    monkeypatch.setattr(clips, "normalize", lambda raw, out: out.write_bytes(b"mp4") or out)
+    monkeypatch.setattr(clips, "normalize", lambda raw, out, **kw: out.write_bytes(b"mp4") or out)
+    monkeypatch.setattr(clips, "probe_video", lambda p: {"width": 1280, "height": 720, "duration": 4.0})
     res = clips.fetch_section(tmp_path, URL, 1, 5, info=CC_INFO, sheet=False, strict_licence=False, runner=fake_dl)
     assert res["file"].endswith(".mp4")
 

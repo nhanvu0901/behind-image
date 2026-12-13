@@ -38,7 +38,7 @@ CAST = obj({"id": STR, "kind": {"enum": ["person", "place", "work", "thing", "id
             "name": STR, "also": array(STR), "strip": {"type": "boolean"},
             "sub": {"type": "string"}, "shown_by": array({"oneOf": [REGION, PICTURE]}), "term": {"type": "boolean"}},
            ["id", "kind", "name", "also", "strip", "sub", "shown_by"])
-WANTED = obj({"id": STR, "subject": STR, "kind": {"enum": ["portrait", "work", "place", "object", "document"]},
+WANTED = obj({"id": STR, "subject": STR, "kind": {"enum": ["portrait", "work", "place", "object", "document", "clip"]},
               "search": STR, "alt": array(STR), "period": {"enum": ["then", "later", "today", None]},
               "status": {"enum": ["open", "found", "none"]}, "picture": {"type": ["string", "null"]}, "tried": array(STR)})
 MOMENT = obj({"id": STR, "line": STR, "w0": INDEX, "w1": INDEX, "about": {"type": ["string", "null"]},

@@ -32,7 +32,7 @@ def test_fetch_section_rejects_before_any_download(tmp_path, monkeypatch):
 def test_section_args_and_video_id(monkeypatch, tmp_path):
     monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
     args = clips.ytdlp_section_args("https://youtu.be/aaaaaaaaaaa", tmp_path, start=10, end=20)
-    assert "*10.00-20.00" in args and "--download-sections" in args
+    assert "*10.000-20.000" in args and "--download-sections" in args
     assert args[-2] == "--"
     assert args[-1] == "https://www.youtube.com/watch?v=aaaaaaaaaaa"
     with pytest.raises(ValueError):
@@ -94,8 +94,13 @@ def test_safe_youtube_url_hostile_strings():
 def test_clips_tool_status(monkeypatch):
     monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
     monkeypatch.setattr(clips, "_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(clips, "_ffprobe", lambda: "ffprobe")
+    monkeypatch.setattr(clips.shutil, "which", lambda name: "node" if name == "node" else None)
     assert clips.has_ytdlp() is True
     assert clips.tool_status() == {"available": True, "code": None}
+
+    monkeypatch.setattr(clips.shutil, "which", lambda name: None)
+    assert clips.tool_status() == {"available": False, "code": "node_missing"}
 
     def fake_missing():
         raise clips.ToolMissing("yt-dlp missing")
@@ -154,7 +159,8 @@ def test_fetch_section_advisory_licence(tmp_path, monkeypatch):
         return CompletedProcess(cmd, 0, str(p) + "\n", "")
 
     monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
-    monkeypatch.setattr(clips, "normalize", lambda raw, out: out.write_bytes(b"mp4") or out)
+    monkeypatch.setattr(clips, "normalize", lambda raw, out, **kw: out.write_bytes(b"mp4") or out)
+    monkeypatch.setattr(clips, "probe_video", lambda p: {"width": 1280, "height": 720, "duration": 4.0})
     res = clips.fetch_section(
         tmp_path, "https://www.youtube.com/watch?v=aaaaaaaaaaa", 1, 5,
         info={"id": "aaaaaaaaaaa", "license": "Standard YouTube License", "channel": "Demo"},
@@ -179,7 +185,7 @@ def test_import_clip_one_copy_and_prune_cache(tmp_path, monkeypatch):
         return CompletedProcess(cmd, 0, str(p) + "\n", "")
 
     monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
-    monkeypatch.setattr(clips, "normalize", lambda raw, out: out.write_bytes(b"normalized_clip") or out)
+    monkeypatch.setattr(clips, "normalize", lambda raw, out, **kw: out.write_bytes(b"normalized_clip") or out)
     monkeypatch.setattr(clips, "probe_video", lambda p: {"width": 1280, "height": 720, "duration": 4.0})
     monkeypatch.setattr(clips, "contact_sheet", lambda v, out, **kw: out.write_bytes(b"sheet") or out)
 
@@ -190,8 +196,7 @@ def test_import_clip_one_copy_and_prune_cache(tmp_path, monkeypatch):
     )
     media_file = tmp_path / res["asset"]["file"]
     assert media_file.is_file() and media_file.read_bytes() == b"normalized_clip"
-    working_file = tmp_path / "cache" / "clips" / "aaaaaaaaaaa_1.0_5.0.mp4"
-    assert not working_file.exists()
+    assert not list((tmp_path / "cache" / "clips").glob("*.mp4"))
 
     cache_dir = tmp_path / "cache" / "clips"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -207,3 +212,84 @@ def test_import_clip_one_copy_and_prune_cache(tmp_path, monkeypatch):
     assert not f1.exists()
     assert f2.exists()
 
+
+
+def test_failed_section_uses_cached_whole_video_and_trims_margin(tmp_path, monkeypatch):
+    from pathlib import Path
+    from subprocess import CompletedProcess
+
+    monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
+    calls, cuts = [], []
+
+    def run(cmd, *, timeout):
+        calls.append(cmd)
+        if "--download-sections" in cmd:
+            assert "*11.000-19.000" in cmd
+            return CompletedProcess(cmd, 1, "", "ERROR: HTTP 403")
+        path = Path(cmd[cmd.index("-o") + 1]).parent / "whole.webm"
+        path.write_bytes(b"whole")
+        return CompletedProcess(cmd, 0, str(path), "")
+
+    def normalize(src, dest, **cut):
+        cuts.append((src.name, cut["start"], cut["duration"]))
+        dest.write_bytes(b"cut")
+
+    def probe(path):
+        data = path.read_bytes()
+        if data == b"broken":
+            raise clips.MediaError("unreadable")
+        return {"width": 1280, "height": 720, "duration": 60 if data == b"whole" else 6}
+
+    monkeypatch.setattr(clips, "normalize", normalize)
+    monkeypatch.setattr(clips, "probe_video", probe)
+    url = "https://youtu.be/aaaaaaaaaaa"
+    info = {"id": "aaaaaaaaaaa", "title": "Gilding", "uploader": "Archive"}
+    cache = tmp_path / "cache/clips"
+    cache.mkdir(parents=True)
+    broken = cache / "aaaaaaaaaaa_11.000_17.000_1080.mp4"
+    broken.write_bytes(b"broken")
+    first = clips.fetch_section(tmp_path, url, 11, 17, info=info, strict_licence=False, sheet=False, runner=run)
+    assert len(calls) == 2
+    assert cuts == [("whole.webm", 11, 6)]
+    assert list(cache.glob("*.invalid-*"))
+    assert first["credit"]["source_url"] == "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    assert first["credit"]["author"] == "Archive"
+    assert first["credit"]["title"] == "Gilding"
+    assert (first["credit"]["source_start"], first["credit"]["source_end"]) == (11, 17)
+    clips.fetch_section(tmp_path, url, 15, 21, info=info, strict_licence=False, sheet=False, runner=run)
+    assert len(calls) == 2
+    assert cuts[-1] == ("aaaaaaaaaaa_1080.mp4", 15, 6)
+
+
+def test_preview_never_falls_back_to_whole_video(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+
+    monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
+
+    def run(cmd, *, timeout):
+        assert "--download-sections" in cmd
+        assert "*10.000-22.000" in cmd
+        assert "bv*[height<=360]" in cmd
+        return CompletedProcess(cmd, 1, "", "ERROR: HTTP 403")
+
+    with pytest.raises(clips.MediaError, match="403"):
+        clips.fetch_section(tmp_path, "https://youtu.be/aaaaaaaaaaa", 10, 22,
+                            info={"title": "Demo"}, preview=True, max_height=360,
+                            strict_licence=False, runner=run)
+
+
+def test_prune_keeps_active_contact_sheets_before_video_downloads(tmp_path):
+    import os
+
+    cache = tmp_path / "cache" / "clips"
+    preview = cache / "preview"
+    preview.mkdir(parents=True)
+    sheet = preview / "clip.jpg"
+    raw = cache / "source.mp4"
+    sheet.write_bytes(b"sheet")
+    os.utime(sheet, (1, 1))
+    raw.write_bytes(b"source video")
+    assert clips.prune_clips_cache(tmp_path, max_bytes=5) == 12
+    assert sheet.read_bytes() == b"sheet"
+    assert not raw.exists()
+    assert clips.prune_clips_cache(tmp_path, max_bytes=1) == 5

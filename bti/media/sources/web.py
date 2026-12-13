@@ -374,14 +374,15 @@ class WebSource:
             raise WebNoKey()
         return YouComClient(api_key=key, timeout=self._search_timeout)
 
-    def _call(self, query: str, *, before_request: Callable[[], None] | None = None) -> dict:
+    def _call(self, query: str, *, before_request: Callable[[], None] | None = None,
+              domains: tuple[str, ...] = ()) -> dict:
         """One You.com search (paid). -> the payload; raises on a refusal or a failed call."""
         client = self._make_client()
         if before_request is not None:
             before_request()
         self.searches += 1
         try:
-            raw = client.search(query, None)
+            raw = client.search(query, {"include_domains": domains} if domains else None)
         except RealModelsOff:
             self.searches -= 1              # nothing left the machine
             raise
@@ -397,17 +398,18 @@ class WebSource:
     def search(self, query: str, kind: str = "image", limit: int = 24) -> list[dict]:
         if kind != "image":
             return []
-        return self.candidates_from(self._search_payload(query), limit=limit)
+        return self.candidates_from(self.search_payload(query), limit=limit)
 
-    def _search_payload(self, query: str, *, before_request: Callable[[], None] | None = None) -> dict:
+    def search_payload(self, query: str, *, before_request: Callable[[], None] | None = None,
+                       domains: tuple[str, ...] = ()) -> dict:
         if self.require_ticket and not has_ticket():
             raise WebOff()
         query = " ".join(str(query or "").split())
-        return self._call(query, before_request=before_request) if query else {}
+        return self._call(query, before_request=before_request, domains=domains) if query else {}
 
     def search_pages(self, query: str, *, before_request: Callable[[], None] | None = None) -> list[dict]:
         """Search for text using the same ticket, timeout and request count as picture search."""
-        return self._pages(self._search_payload(query, before_request=before_request))
+        return self._pages(self.search_payload(query, before_request=before_request))
 
     @staticmethod
     def _pages(payload: dict) -> list[dict]:
