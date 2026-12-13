@@ -276,3 +276,20 @@ def test_preview_never_falls_back_to_whole_video(tmp_path, monkeypatch):
         clips.fetch_section(tmp_path, "https://youtu.be/aaaaaaaaaaa", 10, 22,
                             info={"title": "Demo"}, preview=True, max_height=360,
                             strict_licence=False, runner=run)
+
+
+def test_prune_keeps_active_contact_sheets_before_video_downloads(tmp_path):
+    import os
+
+    cache = tmp_path / "cache" / "clips"
+    preview = cache / "preview"
+    preview.mkdir(parents=True)
+    sheet = preview / "clip.jpg"
+    raw = cache / "source.mp4"
+    sheet.write_bytes(b"sheet")
+    os.utime(sheet, (1, 1))
+    raw.write_bytes(b"source video")
+    assert clips.prune_clips_cache(tmp_path, max_bytes=5) == 12
+    assert sheet.read_bytes() == b"sheet"
+    assert not raw.exists()
+    assert clips.prune_clips_cache(tmp_path, max_bytes=1) == 5

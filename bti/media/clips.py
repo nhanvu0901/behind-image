@@ -535,7 +535,7 @@ def probe_video(path: Path) -> dict:
 
 def normalize(src: Path, out: Path, *, max_short_side: int = 1080, strip_audio: bool = True,
               start: float = 0, duration: float | None = None, max_height: int | None = None,
-              timeout: float = SECTION_TIMEOUT) -> Path:
+              timeout: float | None = None) -> Path:
     """H.264 yuv420p, constant 30 fps, short side <= max_short_side, muted by default (-an)."""
     info = probe_video(src)
     w, h = info["width"], info["height"]
@@ -733,8 +733,9 @@ def fetch_section(project_dir: Path, url: str, start: float, end: float, *, info
 
 
 def prune_clips_cache(project_dir: Path, max_bytes: int = CACHE_BYTES) -> int:
-    """Cap <project_dir>/cache/clips at max_bytes, removing oldest files first.
-    Returns the number of bytes freed."""
+    """Cap the clip cache, keeping sheets available to the chooser when possible.
+    Evict other files oldest first, then sheets oldest first if still over budget.
+    Return the number of bytes freed."""
     cache = Path(project_dir) / "cache" / "clips"
     if not cache.is_dir():
         return 0
@@ -750,7 +751,8 @@ def prune_clips_cache(project_dir: Path, max_bytes: int = CACHE_BYTES) -> int:
                 pass
     if total <= max_bytes:
         return 0
-    files.sort(key=lambda x: x[0])
+    preview = cache / "preview"
+    files.sort(key=lambda item: (item[2].parent == preview and item[2].suffix == ".jpg", item[0]))
     freed = 0
     for _, sz, p in files:
         if total - freed <= max_bytes:
