@@ -25,8 +25,8 @@ def test_clip_choice_checks_source_window(start, end, valid):
     assert (job.choice_errors({"w1": row}, visual, search) == []) == valid
 
 
-@pytest.mark.parametrize("web_on", [False, True])
-def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monkeypatch, web_on):
+@pytest.mark.parametrize(("web_on", "refused"), [(False, False), (True, False), (True, True)])
+def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monkeypatch, web_on, refused):
     from bti.draft.guard import Guard
     from bti.longjob import LongJobManager
     from bti.media import clips
@@ -66,6 +66,8 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
             subject = {"id": "s1", "kind": "idea", "name": "Casting", "also": [], "strip": False, "sub": "", "shown_by": []}
             want = {"id": "w1", "subject": "s1", "kind": "clip", "search": "casting", "alt": [], "period": "then",
                     "status": "open", "picture": None, "tried": []}
+            if refused:
+                want["refused"] = ["aaaaaaaaaaa"]
             visual = {"schema": "bti.visual/1", "made_from": ctx["made_from"], "cast": [subject], "wanted": [want], "moments": moments}
             (ws / "out/visual.json").write_text(json.dumps(visual))
         else:
@@ -107,8 +109,11 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
     monkeypatch.setattr(session, "check_installed", lambda model: None)
     monkeypatch.setattr(session, "run_session", fake_session)
     monkeypatch.setattr(clips, "tool_status", lambda: {"available": True})
-    monkeypatch.setattr(clips, "video_metadata_with_cues", lambda url, **kw: (
-        {"title": "Casting", "duration": 20, "chapters": [{"title": "Casting", "start_time": 4, "end_time": 12}]}, []))
+    def metadata(url, **kwargs):
+        assert not refused, "refused videos must be skipped before preview"
+        return {"title": "Casting", "duration": 20, "chapters": [{"title": "Casting", "start_time": 4, "end_time": 12}]}, []
+
+    monkeypatch.setattr(clips, "video_metadata_with_cues", metadata)
     monkeypatch.setattr(clips, "fetch_section", lambda *a, **kw: {"sheet": sheet, "info": kw["info"],
                         "credit": {"title": "Casting film", "author": "Archive", "licence": "Demo", "flag": "unknown"}})
     manager = LongJobManager()
@@ -121,6 +126,12 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
     assert result["state"] == "done", result
     assert result["result"]["web"]["searches"] == int(web_on)
     assert "commons" in searches
+    if refused:
+        want = store.load(pdir)["wanted"][0]
+        assert (want["status"], want["picture"], want["refused"]) == ("none", None, ["aaaaaaaaaaa"])
+        assert stages == ["plan", "choose"]
+        assert not imports
+        return
     assert stages == ["plan", "choose"] + (["choose"] if web_on else [])
     assert imports == [("youtube" if web_on else "commons", 5, 11)]
     assert store.load(pdir)["wanted"][0]["picture"] == "archive_demo"

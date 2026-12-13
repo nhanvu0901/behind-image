@@ -796,6 +796,7 @@ def compute_metrics(
 
     return {
         "screen_audit": audit,
+        **({"clips_per_chapter": V.clips_per_chapter(ctx.shots, ctx.assets, ctx.spans, timing)} if visual is not None else {}),
         "schema": SCHEMA,
         "project": pdir.name,
         "storyboard_rev": storyboard_rev,

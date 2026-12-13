@@ -57,6 +57,22 @@ test('visual vs legacy detection preserves legacy pages when visual script is ab
   assert.equal(isVisualStoryboard({ storyboard: { shots: [{ id: 's_m0001', moment: 'm0001' }] } }), true);
 });
 
+test('visual picks show the clip and the refused source ids, including after falling back', () => {
+  const want = { id: 'w1', kind: 'clip', status: 'found', picture: 'v1', refused: ['aaaaaaaaaaa'] };
+  const data = { wantedById: new Map([['w1', want]]), assets: { v1: { kind: 'video', title: 'Foundry film' } } };
+  const show = { want: 'w1', else: { whole: true } };
+  let row = resolveShow(show, data);
+  assert.equal(row.kind, 'clip');
+  assert.equal(row.caption, 'Foundry film');
+  assert.deepEqual(row.refused, ['aaaaaaaaaaa']);
+  want.status = 'none';
+  row = resolveShow(show, data);
+  assert.equal(row.kind, 'want_none');
+  assert.equal(row.wantedKind, 'clip');
+  assert.equal(row.fallback.kind, 'whole');
+  assert.deepEqual(row.refused, ['aaaaaaaaaaa']);
+});
+
 test('visualEditAction reads state.next_actions without hard-coding readiness', () => {
   assert.equal(visualEditAction(null), null);
   assert.equal(visualEditAction({ next_actions: [{ id: 'picks.approve', ready: true }] }), null);

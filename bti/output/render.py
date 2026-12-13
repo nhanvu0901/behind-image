@@ -268,7 +268,20 @@ def sources_md(f, books: dict[str, dict], files: list[dict]) -> str:
 
 
 def credits_txt(assets: dict, keys: list[str], credit_line: Callable[[dict], str], flag_note: Callable[[dict], str | None]) -> str:
-    lines = [credit_line(assets[k]) for k in keys if k in assets]
+    lines = []
+    for k in keys:
+        if k not in assets:
+            continue
+        asset = assets[k]
+        if asset.get("kind") != "video":
+            lines.append(credit_line(asset))
+            continue
+        credit = asset.get("credit") or {}
+        line = credit_line({**asset, "title": credit.get("title") or asset.get("title")})
+        start, end = credit.get("source_start"), credit.get("source_end")
+        if type(start) in (int, float) and type(end) in (int, float) and 0 <= start < end:
+            line += f" [source {start:.3f}–{end:.3f} s]"
+        lines.append(line)
     notes = [n for n in (flag_note(assets[k]) for k in keys if k in assets) if n]
     out = ["Credits of the pictures on screen (one line each):", ""] + lines
     if notes:

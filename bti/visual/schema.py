@@ -42,7 +42,8 @@ CAST = obj({"id": STR, "kind": {"enum": ["person", "place", "work", "thing", "id
            ["id", "kind", "name", "also", "strip", "sub", "shown_by"])
 WANTED = obj({"id": STR, "subject": STR, "kind": {"enum": ["portrait", "work", "place", "object", "document", "clip"]},
               "search": STR, "alt": array(STR), "period": {"enum": ["then", "later", "today", None]},
-              "status": {"enum": ["open", "found", "none"]}, "picture": {"type": ["string", "null"]}, "tried": array(STR)})
+              "status": {"enum": ["open", "found", "none"]}, "picture": {"type": ["string", "null"]}, "tried": array(STR),
+              "refused": array(STR)}, ["id", "subject", "kind", "search", "alt", "period", "status", "picture", "tried"])
 MOMENT = obj({"id": STR, "line": STR, "w0": INDEX, "w1": INDEX, "about": {"type": ["string", "null"]},
               "show": SHOW, "move": {"enum": ["hold", "push", "travel", "pull"]}, "from": STR,
               "say": array(INTENT), "why": STR, "about_not_shown": STR},

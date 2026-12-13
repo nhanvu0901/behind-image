@@ -680,6 +680,8 @@ def _validate(sb: dict, tm: Timing, bundle: R.StyleBundle, project_dir: Path | N
                 err(p + ".credit", "credit must be an object", "credit_not_object", asset=key)
             else:
                 for k, v in cr.items():
+                    if a.get("kind") == "video" and k in ("source_start", "source_end") and R._is_num(v) and v >= 0:
+                        continue
                     if v is not None and not isinstance(v, str):
                         err("%s.credit.%s" % (p, k), "%s must be a string" % k, "not_a_string", field=k, asset=key)
         for dim in ("width", "height"):

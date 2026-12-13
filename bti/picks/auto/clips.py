@@ -138,6 +138,11 @@ def search_round_two(project, requests, state, first, *, web, clock=time.monoton
         if progress:
             progress(i / len(todo), f"Đang tìm clip YouTube {i + 1}/{len(todo)}: {query[:60]}")
         replies = {}
+        refused = set(req.get("refused") or [])
+
+        def eligible_candidates():
+            return [c for c in clips.gather_candidates(list(replies), search=replies.__getitem__) if c["id"] not in refused]
+
         for q in (query, f"{query} documentary"):
             if stopped():
                 break
@@ -147,9 +152,9 @@ def search_round_two(project, requests, state, first, *, web, clock=time.monoton
                                     ask_take=lambda _, term, items: replies.update({term: items}))
             if save_budget:
                 save_budget()
-            if n < 0 or len(clips.gather_candidates(list(replies), search=replies.__getitem__)) >= 3:
+            if n < 0 or len(eligible_candidates()) >= 3:
                 break
-        ranked = clips.gather_candidates(list(replies), search=replies.__getitem__)
+        ranked = eligible_candidates()
         cards = list(_youtube_cards(project, query, ranked, len(replies), stopped=stopped,
                                    time_left=time_left, log=log, limited=limited, clock=clock))
         clips.prune_clips_cache(project)

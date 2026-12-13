@@ -167,6 +167,10 @@ def scorecard_md(sc: dict, title: str = "") -> str:
             _status_text(m.get("ok")),
         ))
     L.append("")
+    if sc.get("clips_per_chapter"):
+        L += ["## Đoạn video theo chương", ""]
+        L.extend("- %s · %d clip" % (chapter["name"], chapter["count"]) for chapter in sc["clips_per_chapter"])
+        L.append("")
     audit = sc.get("screen_audit")
     if isinstance(audit, dict):
         L += ["## Chưa đối chiếu được màn hình" if audit.get("error") else "## Lời đối chiếu màn hình: %d chỗ cần xem" % len(audit.get("items") or []), ""]
