@@ -39,7 +39,7 @@ Example 2 (crowded religious scene, an either-or question; the turn is what happ
 ```
 ## c01 COLD OPEN
 This is The Feast in the House of Levi, painted by Paolo Veronese in 1573. Under a bright stone arcade, Christ sits at the centre of a long table crowded with guests, servants and soldiers.
-Veronese painted it as a Last Supper, and within months the Inquisition called him in to answer for it. Was he turning a sacred supper into theatre, or painting the Venice he knew into a Bible story? Come along this table with me, one guest at a time.
+Veronese painted it as a Last Supper, and within months the Inquisition called him in to answer for it. So was this crowded table ever a Last Supper at all? Come along this table with me, one guest at a time.
 ```
 
 Example 3 (a quiet scene, a why question; the sources give no turn — *The Milkmaid*, Johannes Vermeer, about 1658):
@@ -49,7 +49,7 @@ This is The Milkmaid, painted by Johannes Vermeer around 1658. A kitchen maid st
 Why did Vermeer give so plain a moment so much care? Let's stay in her kitchen for a while and watch.
 ```
 
-Each example names the painting and the painter in the first sentence, shows the scene in one sentence, gives the turn in one sentence when there is one, and asks the question in plain words: one why, or two possibilities side by side. Each then ends on a bridge that belongs to that painting alone; the three are built differently, and yours copies none of them. None of them tours the picture, and none makes a small thing strange.
+Each example names the painting and the painter in the first sentence, shows the scene in one sentence, gives the turn in one sentence when there is one, and asks the question in plain words: one why, or, where the sources hold two answers, only whether the first reading holds. Each then ends on a bridge that belongs to that painting alone; the three are built differently, and yours copies none of them. None of them tours the picture, and none makes a small thing strange.
 
 THE OUTRO (chapter with ROLE: outro)
 Follow THE OUTRO in HOW THIS CHANNEL NARRATES. Its PURPOSE in the outline says which ask it makes. It is one beat, and its >> line reads `facts: none | show: the view of the close, held`.
