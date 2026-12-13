@@ -162,6 +162,12 @@ def _number_has_room_outside(rbox, pose) -> bool:
     return inside and (max(left_a, right_a) >= 0.14 * 1920.0 or max(top_a, bot_a) >= 0.22 * 1080.0)
 
 
+def _number_fills_view(rbox, pose, config):
+    visible = visible_mark_box(screen_box(rbox, *pose), 0)
+    return visible and ((visible[2] - visible[0]) * (visible[3] - visible[1])
+                        >= config["pointer_fills"] * 1920 * 1080)
+
+
 def _picture_names_subject(show, moment, subject):
     return (show in subject.get("shown_by", [])
             or (moment.get("about") == subject["id"] and not moment.get("about_not_shown")
@@ -1655,16 +1661,22 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         pose_end = camera_at(res_num, end)
                         in_mid, s_mid, left_a, right_a, _, _ = _number_room(num_box, pose_mid)
                         in_end, s_end, _, _, _, _ = _number_room(num_box, pose_end)
-                        if (not in_mid or not in_end or min(s_mid, s_end) < min_s - 1e-6
-                                or not _number_has_room_outside(num_box, pose_mid)
-                                or not _number_has_room_outside(num_box, pose_end)):
+                        if (min(s_mid, s_end) < min_s - 1e-6
+                                or not (in_mid or _number_fills_view(num_box, pose_mid, config))
+                                or not (in_end or _number_fills_view(num_box, pose_end, config))):
                             notes.append({"moment": item["id"], "rule": "C7", "what": "number omitted: counted region %s cannot be shown legibly" % num_reg})
                             continue
                         align_num = "left" if left_a >= right_a else "right"
+                        edge_num = not all(_number_has_room_outside(num_box, pose) for pose in (pose_mid, pose_end))
                         made_num = overlay("NUM-01", {"rows": num_rows,
-                                                      "caption": "", "source": "", "align": align_num, "highlight_regions": [num_reg]}, start, end - start)
+                                                      "caption": "", "source": "", "align": align_num, "highlight_regions": [num_reg],
+                                                      **({"frame_edge": True} if edge_num else {})}, start, end - start)
                         if made_num:
-                            notes.append({"moment": item["id"], "rule": "C7", "what": "number keeps counted region %s bright and sits outside it (%s)" % (num_reg, align_num)})
+                            if edge_num:
+                                notes.append({"moment": item["id"], "rule": "C7", "region": num_reg, "reason": "edge",
+                                              "what": "number placed at the frame edge for counted region " + num_reg})
+                            else:
+                                notes.append({"moment": item["id"], "rule": "C7", "what": "number keeps counted region %s bright and sits outside it (%s)" % (num_reg, align_num)})
                     else:
                         overlay("NUM-01", {"rows": num_rows,
                                            "caption": "", "source": ""}, start, end - start)

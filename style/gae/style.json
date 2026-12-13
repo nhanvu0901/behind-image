@@ -34,7 +34,8 @@
   "safe_y_pct": 5,
   "gap_pct": 1.5,
   "leader_alignment_pct": 0.75,
-  "tick_pct": 2
+  "tick_pct": 2,
+  "number_band_pct": 30
  },
  "caption": {
   "look": "plain",

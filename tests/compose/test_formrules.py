@@ -416,3 +416,15 @@ def test_crowded_labels_spoken_close_together_are_not_split(monkeypatch):
     assert [n for n in notes if n.get('reason') == 'edge']
     assert not [n for n in notes if n.get('reason') == 'no_space']
     assert not any('consecutive keys' in n['what'] for n in notes)
+
+
+def test_number_kept_at_edge_when_counted_region_fills_the_frame():
+    regions = {"SHIELD": {"x": 960, "y": 800, "rx": 950, "ry": 790}}
+    visual, timing, picks = _make_scene([8.0], width=1920, height=1600, regions=regions)
+    visual["moments"][0].update(show={"region": "SHIELD"}, say=[{"number": {"text": "12", "of": "rivets"}}])
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    number = next(o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "NUM-01")
+    assert number["params"]["frame_edge"]
+    assert number["params"]["highlight_regions"] == ["SHIELD"]
+    assert any(n.get("reason") == "edge" and n.get("region") == "SHIELD" for n in notes)
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]

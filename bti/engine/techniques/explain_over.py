@@ -1249,8 +1249,25 @@ class BigNumber(OverlayRenderer):
         self.right = p["align"] == "right"
         self.highlight_regions = list(p.get("highlight_regions") or [])
         self._fitted_outside = False
+        self.at_edge = bool(p.get("frame_edge"))
         self.first_at = min([r["at"] for r in self.rows] or [0.0])
-        self.build_layout()
+        self.footer_shift = 0.0
+        if self.at_edge:
+            config = ctx.bundle.style["frame_edge"]
+            strips = [key_strip_box(ctx.bundle, o) for o in getattr(shot_r, "shot", {}).get("overlays", [])
+                      if o["technique"] in ("X-ANN-01", "X-ANN-02") and o["_t0"] < self.t1 and o["_t1"] > self.t0]
+            left, top, right, bottom = frame_edge_bounds(config, strips)
+            bottom_pct = bottom * 100 / H
+            footer_base = (SRC_BASE + config["gap_pct"] if p["source"].strip() else
+                           M_CAP_BASE + config["gap_pct"] if p["caption"].strip() else BAND_BOTTOM)
+            self.footer_shift = bottom_pct - footer_base
+            band_bottom = BAND_BOTTOM + self.footer_shift
+            band_top = max(top * 100 / H, bottom_pct - config["number_band_pct"])
+            self.build_layout(x_edge=right if self.right else left, max_w=right - left,
+                              band_top=band_top, band_bottom=band_bottom, band_centre=band_bottom)
+            self._fitted_outside = True
+        else:
+            self.build_layout()
 
     @staticmethod
     def per_line(count: int) -> int:
@@ -1262,10 +1279,14 @@ class BigNumber(OverlayRenderer):
         if right is not None:
             self.right = bool(right)
         m = float(p["cap_pct"]) / 8.0                                # the mock-up's figures are 8 percent high
+        plain_height = M_ROW_H_PLAIN
+        if self.at_edge:
+            descent = 0.27 * 8.0 / vfx.cap_ratio("eb_medium")  # Art.below at the mock-up size
+            plain_height = max(plain_height, M_VALUE_BASE + descent)
         heights = []
         for r in self.rows:
             lines = math.ceil(r["count"] / self.per_line(r["count"])) if r["count"] else 0
-            heights.append(M_ROW_H_PLAIN if not lines else M_ROW_H + (lines - 1) * M_MARK_PITCH)
+            heights.append(plain_height if not lines else M_ROW_H + (lines - 1) * M_MARK_PITCH)
         avail = max(4.0, float(band_bottom) - float(band_top))
         gap, n_rows = M_ROW_GAP, len(heights)
         if n_rows > 1 and (sum(heights) + gap * (n_rows - 1)) * m > avail:               # too much: the rows come closer first, down to M_ROW_GAP_MIN, then everything shrinks
@@ -1443,10 +1464,10 @@ class BigNumber(OverlayRenderer):
                     draw_disc(f, cx, cy, ly["mark_r"], col, al)
         if self.caption is not None:
             x = self.x_edge - self.caption.width if self.right else self.x_edge
-            draw_text(f, self.caption, x, M_CAP_BASE / 100.0 * H, col, self.CAPTION_ALPHA * appear(tau, self.caption_at, 0.5) * leave)
+            draw_text(f, self.caption, x, (M_CAP_BASE + self.footer_shift) / 100.0 * H, col, self.CAPTION_ALPHA * appear(tau, self.caption_at, 0.5) * leave)
         if self.source is not None:
             x = self.x_edge - self.source.width if self.right else self.x_edge
-            draw_text(f, self.source, x, SRC_BASE / 100.0 * H, col, self.SOURCE_ALPHA * appear(tau, self.first_at + 0.25, 0.4) * leave)
+            draw_text(f, self.source, x, (SRC_BASE + self.footer_shift) / 100.0 * H, col, self.SOURCE_ALPHA * appear(tau, self.first_at + 0.25, 0.4) * leave)
         return f
 
     @classmethod

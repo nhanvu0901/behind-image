@@ -16494,6 +16494,16 @@
      "measured": null,
      "min_items": 0,
      "max_items": 12
+    },
+    {
+     "name": "frame_edge",
+     "type": "bool",
+     "default": false,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
+     "measured": null
     }
    ],
    "timing": {
