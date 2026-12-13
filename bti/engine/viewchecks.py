@@ -694,7 +694,12 @@ def _panel_metadata(c: _Ctx, path: str, i: int, params: dict, shot: dict) -> lis
         main, sub = params.get("caption_%s" % side), params.get("caption_%s_sub" % side)
         if not (isinstance(a, dict) and isinstance(main, str) and isinstance(sub, str) and main.strip() and sub.strip()):
             continue
-        if sub.strip().casefold() == str(a.get("caption_by") or "").strip().casefold():
+        if c._picks is None:
+            c._picks = _picks_doc(c.project_dir)
+        picked_assets = c._picks.get("assets")
+        picked = picked_assets.get(key) if isinstance(picked_assets, dict) else None
+        credit = (picked if isinstance(picked, dict) else a).get("caption_by")
+        if isinstance(credit, str) and sub.strip().casefold() == credit.strip().casefold():
             continue
         meta = tokens("%s %s" % (a.get("artist") or "", a.get("year") or ""))
         own = set(tokens(a.get("title") or "")) | set(tokens(a.get("artist") or ""))

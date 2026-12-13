@@ -59,7 +59,7 @@ export function mountPickRows({ top, col, scope, api }) {
         h('label', { class: 'pr-cap' }, CAPWRITE_LABEL.by, by),
         h('button', { type: 'submit', class: 'small', text: CAPWRITE_LABEL.save }));
     }
-    return h('figure', { class: 'pr-pic' }, box,
+    return h('figure', { class: editor ? 'pr-pic pr-pic-caption-editable' : 'pr-pic' }, box,
       h('figcaption', { class: 'pr-cap', title: p.caption, text: p.caption }),
       a?.caption_by ? h('div', { class: 'pr-cap', text: a.caption_by }) : null, editor);
 
