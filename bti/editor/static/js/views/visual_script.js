@@ -38,7 +38,8 @@ function mapSvg() {
 export async function mountVisualScript(host, { pid, scope, shell, picksData = null, visualData = null, stateData = null } = {}) {
   ensureCss();
   const W = VL.step4;
-  let dead = false, picks = picksData, visualDoc = visualData?.visual || null, state = stateData, wordsData = null;
+  let dead = false, picks = picksData, visualDoc = visualData?.visual || null, visualRev = visualData?.rev, state = stateData, wordsData = null;
+  let refusingClip = false;
   let sel = emptySelection(), lastNotFound = null, planJobId = null, planJob = null, planTimer = null, busyApprove = false;
   const collapsed = new Set();
 
@@ -76,6 +77,11 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
     const a = picks?.picks?.assets?.[assetKey];
     const el = h('div', { class: 'v-vis-thumb', style: { width: size + 'px', height: size + 'px' } });
     if (!a || !a.file) { el.classList.add('gone'); return el; }
+    if (a.kind === 'video') {
+      el.append(h('video', { src: api.fileUrl(pid, a.file), muted: true, preload: 'metadata',
+        style: { width: '100%', height: '100%', objectFit: 'contain' }, 'aria-label': W.show.clip }));
+      return el;
+    }
     const crop = region ? cropStyle(a, a.regions?.[region], size) : null;
     el.style.backgroundImage = `url("${imgUrl(a, crop ? 900 : 240)}")`;
     if (crop) Object.assign(el.style, crop);
@@ -85,6 +91,7 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
 
   function pictureCaption(show) {
     return h('figcaption', { class: 'v-vis-cap' },
+      show.kind === 'clip' ? h('div', { class: 'muted', text: W.show.clip }) : null,
       h('div', { text: show.caption || show.label }),
       show.captionBy ? h('div', { text: show.captionBy }) : null);
   }
@@ -130,7 +137,7 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
     return h('div', { class: 'v-vis-visual' },
       h('figure', { class: 'v-vis-pic' },
         thumbBox(key, show.region || null, 76),
-        show.kind === 'picture' ? pictureCaption(show) : h('figcaption', { class: 'v-vis-cap', text: show.label })));
+        ['picture', 'clip'].includes(show.kind) ? pictureCaption(show) : h('figcaption', { class: 'v-vis-cap', text: show.label })));
   }
 
   function renderMoment(m, idx) {
@@ -148,7 +155,7 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
 
     const notFoundBlock = m.show.kind === 'want_none'
       ? h('div', { class: 'v-vis-notfound-box' },
-          h('div', null, h('b', { text: W.show.notFoundBadge + ': ' }), m.show.subjectName),
+          h('div', null, h('b', { text: (m.show.wantedKind === 'clip' ? W.show.clipNotFound : W.show.notFoundBadge) + ': ' }), m.show.subjectName),
           h('div', { class: 'v-vis-tried' },
             h('span', { class: 'muted', text: W.show.triedLabel }),
             ...(m.show.tried.length
@@ -159,7 +166,7 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
             h('span', null, h('b', { text: W.show.fallbackLabel + ' ' }), m.show.fallback?.label || W.show.whole)))
       : m.show.kind === 'want_open'
         ? h('div', { class: 'v-vis-notfound-box' },
-            h('div', null, h('b', { text: W.show.openWantedBadge + ': ' }), m.show.subjectName),
+            h('div', null, h('b', { text: (m.show.wantedKind === 'clip' ? W.show.clipOpen : W.show.openWantedBadge) + ': ' }), m.show.subjectName),
             h('div', { class: 'v-vis-fallback' },
               h('span', null, h('b', { text: W.show.fallbackLabel + ' ' }), m.show.fallback?.label || W.show.whole)))
         : null;
@@ -176,6 +183,11 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
         m.wordsText ? h('div', { class: 'v-vis-mwords', text: `“${m.wordsText}”` }) : null,
         badges.length ? h('div', { class: 'v-vis-badges' }, ...badges) : null,
         notFoundBlock,
+        ...(m.show.items || [m.show]).map((show) => show.wantedKind === 'clip' ? h('div', null,
+          show.refused.length ? h('div', { class: 'muted', text: W.show.refusedClips(show.refused) }) : null,
+          show.kind === 'clip' && show.asset?.credit?.source === 'youtube'
+            ? h('button', { type: 'button', class: 'small', text: W.show.refuseClip, onclick: () => refuseClip(show.wantedId) })
+            : null) : null),
         whyText ? h('div', { class: 'v-vis-why' }, h('b', { text: W.meta.why + ' ' }), whyText) : null));
   }
 
@@ -387,16 +399,34 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
     }
   }
 
+  async function refuseClip(wantedId) {
+    if (refusingClip || !visualRev) return;
+    refusingClip = true;
+    try {
+      const rev = visualRev;
+      if (!await confirmDialog(W.show.confirmRefuseClip, { ok: W.show.refuseClip })) return;
+      await api.post(`${P}/visual/wants/${encodeURIComponent(wantedId)}/refuse-clip`, { base_rev: rev });
+      await reloadAll();
+      shell?.refreshPipeline?.();
+    } catch (e) {
+      toast(describeError(e).text, 'err', 8000);
+      await reloadAll();
+    } finally {
+      refusingClip = false;
+    }
+  }
+
   async function reloadAll() {
     const [p, v, st, w] = await Promise.all([
       api.get(`${P}/picks`).catch(() => picks),
-      api.get(`${P}/visual`).catch(() => ({ visual: visualDoc })),
+      api.get(`${P}/visual`).catch(() => ({ visual: visualDoc, rev: visualRev })),
       api.get(`${P}/state`).catch(() => state),
       api.get(`${P}/visual/words`).catch(() => wordsData),
     ]);
     if (dead) return;
     picks = p;
     visualDoc = v?.visual || null;
+    visualRev = v?.rev;
     state = st;
     wordsData = w;
     vm = buildVisualScriptView({

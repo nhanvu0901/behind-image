@@ -107,9 +107,10 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
   }
   if (typeof show.picture === 'string') {
     const info = singlePictureInfo(show.picture, { assets, mainKey, captions });
+    const isClip = info.asset?.kind === 'video';
     return {
-      kind: 'picture',
-      label: VL.step4.show.picture(info.caption),
+      kind: isClip ? 'clip' : 'picture',
+      label: isClip ? VL.step4.show.clip : VL.step4.show.picture(info.caption),
       ...info,
       borrowedCount: 1,
       notFound: false,
@@ -120,22 +121,21 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
     const subj = w?.subject ? castById.get(w.subject) : null;
     const subjectName = cleanText(subj?.name) || cleanText(w?.search) || VL.step4.show.noCaption;
     const tried = Array.isArray(w?.tried) ? w.tried.map(cleanText).filter(Boolean) : [];
+    const clipWant = w?.kind === 'clip' ? { wantedKind: 'clip', refused: Array.isArray(w.refused) ? w.refused : [] } : {};
     const fallback = resolveShow(show.else || { whole: true }, { wantedById, castById, assets, mainKey, captions });
     if (w?.status === 'found' && typeof w.picture === 'string') {
-      const info = singlePictureInfo(w.picture, { assets, mainKey, captions });
+      const resolved = resolveShow({ picture: w.picture }, { assets, mainKey, captions });
       return {
-        kind: 'picture',
-        label: VL.step4.show.picture(info.caption),
-        ...info,
+        ...resolved,
+        ...clipWant,
         wantedId: show.want,
         subjectName,
-        borrowedCount: 1,
-        notFound: false,
       };
     }
     if (w?.status === 'none') {
       return {
         kind: 'want_none',
+        ...clipWant,
         wantedId: show.want,
         subjectName,
         search: cleanText(w.search),
@@ -148,6 +148,7 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
     }
     return {
       kind: 'want_open',
+      ...clipWant,
       wantedId: show.want,
       subjectName,
       search: cleanText(w?.search),

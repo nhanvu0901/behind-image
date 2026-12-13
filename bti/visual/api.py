@@ -61,6 +61,45 @@ def put_visual(pid: str, request: Request, body: dict = Body(...)):
     return {"visual": document, "rev": rev, "issues": issues}
 
 
+@router.post("/projects/{pid}/visual/wants/{wid}/refuse-clip")
+def refuse_clip(pid: str, wid: str, request: Request, body: dict = Body(...)):
+    """Take a claimed YouTube video out of its want and use the planned fallback."""
+    from bti.editor.auto_api import actor_of
+    from bti.longjob import Busy, manager
+    from bti.media.clips import video_id
+    from .helpers import resolve_want, show_matches
+
+    project = _pdir(request, pid)
+    try:
+        with manager.compose_slot(pid, project):
+            document = store.load(project)
+            if document is None or body.get("base_rev") != store.revision(document):
+                raise ApiError(409, "base_rev is stale", code="stale_revision")
+            want = next((w for w in document["wanted"] if w["id"] == wid and w["kind"] == "clip"), None)
+            picks = read_object(project / "picks.json", "picks") or {}
+            asset = (picks.get("assets") or {}).get(want.get("picture")) if want else None
+            vid = video_id((asset.get("credit") or {}).get("source_url")) if asset and asset.get("kind") == "video" else None
+            if not vid:
+                raise ApiError(422, "the want must have a selected YouTube clip", code="invalid_request")
+            want.update(status="none", picture=None, refused=list(dict.fromkeys([*want.get("refused", []), vid])))
+            wants = {w["id"]: w for w in document["wanted"]}
+            subject = next(c for c in document["cast"] if c["id"] == want["subject"])
+            for moment in document["moments"]:
+                show = moment["show"]
+                parts = show.get("pair", [show])
+                if not any(part.get("want") == wid for part in parts):
+                    continue
+                replacements = [resolve_want(part, wants) for part in parts]
+                if any(show_matches(view, subject) for view in replacements):
+                    continue
+                if moment.get("about") == want["subject"]:
+                    moment.setdefault("about_not_shown", "Đã loại clip nguồn và dùng hình dự phòng.")
+                moment["say"] = [intent for intent in moment["say"] if intent.get("intro") != want["subject"]]
+            return put_visual(pid, request, {"visual": document, "base_rev": body["base_rev"], "actor": actor_of(body)})
+    except Busy as exc:
+        raise ApiError(409, "Another agent is working on this project.", code="agent_job_running", job_id=exc.job_id) from exc
+
+
 @router.post('/projects/{pid}/visual/plan')
 def plan_visual(pid: str, request: Request, body: dict = Body(default={})):
     from bti.visual import job

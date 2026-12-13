@@ -25,6 +25,10 @@
   "label_max_words": 3,
   "label_part_min_size": 0.06
  },
+ "clip": {
+  "fit": "cover",
+  "contain_pct": 86
+ },
  "caption": {
   "look": "plain",
   "x_pct": 4,

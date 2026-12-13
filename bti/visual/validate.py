@@ -411,6 +411,11 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             refs = [show, *show.get("pair", [])]
             for ref in refs:
                 key = ref.get("picture")
+                if "want" in ref:
+                    want = wanted.get(ref["want"], {})
+                    resolved = want.get("picture")
+                    if want.get("status") == "found" and assets.get(resolved, {}).get("kind") == "video":
+                        key = resolved
                 if not key or key == main or key not in assets:
                     continue
                 asset = assets[key]
@@ -421,7 +426,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     and {"picture": key} in subject.get("shown_by", [])
                     for intent in m.get("say", [])
                 )
-                if intro:
+                if intro and asset.get("kind") != "video":
                     continue
                 evidence = [asset.get("title"), asset.get("description"), caption_parts(asset.get("caption"))[0]]
                 if not any(caption_valid(v, key) for v in evidence):

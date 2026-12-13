@@ -465,6 +465,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     cast = {c["id"]: c for c in visual.get("cast", [])}
     captions = visual.get("captions") or {}
     caption_style = {**bundle.style.get("caption", {}), **(style.get("caption", {}) if isinstance(style, dict) else {})}
+    clip_style = {**bundle.style.get("clip", {}), **(style.get("clip", {}) if isinstance(style, dict) else {})}
     main = picks["main_asset"]
     assets = assetmerge.merged_assets(picks["assets"], (current or {}).get("assets"), edit=False)
     for asset in assets.values():
@@ -517,7 +518,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         pair_fallback = False
         if "pair" in show:
             views = [resolved for _, resolved in visible_pair_parts(show["pair"], wanted)]
-            if len(views) == 2:
+            clip = next((v for v in views if assets.get(v.get("picture"), {}).get("kind") == "video"), None)
+            if clip:
+                show = clip
+                initial_notes.append({"moment": m["id"], "rule": "C7", "what": "used the clip as a single view"})
+            elif len(views) == 2:
                 show = {"pair": views}
             else:
                 show = views[0]
@@ -845,6 +850,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             tid = "LAY-01"
             slots = {"left": {"asset": show["pair"][0]["picture"]},
                      "right": {"asset": show["pair"][1]["picture"]}}
+        elif "picture" in show and assets[key].get("kind") == "video":
+            tid, slots = "FOOT-01", {"footage": {"asset": key}}
         else:
             tid = "X-LAY-01" if "picture" in show else {"hold": "STATIC-01", "push": "CAM-01", "travel": "CAM-05", "pull": "CAM-03"}.get(moment.get("move"), "STATIC-01")
             slots = {"image": {"asset": key}}
@@ -890,6 +897,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             context["asset_right"] = {"w": right.get("width"), "h": right.get("height")}
         entry = registry.RENDERERS.get(tid)
         params = deepcopy(entry[0].default_params(tid, bundle.spec(tid), context, bundle) if entry else bundle.param_defaults(tid))
+        if tid == "FOOT-01":
+            params.update(fit=clip_style.get("fit", "cover"), contain_pct=clip_style.get("contain_pct", params["contain_pct"]),
+                          contain_bg="matte", source_in_s=0, end_behavior="hold",
+                          push_zoom=1 + PICTURE_PUSH if moment.get("move") == "push" else 1.0)
         if tid == "X-LAY-01" and moment["_pair_fallback"] and params.get("camera"):
             params["camera"] = params["camera"][:1]
         if tid == "LAY-01":
@@ -1546,6 +1557,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     notes.append({"moment": item["id"], "rule": "C7", "what": "intent omitted: the time axis or tree fills the screen and carries its own names"})
                     continue
                 if "intro" in intent:
+                    if tid == "FOOT-01":
+                        continue  # The clip carries its source caption.
                     subject = cast.get(intent["intro"])
                     if not subject:
                         notes.append({"moment": item["id"], "rule": "C4", "what": "intro omitted because its cast member is missing"})
@@ -2217,7 +2230,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             if len(step) > 1 and fu > sent_end + 1e-6:
                 notes.append({"moment": step[-1]["moment_id"], "rule": "C6", "what": "list pointer group held past sentence to %.2fs so the last ring holds %.1fs" % (fu, POINTER_SHOWN_MIN_S)})
             cursor = max(cursor, fu)
-        if key != main and tid == "X-LAY-01":
+        if key != main and tid in ("X-LAY-01", "FOOT-01"):
             strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
             if not strips:
                 title, by = picture_caption(key, caption_records, captions)
@@ -2230,7 +2243,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     strips.append(shot["overlays"][-1])
                 else:
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
-            _fit_picture_above_strips(params, asset, strips, bundle)
+            if tid == "X-LAY-01":
+                _fit_picture_above_strips(params, asset, strips, bundle)
             if strips and strips[-1]["params"].get("look") == "plain" and params.get("camera"):
                 last = params["camera"][-1]
                 left = 50 - last["cx"] * last["zoom"] / W * 100

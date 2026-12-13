@@ -16,6 +16,8 @@ def search_requests(visual: dict) -> list[dict]:
         out.append({'id': w['id'], 'beat': line, 'n': n, 'type': 'clip' if w['kind'] == 'clip' else 'context', 'kind': w['kind'],
                     'what': members[w['subject']]['name'], 'entity': members[w['subject']]['name'],
                     'search': w['search'], 'alt': w['alt'], 'period': w['period'], 'kinds': ['outside']})
+        if w['kind'] == 'clip' and w.get('refused'):
+            out[-1]['refused'] = list(w['refused'])
     return out
 
 
