@@ -28,7 +28,7 @@ PURPOSE: what this chapter does for the question
 FACTS: f01, f03
 SHOW: D2; the distant mountain peaks
 
-## c02 WHO THEY ARE
+## c02 A PAINTER FOR HIRE
 ROLE: ground
 CARD: yes
 BUDGET: 260
@@ -62,7 +62,7 @@ Paragraph of narration, one to three sentences, exactly as it will be spoken.
 Next paragraph.
 >> facts: f02 | show: the whole painting
 
-## c02 THE SETTING
+## c02 A HARBOUR AT WAR
 ...
 
 Rules:

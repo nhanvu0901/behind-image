@@ -9,7 +9,8 @@ def test_instructions_cover_varied_art_and_fit_the_budget():
     # The combined budget includes the bridge hold, the extension of the closing view through the outro and the
     # validator's own limits (caption length, opening and closing region areas, strip) stated in the plan.
     # It also includes the opening's turn exception, label sets, compared numbers, the time axis and the family tree (2026-12-12).
-    assert len((plan + ' ' + choose).split()) <= 3050
+    # It also includes two-line captions and clip wants (2026-12-12).
+    assert len((plan + ' ' + choose).split()) <= 3220
     assert all(word in plan.lower() for word in ('portrait', 'landscape', 'religious', 'still life'))
     assert 'arnolfini' not in plan.lower()
     assert not re.search(r'\b(?:MAP|LAY|DOC|KEY|NUM|HI|AN|X-ANN)-\d', plan + choose)
