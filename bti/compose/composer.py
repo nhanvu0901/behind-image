@@ -1823,7 +1823,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 strips = [(o["start"]["t"], o["start"]["t"] + o["dur"], key_strip_box(bundle, o))
                           for o in shot["overlays"] if o["technique"] in ("X-ANN-01", "X-ANN-02")]
 
-                def label_layout(camera, rows=None, first=None, last=None, *, try_inside=True):
+                def label_layout(camera, rows=None, first=None, last=None, *, try_inside=True, edge=None):
                     """Check the same label positions and strip clearance that the renderer uses."""
                     rows = labels if rows is None else rows
                     first = ov_start if first is None else first
@@ -1846,7 +1846,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                                               last - first, avoid_list, project_dir)
                         positions, far_side = key_label_layout(
                             *layouts[pose][:-1], t - first + 1e-6, min_share=mark_visible_share, try_inside=try_inside,
-                            obstacles=[box for lo, hi, box in strips if lo <= t < hi])
+                            obstacles=[box for lo, hi, box in strips if lo <= t < hi],
+                            edge_style=bundle.style.get("frame_edge") if edge is not None else None, edge=edge)
                         missing.update(i for i, row in enumerate(rows)
                                        if row["at"] <= t - first + 1e-6 and i not in positions)
                         far.update(far_side)
@@ -1893,7 +1894,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     return [fit(lo, hi) for lo, hi in parts]
 
                 stages = None
+                edge_labels = set()
                 while labels:
+                    edge_labels.clear()
                     missing, outside, far_labels = label_layout(cam_for_key, try_inside=False)
                     if missing:
                         boxes = [region_point_box(main_regs_lbl[row["ref"]]) for row in labels]
@@ -1915,11 +1918,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     if not missing:
                         break
                     if not outside:
-                        # Too many labels at once (no part is out of frame): show them in turn before dropping any.
+                        # Keep consecutive keys when they give each label room beside its part.
                         stages = staged_labels(cam_for_key)
                         if stages:
                             notes.append({"moment": moment["id"], "rule": "C7",
                                           "what": "labels shown in %d consecutive keys so each has room" % len(stages)})
+                            break
+                        missing, outside, far_labels = label_layout(cam_for_key, edge=edge_labels)
+                        if not missing:
                             break
                     # Remove invisible parts first; their geometry may have crowded the others.
                     missing = outside or {min(missing)}
@@ -1929,6 +1935,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                       "what": "label %s omitted: %s" % (labels[i]["text"], "part outside frame" if reason == "outside_frame" else "no space inside frame")})
                     labels = [row for i, row in enumerate(labels) if i not in missing]
                 if labels:
+                    for idx in sorted(edge_labels):
+                        ref, text = labels[idx]["ref"], labels[idx]["text"]
+                        notes.append({"moment": label_moments[ref, text], "rule": "C7", "region": ref,
+                                      "reason": "edge", "what": "label %s placed at the frame edge" % text})
                     if not stages:
                         stages = [(labels, ov_start, ov_end, far_labels)]
                     key_dim_floor = float(bundle.sv("spotlight", "surround_floor_benchmark_final", 0.2))

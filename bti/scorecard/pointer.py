@@ -137,8 +137,9 @@ def pointer_metrics(sb, visual, timing, picks):
         if any(m["region"] == req["region"] and m["time"] <= req["time"] < m.get("end", m["time"]) for m in marks):
             drawn += 1
             continue
+        # An edge placement is counted through the KEY-01 row, like other drawn labels.
         candidates = [n for n in notes if n.get("moment") == req["moment"] and n.get("region") == req["region"]
-                      and n.get("rule", rule) == rule and n.get("reason")]
+                      and n.get("rule", rule) == rule and n.get("reason") and n["reason"] != "edge"]
         reason = candidates[0]["reason"] if candidates else "unknown"
         if reason == "read" and any(region == req["region"] and left <= req["time"] < right for region, left, right in readings):
             drawn += 1

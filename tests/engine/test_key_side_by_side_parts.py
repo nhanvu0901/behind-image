@@ -77,3 +77,38 @@ def test_a_label_wider_than_its_free_stretch_is_left_out_not_laid_over_the_neigh
     if 0 in boxes:
         assert not X._hit(boxes[0], X._part_box(anchors[1]))
     assert 1 in boxes and 2 in boxes
+
+
+def test_edge_fallback_preserves_existing_inside_positions():
+    from bti.engine.registry import load_bundle
+
+    texts = TEXTS[0]
+    labels = [{"text": text, "ref": str(i), "side": "auto", "at": 0} for i, text in enumerate(texts)]
+    arts = [art(text) for text in texts]
+    args = (labels, arts, range(3), {}, leaves(120), (0, 0, W, H), [], 1)
+    previous = X.key_label_layout(*args, min_share=SHARE)
+    edge = set()
+    assert X.key_label_layout(*args, min_share=SHARE, edge_style=load_bundle("gae").style["frame_edge"],
+                              edge=edge) == previous
+    assert len(previous[0]) == 3
+    assert not edge
+
+
+@pytest.mark.parametrize("strip", [(), ((0, H * 0.79, W, H * 0.93),)])
+def test_edge_labels_follow_part_order_and_clear_the_strip(strip):
+    from bti.engine.registry import load_bundle
+
+    labels = [{"text": text, "ref": text, "side": "auto", "at": 0} for text in ("Right Stud", "Left Stud")]
+    arts = [art(label["text"]) for label in labels]
+    anchors = {0: (W / 2 + 20, 440, 880, 400), 1: (W / 2 - 20, 440, 880, 400)}
+    style = load_bundle("gae").style["frame_edge"]
+    edge = set()
+    positions, _ = X.key_label_layout(labels, arts, [0, 1], {}, anchors, (0, 0, W, H), [], 1,
+                                      min_share=SHARE, obstacles=strip, edge_style=style, edge=edge)
+    assert edge == {0, 1}
+    right, left = positions[0], positions[1]
+    x0, _, x1, bottom = X.frame_edge_bounds(style, strip)
+    assert x0 <= left[0] < left[0] + arts[1].width < right[0] < right[0] + arts[0].width <= x1
+    assert right[1] == left[1] == bottom - arts[0].below
+    if strip:
+        assert bottom < strip[0][1]
