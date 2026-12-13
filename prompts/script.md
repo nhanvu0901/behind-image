@@ -24,32 +24,32 @@ HOW TO FOLLOW THE OUTLINE
 - Sources marked RESTORED give uncertain possibilities, never established facts: state them cautiously in your own voice ("probably", "could be", "maybe"), never as established fact and never in an author's name. Take no number, date or quotation from them unless the fact table also cites another source for it, and never guess what a […] mark hides.
 
 THE COLD OPEN (chapter with ROLE: cold_open)
-Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting, go to the people, or to the part of the work the scene is in, for the scene and the turn, then pull back to the whole painting on the question; no close view of a small thing except the turn, when the turn is a thing on the picture.
+Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting, go to the people, or to the part of the work the scene is in, for the first look and the turn, then pull back to the whole painting on the question; no close view of a small thing except the things of the tease and the turn, when the turn is a thing on the picture.
 
 Three worked cold opens (different kinds of paintings and of turns):
 
-Example 1 (landscape, a why question; the turn is a thing on the picture that does not fit — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
+Example 1 (landscape, a why question; the turn is a thing on the picture that does not fit, and the first sentence points at it — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
 ```
 ## c01 COLD OPEN
-This is Hunters in the Snow, painted by Pieter Bruegel the Elder in 1565. Three hunters and their dogs come home over a hill, above a Flemish village with skaters on its frozen ponds.
-But behind that village rise jagged, snowy peaks, and no mountain stands anywhere in Flanders. Why did a painter from the flat Low Countries set a wall of Alps behind his own village? Today, let's walk down that hill behind the hunters and look.
+In 1565, Pieter Bruegel the Elder painted Hunters in the Snow, and he put one thing in it that his country never had. At first, it's a winter evening at home. Three hunters and their dogs come back over a hill, above a village with skaters on its frozen ponds.
+But behind that village rise jagged, snowy peaks, and no mountain stands anywhere in Flanders. So why did he set a wall of Alps behind his own village? Walk down that hill with me, and keep watching those peaks.
 ```
 
-Example 2 (crowded religious scene, two answers; no turn in the cold open, a tease of two things — *The Feast in the House of Levi*, Paolo Veronese, 1573):
+Example 2 (crowded religious scene, two answers; no turn in the cold open, a tease of two things, and the first sentence stands on what the picture is taken for — *The Feast in the House of Levi*, Paolo Veronese, 1573):
 ```
 ## c01 COLD OPEN
-This is The Feast in the House of Levi, painted by Paolo Veronese in 1573. Under a bright stone arcade, Christ sits at the centre of a long table crowded with guests. It looks like a feast from the Bible, in a rich Venetian house.
-But by the stairs, a jester holds a parrot on his wrist. And on the steps across from him, two soldiers eat and drink. So is this really the feast its title names? Come along this table with me, one guest at a time.
+The Feast in the House of Levi by Paolo Veronese looks like a feast from the Bible, until you meet the guests. Under a bright stone arcade, Christ sits at the centre of a long, crowded table.
+But two of his guests are hard to place there. By the stairs, a jester holds a parrot on his wrist. And across from him, two soldiers eat and drink. So is this really the feast its title names? Come along this table with me, and meet them one by one.
 ```
 
-Example 3 (a quiet scene, a why question; the sources give no turn — *The Milkmaid*, Johannes Vermeer, about 1658):
+Example 3 (a quiet scene, a why question; the sources give no turn, and the first sentence stands on the painter's choice — *The Milkmaid*, Johannes Vermeer, about 1658):
 ```
 ## c01 COLD OPEN
-This is The Milkmaid, painted by Johannes Vermeer around 1658. A kitchen maid stands by a window and pours milk from a jug into a bowl.
-Why did Vermeer give so plain a moment so much care? Let's stay in her kitchen for a while and watch.
+In The Milkmaid, painted around 1658, Johannes Vermeer gave a whole picture to a kitchen maid pouring milk. Nothing else happens. She stands alone by a window, and a thin stream of milk runs from her jug into a bowl.
+So why did Vermeer give so plain a moment so much care? Stay in her kitchen with me, and see what he does with it.
 ```
 
-Each example names the painting and the painter in the first sentence, shows the scene in one sentence, says what it looks like where a reading is at stake, gives the turn in one sentence when there is one (or, with two answers, sets two things against the first look and explains neither), and asks the question in plain words: one why, or, where the sources hold two answers, only whether the first reading holds. Each then ends on a bridge that belongs to that painting alone; the three are built differently, and yours copies none of them. None of them tours the picture, and none makes a small thing strange.
+In each example the first sentence names the painting and the painter and already gives a reason to stay: what the picture looks like and where that stops holding, a thing in it that should not be there, or the plain choice the question asks about. None opens on a bare label. Each then shows the scene in a sentence or two, gives the turn in one sentence when there is one (or, with two answers, turns the viewer back and sets two things against the first look, explaining neither), and asks the question in plain words: one why, or, where the sources hold two answers, only whether the first reading holds. Each ends on a bridge that belongs to that painting alone and promises the viewer something to see for themselves; the three are built differently, and yours copies none of them. None of them tours the picture, and none makes a small thing strange.
 
 THE OUTRO (chapter with ROLE: outro)
 Follow THE OUTRO in HOW THIS CHANNEL NARRATES. Its PURPOSE in the outline says which ask it makes. It is one beat, and its >> line reads `facts: none | show: the view of the close, held`.
