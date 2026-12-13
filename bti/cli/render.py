@@ -177,6 +177,20 @@ def card_line(st: dict) -> str | None:
     return "ending card: none yet (made by itself for a new project; ending_card.generate makes it, the outline job makes it first)"
 
 
+def versions_line(st: dict) -> str | None:
+    """Brief 7: how many narrations `narration.generate` writes for the project (None for an app of an earlier version or an imported video)."""
+    nv = st.get("narration_versions")
+    if not isinstance(nv, dict):
+        return None
+    if nv.get("value") != 2:
+        return "narration versions: 1 (set narration_versions to 2 with PUT /api/projects/<project>/agent to write two and have a judge pick one)"
+    judge = nv.get("judge") or {}
+    who = judge.get("label") or "?"
+    if not judge.get("usable"):
+        who += ", cannot run now: both versions are still written and the first one is kept unless the rules in code decide"
+    return "narration versions: 2 (narration.generate writes two, about twice the time; the judge picks one: %s)" % who
+
+
 def auto_line(st: dict) -> list[str]:
     auto = st.get("auto") or {}
     if not auto.get("enabled"):
@@ -203,6 +217,9 @@ def status_text(st: dict) -> list[str]:
     cl = card_line(st)                                  # worker endcard
     if cl:
         out.append(cl)
+    vl = versions_line(st)                              # brief 7
+    if vl:
+        out.append(vl)
     audit = st.get("screen_audit")
     if isinstance(audit, dict):
         out.append("Chưa đối chiếu được màn hình" if audit.get("error") else "Lời đối chiếu màn hình: %d chỗ cần xem" % len(audit.get("items") or []))
