@@ -22,9 +22,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import assets as _assets
+from .http import MediaHTTPError
 from ..proc import group_kwargs, kill_tree
 from .errors import LicenceRejected, MediaError, RealModelsOff
 from .licence import check_licence, flag_for_text
@@ -47,6 +49,8 @@ _STOP = {
 }
 SECTION_TIMEOUT = float(os.getenv("CLIP_SECTION_TIMEOUT", "180"))
 META_TIMEOUT = 120
+DOWNLOAD_TIMEOUT = 900
+CACHE_BYTES = 500 * 1024 * 1024
 
 
 class ToolMissing(MediaError):
@@ -99,6 +103,9 @@ def tool_status() -> dict:
     try:
         _ytdlp_cmd()
         _ffmpeg()
+        _ffprobe()
+        if not shutil.which("node"):
+            return {"available": False, "code": "node_missing"}
         return {"available": True, "code": None}
     except ToolMissing:
         return {"available": False, "code": "tool_missing"}
@@ -168,11 +175,18 @@ def _ytdlp_flags() -> list[str]:
     return flags
 
 
+def _check_rate_limit(res):
+    stderr = res.stderr or ""
+    if res.returncode and re.search(r"HTTP(?: Error)? 429|too many requests", stderr, re.I):
+        raise MediaHTTPError("YouTube says: too many requests", 429)
+
+
 def video_metadata(url: str, *, timeout: int = META_TIMEOUT) -> dict:
     """yt-dlp info dict, no download. Raises when the info cannot be read."""
     canon_url = safe_youtube_url(url)
     cmd = [*_ytdlp_cmd(), *_ytdlp_flags(), "--dump-single-json", "--", canon_url]
     res = _run_capture(cmd, timeout=timeout)
+    _check_rate_limit(res)
     try:
         return json.loads(res.stdout or "")
     except ValueError:
@@ -181,8 +195,9 @@ def video_metadata(url: str, *, timeout: int = META_TIMEOUT) -> dict:
 
 def video_metadata_with_cues(url: str, work_dir: Path | None = None, *, timeout: int = META_TIMEOUT) -> tuple[dict, list]:
     """(yt-dlp info dict, subtitle cues) WITHOUT downloading the video. Subtitles are fetched
-    best-effort only when English captions exist (HTTP 429 on captions never fails the video)."""
+    best-effort only when English captions exist. HTTP 429 is propagated for host cooldown."""
     canon_url = safe_youtube_url(url)
+    deadline = time.monotonic() + timeout
     info = video_metadata(canon_url, timeout=timeout)
     langs = [lg for lg in _SUB_LANGS
              if lg in (info.get("subtitles") or {}) or lg in (info.get("automatic_captions") or {})]
@@ -196,8 +211,10 @@ def video_metadata_with_cues(url: str, work_dir: Path | None = None, *, timeout:
                    "--sub-langs", langs[0], "--sub-format", "vtt",
                    "-o", str(target_dir / "%(id)s.%(ext)s"), "--", canon_url]
             try:
-                _run_capture(cmd, timeout=min(timeout, 45))
-            except RealModelsOff:
+                left = min(45, deadline - time.monotonic())
+                if left > 0:
+                    _check_rate_limit(_run_capture(cmd, timeout=left))
+            except (RealModelsOff, MediaHTTPError):
                 raise
             except Exception:
                 pass
@@ -486,24 +503,27 @@ def clip_licence(info: dict) -> tuple[bool, str, str]:
 
 # --------------------------------------------------------------------------- download + normalise
 
+def _download_args(url: str, out_dir: Path, max_height: int, *section: str) -> list[str]:
+    canon_url = safe_youtube_url(url)
+    flags = _ytdlp_flags()[1:]  # drop --skip-download
+    return [*_ytdlp_cmd(), *flags, "-f", f"bv*[height<={max_height}]",
+            "--max-filesize", str(CACHE_BYTES), *section, "--no-progress",
+            "-o", str(out_dir / "%(id)s.%(ext)s"),
+            "--print", "after_move:filepath", "--", canon_url]
+
+
 def ytdlp_section_args(url: str, out_dir: Path, *, start: float, end: float,
                        max_height: int = 1080) -> list[str]:
     if end <= start:
         raise ValueError("end must be after start")
-    canon_url = safe_youtube_url(url)
-    fmt = f"bv*[height<={max_height}]+ba/b[height<={max_height}]/bv*+ba/b"
-    args = [*_ytdlp_cmd(), "--no-playlist", "-f", fmt,
-            "--download-sections", f"*{start:.2f}-{end:.2f}", "--force-keyframes-at-cuts",
-            "--force-overwrites", "--merge-output-format", "mp4", "--write-info-json",
-            "--no-progress", "-o", str(Path(out_dir) / f"%(id)s_sec_{start:.1f}_{end:.1f}.%(ext)s"),
-            "--print", "after_move:filepath", "--", canon_url]
-    return args
+    return _download_args(url, out_dir, max_height, "--download-sections",
+                          f"*{start:.3f}-{end:.3f}", "--force-keyframes-at-cuts")
 
 
 def probe_video(path: Path) -> dict:
     res = subprocess.run([_ffprobe(), "-v", "error", "-select_streams", "v:0",
                           "-show_entries", "stream=width,height:format=duration",
-                          "-of", "json", str(path)], capture_output=True, text=True)
+                          "-of", "json", str(path)], capture_output=True, text=True, timeout=30)
     try:
         d = json.loads(res.stdout)
         st = d["streams"][0]
@@ -513,23 +533,31 @@ def probe_video(path: Path) -> dict:
         raise MediaError(f"cannot probe {path}") from None
 
 
-def normalize(src: Path, out: Path, *, max_short_side: int = 1080, strip_audio: bool = True) -> Path:
+def normalize(src: Path, out: Path, *, max_short_side: int = 1080, strip_audio: bool = True,
+              start: float = 0, duration: float | None = None, max_height: int | None = None,
+              timeout: float = SECTION_TIMEOUT) -> Path:
     """H.264 yuv420p, constant 30 fps, short side <= max_short_side, muted by default (-an)."""
     info = probe_video(src)
     w, h = info["width"], info["height"]
     k = min(1.0, max_short_side / min(w, h))
+    if max_height is not None:
+        k = min(k, max_height / h)
     tw, th = max(2, int(round(w * k / 2)) * 2), max(2, int(round(h * k / 2)) * 2)
     tmp = out.with_name(out.stem + ".part.mp4")
     audio_args = ["-an"] if strip_audio else ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k"]
-    cmd = [_ffmpeg(), "-y", "-i", str(src), "-map", "0:v:0",
+    seek = ["-ss", f"{start:.3f}"] if start else []
+    trim = ["-t", f"{duration:.3f}"] if duration is not None else []
+    cmd = [_ffmpeg(), "-y", *seek, "-i", str(src), *trim, "-map", "0:v:0",
            "-vf", f"fps=30,scale={tw}:{th}:flags=lanczos,setsar=1,format=yuv420p",
            "-c:v", "libx264", "-preset", "medium", "-crf", "18",
            *audio_args, "-movflags", "+faststart", str(tmp)]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if res.returncode != 0:
+            raise MediaError(f"transcode failed: {(res.stderr or '')[-600:]}")
+        atomic_replace(tmp, out)
+    finally:
         tmp.unlink(missing_ok=True)
-        raise MediaError(f"transcode failed: {(res.stderr or '')[-600:]}")
-    atomic_replace(tmp, out)
     return out
 
 
@@ -544,7 +572,8 @@ def sheet_times(duration: float, *, every: float, start: float = 0.0, end: float
     return [round(start + k * step, 3) for k in range(n) if start + k * step < duration], step
 
 
-def contact_sheet(video: Path, out: Path, *, every: float = 2.0, cols: int = 6, thumb_w: int = 320) -> Path:
+def contact_sheet(video: Path, out: Path, *, every: float = 2.0, cols: int = 6, thumb_w: int = 320,
+                  source_start: float = 0, timeout: float = SECTION_TIMEOUT) -> Path:
     """Grid of frames every `every` seconds, each labelled with its time (PIL)."""
     from PIL import Image, ImageDraw, ImageFont
     info = probe_video(video)
@@ -553,9 +582,9 @@ def contact_sheet(video: Path, out: Path, *, every: float = 2.0, cols: int = 6, 
         raise MediaError(f"nothing to sample in {video}")
     with tempfile.TemporaryDirectory() as td:
         cmd = [_ffmpeg(), "-y", "-v", "error", "-i", str(video),
-               "-vf", f"fps=1/{step:.4f},scale={thumb_w}:-2",
+               "-vf", f"fps=1/{step:.4f}:start_time=0:round=up,scale={thumb_w}:-2",
                "-frames:v", str(len(times)), str(Path(td) / "f_%04d.png")]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         frames = sorted(Path(td).glob("f_*.png"))
         if res.returncode != 0 or not frames:
             raise MediaError(f"contact sheet frames failed: {(res.stderr or '')[-400:]}")
@@ -575,7 +604,7 @@ def contact_sheet(video: Path, out: Path, *, every: float = 2.0, cols: int = 6, 
         r, c = divmod(k, cols)
         x, y = pad + c * (thumb_w + pad), head_h + r * (th + label_h + pad)
         sheet.paste(img, (x, y))
-        draw.text((x + 2, y + th + 3), f"{t:.2f}s", fill=(255, 220, 0), font=font)
+        draw.text((x + 2, y + th + 3), f"{source_start + t:.2f}s", fill=(255, 220, 0), font=font)
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out, quality=88)
     return out
@@ -583,13 +612,94 @@ def contact_sheet(video: Path, out: Path, *, every: float = 2.0, cols: int = 6, 
 
 # --------------------------------------------------------------------------- pipeline
 
+def _usable_cached_video(path: Path, through: float) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        info = probe_video(path)
+        if info["width"] > 0 and info["height"] > 0 and info["duration"] > 0:
+            return info["duration"] + 0.05 >= through
+    except ToolMissing:
+        raise
+    except MediaError:
+        pass
+    with tempfile.NamedTemporaryFile(prefix=path.name + ".invalid-", dir=path.parent, delete=False) as tmp:
+        invalid = Path(tmp.name)
+    try:
+        atomic_replace(path, invalid)
+    except OSError:
+        invalid.unlink(missing_ok=True)
+        raise
+    return False
+
+
+def _downloaded_path(res) -> Path:
+    _check_rate_limit(res)
+    lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+    raw = Path(lines[-1]) if lines else None
+    if res.returncode != 0 or raw is None or not raw.is_file():
+        raise MediaError(f"yt-dlp failed (exit {res.returncode}): {_ytdlp_error(res)}")
+    return raw
+
+
+def _cut_youtube(url, start, end, out, raw_dir, max_height, run, *, preview, time_left):
+    duration = end - start
+    if _usable_cached_video(out, duration):
+        return
+    whole = raw_dir / f"{video_id(url)}_{max_height}.mp4"
+
+    def remaining(limit):
+        left = limit if time_left is None else min(limit, time_left())
+        if left <= 0:
+            raise DownloadTimeout("clip search time is up")
+        return left
+
+    def cut(raw, seek=0):
+        normalize(raw, out, start=seek, duration=duration,
+                  max_height=max_height, timeout=remaining(SECTION_TIMEOUT))
+        if not _usable_cached_video(out, duration):
+            out.unlink(missing_ok=True)
+            raise MediaError("the downloaded clip does not cover the requested span")
+
+    if not preview and _usable_cached_video(whole, end):
+        try:
+            cut(whole, start)
+            return
+        except (MediaError, subprocess.TimeoutExpired):
+            pass  # try a section from the source
+    with tempfile.TemporaryDirectory(prefix="section-", dir=raw_dir) as td:
+        try:
+            # Previews already have a strict 12 s download window.
+            args = ytdlp_section_args(url, Path(td), start=start, end=end if preview else end + 2,
+                                      max_height=max_height)
+            cut(_downloaded_path(run(args, timeout=remaining(SECTION_TIMEOUT))))
+            return
+        except RealModelsOff:
+            raise
+        except (MediaError, subprocess.TimeoutExpired) as exc:
+            if preview:
+                raise
+            reason = str(exc)
+    # The native downloader can still work when ffmpeg is refused a section.
+    try:
+        with tempfile.TemporaryDirectory(prefix="whole-", dir=raw_dir) as td:
+            raw = _downloaded_path(run(_download_args(url, Path(td), max_height),
+                                       timeout=remaining(DOWNLOAD_TIMEOUT)))
+            cut(raw, start)
+            atomic_replace(raw, whole)
+    except RealModelsOff:
+        raise
+    except (MediaError, subprocess.TimeoutExpired) as exc:
+        raise MediaError(f"section download failed: {reason}; whole-video fallback failed: {exc}") from exc
+
+
 def fetch_section(project_dir: Path, url: str, start: float, end: float, *, info: dict | None = None,
                   sheet: bool = True, max_height: int = 1080, strict_licence: bool = True,
-                  runner=None) -> dict:
-    """Check licence (raising LicenceRejected if `strict_licence=True`, else recording advisory `credit.flag`),
-    download one section, normalise (silent 30fps H.264), contact sheet. Everything lands in `<project>/cache/clips/`."""
+                  runner=None, preview: bool = False, time_left=None) -> dict:
+    """Fetch a muted section and its provenance. Previews use bounded sections only."""
     canon_url = safe_youtube_url(url)
-    run_fn = _run_capture if runner is None else runner
+    if not (0 <= start < end < math.inf) or (preview and (end - start > 12 + 1e-6 or max_height > 360)):
+        raise ValueError("invalid clip window")
     info = info or video_metadata(canon_url)
     ok, name, reason = clip_licence(info)
     if not ok and strict_licence:
@@ -598,35 +708,31 @@ def fetch_section(project_dir: Path, url: str, start: float, end: float, *, info
     cache = Path(project_dir) / "cache" / "clips"
     raw_dir = cache / "src"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    vid = info.get("id") or video_id(canon_url) or "clip"
-    out = cache / f"{vid}_{start:.1f}_{end:.1f}.mp4"
-    if not out.is_file():
-        res = run_fn(ytdlp_section_args(canon_url, raw_dir, start=start, end=end, max_height=max_height),
-                     timeout=SECTION_TIMEOUT)
-        lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
-        raw = Path(lines[-1]) if lines else None
-        if res.returncode != 0 or raw is None or not raw.is_file():
-            raise MediaError(f"yt-dlp failed (exit {res.returncode}): {_ytdlp_error(res)}")
-        normalize(raw, out)
-        if raw != out:
-            raw.unlink(missing_ok=True)
-        for jf in raw_dir.glob("*.info.json"):
-            jf.unlink(missing_ok=True)
-    sheet_path = contact_sheet(out, cache / f"{out.stem}_sheet.jpg") if sheet else None
-    credit: dict = {"source": "youtube" if "youtu" in url else "web",
-                    "source_url": info.get("webpage_url") or url,
-                    "author": info.get("channel") or info.get("uploader") or "unknown",
-                    "licence": lic_name, "licence_url": ""}
-    if not ok:
-        credit["flag"] = flag_for_text(lic_name) or "rejected"
-    else:
-        credit["flag"] = None
+    if preview:
+        cache /= "preview"
+        cache.mkdir(exist_ok=True)
+    vid = video_id(canon_url)
+    out = cache / f"{vid}_{start:.3f}_{end:.3f}_{max_height}.mp4"
+    _cut_youtube(canon_url, start, end, out, raw_dir, max_height, runner or _run_capture,
+                 preview=preview, time_left=time_left)
+    sheet_path = None
+    if sheet:
+        timeout = SECTION_TIMEOUT if time_left is None else min(SECTION_TIMEOUT, time_left())
+        if timeout <= 0:
+            raise DownloadTimeout("clip search time is up")
+        sheet_path = contact_sheet(out, out.with_name(f"{out.stem}_sheet.jpg"),
+                                   every=1 if preview else 2, source_start=start, timeout=timeout)
+    credit = {"source": "youtube", "source_url": canon_url,
+              "author": info.get("channel") or info.get("uploader") or "unknown",
+              "title": info.get("title") or "", "licence": lic_name, "licence_url": "",
+              "flag": None if ok else flag_for_text(lic_name) or "rejected",
+              "source_start": start, "source_end": end}
     return {"id": vid, "file": str(out), "sheet": str(sheet_path) if sheet_path else "",
-            "info": {k: info.get(k) for k in ("id", "title", "channel", "duration", "license")},
+            "info": {k: info.get(k) for k in ("id", "title", "channel", "uploader", "duration", "license")},
             "licence": lic_name, "credit": credit}
 
 
-def prune_clips_cache(project_dir: Path, max_bytes: int = 500 * 1024 * 1024) -> int:
+def prune_clips_cache(project_dir: Path, max_bytes: int = CACHE_BYTES) -> int:
     """Cap <project_dir>/cache/clips at max_bytes, removing oldest files first.
     Returns the number of bytes freed."""
     cache = Path(project_dir) / "cache" / "clips"
@@ -657,32 +763,51 @@ def prune_clips_cache(project_dir: Path, max_bytes: int = 500 * 1024 * 1024) -> 
     return freed
 
 
+def registered_clip(project_dir: Path, ident: str) -> dict | None:
+    hit = _assets.load_index(project_dir)["items"].get(ident)
+    if hit and (project_dir / hit["asset"]["file"]).is_file():
+        return {"asset_key": hit["key"], "asset": hit["asset"]}
+    return None
+
+
+def store_clip(project_dir: Path, ident: str, file: Path, credit: dict, *, require_root: bool) -> dict:
+    """Move a normalized cache file into the project's asset index."""
+    title = credit["title"]
+    key = _assets.make_key(title or "clip", ident, _assets.taken_keys(project_dir, _assets.load_index(project_dir)))
+    dest = _assets.media_dir(project_dir, require_root) / f"{key}.mp4"
+    try:
+        shutil.copyfile(file, dest)
+        p = probe_video(dest)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
+    file.unlink(missing_ok=True)
+    asset = _assets.build_asset(f"media/{dest.name}", "video", title, credit["author"], "",
+                                p["width"], p["height"], credit, duration=p["duration"])
+    _assets.register(project_dir, ident, key, asset, require_root)
+    return {"asset_key": key, "asset": asset}
+
+
 def import_clip(project_dir: Path, url: str, start: float, end: float, *, info: dict | None = None,
                 strict_licence: bool = True, require_root: bool = False, runner=None) -> dict:
     """Fetch a section and return `{"asset_key", "asset"}` like api.import_candidate."""
     project_dir = Path(project_dir)
     if require_root and not project_dir.is_dir():
         raise FileNotFoundError(f"project folder {project_dir.name!r} does not exist")
-    r = fetch_section(project_dir, url, start, end, info=info, strict_licence=strict_licence, runner=runner)
-    ident = f"clip:{r['id']}:{start:.1f}-{end:.1f}"
-    idx = _assets.load_index(project_dir)
-    hit = idx["items"].get(ident)
-    if hit and (project_dir / hit["asset"]["file"]).is_file():
-        return {"asset_key": hit["key"], "asset": hit["asset"]}
-    key = _assets.make_key(r["info"].get("title") or r["id"], ident, _assets.taken_keys(project_dir, idx))
-    dest = _assets.media_dir(project_dir, require_root) / f"{key}.mp4"
-    shutil.copyfile(r["file"], dest)
+    canon = safe_youtube_url(url)
+    if not (0 <= start < end < math.inf):
+        raise ValueError("invalid clip window")
+    # Reuse the index keys of previously imported tenth-second selections.
+    span = f"{start:.1f}-{end:.1f}" if (start, end) == (round(start, 1), round(end, 1)) else f"{start:.3f}-{end:.3f}"
+    ident = f"clip:{video_id(canon)}:{span}"
+    if not strict_licence:
+        hit = registered_clip(project_dir, ident)
+        if hit:
+            return hit
     try:
-        p = probe_video(dest)        # the size is that of the STORED file (the same rule as images: see api.stored_image_size)
-    except BaseException:
-        dest.unlink(missing_ok=True)
-        raise
-    Path(r["file"]).unlink(missing_ok=True)
-    if r.get("sheet"):
-        Path(r["sheet"]).unlink(missing_ok=True)
-    prune_clips_cache(project_dir, max_bytes=500 * 1024 * 1024)
-    asset = _assets.build_asset(f"media/{dest.name}", "video", r["info"].get("title") or "",
-                                r["credit"]["author"], "", p["width"], p["height"], r["credit"],
-                                duration=p.get("duration"))
-    _assets.register(project_dir, ident, key, asset, require_root)
-    return {"asset_key": key, "asset": asset}
+        r = fetch_section(project_dir, canon, start, end, info=info, sheet=False,
+                          strict_licence=strict_licence, runner=runner)
+        return registered_clip(project_dir, ident) or store_clip(
+            project_dir, ident, Path(r["file"]), r["credit"], require_root=require_root)
+    finally:
+        prune_clips_cache(project_dir)
