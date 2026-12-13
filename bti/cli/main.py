@@ -257,6 +257,8 @@ def build_body(act: dict, body_file: str | None, sets: list[str], actor: str) ->
             body[k] = v
     if isinstance(body, dict) and not explicit:
         missing = [f for f in act.get("fill") or [] if body.get(f) is None]
+        if act["id"] == "title.choose" and body.get("option") is not None:
+            missing = [f for f in missing if f != "text"]
         if missing:
             raise UsageError("%s needs content: give %s (for example %s)" % (act["id"], ", ".join(missing), " ".join("--set %s=..." % m for m in missing)))
         body = {k: v for k, v in body.items() if v is not None}
@@ -430,13 +432,6 @@ def send_action(ctx: Ctx, pid: str, act: dict, make_body: Callable[[], Any], *, 
         errs = [i for i in issues if i.get("level") == "error"]
         lines = ["ok: %s: %d error(s), %d warning(s)" % (act["id"], len(errs), len(issues) - len(errs))] + \
                 ["  error %s: %s" % (i.get("path"), i.get("message")) for i in errs[:10]]
-    if act["id"] == "thumbnail.make" and isinstance(data, dict):
-        lines = ["ok: thumbnail.make"]
-        for name, row in (data.get("variants") or {}).items():
-            lines.append("  %s: %s" % (name, row.get("file") or row.get("reason")))
-            if row.get("file_4k"):
-                lines.append("    4K: %s" % row["file_4k"])
-            lines.extend("    " + note for note in row.get("notes") or [])
     return ctx.success(data, lines)
 
 
@@ -529,10 +524,8 @@ def finish_run(ctx: Ctx, jid: str, job: dict) -> int:
             lines.append("    %d more in the run log" % (len(items) - 8))
     if owner := res.get("output_folder_owner"):
         lines.append("  The artwork output folder belongs to %s. The run reports this project's own findings." % owner)
-    for failure in res.get("thumbnail_failures") or []:
-        lines.append("  thumbnail action %s: %s" % (failure["action"], failure["code"]))
-    for omission in res.get("thumbnail_omissions") or []:
-        lines.append("  thumbnail %s: %s" % (omission["variant"], omission["code"]))
+    if res.get("title_suggestions"):
+        lines.extend(R.youtube_title_lines({"suggestions": res["title_suggestions"], "youtube_title": res.get("youtube_title")}))
     lines.append("  log: GET /api/projects/%s/auto/runs/%s" % (job.get("pid") or "{pid}", res.get("run_id") or "{run_id}"))
     if code == X.DONE:
         return ctx.success({"ok": True, "result": res, "job": job}, lines)

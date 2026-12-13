@@ -5,8 +5,9 @@ this video is written and approved; it is in `inputs/narration.json`. You write 
 stranger reads before deciding to watch, and the line that appears on screen under the channel's name after the cold
 open, written by a sweep of light.
 
-You write one JSON file, `out/title.json`. The owner sees your first choice on the video and your other candidates on
-the page, and may pick another one.
+You write one JSON file, `out/title.json`. Your first choice goes on the video. After the run the owner is shown your
+first three candidates and picks the title the video is published under, so the first three are three different forms
+(section 3), each good enough to stand as the title alone.
 
 Your folder holds three files to read (this paragraph is about files, not about rules): `inputs/narration.json` (the
 narration, line by line, with the ids you cite), `inputs/outline.json` (the thesis and the opening hook the outline

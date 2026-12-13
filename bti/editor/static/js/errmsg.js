@@ -214,6 +214,11 @@ export const STAGE_CODES = {
     turn_not_escalated: TURN_NOT_ESCALATED,
   },
   export: {
+    youtube_title_needed: 'Hãy chọn tựa YouTube trước.',
+    thumbnail_regions_needed: 'Hãy đặt tên cho một vùng chi tiết trên tranh chính.',
+    thumbnail_prompt_template_missing: 'Chưa có mẫu hướng dẫn viết prompt ảnh bìa.',
+    thumbnail_prompt_invalid: 'Prompt ảnh bìa không đúng yêu cầu.',
+    thumbnail_prompt_no_output: 'Agent chưa viết được prompt ảnh bìa.',
     no_storyboard: 'Chưa có storyboard. Hãy dựng hình ở bước "Dựng hình" trước.',
     not_approved: 'Storyboard chưa được duyệt. Mở bước "Dựng hình" và bấm Duyệt.',
     approval_stale: 'Storyboard đã đổi sau khi duyệt. Mở bước "Dựng hình" và duyệt lại.',

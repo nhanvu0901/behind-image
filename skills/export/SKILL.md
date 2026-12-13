@@ -28,15 +28,19 @@ The finished video as one MP4, with a check sheet, a description that lists the 
 | `export.accept_leftovers` | export | Xuất dù còn các điểm này | yes |  |  |
 | `export.start` | export | Xuất video |  | machine_time: about 25 minutes | yes |
 | `export.cancel` | export | Dừng |  |  |  |
-| `thumbnail.make` | export | Làm ảnh bìa |  | machine_time: a few seconds |  |
-| `thumbnail.caption` | export | Viết chữ ảnh bìa |  | model: about one minute | yes |
-| `thumbnail.set_caption` | export | Đặt chữ ảnh bìa |  |  |  |
-| `thumbnail.cancel` | export | Dừng viết chữ ảnh bìa |  |  |  |
+| `title.choose` | export | Chọn tựa YouTube |  |  |  |
+| `thumbnail.prompt` | export | Viết prompt ảnh bìa |  | model: about one minute | yes |
+| `thumbnail.cancel` | export | Dừng viết prompt ảnh bìa |  |  |  |
 | `auto.run` | export | Chạy tự động |  | machine_time: the sum of what it may start from where the project stands | yes |
 | `auto.cancel` | export | Dừng |  |  |  |
 | `output.build` | export | Ghi thư mục output |  |  |  |
 | `scorecard.make` | export | Chấm điểm chất lượng |  | machine_time: a few seconds |  |
 <!-- END GENERATED: actions -->
+
+## YouTube title and thumbnail prompt
+
+The automatic run prints the three suggestions when available. The owner chooses on the export page or tells you which to record with `bti do <project> title.choose --set option=2`. Use `--set text="..."` for the owner's own title. Once it is chosen, `bti do <project> thumbnail.prompt --yes-cost --wait` writes the text to `output/<key>/thumbnail_prompt.md`. Copy it from the export page or read it in `bti status <project>`. The publishing choice and the prompt are optional.
+
 
 The export is rendered in ~60-second parts cut at shot starts and joined at the end. Each part is keyed only by what decides its frames (the shots and overlays playing inside it, their assets and regions, anchored word times, style, fps, width, quality, and `RENDER_VERSION` — not the whole storyboard revision). Cancelling (`bti job <id> --cancel`, or the `export.cancel` action) keeps the finished parts; starting again goes on from there, also after a server restart.
 If you make a small edit to the storyboard and approve again, only the parts whose frames changed are rendered again — unchanged parts are reused and audio is muxed again. The job's progress lines and result carry `parts_total`, `parts_rendered`, and `parts_reused`; `GET /api/projects/{pid}/export` shows `parts_reused` and `parts_to_render` in `plan`. If you change the storyboard or the voice after exporting, the step says it needs exporting again; the old video stays until a new one is made.

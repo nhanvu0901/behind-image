@@ -722,3 +722,19 @@ def test_main_auto_refusal_stops_with_manual_pick_instructions(tmp_path):
     result, _, _ = run_loop(tmp_path, t)
     assert result["outcome"] == "needs_owner" and result["reason"] == "main_asset_not_found"
     assert "choose the main painting" in result["fix"].lower()
+
+
+def test_run_reports_suggestions_without_taking_publishing_actions(tmp_path):
+    suggestions = [{"title": "A Small Mirror", "why": "Câu hỏi của tranh.", "kind": "object"}]
+    ready = {
+        **exported(), "title": {"state": "done", "suggestions": suggestions},
+        "next_actions": [act("title.choose", step="export", advances=False),
+                         act("thumbnail.prompt", step="export", cost={"kind": "model"}, advances=False)],
+    }
+    transport = Scripted(PID, [ready])
+    result, _, log = run_loop(tmp_path, transport)
+
+    assert result["reason"] == "exported"
+    assert result["title_suggestions"] == suggestions
+    assert posts(transport) == []
+    assert log.rec["steps"] == []

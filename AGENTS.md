@@ -19,7 +19,7 @@ the command's own words are English.
 | 5 | `edit` | the storyboard: a draft by a model, then typed operations | `storyboard` | `skills/storyboard/SKILL.md` |
 | 6 | `export` | the finished video, its description and chapters (about 25 minutes of machine time) | | `skills/export/SKILL.md` |
 
-Steps 3 and 4 open together once the narration is approved. `bti doc <step>` prints a step's skill document (`bti doc` alone prints this file). The title is not a gate: nobody approves it (`title.generate` writes it, `title.set` sets your own, at any time).
+Steps 3 and 4 open together once the narration is approved. `bti doc <step>` prints a step's skill document (`bti doc` alone prints this file). The title is not a gate: nobody approves it (`title.generate` writes it, `title.set` sets your own, at any time). The export page offers the first three candidates as YouTube titles. Record the owner's choice with `title.choose`, then use `thumbnail.prompt` for the text the owner can paste into an image model.
 
 ## Start here
 

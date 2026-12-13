@@ -51,6 +51,7 @@ class Facts:
     outline_rev: str | None = None
     narration_rev: str | None = None
     title_doc: dict | None = None        # titlestep: the title document when it holds a title (bti.title.store), else None
+    thumbnail_prompt: str | None = None
     title_rev: str | None = None
     title_state: str = "none"            # none | done | stale
     picks: dict | None = None
