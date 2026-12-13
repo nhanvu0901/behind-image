@@ -1578,7 +1578,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 "overlays": [], "locked": False, "source": "agent", "note": ""}
         # C8: the settled camera and all its joined intents have the final say.
         target = moment.get("_locator")
-        if target and start >= label_end and tid in detail.PAINTING_CAMERAS and not pending_intro_continuations.get(i):
+        if (target and not cutouts and start >= label_end and tid in detail.PAINTING_CAMERAS
+                and not pending_intro_continuations.get(i)):
             all_members = list(members(moment))
             if all(item.get("_locator") == target for item in all_members):
                 reads = [(item, intent["read"]) for item in all_members for intent in item.get("say", []) if "read" in intent]

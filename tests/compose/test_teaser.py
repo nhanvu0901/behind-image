@@ -3,8 +3,9 @@ from copy import deepcopy
 
 import cv2
 import numpy as np
+import pytest
 
-from bti.compose import compose, teaser
+from bti.compose import compose, detail, teaser
 from bti.engine import registry, storyboard
 from bti.engine.scene import Scene
 from bti.engine.timing import Timing
@@ -62,8 +63,11 @@ def _cutouts(shot):
     return [o for o in shot["overlays"] if o["technique"] == teaser.TEASER_TECHNIQUE]
 
 
-def test_cold_open_marks_become_at_most_three_word_timed_cutouts():
+@pytest.mark.parametrize("magnify", [True, False])
+def test_cold_open_marks_become_at_most_three_word_timed_cutouts(magnify, monkeypatch):
     visual, timing, picks, cue_words = fixture()
+    if not magnify:
+        monkeypatch.setattr(detail, "MAGNIFY_REGION_AREA_SHARE", 0)
     # Existing labels without indices can still use their spoken name.
     visual["moments"][0]["say"][0]["labels"][1].pop("word")
     assert not [i for i in validate(visual, timing, picks) if i.get("level") == "error"]
@@ -78,7 +82,12 @@ def test_cold_open_marks_become_at_most_three_word_timed_cutouts():
     assert not {"AN-01", "X-HI-01", "KEY-01"} & {o["technique"] for o in wide["overlays"]}
     assert any(note.get("region") == "SHELL" and note["rule"] == "B3" for note in notes)
     assert not _cutouts(close) and not _cutouts(ground)
-    assert any(o["technique"] in {"AN-01", "X-HI-01"} for o in ground["overlays"])
+    assert all(s["technique"] != detail.MAGNIFIER for s in (opening, wide, close))
+    if magnify:
+        assert ground["technique"] == detail.MAGNIFIER
+        assert ground["params"]["at"] == "LANTERN"
+    else:
+        assert any(o["technique"] in {"AN-01", "X-HI-01"} for o in ground["overlays"])
 
 
 def test_cold_open_point_can_be_disabled(monkeypatch):
