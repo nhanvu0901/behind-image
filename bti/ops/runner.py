@@ -31,14 +31,16 @@ def _answer(rev: str, applied: int, batch: str | None, dry: bool, changes: list,
     return {"rev": rev, "applied": applied, "batch": batch, "dry_run": dry, "changes": changes, "issues": issues, "created": created, **more}
 
 
-def run_batch(adapter, body: Any, log: ChangeLog) -> dict:
+def run_batch(adapter, body: Any, log: ChangeLog, *, prefetched: dict | None = None) -> dict:
     """Apply a batch of operations to the document of `adapter`. Returns the answer of the route; raises `OpError`."""
     req: Request = parse_request(body)
     registry.check_ops(adapter.kind, req.ops)
     _, rev = adapter.read()
     if rev != req.base_rev:
         raise _stale(rev, adapter.kind)
-    fetched = {} if req.dry_run else adapter.prefetch(req.ops)
+    fetched = {}
+    if not req.dry_run:
+        fetched = adapter.prefetch(req.ops) if prefetched is None else prefetched
     with adapter.lock():
         cur, rev = adapter.read()
         if rev != req.base_rev:

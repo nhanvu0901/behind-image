@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -179,11 +180,17 @@ def build_choose(pdir: Path, visual: dict, search: dict, *, root: Path | None = 
         state = search.get('wants', {}).get(want['id'], {})
         candidates = state.get('candidates') or []
         sheet = None
-        if candidates:
+        cards = [{k: v for k, v in c.items() if k not in ('thumb', 'clip_info')} for c in candidates]
+        if want.get('kind') == 'clip':
+            for card, candidate in zip(cards, candidates):
+                original = Path(pdir) / (candidate.get('thumb') or '')
+                if candidate.get('clip_window') and original.is_file():
+                    card['sheet'] = f'images/want_{index}_clip_{card["n"]}.jpg'
+                    shutil.copyfile(original, root / card['sheet'])
+        elif candidates:
             sheet = f'images/want_{index}.jpg'
             images.contact_sheet([(str(c['n']), Path(pdir) / c['thumb'] if c.get('thumb') else None) for c in candidates], root / sheet)
-        rows.append({**want, 'sheet': sheet, 'tried': state.get('tried_queries', []),
-                     'candidates': [{k: v for k, v in c.items() if k not in ('thumb',)} for c in candidates]})
+        rows.append({**want, 'sheet': sheet, 'tried': state.get('tried_queries', []), 'candidates': cards})
     _json(root / 'inputs/wants.json', rows)
     _json(root / 'inputs/visual.json', visual)
     _json(root / 'inputs/search.json', search)
