@@ -59,6 +59,15 @@ NOMINAL = {
 DEFAULT_NOMINAL = (0.0, 6.0)
 
 
+def _nominal(style: C.StyleDef, role: str) -> tuple:
+    start, duration = NOMINAL.get(style.id, {}).get(role, DEFAULT_NOMINAL)
+    return style.start_s.get(role, start), style.dur_s.get(role, duration)
+
+
+def opening_label_end(style: C.StyleDef) -> float:
+    return sum(_nominal(style, "label")) if style.technique("label") else 0.0
+
+
 def opening_strip_floor(style: C.StyleDef, defaults) -> float | None:
     """First time a strip can replace this style's opening artwork label."""
     label = style.technique("label")
@@ -426,8 +435,7 @@ class _Applier:
 
     # ------------------------------------------------------------------------------------------------------- 1. opening
     def nominal(self, role) -> tuple:
-        base = NOMINAL.get(self.style_id, {}).get(role, DEFAULT_NOMINAL)
-        return self.sd.start_s.get(role, base[0]), self.sd.dur_s.get(role, base[1])
+        return _nominal(self.sd, role)
 
     def opening(self):
         cfg = self.cfg

@@ -29,10 +29,10 @@ SHOW = {"oneOf": [REGION, PICTURE, WHOLE, obj({"want": STR, "else": FALLBACK}),
                   # A relations tree (TREE-01): 3 or more people and the ties the narration states between them.
                   obj({"relations": obj({"people": array(PERSON, 3) | {"maxItems": 14}, "ties": array(TIE, 2)}), "else": FALLBACK})]}
 POINT = obj({"region": STR, "word": INDEX})
-LABEL = obj({"region": STR, "text": STR})
+READ = obj({"region": STR, "text": STR, "translation": STR}, ["region", "text"])
 KEY_LABEL = obj({"region": STR, "text": STR, "word": INDEX}, ["region", "text"])
 INTENT = {"oneOf": [obj({"intro": STR, "word": INDEX}), obj({"point": array(POINT, 1)}),
-                    obj({"read": LABEL}), obj({"labels": array(KEY_LABEL, 1)}),
+                    obj({"read": READ}), obj({"labels": array(KEY_LABEL, 1)}),
                     obj({"number": {"oneOf": [obj({"text": STR, "of": STR}),
                                               # 2 to 3 values the sentence compares, each shown on the word that states it
                                               obj({"rows": array(obj({"text": STR, "of": STR, "word": INDEX}), 2) | {"maxItems": 3}})]}})]}
