@@ -1003,7 +1003,7 @@ For `X-ANN-01` overlays, `params.sub` is an optional smaller second line; leavin
 
 ### YouTube title and thumbnail prompt
 
-The title generation job stores its first three candidates as YouTube suggestions. The `title` object in the state answer contains `suggestions` (`title`, `why`, `kind`) and the optional `youtube_title` choice (`text`, `by`, `at`, `source`, `option`). `bti status` and `bti run --wait` print the suggestions when available. `title.choose` takes `base_rev` and either `option` (1–3) or `text` (up to 60 characters). This choice has no effect on the saved storyboard or export.
+The title generation job stores its first three candidates as YouTube suggestions. The `title` object in the state answer contains `suggestions` (`title`, `why`, `kind`) and the optional `youtube_title` choice (`text`, `by`, `at`, `source`, `option`). `bti status <project>` and `bti run <project> --wait` print the suggestions when available. `title.choose` takes `base_rev` and either `option` (1–3) or `text` (up to 60 characters). This choice has no effect on the saved storyboard or export.
 
 `thumbnail.prompt` runs manually once the owner has chosen a YouTube title and the approved narration and named painting regions are available. It uses the `script.title` model and the prompt template. The job writes the validated text to the project, publishes it as `output/<key>/thumbnail_prompt.md` under the usual output ownership rules, and exposes the full text as `thumbnail_prompt` in the state answer. The export page can copy this text. A changed publishing title or narration invalidates the associated prompt. The automatic run does not start this job or wait for a publishing choice.
 

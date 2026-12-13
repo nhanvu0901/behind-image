@@ -44,7 +44,7 @@ rules there (they are in the task) and never put a remark meant for the owner: t
 
 ## YouTube title
 
-The first three scored candidates also become the YouTube suggestions. Find them in `bti status`, at the end of `bti run --wait`, or on the export page. The owner can choose a suggestion or enter their own title. To record the owner's decision, use `bti do <project> title.choose --set option=2` or `--set text="..."`. The choice is optional and never changes the video's opening, approval or export.
+The first three scored candidates also become the YouTube suggestions. Find them in `bti status <project>`, at the end of `bti run <project> --wait`, or on the export page. The owner can choose a suggestion or enter their own title. To record the owner's decision, use `bti do <project> title.choose --set option=2` or `--set text="..."`. The choice is optional and never changes the video's opening, approval or export.
 
 ## A worked session
 

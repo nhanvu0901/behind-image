@@ -3,7 +3,7 @@
 // the entries below that errmsg.js and labels.js do not have yet are kept in the local tables EXPORT_ERRORS / EXPORT_LABELS
 // until CORE merges them (docs/qa/BUILD_export.md, "Needs another agent").
 import { api } from '../api.js';
-import { describeError, isVietnamese, STAGE_CODES } from '../errmsg.js';
+import { describeError, isVietnamese, stageJobErrorText, STAGE_CODES } from '../errmsg.js';
 import { EXPORT_LABELS, MUSIC_LABELS, SCORECARD_LABELS, LEFTOVERS_LABELS } from '../labels.js';
 import { musicRows } from '../musiclogic.js';
 import { scorecardRows, scorecardSummaryText, formatClock } from '../scorecardlogic.js';
@@ -417,7 +417,10 @@ async function refreshPublishing(view) {
   if (previousJob && !current.thumbnail_prompt_job) {
     const job = await api.get(`/api/longjobs/${encodeURIComponent(previousJob.id)}`).catch(() => null);
     if (view !== S || view.titleBusy || view.promptBusy) return;
-    if (job?.state === 'error') errorToast({ status: 422, body: { code: job.error_code, detail: job.error } });
+    if (job?.state === 'error') {
+      const error = stageJobErrorText('export', job);
+      toast(error.text, 'err', 8000, error.detail);
+    }
   }
   if (current.thumbnail_prompt !== view.data.thumbnail_prompt ||
       current.publishing_title.rev !== view.data.publishing_title?.rev ||

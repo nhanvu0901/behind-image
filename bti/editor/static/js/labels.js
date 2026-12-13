@@ -1556,14 +1556,6 @@ Object.assign(CODE, {
   reader_skipped: 'Chưa có nhận xét của người xem lần đầu',
 });
 
-Object.assign(CODE, {
-  youtube_title_needed: 'Hãy chọn tựa YouTube trước.',
-  thumbnail_regions_needed: 'Hãy đặt tên cho một vùng chi tiết trên tranh chính.',
-  thumbnail_prompt_template_missing: 'Chưa có mẫu hướng dẫn viết prompt ảnh bìa.',
-  thumbnail_prompt_invalid: 'Prompt ảnh bìa không đúng yêu cầu.',
-  thumbnail_prompt_no_output: 'Agent chưa viết được prompt ảnh bìa.',
-});
-
 // worker bridge
 Object.assign(CODE, {
   cold_open_no_closing_question: 'Mở đầu thiếu câu hỏi mở',
