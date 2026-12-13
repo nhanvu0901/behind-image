@@ -16735,6 +16735,60 @@
     "docs/design/research/R10_explainer_components.md C18 (Getty J9yP1N0nLUg 2:52 to 3:26) and part 5.1",
     "docs/design/mock/2026-11-18-explainer/components.html (doclit)"
    ]
+  },
+  {
+   "id": "AN-TEASE-01",
+   "key": "teaser_cutout",
+   "name": "Teaser cut-out",
+   "label_vi": "Chi tiết mở đầu",
+   "category": "annotation",
+   "kind": "overlay",
+   "intents": [
+    "point_at"
+   ],
+   "description": "An enlarged circular detail beside the whole painting.",
+   "channel_usage": "program",
+   "offered": false,
+   "hidden_reason": {
+    "code": "program",
+    "note": "The composer adds this in the cold open."
+   },
+   "slots": [
+    {
+     "name": "image",
+     "type": "image",
+     "required": true,
+     "region": true
+    }
+   ],
+   "params": [
+    {
+     "name": "at",
+     "type": "point",
+     "default": null,
+     "required": true
+    },
+    {
+     "name": "box",
+     "type": "box",
+     "default": [
+      1646,
+      363,
+      1870,
+      587
+     ]
+    }
+   ],
+   "timing": {
+    "default_s": 4.0,
+    "min_s": 0.0,
+    "anchor": "word"
+   },
+   "engine": {
+    "status": "done",
+    "available": true,
+    "impl": "bti.engine.techniques.annotate.TeaserCutout"
+   }
   }
  ]
 }

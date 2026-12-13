@@ -599,7 +599,7 @@ def camera_line(keys, previous=None, size=None):
 
 
 def _shot_marks(shot, covered, words):
-    """List marks drawn on `shot` (`ring`, `dim`, `label`) with region, label text, and spoken word."""
+    """List marks drawn on `shot` (`ring`, `dim`, `label`, `cutout`) with region, label text, and spoken word."""
     point_words = []
     label_words = []
     for m in covered:
@@ -658,6 +658,10 @@ def _shot_marks(shot, covered, words):
             at = params.get('at')
             region = at if isinstance(at, str) else None
             out.append({'kind': 'dim', 'region': region, 'word': _take_point_word(region, ov.get('_t0'))})
+        elif tid == 'AN-TEASE-01':
+            at = params.get('at')
+            region = at if isinstance(at, str) else None
+            out.append({'kind': 'cutout', 'region': region, 'word': _word_at(ov.get('_t0'))})
         elif tid == 'KEY-01':
             ov_t0 = ov.get('_t0')
             for lb in params.get('labels') or []:
