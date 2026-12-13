@@ -61,8 +61,9 @@ Each line names the rule to check against; the rule and its numbers are written 
 - Each fact told: for every chapter, each fact of its FACTS line is cited by a beat of that chapter, each view is said, and each thing named has what it is or meant (principle 3).
 - Each detail short: no detail runs past two sentences, interrupts another thing or ends a chapter (principle 3).
 - How it sounds: say each beat as you would to a friend. A sentence that sounds like a label on a wall is said again as talk, with the same facts (TALK, DO NOT READ ALOUD).
+- The rhythm: in every step, find the short landings and any three sentences in a row of nearly one length (LONG, THEN SHORT).
 - How sure: count the softeners (HOW SURE YOU SOUND). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
-- The "I": every "I" sentence says a fact marked view, cited in its >> line, and is no surer than that fact (THE NARRATOR'S "I").
+- The "I": every "I" sentence says a fact marked view, cited in its >> line, and is no surer than that fact; none rules on an either-or question (THE NARRATOR'S "I", THE ANSWER).
 - Silent reasoning and own voice: no word of weighing, and no statement handed to unnamed people (principles 2 and 6).
 - The ending: count the words of the answer and the close against their limits, and run the test of THE CLOSE.
 - The bridge and the outro: each could belong to no other video, and neither tells a fact.
