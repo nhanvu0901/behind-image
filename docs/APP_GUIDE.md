@@ -231,6 +231,27 @@ Có hai bộ chạy, mỗi bộ chạy bằng chương trình của chính hãng
 
 Lỗi thường gặp (hiện tiếng Việt): chưa đăng nhập (`claude auth login`), hết hạn mức của gói kèm giờ mở lại, tên mô hình bị từ chối, quá thời gian, chưa cài `claude`. Cần Claude Code từ 2.1.233 (bản trên máy chủ); bản quá cũ thiếu các tùy chọn trên thì bị từ chối kèm lời nhắc `claude update`.
 
+### 5.4c Bộ chạy thứ ba: Codex (`codex`)
+
+Lựa chọn agent **GPT-6.2-Sol Medium** (`solmed`) chạy bằng **Codex CLI** (`codex`) theo tài khoản ChatGPT của bạn. Mã mô hình có dạng `codex:<mô hình>@<mức nỗ lực>` (mức: `minimal`, `low`, `medium`, `high`, `xhigh`), hiện là `codex:gpt-6.2-sol@medium`. Mã này được nhận ở mọi chỗ nhận mã `agy:` và `claude:`. Không mặc định nào đổi: muốn dùng thì chọn agent này cho dự án hoặc cho một bước.
+
+**Cài và đăng nhập một lần trên máy chủ** (trong phiên làm việc của chủ máy, như `agy` và `claude`):
+
+```
+npm install -g @openai/codex
+codex login
+```
+
+Chưa cài hoặc chưa đăng nhập thì agent hiện "(chưa dùng được)" kèm lý do. Việc kiểm tra dùng `codex login status`, không gọi mô hình, nhớ 10 phút (1 phút nếu đang lỗi). Ứng dụng không bao giờ truyền `OPENAI_API_KEY` cho `codex`, nên luôn chạy theo gói đăng ký.
+
+**Một lần gọi** (dàn ý, lời dẫn, sửa nhanh): `codex exec -m <mô hình> -c model_reasoning_effort=<mức> -c web_search=disabled --sandbox read-only --skip-git-repo-check --cd <thư mục tạm trống> --json --output-last-message <tệp> -`, prompt đi qua đầu vào chuẩn. Câu trả lời bị bỏ nếu Codex đã sửa tệp, gọi công cụ MCP hoặc tìm web.
+
+**Agent làm việc trong thư mục** (tựa, chọn hình, dựng storyboard, sửa sâu, duyệt, nhạc): `codex exec -m <mô hình> -c model_reasoning_effort=<mức> -c web_search=disabled --sandbox workspace-write --skip-git-repo-check --cd <thư mục làm việc> --json "Read TASK.md in this folder and do the task."`, đầu vào chuẩn đóng. Mỗi lượt là một lần chạy chương trình; khi kiểm tra còn lỗi, lời nhắc sửa đi vào cùng phiên bằng `codex exec ... resume <mã phiên> -` (nếu bản Codex trên máy không chạy được lệnh này thì lời nhắc đi vào một phiên mới, đọc lại `TASK.md`). Tìm web của Codex luôn tắt; nếu vẫn thấy Codex tìm web thì lượt chạy bị dừng.
+
+**Khác với Claude Code:** Codex không có danh sách lệnh được phép. Sandbox `workspace-write` cho nó chạy lệnh bất kỳ và ghi trong thư mục làm việc. Dự án vẫn được liệt kê trước và sau mỗi lượt (thay đổi ngoài thư mục làm việc thì kết quả bị bỏ). Trước khi dùng lựa chọn này cho video thật, cần thử trên máy chủ Windows xem sandbox có được thực thi và Codex có đọc được tệp ngoài thư mục làm việc hay không.
+
+Lỗi thường gặp (hiện tiếng Việt): chưa cài `codex` (`codex_missing`), chưa đăng nhập (`codex_auth`), hết hạn mức kèm giờ mở lại (`codex_rate_limit`), quá thời gian (`codex_timeout`), tên mô hình bị từ chối (`codex_model`), bản Codex quá cũ thiếu tùy chọn (`codex_config`).
+
 ### 5.5 Ý nghĩa các thông báo kiểm tra
 
 **Lỗi (chặn duyệt)**

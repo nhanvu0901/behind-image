@@ -19,6 +19,7 @@ export const EDIT_CODES = [
   // worker apikey
   'claude_api_key_missing',
   'claude_missing', 'claude_auth', 'claude_rate_limit', 'claude_model', 'claude_config', 'claude_outdated', 'claude_error', 'claude_no_result', 'claude_timeout',      // worker claudeprov (claude_outdated: worker followups)
+  'codex_missing', 'codex_auth', 'codex_rate_limit', 'codex_model', 'codex_config', 'codex_error', 'codex_no_result', 'codex_timeout',      // brief 4.5: the Codex runner
   // c2box: what a turn of the typed operations can end with (the operations' own codes are in STAGE_CODES.ops) and what its routes can answer
   'unknown_op', 'out_of_scope', 'locked', 'validation_failed', 'unknown_shot', 'unknown_overlay', 'unknown_beat', 'unknown_asset', 'unknown_region', 'unknown_param',
   'unknown_slot', 'wrong_technique_kind', 'technique_unavailable', 'slot_kind_mismatch', 'shot_too_short', 'not_consecutive', 'span_mismatch',
@@ -174,7 +175,7 @@ export function codeText(code) {
 const vi = (s) => (typeof s === 'string' && s.trim() && isVietnamese(s) && !ID_LOOKING.test(s) ? s.trim() : '');
 
 // ---------------------------------------------------------------- the model's quota is used up
-export const QUOTA_CODES = new Set(['rate_limit', 'agy_rate_limit', 'claude_rate_limit']);       // worker claudeprov: Claude Code's usage limit is a quota too
+export const QUOTA_CODES = new Set(['rate_limit', 'agy_rate_limit', 'claude_rate_limit', 'codex_rate_limit']);       // worker claudeprov: Claude Code's usage limit is a quota too (and Codex's, brief 4.5)
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 /** A moment from the server: a local time stamp "2026-11-18T14:20:00", an ISO string with a zone, or epoch seconds. null when unreadable. */
 export function parseMoment(v) {

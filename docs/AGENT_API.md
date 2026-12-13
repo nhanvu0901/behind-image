@@ -315,7 +315,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `accept_invalid` | after_fix | Send accept as "all" or as a list of change ids. |
 | `agent_job_running` | later | Another agent job of this project is running (the agent's choice of pictures, a prompt-box turn or a draft): wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again. |
 | `agent_unavailable` | after_fix | The agent cannot run on this machine: choose another agent (PUT /api/projects/{pid}/agent, GET /api/agents lists them). |
-| `agentic_role_needs_agy` | after_fix | Choose an agy or Claude Code model for this role (it works with files and tools). |
+| `agentic_role_needs_agy` | after_fix | Choose an agy, Claude Code or Codex model for this role (it works with files and tools). |
 | `agy_auth` | after_fix | Ask the owner to sign agy in once on the server, then call again. |
 | `agy_busy` | later | Another agent run is in progress: call again when it is finished. |
 | `agy_config` | no | The agy on this machine cannot be used (too old or not running): choose the other agent or use provider auto. |
@@ -379,6 +379,14 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `closing_no_view` | after_fix | Keep a view of the whole picture for the closing. |
 | `closing_too_long` | after_fix | Keep the close to at most 80 words and the last sentence to at most 25 words. Leave out recaps and new history. |
 | `closing_view_outro_marks` | after_fix | Hold the closing view through the outro with no new marks or text. |
+| `codex_auth` | after_fix | Codex is not signed in on the server: the owner must run `codex login` there, then call again. |
+| `codex_config` | no | Codex on this machine cannot be used (too old or not running): choose another agent. |
+| `codex_error` | later | Codex reported an error: call again; if it repeats choose another agent. |
+| `codex_missing` | no | Codex (the codex command) is not installed on the server: choose another agent (PUT /api/projects/{pid}/agent). |
+| `codex_model` | after_fix | Use a Codex model id of the form codex:<model>@<effort> that the account may use, or choose an agent. |
+| `codex_no_result` | later | Codex stopped without an answer: call again. |
+| `codex_rate_limit` | later | The Codex quota of the ChatGPT plan is used up: call again after `retry_after_seconds`, or choose another agent. |
+| `codex_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
 | `cold_open_bridge_length` | after_fix | Keep the bridge between 6 and 14 words. |
 | `cold_open_bridge_missing` | after_fix | Add one short bridge after the cold-open question. |
 | `cold_open_no_closing_question` | after_fix | Put an open question immediately before the bridge. |
@@ -1005,7 +1013,7 @@ For `X-ANN-01` overlays, `params.sub` is an optional smaller second line; leavin
 
 The title generation job stores its first three candidates as YouTube suggestions. The `title` object in the state answer contains `suggestions` (`title`, `why`, `kind`) and the optional `youtube_title` choice (`text`, `by`, `at`, `source`, `option`). `bti status <project>` and `bti run <project> --wait` print the suggestions when available. `title.choose` takes `base_rev` and either `option` (1–3) or `text` (up to 60 characters). This choice has no effect on the saved storyboard or export.
 
-`thumbnail.prompt` runs manually once the owner has chosen a YouTube title and the approved narration and named painting regions are available. It uses the `script.title` model and the prompt template. The job writes the validated text to the project, publishes it as `output/<key>/thumbnail_prompt.md` under the usual output ownership rules, and exposes the full text as `thumbnail_prompt` in the state answer. The export page can copy this text. A changed publishing title or narration invalidates the associated prompt. The automatic run does not start this job or wait for a publishing choice.
+`thumbnail.prompt` runs manually once the owner has chosen a YouTube title and the approved narration and named painting regions are available. It uses the `script.title` model and the prompt template. The job writes the validated text to the project, publishes it as `output/<key>/thumbnail_prompt.md` under the usual output ownership rules, and exposes the full text as `thumbnail_prompt` in the state answer. The words on the image are a headline of 3 to 6 words (at most 44 characters) and, when it adds a second fact, a kicker of 2 to 6 words (at most 40 characters); both are quoted exactly in the prompt, so the published file holds them, and the project's `thumbnail_prompt.json` keeps them as `headline` and `kicker` (empty when there is none). The export page can copy this text. A changed publishing title or narration invalidates the associated prompt. The automatic run does not start this job or wait for a publishing choice.
 
 
 ## 13. The ending card of a painting (`ending_card.generate`; worker endcard, 2026-12-03)

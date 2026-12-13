@@ -148,7 +148,7 @@ test('a script job that Claude Code failed shows its own sentence, with the time
 });
 test('the settings sentence no longer says only agy can run the deep work', () => {
   const t = describeHttp(422, { detail: "Role 'draft' requires an agent model", code: 'agentic_role_needs_agy' });
-  assert.match(t.text, /agy hoặc qua Claude Code/);
+  assert.match(t.text, /qua agy, qua Claude Code hoặc qua Codex/);
 });
 
 // followups item 2: "Claude Code is too old for this model" has its own code, claude_outdated: it says to update, never to pick another model, never "hết hạn mức"

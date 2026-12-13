@@ -181,7 +181,7 @@ test('with only one agent there is nothing to switch to; before the list arrives
 });
 
 test('which failures are a quota answer', () => {
-  assert.deepEqual([...QUOTA_CODES].sort(), ['agy_rate_limit', 'claude_rate_limit', 'rate_limit']);
+  assert.deepEqual([...QUOTA_CODES].sort(), ['agy_rate_limit', 'claude_rate_limit', 'codex_rate_limit', 'rate_limit']);
   assert.equal(isQuota({ error_kind: 'rate_limit' }), true);
   assert.equal(isQuota({ error_code: 'claude_rate_limit' }), true);
   assert.equal(isQuota({ error: 'agy_rate_limit' }), true);

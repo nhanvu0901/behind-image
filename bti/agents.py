@@ -179,7 +179,8 @@ def load_choices() -> Choices:
 # ------------------------------------------------------------------------------------------------ availability
 def model_availability(model: str, refresh: bool = False) -> dict:
     """{"available", "reason", "reason_code"} of one model id, from what the app already caches: the `agy models` list for `agy:`, the
-    Claude Code check (installed and signed in) for `claude:`. It never calls a model. `reason` is the owner's sentence."""
+    Claude Code check (installed and signed in) for `claude:`, the Codex check (the same) for `codex:`. It never calls a model.
+    `reason` is the owner's sentence."""
     from bti.script import models as M
     from bti.script.providers import claudecode
     yes = {"available": True, "reason": None, "reason_code": None}
@@ -196,6 +197,12 @@ def model_availability(model: str, refresh: bool = False) -> dict:
             if info.get("ok"):
                 return yes
             return {"available": False, "reason": info.get("message") or "Claude Code chưa dùng được trên máy chủ.", "reason_code": info.get("reason")}
+        from bti.script.providers import codex
+        if codex.is_codex_id(model):
+            info = M.codex_status(refresh)
+            if info.get("ok"):
+                return yes
+            return {"available": False, "reason": info.get("message") or "Codex chưa dùng được trên máy chủ.", "reason_code": info.get("reason")}
         if str(model).startswith("agy:"):
             M.agy_models(refresh)
             spec = M.resolve(model)

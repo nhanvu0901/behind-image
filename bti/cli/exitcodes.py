@@ -30,7 +30,7 @@ EXIT_CODES: list[tuple[int, str, str, str]] = [
 NAME_OF = {n: name for n, name, _, _ in EXIT_CODES}
 
 # Codes that always need a person, whatever the status or the retry word says.
-PERSON_CODES = frozenset({"gate_needs_human", "auto_needs_human", "spend_needs_human", "auto_not_enabled", "confirm_required", "agy_auth", "claude_auth",
+PERSON_CODES = frozenset({"gate_needs_human", "auto_needs_human", "spend_needs_human", "auto_not_enabled", "confirm_required", "agy_auth", "claude_auth", "codex_auth",
                           "claude_outdated", "real_models_off", "review_leftovers_need_owner"})
 STALE_CODES = frozenset({"stale", "stale_revision"})
 
@@ -38,7 +38,7 @@ STALE_CODES = frozenset({"stale", "stale_revision"})
 MAPPING: list[tuple[str, int]] = [
     ("any 2xx answer", DONE),
     ("status 401 or 403, or a `code` of `gate_needs_human`, `auto_needs_human`, `spend_needs_human`, `auto_not_enabled`, `confirm_required`, `agy_auth`, "
-     "`claude_auth`, `claude_outdated`, `real_models_off`, `review_leftovers_need_owner`", PERSON),
+     "`claude_auth`, `codex_auth`, `claude_outdated`, `real_models_off`, `review_leftovers_need_owner`", PERSON),
     ("a stale revision (`code` `stale` or `stale_revision`)", BUSY),
     ("`retry` is `later` (a job is busy, a service is not answering, a quota opens later), whatever the status", BUSY),
     ("any other answer with a status of 400 or more (`retry` is `after_fix` or `no`)", REFUSED),
