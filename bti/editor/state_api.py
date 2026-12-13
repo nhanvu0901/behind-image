@@ -64,7 +64,9 @@ NEEDS: dict[str, tuple[str, str]] = {
     "history_copy": ("There is no good copy of the storyboard in history/.", "Make a new draft: draft.start."),
     "audio_mix": ("The audio mix the storyboard names is missing.", "Call voice.generate."),
     "timing": ("timing.json is missing.", "Call voice.generate."),
-    "thumbnail_template": ("The thumbnail caption template is missing.", "Install skills/thumbnail/CAPTION.template.md."),
+    "thumbnail_prompt_template": ("The thumbnail prompt template is missing.", "Install skills/thumbnail/PROMPT.template.md."),
+    "youtube_title_needed": ("The owner has not chosen a YouTube title.", "Choose the title on the export page or use title.choose."),
+    "thumbnail_regions_needed": ("The main painting has no named regions.", "Add a named region on the picks page."),
     "no_running_job": ("A job of the same kind is already running for this project; for the agent's work (picks.auto, picks.edit, draft.start, draft.edit) any other agent job of the project counts: the agent's choice of pictures, a prompt-box turn or a draft run one at a time; the two prompt boxes (picks.edit, draft.edit) also wait while an automatic run goes on.",
                        "Wait for it (see `jobs`), or cancel it with the matching *.cancel action."),
     "agent_usable": ("The agent that would run cannot run on this machine (see `agent.reason`).", "Choose another agent: PUT /api/projects/{pid}/agent, GET /api/agents lists them."),
@@ -156,8 +158,6 @@ SPECS: list[Spec] = [
               "(the number, from 1, of a candidate of GET .../title) in a body of its own. Never stale afterwards. When the project has a storyboard the channel identity is applied again with the title "
               "in the same call: its revision changes and its approval stops standing (the answer says so). While the storyboard does not fit the voice (`storyboard_off_voice`) the title is stored all the same, "
               "the storyboard is left as it is and the answer says it takes the title when `storyboard.retime` has fitted it to the voice."),
-    Spec("title.choose", "export", "Chọn tựa YouTube", "PUT", P + "/title/choose",
-         when="Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched."),
     Spec("title.cancel", "script", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a title job of the project runs."),
     # musicstep: optional music accompanies the export, with no approval gate.
     Spec("music.auto", "export", "Chọn nhạc lại", "POST", P + "/music/auto", long_job=True, follow=LONGJOBS, role="music",
@@ -264,16 +264,13 @@ SPECS: list[Spec] = [
          cost=("machine_time", "about 25 minutes"),
          when="Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts."),
     Spec("export.cancel", "export", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While an export job of the project runs."),
-    Spec("thumbnail.make", "export", "Làm ảnh bìa", "POST", P + "/export/thumbnails/make",
-         cost=("machine_time", "a few seconds"), when="Once the export stands. Makes three headline layouts and two text-free extras. Uses the text-free versions when a headline is unavailable."),
-    Spec("thumbnail.caption", "export", "Viết chữ ảnh bìa", "POST", P + "/export/thumbnails/caption",
+    Spec("title.choose", "export", "Chọn tựa YouTube", "PUT", P + "/title/choose",
+         when="Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched."),
+    Spec("thumbnail.prompt", "export", "Viết prompt ảnh bìa", "POST", P + "/export/thumbnail-prompt",
          long_job=True, follow=LONGJOBS, role="script.title", cost=("model", "about one minute"),
-         when="Once the narration is approved and the caption template is available. One agent attempt. Rebuilds the thumbnails when the video has been exported."),
-    Spec("thumbnail.set_caption", "export", "Đặt chữ ảnh bìa", "PUT", P + "/export/thumbnails/caption",
-         when="Set a headline of three to six words and at most 34 characters without repeating content words from the video title. Optional key and break fields. Rebuilds the thumbnails after export."),
-    Spec("thumbnail.cancel", "export", "Dừng viết chữ ảnh bìa", "POST", "/api/longjobs/{job_id}/cancel",
-         when="While a thumbnail caption job is running."),
-    # ---- c6auto: the automatic run (bti/auto_run/): `step` is the step the project is at (the export is the last one, so this is its default)
+         when="After the owner chooses a YouTube title. Uses the approved narration and the main painting's named regions to write a text prompt."),
+    Spec("thumbnail.cancel", "export", "Dừng viết prompt ảnh bìa", "POST", "/api/longjobs/{job_id}/cancel",
+         when="While a thumbnail prompt job is running."),
     Spec("auto.run", "export", "Chạy tự động", "POST", P + "/auto/run", long_job=True, follow=LONGJOBS,
          cost=("machine_time", "the sum of what it may start from where the project stands"),
          when="Listed while automatic running is on for the project and no video is exported yet. Ready unless a job of the project runs (an automatic run included). "
@@ -308,9 +305,9 @@ BLOCKER_NEED = {"script": "narration_approved", "voice": "voice_done", "picks": 
 ACTIVE_JOB = ("queued", "waiting", "running")
 # what a running job of a kind blocks: the jobs kinds of one family run one at a time
 FAMILY = {"outline": "script", "narration": "script", "voice": "voice", "draft": "draft", "compose": "draft", "export": "export", "picks": "picks", "auto": "auto", "title": "title",      # titlestep: `title`
-          "ending_card": "script", "thumbnail_caption": "thumbnail_caption"}       # worker endcard
+          "ending_card": "script", "thumbnail_prompt": "thumbnail_prompt"}       # worker endcard
 CANCEL_ID = {"outline": "outline.cancel", "narration": "narration.cancel", "voice": "voice.cancel", "draft": "draft.cancel",
-             "export": "export.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel", "ending_card": "ending_card.cancel", "thumbnail_caption": "thumbnail.cancel"}
+             "export": "export.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel", "ending_card": "ending_card.cancel", "thumbnail_prompt": "thumbnail.cancel"}
 SCRIPT_JOB_KINDS = ("outline", "narration", "ending_card")
 
 
@@ -378,6 +375,7 @@ class Ctx:
         self.picks_agent_running = False                  # join2: the job of picks.auto runs (kind `picks`, meta.action `auto`): it holds the agent like a `draft` job does
         self.run_going = False                            # join2: an automatic run goes on (a job of kind `auto`): the request boxes are not started meanwhile
         self.output_root = None                           # outfolder: the app's output folder (None: this app has none)
+        self.youtube_title = None
         self.title_state, self.title_rev = "none", None   # titlestep: none | done | stale of the project's title, and the revision of title.json
         self.sb_title: str | None = None                  # titlestep: the video's title the saved storyboard already carries (`identity.video_title`), if any
         self.card: dict | None = None                     # worker endcard: `endcard.state_of` (None: the project is not made from a library painting)
@@ -414,7 +412,7 @@ class Ctx:
     def agent_busy(self, family: str) -> bool:
         """join2: may the agent's work of `family` (`draft` or `picks`) not start now? A job of the same family runs, or an agent job of the other
         family does: a prompt-box turn or a draft (kind `draft`) and the agent's choice of pictures (kind `picks`) run one at a time per project."""
-        return self.busy(family) or self.busy("draft") or self.picks_agent_running or self.busy("title") or self.busy("thumbnail_caption")
+        return self.busy(family) or self.busy("draft") or self.picks_agent_running or self.busy("title") or self.busy("thumbnail_prompt")
 
     # -- agent
     def agent(self, role: str) -> dict:
@@ -482,6 +480,7 @@ def _load_title(c: Ctx) -> None:
     from bti.title import store as tstore
     doc, problem = tstore.read(c.d)
     c.title_rev = tstore.revision(doc)
+    c.youtube_title = doc.get("youtube_title")
     c.title_state = tstore.state_of(doc, c.narration_rev)
     if problem:
         c.problem("document_corrupt", "script", "title.json cannot be read: " + problem[:160], fix="Set the title again with title.set (it writes a new file), or write it with title.generate.",
@@ -1290,27 +1289,23 @@ def b_export_start(c: Ctx):
     return E(list(dict.fromkeys(needs)), None, advances=c.work("export") != "done")
 
 
-def b_thumbnail_make(c: Ctx):
-    from bti.export.run import read_manifest
-    if c.work("export") == "done" and read_manifest(c.d):
-        return E([], {"actor": "cli:thumbnail"})
-    return None
-
-
-def b_thumbnail_caption(c: Ctx):
-    if not c.narration_ok:
+def b_thumbnail_prompt(c: Ctx):
+    if c.imported:
         return None
     from bti.thumbnail.job import ROLE, TEMPLATE
-    needs = ([] if TEMPLATE.is_file() else ["thumbnail_template"]) + _model_needs(c, ROLE)
-    if c.agent_busy("thumbnail_caption"):
+    from bti.thumbnail.store import regions_of
+    needs = []
+    if not c.youtube_title:
+        needs.append("youtube_title_needed")
+    if not c.narration_ok:
+        needs.append("narration_approved")
+    if not regions_of(c.picks):
+        needs.append("thumbnail_regions_needed")
+    if not TEMPLATE.is_file():
+        needs.append("thumbnail_prompt_template")
+    if c.run_going or c.agent_busy("thumbnail_prompt"):
         needs.append("no_running_job")
-    return E(needs, {"actor": c.actor(ROLE)})
-
-
-def b_thumbnail_set_caption(c: Ctx):
-    if c.narration_ok or c.work("export") == "done":
-        return E(fill=["text"], template={"text": None, "key": None, "break": None, "actor": "cli:thumbnail"})
-    return None
+    return E(needs + _model_needs(c, ROLE), {"actor": c.actor(ROLE)})
 
 
 def b_export_accept_leftovers(c: Ctx):
@@ -1472,7 +1467,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "storyboard.put": b_storyboard_put, "storyboard.ops": b_storyboard_ops, "changes.list": b_changes_list, "changes.undo": b_changes_undo,
     "draft.edit": b_draft_edit, "identity.set": b_identity_set,
     "music.auto": b_music_auto, "music.set": b_music_set, "music.clear": b_music_clear,
-    "thumbnail.make": b_thumbnail_make, "thumbnail.caption": b_thumbnail_caption, "thumbnail.set_caption": b_thumbnail_set_caption,
+    "thumbnail.prompt": b_thumbnail_prompt,
     "export.start": b_export_start, "export.accept_leftovers": b_export_accept_leftovers, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
 }
 CANCELS = set(CANCEL_ID.values())
@@ -1602,9 +1597,6 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     answer = {"project": pid, "pipeline": c.pipeline, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
               "next_actions": build_actions(c), "jobs": jobs, "problems": problems,
               "auto": auto_mod.public(c.auto), "approvals": _try(lambda: approvals_of(c), {g: None for g in auto_mod.GATES})}      # c5cli
-    if any(a["id"] == "thumbnail.make" for a in answer["next_actions"]):
-        from bti.thumbnail.caption import has_caption
-        answer["thumbnail"] = {"caption": _try(lambda: has_caption(d), False)}
     # screenaudit: informational only; never affects readiness or approvals.
     from bti.scorecard.build import load_scorecard
     scorecard = _try(lambda: load_scorecard(d), None)
@@ -1624,6 +1616,8 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     if not c.imported:                                               # titlestep: the video's title (state none | done | stale, the text, who chose it, how many candidates)
         from bti.title import view as title_view
         answer["title"] = title_view.summary(d)
+        from bti.thumbnail.store import current as current_prompt
+        answer["thumbnail_prompt"] = current_prompt(d, c.youtube_title, c.narration_rev) if c.narration_ok else None
     if c.src_stale["outline"] or c.src_stale["narration"]:           # worker srcrefresh: documents written from the book text before the last sources.refresh
         which = [k for k in ("outline", "narration") if c.src_stale[k]]
         vi = " và ".join({"outline": "dàn ý", "narration": "lời dẫn"}[k] for k in which)

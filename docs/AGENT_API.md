@@ -177,7 +177,6 @@ loop:
 | `narration.cancel` | script | `POST /api/jobs/{job_id}/cancel` |  |  |  |  | While a narration job of the project runs. |
 | `title.generate` | script | `POST /api/projects/{pid}/title/generate` |  | yes | script.title | model: about 1 minute | A project made from a book. Needs the approved narration, no other agent job running on the project (the pictures agent, a prompt-box turn, a draft, a title job) and a usable agent. An agent reads the narration and writes the title by the skill; the first of its candidates becomes the title in use (the storyboard, the export's description and the output folder use it). Advances while the title is not written (`none`) or the narration changed after it was written (`stale`) and the project has no storyboard yet (a title written later changes the storyboard and so its approval: that is for the owner to ask); a title a person or an operator set is never stale and is replaced only by this call made by hand. The automatic run takes it by itself (nobody approves a title), before the voice. Optional body field `note` (text, at most 600 characters, `--set note=...`): the owner's wish for this title in their words. |
 | `title.set` | script | `PUT /api/projects/{pid}/title` |  |  |  |  | A project made from a book. Always ready; the caller supplies `text` (`--set text=...`: one line of at most 60 characters; the banned phrases are not looked for), or sends `option` (the number, from 1, of a candidate of GET .../title) in a body of its own. Never stale afterwards. When the project has a storyboard the channel identity is applied again with the title in the same call: its revision changes and its approval stops standing (the answer says so). While the storyboard does not fit the voice (`storyboard_off_voice`) the title is stored all the same, the storyboard is left as it is and the answer says it takes the title when `storyboard.retime` has fitted it to the voice. |
-| `title.choose` | export | `PUT /api/projects/{pid}/title/choose` |  |  |  |  | Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched. |
 | `title.cancel` | script | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a title job of the project runs. |
 | `music.auto` | export | `POST /api/projects/{pid}/music/auto` |  | yes | music | model: about 1 minute | Once the storyboard and timing exist and the music library is nonempty. An agent chooses and places recordings; this is not a gate. |
 | `music.set` | export | `PUT /api/projects/{pid}/music` |  |  |  |  | Once the storyboard and timing exist. The caller supplies music and base_rev. |
@@ -219,20 +218,15 @@ loop:
 | `export.accept_leftovers` | export | `POST /api/projects/{pid}/export/accept-leftovers` | yes |  |  |  | While the visual review is missing or has remaining findings for this storyboard revision. Advances once the export step is open. |
 | `export.start` | export | `POST /api/projects/{pid}/export/start` |  | yes |  | machine_time: about 25 minutes | Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts. |
 | `export.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an export job of the project runs. |
-| `thumbnail.make` | export | `POST /api/projects/{pid}/export/thumbnails/make` |  |  |  | machine_time: a few seconds | Once the export stands. Makes three headline layouts and two text-free extras. Uses the text-free versions when a headline is unavailable. |
-| `thumbnail.caption` | export | `POST /api/projects/{pid}/export/thumbnails/caption` |  | yes | script.title | model: about one minute | Once the narration is approved and the caption template is available. One agent attempt. Rebuilds the thumbnails when the video has been exported. |
-| `thumbnail.set_caption` | export | `PUT /api/projects/{pid}/export/thumbnails/caption` |  |  |  |  | Set a headline of three to six words and at most 34 characters without repeating content words from the video title. Optional key and break fields. Rebuilds the thumbnails after export. |
-| `thumbnail.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a thumbnail caption job is running. |
+| `title.choose` | export | `PUT /api/projects/{pid}/title/choose` |  |  |  |  | Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched. |
+| `thumbnail.prompt` | export | `POST /api/projects/{pid}/export/thumbnail-prompt` |  | yes | script.title | model: about one minute | After the owner chooses a YouTube title. Uses the approved narration and the main painting's named regions to write a text prompt. |
+| `thumbnail.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a thumbnail prompt job is running. |
 | `auto.run` | export | `POST /api/projects/{pid}/auto/run` |  | yes |  | machine_time: the sum of what it may start from where the project stands | Listed while automatic running is on for the project and no video is exported yet. Ready unless a job of the project runs (an automatic run included). Takes `until` (a step id) and `max_steps`; walks the project forward with the first allowed advancing action of this answer, until it is exported, or stops with a reason (see docs/AGENT_API.md, "Chạy tự động"). `cost` is the sum of what it may start: only the kinds the owner allowed. |
 | `auto.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an automatic run of the project goes on. |
 | `output.build` | export | `POST /api/projects/{pid}/output/build` |  |  |  |  | Listed when the app has an output folder (`output/<artwork key>/`) and the project is not a reference project. Always ready: fills (or refills) the folder from the project as it stands (the video, the readable documents, the log, the index); the body `{"clean": true}` also removes the working folder's caches when the export stands. A project of the same painting as the folder's last project takes it over. |
 | `scorecard.make` | export | `POST /api/projects/{pid}/scorecard/make` |  |  |  | machine_time: a few seconds | Once the project has a readable storyboard and timing.json. Computes the quality scorecard, contact sheets and render record into scorecard/ and output/<key>/7_quality/; never gates anything. |
 | `visual.edit` | edit | `POST /api/projects/{pid}/visual/edit` |  | yes | picks | model: several minutes and picture search | A visual script exists. Call explicitly with an instruction and moment, line or whole-script scope. An agent can run it with model spending allowed and `--yes-cost`. The edit uses the owner's web-search switch and one cap per job. |
 <!-- END GENERATED: actions -->
-
-The `accent` thumbnail layout emphasizes the key word by size only. The line
-containing the key is larger, and both headline lines use the same ink. The
-rendered variant in `thumbnails.json` records `"accent": {"reason": "size_only"}`.
 
 ## 3. The words of `needs`
 
@@ -265,7 +259,9 @@ rendered variant in `thumbnails.json` records `"accent": {"reason": "size_only"}
 | `history_copy` | There is no good copy of the storyboard in history/. | Make a new draft: draft.start. |
 | `audio_mix` | The audio mix the storyboard names is missing. | Call voice.generate. |
 | `timing` | timing.json is missing. | Call voice.generate. |
-| `thumbnail_template` | The thumbnail caption template is missing. | Install skills/thumbnail/CAPTION.template.md. |
+| `thumbnail_prompt_template` | The thumbnail prompt template is missing. | Install skills/thumbnail/PROMPT.template.md. |
+| `youtube_title_needed` | The owner has not chosen a YouTube title. | Choose the title on the export page or use title.choose. |
+| `thumbnail_regions_needed` | The main painting has no named regions. | Add a named region on the picks page. |
 | `no_running_job` | A job of the same kind is already running for this project; for the agent's work (picks.auto, picks.edit, draft.start, draft.edit) any other agent job of the project counts: the agent's choice of pictures, a prompt-box turn or a draft run one at a time; the two prompt boxes (picks.edit, draft.edit) also wait while an automatic run goes on. | Wait for it (see `jobs`), or cancel it with the matching *.cancel action. |
 | `agent_usable` | The agent that would run cannot run on this machine (see `agent.reason`). | Choose another agent: PUT /api/projects/{pid}/agent, GET /api/agents lists them. |
 | `suggest_enabled` | Picture suggestions are switched off on this machine. | Use picks.search instead. |
@@ -365,12 +361,6 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `busy` | later | A job of this kind is already running for the project: wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again. |
 | `cancelled` | later | The job was cancelled: start it again to continue; finished parts are kept. |
 | `cannot` | no | The project lacks what this request needs (for example a new painting, or a change of narration or voice): do that step first. |
-| `caption_invalid` | after_fix | Use the caption response format in the task or enter one line with thumbnail.set_caption. |
-| `caption_length` | after_fix | Use three to six words with at most 34 characters. |
-| `caption_line_unknown` | after_fix | Cite the IDs of the narration lines that support the caption. |
-| `caption_no_output` | later | Call thumbnail.caption again or enter a caption with thumbnail.set_caption. |
-| `caption_template_missing` | after_fix | Install the caption template or use thumbnail.set_caption to enter words by hand. |
-| `caption_title_overlap` | after_fix | Choose headline content words that do not appear in the video title, including singular and plural forms. |
 | `chapter_not_in_outline` | after_fix | Drop the chapter that is not in the outline (POST /api/projects/{pid}/narration/ops with drop_chapter) or regenerate the narration for the approved outline. |
 | `claude_api_key_missing` | after_fix | Ask the owner to put ANTHROPIC_API_KEY in the server .env file, then call again. |
 | `claude_auth` | after_fix | Claude Code is not signed in on the server: the owner must run `claude auth login` there, then call again. |
@@ -421,7 +411,6 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `ending_too_long` | after_fix | Keep the answer and close together to 90 to 140 words. |
 | `escalate` | after_fix | This request needs a closer look at the picture, more than the chosen scope or a picture the project does not have: on step 5 call again with mode deep, on step 4 search for the picture by hand. |
 | `export_file_not_found` | no | Use a file name listed by GET /api/projects/{pid}/export (`files`). |
-| `export_not_done` | after_fix | Finish the video export before calling thumbnail.make. |
 | `fact_on_do_not_use_all` | after_fix | Find a permitted source for the fact or remove the fact from the chapter. |
 | `fact_untold` | after_fix | Tell the listed fact in a beat of that chapter that cites it (the thing with what it is or meant), or remove it from the chapter's FACTS. |
 | `file_too_large` | after_fix | Send a file of a supported kind (jpg, jpeg, png, webp, mp4, webm, mov or m4v) of at most 80 MB. |
@@ -631,7 +620,10 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `technique_unavailable` | after_fix | Use a technique the engine can draw (engine.available is true in the registry). |
 | `template_missing` | no | The draft task template is missing from this installation: restore skills/storyboard_draft/TASK.template.md. |
 | `thumbnail_failed` | no | No thumbnail can be made of this file: use the file itself. |
-| `thumbnail_file_not_found` | after_fix | Read the thumbnail manifest and request a file it lists. |
+| `thumbnail_prompt_invalid` | after_fix | Follow the thumbnail prompt response format and run the workspace check. |
+| `thumbnail_prompt_no_output` | later | Call thumbnail.prompt again. |
+| `thumbnail_prompt_template_missing` | after_fix | Install skills/thumbnail/PROMPT.template.md. |
+| `thumbnail_regions_needed` | after_fix | Add a named region to the main painting on the picks page. |
 | `tighten_nothing_to_do` | no | Every region on the main painting is already tight (or there are no regions to tighten). |
 | `timing_corrupt` | after_fix | Make the voice again (POST /api/projects/{pid}/voice/generate): timing.json cannot be read. |
 | `timing_missing` | after_fix | Make the voice first (POST /api/projects/{pid}/voice/generate): timing.json is missing. |
@@ -703,6 +695,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `workspace_invalid` | after_fix | The draft workspace is damaged: run the draft again. |
 | `wrong_technique_kind` | after_fix | Use a technique of the kind that fits: base or card for a shot, overlay for an overlay. |
 | `youcom_key_missing` | no | The You.com key is not set on this machine: use the free sources, or paste a YouTube link. |
+| `youtube_title_needed` | after_fix | Choose the YouTube title on the export page or with title.choose. |
 <!-- END GENERATED: codes -->
 
 ## 6. The operations routes
@@ -1007,6 +1000,13 @@ measurements after up to five encodes. Each retry increases limiter margin by
 the measured overshoot plus 0.3 dB.
 
 For `X-ANN-01` overlays, `params.sub` is an optional smaller second line; leaving it empty retains the original strip. Names and any uncertainty must follow the narration, and picture metadata must follow the record.
+
+### YouTube title and thumbnail prompt
+
+The title generation job stores its first three candidates as YouTube suggestions. The `title` object in the state answer contains `suggestions` (`title`, `why`, `kind`) and the optional `youtube_title` choice (`text`, `by`, `at`, `source`, `option`). `bti status` and `bti run --wait` print the suggestions when available. `title.choose` takes `base_rev` and either `option` (1–3) or `text` (up to 60 characters). This choice has no effect on the saved storyboard or export.
+
+`thumbnail.prompt` runs manually once the owner has chosen a YouTube title and the approved narration and named painting regions are available. It uses the `script.title` model and the prompt template. The job writes the validated text to the project, publishes it as `output/<key>/thumbnail_prompt.md` under the usual output ownership rules, and exposes the full text as `thumbnail_prompt` in the state answer. The export page can copy this text. A changed publishing title or narration invalidates the associated prompt. The automatic run does not start this job or wait for a publishing choice.
+
 
 ## 13. The ending card of a painting (`ending_card.generate`; worker endcard, 2026-12-03)
 

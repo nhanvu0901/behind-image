@@ -665,6 +665,9 @@ Tab *Hình*: tìm trên Wikimedia Commons hoặc The Met. Nguồn và giấy ph�
 
 ## 8. Bước 6: Xuất video
 
+Khung **Tựa YouTube** cho bạn chọn một trong ba tựa agent đề xuất hoặc nhập tựa riêng. Lựa chọn này chỉ dùng khi đăng. Sau khi chọn, bấm **Viết prompt** rồi **Chép prompt** để dán vào ChatGPT cùng ảnh chụp bức tranh.
+
+
 **Xuất video** là bước cuối: máy dựng bản video hoàn chỉnh từ storyboard đã duyệt và giọng đọc.
 
 1. Vào bước **Xuất video**. Nếu trang báo "Chưa xuất được", làm theo nút bên dưới (thường là duyệt storyboard ở bước Dựng hình, hoặc làm xong Giọng đọc).

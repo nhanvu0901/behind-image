@@ -445,7 +445,7 @@ class LongJobManager:
         job = _Job("compose", pid, project_dir, [], {}, self._persist)
         with self._lock:
             busy = next((j for j in self._jobs.values() if j.pid == pid and j.state in ACTIVE and
-                         (j.kind in ("draft", "title", "compose", "thumbnail_caption") or (j.kind == "auto" and not run_ok) or
+                         (j.kind in ("draft", "title", "compose", "thumbnail_prompt") or (j.kind == "auto" and not run_ok) or
                           (j.kind == "picks" and (j.meta.get("action") in ("auto", "tighten", "main_auto") or
                                                    j.meta.get("visual_action") == "edit")))), None)
             if busy:
@@ -481,7 +481,7 @@ class LongJobManager:
                 raise Busy(busy.public())
             # wireup: reserve the shared agent slot atomically across job kinds.
             def agent_job(kind, meta):
-                return kind in ("draft", "title", "compose", "thumbnail_caption") or (kind == "picks" and
+                return kind in ("draft", "title", "compose", "thumbnail_prompt") or (kind == "picks" and
                     (meta.get("action") in ("auto", "tighten", "main_auto") or meta.get("visual_action") == "edit"))
             if agent_job(kind, job.meta):
                 busy = next((j for j in self._jobs.values() if j.pid == pid and j.state in ACTIVE

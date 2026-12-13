@@ -34,6 +34,7 @@ STAGE_OF = {"new": "selected", "outline_waiting": "selected", "narration_approve
             "exported": "rendered"}
 GATES = {"outline.approve", "narration.approve", "picks.approve", "storyboard.approve"}
 OPS_ACTIONS = ("picks.ops", "storyboard.ops")
+PUBLISHING_ACTIONS = {"title.choose", "thumbnail.prompt"}
 ACTION_KEYS = {"id", "step", "label", "method", "path", "body", "ready", "needs", "gate", "auto_ok", "long_job", "uses_model", "agent",
                "cost", "advances"}
 
@@ -74,7 +75,8 @@ def at(client, monkeypatch):
 @pytest.mark.parametrize("stage", STAGES)
 def test_the_exact_action_ids_at_each_stage(at, stage):
     c, pid, st = at(stage)
-    assert [aid for aid in ids(st) if not aid.startswith("thumbnail.")] == EXPECTED[stage], repr(ids(st))
+    assert [aid for aid in ids(st) if aid not in PUBLISHING_ACTIONS] == EXPECTED[stage], repr(ids(st))
+    assert PUBLISHING_ACTIONS <= set(ids(st))
     assert st["project"] == pid and st["stage"] == STAGE_OF[stage]
 
 
@@ -550,7 +552,7 @@ def test_the_exact_visual_action_ids_at_each_stage(at, stage, monkeypatch):
         assert not a["ready"] and "review_leftovers_accepted" in a["needs"]
         rows.remove("export.start")
         expected[stage].remove("export.start")
-    assert [aid for aid in rows if not aid.startswith("thumbnail.")] == expected[stage]
+    assert [aid for aid in rows if aid not in PUBLISHING_ACTIONS] == expected[stage]
 
 
 def test_auto_picks_gate_leaves_compose_as_the_next_run_action(at, monkeypatch):

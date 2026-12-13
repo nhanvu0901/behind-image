@@ -32,8 +32,8 @@ person want the answer by naming, in words anyone can picture, the most surprisi
 |---|---|---|---|---|---|
 | `title.generate` | script | Viết tựa video |  | model: about 1 minute | yes |
 | `title.set` | script | Đặt tựa video |  |  |  |
-| `title.choose` | export | Chọn tựa YouTube |  |  |  |
 | `title.cancel` | script | Dừng |  |  |  |
+| `title.choose` | export | Chọn tựa YouTube |  |  |  |
 <!-- END GENERATED: actions -->
 
 `title.generate` takes an optional `note` (`--set note="..."`, at most 600 characters): the owner's wish for this title in their own words ("make it about the mirror, not the ring"). The agent sees it at the top of its task. Do not put
@@ -100,7 +100,7 @@ Taken from the task the agent reads (`skills/title/TASK.template.md`, which is a
   accepted (two concrete things that contradict each other, true to the narration, the video's own answer in one line).
 - The reasons (`why`) are Vietnamese, one short sentence each: the owner reads them on the page.
 
-You do not write titles yourself unless the owner dictates one: you start the job, read the candidates, and tell the owner the first choice and the others. The owner picks on the page, or tells you which one to set with `title.set`.
+You do not write titles yourself unless the owner dictates one: you start the job, read the candidates, and tell the owner the first choice and the others. Use `title.set` when the owner wants to change the title inside the video.
 
 ## The refusals you will meet
 

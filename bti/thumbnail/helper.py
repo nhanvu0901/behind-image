@@ -1,48 +1,89 @@
-"""Validate the caption agent's output within its work folder."""
+"""Validate the thumbnail prompt JSON in the agent's work folder."""
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 from bti.picks.auto.shapes import read_json_file
+from bti.title.check import VIETNAMESE, _is_emoji, content_words
 
-from .caption import CaptionError, headline_fields
-from .inputs import document
+OUT_FILE = "out/thumbnail_prompt.json"
+MIN_WORDS, MAX_WORDS, MAX_CHARS = 2, 3, 34
+PROMPT_MIN_WORDS, PROMPT_MAX_WORDS = 90, 220
+WORD = re.compile(r"[^\W_]+(?:['’\-][^\W_]+)*")
+BAIT = re.compile(r"\b(?:shocking|secret|hidden truth|you won['’]t believe|explained)\b", re.I)
+TEXT_FIELDS = ("detail", "detail_words", "headline", "key", "prompt", "why")
 
-OUT_FILE = "out/caption.json"
+
+class PromptError(ValueError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
-def check_answer(answer, lines, title):
-    if not isinstance(answer, dict) or not isinstance(answer.get("text"), str):
-        raise CaptionError("caption_invalid", "out/caption.json must contain a text field.")
+def check_answer(answer, lines: dict, thumbnail: dict) -> dict:
+    def invalid(message):
+        return PromptError("thumbnail_prompt_invalid", message)
+
+    if not isinstance(answer, dict) or any(not isinstance(answer.get(k), str) for k in TEXT_FIELDS):
+        raise invalid("Supply detail, detail_words, headline, key, prompt and why as text.")
+    clean = {k: answer[k].strip() for k in TEXT_FIELDS}
+    if clean["detail"] not in {r["name"] for r in thumbnail["regions"]} or not clean["detail_words"]:
+        raise invalid("Use a named region from inputs/thumbnail.json and describe its location.")
+    if not VIETNAMESE.search(clean["why"]):
+        raise invalid("Give the reason in Vietnamese.")
     citations = answer.get("lines")
     if not isinstance(citations, list) or any(not isinstance(line, str) or line not in lines for line in citations):
-        raise CaptionError("caption_line_unknown", "Use only line IDs from inputs/narration.json.")
-    why = answer.get("why")
-    candidates = answer.get("candidates")
-    if (not isinstance(why, str) or not why.strip() or not isinstance(candidates, list)
-            or any(not isinstance(c, dict) or not isinstance(c.get("text"), str) or not isinstance(c.get("struck"), str) for c in candidates)):
-        raise CaptionError("caption_invalid", "Supply why and candidates in the requested format.")
-    if answer["text"] == "":
-        return {"text": ""}
-    if not citations:
-        raise CaptionError("caption_line_unknown", "Cite the narration lines that support these words.")
-    if answer.get("key") is None or answer.get("break") is None:
-        raise CaptionError("caption_invalid", "Supply the key and break for a nonempty headline.")
-    return headline_fields(answer["text"], title, key=answer["key"], line_break=answer["break"])
+        raise invalid("Use only line IDs from inputs/narration.json.")
+
+    headline, key, prompt = clean["headline"], clean["key"], clean["prompt"]
+    if headline:
+        if not citations:
+            raise invalid("Cite the narration lines that support the headline.")
+        tokens = [w.casefold() for w in WORD.findall(headline)]
+        if (len(headline.splitlines()) != 1 or len(headline) > MAX_CHARS
+                or not MIN_WORDS <= len(tokens) <= MAX_WORDS):
+            raise invalid(f"Use one line with {MIN_WORDS} to {MAX_WORDS} words and at most {MAX_CHARS} characters.")
+        if BAIT.search(headline) or "!" in headline or any(_is_emoji(ch) for ch in headline):
+            raise invalid("Use a headline without bait, exclamation marks or emoji.")
+        if (content_words(headline) & content_words(thumbnail["youtube_title"])
+                or set(re.findall(r"\d+", headline)) & set(re.findall(r"\d+", thumbnail["youtube_title"]))):
+            raise invalid("Use headline content words that do not appear in the chosen YouTube title.")
+        if key.casefold() not in tokens:
+            raise invalid("Make key one word of the headline.")
+        cited = " ".join(lines[line] for line in citations)
+        if set(re.findall(r"\d+", headline)) - set(re.findall(r"\d+", cited)):
+            raise invalid("Use only numbers supported by the cited narration lines.")
+        if not any(f"{left}{headline}{right}" in prompt for left, right in (('"', '"'), ('“', '”'))):
+            raise invalid("Quote the headline exactly in the prompt.")
+    elif key:
+        raise invalid("Leave key empty when there is no headline.")
+
+    if " ".join(clean["detail_words"].casefold().split()) not in " ".join(prompt.casefold().split()):
+        raise invalid("Describe the chosen detail in the prompt using detail_words.")
+    if not PROMPT_MIN_WORDS <= len(prompt.split()) <= PROMPT_MAX_WORDS:
+        raise invalid(f"Use {PROMPT_MIN_WORDS} to {PROMPT_MAX_WORDS} words for the prompt.")
+    if not re.search(r"\battach\b", prompt.splitlines()[0], re.I):
+        raise invalid("Ask the owner to attach a photograph on the first line.")
+    if not re.search(r"\b1280\s*[x×]\s*720\b", prompt, re.I) or not re.search(r"\b16\s*:\s*9\b", prompt):
+        raise invalid("Specify 1280 x 720 pixels and a 16:9 aspect ratio.")
+    return {**clean, "lines": citations}
 
 
-def run_check(root):
-    place = Path(root)
-    answer, problem = read_json_file(place / OUT_FILE, OUT_FILE)
+def run_check(root: Path) -> dict:
+    answer, problem = read_json_file(root / OUT_FILE, OUT_FILE)
     if problem:
-        raise CaptionError("caption_no_output", problem)
-    narr = document(place / "inputs" / "narration.json")
-    thumb = document(place / "inputs" / "thumbnail.json")
-    if not narr.get("chapters") or "video_title" not in thumb:
-        raise CaptionError("caption_invalid", "The caption workspace inputs are missing.")
-    lines = {b["id"]: b["text"] for c in narr["chapters"] for b in c["lines"]}
-    return {**check_answer(answer, lines, thumb["video_title"]), "why": answer["why"]}
+        raise PromptError("thumbnail_prompt_no_output", problem)
+    narr, problem = read_json_file(root / "inputs" / "narration.json", "inputs/narration.json")
+    thumb, thumb_problem = read_json_file(root / "inputs" / "thumbnail.json", "inputs/thumbnail.json")
+    if problem or thumb_problem:
+        raise PromptError("thumbnail_prompt_invalid", problem or thumb_problem)
+    try:
+        lines = {b["id"]: b["text"] for c in narr["chapters"] for b in c["lines"]}
+        return check_answer(answer, lines, thumb)
+    except (KeyError, TypeError) as exc:
+        raise PromptError("thumbnail_prompt_invalid", "The workspace inputs have the wrong shape.") from exc
 
 
 def main(argv=None):
@@ -51,7 +92,7 @@ def main(argv=None):
     parser.parse_args(argv)
     try:
         run_check(Path.cwd())
-    except CaptionError as exc:
+    except PromptError as exc:
         print(f"ERROR {exc}\n1 error(s)")
         return 1
     print("0 error(s)")

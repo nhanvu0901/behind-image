@@ -166,6 +166,7 @@ def _contents(st: dict) -> list[str]:
 
     v = st.get("video") or {}
     add("`%s`: video đã xuất, %s, %s." % (FINAL_VIDEO, words.minutes(v.get("seconds")), words.size(v.get("size_bytes"))), "export")
+    add("`thumbnail_prompt.md`: prompt tạo ảnh bìa cho tựa YouTube đã chọn.", "thumbnail_prompt")
     s = parts.get("sources") or {}
     add("`%s/`: nguồn sách (%d tệp), danh sách nguồn `sources.md`, hồ sơ `dossier.json`." % (PARTS["sources"], len(s.get("files") or [])), "sources")
     o, n = parts.get("outline") or {}, parts.get("narration") or {}

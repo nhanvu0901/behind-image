@@ -240,3 +240,16 @@ def test_review_history_is_restored_when_output_history_is_lost(proj):
     history.unlink()
     sync(proj, 'rebuild', explicit=True)
     assert len(history.read_text(encoding='utf-8').splitlines()) == 2
+
+
+def test_existing_thumbnail_files_survive_folder_takeover(proj, tmp_path):
+    proj.create()
+    sync(proj)
+    thumbnail = proj.out / proj.key / "thumbnails" / "whole.jpg"
+    thumbnail.parent.mkdir()
+    thumbnail.write_bytes(b"old thumbnail")
+
+    other = Project(tmp_path, pid="second-project", created="2026-12-13T00:00:00-0800").create()
+    result = sync(other, explicit=True)
+    assert result["takeover"]
+    assert thumbnail.read_bytes() == b"old thumbnail"

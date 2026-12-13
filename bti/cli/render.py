@@ -197,6 +197,9 @@ def status_text(st: dict) -> list[str]:
     if tl:
         out.append(tl)
         out.extend(youtube_title_lines(st["title"]))
+    if prompt := st.get("thumbnail_prompt"):
+        out.append("thumbnail prompt:")
+        out.extend("  " + line for line in prompt.splitlines())
     cl = card_line(st)                                  # worker endcard
     if cl:
         out.append(cl)
