@@ -5,6 +5,8 @@ Contract: docs/design/2026-11-18-agent-choice.md.
                                  tests offer a mock agent there). `load_choices()` reads and validates it.
     projects/<pid>/agent.json    the project's choice: {"schema": "bti.agent/1", "agent": id | null, "steps": {step: id}}, written atomically,
                                  with a revision (sha1 of the canonical JSON, the way the script and picks documents compute theirs).
+                                 Brief 7: the same document holds `narration_versions` (1 or 2; the key is written only when it is 2,
+                                 so a project that never switched the option on keeps the document and the revision it had).
     run/settings.json            `agent`: the machine's default; `agent_all_steps`: whether it overrides step defaults.
 
 `model_for_project(project_dir, role)` is the ONE function that decides the model of a call of steps 2 to 5, first that applies:
@@ -48,9 +50,10 @@ BUILTIN = {
         {"id": "opus", "label": "Opus 5.5 High", "model": "claude:claude-opus-5-5@high"},
     ],
     "steps": {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"], "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
-              "ending_card": ["ending_card"]},
+              "ending_card": ["ending_card"], "narration_judge": ["narration_judge"]},
 }
 STEP_FALLBACK = {"review": "picks"}
+NARRATION_VERSIONS = (1, 2)       # brief 7: how many full narrations `narration.generate` writes (2: a judge picks one of them)
 
 
 class AgentError(Exception):
@@ -255,7 +258,16 @@ def normalize(raw: Any) -> dict:
         st = raw.get("steps")
         if isinstance(st, dict):
             doc["steps"] = {k: v for k, v in st.items() if isinstance(k, str) and k and isinstance(v, str) and v}
+        if raw.get("narration_versions") == 2 and not isinstance(raw.get("narration_versions"), bool):      # brief 7: only 2 is stored (1 is the absent key)
+            doc["narration_versions"] = 2
     return doc
+
+
+def narration_versions(project_dir: Path | str | None) -> int:
+    """Brief 7: how many full narrations `narration.generate` writes for this project: 2 when the owner switched the option on
+    (`narration_versions` of the project's agent.json), else 1. A missing or damaged file is 1."""
+    doc, _ = read_project(project_dir)
+    return 2 if doc.get("narration_versions") == 2 else 1
 
 
 def revision(doc: dict) -> str:
@@ -378,13 +390,13 @@ def _warnings(doc: dict, machine: str | None, ch: Choices, problem: str | None) 
 
 
 def project_view(project_dir: Path | str) -> dict:
-    """GET /api/projects/{pid}/agent: {rev, agent, steps, effective: {step: {id, label, model, source}}, warnings}."""
+    """GET /api/projects/{pid}/agent: {rev, agent, steps, narration_versions, effective: {step: {id, label, model, source}}, warnings}."""
     ch = load_choices()
     doc, problem = read_project(project_dir)
     machine, all_steps = S.get_machine_agent_settings()
     effective = {step: _resolve(doc, machine, all_steps, ch, roles[0], None).public() for step, roles in ch.steps.items()}
-    return {"rev": revision(doc), "agent": doc["agent"], "steps": doc["steps"], "effective": effective,
-            "warnings": _warnings(doc, machine, ch, problem)}
+    return {"rev": revision(doc), "agent": doc["agent"], "steps": doc["steps"], "narration_versions": 2 if doc.get("narration_versions") == 2 else 1,
+            "effective": effective, "warnings": _warnings(doc, machine, ch, problem)}
 
 
 _ABSENT = object()
@@ -399,14 +411,18 @@ def _quarantine(path: Path) -> None:
 
 
 def update_project(project_dir: Path | str, changes: dict, base_rev: Any) -> dict:
-    """PUT /api/projects/{pid}/agent: `changes` holds `agent` and/or `steps` (a key present with null clears that choice, `steps: null`
-    clears every step choice, a key left out stays). 422 `unknown_agent` / `unknown_step` / `invalid_payload`, 409 `stale` when `base_rev`
-    is not the revision of the saved document (nothing is written). Answers like `project_view`."""
+    """PUT /api/projects/{pid}/agent: `changes` holds `agent`, `steps` and/or `narration_versions` (a key present with null clears that
+    choice, `steps: null` clears every step choice, `narration_versions: null` is 1 again, a key left out stays). 422 `unknown_agent` /
+    `unknown_step` / `invalid_payload` (`narration_versions` is 1 or 2, nothing else), 409 `stale` when `base_rev` is not the revision of
+    the saved document (nothing is written). Answers like `project_view`."""
     ch = load_choices()
     if not isinstance(base_rev, str) or not base_rev:
         raise AgentError("invalid_payload", "base_rev (string) is required")
     agent = changes.get("agent", _ABSENT)
     steps = changes.get("steps", _ABSENT)
+    versions = changes.get("narration_versions", _ABSENT)
+    if versions is not _ABSENT and versions is not None and (isinstance(versions, bool) or versions not in NARRATION_VERSIONS):
+        raise AgentError("invalid_payload", "narration_versions must be 1 or 2 (got %r)" % (str(versions)[:40],), 422, allowed=list(NARRATION_VERSIONS))
     if agent is not _ABSENT and agent is not None and ch.agent(agent) is None:
         raise AgentError("unknown_agent", "unknown agent %r (choose one of: %s)" % (str(agent)[:40], ", ".join(ch.ids)), 422, allowed=ch.ids)
     if steps is not _ABSENT and steps is not None:
@@ -425,6 +441,8 @@ def update_project(project_dir: Path | str, changes: dict, base_rev: Any) -> dic
         if base_rev != cur:
             raise AgentError("stale", "the agent choice changed since you loaded it; reload before saving", 409, rev=cur)
         new = {"schema": SCHEMA, "agent": doc["agent"], "steps": dict(doc["steps"])}
+        if (doc.get("narration_versions") if versions is _ABSENT else versions) == 2:
+            new["narration_versions"] = 2
         if agent is not _ABSENT:
             new["agent"] = agent
         if steps is None:

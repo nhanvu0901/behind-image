@@ -13,6 +13,8 @@ Owner notes can steer it, which is how the page and the tests exercise the retry
   [mock:slow]           the call takes ~10 seconds (cancel and timeout can be tried)
   [mock:ratelimit]      the call fails with a rate-limit error
 An ending-card prompt (prompts/ending_card.md; worker endcard) is answered with a card citing the first paragraphs of the sources; its retry the same.
+The judge of two narrations (brief 7; recognised by its system line, bti/script/versions.py) is answered with a pick of A, or with the next of
+`set_judge_canned`'s answers.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ from . import ProviderError
 CALLS: list[dict] = []           # what the mock was asked, for tests (prompts only, never keys)
 _CANNED: list[str] = []
 _READER_CANNED: list[str] = []
+_JUDGE_CANNED: list[str] = []
 DELAY = 0.05
 
 
@@ -44,6 +47,17 @@ def clear_canned() -> None:
 
 def set_reader_canned(answers: list[str]) -> None:
     _READER_CANNED[:] = answers
+
+
+def set_judge_canned(answers: list[str]) -> None:
+    """Brief 7: the next answers of the narration judge (each is used once; with none left the mock picks A)."""
+    _JUDGE_CANNED[:] = answers
+
+
+def _mock_judge() -> str:
+    if _JUDGE_CANNED:
+        return _JUDGE_CANNED.pop(0)
+    return json.dumps({"pick": "A", "reasons": ["mock: the two texts are the same, so the first one shown is picked"], "weak_points_of_pick": []})
 
 
 def _sleep(seconds: float, cancel) -> None:
@@ -322,7 +336,10 @@ def complete(spec: dict, system: str, user: str, *, timeout: float = 60, on_prog
             on_progress(1.0)
         return ans
     retry = RETRY_MARK in user
-    if "PHASE: outline" in user[:40]:
+    from ..versions import SYSTEM as JUDGE_SYSTEM
+    if system == JUDGE_SYSTEM:
+        text = _mock_judge()
+    elif "PHASE: outline" in user[:40]:
         text = _mock_outline(user, retry)
     elif "PHASE: script" in user[:40]:
         text = _mock_script(user, retry, CUT_MARK in user)

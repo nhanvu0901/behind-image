@@ -55,6 +55,11 @@
       "id": "solmed",
       "label": "GPT-6.2-Sol Medium",
       "model": "codex:gpt-6.2-sol@medium"
+    },
+    {
+      "id": "opuslow",
+      "label": "Opus 5.5 Low",
+      "model": "claude:claude-opus-5-5@low"
     }
   ],
   "steps": {
@@ -79,10 +84,14 @@
     ],
     "ending_card": [
       "ending_card"
+    ],
+    "narration_judge": [
+      "narration_judge"
     ]
   },
   "step_defaults": {
     "ending_card": "sonnet",
-    "review": "neonhigh"
+    "review": "neonhigh",
+    "narration_judge": "opuslow"
   }
 }

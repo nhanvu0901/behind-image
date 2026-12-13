@@ -22,8 +22,8 @@ from .prompting import build_prompt, cut_note, render_chapter, word_range
 from .providers import ProviderError, get_provider
 from .runner import Job, JobError
 from .stats import WPS_DEFAULT, count_words, sentences
-from .store import (NARRATION_READER_FILE, DocumentCorrupt, NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
-                    save_narration, save_outline, script_dir, script_lock, write_json_atomic)
+from .store import (NARRATION_READER_FILE, DocumentCorrupt, NChapter, Narration, Outline, clear_versions, disk_rev, keep_paste, clear_paste, load_narration, load_outline,
+                    now_iso, save_narration, save_outline, script_dir, script_lock, write_json_atomic)
 from .validate import (blocking, markup_in, outline_gate, outro_issues, repetition_issues, ground_repetition_issues, validate_outline,
                        voice_issues)
 
@@ -305,18 +305,49 @@ def _read_as_viewer(job: Job, pdir: Path, spec: dict, narr: Narration) -> dict:
     return {"rev": rev, "answer": answer}
 
 
+class ProjectTarget:
+    """Where `run_narration` reads and writes the narration: the project's own files, as always. Brief 7: the second version of a
+    two-version job goes through the same code with another target (`bti/script/versions.py`), so that it never touches the project's
+    narration while it is written."""
+
+    project = True
+
+    def __init__(self, pdir: Path):
+        self.pdir = pdir
+
+    def load(self) -> Narration | None:
+        return load_narration(self.pdir)
+
+    def save(self, n: Narration, *, backup: bool) -> str:
+        return save_narration(self.pdir, n, backup=backup)
+
+    def disk_rev(self) -> str | None:
+        return disk_rev(script_dir(self.pdir) / "narration.json")
+
+    def write_review(self, review: dict) -> None:
+        write_json_atomic(script_dir(self.pdir) / NARRATION_READER_FILE, review)
+
+    def keep_paste(self, text: str) -> None:
+        keep_paste(self.pdir, "narration", text)
+
+    def clear_paste(self) -> None:
+        clear_paste(self.pdir, "narration")
+
+
 def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None = None, notes: str = "", *,
-                  wps: float = WPS_DEFAULT, base_locked=_UNSET, library_root: Path | None = None) -> None:
+                  wps: float = WPS_DEFAULT, base_locked=_UNSET, library_root: Path | None = None, target=None) -> None:
     """`base_locked`: the ids of the beats that were locked when the owner's request started (fixed by the route before the
-    job id was returned); a beat locked after that, while the model ran, makes its chapter be skipped (R3B-014)."""
+    job id was returned); a beat locked after that, while the model ran, makes its chapter be skipped (R3B-014).
+    `target` (brief 7): where the narration is read and written; left out, the project's own files (`ProjectTarget`)."""
     from . import endcard
+    target = target or ProjectTarget(pdir)
     outline = load_outline(pdir)
     gate = outline_gate(outline)
     if gate:
         raise JobError("conflict", gate["message"])
     brief = build_brief(pdir, library_root=library_root)
     card = endcard.current(pdir, brief)       # worker endcard: the painting's card for these sources (the answer and the closing chapters get it)
-    narr = load_narration(pdir) or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
+    narr = target.load() or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
     want = [c.id for c in outline.chapters if (not chapters or c.id in chapters)]
     job.chapters = [{"id": c.id, "title": c.title, "state": "pending", "attempts": 0, "words": 0, "message": ""}
                     for c in outline.chapters if c.id in want]
@@ -363,7 +394,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
             retry = _retry_text(problem)
             job.set_chapter(cid, message="retry: " + retry.splitlines()[0][:160])
         if not ok:
-            keep_paste(pdir, "narration", text)
+            target.keep_paste(text)
             job.set_chapter(cid, state="failed", message=retry.splitlines()[0][:200])
             raise JobError("validation", f"Chapter {cid} failed validation twice ({retry.splitlines()[0][:200]}). "
                                          "The chapters written so far were kept, and the last answer is in the paste box.")
@@ -378,7 +409,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         with script_lock(pdir):
             if job.stopped:
                 return
-            cur = load_narration(pdir) or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
+            cur = target.load() or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
             old = cur.chapter(cid)
             new_locks = [b.id for b in (old.beats if old else []) if b.locked and b.id not in start_locked]
             if new_locks:
@@ -405,9 +436,11 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
                     removed.append(scid)
             cur.source = {"kind": "model", "model": spec["id"], "created_at": now_iso(), "outline_sha1": outline.rev()}
             cur.title = cur.title or brief["painting"]["title"]
-            rev = save_narration(pdir, cur, backup=first_save)
+            rev = target.save(cur, backup=first_save)
+            if first_save and not chapters and getattr(target, "project", False):
+                clear_versions(pdir)            # brief 7: a new full narration replaces the one an earlier two-version job judged; its alt and judge files go
             first_save = False
-            clear_paste(pdir, "narration")
+            target.clear_paste()
             narr = cur                          # the next chapter's prompt sees the owner's edits too
             written.append(cid)
         job.result = result_of(rev)
@@ -465,7 +498,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         with script_lock(pdir):
             if job.stopped:
                 return None
-            cur = load_narration(pdir)
+            cur = target.load()
             if cur is None or cur.rev() != before:
                 narr = cur or narr
                 job.set_chapter(cid, state="done", message="giữ bản đã thay đổi trong lúc viết lại")
@@ -477,7 +510,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
                 taken.add(b.id)
             cur.counters["beat"] = max(cur.counters["beat"], res.narration.counters["beat"])
             cur.chapters = [NChapter(cid, oc.role, oc.title, oc.card, ch.beats) if c.id == cid else c for c in cur.chapters]
-            rev = save_narration(pdir, cur, backup=False)
+            rev = target.save(cur, backup=False)
             narr = cur
         job.set_chapter(cid, state="done", words=chapter_words(ch),
                         message=(prior_message + "; " if prior_message else "") + "đã viết lại " + reason)
@@ -523,9 +556,9 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         if job.stopped:
             return
         try:
-            if disk_rev(script_dir(pdir) / "narration.json") != review["rev"]:
+            if target.disk_rev() != review["rev"]:
                 return
-            write_json_atomic(script_dir(pdir) / NARRATION_READER_FILE, review)
+            target.write_review(review)
         except (DocumentCorrupt, OSError) as e:
             log.warning("could not save first-time viewer check for %s (%s)", pdir.name, type(e).__name__)
             review = {"rev": review["rev"], "skipped": True}

@@ -98,6 +98,7 @@ class Job:
         self.retry_at: str | None = None
         self.state = "queued"       # queued | running | done | error | cancelled
         self.chapters: list[dict] = []
+        self.span: tuple[float, float] | None = None     # brief 7: the part of the whole job the chapter rows stand for (two narrations and a judge share one job)
         self.message = ""
         self.error: str | None = None
         self.error_kind: str | None = None
@@ -117,10 +118,11 @@ class Job:
     def progress(self) -> float:
         if self.state == "done":
             return 1.0
+        lo, hi = self.span or (0.0, 1.0)
         if not self.chapters:
-            return 0.0
+            return round(lo, 3)
         done = sum(1 for c in self.chapters if c["state"] == "done")
-        return round(done / len(self.chapters), 3)
+        return round(lo + (hi - lo) * done / len(self.chapters), 3)
 
     def set_chapter(self, cid: str, **kw) -> None:
         with self._lock:
