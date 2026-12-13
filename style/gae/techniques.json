@@ -1248,6 +1248,75 @@
    ]
   },
   {
+   "id": "X-LAY-02",
+   "key": "locator_magnifier",
+   "name": "Locator and magnifier",
+   "label_vi": "Vị trí và chi tiết phóng to",
+   "category": "layout",
+   "kind": "base",
+   "intents": [
+    "point_at",
+    "explore"
+   ],
+   "description": "The framed painting is dimmed on the left with a thin locator ring. An enlarged detail slowly pushes in on the right with soft edges and an optional italic reading.",
+   "usage_rule": "The visual composer places this layout when a single pointed or read detail is tiny in a wide view.",
+   "channel_usage": "occasional",
+   "offered": false,
+   "hidden_reason": {
+    "code": "program",
+    "use": [],
+    "note": "The composer chooses the layout and the region from the visual script."
+   },
+   "slots": [
+    {
+     "name": "image",
+     "type": "image",
+     "required": true,
+     "region": true
+    }
+   ],
+   "params": [
+    {
+     "name": "at",
+     "type": "point",
+     "default": null,
+     "required": true,
+     "min": null,
+     "max": null,
+     "unit": "source pixels",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "reading",
+     "type": "string",
+     "default": "",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
+     "measured": null
+    }
+   ],
+   "timing": {
+    "default_s": 5.0,
+    "min_s": 2.0,
+    "max_s": null,
+    "anchor": "none"
+   },
+   "engine": {
+    "status": "done",
+    "available": true,
+    "impl": "bti.engine.techniques.layout.LocatorMagnifier",
+    "reason": null,
+    "notes": "Composed with a dissolve into the layout."
+   },
+   "preview": null,
+   "evidence": [
+    "PLAN_4 B2"
+   ]
+  },
+  {
    "id": "LAY-02",
    "key": "four_up_grid",
    "name": "Four-tile grid",

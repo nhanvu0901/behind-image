@@ -7,11 +7,16 @@ slide_delay_s (+0.05 s) after the shot start; the left caption appears at slide_
 """
 from __future__ import annotations
 
+from weakref import ref
+
+import cv2
 import numpy as np
 
+from bti.media.contentbox import box_of
 from ..base import BaseRenderer, View
 from ..registry import technique
-from ..vfx import Cam, backdrop, compose_matte, ease, put, ramp, text_layer
+from ..vfx import Cam, backdrop, compose_matte, ease, font, put, ramp, ring, smoothstep, text_layer
+from ..viewchecks import region_point_box
 from .camera import _key, camera_keys, fit_zoom
 from .labels import PlainCaption
 
@@ -90,3 +95,104 @@ class TwoPanel(BaseRenderer):
             d["caption_right"] = (b.get("title") or "").upper()
             d["caption_right_sub"] = ", ".join(x for x in (b.get("artist"), b.get("year")) if x).upper()
         return d
+
+
+LOCATOR_MAGNIFIER_ID = "X-LAY-02"
+
+
+@technique(LOCATOR_MAGNIFIER_ID, "base")
+class LocatorMagnifier(BaseRenderer):
+    """A framed whole painting and a soft-edged, slowly enlarging detail."""
+
+    DETAIL_PUSH = 0.06
+    LOCATOR_BRIGHTNESS = 0.53
+    DETAIL_WIDTH_SHARE = 0.50
+    DETAIL_HEIGHT_SHARE = 0.66
+    DETAIL_PADDING = 1.48
+
+    def __init__(self, tid, shot, ctx):
+        super().__init__(tid, shot, ctx)
+        self.key = self.slot_asset()
+        asset = ctx.asset(self.key)
+        w, h = ctx.asset_size(self.key)
+        self.painting = box_of(asset) or (0, 0, w, h)
+        target = self.p["at"]
+        self.target = region_point_box((asset.get("regions") or {}).get(target)) if isinstance(target, str) else None
+        if isinstance(target, (list, tuple)):
+            x, y = target
+            self.target = (x, y, x, y)
+        if self.target and (self.target[0] == self.target[2] or self.target[1] == self.target[3]):
+            x, y = self.target[:2]
+            radius = min(w, h) * 0.02
+            self.target = (x - radius, y - radius, x + radius, y + radius)
+        self.caption = " ".join(self.p["reading"].split())
+
+    @classmethod
+    def default_params(cls, tid, spec, context, bundle):
+        return {"at": context.get("region"), "reading": ""}
+
+    def _locator(self, img):
+        W, H = self.ctx.w, self.ctx.h
+        f = backdrop(W, H).copy()
+        x0, y0, x1, y1 = self.painting
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        zoom = min(W * 0.39 / (x1 - x0), H * 0.78 / (y1 - y0))
+        sx, sy = round(W * 0.225), H // 2
+        pw, ph = max(1, round((x1 - x0) * zoom)), max(1, round((y1 - y0) * zoom))
+        px, py = sx - pw // 2, sy - ph // 2
+        cv2.rectangle(f, (px - 5, py - 5), (px + pw + 4, py + ph + 4), (37, 43, 53), -1)
+        cv2.rectangle(f, (px - 5, py - 5), (px + pw + 4, py + ph + 4), (76, 88, 105), 1)
+        picture = img.view(cx, cy, zoom, pw, ph)[0]
+        put(f, px, py, picture * np.float32(self.LOCATOR_BRIGHTNESS))
+        x0, y0, x1, y1 = self.target
+        mx, my = img.to_screen((x0 + x1) / 2, (y0 + y1) / 2, cx, cy, zoom, pw, ph)
+        radius = max(H * 0.009, 0.58 * max(x1 - x0, y1 - y0) * zoom)
+        ring(f, px + mx, py + my, radius, 1, thick=2, color=(180, 214, 248))
+        return f
+
+    def _detail_geometry(self):
+        W, H = self.ctx.w, self.ctx.h
+        x0, y0, x1, y1 = self.target
+        rw, rh = x1 - x0, y1 - y0
+        max_w, max_h = W * self.DETAIL_WIDTH_SHARE, H * self.DETAIL_HEIGHT_SHARE
+        zoom = self.detail_zoom(self.target, W, H)
+        dw = round(min(max_w, max(max_w * 0.42, rw * zoom * self.DETAIL_PADDING)))
+        dh = round(min(max_h, max(max_h * 0.40, rh * zoom * self.DETAIL_PADDING)))
+        return dw, dh, (x0 + x1) / 2, (y0 + y1) / 2
+
+    @classmethod
+    def detail_zoom(cls, box, w, h, progress=0.0):
+        rw, rh = box[2] - box[0], box[3] - box[1]
+        fit = min(w * cls.DETAIL_WIDTH_SHARE / rw, h * cls.DETAIL_HEIGHT_SHARE / rh)
+        return fit / cls.DETAIL_PADDING * (1 + cls.DETAIL_PUSH * ease("inout_sine", progress))
+
+    def render(self, t):
+        W, H = self.ctx.w, self.ctx.h
+        img = self.ctx.image(self.key)
+        if not self.target:
+            x0, y0, x1, y1 = self.painting
+            return compose_matte(img, (x0 + x1) / 2, (y0 + y1) / 2,
+                                 0.955 * min(W / (x1 - x0), H / (y1 - y0)), W, H)
+        f = self.ctx.cached(("locator", ref(img), self.painting, self.target), lambda: self._locator(img)).copy()
+        dw, dh, cx, cy = self._detail_geometry()
+        zoom = self.detail_zoom(self.target, W, H, (t - self.t0) / (self.t1 - self.t0))
+        detail, source_alpha, _ = img.view(cx, cy, zoom, dw, dh)
+
+        def vignette():
+            yy, xx = np.ogrid[-1:1:complex(0, dh), -1:1:complex(0, dw)]
+            radius = np.sqrt(xx ** 4 + yy ** 4)
+            return smoothstep((1 - radius) / 0.42).astype(np.float32)
+
+        feather = self.ctx.cached(("locator-vignette", dw, dh), vignette)
+        dx = round(W * 0.715 - dw / 2)
+        dy = round(H * (0.46 if self.caption else 0.50) - dh / 2)
+        put(f, dx, dy, detail, source_alpha * feather[:, :, None])
+        if self.caption:
+            size = round(H * 0.045)
+            width = font("eb_italic", size).getlength(self.caption)
+            size = max(1, min(size, int(size * W * 0.49 / max(1, width))))
+            x, y = dx + dw // 2, dy + dh + round(H * 0.048)
+            key = ("locator-reading", self.caption, x, y, size, W, H)
+            layer = self.ctx.layer(key, lambda: text_layer(self.caption, x, y, size, "eb_italic", 0, w=W, h=H))
+            layer.apply(f)
+        return f

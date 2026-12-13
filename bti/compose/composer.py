@@ -7,7 +7,7 @@ from bisect import bisect_right
 import re
 
 from bti import identity
-from bti.identity.apply import opening_strip_floor
+from bti.identity.apply import opening_label_end, opening_strip_floor
 from bti.identity.artwork import project_artwork, write_artwork
 from bti.style_defaults import DEFAULT_STYLE, POINTER_SHOWN_MIN_S
 from bti.engine.camera_motion import turned_back
@@ -49,7 +49,7 @@ from bti.visual.views import (
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
 
-from . import teaser
+from . import detail, teaser
 from .schedule import schedule
 from .pointer import POINTER_SLOT_MIN_S, clamp_dim_ramp, classify, dim_contains_box, dim_ramp, ring_hits_box, ring_times, box_inside_box, window
 
@@ -476,7 +476,7 @@ def plain_caption_params(style, picture_left_pct):
             "look": "plain", "x_pct": round(max(x, picture_left_pct), 4)}
 
 
-def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None):
+def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None, facts=None):
     """Compose a storyboard and its notes from in-memory documents."""
     style_id = style.get("id", "gae") if isinstance(style, dict) else style
     bundle = registry.load_bundle(style_id)
@@ -503,6 +503,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         )
 
     main_box = box_of(assets[main], project_dir)
+    main_asset = assets[main]
+    painting_box = main_box or (0, 0, main_asset.get("width") or W, main_asset.get("height") or H)
+    painting_regions = main_asset.get("regions") or {}
     role_timing = timing_with_chapter_roles(timing, project_dir) if project_dir is not None else timing
     if closing_line_ids is None:
         closing_line_ids = closing_lines(role_timing)
@@ -515,6 +518,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     opening = zones.opening_span(chapters, words)
     cfg = identity.read(bundle.style)
     selected = identity.chosen_style(current, bundle.style) or cfg.default_style
+    label_end = opening_label_end(cfg.style(selected))
     first_sentence_end = sentence_for_word(timing, 0)[1] if words else 0
     first_lead = (chapters[0].get("lead") or {}) if chapters else {}
     has_opening = opening or first_lead.get("kind") == "plain"
@@ -642,6 +646,18 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 item["_original_show"] = deepcopy(item["show"])
                 item["show"] = deepcopy(next(g["show"] for g in group if g["id"] == kept))
                 initial_notes.append({"moment": item["id"], "rule": "C3", "what": "kept the view of " + kept})
+            show = item["show"]
+            outside_opening = (item["line"] not in cold_line_ids and item["w0"] >= first_sentence_end
+                               and item["start"] >= label_end)
+            if outside_opening and item["line"] not in outro_line_ids and ("whole" in show or "region" in show):
+                focus = region_point_box(painting_regions.get(show.get("region")))
+                if detail.small_region(focus, painting_box, detail.CLOSE_REGION_AREA_SHARE):
+                    item["_close_hold_s"] = detail.CLOSE_HOLD_S
+                    item["_close_not_before"] = label_end
+                target = detail.locator_target(item, painting_regions, painting_box)
+                if target and not _mark_is_person(target, cast.values(), painting_regions):
+                    item["_locator"] = target
+            item["_last_word_end"] = words[item["w1"] - 1]["e"]
         scheduled, segment_notes = schedule(group, boundary, floor=config["shot_min_s"],
                                             borrowed_floor=config["borrowed_min_s"],
                                             borrow_max=config.get("shot_borrow_s", config.get("pointer_early_s", 0.7)))
@@ -848,6 +864,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     pending_intro_continuations: dict[int, list[tuple[dict, float, float, dict, float]]] = {}
     pending_readings = []
     reading_minimum = bundle.spec("DOC-01")["timing"]["min_s"]
+    beat_facts = {b["id"]: b.get("facts", []) for b in timing.get("beats", [])}
+    if facts and project_dir is not None:
+        from bti.script.store import load_narration
+        narration = load_narration(project_dir)
+        if narration:
+            beat_facts.update((b.id, b.facts) for c in narration.chapters for b in c.beats)
     for i, moment in enumerate(entries):
         start = moment["start"]
         end = min(entries[i + 1]["start"] if i + 1 < len(entries) else timing["duration"],
@@ -865,6 +887,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         show = moment["show"]
         region = show.get("region")
         key = show.get("picture", main)
+        close_push = (moment.get("_close_hold_s") and region and start >= label_end and
+                      all(m["show"] == show and m["w0"] >= first_sentence_end and m["line"] not in cold_line_ids
+                          for m in members(moment)) and
+                      (moment.get("move") == "hold" or moment.get("from") in (None, "previous", region)))
         if "map" in show:
             tid, slots = "MAP-01", {}
         elif explainer_show(show):
@@ -879,6 +905,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             tid, slots = "FOOT-01", {"footage": {"asset": key}}
         else:
             tid = "X-LAY-01" if "picture" in show else {"hold": "STATIC-01", "push": "CAM-01", "travel": "CAM-05", "pull": "CAM-03"}.get(moment.get("move"), "STATIC-01")
+            if close_push:
+                tid = "CAM-01"
             slots = {"image": {"asset": key}}
             if region:
                 slots["image"]["region"] = region
@@ -1002,7 +1030,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             point_zoom_limits = {}
             for name in point_names:
                 box = region_point_box(regions[name])
-                if box and not _mark_is_person(name, cast.values(), regions):
+                if box and not (close_push and name == region) and not _mark_is_person(name, cast.values(), regions):
                     side = max(box[2] - box[0], box[3] - box[1])
                     if side > 0:
                         limit = H * config["pointer_fills"] / side
@@ -1275,7 +1303,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     cam_reg = show_regions[0] if show_regions else None
                     if cam_reg and cam_reg != region:
                         slots["image"]["region"] = cam_reg
-                    cam_keys = build_main_camera(tid, cam_reg, moment.get("from"), asset, main_box, prev, start, end, overlays=_naming_hints(cam_reg), tm=tm, prev_region=prev_region, **_people(cam_reg))
+                    cam_keys = build_main_camera(tid, cam_reg, None if close_push else moment.get("from"),
+                                                 asset, main_box, None if close_push else prev, start, end,
+                                                 overlays=_naming_hints(cam_reg), tm=tm,
+                                                 prev_region=None if close_push else prev_region, **_people(cam_reg))
                     params["camera"] = cam_keys
                     chosen_region = cam_reg
             else:
@@ -1296,7 +1327,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     if tid != "CAM-03" and point_names:
                         camera_from = None
                     notes.append({"moment": moment["id"], "rule": "C3", "what": "framed the union of labelled parts" if label_names else "framed the union of listed point targets"})
-                cam_keys = build_main_camera(tid, camera_region, camera_from, camera_asset, main_box, prev, start, end, overlays=_naming_hints(camera_region), tm=tm, prev_region=prev_region, **_people(camera_region))
+                stay_close = close_push and camera_region == region
+                cam_keys = build_main_camera(tid, camera_region, None if stay_close else camera_from,
+                                             camera_asset, main_box, None if stay_close else prev, start, end,
+                                             overlays=_naming_hints(camera_region), tm=tm,
+                                             prev_region=None if stay_close else prev_region, **_people(camera_region))
                 params["camera"] = cam_keys
                 chosen_region = region
 
@@ -1541,6 +1576,29 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         shot = {"id": "s_" + moment["id"], "moment": moment["id"], "start": {"t": start},
                 "technique": tid, "slots": slots, "params": params, "intent": "point_at", "transition_in": None,
                 "overlays": [], "locked": False, "source": "agent", "note": ""}
+        # C8: the settled camera and all its joined intents have the final say.
+        target = moment.get("_locator")
+        if target and start >= label_end and tid in detail.PAINTING_CAMERAS and not pending_intro_continuations.get(i):
+            all_members = list(members(moment))
+            if all(item.get("_locator") == target for item in all_members):
+                reads = [(item, intent["read"]) for item in all_members for intent in item.get("say", []) if "read" in intent]
+                box = region_point_box(painting_regions[target])
+                camera = resolve_camera(params["camera"])
+                min_time = reading_minimum if reads else bundle.spec(detail.MAGNIFIER)["timing"]["min_s"]
+                if (len(reads) <= 1 and end - start >= min_time - 1e-6 and
+                        all(detail.wide_for_detail(box, k[1:4]) for k in camera)):
+                    reading = ""
+                    if reads:
+                        item, read = reads[0]
+                        claims = [(facts or {}).get(fid, "") for fid in beat_facts.get(item["line"], [])]
+                        reading = detail.reading_line(read, claims)
+                    shot.update(technique=detail.MAGNIFIER, slots={"image": {"asset": main, "region": target}},
+                                params={"at": target, "reading": reading})
+                    shots.append(shot)
+                    for item in all_members:
+                        notes.append({"moment": item["id"], "rule": "C8", "what": "magnified"})
+                    prev, prev_region = None, None
+                    continue
         def overlay(tid, params, at, duration, *, allow_short=False):
             spec = bundle.spec(tid)
             min_duration = (spec.get("timing") or {}).get("min_s") or 0
@@ -1819,7 +1877,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     continue
                 at, stop = span
                 overlay("DOC-01", {"lit": [{"ref": region_name, "box": "", "at": 0, "hold_s": 0}],
-                                   "reading": data["text"], "original": "", "reading_at": 0}, at, stop - at)
+                                   "reading": data.get("translation", data["text"]),
+                                   "original": data["text"] if data.get("translation") else "", "reading_at": 0}, at, stop - at)
                 read_regions.add(region_name)
                 for card, _ in other_cards:
                     card_start = card["start"]["t"]
@@ -2502,7 +2561,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                          {"main_asset": main, "picks": picks, "visual": visual,
                                           "opening_strip_floor": label_until}, defaults=bundle.param_defaults)
     from bti.compose.text_guard import text_fields, has_vietnamese
+    story_moments = {m["id"] for m in moments if m["w0"] >= first_sentence_end and m["line"] not in cold_line_ids
+                     and words[m["w0"]]["s"] >= label_end}
+    def painting_view(shot):
+        return (shot.get("technique") in (*detail.PAINTING_CAMERAS, detail.MAGNIFIER)
+                and (shot.get("slots", {}).get("image") or {}).get("asset") == main
+                and shot.get("moment") in story_moments)
+
     for index, shot in enumerate(doc["shots"]):
+        if index and not shot.get("locked") and not shot.get("transition_in"):
+            previous = doc["shots"][index - 1]
+            if shot["technique"] == detail.MAGNIFIER or (painting_view(previous) and painting_view(shot)):
+                at = tm.resolve(shot["start"])
+                until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
+                if until - at + 1e-6 >= detail.PAINTING_DISSOLVE_S:
+                    shot["transition_in"] = {"technique": "TR-01", "dur": detail.PAINTING_DISSOLVE_S, "params": {}}
         if hold_times and not shot.get("locked") and (camera := shot.get("params", {}).get("camera")):
             at = tm.resolve(shot["start"])
             until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]

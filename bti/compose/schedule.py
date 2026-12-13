@@ -33,6 +33,13 @@ def schedule(moments: list[dict], end: float, *, floor: float,
         intro_min = max(0, shot.get("intro_end", 0) - shot["start"]) if not shot.get("intro_unavailable") else 0
         return max(shot.get("min_duration", floor), borrowed_floor if _borrowed(shot["show"]) else floor, intro_min)
 
+    def same_view(left, right):
+        return left["show"] == right["show"] and left.get("_locator") == right.get("_locator")
+
+    def last_word_end(shot):
+        return max(shot.get("_last_word_end", shot["start"]),
+                   max((last_word_end(child) for child in shot.get("joined", [])), default=shot["start"]))
+
     def _merge_meta(target_shot, child_shot):
         target_shot.setdefault("joined", []).append(child_shot)
         target_shot["intro_end"] = max(target_shot.get("intro_end", 0), child_shot.get("intro_end", 0))
@@ -44,7 +51,7 @@ def schedule(moments: list[dict], end: float, *, floor: float,
     # C1: equal neighbours are one uninterrupted view, even across sentences.
     i = 1
     while i < len(shots):
-        if shots[i - 1]["show"] == shots[i]["show"]:
+        if same_view(shots[i - 1], shots[i]):
             note(shots[i], "C1", "joined into " + shots[i - 1]["id"])
             _merge_meta(shots[i - 1], shots[i])
             del shots[i]
@@ -149,7 +156,7 @@ def schedule(moments: list[dict], end: float, *, floor: float,
                 note(child, "C1", "joined into " + shot["id"] + " to keep the picture")
                 continue
         candidates = [j for j in (i - 1, i + 1) if 0 <= j < len(shots)]
-        same = [j for j in candidates if shots[j]["show"] == shot["show"]]
+        same = [j for j in candidates if same_view(shots[j], shot)]
         if not same and not shot.get("_borrowed") and borrow_max > 0:
             left_slack = max(0.0, duration(i - 1) - minimum(i - 1)) if i > 0 else 0.0
             right_slack = max(0.0, duration(i + 1) - minimum(i + 1)) if i + 1 < len(shots) else 0.0
@@ -219,6 +226,32 @@ def schedule(moments: list[dict], end: float, *, floor: float,
             if _borrowed(child["show"]):
                 note(child, "C2", "picture dropped because the pair occupies the sentence")
         i += 1
+    # A close view's hold is a preference. Fit it into pauses while the
+    # previous and following views still cover their words and minimums.
+    for i, shot in enumerate(shots):
+        hold = shot.get("_close_hold_s", 0)
+        need = hold - duration(i)
+        if hold <= 0:
+            continue
+        if need > 1e-9:
+            left = right = 0.0
+            if i and "_last_word_end" in shots[i - 1]:
+                previous = shots[i - 1]
+                left = max(0.0, shot["start"] - max(
+                    previous["start"] + minimum(i - 1), last_word_end(previous), shot["_close_not_before"]))
+            if i + 1 < len(shots) and "orig_start" in shots[i + 1]:
+                following = shots[i + 1]
+                latest = min(following["orig_start"],
+                             following["start"] + duration(i + 1) - minimum(i + 1))
+                right = max(0.0, latest - following["start"])
+            if left + right < need - 1e-9:
+                continue
+            take = min(need, left)
+            shot["start"] = round(shot["start"] - take, 6)
+            if need - take > 1e-9:
+                following["start"] = round(following["start"] + need - take, 6)
+            note(shot, "C3", "extended the close view to hold %.1fs" % hold)
+        shot["min_duration"] = max(shot.get("min_duration", floor), hold)
     if shots and duration(0) < minimum(0) - 1e-9:
         note(shots[0], "C1", "entire available duration is shorter than the minimum")
     return shots, notes

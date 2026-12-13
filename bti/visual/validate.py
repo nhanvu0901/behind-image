@@ -578,6 +578,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             texts = []
             if "read" in intent:
                 texts.append(intent["read"]["text"])
+                if "translation" in intent["read"]:
+                    texts.append(intent["read"]["translation"])
             if "labels" in intent:
                 for label in intent["labels"]:
                     texts.append(label["text"])

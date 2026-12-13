@@ -799,6 +799,8 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             names = [entry.get('region') for entry in subject.get('shown_by', []) if entry.get('region')]
             for intent in frame_moment.get('say', []):
                 names.extend(mark['region'] for mark in (*intent.get('point', []), *intent.get('labels', [])) if mark.get('region'))
+                if intent.get('read', {}).get('region'):
+                    names.append(intent['read']['region'])
             facts = measure_frame(storyboard, timing, main, regions, names, t, spans=spans)
             facts['regions'] = [{'region': name, **measure_frame(storyboard, timing, main, regions, [name], t, spans=spans)}
                                 for name in dict.fromkeys(names)]
