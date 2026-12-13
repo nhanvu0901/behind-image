@@ -1195,6 +1195,32 @@
      "unit": "s",
      "values": null,
      "measured": null
+    },
+    {
+     "name": "caption_left_look",
+     "type": "enum",
+     "default": "center",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": [
+      "center",
+      "plain"
+     ],
+     "measured": null
+    },
+    {
+     "name": "caption_right_look",
+     "type": "enum",
+     "default": "center",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": [
+      "center",
+      "plain"
+     ],
+     "measured": null
     }
    ],
    "timing": {
@@ -10939,9 +10965,9 @@
     "outside",
     "compare"
    ],
-   "use_when": "A shot shows another artwork or a museum object for the first time and has no X-ANN-01 subject strip: the title in capitals and, in a smaller line, the maker and the date. It stays while the picture is on screen.",
-   "needs": "The title, the maker and the date from the picture's own record in `inputs/assets.json` (`title`, `artist`, `year`).",
-   "never_when": "A shot with X-ANN-01; a photographer or year of a photograph as the artwork maker or date; data that is not in the picture's record (never write a maker or a date from memory); the main painting; the same picture a second time; a picture that is not an artwork or an object (a street view, a portrait photograph of a person).",
+   "use_when": "A borrowed picture has no subject name card: the title and an optional smaller line with the maker or place and date. It stays while the picture is on screen.",
+   "needs": "The picture record's caption title and, when known, the maker or place and date.",
+   "never_when": "A shot with a subject name card; the main painting; a photographer or year of a photograph as the artwork maker or date; details missing from the picture record.",
    "example": "St. Eligius b0049: \"He was born at Baerle, probably in 1415.\" (the label of the painter's own Head of Christ, which the owner picked for the line)",
    "slots": [
     {
@@ -11100,6 +11126,69 @@
       "upper",
       "as_typed"
      ],
+     "measured": null
+    },
+    {
+     "name": "look",
+     "type": "enum",
+     "default": "strip",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": [
+      "strip",
+      "plain"
+     ],
+     "measured": null
+    },
+    {
+     "name": "x_pct",
+     "type": "number",
+     "default": 4,
+     "min": 0,
+     "max": 95,
+     "unit": "% W",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "bottom_pct",
+     "type": "number",
+     "default": 92,
+     "min": 20,
+     "max": 100,
+     "unit": "% H",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "title_cap_pct",
+     "type": "number",
+     "default": 4.2,
+     "min": 0.5,
+     "max": 10,
+     "unit": "% H",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "second_cap_pct",
+     "type": "number",
+     "default": 3.0,
+     "min": 0.5,
+     "max": 8,
+     "unit": "% H",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "shadow",
+     "type": "bool",
+     "default": true,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
      "measured": null
     }
    ],

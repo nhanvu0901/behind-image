@@ -634,3 +634,16 @@ def test_region_replacement_does_not_retry_after_revision_changes(client):
         writer.send([{'op': 'remove_region', 'asset': 'A', 'region': 'HEAD'}], 'replacement', expected_rev=old_rev)
     assert error.value.code == 'stale_revision'
     assert 'HEAD' in picks(client)['assets']['A']['regions']
+
+
+def test_caption_credit_persists_and_clears_with_title(client):
+    op = {'op': 'set_caption', 'asset': 'B', 'caption': 'Silk damask', 'caption_by': 'Italy, about 1500'}
+    r = pk(client, [op])
+    assert r.status_code == 200, r.text
+    assert picks(client)['assets']['B']['caption_by'] == 'Italy, about 1500'
+    for title, by in (('', 'Italy, about 1500'), ('Silk damask', 'silk damask')):
+        bad = pk(client, [{**op, 'caption': title, 'caption_by': by}])
+        assert bad.status_code == 422, bad.text
+    cleared = pk(client, [{**op, 'caption': '', 'caption_by': ''}])
+    assert cleared.status_code == 200, cleared.text
+    assert {'caption', 'caption_by'}.isdisjoint(picks(client)['assets']['B'])

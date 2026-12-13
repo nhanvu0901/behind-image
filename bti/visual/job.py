@@ -4,6 +4,8 @@ from __future__ import annotations
 import copy
 import math
 
+from bti.picks.doc import caption_fields, caption_value_valid
+
 
 def search_requests(visual: dict) -> list[dict]:
     """Translate each wanted picture once to the existing search vocabulary."""
@@ -48,7 +50,6 @@ def missing_sentences(visual: dict) -> list[str]:
 
 def _clip_choice_errors(wid: str, row: dict, candidates: list[dict]) -> list[str]:
     from bti.picks.auto.clips import MIN_SPAN, MAX_SPAN
-    from bti.picks.doc import caption_valid
 
     errors = []
     candidate = next((c for c in candidates if type(row['pick']) is int and c['n'] == row['pick']), None)
@@ -62,19 +63,12 @@ def _clip_choice_errors(wid: str, row: dict, candidates: list[dict]) -> list[str
         first, last = candidate['clip_window']
         if start < first - 1e-6 or end > last + 1e-6:
             errors.append(f'{wid}: keep the span inside the candidate’s preview window')
-    caption = row.get('caption')
-    if isinstance(caption, dict):
-        valid = (set(caption) == {'title', 'by'} and caption_valid(caption['title'])
-                 and (caption['by'] == '' or caption_valid(caption['by'])))
-    else:
-        valid = caption_valid(caption)
-    if not valid:
-        errors.append(f'{wid}: supply a short descriptive caption')
+    if not caption_value_valid(row.get('caption')):
+        errors.append(f'{wid}: supply a short title and, if known, a distinct maker or place and date line')
     return errors
 
 
 def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
-    from bti.picks.doc import caption_valid
     if not isinstance(choice, dict):
         return ['choice must be an object keyed by wanted id']
     errors = []
@@ -93,8 +87,8 @@ def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
         else:
             if not any(c['n'] == row['pick'] for c in candidates):
                 errors.append(f'{wid}: choose a candidate number on its sheet')
-            if not caption_valid(row.get('caption')):
-                errors.append(f'{wid}: supply a short descriptive caption')
+            if not caption_value_valid(row.get('caption')):
+                errors.append(f'{wid}: supply a short picture title and, if known, a distinct maker or place and date line')
         if not isinstance(row.get('shows'), list) or any(i not in ids for i in row['shows']):
             errors.append(f'{wid}: shows must list known cast ids')
         if row.get('period') not in ('then', 'later', 'today', None) or 'period' not in row:
@@ -406,11 +400,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
                     return
                 if source == 'youtube':
                     source = 'web'
-                # The current picks document stores one caption line.
-                if isinstance(caption, dict) and not doc.caption_valid(caption):
-                    caption = caption['title']
             ops = [{'op': 'import', 'source': source, 'source_id': cand['source_id'], 'ref': 'pic'},
-                   {'op': 'set_caption', 'asset': '$pic', 'caption': caption}]
+                   {'op': 'set_caption', 'asset': '$pic', **caption_fields(caption)}]
             try:
                 if prefetched is None:
                     result = writer.send(ops, 'Agent viết kịch bản hình: nhập ảnh')

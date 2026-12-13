@@ -91,6 +91,8 @@ def write_catalogue(root: Path, pdir: Path, picks: dict) -> None:
                           'title': asset.get('title', ''), 'description': asset.get('description', ''),
                           'source_url': asset.get('source_url') or asset.get('credit', {}).get('source_url', ''),
                           'shows': [subject_names.get(i, i) for i in asset.get('shows', [])], 'period': asset.get('period')})
+        if 'caption_by' in asset:
+            catalogue[-1]['caption_by'] = asset['caption_by']
     _json(root / 'inputs/catalogue.json', catalogue)
 
 

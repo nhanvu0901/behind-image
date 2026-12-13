@@ -185,3 +185,63 @@ def test_nearby_hold_does_not_absorb_the_pointed_detail_view(arnolfini):
                                     "say": [{"point": [{"region": "CHERRY_TREE", "word": 5}]}]})
     assert not any(n["moment"] == "m40" and "kept the view" in n["what"] for n in notes)
     assert shots["m40"]["slots"]["image"]["region"] == "CHERRY_TREE"
+
+
+def test_legacy_caption_composes_identically_to_the_base(arnolfini):
+    import hashlib
+    import json
+
+    shots, notes = compose_moments(arnolfini, {"id": "single", "show": {"picture": ROGIER}},
+                                   {"id": "pair", "show": {"pair": [{"picture": ROGIER}, {"picture": BELLINI}]}})
+    caption = artwork_caption(shots["single"])["params"]
+    assert caption.pop("look") == "strip"
+    assert caption["artist_year"] == ""
+    for field in ("x_pct", "bottom_pct", "title_cap_pct", "second_cap_pct", "shadow"):
+        caption.pop(field)
+    for side in ("left", "right"):
+        assert shots["pair"]["params"].pop(f"caption_{side}_look") == "center"
+        assert shots["pair"]["params"][f"caption_{side}_sub"] == ""
+
+    # Recorded by running these same fixtures at a7a3f2c, before the new spec keys.
+    digest = hashlib.sha256(json.dumps([shots, notes], sort_keys=True).encode()).hexdigest()
+    assert digest == "47697c62116f852e112a61f6be7aa7e73bceb6775bfef67d8f4a443f85db7bd0"
+
+
+def test_two_line_picture_caption_and_one_line_panel_use_plain_look(arnolfini):
+    from bti.compose.composer import _strip_box
+    from bti.engine.registry import load_bundle
+    from bti.engine.vfx import H
+
+    visual, picks = arnolfini
+    picks["assets"][ROGIER].update(caption=ANNUNCIATION, caption_by="Netherlands, about 1435")
+    visual["captions"][BELLINI] = {"title": MADONNA, "by": ""}
+    shots, _ = compose_moments(arnolfini, {"id": "single", "show": {"picture": ROGIER}},
+                               {"id": "pair", "show": {"pair": [{"picture": ROGIER}, {"picture": BELLINI}]}})
+    shot = shots["single"]
+    caption = artwork_caption(shot)
+    p = caption["params"]
+    assert (p["look"], p["title"], p["artist_year"]) == ("plain", ANNUNCIATION, "Netherlands, about 1435")
+    bundle = load_bundle("gae")
+    _, top, _, bottom = _strip_box(caption, bundle)
+    last = shot["params"]["camera"][-1]
+    picture_bottom = H / 2 + (picks["assets"][ROGIER]["height"] - last["cy"]) * last["zoom"]
+    assert picture_bottom < top < bottom
+    one_line = {**caption, "params": {**p, "artist_year": ""}}
+    _, one_top, _, _ = _strip_box(one_line, bundle)
+    assert one_top > top
+
+    params = shots["pair"]["params"]
+    assert params["caption_left_look"] == params["caption_right_look"] == "plain"
+    assert params["caption_left_sub"] == "Netherlands, about 1435"
+    assert params["caption_right_sub"] == ""
+
+
+def test_name_card_still_replaces_both_lines_of_panel_caption(arnolfini):
+    visual, _ = arnolfini
+    visual["captions"][ROGIER] = {"title": ANNUNCIATION, "by": "Netherlands, about 1435"}
+    visual["cast"].append({"id": "angel", "kind": "person", "name": "Gabriel", "sub": "",
+                           "strip": True, "shown_by": [{"picture": ROGIER}]})
+    shots, _ = compose_moments(arnolfini, {"id": "pair", "show": {"pair": [{"picture": ROGIER}, {"picture": BELLINI}]},
+                                          "say": [{"intro": "angel", "word": 1}]})
+    params = shots["pair"]["params"]
+    assert (params["caption_left"], params["caption_left_sub"], params["caption_left_look"]) == ("Gabriel", "", "center")

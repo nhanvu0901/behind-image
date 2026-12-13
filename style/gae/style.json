@@ -25,6 +25,17 @@
   "label_max_words": 3,
   "label_part_min_size": 0.06
  },
+ "caption": {
+  "look": "plain",
+  "x_pct": 4,
+  "bottom_pct": 92,
+  "title_cap_pct": 4.2,
+  "second_cap_pct": 3.0,
+  "shadow": true,
+  "pair_title_cap_pct": 3.6,
+  "pair_second_cap_pct": 2.6,
+  "clear_above_pct": 1.2
+ },
  "canvas": {
   "width": {
    "value": 1920,

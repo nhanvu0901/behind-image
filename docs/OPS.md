@@ -437,7 +437,8 @@ Set or clear the short caption shown under a borrowed picture.
 |---|---|---|---|
 | `op` | `set_caption` | yes | The operation name. |
 | `asset` | text | yes | An asset key of the picks document (such as A12), or a $ref made by an import earlier in the batch. |
-| `caption` | text | yes | A clean English picture label, or empty to clear. |
+| `caption` | text | yes | A clean English picture title, or empty to clear. |
+| `caption_by` | text | no | The maker or place and date, if known. |
 
 Example:
 
@@ -445,7 +446,8 @@ Example:
 {
   "op": "set_caption",
   "asset": "B",
-  "caption": "Silk damask, Italy, about 1500"
+  "caption": "Silk damask",
+  "caption_by": "Italy, about 1500"
 }
 ```
 

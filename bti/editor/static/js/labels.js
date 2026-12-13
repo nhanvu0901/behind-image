@@ -86,6 +86,7 @@ export const VALUE = {
   ...EASE,
   // composer: pair entrance
   together: 'Hiện cùng lúc',
+  center: 'Căn giữa', strip: 'Dải nền', plain: 'Chữ nghiêng, không dải nền',
   log: 'Theo tỉ lệ (log)', upper_all: 'In hoa toàn bộ', upper: 'In hoa', as_is: 'Giữ nguyên', as_typed: 'Như đã gõ',
   right: 'Phải', left: 'Trái', top: 'Trên', bottom: 'Dưới',
   all: 'Tất cả', cross: 'Chữ thập', frame: 'Khung hình', cover: 'Phủ kín (cắt bớt)', stretch: 'Kéo giãn', contain: 'Vừa trong khung',
@@ -1113,7 +1114,11 @@ Object.assign(VALUE, {
 // worker reviewfix: incomplete viewer review.
 Object.assign(CODE, { review_incomplete: "Chưa xem hết các cảnh" });
 // capwrite: the caption shown under a borrowed picture.
-export const CAPWRITE_LABEL = "Chú thích trên video";
+export const CAPWRITE_LABEL = {
+  title: 'Tên tác phẩm hoặc sự vật',
+  by: 'Tác giả hoặc địa danh, năm',
+  save: 'Lưu chú thích',
+};
 // ---- worker scorecard: quality scorecard and contact sheets on the export page
 export const SCORECARD_LABELS = {
   // screenaudit: information only.

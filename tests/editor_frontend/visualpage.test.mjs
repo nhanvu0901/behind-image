@@ -244,3 +244,12 @@ test('dates, relations and compared numbers read as plain Vietnamese with their 
   const said = describeIntents({ say: [{ number: { rows: [{ text: '6', of: 'painted', word: 0 }, { text: '2', of: 'survive', word: 2 }] } }] }, { words });
   assert.equal(said.numbers[0], '6 — painted (“Six”) so với 2 — survive (“two”)');
 });
+
+test('visual caption resolves both a structured override and a saved second line', () => {
+  const assets = { B: { caption: 'Silk damask', caption_by: 'Italy, about 1500' } };
+  const show = { picture: 'B' };
+  assert.equal(resolveShow(show, { assets, captions: { B: 'Silk damask' } }).captionBy, 'Italy, about 1500');
+  const planned = resolveShow(show, { assets, captions: { B: { title: 'Tomb effigy', by: 'France, 13th century' } } });
+  assert.equal(planned.caption, 'Tomb effigy');
+  assert.equal(planned.captionBy, 'France, 13th century');
+});

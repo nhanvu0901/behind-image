@@ -26,10 +26,13 @@ from bti.draft import zones, assetmerge
 from bti.engine import registry
 from bti.engine import techniques  # noqa: F401 - registers renderers
 from bti.engine.techniques.explain_over import min_read_seconds
+from bti.engine.techniques.labels import plain_caption_box
+from bti.compose.text_guard import has_vietnamese
+from bti.picks.doc import caption_parts, picture_caption_value
 from bti.engine.viewchecks import (
     region_point_box, box_inside_frame, fit_frame_to_box, camera_at, cover_zoom,
     sharp_limit, region_oversized_axis, whole_painting_frame, EARLY_S,
-    mark_band, screen_box, visible_mark_box,
+    mark_band, screen_box, usable_picture_title, visible_mark_box,
 )
 from bti.media.contentbox import box_of
 from bti.engine.timing import AnchorError, Timing
@@ -352,6 +355,8 @@ def _strip_box(overlay, bundle):
     technique = overlay["technique"]
     p = {**bundle.param_defaults(technique), **overlay["params"]}
     title, sub = (p["text"], p["sub"]) if technique == "X-ANN-01" else (p["title"], p["artist_year"])
+    if technique == "X-ANN-02" and p["look"] == "plain":
+        return plain_caption_box(title, sub, p, W, H)
     if p["case"] == "upper":
         title, sub = title.upper(), (sub or "").upper()
     top, bottom = p["strip_y_top_pct"], p["strip_y_bottom_pct"]
@@ -396,7 +401,13 @@ def _fit_picture_above_strips(params, asset, strips, bundle):
     w, h = asset.get("width"), asset.get("height")
     if not w or not h or not strips:
         return
-    strip_top = min(_strip_box(o, bundle)[1] for o in strips)
+    def clear_top(overlay):
+        top = _strip_box(overlay, bundle)[1]
+        if overlay["params"].get("look") == "plain":
+            top -= bundle.sv("caption", "clear_above_pct", 0) * H / 100
+        return top
+
+    strip_top = min(clear_top(o) for o in strips)
     if strip_top <= 4:
         return
     # Keep the image edge clear of the strip and pixel rounding at export.
@@ -423,6 +434,25 @@ def _fit_picture_above_strips(params, asset, strips, bundle):
         key.update(cx=w / 2, cy=round(h / 2 + (540 - strip_top / 2) / zoom, 2), zoom=zoom)
 
 
+def _usable_caption(record, override, key):
+    for value in (picture_caption_value(record, override), picture_caption_value(record)):
+        if value and usable_picture_title({"caption": value}, key) and not has_vietnamese(value):
+            return value
+    return ""
+
+
+def picture_caption(key, records, captions):
+    """Return the on-screen title and credit for a picture or footage asset."""
+    return caption_parts(_usable_caption(records.get(key, {}), captions.get(key), key))
+
+
+def plain_caption_params(style, picture_left_pct):
+    """X-ANN-02 geometry for a strip-less caption, aligned to the picture."""
+    x = style["x_pct"]
+    return {**{name: style[name] for name in ("bottom_pct", "title_cap_pct", "second_cap_pct", "shadow")},
+            "look": "plain", "x_pct": round(max(x, picture_left_pct), 4)}
+
+
 def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None):
     """Compose a storyboard and its notes from in-memory documents."""
     style_id = style.get("id", "gae") if isinstance(style, dict) else style
@@ -434,19 +464,19 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     wanted = {w["id"]: w for w in visual.get("wanted", [])}
     cast = {c["id"]: c for c in visual.get("cast", [])}
     captions = visual.get("captions") or {}
+    caption_style = {**bundle.style.get("caption", {}), **(style.get("caption", {}) if isinstance(style, dict) else {})}
     main = picks["main_asset"]
     assets = assetmerge.merged_assets(picks["assets"], (current or {}).get("assets"), edit=False)
     for asset in assets.values():
         asset.setdefault("kind", "image")
 
-    def picture_caption(key):
-        from bti.compose.text_guard import has_vietnamese
-        from bti.engine.viewchecks import usable_picture_title
-        record = picks["assets"].get(key) or assets[key]
-        for text in (captions.get(key), record.get("caption")):
-            if text and usable_picture_title({"caption": text}, key) and not has_vietnamese(text):
-                return text.strip()
-        return ""
+    caption_records = {**assets, **picks["assets"]}
+
+    def plain_picture_caption(key):
+        # A saved one-string caption keeps its original framing and typography.
+        return caption_style.get("look") == "plain" and isinstance(
+            _usable_caption(caption_records.get(key, {}), captions.get(key), key), dict
+        )
 
     main_box = box_of(assets[main], project_dir)
     role_timing = timing_with_chapter_roles(timing, project_dir) if project_dir is not None else timing
@@ -866,8 +896,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             params["entrance"] = "together"
             for side in ("left", "right"):
                 picture = slots[side]["asset"]
-                caption = picture_caption(picture)
-                text, sub = caption, ""
+                text, sub = picture_caption(picture, caption_records, captions)
+                look = "plain" if text and plain_picture_caption(picture) else "center"
                 for item in members(moment):
                     for intent in item.get("say", []):
                         subject = cast.get(intent.get("intro"), {})
@@ -875,6 +905,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         if subject.get("strip") and eligible and {"picture": picture} in subject.get("shown_by", []):
                             name, description = subject["name"], safe_sub(subject, item["id"])
                             text, sub = name, description
+                            look = "center"
+                params["caption_" + side + "_look"] = look
                 params["caption_" + side], params["caption_" + side + "_sub"] = text, sub
                 if not text:
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "pair picture has no caption"})
@@ -2188,14 +2220,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         if key != main and tid == "X-LAY-01":
             strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
             if not strips:
-                caption = picture_caption(key)
-                if caption and overlay("X-ANN-02", {"title": caption, "artist_year": "", "strip_y_top_pct": 82.0,
-                                                     "pop_in_s": 0.0, "fade_out_s": 0.0},
-                                       start, end - start, allow_short=True):
+                title, by = picture_caption(key, caption_records, captions)
+                caption_params = {"title": title, "artist_year": by, "pop_in_s": 0.0, "fade_out_s": 0.0}
+                if not by:
+                    caption_params["strip_y_top_pct"] = 82.0
+                if title and plain_picture_caption(key):
+                    caption_params.update(plain_caption_params(caption_style, 0))
+                if title and overlay("X-ANN-02", caption_params, start, end - start, allow_short=True):
                     strips.append(shot["overlays"][-1])
                 else:
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
             _fit_picture_above_strips(params, asset, strips, bundle)
+            if strips and strips[-1]["params"].get("look") == "plain" and params.get("camera"):
+                last = params["camera"][-1]
+                left = 50 - last["cx"] * last["zoom"] / W * 100
+                strips[-1]["params"].update(plain_caption_params(caption_style, left))
         # Composed strips are painted last, above any dimming overlay.
         shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
         shots.append(shot)

@@ -15,6 +15,7 @@ from collections import Counter
 
 from bti.engine.timing import Timing, AnchorError
 from bti.engine.viewchecks import is_program_shot
+from bti.picks.doc import caption_value_valid, picture_caption_value
 from .validate import validate
 
 
@@ -121,7 +122,12 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
     shots = storyboard.get("shots", [])
     starts = [_word(s.get("start"), tm) for s in shots]
     moments = []
+    captions = {}
     main = picks.get("main_asset")
+    for key, asset in pool.get("assets", {}).items():
+        value = picture_caption_value(asset)
+        if key != main and caption_value_valid(value, key):
+            captions[key] = value
     for i, shot in enumerate(shots):
         note_start = len(notes)
         if is_program_shot(shot):
@@ -159,7 +165,17 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
             show = {"whole": True}
             notes.append(f"{shot.get('id')}: no named region in main-picture slot; frame is not necessarily whole")
         if shot.get("technique") == "LAY-01":
-            pictures = [v.get("asset") for v in slots.values() if isinstance(v, dict) and v.get("asset")]
+            params = shot.get("params") or {}
+            pictures = []
+            for side in ("left", "right"):
+                picture = (slots.get(side) or {}).get("asset")
+                if not picture:
+                    continue
+                pictures.append(picture)
+                if picture != main and picture not in captions and params.get(f"caption_{side}_look") == "plain":
+                    value = {"title": params.get(f"caption_{side}"), "by": params.get(f"caption_{side}_sub") or ""}
+                    if caption_value_valid(value, picture):
+                        captions[picture] = value
             if len(pictures) >= 2:
                 show = {"pair": [{"picture": pictures[0]}, {"picture": pictures[1]}]}
             else:
@@ -179,6 +195,11 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
                     say.append({"intro": who, "word": at})
                 else:
                     notes.append(f"{shot.get('id')}: cannot associate strip {text!r} with cast")
+            elif typ == "X-ANN-02" and key and key != main and key not in captions:
+                title, by = params.get("title"), params.get("artist_year") or ""
+                value = {"title": title, "by": by} if by or params.get("look") == "plain" else title
+                if caption_value_valid(value, key):
+                    captions[key] = value
             elif typ in ("HI-01", "AN-01"):
                 target = params.get("at")
                 if isinstance(target, str) and at is not None:
@@ -245,7 +266,7 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
                         "about": about, "show": show, "move": move, "from": "previous", "say": say,
                         "why": "Có chi tiết chưa chuyển được; cần kiểm tra." if len(notes) > note_start else "Cảnh theo bản dựng hiện tại."})
     return {"schema": "bti.visual/1", "made_from": {"narration": narration_hash, "timing": timing_hash},
-            "cast": cast, "wanted": [], "moments": moments}, pool
+            "cast": cast, "wanted": [], "moments": moments, **({"captions": captions} if captions else {})}, pool
 
 
 def _read(path):

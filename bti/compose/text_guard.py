@@ -44,6 +44,8 @@ def text_fields(technique, params):
             for key, child in value.items():
                 visible = (key in names or key.startswith(('caption_', 'label_')) or
                            key.endswith(('_text', '_label', '_caption', '_caption_sub', '_captions')) or
+                           (key == 'by' and 'title' in value) or
+                           (parent == 'captions' and isinstance(child, str)) or
                            (parent == 'places' and key == 'name') or
                            (parent in ('labels', 'rows') and key in ('name', 'text', 'label', 'value', 'units')) or
                            (technique == 'NUM-01' and key == 'source'))

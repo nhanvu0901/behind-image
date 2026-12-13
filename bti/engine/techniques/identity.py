@@ -275,7 +275,7 @@ def _kerning(kind):
 
 
 # ----------------------------------------------------------------------------- text
-def _build_ink(W, H, text, kind, cap_pct, tracking_pct, baseline_pct, centre_pct, x_pct, align, max_w_pct, shadow, kern, min_cap_pct):
+def _build_ink(W, H, text, kind, cap_pct, tracking_pct, baseline_pct, centre_pct, x_pct, align, max_w_pct, shadow, kern, min_cap_pct, strong_shadow=False):
     """One line of text (ink and a soft shadow) as a canvas-positioned `vfx.Layer`. `kern`: a sentence (no tracking) is set glyph by glyph with
     the pair kerning of its face."""
     fit = _measure_glyph_line(text, kind, cap_pct, tracking_pct, max_w_pct, W, H, kern=kern, min_cap_pct=min_cap_pct)
@@ -297,7 +297,10 @@ def _build_ink(W, H, text, kind, cap_pct, tracking_pct, baseline_pct, centre_pct
             d.text((x, base_y), c, font=ft, fill=255, anchor="ls")
             x += a + trk
     a = np.asarray(img, np.float32) / 255.0
-    sh = cv2.GaussianBlur(a, (0, 0), sigma) * SHADOW_ALPHA if shadow else np.zeros_like(a)
+    if shadow:
+        sh = _two_tier_glyph_shadow(a, W) if strong_shadow else cv2.GaussianBlur(a, (0, 0), sigma) * SHADOW_ALPHA
+    else:
+        sh = np.zeros_like(a)
     out_a = a + sh * (1.0 - a)
     ratio_a = np.divide(a, out_a, out=np.zeros_like(a), where=out_a > 1e-6)
     rgba = np.empty(a.shape + (4,), np.uint8)
@@ -311,7 +314,7 @@ def _build_ink(W, H, text, kind, cap_pct, tracking_pct, baseline_pct, centre_pct
 
 
 def ink_layer(ctx, text, kind, cap_pct, tracking_pct=0.0, *, baseline_pct=None, centre_pct=None, x_pct=50.0, align="center",
-              max_w_pct=MAX_LINE_W_PCT, shadow=True, kern=False, min_cap_pct=None):
+              max_w_pct=MAX_LINE_W_PCT, shadow=True, kern=False, min_cap_pct=None, strong_shadow=False):
     """Cached one-line layer. A line that cannot fit at `min_cap_pct` returns None, as does an empty line.
     The cap height is `cap_pct` % of the frame height; the line
     is centred (or left aligned) at `x_pct` % of the width and sits with the middle of its capitals at `centre_pct` % of the height
@@ -319,9 +322,9 @@ def ink_layer(ctx, text, kind, cap_pct, tracking_pct=0.0, *, baseline_pct=None, 
     key holds every input."""
     if not isinstance(text, str) or not text.strip():
         return None
-    key = ("idtext", text, kind, float(cap_pct), float(tracking_pct), baseline_pct, centre_pct, float(x_pct), align, float(max_w_pct), bool(shadow), bool(kern), min_cap_pct)
+    key = ("idtext", text, kind, float(cap_pct), float(tracking_pct), baseline_pct, centre_pct, float(x_pct), align, float(max_w_pct), bool(shadow), bool(kern), min_cap_pct, bool(strong_shadow))
     return ctx.layer(key, lambda: _build_ink(ctx.w, ctx.h, text, kind, float(cap_pct), float(tracking_pct), baseline_pct, centre_pct,
-                                             float(x_pct), align, float(max_w_pct), bool(shadow), bool(kern), min_cap_pct))
+                                             float(x_pct), align, float(max_w_pct), bool(shadow), bool(kern), min_cap_pct, bool(strong_shadow)))
 
 
 def _measure_glyph_line(text, kind, cap_pct, tracking_pct, max_w_pct, W, H, *, kern=True, min_cap_pct=None):
