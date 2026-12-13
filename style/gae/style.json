@@ -33,6 +33,7 @@
   "safe_x_pct": 5,
   "safe_y_pct": 5,
   "gap_pct": 1.5,
+  "label_gap_caps": 2.5,
   "leader_alignment_pct": 0.75,
   "tick_pct": 2,
   "number_band_pct": 30

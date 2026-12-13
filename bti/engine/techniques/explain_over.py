@@ -515,29 +515,36 @@ def _key_edge_layout(arts, anchors, pending, placed, obstacles, config):
     left, top, right, bottom = frame_edge_bounds(config, obstacles)
     gap = config["gap_pct"] * H / 100
     blockers = [*obstacles, *placed]
+
+    def label_gap(i, j):
+        return max(gap, config["label_gap_caps"] * max(arts[i].cap, arts[j].cap))
+
     rows = [[]]
     remaining = right - left
     for i in sorted(pending, key=lambda i: (anchors[i][0], i)):
         width = arts[i].width
         if width > right - left:
             continue
-        if width > remaining:
+        spacing = label_gap(rows[-1][-1], i) if rows[-1] else 0
+        if width + spacing > remaining:
             rows.append([])
             remaining = right - left
+            spacing = 0
         rows[-1].append(i)
-        remaining -= width + gap
+        remaining -= width + spacing
     out = {}
     for row in filter(None, rows):
         height = max(arts[i].cap + arts[i].below for i in row)
-        last = right - sum(arts[i].width for i in row) - gap * (len(row) - 1)
+        spacings = [label_gap(i, j) for i, j in zip(row, row[1:])] + [0]
+        last = right - sum(arts[i].width for i in row) - sum(spacings)
         first = left
         boxes = {}
-        for i in row:
+        for i, spacing in zip(row, spacings):
             a = arts[i]
             x = min(max(anchors[i][0] - a.width / 2, first), last)
             boxes[i] = (x, x + a.width)
-            first = x + a.width + gap
-            last += a.width + gap
+            first = x + a.width + spacing
+            last += a.width + spacing
         # Lift the row as a unit, so earlier placements stay where they were.
         for y in sorted({bottom, *(b[1] - gap for b in blockers if b[1] - gap < bottom)}, reverse=True):
             if y - height < top:
@@ -1061,17 +1068,17 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             if i in edge:
                 sx, sy, _, _ = self.mark_anchor(view, self.labels[i]["ref"])
                 blockers = strips + [box for j, box in boxes.items() if j != i]
-                self.edge_leader(f, boxes[i], sx, sy, blockers, al)
+                self.edge_leader(f, boxes[i], sx, sy, blockers, al, always=len(edge) > 1)
             elif mode != "none" and i not in inside:
                 self.leader(f, view, i, a, left, base, al, mode, anchors)
             draw_text(f, a, left, base, self.color, al, bool(self.p["shadow"]))
         return f
 
-    def edge_leader(self, f, box, sx, sy, blockers, alpha):
+    def edge_leader(self, f, box, sx, sy, blockers, alpha, *, always):
         config = self.ctx.bundle.style["frame_edge"]
         x0, y0, x1, y1 = box
         centre = (x0 + x1) / 2
-        if sy < y0 and abs(sx - centre) <= config["leader_alignment_pct"] * W / 100:
+        if not always and sy < y0 and abs(sx - centre) <= config["leader_alignment_pct"] * W / 100:
             return
         px, py = (centre, y0 if sy < y0 else y1)
         if y0 <= sy <= y1:
