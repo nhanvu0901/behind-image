@@ -438,8 +438,9 @@ def import_(ctx, o):
 @op("picks", "set_caption",
     summary="Set or clear the short caption shown under a borrowed picture.",
     schema=S.obj("set_caption", ["asset", "caption"], {"asset": ASSET,
-        "caption": S.string("A clean English picture label, or empty to clear.", max_length=60)}),
-    example={"op": "set_caption", "asset": "B", "caption": "Silk damask, Italy, about 1500"},
+        "caption": S.string("A clean English picture title, or empty to clear.", max_length=pdoc.CAPTION_MAX),
+        "caption_by": S.string("The maker or place and date, if known.", max_length=pdoc.CAPTION_BY_MAX)}),
+    example={"op": "set_caption", "asset": "B", "caption": "Silk damask", "caption_by": "Italy, about 1500"},
     sentences="Chú thích của {pic}: đã lưu")
 def set_caption(ctx, o):
     ctx.whole_document("set_caption")
@@ -447,11 +448,16 @@ def set_caption(ctx, o):
     value = o["caption"].strip()
     if o["caption"] and not pdoc.caption_valid(o["caption"], key):
         ctx.bad("caption", "must be a short, clean picture label")
+    by = o.get("caption_by", "")
+    if by and not pdoc.caption_value_valid({"title": o["caption"], "by": by}, key):
+        ctx.bad("caption_by", "needs a title and a distinct, clean second line")
     ctx.touch("asset:" + key)
+    record = ctx.doc["assets"][key]
+    record.pop("caption_by", None)
     if value:
-        ctx.doc["assets"][key]["caption"] = value
+        record.update(pdoc.caption_fields({"title": value, "by": by} if "caption_by" in o else value))
     else:
-        ctx.doc["assets"][key].pop("caption", None)
+        record.pop("caption", None)
     ctx.say({"asset": key}, pic=_pic(ctx, key))
 
 

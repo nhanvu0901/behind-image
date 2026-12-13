@@ -1,6 +1,7 @@
 """Scope handling for edits to a visual script."""
 from __future__ import annotations
 
+from bti.picks.doc import caption_fields
 from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
 
 
@@ -409,7 +410,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
         cand = next(c for c in found['wants'][wid]['candidates'] if c['n'] == choice['pick'])
         try:
             result = writer.send([{'op': 'import', 'source': cand['source'], 'source_id': cand['source_id'], 'ref': 'pic'},
-                                  {'op': 'set_caption', 'asset': '$pic', 'caption': choice['caption']}], 'Agent sửa kịch bản hình: nhập ảnh')
+                                  {'op': 'set_caption', 'asset': '$pic', **caption_fields(choice['caption'])}], 'Agent sửa kịch bản hình: nhập ảnh')
         except OpError as exc:
             if exc.code not in ('import_failed', 'source_rate_limited'):
                 raise

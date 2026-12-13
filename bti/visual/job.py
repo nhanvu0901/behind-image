@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import copy
 
+from bti.picks.doc import caption_fields, caption_value_valid
+
 
 def search_requests(visual: dict) -> list[dict]:
     """Translate each wanted picture once to the existing search vocabulary."""
@@ -46,7 +48,6 @@ def missing_sentences(visual: dict) -> list[str]:
 
 
 def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
-    from bti.picks.doc import caption_valid
     if not isinstance(choice, dict):
         return ['choice must be an object keyed by wanted id']
     errors = []
@@ -62,8 +63,8 @@ def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
         candidates = search.get('wants', {}).get(wid, {}).get('candidates', [])
         if not any(c['n'] == row['pick'] for c in candidates):
             errors.append(f'{wid}: choose a candidate number on its sheet')
-        if not caption_valid(row.get('caption')):
-            errors.append(f'{wid}: supply a short descriptive caption')
+        if not caption_value_valid(row.get('caption')):
+            errors.append(f'{wid}: supply a short picture title and, if known, a distinct maker or place and date line')
         if not isinstance(row.get('shows'), list) or any(i not in ids for i in row['shows']):
             errors.append(f'{wid}: shows must list known cast ids')
         if row.get('period') not in ('then', 'later', 'today', None) or 'period' not in row:
@@ -331,7 +332,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
                 continue
             cand = next(c for c in state['search']['wants'][wid]['candidates'] if c['n'] == choice['pick'])
             ops = [{'op': 'import', 'source': cand['source'], 'source_id': cand['source_id'], 'ref': 'pic'},
-                   {'op': 'set_caption', 'asset': '$pic', 'caption': choice['caption']}]
+                   {'op': 'set_caption', 'asset': '$pic', **caption_fields(choice['caption'])}]
             try:
                 result = writer.send(ops, 'Agent viết kịch bản hình: nhập ảnh')
             except OpError as e:

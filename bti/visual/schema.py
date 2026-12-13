@@ -1,6 +1,8 @@
 """The strict JSON shape of a visual script."""
 from jsonschema import Draft202012Validator
 
+from bti.picks.doc import CAPTION_BY_MAX, CAPTION_MAX
+
 STR = {"type": "string", "minLength": 1}
 INDEX = {"type": "integer", "minimum": 0}
 
@@ -45,8 +47,10 @@ MOMENT = obj({"id": STR, "line": STR, "w0": INDEX, "w1": INDEX, "about": {"type"
               "show": SHOW, "move": {"enum": ["hold", "push", "travel", "pull"]}, "from": STR,
               "say": array(INTENT), "why": STR, "about_not_shown": STR},
              ["id", "line", "w0", "w1", "about", "show", "move", "from", "say", "why"])
+CAPTION_TITLE = STR | {"maxLength": CAPTION_MAX}
+CAPTION = {"oneOf": [CAPTION_TITLE, obj({"title": CAPTION_TITLE, "by": {"type": "string", "maxLength": CAPTION_BY_MAX}})]}
 SCHEMA = obj({"schema": {"const": "bti.visual/1"}, "made_from": obj({"narration": STR, "timing": STR}),
               "cast": array(CAST), "wanted": array(WANTED), "moments": array(MOMENT),
-              "captions": {"type": "object", "additionalProperties": STR}},
+              "captions": {"type": "object", "additionalProperties": CAPTION}},
              ["schema", "made_from", "cast", "wanted", "moments"])
 VALIDATOR = Draft202012Validator(SCHEMA)

@@ -778,3 +778,13 @@ def test_relations_show_ties_named_people_and_depicts_them():
 def test_explainers_are_refused_in_the_first_half_minute():
     doc, tm = _with_explainer(_DATE_WORDS, _dates_show(), start=5.0)
     assert any(i.get("code") == "explainer_misplaced" for i in validate(doc, tm))
+
+
+def test_visual_picture_caption_validates_both_lines():
+    doc = valid()
+    doc['moments'][0]['show'] = {'picture': 'pic'}
+    picks = {'main_asset': 'main', 'assets': {'main': {}, 'pic': {'title': 'A woven tapestry'}}}
+    for by, allowed in (('France, 13th century', True), ('', True), ('A woven tapestry', False),
+                        ('hình mượn', False), ('picture.jpg', False)):
+        doc['captions'] = {'pic': {'title': 'A woven tapestry', 'by': by}}
+        assert any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks)) != allowed

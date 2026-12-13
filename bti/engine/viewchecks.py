@@ -603,9 +603,11 @@ def _asset_words(c: _Ctx, shot: dict) -> set:
 
 
 def usable_picture_title(record, asset_id=""):
-    from bti.picks.doc import caption_valid
-    title = (record or {}).get("caption") or (record or {}).get("title") or ""
-    return (caption_valid(title, asset_id) and not PLACEHOLDER.search(title)
+    from bti.picks.doc import caption_parts, caption_value_valid, picture_caption_value
+    record = record or {}
+    caption = picture_caption_value(record) or record.get("title") or ""
+    title, _ = caption_parts(caption)
+    return (caption_value_valid(caption, asset_id) and not PLACEHOLDER.search(title)
             and title.strip().casefold() not in PLACEHOLDER_WHOLE)
 
 
@@ -642,9 +644,12 @@ def _borrowed_without_caption(c):
                        (_overlay_span(c, o, sp) for o in overlays if o.get("technique") == "X-ANN-02")):
                     continue
             record = dict(c.assets.get(key) or {})
-            caption = ((picks.get("assets") or {}).get(key) or {}).get("caption")
-            if caption:
-                record["caption"] = caption
+            picked = (picks.get("assets") or {}).get(key) or {}
+            if picked.get("caption"):
+                record["caption"] = picked["caption"]
+                record.pop("caption_by", None)
+                if "caption_by" in picked:
+                    record["caption_by"] = picked["caption_by"]
             if not usable_picture_title(record, key):
                 out.append(_issue("borrowed_without_caption", "shots[%d]" % i,
                                   "Picture %s has no usable record for a caption." % key, shot=c.sid(i), asset=key))
@@ -688,6 +693,8 @@ def _panel_metadata(c: _Ctx, path: str, i: int, params: dict, shot: dict) -> lis
         a = c.assets.get(key)
         main, sub = params.get("caption_%s" % side), params.get("caption_%s_sub" % side)
         if not (isinstance(a, dict) and isinstance(main, str) and isinstance(sub, str) and main.strip() and sub.strip()):
+            continue
+        if sub.strip() == (a.get("caption_by") or "").strip() and main.strip() == (a.get("caption") or "").strip():
             continue
         meta = tokens("%s %s" % (a.get("artist") or "", a.get("year") or ""))
         own = set(tokens(a.get("title") or "")) | set(tokens(a.get("artist") or ""))

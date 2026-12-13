@@ -18,7 +18,7 @@ CLOSING_VIEW_FIX = ("Give the whole closing chapter one view: the subject of the
                     "Mark the things its sentences name on that view.")
 _YEAR_NUMBER = re.compile(r"(?<!\w)\d{2,}(?!\w)")
 _SOURCE_PARAGRAPH_ID = re.compile(r"^\[[A-Z]+-\d+\]", re.MULTILINE)
-_PICTURE_TEXT_FIELDS = ("caption", "title", "description", "artist", "maker", "year", "date", "period")
+_PICTURE_TEXT_FIELDS = ("caption", "caption_by", "title", "description", "artist", "maker", "year", "date", "period")
 
 
 def _region_box(region: dict, asset: dict):
@@ -406,7 +406,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                         issue("V9", mid, f"{mid}: region {region} is too small for an opening view. {OPENING_REGION_FIX}",
                               code="opening_close_view", args={"moment": mid, "region": region}, fix=OPENING_REGION_FIX)
         if picks is not None:
-            from bti.picks.doc import caption_valid
+            from bti.picks.doc import caption_parts, caption_valid, caption_value_valid, picture_caption_value
             from bti.compose.text_guard import has_vietnamese
             refs = [show, *show.get("pair", [])]
             for ref in refs:
@@ -423,12 +423,13 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 )
                 if intro:
                     continue
-                evidence = [asset.get("title"), asset.get("description"), asset.get("caption")]
+                evidence = [asset.get("title"), asset.get("description"), caption_parts(asset.get("caption"))[0]]
                 if not any(caption_valid(v, key) for v in evidence):
                     issue("V3", mid, f"{mid}: picture {key} has no descriptive record; choose another picture or request one.", code="picture_unnameable", args={"asset": key})
                     continue
-                caption = (doc.get("captions") or {}).get(key) or asset.get("caption")
-                if not caption_valid(caption, key) or forbidden_text(caption) or has_vietnamese(caption):
+                caption = picture_caption_value(asset, (doc.get("captions") or {}).get(key))
+                if not caption_value_valid(caption, key) or any(forbidden_text(line) or has_vietnamese(line)
+                                                                 for line in caption_parts(caption) if line):
                     issue("V3", mid, f"{mid}: write a short, plain English caption for picture {key} in captions, using only its record title, description or source page; never use a file name, site name or guess.", code="picture_no_caption", args={"asset": key})
         member = members.get(about)
         if about is not None and member is None:

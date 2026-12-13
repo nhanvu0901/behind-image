@@ -506,7 +506,7 @@ def _ops_for(lines: list[dict], main_key: str) -> list[dict]:
             if it.get("src") and it.get("caption") and it["src"] not in captions:
                 captions[it["src"]] = it["caption"]
     for src, caption in captions.items():
-        ops.append({"op": "set_caption", "asset": "$" + refs[src], "caption": caption})
+        ops.append({"op": "set_caption", "asset": "$" + refs[src], **pdoc.caption_fields(caption)})
     for ln in lines:
         kinds = {"kinds": list(ln["kinds"])} if ln.get("kinds") else {}
         if "names" in ln:

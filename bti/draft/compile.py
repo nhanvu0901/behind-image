@@ -34,7 +34,7 @@ from bti.engine import registry as R
 from bti.engine import storyboard as SB
 from bti.engine import viewchecks as VC
 from bti.engine.timing import AnchorError, Timing, norm
-from bti.picks.doc import subject_places
+from bti.picks.doc import caption_parts, picture_caption_value, subject_places
 from bti.media import contentbox as CB          # panelbox: the painted area of the main painting
 
 from . import assetmerge as AM
@@ -1211,13 +1211,11 @@ class _Compiler:
                 timeline.append((asset, rec["t0"], t1))
         for asset, start, end in timeline:
             record = self.inp.picks["assets"].get(asset) or {}
-            title = record.get("caption") or record.get("title") or ""
-            if not VC.usable_picture_title({"title": title}, asset):
+            if not VC.usable_picture_title(record, asset):
                 continue
-            title = title.strip()
-            artist, year = "", ""
+            title, by = caption_parts(picture_caption_value(record) or record.get("title"))
             obj = self.build_overlay(rec["zone"], rec["n"], 0, {"technique": "X-ANN-02", "params": {
-                "title": title, "artist_year": ", ".join(x for x in (artist, year) if x)}}, shot)
+                "title": title, "artist_year": by}}, shot)
             if obj:
                 used = {o.get("id") for o in overlays}
                 num = 1

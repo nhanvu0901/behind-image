@@ -7,6 +7,7 @@ from pathlib import Path
 
 from bti.picks import doc
 from bti.picks.auto import write
+from bti.picks.doc import caption_fields, caption_value_valid, picture_caption_value
 from bti.visual import check, workspace
 from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
 
@@ -14,14 +15,20 @@ from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
 def captioned_picks(visual: dict, picks: dict) -> tuple[dict, list[dict]]:
     """Apply the proposed picture captions to the validation input and make their write operations."""
     assets = picks['assets']
-    ops = [{'op': 'set_caption', 'asset': key, 'caption': value}
-           for key, value in (visual.get('captions') or {}).items()
-           if key in assets and assets[key].get('caption') != value]
+    ops = []
+    for key, value in (visual.get('captions') or {}).items():
+        if key in assets:
+            record = assets[key]
+            proposed = picture_caption_value(record, value)
+            if proposed != picture_caption_value(record) and caption_value_valid(proposed, key):
+                ops.append({'op': 'set_caption', 'asset': key, **caption_fields(proposed)})
     if not ops:
         return picks, ops
     picks = copy.deepcopy(picks)
     for op in ops:
-        picks['assets'][op['asset']]['caption'] = op['caption']
+        record = picks['assets'][op['asset']]
+        record.pop('caption_by', None)
+        record.update({field: op[field] for field in ('caption', 'caption_by') if field in op})
     return picks, ops
 
 
