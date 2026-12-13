@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 
+DEVICE_LINE_KINDS = ('dates', 'relations', 'figure', 'inscription')   # kinds a device on the line needs (viewchecks DEVICE_KINDS)
+
+
 def project(visual: dict, timing: dict, main_asset: str) -> dict:
     wants = {w['id']: w for w in visual['wanted']}
     subjects = []
@@ -29,6 +32,18 @@ def project(visual: dict, timing: dict, main_asset: str) -> dict:
                     missing = {'what': w.get('search', w['id'])[:160], 'code': 'agent_none', 'queries': [q[:160] for q in w.get('tried', [])[:4]]}
                     if missing not in line['missing']:
                         line['missing'].append(missing)
+        # A time axis or a tree is drawn on its own ground: the line keeps its fallback view, and its kind calls for the device.
+        device_kinds = [kind for kind in ('dates', 'relations') if kind in show]
+        if any('number' in intent for intent in moment.get('say') or []):
+            device_kinds.append('figure')
+        if any('read' in intent for intent in moment.get('say') or []):
+            device_kinds.append('inscription')
+        for kind in device_kinds:
+            if kind not in line['kinds']:
+                line['kinds'].insert(len([k for k in line['kinds'] if k in DEVICE_LINE_KINDS]), kind)
+        del line['kinds'][2:]
+        if device_kinds and device_kinds[0] in ('dates', 'relations'):
+            show = show['else']
         is_map = 'map' in show
         if is_map:
             show = {'map_picture': show['map']['picture']} if show['map'].get('picture') else show['else']

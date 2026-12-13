@@ -1195,6 +1195,32 @@
      "unit": "s",
      "values": null,
      "measured": null
+    },
+    {
+     "name": "caption_left_look",
+     "type": "enum",
+     "default": "center",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": [
+      "center",
+      "plain"
+     ],
+     "measured": null
+    },
+    {
+     "name": "caption_right_look",
+     "type": "enum",
+     "default": "center",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": [
+      "center",
+      "plain"
+     ],
+     "measured": null
     }
    ],
    "timing": {
@@ -10939,9 +10965,9 @@
     "outside",
     "compare"
    ],
-   "use_when": "A shot shows another artwork or a museum object for the first time and has no X-ANN-01 subject strip: the title in capitals and, in a smaller line, the maker and the date. It stays while the picture is on screen.",
-   "needs": "The title, the maker and the date from the picture's own record in `inputs/assets.json` (`title`, `artist`, `year`).",
-   "never_when": "A shot with X-ANN-01; a photographer or year of a photograph as the artwork maker or date; data that is not in the picture's record (never write a maker or a date from memory); the main painting; the same picture a second time; a picture that is not an artwork or an object (a street view, a portrait photograph of a person).",
+   "use_when": "A borrowed picture has no subject name card: the title and an optional smaller line with the maker or place and date. It stays while the picture is on screen.",
+   "needs": "The picture record's caption title and, when known, the maker or place and date.",
+   "never_when": "A shot with a subject name card; the main painting; a photographer or year of a photograph as the artwork maker or date; details missing from the picture record.",
    "example": "St. Eligius b0049: \"He was born at Baerle, probably in 1415.\" (the label of the painter's own Head of Christ, which the owner picked for the line)",
    "slots": [
     {
@@ -11100,6 +11126,69 @@
       "upper",
       "as_typed"
      ],
+     "measured": null
+    },
+    {
+     "name": "look",
+     "type": "enum",
+     "default": "strip",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": [
+      "strip",
+      "plain"
+     ],
+     "measured": null
+    },
+    {
+     "name": "x_pct",
+     "type": "number",
+     "default": 4,
+     "min": 0,
+     "max": 95,
+     "unit": "% W",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "bottom_pct",
+     "type": "number",
+     "default": 92,
+     "min": 20,
+     "max": 100,
+     "unit": "% H",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "title_cap_pct",
+     "type": "number",
+     "default": 4.2,
+     "min": 0.5,
+     "max": 10,
+     "unit": "% H",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "second_cap_pct",
+     "type": "number",
+     "default": 3.0,
+     "min": 0.5,
+     "max": 8,
+     "unit": "% H",
+     "values": null,
+     "measured": null
+    },
+    {
+     "name": "shadow",
+     "type": "bool",
+     "default": true,
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": null,
      "measured": null
     }
    ],
@@ -14706,7 +14795,14 @@
    "needs": "The dates (whole years) and a few words for each event, all from the narration. At least three events.",
    "never_when": "One or two dates (use STATIC-09 for one, or nothing); a year mentioned in passing; before second 30 (say the date as a large figure on the picture).",
    "example": "St. Eligius b0049: \"He was born at Baerle, probably in 1415. He became a citizen of Bruges on 6 July 1444. Seven years after joining a brotherhood in 1462, he was named a distinguished member of the painters' guild.\"",
-   "slots": [],
+   "slots": [
+    {
+     "name": "image",
+     "type": "image",
+     "required": false,
+     "region": false
+    }
+   ],
    "params": [
     {
      "name": "items",
@@ -14884,6 +14980,29 @@
      "unit": "% H",
      "values": null,
      "measured": null
+    },
+    {
+     "name": "ground",
+     "type": "enum",
+     "default": "dark",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": [
+      "dark",
+      "painting"
+     ],
+     "measured": null
+    },
+    {
+     "name": "ground_dim",
+     "type": "number",
+     "default": 0.3,
+     "min": 0.15,
+     "max": 0.6,
+     "unit": null,
+     "values": null,
+     "measured": null
     }
    ],
    "timing": {
@@ -14897,7 +15016,7 @@
     "available": true,
     "impl": "bti.engine.techniques.explain_base.TimeAxis",
     "reason": null,
-    "notes": "Dark ground #131519, text #E9E2D0, hairlines #8D877A. Times are seconds from the start of the shot (or word anchors in an item's `at`). The axis grows over 0.8 s; a stalk grows over 0.35 s from its `at`, the year fades in from +0.2 s, the label from +0.35 s; from `focus_s` (0.8 s ramp) the others dim to `dim_to`. Layout: depth first search over side, stalk length (3 above the axis, 2 below) and label place, accented items first; unsolvable data is refused (`time_crowded`). Label cap height `cap_pct`, the year is 1.44 times larger (EB Garamond, bundled)."
+    "notes": "Dark ground #131519, text #E9E2D0, hairlines #8D877A. Times are seconds from the start of the shot (or word anchors in an item's `at`). The axis grows over 0.8 s; a stalk grows over 0.35 s from its `at`, the year fades in from +0.2 s, the label from +0.35 s; from `focus_s` (0.8 s ramp) the others dim to `dim_to`. Layout: depth first search over side, stalk length (3 above the axis, 2 below) and label place, accented items first; unsolvable data is refused (`time_crowded`). Label cap height `cap_pct`, the year is 1.44 times larger (EB Garamond, bundled). `ground` dark (default) draws on the channel's dark ground; `ground` painting draws over the whole painting in the optional slot `image`, fitted and still, dimmed by a gain of `ground_dim`, with the text in the picture colour and a soft shadow (without an image it stays dark). Up to seven ticks carry their year, small, under the axis, unless that year would touch an item."
    },
    "preview": {
     "reel_start": 0,
@@ -14932,7 +15051,14 @@
    "needs": "The names and the ties between them, all from the narration. At least three people.",
    "never_when": "Two people only (say it, or label it); a tie the narration does not state; before second 30.",
    "example": "No sentence in the two narrations calls for it (a line tying only two people does not need a tree).",
-   "slots": [],
+   "slots": [
+    {
+     "name": "image",
+     "type": "image",
+     "required": false,
+     "region": false
+    }
+   ],
    "params": [
     {
      "name": "nodes",
@@ -15198,6 +15324,29 @@
      "unit": "% H",
      "values": null,
      "measured": null
+    },
+    {
+     "name": "ground",
+     "type": "enum",
+     "default": "dark",
+     "min": null,
+     "max": null,
+     "unit": null,
+     "values": [
+      "dark",
+      "painting"
+     ],
+     "measured": null
+    },
+    {
+     "name": "ground_dim",
+     "type": "number",
+     "default": 0.3,
+     "min": 0.15,
+     "max": 0.6,
+     "unit": null,
+     "values": null,
+     "measured": null
     }
    ],
    "timing": {
@@ -15211,7 +15360,7 @@
     "available": true,
     "impl": "bti.engine.techniques.explain_base.RelationTree",
     "reason": null,
-    "notes": "Dark ground #131519, text #E9E2D0, hairlines #8D877A (3 px), second line and edge labels at 72 percent. Times are seconds from the start of the shot (or word anchors in an `at`): a name fades in over 0.4 s, a connector is drawn over 0.7 s from `from`, its label fades in from +0.4 s. Layout when `row`/`col` are -1 for any name: longest-path generations, spouses in one unit, barycentre sweeps against crossings, least-squares coordinates with minimum gaps, right-angle connectors through the gaps between rows (edges that skip a row get a virtual node so that they run between names), label beside the longest vertical run. Names `cap_pct` (strong names 1.1 times larger, second line 0.72)."
+    "notes": "Dark ground #131519, text #E9E2D0, hairlines #8D877A (3 px), second line and edge labels at 72 percent. Times are seconds from the start of the shot (or word anchors in an `at`): a name fades in over 0.4 s, a connector is drawn over 0.7 s from `from`, its label fades in from +0.4 s. Layout when `row`/`col` are -1 for any name: longest-path generations, spouses in one unit, barycentre sweeps against crossings, least-squares coordinates with minimum gaps, right-angle connectors through the gaps between rows (edges that skip a row get a virtual node so that they run between names), label beside the longest vertical run. Names `cap_pct` (strong names 1.1 times larger, second line 0.72). `ground` dark (default) draws on the channel's dark ground; `ground` painting draws over the whole painting in the optional slot `image`, fitted and still, dimmed by a gain of `ground_dim`, with the text in the picture colour and a soft shadow (without an image it stays dark)."
    },
    "preview": {
     "reel_start": 0,

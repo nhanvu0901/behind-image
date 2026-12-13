@@ -155,9 +155,13 @@ def _content_box(v: Any) -> dict | None:
     return _contentbox.record(box, v.get("how") if v.get("how") in _contentbox.HOW else "set", note)
 
 
-def caption_valid(value: Any, asset_id: str = "") -> bool:
+CAPTION_MAX = 60
+CAPTION_BY_MAX = 60
+
+
+def caption_valid(value: Any, asset_id: str = "", *, max_length: int = CAPTION_MAX) -> bool:
     """Whether a short picture label is safe to show on screen."""
-    if not isinstance(value, str) or not value.strip() or len(value) > 60 or "\n" in value or "\r" in value:
+    if not isinstance(value, str) or not value.strip() or len(value) > max_length or "\n" in value or "\r" in value:
         return False
     text = value.strip()
     if text.casefold() == asset_id.strip().casefold() and asset_id.strip():
@@ -169,6 +173,41 @@ def caption_valid(value: Any, asset_id: str = "") -> bool:
     if re.fullmatch(r"(?:https?://)?(?:www\.)?[\w-]+(?:\.[\w-]+)+/?", text, re.I):
         return False
     return True
+
+
+def caption_parts(value: Any) -> tuple[str, str]:
+    """Return the two trimmed lines of a visual caption or a legacy string."""
+    if isinstance(value, dict):
+        return _s(value.get("title")).strip(), _s(value.get("by")).strip()
+    return _s(value).strip(), ""
+
+
+def caption_value_valid(value: Any, asset_id: str = "") -> bool:
+    if isinstance(value, str):
+        return caption_valid(value, asset_id)
+    if not isinstance(value, dict) or value.keys() != {"title", "by"}:
+        return False
+    title, by = value["title"], value["by"]
+    return (caption_valid(title, asset_id) and isinstance(by, str)
+            and (by == "" or (caption_valid(by, asset_id, max_length=CAPTION_BY_MAX)
+                              and by.strip().casefold() != title.strip().casefold())))
+
+
+def picture_caption_value(record: dict, override: Any = None) -> Any:
+    """Resolve a visual caption against its picks record, preserving the legacy form."""
+    title = record.get("caption") or ""
+    has_by = "caption_by" in record
+    if override:
+        if not (isinstance(override, str) and has_by and override.strip() == caption_parts(title)[0]):
+            return override
+        title = override
+    return {"title": title, "by": record["caption_by"]} if has_by else title
+
+
+def caption_fields(value: Any) -> dict:
+    """Translate either caption format to the fields written by set_caption."""
+    title, by = caption_parts(value)
+    return {"caption": title, **({"caption_by": by} if isinstance(value, dict) else {})}
 
 
 def _asset(a: Any) -> dict | None:
@@ -191,6 +230,8 @@ def _asset(a: Any) -> dict | None:
         out["description"] = a["description"]
     if isinstance(a.get("caption"), str) and a["caption"]:
         out["caption"] = a["caption"]
+    if isinstance(a.get("caption_by"), str):
+        out["caption_by"] = a["caption_by"]
     # mapnames: map coordinates and failed lookups belong to this pool record.
     for field in ("places", "map_missing"):
         if isinstance(a.get(field), list):
@@ -359,7 +400,9 @@ def doc_problem(d: Any) -> str | None:
             if f in a and a[f] is not None and not isinstance(a[f], str):
                 return f"picks.assets.{k}.{f} must be a string"
         if a.get("caption") not in (None, "") and not caption_valid(a["caption"], k):
-            return f"picks.assets.{k}.caption must be a short, clean picture label (at most 60 characters)"
+            return f"picks.assets.{k}.caption must be a short, clean picture label (at most {CAPTION_MAX} characters)"
+        if "caption_by" in a and not caption_value_valid(picture_caption_value(a), k):
+            return f"picks.assets.{k}.caption_by needs a title and a distinct, clean second line (at most {CAPTION_BY_MAX} characters)"
         # visualdoc: pool information is optional for legacy pictures.
         if "shows" in a and (not isinstance(a["shows"], list) or any(not isinstance(v, str) or not v.strip() for v in a["shows"])):
             return f"picks.assets.{k}.shows must be a list of nonempty cast ids"

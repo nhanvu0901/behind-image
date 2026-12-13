@@ -10,7 +10,7 @@ from bti import textfold
 from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, moment_words, opening_bridge_start, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown
+from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
 from .schema import VALIDATOR
 
 SUBTITLE_MAX_WORDS = 8
@@ -18,20 +18,46 @@ CLOSING_VIEW_FIX = ("Give the whole closing chapter one view: the subject of the
                     "Mark the things its sentences name on that view.")
 _YEAR_NUMBER = re.compile(r"(?<!\w)\d{2,}(?!\w)")
 _SOURCE_PARAGRAPH_ID = re.compile(r"^\[[A-Z]+-\d+\]", re.MULTILINE)
-_PICTURE_TEXT_FIELDS = ("caption", "title", "description", "artist", "maker", "year", "date", "period")
+_PICTURE_TEXT_FIELDS = ("caption", "caption_by", "title", "description", "artist", "maker", "year", "date", "period")
+
+
+def _region_box(region: dict, asset: dict):
+    """The region's box in fractions of the painting; a bare point is a box of no size; None when unknown."""
+    if "box" in region:      # A new region in out/regions.json is already in fractions of the painting.
+        box, _ = clean_box(region["box"], "region")
+        return box
+    box = region_to_box(region, asset.get("width"), asset.get("height"))
+    if box is None:
+        from bti.engine.viewchecks import region_point_box
+        point = region_point_box(region)
+        if point and point[:2] == point[2:] and not region.get("rx"):
+            return (0.0, 0.0, 0.0, 0.0)
+    return box
 
 
 def _region_area_share(region: dict, asset: dict) -> float | None:
-    if "box" in region:      # A new region in out/regions.json is already in fractions of the painting.
-        box, _ = clean_box(region["box"], "region")
-    else:
-        box = region_to_box(region, asset.get("width"), asset.get("height"))
-        if box is None:
-            from bti.engine.viewchecks import region_point_box
-            point = region_point_box(region)
-            if point and point[:2] == point[2:] and not region.get("rx"):
-                return 0.0
+    box = _region_box(region, asset)
     return (box[2] - box[0]) * (box[3] - box[1]) if box else None
+
+
+OPENING_REGION_FIX = ("In the opening use only the whole painting, the group of people, one whole figure or one whole part of the work, "
+                      f"in a region covering at least {OPENING_REGION_MIN_AREA:.0%} of the painting or running at least "
+                      f"{OPENING_REGION_MIN_SPAN:.0%} of its height or width; mark a small thing with `point` inside that wider view. "
+                      "Only the sentence that tells the turn may travel closer, to a thing too small to make out in the wide view.")
+
+
+# Explainers that take the painting off the screen or fill it with text (TIME-01, TREE-01, a NUM-01 comparison) stand only in the
+# middle of a video: never as the viewer arrives (the same second as viewchecks.EARLY_S), in the closing chapter or in the outro.
+EXPLAINER_EARLY_S = 30.0
+
+
+def explainer_kinds(moment: dict) -> list[str]:
+    """The placement-limited explainers a moment asks for: a dates or relations show, a number that compares rows."""
+    show = moment.get("show") or {}
+    kinds = [name for key, name in (("dates", "time axis"), ("relations", "family tree")) if key in show]
+    if any(len((intent.get("number") or {}).get("rows") or []) >= 2 for intent in moment.get("say") or []):
+        kinds.append("comparison of numbers")
+    return kinds
 
 
 def _tokens(text):
@@ -186,6 +212,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     closing_line_ids = closing_lines(timing)
     outro_line_ids = lines_in_role(timing, "outro")
     bridge_start = opening_bridge_start(timing)
+    turn_line_ids = turn_lines(timing)
     closing_shows = []
     cursor = 0
     regions = Counter()
@@ -238,6 +265,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             return any(depicts(part, member) if "want" in part else show_matches(part, member) for part in show["pair"])
         if "map" in show:
             return member["kind"] == "place"
+        if "relations" in show:
+            names = {textfold.fold(name) for name in relation_names(show)}
+            return member["kind"] == "person" and any(textfold.fold(n) in names for n in [member["name"], *member["also"]])
         return False
     # Keep the view (C3), exactly as the composer decides it: within each stretch between program marks, a moment whose
     # settled view shows mostly what the view before it shows keeps that view, and the run counts as one region visit.
@@ -369,20 +399,23 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             for ref in refs:
                 if ('region' in ref and ref['region'] not in main_regions) or ('picture' in ref and ref['picture'] not in assets):
                     issue('V3', mid, f"{mid}: show an existing painting region or pool picture.")
-            if valid and beat and beat.get("chapter") in cold_ids:
+            if valid and beat and beat.get("chapter") in cold_ids and m["line"] not in turn_line_ids:
                 for region in dict.fromkeys(ref.get("region") for ref in refs):
-                    area = _region_area_share(main_regions[region], main_picture) if region in main_regions else None
-                    if area is not None and area < OPENING_REGION_MIN_AREA:
-                        fix = ("In the opening use only the whole painting, the group of people or one whole figure, "
-                               f"in a region covering at least {OPENING_REGION_MIN_AREA:.0%} of the painting; mark a small thing with `point` inside that wider view.")
-                        issue("V9", mid, f"{mid}: region {region} is too small for an opening view. {fix}",
-                              code="opening_close_view", args={"moment": mid, "region": region}, fix=fix)
+                    box = _region_box(main_regions[region], main_picture) if region in main_regions else None
+                    if box is not None and not opening_region_fits(box):
+                        issue("V9", mid, f"{mid}: region {region} is too small for an opening view. {OPENING_REGION_FIX}",
+                              code="opening_close_view", args={"moment": mid, "region": region}, fix=OPENING_REGION_FIX)
         if picks is not None:
-            from bti.picks.doc import caption_valid
+            from bti.picks.doc import caption_parts, caption_valid, caption_value_valid, picture_caption_value
             from bti.compose.text_guard import has_vietnamese
             refs = [show, *show.get("pair", [])]
             for ref in refs:
                 key = ref.get("picture")
+                if "want" in ref:
+                    want = wanted.get(ref["want"], {})
+                    resolved = want.get("picture")
+                    if want.get("status") == "found" and assets.get(resolved, {}).get("kind") == "video":
+                        key = resolved
                 if not key or key == main or key not in assets:
                     continue
                 asset = assets[key]
@@ -393,14 +426,15 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     and {"picture": key} in subject.get("shown_by", [])
                     for intent in m.get("say", [])
                 )
-                if intro:
+                if intro and asset.get("kind") != "video":
                     continue
-                evidence = [asset.get("title"), asset.get("description"), asset.get("caption")]
+                evidence = [asset.get("title"), asset.get("description"), caption_parts(asset.get("caption"))[0]]
                 if not any(caption_valid(v, key) for v in evidence):
                     issue("V3", mid, f"{mid}: picture {key} has no descriptive record; choose another picture or request one.", code="picture_unnameable", args={"asset": key})
                     continue
-                caption = (doc.get("captions") or {}).get(key) or asset.get("caption")
-                if not caption_valid(caption, key) or forbidden_text(caption) or has_vietnamese(caption):
+                caption = picture_caption_value(asset, (doc.get("captions") or {}).get(key))
+                if not caption_value_valid(caption, key) or any(forbidden_text(line) or has_vietnamese(line)
+                                                                 for line in caption_parts(caption) if line):
                     issue("V3", mid, f"{mid}: write a short, plain English caption for picture {key} in captions, using only its record title, description or source page; never use a file name, site name or guess.", code="picture_no_caption", args={"asset": key})
         member = members.get(about)
         if about is not None and member is None:
@@ -430,6 +464,48 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V11", mid, f"{mid}: verify the narration compares these pictures or names both portraits within three seconds.", level="review")
         if "map" in show and len(set(show["map"]["places"])) >= 2:
             issue("V11", mid, f"{mid}: verify the narration describes a journey or a connection between these places.", level="review")
+        explainer = explainer_show(show)
+        if explainer == "dates":
+            items = show["dates"]["items"]
+            item_words = [item["word"] for item in items]
+            if len({item["date"] for item in items}) < 3:
+                issue("V11", mid, f"{mid}: a time axis needs three or more different years the narration states.")
+            if any(not valid or not w0 <= word < w1 for word in item_words):
+                issue("V11", mid, f"{mid}: put each date's word inside the moment.")
+            elif item_words != sorted(item_words):
+                issue("V11", mid, f"{mid}: order the dates as the voice says them.")
+            spoken = {w.get("w", "").strip(".,;:!?()\"'") for w in words[w0:w1]} if valid else set()
+            unspoken = [item["date"] for item in items if str(abs(item["date"])) not in spoken]
+            if unspoken:
+                issue("V11", mid, f"{mid}: verify that the narration states the years {', '.join(map(str, unspoken))} in this moment.", level="review")
+        elif explainer == "relations":
+            people, ties = show["relations"]["people"], show["relations"]["ties"]
+            ids = [person["id"] for person in people]
+            if len(set(ids)) != len(ids):
+                issue("V11", mid, f"{mid}: give each person of the tree a unique id.")
+            if any(tie["from"] not in ids or tie["to"] not in ids or tie["from"] == tie["to"] for tie in ties):
+                issue("V11", mid, f"{mid}: each tie joins two different people of the tree.")
+            if any(not valid or not w0 <= word < w1 for word in [p["word"] for p in people] + [t["word"] for t in ties if "word" in t]):
+                issue("V11", mid, f"{mid}: put each name's and tie's word inside the moment.")
+            tied = {tie[end] for tie in ties for end in ("from", "to")}
+            if set(ids) - tied:
+                issue("V11", mid, f"{mid}: verify that the narration ties {', '.join(sorted(set(ids) - tied))} to the others; leave out a person it does not tie.", level="review")
+            moment_text = " ".join(w.get("w", "") for w in words[w0:w1]) if valid else ""
+            unsaid = [person["name"] for person in people if not _contains(moment_text, person["name"])]
+            if unsaid:
+                issue("V11", mid, f"{mid}: verify that the narration names {', '.join(unsaid)} in this moment.", level="review")
+        if explainer and any("point" in intent or "labels" in intent or "read" in intent for intent in m["say"]):
+            fix = "Leave out marks on the painting while a time axis or family tree fills the screen, or show the painting here instead."
+            issue("V13", mid, f"{mid}: {fix}", code="explainer_marks", args={"moment": mid}, fix=fix)
+        if valid:
+            for kind in explainer_kinds(m):
+                where = ("the closing chapter" if in_closing else "the outro" if m["line"] in outro_line_ids
+                         else f"the first {EXPLAINER_EARLY_S:g} seconds" if float(words[w0]["s"]) < EXPLAINER_EARLY_S - 1e-9 else None)
+                if where:
+                    fix = (f"Move the {kind} to a step chapter after second {EXPLAINER_EARLY_S:g}, or show the painting here "
+                           "and say the content with marks on it.")
+                    issue("V13", mid, f"{mid}: a {kind} may not stand in {where}. {fix}", code="explainer_misplaced",
+                          args={"moment": mid, "kind": kind, "where": where}, fix=fix)
         for intent in m["say"]:
             if "intro" in intent:
                 who, word = intent["intro"], intent["word"]
@@ -529,6 +605,12 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                             args={"moment": mid, "region": label["region"], "text": label["text"], "words": word_count, "max_words": label_max_words},
                             fix=f"Shorten label {label['text']!r} on {mid} ({label['region']}) to the part's own name in at most {label_max_words} words.",
                         )
+            if "number" in intent:
+                row_words = [row["word"] for row in number_rows(intent["number"]) if "word" in row]
+                if any(not valid or not w0 <= word < w1 for word in row_words):
+                    issue("V12", mid, f"{mid}: put each number row's word inside the moment.")
+                elif row_words != sorted(row_words):
+                    issue("V12", mid, f"{mid}: order the number rows as the voice says them (each number row on its word).")
             for text in texts:
                 evidence = narration + " " + fact_claims + " " + " ".join(str(value) for a in assets.values() for key, value in a.items() if key in ("caption", "title", "description"))
                 if forbidden_text(text):

@@ -538,6 +538,8 @@ const BUILD = {
   no_chapters: () => 'Dàn ý chưa có chương nào.',
   duplicate_chapter: (i) => `Mã chương ${w(i.chapter) || '(trống)'} bị trống hoặc dùng hai lần.`,
   chapter_no_title: (i) => `Chương ${w(i.chapter)} chưa có tên.`,
+  chapter_title_shrunk: (i) => `Tên chương ${w(i.chapter)} không vừa một dòng ở cỡ chữ của thẻ chương, nên thẻ sẽ hiện tên nhỏ hơn các chương khác. Hãy viết ngắn lại.`,
+  chapter_title_dropped: (i) => `Tên chương ${w(i.chapter)} quá dài, thu nhỏ hết mức vẫn không vừa thẻ chương, nên thẻ sẽ không có tên. Hãy viết ngắn lại.`,
   chapter_no_budget: (i) => `Chương ${w(i.chapter)} chưa có ngân sách số từ.`,
   duplicate_fact: () => 'Hai dữ kiện đang dùng chung một mã.',
   fact_no_source: (i) => `Dữ kiện ${w(i.fact)} chưa dẫn đoạn nguồn nào.`,
@@ -677,6 +679,7 @@ export const FIXSCRIPT_ISSUES = {
   source_talk: (i) => `Dòng ${w(i.beat)} nói về chính các sách hoặc đoạn nguồn${Array.isArray(i.found) && i.found.length ? ' ("' + i.found.join('", "') + '")' : ''}, hoặc có lời nhắn dành cho chủ kênh. Lời dẫn không nói về nguồn: hãy kể thành hai cách đọc cùng một vật.`,
   fact_for_owner: (i) => `Dữ kiện ${w(i.fact)} có lời nhắn hoặc lời dặn dành cho người duyệt${Array.isArray(i.found) && i.found.length ? ' ("' + i.found.join('", "') + '")' : ''}. Lời dẫn được viết từ dữ kiện nên có thể đọc to nó: hãy xóa câu ấy khỏi dữ kiện.`,
   outline_note: (i, r) => `Ghi chú của mô hình cho bạn: ${String(r || '').replace(/^Note for the owner:\s*/i, '')}`,
+  outline_left_out: (i) => `Dàn ý bỏ qua: ${w(i.thing)}${Array.isArray(i.sources) && i.sources.length ? ' (' + i.sources.join(', ') + ')' : ''}${i.reason ? '. Lý do: ' + String(i.reason).replace(/[.\s]+$/, '') : ''}. Nếu muốn giữ, hãy ghi vào ghi chú cho mô hình rồi tạo lại dàn ý.`,
 };
 Object.assign(BUILD, FIXSCRIPT_ISSUES);
 
@@ -1221,7 +1224,9 @@ Object.assign(BUILD, {
   cold_open_too_many_facts: (i) => `Phần mở đầu (${w(i.chapter ?? i.args?.chapter)}) có quá nhiều dữ kiện. Chỉ giữ tối đa ${i.args?.max ?? 3} dữ kiện.`,
   cold_open_side_fact: (i) => `Dữ kiện ${w(i.fact ?? i.args?.fact)} thuộc phần bên lề hoặc bối cảnh. Hãy bỏ khỏi phần mở đầu.`,
   cold_open_budget: (i) => `Phần mở đầu dự kiến ${i.args?.words ?? '?'} từ. Hãy giảm xuống tối đa ${i.args?.max ?? 90} từ.`,
-  opening_close_view: () => 'Phần mở đầu chỉ dùng toàn tranh, cả nhóm người hoặc trọn một nhân vật; chỉ vật nhỏ bằng dấu chỉ trong khung rộng.',
+  opening_close_view: () => 'Phần mở đầu chỉ dùng toàn tranh, cả nhóm người, trọn một nhân vật hoặc trọn một phần của tác phẩm (một tấm của bộ tranh, chạy gần hết chiều cao hoặc chiều ngang); chỉ vật nhỏ bằng dấu chỉ trong khung rộng. Riêng câu kể điểm ngoặt được tiến gần đến vật nhỏ.',
+  explainer_marks: (i) => `Cảnh ${w(i.args?.moment ?? i.moment)} vừa hiện trục thời gian hoặc sơ đồ quan hệ vừa đánh dấu chi tiết trên tranh, nhưng lúc đó tranh không có trên màn hình. Hãy bỏ các dấu, hoặc cho hiện bức tranh ở cảnh này.`,
+  explainer_misplaced: (i) => `Cảnh ${w(i.args?.moment ?? i.moment)} đặt ${i.args?.kind === 'time axis' ? 'trục thời gian' : i.args?.kind === 'family tree' ? 'cây quan hệ' : 'bảng so sánh số'} ở chỗ không được phép (30 giây đầu, chương kết hoặc phần cuối). Hãy chuyển sang một chương giữa.`,
   card_first_sight_missing: (i) => `Câu hỏi ${i.question} chưa nói người xem thấy gì đầu tiên.`,
   card_opening_kind_unknown: (i) => `Câu hỏi ${i.question} có loại dữ kiện mở đầu không rõ.`,
   card_opening_none_has_fact: (i) => `Câu hỏi ${i.question} chọn “không có” nhưng vẫn ghi dữ kiện mở đầu.`,

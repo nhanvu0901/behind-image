@@ -58,7 +58,7 @@ export const CODE = {
   unknown_fact: 'Mã dữ kiện không có trong dàn ý', no_show: 'Dòng chưa có gợi ý hình', unknown_chapter: 'Chương không có trong dàn ý',
   spoken_chars: 'Dấu câu giọng đọc không ngắt được', length: 'Độ dài', sentence_profile: 'Nhịp câu', source_share: 'Phần nguồn đã dùng',
   overlap: 'Trùng với văn bản nguồn', no_thesis: 'Chưa có câu hỏi chính', no_chapters: 'Chưa có chương', duplicate_chapter: 'Trùng mã chương',
-  chapter_no_title: 'Chương chưa có tên', chapter_no_budget: 'Chương chưa có ngân sách từ', duplicate_fact: 'Trùng mã dữ kiện',
+  chapter_no_title: 'Chương chưa có tên', chapter_title_shrunk: 'Tên chương bị thu nhỏ trên thẻ chương', chapter_title_dropped: 'Tên chương quá dài, thẻ chương không có tên', chapter_no_budget: 'Chương chưa có ngân sách từ', duplicate_fact: 'Trùng mã dữ kiện',
   fact_no_source: 'Dữ kiện không dẫn đoạn nguồn', unknown_source_id: 'Mã đoạn nguồn không có trong tập sách', disputed_no_conflict: 'Dữ kiện tranh cãi chưa mô tả mâu thuẫn',
   fact_unused: 'Dữ kiện chưa chương nào dùng', no_hook_choice: 'Chưa chọn câu mở', budget_sum: 'Tổng ngân sách lệch mục tiêu',
 };
@@ -86,6 +86,7 @@ export const VALUE = {
   ...EASE,
   // composer: pair entrance
   together: 'Hiện cùng lúc',
+  center: 'Căn giữa', strip: 'Dải nền', plain: 'Chữ nghiêng, không dải nền',
   log: 'Theo tỉ lệ (log)', upper_all: 'In hoa toàn bộ', upper: 'In hoa', as_is: 'Giữ nguyên', as_typed: 'Như đã gõ',
   right: 'Phải', left: 'Trái', top: 'Trên', bottom: 'Dưới',
   all: 'Tất cả', cross: 'Chữ thập', frame: 'Khung hình', cover: 'Phủ kín (cắt bớt)', stretch: 'Kéo giãn', contain: 'Vừa trong khung',
@@ -869,7 +870,7 @@ export const PICKS_PAGE_LABELS = {
 /* worker fixscript: the labels of the new checks of the script step */
 export const CODE_FIXSCRIPT = {
   source_author_named: 'Lời dẫn nêu tên tác giả sách nguồn', source_talk: 'Lời dẫn nói về chính các nguồn',
-  fact_for_owner: 'Dữ kiện có lời nhắn cho người duyệt', outline_note: 'Ghi chú của mô hình cho bạn',
+  fact_for_owner: 'Dữ kiện có lời nhắn cho người duyệt', outline_note: 'Ghi chú của mô hình cho bạn', outline_left_out: 'Chi tiết dàn ý bỏ qua',
 };
 Object.assign(CODE, CODE_FIXSCRIPT);
 
@@ -1113,7 +1114,11 @@ Object.assign(VALUE, {
 // worker reviewfix: incomplete viewer review.
 Object.assign(CODE, { review_incomplete: "Chưa xem hết các cảnh" });
 // capwrite: the caption shown under a borrowed picture.
-export const CAPWRITE_LABEL = "Chú thích trên video";
+export const CAPWRITE_LABEL = {
+  title: 'Tên tác phẩm hoặc sự vật',
+  by: 'Tác giả hoặc địa danh, năm',
+  save: 'Lưu chú thích',
+};
 // ---- worker scorecard: quality scorecard and contact sheets on the export page
 export const SCORECARD_LABELS = {
   // screenaudit: information only.
@@ -1243,11 +1248,22 @@ export const VISUAL_PAGE_LABELS = {
       region: (name) => `Cận cảnh: ${name}`,
       regionAny: 'một chi tiết của tranh',
       picture: (cap) => (cap ? `Hình mượn: ${cap}` : 'Hình mượn'),
+      clip: 'Đoạn video',
+      clipNotFound: 'Chưa tìm thấy clip',
+      clipOpen: 'Đang chờ tìm clip',
+      refusedClips: (ids) => `Video nguồn đã loại: ${ids.join(', ')}`,
+      refuseClip: 'Loại clip nguồn',
+      confirmRefuseClip: 'Loại video nguồn này và dùng hình dự phòng cho các đoạn đang dùng clip?',
       noCaption: 'Chưa có chú thích hình',
       pair: 'Ghép hai hình cạnh nhau',
       map: (places) => (places ? `Bản đồ: ${places}` : 'Bản đồ'),
       mapSign: 'Bản đồ',
       mapFallback: 'Chưa dựng được bản đồ, đang dùng hình dự phòng:',
+      dates: (items) => (items ? `Trục thời gian: ${items}` : 'Trục thời gian'),
+      datesSign: 'Trục thời gian',
+      relations: (names) => (names ? `Sơ đồ quan hệ: ${names}` : 'Sơ đồ quan hệ'),
+      relationsSign: 'Sơ đồ quan hệ',
+      explainerFallback: (view) => `Nếu không dựng được thì dùng: ${view}`,
       notFoundBadge: 'Chưa tìm thấy hình cần tìm',
       openWantedBadge: 'Đang chờ tìm hình',
       notFoundSubject: (name) => `Cần tìm hình: ${name}`,
@@ -1511,6 +1527,8 @@ Object.assign(CODE, {
   cold_open_side_fact: 'Mở đầu có dữ kiện bên lề hoặc bối cảnh',
   cold_open_budget: 'Ngân sách từ của phần mở đầu quá cao',
   opening_close_view: 'Cảnh mở đầu quá cận',
+  explainer_marks: 'Dấu trên tranh khi đang hiện sơ đồ',
+  explainer_misplaced: 'Sơ đồ đặt sai chỗ',
   card_first_sight_missing: 'Thẻ thiếu cái nhìn đầu tiên',
   card_opening_kind_unknown: 'Loại dữ kiện mở đầu không rõ',
   card_opening_none_has_fact: 'Dữ kiện mở đầu mâu thuẫn với loại đã chọn',

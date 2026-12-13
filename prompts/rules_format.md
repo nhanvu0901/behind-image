@@ -28,7 +28,7 @@ PURPOSE: what this chapter does for the question
 FACTS: f01, f03
 SHOW: D2; the distant mountain peaks
 
-## c02 WHO THEY ARE
+## c02 A PAINTER FOR HIRE
 ROLE: ground
 CARD: yes
 BUDGET: 260
@@ -37,6 +37,7 @@ FACTS: f02
 SHOW: the whole painting
 
 NOTE: one sentence for the owner, only when something has to be said that is not a fact or a conflict
+LEFT OUT: a thing a viewer can see that no chapter tells | the paragraph ids | the reason in a few words
 
 TARGET WORDS: 1840
 
@@ -46,6 +47,7 @@ Rules:
 - SHOW lists what the camera can point at: named details (D1, D2, ...) from the brief, or plain words.
 - Budgets are words of narration, set by what each chapter has to tell (the instructions say how). TARGET WORDS is their sum and nothing more: there is no length to reach.
 - NOTE lines (none, or at most three, each one sentence, written after the last chapter) are for the owner and nobody else: the owner reads them with the checks of the outline, and the narrator never sees them. A fact, a conflict and a purpose hold no remark to the owner and no instruction.
+- LEFT OUT lines (none, or at most six, written after the NOTE lines) name things a viewer can see on the picture that the sources explain and no chapter tells: the thing, the paragraph ids separated by commas, and the reason, separated by | (`LEFT OUT: the broken jug on the step | MAD-07 | a third detail in a chapter that holds two`). The owner reads them with the checks of the outline; the narrator never sees them. A thing listed there is not a fact of the table.
 <!-- section:script -->
 OUTPUT LAYOUT FOR THE NARRATION
 
@@ -60,7 +62,7 @@ Paragraph of narration, one to three sentences, exactly as it will be spoken.
 Next paragraph.
 >> facts: f02 | show: the whole painting
 
-## c02 THE SETTING
+## c02 A HARBOUR AT WAR
 ...
 
 Rules:

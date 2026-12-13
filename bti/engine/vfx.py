@@ -159,11 +159,24 @@ def ease(name, p):
     return EASE[name](_clamp(p))
 
 
+APPEAR_EASE = "inout_sine"     # the one ease for anything that appears or leaves: ring fade, KEY/NUM/DOC, identity text
+
+
+def appear(t, t0, dur):
+    """0 -> 1 envelope with the appear ease (`APPEAR_EASE`), starting at t0 lasting dur."""
+    return ramp(t, t0, dur, APPEAR_EASE)
+
+
 def ramp(t, t0, dur, name="linear"):
     """0 -> 1 envelope starting at t0 lasting dur."""
     if dur <= 0:
         return 1.0 if t >= t0 else 0.0
     return ease(name, (t - t0) / dur)
+
+
+def appear_window(t, t0, t1, fin, fout):
+    """0..1..0 envelope with the appear ease: in from t0 over fin, out ending at t1 over fout."""
+    return min(appear(t, t0, fin), 1 - appear(t, t1 - fout, fout)) if t1 > t0 else 0.0
 
 
 def window(t, t0, t1, fin=0.1, fout=0.1):

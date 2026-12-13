@@ -477,8 +477,10 @@ def test_cold_open_refuses_detail_crops_and_allows_figures_or_whole(tmp_path):
         middle['show'] = {'region': name}
         errors = [i for i in validate(doc, timing, picks) if i.get('level') != 'review']
         assert [(i.get('code'), i['rule'], i['moment']) for i in errors] == [('opening_close_view', 'V9', 'm1')]
-        assert errors[0]['fix'] == ('In the opening use only the whole painting, the group of people or one whole figure, '
-                                    'in a region covering at least 25% of the painting; mark a small thing with `point` inside that wider view.')
+        assert errors[0]['fix'] == ('In the opening use only the whole painting, the group of people, one whole figure or one whole part of the work, '
+                                    'in a region covering at least 25% of the painting or running at least 90% of its height or width; '
+                                    'mark a small thing with `point` inside that wider view. '
+                                    'Only the sentence that tells the turn may travel closer, to a thing too small to make out in the wide view.')
     timing['words'][5]['w'] = 'beads'
     middle.update(show={'whole': True}, say=[{'point': [{'region': 'BEADS', 'word': 5}]}])
     assert not [i for i in validate(doc, timing, picks) if i.get('level') != 'review']
@@ -631,3 +633,158 @@ def test_bridge_and_outro_hold_the_view_without_new_marks():
     doc["moments"][1].update(show={"region": "RIVER"}, move="pull")
     doc["moments"][-1].update(show={"region": "RIVER"}, say=[{"point": [{"word": 9, "region": "RIVER"}]}])
     assert found() == ending_checks
+
+
+def _triptych_opening():
+    """A three-panel painting: whole, one wing, a travel to a small thing, whole again; then a closing line."""
+    base = valid()['moments'][0]
+    doc = valid()
+    doc['cast'] = []
+    shows = [{'whole': True}, {'region': 'LEFT_WING'}, {'region': 'MONSTER'}, {'whole': True}, {'whole': True}]
+    moves = ['hold', 'push', 'travel', 'pull', 'hold']
+    doc['moments'] = [{**base, 'id': f'm{i}', 'line': f'b{i}', 'w0': i * 5, 'w1': (i + 1) * 5, 'show': shows[i], 'move': moves[i]}
+                      for i in range(5)]
+    timing = {'words': [{'w': 'word.' if i % 5 == 4 else 'word', 's': i, 'e': i + 1} for i in range(25)],
+              'chapters': [{'id': 'c1', 'role': 'cold_open'}, {'id': 'c2', 'role': 'closing'}],
+              'beats': [{'id': f'b{i}', 'chapter': 'c1' if i < 4 else 'c2', 'w0': i * 5, 'w1': (i + 1) * 5} for i in range(5)]}
+    # 6000 x 3300: each wing is a fifth of the width and runs the full height (a fifth of the area).
+    boxes = {'LEFT_WING': (600, 1650, 600, 1650), 'MONSTER': (900, 2400, 150, 150),
+             'HELL_LOWER': (5400, 2475, 600, 825)}
+    asset = {'width': 6000, 'height': 3300, 'regions': {k: dict(zip(('x', 'y', 'rx', 'ry'), b)) for k, b in boxes.items()}}
+    return doc, timing, {'main_asset': 'A', 'assets': {'A': asset}}
+
+
+def _errors(doc, timing, picks):
+    return [(i.get('code'), i['moment']) for i in validate(doc, timing, picks) if i.get('level') != 'review']
+
+
+def test_opening_allows_a_whole_panel_and_a_travel_to_the_turn():
+    doc, timing, picks = _triptych_opening()
+    # Without a known turn, the one-panel view passes (full height) and the small thing is refused.
+    assert _errors(doc, timing, picks) == [('opening_close_view', 'm2')]
+    timing['beats'][2]['turn'] = True
+    assert _errors(doc, timing, picks) == []
+    # A small part that is neither a whole part of the work nor the turn still fails V9.
+    doc['moments'][1]['show'] = {'region': 'HELL_LOWER'}
+    assert _errors(doc, timing, picks) == [('opening_close_view', 'm1')]
+    # The turn line outside the opening grants nothing.
+    timing['beats'][2]['chapter'] = 'c3'
+    from bti.visual.helpers import turn_lines
+    assert turn_lines(timing) == set()
+
+
+def test_opening_region_fits_by_area_or_span():
+    from bti.visual.helpers import opening_region_fits
+    assert opening_region_fits((0, 0, 0.5, 0.5))          # a quarter of the area
+    assert opening_region_fits((0, 0, 0.2, 1.0))          # a narrow panel, full height
+    assert opening_region_fits((0, 0.4, 0.95, 0.6))       # a band across the width
+    assert not opening_region_fits((0, 0, 0.2, 0.85))
+    assert not opening_region_fits((0.1, 0.1, 0.3, 0.3))
+
+
+def test_turn_beats_follow_the_cold_open_purpose():
+    from types import SimpleNamespace as NS
+    from bti.visual.helpers import outline_turn_fact, turn_beats
+    def outline(purpose, facts=('f01', 'f02')):
+        return NS(chapters=[NS(role='cold_open', purpose=purpose, facts=list(facts)), NS(role='ground', purpose='f09', facts=['f09'])])
+    narration = NS(chapters=[NS(role='cold_open', beats=[NS(id='b1', facts=['f01']), NS(id='b2', facts=['f02', 'f01'])]),
+                             NS(role='ground', beats=[NS(id='b3', facts=['f02'])])])
+    assert outline_turn_fact(outline('The scene f01, then the turn is f02, then the question.')) == 'f02'
+    assert outline_turn_fact(outline('Opens on the scene; turn: F02.')) == 'f02'
+    assert outline_turn_fact(outline('Only f02 is named.')) == 'f02'
+    assert outline_turn_fact(outline('f01 and f02, no word for which.')) is None
+    assert turn_beats(narration, outline('the turn f02')) == {'b2'}
+    assert turn_beats(narration, outline('no fact named')) == set()
+    assert turn_beats(None, outline('the turn f02')) == set()
+
+
+def test_explainer_kinds_reads_dates_relations_and_compared_numbers():
+    from bti.visual.validate import explainer_kinds
+    assert explainer_kinds({'show': {'dates': {}}, 'say': []}) == ['time axis']
+    assert explainer_kinds({'show': {'relations': {}}, 'say': []}) == ['family tree']
+    assert explainer_kinds({'show': {'whole': True}, 'say': [{'number': {'text': '3', 'of': 'x'}}]}) == []
+    assert explainer_kinds({'show': {'whole': True}, 'say': [{'number': {'rows': [{}, {}]}}]}) == ['comparison of numbers']
+
+
+def test_number_rows_each_need_a_word_inside_the_moment():
+    from bti.visual.helpers import number_rows
+    assert number_rows({"text": "6", "of": "painted"}) == [{"text": "6", "of": "painted"}]
+    doc = valid()
+    doc["moments"][0]["say"] = [{"number": {"rows": [{"text": "6", "of": "rivers", "word": 1},
+                                                       {"text": "2", "of": "towns", "word": 3}]}}]
+    rows_issue = lambda d: [i for i in validate(d, timing()) if "number row" in i["message"]]
+    assert not [i for i in validate(doc, timing()) if i["rule"] == "shape"]
+    assert not rows_issue(doc)
+    doc["moments"][0]["say"][0]["number"]["rows"][1]["word"] = 9
+    assert rows_issue(doc)
+    doc["moments"][0]["say"][0]["number"]["rows"] = [{"text": "6", "of": "rivers", "word": 3},
+                                                      {"text": "2", "of": "towns", "word": 1}]
+    assert rows_issue(doc)
+    doc["moments"][0]["say"][0]["number"]["rows"] = [{"text": "6", "of": "rivers"}]
+    assert [i for i in validate(doc, timing()) if i["rule"] == "shape"]
+
+
+def _with_explainer(words, show, *, start=40.0, cast=None):
+    """A three-line script: the whole painting, then `show` on `words` from second `start`, then the whole painting to close."""
+    before, after = ["The", "story", "starts."], ["The", "story", "ends", "here."]
+    times = [i * .8 for i in range(3)] + [start + i * .8 for i in range(len(words))] + [start + len(words) * .8 + i * .8 for i in range(4)]
+    allw = before + words + after
+    tm = {"words": [{"w": w, "s": t, "e": t + .8} for w, t in zip(allw, times)],
+          "beats": [{"id": "b0", "w0": 0, "w1": 3}, {"id": "b1", "w0": 3, "w1": 3 + len(words)},
+                    {"id": "b2", "w0": 3 + len(words), "w1": len(allw)}]}
+    base = {"about": None, "move": "hold", "from": "whole", "say": [], "why": "Tranh."}
+    doc = {"schema": "bti.visual/1", "made_from": {"narration": "abc", "timing": "def"}, "cast": cast or [], "wanted": [],
+           "moments": [dict(base, id="m1", line="b0", w0=0, w1=3, show={"whole": True}),
+                       dict(base, id="m2", line="b1", w0=3, w1=3 + len(words), show=show),
+                       dict(base, id="m3", line="b2", w0=3 + len(words), w1=len(allw), show={"whole": True})]}
+    return doc, tm
+
+
+_DATE_WORDS = ["In", "1415", "he", "was", "born,", "in", "1444", "he", "moved,", "in", "1462", "he", "joined."]
+
+
+def _dates_show():
+    return {"dates": {"items": [{"date": 1415, "label": "born", "word": 4}, {"date": 1444, "label": "moved", "word": 9},
+                                {"date": 1462, "label": "joined", "word": 13}]}, "else": {"whole": True}}
+
+
+def test_dates_show_is_checked_like_a_map():
+    doc, tm = _with_explainer(_DATE_WORDS, _dates_show())
+    m = doc["moments"][1]
+    errors = lambda d: [i for i in validate(d, tm) if i.get("level") != "review"]
+    assert not errors(doc), errors(doc)
+    m["show"]["dates"]["items"][2]["word"] = 30
+    assert any("date's word" in i["message"] for i in errors(doc))
+    m["show"]["dates"]["items"][2].update(word=13, date=1520)
+    assert any("1520" in i["message"] for i in validate(doc, tm) if i.get("level") == "review")
+    m["show"]["dates"]["items"][2]["date"] = 1462
+    m["say"] = [{"point": [{"region": "RIVER", "word": 5}]}]
+    assert any(i.get("code") == "explainer_marks" for i in errors(doc))
+
+
+def test_relations_show_ties_named_people_and_depicts_them():
+    cast = [{"id": "ada", "kind": "person", "name": "Ada", "also": [], "strip": False, "sub": "", "shown_by": []}]
+    people = [{"id": "a", "name": "Ada", "word": 3}, {"id": "b", "name": "Bo", "word": 5}, {"id": "c", "name": "Cy", "word": 9}]
+    ties = [{"from": "a", "to": "b", "kind": "marriage", "word": 4}, {"from": "a", "to": "c", "kind": "descent", "word": 8}]
+    doc, tm = _with_explainer(["Ada", "married", "Bo", "and", "their", "son", "Cy", "painted."],
+                              {"relations": {"people": people, "ties": ties}, "else": {"whole": True}}, cast=cast)
+    doc["moments"][1]["about"] = "ada"
+    errors = lambda d: [i for i in validate(d, tm) if i.get("level") != "review"]
+    assert not errors(doc), errors(doc)
+    ties[1]["to"] = "z"
+    assert any("tie joins" in i["message"] for i in errors(doc))
+
+
+def test_explainers_are_refused_in_the_first_half_minute():
+    doc, tm = _with_explainer(_DATE_WORDS, _dates_show(), start=5.0)
+    assert any(i.get("code") == "explainer_misplaced" for i in validate(doc, tm))
+
+
+def test_visual_picture_caption_validates_both_lines():
+    doc = valid()
+    doc['moments'][0]['show'] = {'picture': 'pic'}
+    picks = {'main_asset': 'main', 'assets': {'main': {}, 'pic': {'title': 'A woven tapestry'}}}
+    for by, allowed in (('France, 13th century', True), ('', True), ('A woven tapestry', False),
+                        ('hình mượn', False), ('picture.jpg', False)):
+        doc['captions'] = {'pic': {'title': 'A woven tapestry', 'by': by}}
+        assert any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks)) != allowed

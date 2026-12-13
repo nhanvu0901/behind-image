@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import copy
+import math
+
+from bti.picks.doc import caption_fields, caption_value_valid
 
 
 def search_requests(visual: dict) -> list[dict]:
@@ -10,9 +13,11 @@ def search_requests(visual: dict) -> list[dict]:
     out = []
     for n, w in enumerate(visual['wanted'], 1):
         line = next((m['line'] for m in visual['moments'] if any(part.get('want') == w['id'] for part in [m['show'], *m['show'].get('pair', [])])), '')
-        out.append({'id': w['id'], 'beat': line, 'n': n, 'type': 'context', 'kind': w['kind'],
+        out.append({'id': w['id'], 'beat': line, 'n': n, 'type': 'clip' if w['kind'] == 'clip' else 'context', 'kind': w['kind'],
                     'what': members[w['subject']]['name'], 'entity': members[w['subject']]['name'],
                     'search': w['search'], 'alt': w['alt'], 'period': w['period'], 'kinds': ['outside']})
+        if w['kind'] == 'clip' and w.get('refused'):
+            out[-1]['refused'] = list(w['refused'])
     return out
 
 
@@ -45,8 +50,27 @@ def missing_sentences(visual: dict) -> list[str]:
             for w in visual['wanted'] if w.get('status') == 'none']
 
 
+def _clip_choice_errors(wid: str, row: dict, candidates: list[dict]) -> list[str]:
+    from bti.picks.auto.clips import MIN_SPAN, MAX_SPAN
+
+    errors = []
+    candidate = next((c for c in candidates if type(row['pick']) is int and c['n'] == row['pick']), None)
+    if not candidate or not candidate.get('clip_window'):
+        errors.append(f'{wid}: choose a clip candidate number on its sheet')
+    start, end = row.get('start'), row.get('end')
+    if not (type(start) in (int, float) and type(end) in (int, float)
+            and 0 <= start < end < math.inf and MIN_SPAN - 1e-6 <= end - start <= MAX_SPAN + 1e-6):
+        errors.append(f'{wid}: choose a clip span of 4 to 10 seconds in source time')
+    elif candidate and candidate.get('clip_window'):
+        first, last = candidate['clip_window']
+        if start < first - 1e-6 or end > last + 1e-6:
+            errors.append(f'{wid}: keep the span inside the candidate’s preview window')
+    if not caption_value_valid(row.get('caption')):
+        errors.append(f'{wid}: supply a short title and, if known, a distinct maker or place and date line')
+    return errors
+
+
 def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
-    from bti.picks.doc import caption_valid
     if not isinstance(choice, dict):
         return ['choice must be an object keyed by wanted id']
     errors = []
@@ -60,10 +84,13 @@ def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
         if row['pick'] is None:
             continue
         candidates = search.get('wants', {}).get(wid, {}).get('candidates', [])
-        if not any(c['n'] == row['pick'] for c in candidates):
-            errors.append(f'{wid}: choose a candidate number on its sheet')
-        if not caption_valid(row.get('caption')):
-            errors.append(f'{wid}: supply a short descriptive caption')
+        if w.get('kind') == 'clip':
+            errors.extend(_clip_choice_errors(wid, row, candidates))
+        else:
+            if not any(c['n'] == row['pick'] for c in candidates):
+                errors.append(f'{wid}: choose a candidate number on its sheet')
+            if not caption_value_valid(row.get('caption')):
+                errors.append(f'{wid}: supply a short picture title and, if known, a distinct maker or place and date line')
         if not isinstance(row.get('shows'), list) or any(i not in ids for i in row['shows']):
             errors.append(f'{wid}: shows must list known cast ids')
         if row.get('period') not in ('then', 'later', 'today', None) or 'period' not in row:
@@ -100,7 +127,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
     from pathlib import Path
     from bti.draft import run as draft_run
     from bti.longjob import Part, PartError
-    from bti.picks.auto import inputs, session, search, write
+    from bti.picks.auto import clips, inputs, session, search, write
     from bti.picks import doc
     from bti.visual import check, checkpoint, projection, repair, store, workspace
     from bti.script.store import read_object
@@ -177,6 +204,14 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         from bti.picks import service
         web = web_budget if web_budget.on else None
         result = search.new_state()
+        clip_thumb = seams.get('fetch_clip_sheet')
+        clock = seams.get('clock') or time.time
+        deadline = clock() + search.SEARCH_SECONDS
+
+        def free_sheet(project, candidate, limited, now):
+            return clips.free_sheet(project, candidate, limited, now, log=ctx.log,
+                                    time_left=lambda: deadline - clock())
+
         for req in requests:
             tried = []
             def track(fn):
@@ -189,7 +224,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
                                 progress=ctx.progress, save=lambda _: None,
                                 search=track(seams.get('search') or service.search),
                                 wiki_search=track(seams.get('wiki_search') or service.search),
-                                fetch_thumb=seams.get('fetch_thumb'), web=web)
+                                fetch_thumb=((clip_thumb or free_sheet) if req['type'] == 'clip' else seams.get('fetch_thumb')),
+                                clock=clock, web=web)
             row = result['wants'][req['id']]
             row['tried_queries'] = list(dict.fromkeys(tried + row.get('tried_queries', [])))
             if row.get('status') == 'pending' and not ctx.cancelled():
@@ -230,11 +266,22 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         if not web.usable():
             return {'searched': 0}
         visual, found = state['visual'], state['search']
+        requests = search_requests(visual)
+        clock = seams.get('clock') or time.time
+        deadline = clock() + search.SEARCH_SECONDS
         first = {'wants': {wid: {'pick': row.get('pick')} for wid, row in state['choice'].items()}}
-        found = webround.search_round_two(pdir, search_requests(visual), found, first, main_key=inp.painting.key,
+        found = webround.search_round_two(pdir, requests, found, first, main_key=inp.painting.key,
                      web=web, fetch_thumb=seams.get('fetch_thumb') or search.default_fetch_thumb,
-                     clock=seams.get('clock') or time.time, cancelled=ctx.cancelled, progress=ctx.progress,
+                     clock=clock, cancelled=ctx.cancelled, progress=ctx.progress,
                      save=lambda _: None, search=seams.get('search'), wiki_search=seams.get('wiki_search'))
+        def save_budget():
+            # A paid request can finish just after cancellation. Keep its count for a resumed job.
+            cache['web'] = web.public()
+            checkpoint.save(pdir, cache, cancelled=lambda: False)
+
+        clips.search_round_two(pdir, requests, found, state['choice'], web=web, clock=clock,
+                               cancelled=ctx.cancelled, log=ctx.log, paid_search=seams.get('clip_search'),
+                               time_left=lambda: deadline - clock(), progress=ctx.progress, save_budget=save_budget)
         for row in found['wants'].values():
             row['tried_queries'] = list(dict.fromkeys(row.get('tried_queries', []) + (row.get('web') or {}).get('queries', [])))
         state['search'] = found
@@ -324,16 +371,44 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         require_current(inp.picks)
         writer = write.Writer(pdir, 'agent:' + resolved.model, redo=True)
         visual = state['visual']
+        from bti.media.http import MediaHTTPError
         from bti.ops import OpError
         choices = {}
+        clock = seams.get('clock') or time.time
+        limited = state['search']['limited']
+        clip_ids = {want['id'] for want in visual['wanted'] if want['kind'] == 'clip'}
         for wid, choice in state['choice'].items():
+            if ctx.cancelled():
+                return
             if choice['pick'] is None:
                 continue
             cand = next(c for c in state['search']['wants'][wid]['candidates'] if c['n'] == choice['pick'])
-            ops = [{'op': 'import', 'source': cand['source'], 'source_id': cand['source_id'], 'ref': 'pic'},
-                   {'op': 'set_caption', 'asset': '$pic', 'caption': choice['caption']}]
+            caption = choice['caption']
+            source = cand['source']
+            prefetched = None
+            if wid in clip_ids:
+                if limited.get(source, 0) > clock():
+                    ctx.log(f'{wid}: Nguồn clip đang giới hạn lượt tải ({source}).')
+                    continue
+                try:
+                    importer = seams.get('import_clip') or clips.import_choice
+                    prefetched = {0: importer(pdir, cand, choice['start'], choice['end'])}
+                except clips.CLIP_ERRORS as e:
+                    if isinstance(e, MediaHTTPError) and e.rate_limited:
+                        limited[source] = clock() + (e.retry_after or search.DEFAULT_WAIT)
+                    ctx.log(f'{wid}: Không thể nhập clip ({e}).')
+                    continue
+                if ctx.cancelled():
+                    return
+                if source == 'youtube':
+                    source = 'web'
+            ops = [{'op': 'import', 'source': source, 'source_id': cand['source_id'], 'ref': 'pic'},
+                   {'op': 'set_caption', 'asset': '$pic', **caption_fields(caption)}]
             try:
-                result = writer.send(ops, 'Agent viết kịch bản hình: nhập ảnh')
+                if prefetched is None:
+                    result = writer.send(ops, 'Agent viết kịch bản hình: nhập ảnh')
+                else:
+                    result = writer.send(ops, 'Agent viết kịch bản hình: nhập clip', prefetched=prefetched)
             except OpError as e:
                 if e.code not in ('import_failed', 'source_rate_limited'):
                     raise
@@ -345,6 +420,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             period = choice['period'] if choice['period'] is not None else asset.get('period')
             writer.send([{'op': 'set_picture_info', 'asset': key, 'shows': shows, 'period': period}], 'Agent viết kịch bản hình: thông tin ảnh')
             choices[wid] = {'status': 'found', 'picture': key}
+        if clip_ids:
+            clips.clear_previews(pdir)
         visual = apply_choices(visual, choices, state['search'])
         maps = {}
         map_notes = []
@@ -478,6 +555,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         note_fields = {'note': fallback_note} if fallback_note else {}
         store.save(pdir, visual, base_rev=base_rev, actor='agent:' + resolved.model, **note_fields)
         checkpoint.discard(pdir)
+        if any(want['kind'] == 'clip' for want in visual['wanted']):
+            clips.clear_previews(pdir, sheets=True)
         missing = missing_sentences(visual) + map_notes
         return {'sentence': 'Đã viết kịch bản hình.', 'missing': missing, **result}
 

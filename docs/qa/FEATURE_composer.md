@@ -12,7 +12,6 @@
 | `strip_base_words` | 3 |
 | `strip_max_s` | 4.0 |
 | `strip_main_s` | 3.0 |
-| `strip_fade_s` | 0.0 |
 | `mark_side_max` | 0.4 |
 | `mark_height_max` | 0.3 |
 | `mark_area_max` | 0.08 |
@@ -22,7 +21,7 @@
 
 ## Name strips
 
-X-ANN-01 holds to the end of each shot. If less than three seconds remain at the spoken word, it starts at the sentence start, clamped to the shot. If the current shot still has less than three seconds and the next shot shows the same subject, it continues to that shot's end. Chapter boundaries still trim the chain.
+X-ANN-01 holds to the end of each shot. Strips fade in over 0.1 s and out over 0.2 s, the measured values in the style's `label_strip`; where a strip continues into the next shot, the seam between the two parts has no fade. If less than three seconds remain at the spoken word, it starts at the sentence start, clamped to the shot. If the current shot still has less than three seconds and the next shot shows the same subject, it continues to that shot's end. Chapter boundaries still trim the chain.
 
 ## Scheduler
 

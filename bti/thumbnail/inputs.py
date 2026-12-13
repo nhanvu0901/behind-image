@@ -140,6 +140,8 @@ def detail_regions(regions, visual, timing, chapter, narration, thing, size):
             # A map with a drawable place or image never shows its fallback.
             shown_map = show["map"]
             shows = [] if shown_map.get("places") or shown_map.get("picture") else [show.get("else", {})]
+        elif "dates" in show or "relations" in show:
+            shows = []                     # a time axis or a tree is drawn on its own ground, not on the painting
         else:
             shows = [resolve_want(show, wanted)]
         shown.update(view.get("region") for view in shows)

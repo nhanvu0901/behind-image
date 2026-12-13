@@ -1,6 +1,8 @@
 """The strict JSON shape of a visual script."""
 from jsonschema import Draft202012Validator
 
+from bti.picks.doc import CAPTION_BY_MAX, CAPTION_MAX
+
 STR = {"type": "string", "minLength": 1}
 INDEX = {"type": "integer", "minimum": 0}
 
@@ -14,28 +16,42 @@ REGION = obj({"region": STR})
 PICTURE = obj({"picture": STR})
 WHOLE = obj({"whole": {"const": True}})
 FALLBACK = {"oneOf": [REGION, WHOLE]}
+YEAR = {"type": "integer", "minimum": -3000, "maximum": 2100}
+DATE_ITEM = obj({"date": YEAR, "label": STR, "word": INDEX, "accent": {"type": "boolean"}}, ["date", "label", "word"])
+PERSON = obj({"id": STR, "name": STR, "sub": {"type": "string"}, "word": INDEX, "strong": {"type": "boolean"}}, ["id", "name", "word"])
+TIE = obj({"from": STR, "to": STR, "kind": {"enum": ["descent", "marriage", "link"]}, "label": {"type": "string"}, "word": INDEX},
+          ["from", "to", "kind"])
 SHOW = {"oneOf": [REGION, PICTURE, WHOLE, obj({"want": STR, "else": FALLBACK}),
                   obj({"pair": {"type": "array", "items": {"oneOf": [PICTURE, obj({"want": STR, "else": FALLBACK})]}, "minItems": 2, "maxItems": 2}}),
-                  obj({"map": obj({"places": array(STR, 1), "picture": STR}, ["places"]), "else": FALLBACK})]}
+                  obj({"map": obj({"places": array(STR, 1), "picture": STR}, ["places"]), "else": FALLBACK}),
+                  # A time axis (TIME-01): 3 to 5 dated events the narration states, each grown on the word that says it.
+                  obj({"dates": obj({"items": array(DATE_ITEM, 3) | {"maxItems": 5}}), "else": FALLBACK}),
+                  # A relations tree (TREE-01): 3 or more people and the ties the narration states between them.
+                  obj({"relations": obj({"people": array(PERSON, 3) | {"maxItems": 14}, "ties": array(TIE, 2)}), "else": FALLBACK})]}
 POINT = obj({"region": STR, "word": INDEX})
 LABEL = obj({"region": STR, "text": STR})
 KEY_LABEL = obj({"region": STR, "text": STR, "word": INDEX}, ["region", "text"])
 INTENT = {"oneOf": [obj({"intro": STR, "word": INDEX}), obj({"point": array(POINT, 1)}),
                     obj({"read": LABEL}), obj({"labels": array(KEY_LABEL, 1)}),
-                    obj({"number": obj({"text": STR, "of": STR})})]}
+                    obj({"number": {"oneOf": [obj({"text": STR, "of": STR}),
+                                              # 2 to 3 values the sentence compares, each shown on the word that states it
+                                              obj({"rows": array(obj({"text": STR, "of": STR, "word": INDEX}), 2) | {"maxItems": 3}})]}})]}
 CAST = obj({"id": STR, "kind": {"enum": ["person", "place", "work", "thing", "idea", "text"]},
             "name": STR, "also": array(STR), "strip": {"type": "boolean"},
             "sub": {"type": "string"}, "shown_by": array({"oneOf": [REGION, PICTURE]}), "term": {"type": "boolean"}},
            ["id", "kind", "name", "also", "strip", "sub", "shown_by"])
-WANTED = obj({"id": STR, "subject": STR, "kind": {"enum": ["portrait", "work", "place", "object", "document"]},
+WANTED = obj({"id": STR, "subject": STR, "kind": {"enum": ["portrait", "work", "place", "object", "document", "clip"]},
               "search": STR, "alt": array(STR), "period": {"enum": ["then", "later", "today", None]},
-              "status": {"enum": ["open", "found", "none"]}, "picture": {"type": ["string", "null"]}, "tried": array(STR)})
+              "status": {"enum": ["open", "found", "none"]}, "picture": {"type": ["string", "null"]}, "tried": array(STR),
+              "refused": array(STR)}, ["id", "subject", "kind", "search", "alt", "period", "status", "picture", "tried"])
 MOMENT = obj({"id": STR, "line": STR, "w0": INDEX, "w1": INDEX, "about": {"type": ["string", "null"]},
               "show": SHOW, "move": {"enum": ["hold", "push", "travel", "pull"]}, "from": STR,
               "say": array(INTENT), "why": STR, "about_not_shown": STR},
              ["id", "line", "w0", "w1", "about", "show", "move", "from", "say", "why"])
+CAPTION_TITLE = STR | {"maxLength": CAPTION_MAX}
+CAPTION = {"oneOf": [CAPTION_TITLE, obj({"title": CAPTION_TITLE, "by": {"type": "string", "maxLength": CAPTION_BY_MAX}})]}
 SCHEMA = obj({"schema": {"const": "bti.visual/1"}, "made_from": obj({"narration": STR, "timing": STR}),
               "cast": array(CAST), "wanted": array(WANTED), "moments": array(MOMENT),
-              "captions": {"type": "object", "additionalProperties": STR}},
+              "captions": {"type": "object", "additionalProperties": CAPTION}},
              ["schema", "made_from", "cast", "wanted", "moments"])
 VALIDATOR = Draft202012Validator(SCHEMA)

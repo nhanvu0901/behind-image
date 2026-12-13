@@ -361,7 +361,7 @@ def make_asker(pdir: Path, want: dict, state: dict, *, main_key: str, search, cl
     return ask, by_source, seen, skipped, failed
 
 
-def web_ask(pdir: Path, w: dict, state: dict, web: Web, query: str, *, ask_take, clock, skipped: dict) -> int:
+def web_ask(pdir: Path, w: dict, state: dict, web: Web, query: str, *, ask_take, clock, skipped: dict, search=None) -> int:
     """ONE paid web search for the wanted picture state `w` (it is counted, and only when something was really sent). -> how many candidates it added
     (-1 when no search was made: the web is not usable, the count is used up (the want gets the code `web_budget`) or the host asked us to wait)."""
     if not web.usable():
@@ -373,7 +373,7 @@ def web_ask(pdir: Path, w: dict, state: dict, web: Web, query: str, *, ask_take,
     if until > clock():
         skipped["web"] = max(skipped.get("web", 0), until - clock())
         return -1
-    r = web.search(pdir, query, WEB_LIMIT)
+    r = (search or web.search)(pdir, query, WEB_LIMIT)
     items = r.get("items") or []
     errors = r.get("errors") or []
     refused = next((e.get("code") for e in errors if e.get("code") in WEB_NOT_SPENT), None)

@@ -53,6 +53,11 @@ def seg(x, a, d):
     return min(1.0, max(0.0, (x - a) / d))
 
 
+def appear(x, a, d):
+    """Progress of x over [a, a + d] with the appear ease (vfx.APPEAR_EASE), for every fade in or out here."""
+    return vfx.EASE[vfx.APPEAR_EASE](seg(x, a, d))
+
+
 def smooth(u):
     u = min(1.0, max(0.0, u))
     return u * u * (3.0 - 2.0 * u)
@@ -514,25 +519,40 @@ def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoi
         other_parts = [part for j, part in parts.items() if j != i]
         blocked = [*obstacles, *placed]
         a = arts[i]
-        left = max(x0, margin, min((x0 + x1 - a.width) / 2, W - margin - a.width))
-        right = left + a.width
-        if right > min(x1, W - margin):
+        lo_x, hi_x = max(x0, margin), min(x1, W - margin) - a.width
+        centred = max(x0, margin, min((x0 + x1 - a.width) / 2, W - margin - a.width))
+        if centred + a.width > min(x1, W - margin):
             continue
         top = max(y0, margin)
         preferred = max(top, y0 + gap)
         height = a.cap + a.below
         candidates = sorted({preferred, *(b[3] + pad for b in blocked if b[3] + pad > preferred),
                              *(b[3] for b in other_parts if b[3] > preferred)})
-        for y in (*candidates, top):
-            box = (left, y, right, y + height)
-            if (box[3] <= min(y1, H - margin)
-                    and not any(_hit(box, b, pad - 1e-6) for b in blocked)
-                    and not any(_hit(box, part) for part in other_parts)):
-                positions[i] = (left, y + a.cap, 1.0)
-                placed.append(box)
-                if inside is not None:
-                    inside.add(i)
+        # Centred in its part first (the placement of 46af927). When a neighbouring part's box reaches into this part (regions of side by
+        # side parts often overlap at their seam), the label slides along its own part to the free stretch beside the neighbour, still
+        # inside its own part and never over the neighbour (fix 2-B).
+        lefts = sorted({min(max(x, lo_x), hi_x) for part in other_parts for x in (part[2] + pad, part[0] - pad - a.width)}
+                       | {lo_x, hi_x}, key=lambda x: (abs(x - centred), x))
+        found = None
+        for row in ((centred,), [x for x in lefts if abs(x - centred) > 1e-6]):
+            for y in (*candidates, top):
+                for left in row:
+                    box = (left, y, left + a.width, y + height)
+                    if (box[3] <= min(y1, H - margin)
+                            and not any(_hit(box, b, pad - 1e-6) for b in blocked)
+                            and not any(_hit(box, part) for part in other_parts)):
+                        found = left, y, box
+                        break
+                if found:
+                    break
+            if found:
                 break
+        if found:
+            left, y, box = found
+            positions[i] = (left, y + a.cap, 1.0)
+            placed.append(box)
+            if inside is not None:
+                inside.add(i)
     return positions, far
 
 
@@ -714,7 +734,7 @@ def _key_outer_layout(labels, arts, order, sides, anchors, object_box, extra_avo
 class LabelsKey(NeedsCamera, OverlayRenderer):
     """Labels as a key to parts of a picture. Each label sits beside its detail, OUTSIDE the ellipse of its region on the stated side (a bare
     point gets a small radius), appears by a fade at its own time (`at`) over a still camera view. The entire picture
-    dims to `dim_picture_to` from 0.4 s before the first label (0.6 s ramp) until the overlay's last `leave_s`.
+    dims to `dim_picture_to` from `spotlight.lead_s` (0.4 s) before the first label over `spotlight.ramp_s` (0.5 s) until the overlay's last `leave_s`.
 
     Placement is the technique's job: with `side` auto each label takes, among e, w, n, s, ne, nw, se, sw (all equally near the detail), the side
     whose box clears the other labels and the frame at seven sample times of the camera (and at the label's own time) and, when several do,
@@ -933,20 +953,22 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
         tau = t - self.t0
         # A spoken key stays to the end of the shot, unless another key follows it on the same view (`spoken_leave`).
         stays = self.spoken_timing and not self.p.get("spoken_leave")
-        leave = 1.0 if stays else 1.0 - seg(t, self.t1 - self.leave, self.leave)
+        leave = 1.0 if stays else 1.0 - appear(t, self.t1 - self.leave, self.leave)
         if tau < 0 or leave <= 0:
             return f
         inside = set()
         pos = self.layout(view, tau, inside=inside)
-        dim_at = self.first_at if self.spoken_timing else max(0.0, self.first_at - 0.4)
-        d = seg(tau, dim_at, 0.6) * leave
+        # The picture dims with the spotlight's ramp, starting `lead_s` before the first label (with spoken timing: at it).
+        lead = float(self.ctx.sv("spotlight", "lead_s", 0.4))
+        dim_at = self.first_at if self.spoken_timing else max(0.0, self.first_at - lead)
+        d = appear(tau, dim_at, float(self.ctx.sv("spotlight", "ramp_s", 0.5))) * leave
         floor = max(KEY_DIM_FLOOR, float(self.p["dim_picture_to"])) if self.highlight_parts else float(self.p["dim_picture_to"])
         if self.highlight_parts and d > 0:
             from ._t2_common import soft_region
             light = np.zeros((H, W, 1), np.float32)
             regs = regions_of(self.ctx, view)
             for lb in self.labels:
-                alpha = seg(tau, lb["at"], self.fade)
+                alpha = appear(tau, lb["at"], self.fade)
                 if alpha <= 0 or (isinstance(lb["ref"], str) and lb["ref"] not in regs):
                     continue
                 anchor = self.mark_anchor(view, lb["ref"])
@@ -964,7 +986,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
             if i not in pos:
                 continue
             left, base, vis = pos[i]
-            al = seg(tau, self.labels[i]["at"], self.fade) * leave * vis
+            al = appear(tau, self.labels[i]["at"], self.fade) * leave * vis
             if al <= 0:
                 continue
             a = self.arts[i]
@@ -1282,13 +1304,13 @@ class BigNumber(OverlayRenderer):
 
     def apply(self, f, t, view):
         tau = t - self.t0
-        leave = 1.0 - seg(t, self.t1 - self.leave, self.leave)
+        leave = 1.0 - appear(t, self.t1 - self.leave, self.leave)
         if tau < 0 or leave <= 0 or not self.rows:
             return f
         if self.highlight_regions and view is not None and not self._fitted_outside:
             self._fit_outside(view)
             self._fitted_outside = True
-        d = seg(tau, max(0.0, self.first_at - 0.8), 0.7) * leave
+        d = appear(tau, max(0.0, self.first_at - 0.8), 0.7) * leave
         if self.highlight_regions and view is not None and d > 0.001:
             from ._t2_common import soft_region
             fh, fw = f.shape[:2]
@@ -1310,24 +1332,24 @@ class BigNumber(OverlayRenderer):
         for r, ly in zip(self.rows, self.lay):
             a, ar = r["at"], ly["ar"]
             if ly["label_pos"]:
-                draw_text(f, ar["label"], *ly["label_pos"], col, seg(tau, a, 0.35) * leave)
-            draw_text(f, ar["value"], *ly["value_pos"], col, seg(tau, a + 0.25, 0.35) * leave)
+                draw_text(f, ar["label"], *ly["label_pos"], col, appear(tau, a, 0.35) * leave)
+            draw_text(f, ar["value"], *ly["value_pos"], col, appear(tau, a + 0.25, 0.35) * leave)
             if ly["units_pos"]:
-                draw_text(f, ar["units"], *ly["units_pos"], col, self.UNITS_ALPHA * seg(tau, a + 0.4, 0.35) * leave)
+                draw_text(f, ar["units"], *ly["units_pos"], col, self.UNITS_ALPHA * appear(tau, a + 0.4, 0.35) * leave)
             n = len(ly["marks"])
             if n:
                 per = self.marks_s / n
                 for i, (cx, cy) in enumerate(ly["marks"]):
-                    al = self.MARK_ALPHA * seg(tau, a + 0.6 + i * per, 0.12) * leave
+                    al = self.MARK_ALPHA * appear(tau, a + 0.6 + i * per, 0.12) * leave
                     if al <= 0:
                         break                                          # marks appear in order: none after this one is there yet
                     draw_disc(f, cx, cy, ly["mark_r"], col, al)
         if self.caption is not None:
             x = self.x_edge - self.caption.width if self.right else self.x_edge
-            draw_text(f, self.caption, x, M_CAP_BASE / 100.0 * H, col, self.CAPTION_ALPHA * seg(tau, self.caption_at, 0.5) * leave)
+            draw_text(f, self.caption, x, M_CAP_BASE / 100.0 * H, col, self.CAPTION_ALPHA * appear(tau, self.caption_at, 0.5) * leave)
         if self.source is not None:
             x = self.x_edge - self.source.width if self.right else self.x_edge
-            draw_text(f, self.source, x, SRC_BASE / 100.0 * H, col, self.SOURCE_ALPHA * seg(tau, self.first_at + 0.25, 0.4) * leave)
+            draw_text(f, self.source, x, SRC_BASE / 100.0 * H, col, self.SOURCE_ALPHA * appear(tau, self.first_at + 0.25, 0.4) * leave)
         return f
 
     @classmethod
@@ -1401,7 +1423,7 @@ class LitLine(NeedsCamera, OverlayRenderer):
 
     # -- the windows ------------------------------------------------------------------------------------------
     def envelopes(self, tau):
-        es = [seg(tau, w["at"], self.ramp) * (1.0 - (seg(tau, w["end"], self.ramp) if math.isfinite(w["end"]) else 0.0)) for w in self.wins]
+        es = [appear(tau, w["at"], self.ramp) * (1.0 - (appear(tau, w["end"], self.ramp) if math.isfinite(w["end"]) else 0.0)) for w in self.wins]
         return es
 
     def screen_box(self, view, w):
@@ -1474,7 +1496,7 @@ class LitLine(NeedsCamera, OverlayRenderer):
         if view is None or not self.wins:
             return f
         tau = t - self.t0
-        leave = 1.0 - seg(t, self.t1 - self.leave, self.leave)
+        leave = 1.0 - appear(t, self.t1 - self.leave, self.leave)
         if tau < 0 or leave <= 0:
             return f
         es = self.envelopes(tau)
@@ -1516,10 +1538,10 @@ class LitLine(NeedsCamera, OverlayRenderer):
         shift = -ABOVE_SHIFT if self.text_above(view) else 0.0
         if self.reading is not None:
             a = self.reading
-            draw_text(f, a, (W - a.width) / 2, (READING_Y + shift) / 100.0 * H, self.color, seg(tau, self.reading_at, 0.4) * leave)
+            draw_text(f, a, (W - a.width) / 2, (READING_Y + shift) / 100.0 * H, self.color, appear(tau, self.reading_at, 0.4) * leave)
         if self.original is not None:
             a = self.original
-            draw_text(f, a, (W - a.width) / 2, (ORIGINAL_Y + shift) / 100.0 * H, self.color, ORIGINAL_ALPHA * seg(tau, self.reading_at + 0.4, 0.4) * leave)
+            draw_text(f, a, (W - a.width) / 2, (ORIGINAL_Y + shift) / 100.0 * H, self.color, ORIGINAL_ALPHA * appear(tau, self.reading_at + 0.4, 0.4) * leave)
 
     @classmethod
     def default_params(cls, tid, spec, context, bundle):

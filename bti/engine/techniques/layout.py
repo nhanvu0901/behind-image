@@ -13,6 +13,7 @@ from ..base import BaseRenderer, View
 from ..registry import technique
 from ..vfx import Cam, backdrop, compose_matte, ease, put, ramp, text_layer
 from .camera import _key, camera_keys, fit_zoom
+from .labels import PlainCaption
 
 
 @technique("LAY-01", "base")
@@ -29,10 +30,28 @@ class TwoPanel(BaseRenderer):
         kr = camera_keys(shot, ctx, "camera_right") or [(self.t0, wr / 2, hr / 2, max(self.pw / wr, self.ph / hr), "linear")]
         self.camL, self.camR = Cam(kl), Cam(kr)
         W = ctx.w
-        cap = lambda text, sub, x, size: ctx.layer(("lay01cap", text, sub, x, self.py + self.ph + 52, size),
-                                                   lambda: text_layer(text, x, self.py + self.ph + 52, size, "reg", 2, sub=sub or None, subsize=26, w=W, h=ctx.h))
-        self.capL = cap(p["caption_left"], p["caption_left_sub"], self.xl + self.pw // 2, 30)
-        self.capR = cap(p["caption_right"], p["caption_right_sub"], self.xr + self.pw // 2, 30)
+        style = ctx.style.get("caption", {})
+
+        def caption(side, panel_x, picture_x):
+            title = p[f"caption_{side}"]
+            by = p[f"caption_{side}_sub"]
+            if p[f"caption_{side}_look"] == "plain":
+                spec = ctx.bundle.param_defaults("X-ANN-02")
+                geometry = {
+                    "x_pct": min((panel_x + self.pw / 2) / W * 100, max(style.get("x_pct", spec["x_pct"]), picture_x / W * 100)),
+                    "bottom_pct": style.get("bottom_pct", spec["bottom_pct"]),
+                    "title_cap_pct": style.get("pair_title_cap_pct", spec["title_cap_pct"]),
+                    "second_cap_pct": style.get("pair_second_cap_pct", spec["second_cap_pct"]),
+                    "shadow": style.get("shadow", spec["shadow"]),
+                }
+                return PlainCaption(ctx, title, by, geometry, right_pct=(panel_x + self.pw) / W * 100)
+            x, y = panel_x + self.pw // 2, self.py + self.ph + 52
+            key = ("lay01cap", title, by, x, y, 30)
+            return ctx.layer(key, lambda: text_layer(title, x, y, 30, "reg", 2, sub=by or None, subsize=26, w=W, h=ctx.h))
+
+        cx, _, zoom = self.camL.at(self.t1)
+        self.capL = caption("left", self.xl, self.xl + max(0, self.pw / 2 - cx * zoom))
+        self.capR = caption("right", self.xr, self.xr)
 
     def view(self, t):
         cx, cy, z = self.camL.at(t)

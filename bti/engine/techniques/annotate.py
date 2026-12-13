@@ -5,7 +5,7 @@ pixels too (they scale with the camera zoom).  Lifted from build_v2.py Spot, Rin
 
 Timing semantics (overlay start .. end):
   HI-01  ramp_in starts at start; ramp_out STARTS at end and runs ramp_out seconds past it (the shot clips it).
-  AN-01  draws on over draw_s from start, holds hold_s, fades over fade_s; nothing is drawn at or after end.
+  AN-01  draws on over draw_s from start (out_quad), holds hold_s, fades over fade_s (the appear ease); nothing is drawn at or after end.
   AN-05  pops in over pop_s from start; pop-out starts at end (lingers pop_s past it).
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import numpy as np
 
 from ..base import OverlayRenderer, hex_to_bgr
 from ..registry import technique
-from ..vfx import ramp, ring, spotlight, text_layer
+from ..vfx import appear, ramp, ring, spotlight, text_layer
 
 
 def _ctx_zoom(context, asset, bundle=None):
@@ -51,7 +51,7 @@ class Spotlight(OverlayRenderer):
 
     def frame_state(self, t):
         p = self.p
-        return ramp(t, self.t0, float(p["ramp_in"]), "inout_sine") * (1 - ramp(t, self.t1, float(p["ramp_out"]), "inout_sine"))
+        return appear(t, self.t0, float(p["ramp_in"])) * (1 - appear(t, self.t1, float(p["ramp_out"])))
 
     def apply(self, f, t, view):
         p = self.p
@@ -88,7 +88,7 @@ class Ring(OverlayRenderer):
         p = self.p
         draw, hold, fade = float(p["draw_s"]), float(p["hold_s"]), float(p["fade_s"])
         prog = ramp(t, self.t0, draw, "out_quad")
-        al = float(p["opacity"]) * (1 - ramp(t, self.t0 + draw + hold, fade))
+        al = float(p["opacity"]) * (1 - appear(t, self.t0 + draw + hold, fade))
         return (0.0, 0.0) if al <= 0 else (prog, al)
 
     def apply(self, f, t, view):

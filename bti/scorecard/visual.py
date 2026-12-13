@@ -11,6 +11,25 @@ SCHEMA = "bti.visual/1"
 SHOWN_KINDS = frozenset({"person", "place", "work", "thing"})
 
 
+def clips_per_chapter(shots, assets, spans, timing):
+    """Count video shots that appear in each chapter, including clips held across a boundary."""
+    from bti.draft.inputs import DraftError, normalize_timing
+
+    try:
+        chapters = normalize_timing(timing or {})["chapters"]
+    except DraftError:
+        return []
+    clips = []
+    for shot, span in zip(shots, spans):
+        if shot.get("technique") == "FOOT-01" and span:
+            slot = (shot.get("slots") or {}).get("footage") or {}
+            if (assets.get(slot.get("asset")) or {}).get("kind") == "video":
+                clips.append(span)
+    return [{"chapter": c["id"], "name": c["name"],
+             "count": sum(start < c["end"] and end > c["start"] for start, end in clips)}
+            for c in chapters]
+
+
 def load_visual(project_dir: Path) -> dict | None:
     """Return `visual.json` as a dict when present and valid (`bti.visual/1`), else None."""
     path = Path(project_dir) / "visual.json"
@@ -94,6 +113,10 @@ def _moment_shows_member(moment: dict, member: dict, wanted_by_id: dict[str, dic
             show = show.get("else") or {}
     if "map" in show and member.get("kind") == "place":
         return True
+    if "relations" in show and member.get("kind") == "person":
+        from bti.textfold import fold
+        names = {fold(person.get("name", "")) for person in show["relations"].get("people") or [] if isinstance(person, dict)}
+        return any(fold(name) in names for name in [member.get("name", ""), *(member.get("also") or [])])
     return any(_show_matches_place(show, place) for place in places)
 
 

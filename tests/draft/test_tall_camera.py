@@ -202,7 +202,7 @@ def test_continuity_naming_arrival_and_no_feet_collapse():
     tail_frame = travel_ref["tail"]
     keys_from_tail = CAM.build_main_camera("CAM-05", "MAN_FIGURE", None, asset, None, tail_frame, 0.0, 8.0, prev_region="DOG")
     from bti.engine.camera_motion import turned_back
-    assert len(keys_from_tail) == 3
+    assert len(keys_from_tail) == 4          # travel up, arrival, ramp into the drift, end
     assert keys_from_tail[1]["cy"] < tail_frame[1] - 1000.0
     assert VC.box_inside_frame(VC.region_box(asset["regions"]["MAN_HEAD"]), keys_from_tail[1]["cx"], keys_from_tail[1]["cy"], keys_from_tail[1]["zoom"])[0]
     assert not turned_back(keys_from_tail)          # up to the head, then it stays there (camcalm: one way)

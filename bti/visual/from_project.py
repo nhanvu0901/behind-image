@@ -15,6 +15,7 @@ from collections import Counter
 
 from bti.engine.timing import Timing, AnchorError
 from bti.engine.viewchecks import is_program_shot
+from bti.picks.doc import caption_value_valid, picture_caption_value
 from .validate import validate
 
 
@@ -26,6 +27,56 @@ def _word(anchor, tm):
     except (AnchorError, TypeError, KeyError):
         return None
     return bisect.bisect_left([w["s"] for w in tm.words], t)
+
+
+def _explainer_show(shot, tm, w0, w1, region, notes):
+    """A TIME-01 or TREE-01 shot as a `dates` or `relations` show, or the painting when its data does not fit the script."""
+    params = shot.get("params") or {}
+    fallback = {"region": region} if region else {"whole": True}
+    t0 = tm.resolve(shot["start"]) if isinstance(shot.get("start"), dict) else None
+    starts = [w["s"] for w in tm.words]
+
+    def word_of(at):
+        if isinstance(at, dict):
+            index = _word(at, tm)
+        elif isinstance(at, (int, float)) and not isinstance(at, bool) and t0 is not None:
+            index = bisect.bisect_right(starts, t0 + float(at) + 1e-6) - 1
+        else:
+            index = None
+        return w0 if index is None else max(w0, min(w1 - 1, index))
+
+    if shot["technique"] == "TIME-01":
+        items = []
+        for item in params.get("items") or []:
+            try:
+                date = int(round(float(item.get("date"))))
+            except (TypeError, ValueError):
+                continue
+            if str(item.get("label") or "").strip():
+                row = {"date": date, "label": str(item["label"]).strip(), "word": word_of(item.get("at"))}
+                if item.get("accent"):
+                    row["accent"] = True
+                items.append(row)
+        items.sort(key=lambda row: row["word"])
+        if 3 <= len(items) <= 5:
+            return {"dates": {"items": items}, "else": fallback}
+        notes.append(f"{shot.get('id')}: time axis needs 3 to 5 dated items; used the painting")
+        return fallback
+    people = [{"id": str(node["id"]), "name": str(node["name"]).strip(), "word": word_of(node.get("at")),
+               **({"sub": str(node["sub"])} if node.get("sub") else {}), **({"strong": True} if node.get("strong") else {})}
+              for node in params.get("nodes") or [] if isinstance(node, dict) and node.get("id") and str(node.get("name") or "").strip()]
+    ids = {person["id"] for person in people}
+    ties = []
+    for edge in params.get("edges") or []:
+        if isinstance(edge, dict) and edge.get("from") in ids and edge.get("to") in ids and edge.get("kind") in ("descent", "marriage", "link"):
+            tie = {"from": edge["from"], "to": edge["to"], "kind": edge["kind"], "word": word_of(edge.get("at"))}
+            if edge.get("label"):
+                tie["label"] = str(edge["label"])
+            ties.append(tie)
+    if len(people) >= 3 and len(ties) >= 2:
+        return {"relations": {"people": people, "ties": ties}, "else": fallback}
+    notes.append(f"{shot.get('id')}: relations tree needs three people and two ties; used the painting")
+    return fallback
 
 
 def _phrase_words(phrase):
@@ -71,7 +122,12 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
     shots = storyboard.get("shots", [])
     starts = [_word(s.get("start"), tm) for s in shots]
     moments = []
+    captions = {}
     main = picks.get("main_asset")
+    for key, asset in pool.get("assets", {}).items():
+        value = picture_caption_value(asset)
+        if key != main and caption_value_valid(value, key):
+            captions[key] = value
     for i, shot in enumerate(shots):
         note_start = len(notes)
         if is_program_shot(shot):
@@ -99,6 +155,8 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
             else:
                 show = {"whole": True}
                 notes.append(f"{shot.get('id')}: map lacks two named places")
+        elif shot.get("technique") in ("TIME-01", "TREE-01"):
+            show = _explainer_show(shot, tm, w0, w1, region, notes)
         elif key and key != main:
             show = {"picture": key}
         elif region:
@@ -107,7 +165,17 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
             show = {"whole": True}
             notes.append(f"{shot.get('id')}: no named region in main-picture slot; frame is not necessarily whole")
         if shot.get("technique") == "LAY-01":
-            pictures = [v.get("asset") for v in slots.values() if isinstance(v, dict) and v.get("asset")]
+            params = shot.get("params") or {}
+            pictures = []
+            for side in ("left", "right"):
+                picture = (slots.get(side) or {}).get("asset")
+                if not picture:
+                    continue
+                pictures.append(picture)
+                if picture != main and picture not in captions and params.get(f"caption_{side}_look") == "plain":
+                    value = {"title": params.get(f"caption_{side}"), "by": params.get(f"caption_{side}_sub") or ""}
+                    if caption_value_valid(value, picture):
+                        captions[picture] = value
             if len(pictures) >= 2:
                 show = {"pair": [{"picture": pictures[0]}, {"picture": pictures[1]}]}
             else:
@@ -127,6 +195,11 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
                     say.append({"intro": who, "word": at})
                 else:
                     notes.append(f"{shot.get('id')}: cannot associate strip {text!r} with cast")
+            elif typ == "X-ANN-02" and key and key != main and key not in captions:
+                title, by = params.get("title"), params.get("artist_year") or ""
+                value = {"title": title, "by": by} if by or params.get("look") == "plain" else title
+                if caption_value_valid(value, key):
+                    captions[key] = value
             elif typ in ("HI-01", "AN-01"):
                 target = params.get("at")
                 if isinstance(target, str) and at is not None:
@@ -152,11 +225,31 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
                 rows = params.get("rows") or []
                 if not rows:
                     notes.append(f"{shot.get('id')}: number overlay has no rows")
+                good = []
                 for row in rows:
                     if isinstance(row, dict) and row.get("value") is not None and str(row["value"]) and row.get("label"):
-                        say.append({"number": {"text": str(row["value"]), "of": str(row["label"])}})
+                        good.append(row)
                     else:
                         notes.append(f"{shot.get('id')}: number row lacks a value or label")
+                if len(good) == 1:
+                    say.append({"number": {"text": str(good[0]["value"]), "of": str(good[0]["label"])}})
+                elif len(good) >= 2:
+                    # Several rows compare numbers: one intent, each row on its own spoken word.
+                    starts_s = [w["s"] for w in tm.words]
+                    base_s = tm.words[at]["s"] if at is not None and at < len(tm.words) else None
+                    converted = []
+                    for row in good[:3]:
+                        word = at
+                        offset = row.get("at")
+                        if base_s is not None and isinstance(offset, (int, float)) and not isinstance(offset, bool):
+                            word = max(w0, min(w1 - 1, bisect.bisect_right(starts_s, base_s + offset + 1e-6) - 1))
+                        item = {"text": str(row["value"]), "of": str(row["label"])}
+                        if word is not None:
+                            item["word"] = word
+                        converted.append(item)
+                    if len(good) > 3:
+                        notes.append(f"{shot.get('id')}: number has more than three rows; kept the first three")
+                    say.append({"number": {"rows": converted}})
             elif typ in ("MAP-01", "LAY-01"):
                 notes.append(f"{shot.get('id')}: {typ} overlay has no corresponding INTENT in the contract")
         camera = (shot.get("params") or {}).get("camera") or []
@@ -173,7 +266,7 @@ def convert(storyboard, timing, picks, narration_hash, timing_hash, diagnostics=
                         "about": about, "show": show, "move": move, "from": "previous", "say": say,
                         "why": "Có chi tiết chưa chuyển được; cần kiểm tra." if len(notes) > note_start else "Cảnh theo bản dựng hiện tại."})
     return {"schema": "bti.visual/1", "made_from": {"narration": narration_hash, "timing": timing_hash},
-            "cast": cast, "wanted": [], "moments": moments}, pool
+            "cast": cast, "wanted": [], "moments": moments, **({"captions": captions} if captions else {})}, pool
 
 
 def _read(path):

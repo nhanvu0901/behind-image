@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -56,10 +57,11 @@ def render_plan(text: str, style: str = "gae") -> str:
     """Fill planner limits from the same style and quality targets used by checks."""
     from bti.engine.registry import load_bundle
     from bti.scorecard.targets import load_targets
-    from .helpers import OPENING_REGION_MIN_AREA, OPENING_VIEW_MIN_S
+    from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S
     cfg = load_bundle(style).style["compose"]
     values = {"OPENING_VIEW_MIN_S": OPENING_VIEW_MIN_S, "SHOT_MIN_S": cfg["shot_min_s"], "BORROWED_MIN_S": cfg["borrowed_min_s"],
               "OPENING_REGION_MIN_PCT": round(OPENING_REGION_MIN_AREA * 100),
+              "OPENING_REGION_MIN_SPAN_PCT": round(OPENING_REGION_MIN_SPAN * 100),
               "CLOSING_REGION_MIN_PCT": round(float(cfg.get("closing_region_min_area", 0.10)) * 100),
               "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": load_targets(style)["region_repeat_max"]}
     for key, value in values.items():
@@ -89,6 +91,8 @@ def write_catalogue(root: Path, pdir: Path, picks: dict) -> None:
                           'title': asset.get('title', ''), 'description': asset.get('description', ''),
                           'source_url': asset.get('source_url') or asset.get('credit', {}).get('source_url', ''),
                           'shows': [subject_names.get(i, i) for i in asset.get('shows', [])], 'period': asset.get('period')})
+        if 'caption_by' in asset:
+            catalogue[-1]['caption_by'] = asset['caption_by']
     _json(root / 'inputs/catalogue.json', catalogue)
 
 
@@ -113,9 +117,10 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
     write_catalogue(root, inp.pdir, inp.picks)
     validation = project_validation_inputs(
         inp.pdir, timing, evidence={'facts': inp.facts, 'sources': source_text(inp.pdir) if sources is None else sources})
-    from .helpers import lines_in_role, opening_bridge_start
+    from .helpers import lines_in_role, opening_bridge_start, turn_lines
     outro_lines = lines_in_role(validation['timing'], 'outro')
     bridge_start = opening_bridge_start(validation['timing'])
+    turns = turn_lines(validation['timing'])
     words = timing['words']
     sentences = []
     for beat in timing['beats']:
@@ -128,6 +133,8 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
                     sentence['role'] = 'outro'
                 elif start == bridge_start:
                     sentence['role'] = 'bridge'
+                elif beat['id'] in turns:
+                    sentence['role'] = 'turn'
                 sentences.append(sentence)
                 start = i + 1
     timing_beats = {b['id']: b for b in timing['beats']}
@@ -175,11 +182,17 @@ def build_choose(pdir: Path, visual: dict, search: dict, *, root: Path | None = 
         state = search.get('wants', {}).get(want['id'], {})
         candidates = state.get('candidates') or []
         sheet = None
-        if candidates:
+        cards = [{k: v for k, v in c.items() if k not in ('thumb', 'clip_info')} for c in candidates]
+        if want.get('kind') == 'clip':
+            for card, candidate in zip(cards, candidates):
+                original = Path(pdir) / (candidate.get('thumb') or '')
+                if candidate.get('clip_window') and original.is_file():
+                    card['sheet'] = f'images/want_{index}_clip_{card["n"]}.jpg'
+                    shutil.copyfile(original, root / card['sheet'])
+        elif candidates:
             sheet = f'images/want_{index}.jpg'
             images.contact_sheet([(str(c['n']), Path(pdir) / c['thumb'] if c.get('thumb') else None) for c in candidates], root / sheet)
-        rows.append({**want, 'sheet': sheet, 'tried': state.get('tried_queries', []),
-                     'candidates': [{k: v for k, v in c.items() if k not in ('thumb',)} for c in candidates]})
+        rows.append({**want, 'sheet': sheet, 'tried': state.get('tried_queries', []), 'candidates': cards})
     _json(root / 'inputs/wants.json', rows)
     _json(root / 'inputs/visual.json', visual)
     _json(root / 'inputs/search.json', search)

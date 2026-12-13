@@ -24,7 +24,7 @@ HOW TO FOLLOW THE OUTLINE
 - Sources marked RESTORED give uncertain possibilities, never established facts: state them cautiously in your own voice ("probably", "could be", "maybe"), never as established fact and never in an author's name. Take no number, date or quotation from them unless the fact table also cites another source for it, and never guess what a […] mark hides.
 
 THE COLD OPEN (chapter with ROLE: cold_open)
-Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting, go to the people for the scene and the turn, then pull back to the whole painting on the question; no close view of a small thing.
+Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting, go to the people, or to the part of the work the scene is in, for the scene and the turn, then pull back to the whole painting on the question; no close view of a small thing except the turn, when the turn is a thing on the picture.
 
 Three worked cold opens (different kinds of paintings and of turns):
 

@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from bti.engine import registry as R
+from bti.engine.vfx import APPEAR_EASE, EASE
 from bti.engine import storyboard as SB
 from bti.engine.api import open_project
 from bti.engine.techniques import explain_over as X
@@ -478,7 +479,7 @@ def test_the_picture_dims_from_before_the_first_label_until_the_end(tmp_path):
     p = key_project(tmp_path, [lab("Alpha", "A", "e", 2.0)], dur=8.0)
     far = lambda t: int(frame(p, t)[1060, 1900, 0])
     assert far(1.5) == GREY, "the dim starts 0.4 s before the first label (1.6 s)"
-    assert far(1.9) == pytest.approx(GREY * (1 - 0.22 * (0.3 / 0.6)), abs=2)
+    assert far(1.9) == pytest.approx(GREY * (1 - 0.22 * EASE[APPEAR_EASE](0.3 / 0.5)), abs=2), "the style's 0.5 s ramp, on the appear ease"
     assert far(2.5) == pytest.approx(GREY * 0.78, abs=1)
     assert far(5.0) == pytest.approx(GREY * 0.78, abs=1)
     assert far(7.75) == pytest.approx(GREY - (GREY - GREY * 0.78) * 0.5, abs=2.5), "it leaves over the last 0.5 s, ending with the overlay"

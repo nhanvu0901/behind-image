@@ -9,11 +9,10 @@
   "strip_base_words": 3,
   "strip_max_s": 4.0,
   "strip_main_s": 3.0,
-  "strip_fade_s": 0.0,
   "pointer_fills": 0.45,
   "pointer_ring": 0.20,
   "pointer_dim_aspect": 2.0,
-  "pointer_min_s": 1.5,
+  "pointer_shown_min_s": 2.5,
   "pointer_early_s": 0.7,
   "pointer_max_s": 6.0,
   "pointer_word_tolerance_s": 0.8,
@@ -25,6 +24,21 @@
   "ring_min_frame_width": 0.012,
   "label_max_words": 3,
   "label_part_min_size": 0.06
+ },
+ "clip": {
+  "fit": "cover",
+  "contain_pct": 86
+ },
+ "caption": {
+  "look": "plain",
+  "x_pct": 4,
+  "bottom_pct": 92,
+  "title_cap_pct": 4.2,
+  "second_cap_pct": 3.0,
+  "shadow": true,
+  "pair_title_cap_pct": 3.6,
+  "pair_second_cap_pct": 2.6,
+  "clear_above_pct": 1.2
  },
  "canvas": {
   "width": {
@@ -227,6 +241,10 @@
   "ease": {
    "value": "inout_sine",
    "source": "lib/vfx.py / build_v2.py Spot"
+  },
+  "lead_s": {
+   "value": 0.4,
+   "source": "KEY-01: the picture starts to dim this long before the first label appears (the value the renderer used)"
   }
  },
  "ring": {

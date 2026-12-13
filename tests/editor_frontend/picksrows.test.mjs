@@ -185,3 +185,11 @@ test('caption edit creates an asset operation and supports clearing', async () =
   assert.deepEqual(captionEditOp('B', '  A painted portrait  '), { op: 'set_caption', asset: 'B', caption: 'A painted portrait' });
   assert.deepEqual(captionEditOp('B', ''), { op: 'set_caption', asset: 'B', caption: '' });
 });
+
+test('both lines of a borrowed caption save together', async () => {
+  const { captionEditOp } = await import('../../bti/editor/static/js/views/picks_rows_logic.js');
+  assert.deepEqual(captionEditOp('B', ' Silk damask ', ' Italy, about 1500 '),
+    { op: 'set_caption', asset: 'B', caption: 'Silk damask', caption_by: 'Italy, about 1500' });
+  assert.deepEqual(captionEditOp('B', 'Silk damask', ''),
+    { op: 'set_caption', asset: 'B', caption: 'Silk damask', caption_by: '' });
+});

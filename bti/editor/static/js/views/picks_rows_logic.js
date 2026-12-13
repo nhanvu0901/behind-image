@@ -24,7 +24,7 @@ export function regionLabel(asset, key) {
 export function captionOf(item, assets, mainKey) {
   const a = assets?.[item?.asset];
   if (!a) return W.caption.gone;
-  const title = text(a.title);
+  const title = text(a.caption) || text(a.title);
   if (a.kind === 'video' || item.role === 'video') {
     const d = Number(a.duration);
     return W.caption.clip(d > 0 ? Math.round(d) : 0, title);
@@ -172,6 +172,7 @@ export function issueSentence(issue, { numberOf = () => null, assets = {} } = {}
 }
 
 // capwrite: edits belong to the asset, so every use shares the same caption.
-export function captionEditOp(asset, caption) {
-  return { op: 'set_caption', asset, caption: caption.trim() };
+export function captionEditOp(asset, caption, by) {
+  const title = caption.trim();
+  return { op: 'set_caption', asset, caption: title, ...(title && by != null ? { caption_by: by.trim() } : {}) };
 }
