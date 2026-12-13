@@ -37,6 +37,7 @@ FACTS: f02
 SHOW: the whole painting
 
 NOTE: one sentence for the owner, only when something has to be said that is not a fact or a conflict
+LEFT OUT: a thing a viewer can see that no chapter tells | the paragraph ids | the reason in a few words
 
 TARGET WORDS: 1840
 
@@ -46,6 +47,7 @@ Rules:
 - SHOW lists what the camera can point at: named details (D1, D2, ...) from the brief, or plain words.
 - Budgets are words of narration, set by what each chapter has to tell (the instructions say how). TARGET WORDS is their sum and nothing more: there is no length to reach.
 - NOTE lines (none, or at most three, each one sentence, written after the last chapter) are for the owner and nobody else: the owner reads them with the checks of the outline, and the narrator never sees them. A fact, a conflict and a purpose hold no remark to the owner and no instruction.
+- LEFT OUT lines (none, or at most six, written after the NOTE lines) name things a viewer can see on the picture that the sources explain and no chapter tells: the thing, the paragraph ids separated by commas, and the reason, separated by | (`LEFT OUT: the broken jug on the step | MAD-07 | a third detail in a chapter that holds two`). The owner reads them with the checks of the outline; the narrator never sees them. A thing listed there is not a fact of the table.
 <!-- section:script -->
 OUTPUT LAYOUT FOR THE NARRATION
 
