@@ -1587,3 +1587,34 @@ Object.assign(CODE, {
   facts_overlap: 'Hai dữ kiện nói trùng',
   fact_left_out_for_viewer: 'Dữ kiện được lược sau lượt đọc thử',
 });
+
+// brief 7: two narrations per run. The option on the script page, the judge's agent select, the strip's words (the three warnings a two-version job can leave are in errmsg.js).
+AGENT_LABELS.judgeStep = 'Agent chấm chọn';
+Object.assign(SETTINGS_LABELS.role, { narration_judge: 'Chấm chọn lời dẫn' });
+export const VERSIONS_LABELS = {
+  name: 'Số bản lời dẫn',
+  hint: 'Với 2 bản, mỗi lần "Viết lời dẫn" viết hai bản đầy đủ từ cùng một dàn ý, rồi một mô hình chấm chọn giữ một bản. Viết lại một chương thì vẫn chỉ một bản.',
+  option: { 1: '1 bản', 2: '2 bản, chấm chọn một' },
+  hintTwo: 'Mất khoảng gấp đôi thời gian viết, cộng một lần chấm ngắn.',
+  setOne: 'Từ lần viết sau, lời dẫn chỉ viết một bản.',
+  setTwo: 'Từ lần viết sau, lời dẫn được viết hai bản rồi chấm chọn một. Mất khoảng gấp đôi thời gian.',
+  loadFail: 'Không đọc được số bản lời dẫn của dự án: ',
+  changeFail: 'Không đổi được số bản lời dẫn: ',
+  first: 'bản viết trước',
+  second: 'bản viết sau',
+  by: {
+    judge: 'do mô hình chấm chọn',
+    errors: 'vì bản kia còn lỗi',
+    fewer_errors: 'vì ít lỗi hơn bản kia',
+    judge_failed: 'vì bước chấm không cho kết quả',
+    owner_edit: 'vì bạn đã sửa hoặc duyệt nó trong lúc bản kia được viết',
+  },
+  picked: (which, by) => `Lời dẫn này là ${which} trong hai bản, được giữ ${by}.`,
+  open: 'Xem lý do chọn',
+  dialogTitle: 'Vì sao bản này được chọn',
+  englishNote: 'Lý do là tiếng Anh, giữ nguyên như mô hình chấm viết.',
+  reasons: 'Lý do chọn',
+  weak: 'Điểm còn yếu của bản được chọn',
+  altNote: 'Bản không được chọn vẫn được giữ bên cạnh để đọc lại, không tự thay cho bản này.',
+  close: 'Đóng',
+};

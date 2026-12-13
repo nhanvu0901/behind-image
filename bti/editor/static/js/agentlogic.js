@@ -12,6 +12,7 @@ export const STEP_PICKS = 'picks';
 export const STEP_STORYBOARD = 'storyboard';
 export const STEP_REVIEW = 'review';
 export const STEP_ENDING_CARD = 'ending_card';           // worker endcard: the ending card of the painting (default agent: Sonnet 5.5 High)
+export const STEP_NARRATION_JUDGE = 'narration_judge';   // brief 7: the judge that picks one of two narrations (default agent: Opus 5.5 Low)
 
 /** `info` is the answer of GET /api/agents: {agents: [{id, label, model, available, reason}], default, machine_default}. */
 export const agentsOf = (info) => (Array.isArray(info?.agents) ? info.agents.filter((a) => a && typeof a.id === 'string') : []);

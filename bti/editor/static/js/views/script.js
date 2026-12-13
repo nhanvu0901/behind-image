@@ -26,6 +26,7 @@ import { mountTitlePanel } from '../titlepanel.js';      // titlestep: the video
 import { mountEndcardPanel } from '../endcardpanel.js';  // worker endcard: the painting's ending card (one line under the toolbar, a read-only dialog)
 import { ENDCARD_LABELS } from '../labels.js';
 import { outlineWithoutCard } from '../endcardlogic.js';
+import { mountVersionsPanel } from '../versionspanel.js';  // brief 7: one or two narrations per run (one line under the toolbar)
 
 let root = null, scope = null, shell = null;     // the view root, its lifecycle scope and the shell (set by mount)
 const $ = (s) => root?.querySelector(s);
@@ -40,7 +41,7 @@ const hist = { outline: { past: [], future: [], key: '', at: 0 }, narr: { past: 
 const PASTE = { outline: '', narration: '' };                  // text typed in the paste dialog survives closing the dialog
 let jobPoll = null, currentJob = null, lastRun = null, Q = createQueue();
 function resetState() {
-  Object.assign(S, { pid: null, brief: null, pick: null, tab: null, search: '', hl: [], focus: 'narr', title: null, endcard: null });
+  Object.assign(S, { pid: null, brief: null, pick: null, tab: null, search: '', hl: [], focus: 'narr', title: null, endcard: null, versions: null });
   D.outline = D.narr = null; R.outline = R.narr = null; B.outline = B.narr = null; ST.outline = {}; ST.narr = {};
   dirty.outline = dirty.narr = false;
   for (const k of ['outline', 'narr']) hist[k] = { past: [], future: [], key: '', at: 0 };
@@ -268,6 +269,7 @@ function approvalNote() {
 
 function refreshChrome() {
   if (!root) return;
+  S.versions?.repaint();                                  // brief 7: how the narration on the page was chosen follows the narration
   $('#dirty-dot').hidden = !(dirty.outline || dirty.narr);
   const iss = [...(ST.outline.issues || []), ...(ST.narr.issues || [])].filter((i) => i.level !== 'info');
   const c = $('#issue-count'); c.textContent = iss.length; c.className = 'count' + (iss.some((i) => i.level === 'error') ? ' err' : iss.length ? ' warnc' : '');
@@ -895,6 +897,7 @@ const BAR = `
     <button id="btn-next" class="primary" hidden></button>
     <div id="title-host" class="title-host"></div>
     <div id="endcard-host" class="endcard-host"></div>
+    <div id="versions-host" class="versions-host"></div>
   </div>
   <main id="smain">
     <section class="col" id="col-src"><div class="col-h"><h2>Nguồn</h2><span class="muted" id="src-note"></span></div><div class="col-b" id="src-body"></div></section>
@@ -920,6 +923,7 @@ export async function mount(host, ctx) {
   S.pick.ready.then(() => { if (root) { outBody(); narBody(); } });
   S.title = mountTitlePanel($('#title-host'), { pid: S.pid, scope, narrationApproved: () => approvedFlag('narr') });      // titlestep
   S.endcard = mountEndcardPanel($('#endcard-host'), { pid: S.pid, scope });      // worker endcard
+  S.versions = mountVersionsPanel($('#versions-host'), { pid: S.pid, scope, versions: () => ST.narr.versions });      // brief 7
   $('#btn-outline').onclick = () => runDialog('outline');
   $('#btn-write').onclick = () => { if (!approvedFlag('outline')) return toast('Cần duyệt dàn ý trước khi viết lời dẫn.', 'warn'); runDialog('narration'); };
   $('#btn-copy').onclick = () => copyDialog(approvedFlag('outline') && D.outline ? 'script' : 'outline');

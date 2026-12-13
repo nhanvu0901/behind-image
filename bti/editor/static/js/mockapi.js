@@ -50,7 +50,7 @@ const projectBody = () => ({ storyboard: resolved(S.sb), timing: S.timing, issue
 const MOCK_AGENTS = [{ id: 'gemini', label: 'Gemini 3.8 Flash', model: 'agy:gemini-3.8-flash-high', available: true, reason: null },
   { id: 'opus', label: 'Opus 5.5 High', model: 'claude:claude-opus-5-5@high', available: true, reason: null }];
 const MOCK_STEPS = ['script', 'picks', 'storyboard', 'review'];
-let agentChoice = { agent: null, steps: {}, rev: 'mock-agent-1' };
+let agentChoice = { agent: null, steps: {}, rev: 'mock-agent-1', narration_versions: 1 };      // narration_versions: brief 7
 let machineDefault = null;
 let agentAllSteps = false;
 let autoNew = false;
@@ -63,7 +63,7 @@ const agentDoc = () => {
     const source = agentChoice.steps[st] ? 'step' : agentChoice.agent ? 'project' : machineDefault && agentAllSteps ? 'machine_all_steps' : 'default';
     eff[st] = { id, label: a.label, model: a.model, source };
   }
-  return { rev: agentChoice.rev, agent: agentChoice.agent, steps: { ...agentChoice.steps }, effective: eff, warnings: [] };
+  return { rev: agentChoice.rev, agent: agentChoice.agent, steps: { ...agentChoice.steps }, effective: eff, warnings: [], narration_versions: agentChoice.narration_versions };
 };
 
 export const mockApi = {
@@ -89,6 +89,7 @@ export const mockApi = {
     if (!/^\/api\/projects\/[^/]+\/agent$/.test(path)) throw new ApiError(404, { detail: 'not found' }, path);
     if (body?.base_rev !== agentChoice.rev) throw new ApiError(409, { detail: 'stale', code: 'stale', rev: agentChoice.rev }, path);
     if ('agent' in body) agentChoice.agent = body.agent;
+    if ('narration_versions' in body) agentChoice.narration_versions = body.narration_versions === 2 ? 2 : 1;
     if ('steps' in body) agentChoice.steps = body.steps === null ? {} : { ...agentChoice.steps, ...Object.fromEntries(Object.entries(body.steps).filter(([, v]) => v)) };
     agentChoice.rev = 'mock-agent-' + (Number(agentChoice.rev.split('-').pop()) + 1);
     return agentDoc();
