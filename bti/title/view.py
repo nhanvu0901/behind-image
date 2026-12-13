@@ -39,7 +39,7 @@ def overview(pid: str, pdir: Path) -> dict:
     sb["off_voice"] = bool(sb["exists"] and draft_retime.project_off_voice(pdir))          # never raises: a storyboard that cannot be read says nothing here
     chosen = doc["chosen"]
     problems = [{"code": "document_corrupt", "detail": problem}] if problem else []
-    return {"rev": store.revision(doc), "state": st, "title": chosen, "candidates": doc["candidates"], "narration_rev": doc["narration_rev"], "current_narration_rev": cur,
+    return {**store.publishing(doc), "rev": store.revision(doc), "state": st, "title": chosen, "candidates": doc["candidates"], "narration_rev": doc["narration_rev"], "current_narration_rev": cur,
             "stale": st == "stale", "agent": res.public(), "running": job.active_job(pid), "history": doc["history"], "written": doc["written"], "limits": R.public(),
             "storyboard": {**sb, "same": bool(sb["exists"] and chosen and sb["title"] == chosen["text"])}, "problems": problems}
 
@@ -50,7 +50,7 @@ def summary(pdir: Path) -> dict:
         doc, problem = store.read(pdir)
         st = store.state_of(doc, store.narration_rev(pdir))
         ch = doc["chosen"] or {}
-        return {"state": st, "text": ch.get("text"), "by": ch.get("by"), "at": ch.get("at"), "source": ch.get("source"), "candidates": len(doc["candidates"]),
+        return {**store.publishing(doc), "state": st, "text": ch.get("text"), "by": ch.get("by"), "at": ch.get("at"), "source": ch.get("source"), "candidates": len(doc["candidates"]),
                 "stale": st == "stale", **({"problem": problem} if problem else {})}
     except Exception:       # noqa: BLE001
         return {"state": "none", "text": None, "by": None, "at": None, "source": None, "candidates": 0, "stale": False}

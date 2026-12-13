@@ -257,6 +257,8 @@ def build_body(act: dict, body_file: str | None, sets: list[str], actor: str) ->
             body[k] = v
     if isinstance(body, dict) and not explicit:
         missing = [f for f in act.get("fill") or [] if body.get(f) is None]
+        if act["id"] == "title.choose" and body.get("option") is not None:
+            missing = [f for f in missing if f != "text"]
         if missing:
             raise UsageError("%s needs content: give %s (for example %s)" % (act["id"], ", ".join(missing), " ".join("--set %s=..." % m for m in missing)))
         body = {k: v for k, v in body.items() if v is not None}
@@ -529,6 +531,8 @@ def finish_run(ctx: Ctx, jid: str, job: dict) -> int:
             lines.append("    %d more in the run log" % (len(items) - 8))
     if owner := res.get("output_folder_owner"):
         lines.append("  The artwork output folder belongs to %s. The run reports this project's own findings." % owner)
+    if res.get("title_suggestions"):
+        lines.extend(R.youtube_title_lines({"suggestions": res["title_suggestions"], "youtube_title": res.get("youtube_title")}))
     for failure in res.get("thumbnail_failures") or []:
         lines.append("  thumbnail action %s: %s" % (failure["action"], failure["code"]))
     for omission in res.get("thumbnail_omissions") or []:

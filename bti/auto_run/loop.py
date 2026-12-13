@@ -91,6 +91,7 @@ class Run:
         self.music_warning = False
         self.card_tried = False                                   # worker endcard: the ending card is taken at most once by a run, and it never stops it
         self.card_warning: str | None = None                      # ... why the run went on without a card (the code of the failure), None when it did not
+        self.publishing_title: dict = {}
         self.thumbnail_tried: set[str] = set()
         self.thumbnail_failures: list[dict] = []
         self.thumbnail_omissions: list[dict] = []
@@ -162,6 +163,7 @@ class Run:
                     # The export was already confirmed. Attempt any remaining
                     # optional action once using the last complete state.
                     st = self.thumbnail_state
+                self.publishing_title = st.get("title") or {}
                 self._note(st)
                 stop, action = self._decide(st)
                 if stop is not None:
@@ -648,6 +650,10 @@ class Run:
         if self.card_warning:                                     # worker endcard
             result.setdefault("warnings", []).append({"code": "ending_card_none", "detail": "Không làm được thẻ kết (%s); dàn ý được lập không có thẻ kết." % self.card_warning})
             result["sentence"] = str(result.get("sentence") or "").rstrip() + " Không làm được thẻ kết; dàn ý được lập không có thẻ kết."
+        if suggestions := self.publishing_title.get("suggestions"):
+            result["title_suggestions"] = suggestions
+        if chosen := self.publishing_title.get("youtube_title"):
+            result["youtube_title"] = chosen
         if self.thumbnail_failures:
             result["thumbnail_failures"] = self.thumbnail_failures
             result["sentence"] += " Có lỗi khi làm ảnh bìa. Xem nhật ký chạy."

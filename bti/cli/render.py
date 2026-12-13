@@ -147,6 +147,18 @@ def title_line(st: dict) -> str | None:
     return 'title: "%s" (%s, %s%s)' % (t["text"], who, t.get("state"), more)
 
 
+def youtube_title_lines(title: dict) -> list[str]:
+    suggestions = title.get("suggestions") or []
+    chosen = title.get("youtube_title")
+    if not chosen and not suggestions:
+        return []
+    lines = ['YouTube title: "%s" (chosen by %s)' % (chosen["text"], chosen.get("by") or "?")] if chosen else [
+        "YouTube title: %d suggestion(s) await the owner's choice" % len(suggestions)]
+    lines.extend("  %d. %s%s" % (i, suggestion["title"], " — " + suggestion["why"] if suggestion.get("why") else "")
+                 for i, suggestion in enumerate(suggestions, 1))
+    return lines
+
+
 def card_line(st: dict) -> str | None:
     """worker endcard: the painting's ending card as `bti status` shows it (None: the project is not made from a library painting, or an app of an
     earlier version)."""
@@ -184,6 +196,7 @@ def status_text(st: dict) -> list[str]:
     tl = title_line(st)
     if tl:
         out.append(tl)
+        out.extend(youtube_title_lines(st["title"]))
     cl = card_line(st)                                  # worker endcard
     if cl:
         out.append(cl)

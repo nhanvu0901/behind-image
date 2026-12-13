@@ -22,6 +22,7 @@ The finished video as one MP4, with a check sheet, a description that lists the 
 <!-- BEGIN GENERATED: actions -->
 | id | step | page button | gate | cost | long job |
 |---|---|---|---|---|---|
+| `title.choose` | export | Chọn tựa YouTube |  |  |  |
 | `music.auto` | export | Chọn nhạc lại |  | model: about 1 minute | yes |
 | `music.set` | export | Đặt nhạc |  |  |  |
 | `music.clear` | export | Bỏ nhạc |  |  |  |

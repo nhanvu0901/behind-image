@@ -198,7 +198,7 @@ function paint() {
   root.replaceChildren(...kids(
     h('h1', { text: '6. Xuất video' }),
     h('div', { class: 'ex-sub muted', text: 'Dựng bản cuối từ storyboard đã duyệt và giọng đọc: video MP4, mô tả và mục lục.' }),
-    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), thumbnailsBox(d.thumbnails), scorecardBox()));
+    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), youtubeTitleBox(d.publishing_title), thumbnailsBox(d.thumbnails), scorecardBox()));
   paintJob();
 }
 
@@ -335,6 +335,50 @@ function resultBox(d) {
         h('span', { text: EXPORT_LABELS.files[f.key] || f.name }), h('code', { text: `projects/${S.pid}/export/${f.name}` }), h('span', { class: 'muted', text: fmtSize(f.size) }),
         h('a', { class: 'lnk', href: api.url(f.url), target: '_blank', rel: 'noopener', text: 'Mở' }),
         h('a', { class: 'lnk', href: api.url(f.url) + '?download=1', text: 'Tải về' }))))));
+}
+
+async function chooseYouTubeTitle(data, choice) {
+  const view = S;
+  if (view.titleBusy) return;
+  view.titleBusy = true;
+  paint();
+  try {
+    const title = await api.put(`${P()}/title/choose`, { base_rev: data.rev, ...choice });
+    if (view === S) {
+      view.data.publishing_title = title;
+      view.titleDraft = null;
+      toast('Đã lưu tựa YouTube.', 'ok');
+    }
+  } catch (e) {
+    if (view === S) {
+      errorToast(e);
+      if (e?.status === 409) await load().catch(() => {});
+    }
+  } finally {
+    if (view === S) { view.titleBusy = false; paint(); }
+  }
+}
+
+function youtubeTitleBox(data) {
+  if (!data) return null;
+  const chosen = data.youtube_title?.text;
+  const input = h('input', { type: 'text', maxLength: 60, placeholder: 'Nhập tựa YouTube',
+    'aria-label': 'Tựa YouTube', value: S.titleDraft ?? chosen ?? '', disabled: S.titleBusy });
+  const save = h('button', { type: 'submit', text: 'Lưu tựa', disabled: S.titleBusy || !input.value.trim() });
+  input.oninput = () => { S.titleDraft = input.value; save.disabled = !input.value.trim(); };
+  const form = h('form', { class: 'ex-acts' }, input, save);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (input.value.trim()) chooseYouTubeTitle(data, { text: input.value.trim() });
+  };
+  return h('div', { class: 'box' }, h('h4', { text: 'Tựa YouTube' }),
+    chosen ? h('p', { text: `Đã chọn: ${chosen}` }) : null,
+    h('div', { class: 'ex-acts' }, (data.suggestions || []).map((item, i) => {
+      const button = h('button', { type: 'button', text: item.title, title: item.why, disabled: S.titleBusy });
+      button.onclick = () => chooseYouTubeTitle(data, { option: i + 1 });
+      return button;
+    })),
+    form);
 }
 
 function thumbnailsBox(data) {

@@ -134,4 +134,13 @@ def make_router(root: Path, *, pdir: Callable, project: Callable, saved_storyboa
         out["storyboard"] = sb
         return out
 
+    @router.put("/choose")
+    def put_youtube_title(pid: str, body: dict = Body(...)):
+        try:
+            doc = store.choose_youtube_title(pdir(pid), base_rev=body.get("base_rev"), actor=actor_of(body),
+                                             text=body.get("text"), option=body.get("option"))
+        except TitleError as e:
+            raise _api(e)
+        return {"rev": store.revision(doc), **store.publishing(doc)}
+
     return router

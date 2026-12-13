@@ -156,6 +156,8 @@ SPECS: list[Spec] = [
               "(the number, from 1, of a candidate of GET .../title) in a body of its own. Never stale afterwards. When the project has a storyboard the channel identity is applied again with the title "
               "in the same call: its revision changes and its approval stops standing (the answer says so). While the storyboard does not fit the voice (`storyboard_off_voice`) the title is stored all the same, "
               "the storyboard is left as it is and the answer says it takes the title when `storyboard.retime` has fitted it to the voice."),
+    Spec("title.choose", "export", "Chọn tựa YouTube", "PUT", P + "/title/choose",
+         when="Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched."),
     Spec("title.cancel", "script", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a title job of the project runs."),
     # musicstep: optional music accompanies the export, with no approval gate.
     Spec("music.auto", "export", "Chọn nhạc lại", "POST", P + "/music/auto", long_job=True, follow=LONGJOBS, role="music",
@@ -848,6 +850,12 @@ def b_title_set(c: Ctx):
 
 
 # musicstep: the optional document is independent of storyboard approval.
+def b_title_choose(c: Ctx):
+    if c.imported:
+        return None
+    return E(fill=["text"], template={"base_rev": c.title_rev, "text": None, "option": None, "actor": "cli:title"})
+
+
 def b_music_auto(c: Ctx):
     if not c.sb_exists or c.sb_corrupt:
         return None
@@ -1452,7 +1460,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "sources.refresh": b_sources_refresh,                  # worker srcrefresh
     "outline.generate": b_outline_generate, "outline.import": b_outline_import, "outline.approve": b_outline_approve,
     "narration.generate": b_narration_generate, "narration.import": b_narration_import, "narration.ops": b_narration_ops,
-    "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "voice.generate": b_voice_generate,
+    "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "title.choose": b_title_choose, "voice.generate": b_voice_generate,
     "picks.main_auto": b_picks_main_auto, "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
     "picks.import_clip": b_picks_import_clip, "picks.suggest": b_picks_suggest, "picks.put": b_picks_put,
     "visual.resolve_maps": b_visual_resolve_maps,

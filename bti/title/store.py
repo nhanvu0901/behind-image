@@ -4,6 +4,8 @@
     {"schema": "bti.title/1",
      "chosen": {"text", "by", "at", "source": "agent" | "person", "option": n | null},   the title in use; `by` is `agent:<model id>` or the actor that set it
      "candidates": [{"text", "form", "lines", "scores", "why"}],                         what the agent returned (the first one was its choice)
+     "suggestions": [{"title", "why", "kind"}],                                           the first three candidates for YouTube
+     "youtube_title": {"text", "by", "at", "source", "option"},                            the owner’s publishing choice
      "narration_rev": "<rev>",                                                           the narration revision the candidates were written from
      "written": {"at", "model", "agent", "note", "job_id", "session"} | null,            how the last generation went
      "history": [{"text", "by", "at", "source"}]}                                        the titles that were in use before (oldest first, at most KEEP)
@@ -88,6 +90,15 @@ def _candidate(raw: Any) -> dict | None:
             "why": _str(raw.get("why")).strip()}
 
 
+def _suggestions(candidates: list) -> list:
+    return [{"title": c["text"], "why": c["why"], "kind": c["form"]} for c in candidates[:3]]
+
+
+def publishing(doc: dict) -> dict:
+    """Derive suggestions for title documents saved before the publishing step existed."""
+    return {"suggestions": doc.get("suggestions", _suggestions(doc["candidates"])), "youtube_title": doc.get("youtube_title")}
+
+
 def normalize(raw: Any) -> dict:
     """The full document, whatever `raw` is: what cannot be read is dropped (a document that holds no title counts as none)."""
     doc = empty_doc()
@@ -95,6 +106,10 @@ def normalize(raw: Any) -> dict:
         return doc
     doc["chosen"] = _chosen(raw.get("chosen"))
     doc["candidates"] = [c for c in (_candidate(x) for x in raw["candidates"]) if c is not None][:R.MAX_CANDIDATES] if isinstance(raw.get("candidates"), list) else []
+    if "suggestions" in raw:
+        doc["suggestions"] = _suggestions(doc["candidates"])
+    if choice := _chosen(raw.get("youtube_title")):
+        doc["youtube_title"] = choice
     doc["narration_rev"] = raw["narration_rev"] if isinstance(raw.get("narration_rev"), str) and raw["narration_rev"] else None
     w = raw.get("written")
     doc["written"] = copy.deepcopy(w) if isinstance(w, dict) else None
@@ -164,40 +179,53 @@ def _push_history(doc: dict) -> None:
         doc["history"] = doc["history"][-KEEP:]
 
 
-def set_title(pdir: Path | str, *, base_rev: Any, actor: str, text: Any = None, option: Any = None, at: str | None = None) -> dict:
-    """A person or an operator sets the title: `text` (one line, at most R.PERSON_MAX_CHARS characters) or `option` (the number, from 1, of a candidate the agent
-    returned). -> the new document. TitleError: 422 `title_invalid` / `title_not_one_line` / `title_too_long` / `title_option_unknown` / `title_choice_needed`,
-    409 `stale_revision` (`rev` is the revision now). Nothing is written on a refusal."""
+def _choose(doc: dict, candidates: list[str], *, base_rev: Any, actor: str, text: Any, option: Any, at: str | None) -> dict:
     if not isinstance(base_rev, str) or not base_rev:
         raise TitleError("invalid_request", "base_rev (string) is required", 422, field="base_rev")
     if (text is None) == (option is None):
         raise TitleError("title_choice_needed", "send `text` (a title) or `option` (the number of a candidate), one of them", 422)
+    cur = revision(doc)
+    if base_rev != cur:
+        raise TitleError("stale_revision", "the title changed since you loaded it; reload before saving", 409, rev=cur)
+    if option is not None:
+        if isinstance(option, bool) or not isinstance(option, int) or not 1 <= option <= len(candidates):
+            raise TitleError("title_option_unknown", "option must be the number (from 1) of a candidate: there are %d" % len(candidates), 422, field="option")
+        new_text = candidates[option - 1]
+    else:
+        new_text, bad = C.check_text(text)
+        if bad:
+            raise TitleError(bad, {"title_invalid": "text must be the title, as text (not empty)",
+                                   "title_not_one_line": "text must be one line",
+                                   "title_too_long": "text is longer than %d characters" % R.PERSON_MAX_CHARS}[bad], 422, field="text")
+        option = next((i for i, candidate in enumerate(candidates, 1) if candidate == new_text), None)
+    return {"text": new_text, "by": actor, "at": at or sstore.now_iso(), "source": "person", "option": option}
+
+
+def set_title(pdir: Path | str, *, base_rev: Any, actor: str, text: Any = None, option: Any = None, at: str | None = None) -> dict:
+    """Set the video title by text or by the number of a candidate."""
     with lock(pdir):
-        doc, problem = read(pdir)
-        cur = revision(doc)
-        if base_rev != cur:
-            raise TitleError("stale_revision", "the title changed since you loaded it; reload before saving", 409, rev=cur)
-        chosen_option = None
-        if option is not None:
-            cands = doc["candidates"]
-            if isinstance(option, bool) or not isinstance(option, int) or not 1 <= option <= len(cands):
-                raise TitleError("title_option_unknown", "option must be the number (from 1) of a candidate: there are %d" % len(cands), 422, field="option")
-            new_text, chosen_option = cands[option - 1]["text"], option
-        else:
-            new_text, bad = C.check_text(text)
-            if bad:
-                raise TitleError(bad, {"title_invalid": "text must be the title, as text (not empty)",
-                                       "title_not_one_line": "text must be one line",
-                                       "title_too_long": "text is longer than %d characters" % R.PERSON_MAX_CHARS}[bad], 422, field="text")
-            chosen_option = next((i for i, c in enumerate(doc["candidates"], 1) if c["text"] == new_text), None)
-        from bti.script.store import now_iso
-        new = copy.deepcopy(doc)
-        cur_ch = doc.get("chosen")
-        if not (cur_ch and cur_ch["text"] == new_text and cur_ch.get("source") == "person" and cur_ch.get("by") == actor):
-            _push_history(new)
-        new["chosen"] = {"text": new_text, "by": actor, "at": at or now_iso(), "source": "person", "option": chosen_option}
-        _write(pdir, new)
-        return new
+        doc, _ = read(pdir)
+        chosen = _choose(doc, [c["text"] for c in doc["candidates"]], base_rev=base_rev, actor=actor, text=text, option=option, at=at)
+        cur_ch = doc["chosen"]
+        if not (cur_ch and cur_ch["text"] == chosen["text"] and cur_ch.get("source") == "person" and cur_ch.get("by") == actor):
+            _push_history(doc)
+        doc["chosen"] = chosen
+        _write(pdir, doc)
+        return doc
+
+
+def choose_youtube_title(pdir: Path | str, *, base_rev: Any, actor: str, text: Any = None, option: Any = None) -> dict:
+    """Save the publishing choice without applying anything to the storyboard."""
+    with lock(pdir):
+        doc, _ = read(pdir)
+        candidates = [c["title"] for c in publishing(doc)["suggestions"]]
+        chosen = _choose(doc, candidates, base_rev=base_rev, actor=actor, text=text, option=option, at=None)
+        if all((doc.get("youtube_title") or {}).get(k) == chosen[k] for k in ("text", "by", "option")):
+            return doc
+        doc["youtube_title"] = chosen
+        doc["suggestions"] = _suggestions(doc["candidates"])
+        _write(pdir, doc)
+        return doc
 
 
 def write_generated(pdir: Path | str, candidates: list, *, by: str, narration_rev_: str | None, written: dict, at: str | None = None) -> dict:
@@ -208,6 +236,7 @@ def write_generated(pdir: Path | str, candidates: list, *, by: str, narration_re
         new = copy.deepcopy(doc)
         _push_history(new)
         new["candidates"] = copy.deepcopy(candidates)
+        new["suggestions"] = _suggestions(candidates)
         new["chosen"] = {"text": candidates[0]["text"], "by": by, "at": at or now_iso(), "source": "agent", "option": 1}
         new["narration_rev"] = narration_rev_
         new["written"] = written

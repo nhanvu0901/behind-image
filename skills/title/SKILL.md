@@ -32,6 +32,7 @@ person want the answer by naming, in words anyone can picture, the most surprisi
 |---|---|---|---|---|---|
 | `title.generate` | script | Viết tựa video |  | model: about 1 minute | yes |
 | `title.set` | script | Đặt tựa video |  |  |  |
+| `title.choose` | export | Chọn tựa YouTube |  |  |  |
 | `title.cancel` | script | Dừng |  |  |  |
 <!-- END GENERATED: actions -->
 
@@ -40,6 +41,10 @@ rules there (they are in the task) and never put a remark meant for the owner: t
 
 `title.set` takes `--set text="..."`: one line of at most 60 characters. It checks the length and that it is one line, and nothing else: a person may write what they want. To take a candidate of the agent as it is, give its text
 (`GET /api/projects/{pid}/title` lists the candidates with their number, `candidates[n-1]`); the route also takes `{"base_rev", "option": n}` in a body of its own (`--body FILE`).
+
+## YouTube title
+
+The first three scored candidates also become the YouTube suggestions. Find them in `bti status`, at the end of `bti run --wait`, or on the export page. The owner can choose a suggestion or enter their own title. To record the owner's decision, use `bti do <project> title.choose --set option=2` or `--set text="..."`. The choice is optional and never changes the video's opening, approval or export.
 
 ## A worked session
 
