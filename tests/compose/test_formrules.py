@@ -407,10 +407,24 @@ def test_crowded_labels_are_not_split_if_the_next_key_is_too_short(monkeypatch):
 
 
 def test_crowded_labels_spoken_close_together_are_not_split(monkeypatch):
-    # Labels a word apart leave no reading time between keys, so the crowded key keeps the old rule and drops labels.
+    # Labels a word apart leave no reading time between keys, so the crowded key uses the edge.
     visual, timing, picks = _six_labelled_moments(monkeypatch, spoken_apart=False)
     sb, notes = compose(visual, timing, picks, {'id': 'gae'})
     keys = [o for s in sb['shots'] for o in s['overlays'] if o['technique'] == 'KEY-01']
     assert len(keys) == 1
-    assert [n for n in notes if n.get('reason') == 'no_space']
+    assert len(keys[0]['params']['labels']) == 6
+    assert [n for n in notes if n.get('reason') == 'edge']
+    assert not [n for n in notes if n.get('reason') == 'no_space']
     assert not any('consecutive keys' in n['what'] for n in notes)
+
+
+def test_number_kept_at_edge_when_counted_region_fills_the_frame():
+    regions = {"SHIELD": {"x": 960, "y": 800, "rx": 950, "ry": 790}}
+    visual, timing, picks = _make_scene([8.0], width=1920, height=1600, regions=regions)
+    visual["moments"][0].update(show={"region": "SHIELD"}, say=[{"number": {"text": "12", "of": "rivets"}}])
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    number = next(o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "NUM-01")
+    assert number["params"]["frame_edge"]
+    assert number["params"]["highlight_regions"] == ["SHIELD"]
+    assert any(n.get("reason") == "edge" and n.get("region") == "SHIELD" for n in notes)
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]

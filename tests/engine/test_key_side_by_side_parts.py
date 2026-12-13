@@ -77,3 +77,68 @@ def test_a_label_wider_than_its_free_stretch_is_left_out_not_laid_over_the_neigh
     if 0 in boxes:
         assert not X._hit(boxes[0], X._part_box(anchors[1]))
     assert 1 in boxes and 2 in boxes
+
+
+def test_edge_fallback_preserves_existing_inside_positions():
+    from bti.engine.registry import load_bundle
+
+    texts = TEXTS[0]
+    labels = [{"text": text, "ref": str(i), "side": "auto", "at": 0} for i, text in enumerate(texts)]
+    arts = [art(text) for text in texts]
+    args = (labels, arts, range(3), {}, leaves(120), (0, 0, W, H), [], 1)
+    previous = X.key_label_layout(*args, min_share=SHARE)
+    edge = set()
+    assert X.key_label_layout(*args, min_share=SHARE, edge_style=load_bundle("gae").style["frame_edge"],
+                              edge=edge) == previous
+    assert len(previous[0]) == 3
+    assert not edge
+
+
+@pytest.mark.parametrize("strip", [(), ((0, H * 0.79, W, H * 0.93),)])
+def test_edge_labels_follow_part_order_and_clear_the_strip(strip):
+    from bti.engine.registry import load_bundle
+
+    labels = [{"text": text, "ref": text, "side": "auto", "at": 0} for text in ("Right Stud", "Left Stud")]
+    arts = [art(label["text"]) for label in labels]
+    arts[1].cap *= 0.8
+    anchors = {0: (W / 2 + 20, 440, 880, 400), 1: (W / 2 - 20, 440, 880, 400)}
+    style = load_bundle("gae").style["frame_edge"]
+    edge = set()
+    positions, _ = X.key_label_layout(labels, arts, [0, 1], {}, anchors, (0, 0, W, H), [], 1,
+                                      min_share=SHARE, obstacles=strip, edge_style=style, edge=edge)
+    assert edge == {0, 1}
+    right, left = positions[0], positions[1]
+    x0, _, x1, bottom = X.frame_edge_bounds(style, strip)
+    assert x0 <= left[0] < left[0] + arts[1].width < right[0] < right[0] + arts[0].width <= x1
+    assert right[0] - (left[0] + arts[1].width) >= 2.5 * max(a.cap for a in arts)
+    assert right[1] == left[1] == bottom - arts[0].below
+    if strip:
+        assert bottom < strip[0][1]
+
+
+def test_shared_edge_draws_a_leader_for_each_label_even_when_centred(tmp_path, monkeypatch):
+    from test_explain_over import frame, make_project, renderer
+
+    regions = {
+        "LEFT": {"x": 1465, "y": 960, "rx": 850, "ry": 385},
+        "RIGHT": {"x": 1535, "y": 960, "rx": 850, "ry": 385},
+        "SHIELD": {"x": 1500, "y": 1100, "rx": 1090, "ry": 610},
+    }
+    labels = [{"ref": "LEFT", "text": "Bronze Stud", "at": 0},
+              {"ref": "RIGHT", "text": "Silver Stud", "at": 1}]
+    project = make_project(tmp_path, "KEY-01", {"labels": labels, "avoid_regions": ["SHIELD"],
+                                               "inside_fallback": True, "spoken_timing": True}, regions=regions)
+    draw = renderer(project).draw_leader
+    lines = []
+
+    def record(f, px, py, sx, sy, alpha):
+        lines.append((px, py, sx, sy))
+        draw(f, px, py, sx, sy, alpha)
+
+    monkeypatch.setattr(X.LabelsKey, "draw_leader", staticmethod(record))
+    frame(project, 0.6)
+    assert not lines
+    frame(project, 3)
+    assert len(lines) == 2
+    assert {seg[2:] for seg in lines} == {(925, 400), (995, 400)}
+    assert lines[0][0] == lines[0][2]

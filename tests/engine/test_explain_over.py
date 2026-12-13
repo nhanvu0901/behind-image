@@ -1510,3 +1510,21 @@ def test_dim_is_drawn_below_a_simultaneous_strip():
     shot = {'_t0': 0, '_t1': 2, 'overlays': [{'technique': 'X-ANN-01'}, {'technique': 'X-HI-01'}]}
     scene = CompiledShot(shot, Base(), [(0, Overlay('X-ANN-01')), (1, Overlay('X-HI-01'))], None)
     assert scene.render(1)[0, 0, 0] == 200.0
+
+
+def test_number_frame_edge_clears_name_card(tmp_path):
+    params = {"rows": [{"value": "12", "label": "Rivets", "at": 0}, {"value": "24", "label": "Studs", "at": 1}],
+              "caption": "", "source": "", "frame_edge": True, "highlight_regions": ["CENTRE"]}
+    make_project(tmp_path, "NUM-01", params)
+    path = tmp_path / "lab" / "storyboard.json"
+    sb = json.loads(path.read_text())
+    strip = overlay("X-ANN-01", {"text": "Shield"}, oid="name")
+    sb["shots"][0]["overlays"].append(strip)
+    path.write_text(json.dumps(sb))
+    project = open_project(tmp_path / "lab")
+    number = renderer(project)
+    assert not errors(project)
+    bottom = X.frame_edge_bounds(number.ctx.bundle.style["frame_edge"], [X.key_strip_box(number.ctx.bundle, strip)])[3]
+    assert all(row["value_pos"][1] + row["ar"]["value"].below <= bottom + 1 for row in number.lay)
+    assert number.lay[-1]["value_pos"][1] > bottom - 0.05 * H
+    assert np.any(gray(frame(project, 3))[int(bottom - 0.12 * H):int(bottom)] > GREY + 35)
