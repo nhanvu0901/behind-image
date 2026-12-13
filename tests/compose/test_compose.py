@@ -98,6 +98,95 @@ def test_devices_follow_intent_without_sample_data():
     assert not [issue for issue in issues if issue["level"] == "error"]
 
 
+def _joined_reading_case(intro_word, *, trailing_view=False):
+    visual, timing, picks = fixture("landscape")
+    count = 4 if trailing_view else 2
+    visual["moments"] = visual["moments"][:count]
+    timing["words"] = timing["words"][:count * 5]
+    timing["beats"] = timing["beats"][:count]
+    timing["chapters"][0]["w1"] = count * 5
+    timing["duration"] = count * 2.5
+    visual["cast"][0].update(kind="person", name="Mira", strip=True, shown_by=[{"whole": True}])
+    timing["words"][intro_word]["w"] = "Mira"
+    visual["moments"][0].update(show={"whole": True}, say=[{"intro": "village", "word": intro_word}])
+    visual["moments"][1].update(show={"whole": True}, say=[{"read": {"region": "RIVER", "text": "Written words"}}])
+    if trailing_view:
+        picks["assets"]["B"] = {"kind": "image", "file": "other.png", "width": 400, "height": 300}
+        visual["moments"][2].update(show={"picture": "B"})
+        visual["moments"][3].update(show={"whole": True})
+        timing["duration"] += 2
+    return visual, timing, picks
+
+
+@pytest.mark.parametrize(("intro_word", "cue"), [(1, 2.5), (4, 3.5)])
+def test_joined_reading_starts_on_its_word_after_unrelated_name_card(intro_word, cue):
+    visual, timing, picks = _joined_reading_case(intro_word)
+    timing["duration"] = 8
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    assert any(n["moment"] == "m0002" and n["rule"] == "C1" and "joined" in n["what"] for n in notes)
+    shot = sb["shots"][0]
+    overlays = {o["technique"]: o for o in shot["overlays"]}
+    card, reading = overlays["X-ANN-01"], overlays["DOC-01"]
+    assert card["dur"] >= 1.5
+    assert card["start"]["t"] + card["dur"] == pytest.approx(cue)
+    assert reading["start"]["t"] == pytest.approx(cue)
+    assert reading["params"]["lit"][0]["at"] == reading["params"]["reading_at"] == 0
+    assert reading["params"]["ramp_s"] > 0
+    assert reading["dur"] >= 3.0
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"]
+
+
+@pytest.mark.parametrize("trailing_view", [False, True])
+def test_joined_reading_without_room_moves_to_matching_view_or_has_c7_note(trailing_view):
+    visual, timing, picks = _joined_reading_case(4, trailing_view=trailing_view)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    readings = [(s["moment"], o) for s in sb["shots"] for o in s["overlays"] if o["technique"] == "DOC-01"]
+    if trailing_view:
+        assert [mid for mid, _ in readings] == ["m0004"]
+        assert readings[0][1]["dur"] >= 3.0
+        assert any(n["moment"] == "m0002" and n["rule"] == "C7" and "moved" in n["what"] for n in notes)
+    else:
+        assert readings == []
+        assert any(n["moment"] == "m0002" and n["rule"] == "C7" and n.get("reason") == "reading_minimum" for n in notes)
+
+
+def test_joined_reading_does_not_wait_for_its_own_subjects_card():
+    visual, timing, picks = _joined_reading_case(4)
+    visual["cast"][0]["shown_by"].append({"region": "RIVER"})
+    timing["duration"] = 8
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    overlays = {o["technique"]: o for o in sb["shots"][0]["overlays"]}
+    card, reading = overlays["X-ANN-01"], overlays["DOC-01"]
+    assert reading["start"]["t"] == pytest.approx(timing["words"][5]["s"])
+    assert card["start"]["t"] + card["dur"] > reading["start"]["t"]
+
+
+@pytest.mark.parametrize(("intent", "technique"), [
+    ({"point": [{"region": "RIVER", "word": 5}]}, "AN-01"),
+    ({"labels": [{"region": "RIVER", "text": "Waterway"}]}, "KEY-01"),
+    ({"number": {"text": "12", "of": "boats"}}, "NUM-01"),
+])
+def test_joined_later_devices_start_at_or_after_their_own_moment(intent, technique):
+    visual, timing, picks = _joined_reading_case(1)
+    timing["duration"] = 8
+    visual["moments"][0].update(show={"region": "RIVER"}, say=[])
+    visual["moments"][1].update(show={"region": "RIVER"}, say=[intent])
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    assert len(sb["shots"]) == 1
+    overlay = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == technique)
+    assert overlay["start"]["t"] == pytest.approx(timing["words"][5]["s"])
+
+
+def test_joined_pointer_cannot_borrow_time_before_its_moment():
+    visual, timing, picks = _joined_reading_case(1)
+    visual["moments"][0]["say"] = []
+    visual["moments"][1]["say"] = [{"point": [{"region": "RIVER", "word": 5}]}]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    assert not any(o["technique"] in ("AN-01", "X-HI-01") for o in sb["shots"][0]["overlays"])
+    assert any(n["moment"] == "m0002" and n["rule"] == "C6" and n.get("reason") == "hold" for n in notes)
+
+
 def _distinct_views(picks, factor=10):
     """The landscape fixture is 400 x 300 px: every region frame shows the whole picture, so its moments are one view and
     are joined (camcalm, genuinely). Ten times larger, its regions are distinct views again, as these tests need."""
