@@ -787,3 +787,24 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - 14 pictures carry a size/licence flag. All five thumbnails made. The painting's output folder belongs to arnolfini-v3; this record is the project's own.
 - File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait.mp4`.
 - Owner comments: (waiting)
+
+## 2026-12-11 (night): The Garden of Earthly Delights, full automatic run (project garden)
+
+- Runner: Codex, Opus 5.5 Medium on every step. Exported, 9:09.
+- Leftover accepted by the run: 4:24 s_m43 (the man biting a berry).
+- File: `~/Desktop/Claude Render/bosch-the-garden-of-earthly-delights/bosch-the-garden-of-earthly-delights.mp4`.
+- Owner comments (2026-12-12):
+  - Good: "the content is good and the writing is good".
+  - Not good: the opening lists several things in the painting but only one gets a circle ("better if we can zoom in on that or maybe make a lot of circles"). Found: the whole triptych is held for 38 s; the visual script asked for one pointer only (EDEN_POOL_MONSTERS, 0:20).
+  - Not good: at 1:20 "only the paradise and the hell got the animation, the middle not, which is inconsistent". Found: the first visual script asked for a centre label ("The Garden"); the review flagged it `mark_unneeded` (it lay over the hell panel) and the edit removed it.
+  - Decision: no remake; "the type of content is too adult, not really YouTube-friendly"; the owner will reorganize the list of paintings to make.
+  - Wants (all videos): chapter titles "too vague, too raw", they should carry the chapter's meaning; the caption under a picture like the competitor's (their title card and its second line); short video clips as well as still pictures (the YouTube clip feature of `comic-book-pipeline`).
+
+## 2026-12-11 (23:04): The Arnolfini Portrait, v4 (project arnolfini-v4)
+
+- Runner: Codex gpt-6.1-terra following job 741ab01abe3342cb, Opus 5.5 Medium on every step. Exported (exit 0), 8:30, 38 lines. Title: "A Bride or a Wife Already Dead?"
+- Leftover accepted by the run: 7:56 m74/s_m73 (the ring on the dog is extra; the dog is already easy to see).
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait.mp4` (the earlier copy kept as `.old-20261211-2304`).
+- Owner comments (2026-12-12):
+  - Not good: "the part 2000 squirrel only show the picture of squirrel it seem out of context at least have the text 2000, 600 ... explain the fact or with animation". About 4:36-4:44 the screen shows a stock photo "RED SQUIRREL", no numbers; the narration's show field asked for the fur lining at the edge of the skirt.
+  - Not good: "arnolfini lost gargoyle and saint, check why". The saint lines (Saint Margaret / Saint Martha, c06) were in the 14:59 draft (41 lines) but not in the final 38; the gargoyle is in no draft found on the Mac. Cause still to find on the server.
