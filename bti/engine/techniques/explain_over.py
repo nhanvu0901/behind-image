@@ -512,12 +512,23 @@ def frame_edge_bounds(config, strips):
 
 
 def _key_edge_layout(arts, anchors, pending, placed, obstacles, config):
+    args = (arts, anchors, pending, placed, obstacles, config)
+    preferred = _pack_key_edge_labels(*args, label_gap_caps=config["label_gap_caps"])
+    if len(preferred) == len(pending):
+        return preferred
+    # A wide gap can force a second row where only one will fit. Retry with
+    # the base gap and keep the wider spacing when it fits as many labels.
+    compact = _pack_key_edge_labels(*args, label_gap_caps=0)
+    return compact if len(compact) > len(preferred) else preferred
+
+
+def _pack_key_edge_labels(arts, anchors, pending, placed, obstacles, config, *, label_gap_caps):
     left, top, right, bottom = frame_edge_bounds(config, obstacles)
     gap = config["gap_pct"] * H / 100
     blockers = [*obstacles, *placed]
 
     def label_gap(i, j):
-        return max(gap, config["label_gap_caps"] * max(arts[i].cap, arts[j].cap))
+        return max(gap, label_gap_caps * max(arts[i].cap, arts[j].cap))
 
     rows = [[]]
     remaining = right - left
