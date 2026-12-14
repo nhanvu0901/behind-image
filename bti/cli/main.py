@@ -30,7 +30,7 @@ DEFAULT_ACTOR = "cli:bti"
 GATES = R.GATES
 DOC_STEPS = ("script", "title", "voice", "picks", "storyboard", "music", "export")      # titlestep: `bti doc title`
 DOC_ALIAS = {"edit": "storyboard"}
-OPS_DOCS = ("picks", "storyboard")
+OPS_DOCS = ("picks", "storyboard", "narration")          # brief 8: the narration's own operations (replace_text, set_facts, ...)
 FINAL_STATES = ("done", "error", "cancelled", "interrupted")
 
 # (name, usage, one line): the sub-commands, in the order the help and the documents list them
@@ -39,7 +39,7 @@ COMMANDS: list[tuple[str, str, str]] = [
     ("do", "bti do <project> <action id> [--body FILE | --set key=value ...] [--wait] [--yes-cost]",
      "Call one action of the state answer. An action that is not ready is refused with its needs; one that costs runs only with --yes-cost."),
     ("approve", "bti approve <project> <gate>", "Approve outline, narration, picks, storyboard or leftovers; refused (exit 3) when the owner did not allow an agent to approve it."),
-    ("ops", "bti ops <project> picks|storyboard --file ops.json [--dry-run] [--note TEXT]",
+    ("ops", "bti ops <project> picks|storyboard|narration --file ops.json [--dry-run] [--note TEXT]",
      "Send a batch of typed operations (the command reads the current revision itself) and print the changes."),
     ("run", "bti run <project> [--until STEP] [--max-steps N] [--wait] [--yes-cost]",
      "Run the project by itself (automatic running, a long job): take the first allowed action that moves it forward, over and over, until it is exported or "
@@ -48,8 +48,8 @@ COMMANDS: list[tuple[str, str, str]] = [
      "Fill (or refill) the project's folder output/<artwork key>/ (the video, the readable documents, the log) from the project as it stands; --clean also removes the working folder's caches when the export stands."),
     ("job", "bti job <id> [--wait] [--cancel]", "Look at a long job, follow it to its end, or stop it."),
     ("undo", "bti undo <project> <batch>", "Undo one batch of operations."),
-    ("changes", "bti changes <project> [picks|storyboard]", "The change log of the project, newest batch first."),
-    ("schema", "bti schema ops picks|storyboard", "The operations of a document with their schemas and examples."),
+    ("changes", "bti changes <project> [picks|storyboard|narration]", "The change log of the project, newest batch first."),
+    ("schema", "bti schema ops picks|storyboard|narration", "The operations of a document with their schemas and examples."),
     ("doc", "bti doc [step]", "Print the skill document of a step (script, title, voice, picks, storyboard, music, export); without a step, AGENTS.md."),
 ]
 COMMON_OPTIONS = [("--json", "Print the server's JSON (or one JSON object of the command's own on an error) instead of text; the progress lines of `--wait` then go to stderr."),

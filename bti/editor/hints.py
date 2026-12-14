@@ -134,6 +134,7 @@ HINTS: dict[str, dict] = {
     # worker stalechap: narration validation error when a chapter id is not in the approved outline.
     "chapter_not_in_outline": _t("after_fix", "Drop the chapter that is not in the outline (POST /api/projects/{pid}/narration/ops with drop_chapter) or regenerate the narration for the approved outline."),
     "op_invalid": _t("after_fix", "Correct the operation named in `detail` (GET the narration for the current beat and chapter ids), then send the ops again."),
+    "narration_voiced": _t("after_fix", "Regenerate the voice after the change, or ask the owner: the words of an approved narration whose voice is made change only on the owner's word (on the page), then the narration is approved again and POST /api/projects/{pid}/voice/generate makes the voice again. A change of the cited facts alone (set_facts) is taken."),
     "prompt_error": _t("after_fix", "The prompt cannot be built from the current documents: read `detail`."),
     "model_required": _t("after_fix", "Name a model in `model` (GET /api/models lists them), or leave `model` out to use the project's agent."),
     "model_invalid": _t("after_fix", "Send `model` as a model id string, or leave it out to use the project's agent."),

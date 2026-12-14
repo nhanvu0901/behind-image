@@ -119,8 +119,25 @@ def make_router(root: Path, *, pdir: Callable, project: Callable, saved_storyboa
 
         def work():
             d = pdir(pid)
+            rec = ChangeLog(d).get(batch)
+            if isinstance(rec, dict) and rec.get("doc") == "narration":          # brief 8: a narration batch (bti/script/oplog.py)
+                return narration_undo(d, batch, body)
             adapters = {"picks": PicksAdapter(d), "storyboard": storyboard_adapter(pid)}
             return runner.run_undo(adapters, batch, body, ChangeLog(d))
         return await run_in_threadpool(guarded, work)
+
+    def narration_undo(d: Path, batch: str, body: Any) -> dict:
+        from bti.script import oplog, store as sstore, validate
+        from bti.script.brief import build_brief, load_options
+        req = runner.undo_request(body)
+        if not d.is_dir():
+            raise ProjectGone()
+        try:
+            res = oplog.undo(d, batch, req)
+        except oplog.VoicedError:
+            raise ApiError(409, oplog.VOICED_DETAIL, code="narration_voiced")
+        n = res.pop("narration")
+        res["issues"] = validate.validate_narration(n, sstore.load_outline(d), wps=load_options(d)["wps"], brief=build_brief(d), project_dir=d)
+        return res
 
     return router
