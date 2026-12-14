@@ -6,6 +6,7 @@ import { stripView, versionsOf, versionsBody, pickSentence, VALUES } from '../..
 import { STEP_NARRATION_JUDGE } from '../../bti/editor/static/js/agentlogic.js';
 import { VERSIONS_LABELS as L, AGENT_LABELS, SETTINGS_LABELS } from '../../bti/editor/static/js/labels.js';
 import { issueText } from '../../bti/editor/static/js/errmsg.js';
+import { mockApi } from '../../bti/editor/static/js/mockapi.js';
 
 const VI = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
 const JUDGED = { judged: true, current: true, picked: 'second', picked_by: 'judge', pick_reasons: ['B holds the question open longer.', ''], weak_points_of_pick: ['Chapter 3 repeats a claim.'], alt_rev: 'r1' };
@@ -70,4 +71,15 @@ test('the three warnings of a two-version job are said in Vietnamese, the Englis
     assert.ok(!t.generic, code);
     assert.equal(t.detail, 'Two versions of the narration were written, but ...');
   }
+});
+
+test('the mock agent route exposes the judge default and saves the step choice', async () => {
+  const path = '/api/projects/mock/agent';
+  const initial = await mockApi.get(path);
+  assert.equal(initial.effective.narration_judge.id, 'opuslow');
+  const updated = await mockApi.put(path, {
+    base_rev: initial.rev, narration_versions: 2, steps: { narration_judge: 'opus' },
+  });
+  assert.equal(updated.narration_versions, 2);
+  assert.equal(updated.effective.narration_judge.id, 'opus');
 });

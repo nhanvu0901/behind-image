@@ -4,6 +4,7 @@ import { defaultParams } from './formgen.js';
 import { renderMockFrame, thumbDataUrl, assetThumb } from './placeholder.js';
 import { ApiError } from './errors.js';
 import { PREVIEW_BASE } from './config.js';
+import { STEP_NARRATION_JUDGE } from './agentlogic.js';
 
 const fx = (n) => fetch(new URL(`../mock/${n}`, import.meta.url)).then((r) => r.json());
 const delay = (ms = 60) => new Promise((r) => setTimeout(r, ms));
@@ -46,10 +47,11 @@ function validate(sb) {
 
 const projectBody = () => ({ storyboard: resolved(S.sb), timing: S.timing, issues: validate(S.sb), rev: S.rev });
 
-// The agent select (agentpick.js) in mock mode: the two agents, and a choice kept in memory. Nothing else is read through the generic verbs here.
+// The agent select (agentpick.js) in mock mode keeps its choices in memory.
 const MOCK_AGENTS = [{ id: 'gemini', label: 'Gemini 3.8 Flash', model: 'agy:gemini-3.8-flash-high', available: true, reason: null },
-  { id: 'opus', label: 'Opus 5.5 High', model: 'claude:claude-opus-5-5@high', available: true, reason: null }];
-const MOCK_STEPS = ['script', 'picks', 'storyboard', 'review'];
+  { id: 'opus', label: 'Opus 5.5 High', model: 'claude:claude-opus-5-5@high', available: true, reason: null },
+  { id: 'opuslow', label: 'Opus 5.5 Low', model: 'claude:claude-opus-5-5@low', available: true, reason: null }];
+const MOCK_STEPS = ['script', 'picks', 'storyboard', 'review', STEP_NARRATION_JUDGE];
 let agentChoice = { agent: null, steps: {}, rev: 'mock-agent-1', narration_versions: 1 };      // narration_versions: brief 7
 let machineDefault = null;
 let agentAllSteps = false;
@@ -58,9 +60,12 @@ const agentSettings = () => ({ agents: MOCK_AGENTS, default: 'gemini', machine_d
 const agentDoc = () => {
   const eff = {};
   for (const st of MOCK_STEPS) {
-    const id = agentChoice.steps[st] || agentChoice.agent || machineDefault || 'gemini';
+    const judgeDefault = st === STEP_NARRATION_JUDGE ? 'opuslow' : null;
+    const sources = [['step', agentChoice.steps[st]], ['step_default', !agentAllSteps && judgeDefault],
+      ['project', agentChoice.agent], [agentAllSteps ? 'machine_all_steps' : 'default', machineDefault],
+      ['step_default', judgeDefault], ['default', 'gemini']];
+    const [source, id] = sources.find(([, choice]) => choice);
     const a = MOCK_AGENTS.find((x) => x.id === id);
-    const source = agentChoice.steps[st] ? 'step' : agentChoice.agent ? 'project' : machineDefault && agentAllSteps ? 'machine_all_steps' : 'default';
     eff[st] = { id, label: a.label, model: a.model, source };
   }
   return { rev: agentChoice.rev, agent: agentChoice.agent, steps: { ...agentChoice.steps }, effective: eff, warnings: [], narration_versions: agentChoice.narration_versions };

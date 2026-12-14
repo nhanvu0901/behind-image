@@ -1306,7 +1306,7 @@ Object.assign(STAGE_CODES.export, {
 
 // brief 7: two narrations per run (bti/script/versions.py): the three warnings a two-version job can leave on the narration
 Object.assign(BUILD, {
-  judge_failed: () => 'Đã viết hai bản lời dẫn nhưng bước chấm chọn không cho kết quả, nên bản viết trước được giữ. Bản kia vẫn được lưu bên cạnh.',
+  judge_failed: () => 'Đã viết hai bản lời dẫn. Bước chấm chọn không cho kết quả. Bản còn lại vẫn được lưu bên cạnh.',
   second_version_failed: () => 'Bản lời dẫn thứ hai không viết được, nên bản thứ nhất được giữ và không có bước chấm chọn.',
   judge_pick_not_stored: () => 'Bản thứ hai được chọn, nhưng lời dẫn đã được sửa hoặc duyệt trong lúc đó, nên bản của bạn được giữ. Bản được chọn vẫn được lưu bên cạnh.',
 });
