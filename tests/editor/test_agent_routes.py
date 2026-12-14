@@ -128,7 +128,9 @@ def test_the_model_settings_still_work_next_to_the_machine_default(c):
 # ---------------------------------------------------------------- the project's choice
 def test_a_project_without_a_choice(c):
     d = c.get(A + "/agent").json()
-    assert set(d) == {"rev", "agent", "steps", "effective", "warnings"} and d["agent"] is None and d["steps"] == {} and d["warnings"] == []
+    assert set(d) == {"rev", "agent", "steps", "effective", "warnings", "narration_versions"}
+    assert d["agent"] is None and d["steps"] == {} and d["warnings"] == []
+    assert d["narration_versions"] == 1
     assert set(d["effective"]) == {"script", "picks", "storyboard"}
     assert set(d["effective"]["script"]) == {"id", "label", "model", "source"}
 

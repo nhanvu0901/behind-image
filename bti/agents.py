@@ -258,7 +258,7 @@ def normalize(raw: Any) -> dict:
         st = raw.get("steps")
         if isinstance(st, dict):
             doc["steps"] = {k: v for k, v in st.items() if isinstance(k, str) and k and isinstance(v, str) and v}
-        if raw.get("narration_versions") == 2 and not isinstance(raw.get("narration_versions"), bool):      # brief 7: only 2 is stored (1 is the absent key)
+        if type(raw.get("narration_versions")) is int and raw["narration_versions"] == 2:
             doc["narration_versions"] = 2
     return doc
 
@@ -412,7 +412,7 @@ def _quarantine(path: Path) -> None:
 
 def update_project(project_dir: Path | str, changes: dict, base_rev: Any) -> dict:
     """PUT /api/projects/{pid}/agent: `changes` holds `agent`, `steps` and/or `narration_versions` (a key present with null clears that
-    choice, `steps: null` clears every step choice, `narration_versions: null` is 1 again, a key left out stays). 422 `unknown_agent` /
+    agent choice, `steps: null` clears every step choice, a key left out stays). 422 `unknown_agent` /
     `unknown_step` / `invalid_payload` (`narration_versions` is 1 or 2, nothing else), 409 `stale` when `base_rev` is not the revision of
     the saved document (nothing is written). Answers like `project_view`."""
     ch = load_choices()
@@ -421,7 +421,7 @@ def update_project(project_dir: Path | str, changes: dict, base_rev: Any) -> dic
     agent = changes.get("agent", _ABSENT)
     steps = changes.get("steps", _ABSENT)
     versions = changes.get("narration_versions", _ABSENT)
-    if versions is not _ABSENT and versions is not None and (isinstance(versions, bool) or versions not in NARRATION_VERSIONS):
+    if versions is not _ABSENT and (type(versions) is not int or versions not in NARRATION_VERSIONS):
         raise AgentError("invalid_payload", "narration_versions must be 1 or 2 (got %r)" % (str(versions)[:40],), 422, allowed=list(NARRATION_VERSIONS))
     if agent is not _ABSENT and agent is not None and ch.agent(agent) is None:
         raise AgentError("unknown_agent", "unknown agent %r (choose one of: %s)" % (str(agent)[:40], ", ".join(ch.ids)), 422, allowed=ch.ids)
