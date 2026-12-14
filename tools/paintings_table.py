@@ -55,7 +55,7 @@ def projects_from_index(doc: dict) -> dict[str, tuple[str, str]]:
 
 
 # status, youtube, reproduction, note; matched by (title words, artist word). First match wins.
-# status: recommended-N | runner-up | considered | covered | covered-assumed | not-flat
+# status: recommended-N | runner-up | considered | covered | covered-assumed | not-flat | excluded
 R = "recommended"
 # the same painting under two keys (one per book): merge them in the library before a project is made (POST /api/library/artworks/merge)
 SAME = [["goes-the-portinari-altar", "goes-portinari-altarpiece"], ["veronese-the-marriage-at-cana", "veronese-the-wedding-at-cana"], ["greco-the-burial-of-count-orgaz", "greco-the-burial-of-the-count"], ["courbet-the-studio", "courbet-the-artist-s-studio"], ["repin-zaporogian-cossacks-composing-a-letter", "repin-reply-of-the-zaporozhian-cossacks"]]
@@ -142,6 +142,8 @@ NOTES: list[tuple[str, str, dict]] = [
     ("", "anatsui", dict(status="not-flat", yt="not checked", repro="not checked", note="Hanging sculpture.")),
     ("", "julien", dict(status="not-flat", yt="not checked", repro="not checked", note="Film installation.")),
     ("", "houghton", dict(status="not-flat", yt="not checked", repro="not checked", note="Not a flat painting.")),
+    ("the great day of his wrath", "john martin", dict(status="excluded", yt="not checked", repro="not checked",
+        note="nudity, excluded by the owner 2026-12-12")),
     # dedicated videos of Great Art Explained already downloaded (research_media/great-art-explained, views when downloaded)
     ("hunters in the snow", "bruegel", dict(status="covered", yt="heavy: Great Art Explained 177k", repro="not checked", note="")),
     ("last supper", "vinci", dict(status="covered", yt="heavy: Great Art Explained 1.08 million", repro="not checked", note="")),
@@ -194,7 +196,7 @@ def load() -> list[dict]:
             "key": key, "title": a.get("title") or "", "artist": a.get("artist") or "", "year": str(a.get("year") or ""),
             "kind": d.get("kind") or "artwork", "books": books, "words": words, "total": sum(words.values()),
             "images": len(imgs), "rights": (d.get("rights") or {}).get("status") or "",
-            "works": a.get("works") or [],
+            "works": a.get("works") or [], "flat_painting": a.get("flat_painting"),
         })
     return rows
 
@@ -219,6 +221,8 @@ def status_of(r: dict) -> str:
         return "theme"
     if r["key"] in PROJECTS:
         return PROJECT_STATUS.get(r["key"], "in-progress")
+    if r["flat_painting"] is False:
+        return "not-flat"
     if r["note"] and not (INDEX_MODE and r["note"]["status"] == "in-progress"):     # with an index, only the index says what is in progress
         return r["note"]["status"]
     if r["total"] >= MIN_WORDS or len(r["books"]) >= 2:
@@ -233,7 +237,7 @@ TEST_BATCH = ["christus-st-eligius", "friedrich-chalk-cliffs-on-rugen", "rembran
               "surikov-the-boyarina-morozova", "titian-bacchus-and-ariadne"]
 PROJECT_STATUS: dict[str, str] = {}              # artwork key -> `done` | `in-progress` (filled from an index.json)
 ORDER = ["done", "in-progress", "recommended-1", "recommended-2", "recommended-3", "recommended-4", "recommended-5", "runner-up", "considered", "candidate",
-         "covered", "covered-assumed", "not-flat", "thin-text", "theme"]
+         "covered", "covered-assumed", "not-flat", "excluded", "thin-text", "theme"]
 
 
 def cell(s: str) -> str:
@@ -285,12 +289,13 @@ def main(argv: list[str] | None = None) -> int:
     L.append("  - `considered`: looked at in that research, not shortlisted.")
     L.append(f"  - `candidate`: enough text for a twelve-minute script ({MIN_WORDS:,} words of source text or more, or two books or more); YouTube and the reproduction are not checked yet.")
     L.append("  - `covered`: a large dedicated video exists on YouTube (measured); `covered-assumed`: very famous, assumed covered, not measured.")
-    L.append("  - `not-flat`: not a flat painting (sculpture, embroidery, ceiling, installation): the pipeline's camera moves do not fit.")
+    L.append("  - `not-flat`: works outside the flat-painting queue, including sculpture, drawing, print, photograph and installation.")
+    L.append("  - `excluded`: a flat painting removed from the queue by the owner.")
     L.append(f"  - `thin-text`: one book and under {MIN_WORDS:,} words: not enough for a long video.")
     L.append("  - `theme`: a themed chapter of a book, not one artwork.")
     L.append("- **test**: `test-1` to `test-10`: the owner's test batch of 2026-11-19, ten paintings from the middle of the ranking that are made first, in this order, to test the content before the recommended ones.")
     L.append("- **words N / R / L**: words of source text by trust: normal / restored (the reviewed text of the machine-translated book, usable for ideas and readings, not for hard facts) / low (not used for facts).")
-    L.append("- **img**: pictures of the artwork found in the books. **rights**: the library's own estimate (`pd_likely` public domain likely, and so on); copyright is not a blocker for the owner.")
+    L.append("- **img**: extractable pictures found in the books. **rights**: the library's own estimate (`pd_likely` public domain likely, and so on); copyright is not a blocker for the owner.")
     L.append("- **YouTube** and **reproduction**: from web searches and the Wikimedia Commons file data on 2026-11-19; `not checked` means nobody looked. Views are what the search pages showed that day.")
     L.append("- %d paintings are in the library under two keys, one per book (the note says which): merge the pair in the library (`POST /api/library/artworks/merge`) before a project is made, so that both books feed it." % len(SAME))
     L.append("- The app saves a Wikimedia image at most 3,840 pixels wide, so a very large canvas zooms less deep than a small panel with the same file size.")

@@ -143,7 +143,7 @@ def test_merge_then_split(tmplib):
     after = catalogue.load_artworks()
     assert set(after[key]["works"]) == set(ids) and a not in after or b not in after
     ovr = json.loads((tmplib / "overrides" / "artworks.json").read_text())
-    assert sorted(ovr["merge"][0]) == sorted(ids)
+    assert sorted(ids) in [sorted(group) for group in ovr["merge"]]
     assert dossiers.load(key)["totals"]["sources"] == len(ids)
     # the merge survives a regroup
     catalogue.regroup()

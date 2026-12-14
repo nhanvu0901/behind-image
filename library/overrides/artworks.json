@@ -1,1 +1,7 @@
-{"merge": [], "split": []}
+{
+  "merge": [
+    ["grovier_nws/007", "wilson_artunpacked/006"],
+    ["hagen_wgps/054", "wilson_artunpacked/029"]
+  ],
+  "split": []
+}

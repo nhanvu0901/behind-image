@@ -25,7 +25,7 @@ ARTICLES = {"the", "a", "an", "la", "le", "les", "il", "el", "l", "un", "une"}
 RIGHTS_NOTE = "Ước lượng tự động, chỉ để tham khảo; cần người kiểm tra."
 YEAR_PD = 71  # years after the artist's death
 FIELDS_OVERRIDABLE = {"title", "artist", "attribution", "year", "year_raw", "headline", "pdf_pages", "artwork_key",
-                      "rights", "notes", "artist_death", "artist_alive"}
+                      "rights", "notes", "artist_death", "artist_alive", "flat_painting"}
 # Source trust, most trusted first. Every field of a work records where its value came from (field_src), and the
 # artwork takes each field from the most trusted source that has one:
 #   library/overrides  >  clean text of a digital book  >  clean text of a scanned (OCR) book  >  PDF outline
@@ -695,6 +695,7 @@ def build(only: list[str] | None = None, log=print) -> dict:
             "hagen_wgps": "Bản scan 2 cột, không TOC. 80 tranh x 6 trang từ PDF 12 (sách tr.8). Mục lục (PDF 9-11) được ghép theo cột/toạ độ.",
             "grovier_nws": "TOC 57 mục `NN  Artist, Title`; một số mục không có tác giả (công trình, tác phẩm vô danh). Không có năm trong TOC.",
             "brookehitching_mad": "TOC ~60 mục, định dạng tiêu đề hỗn hợp, năm trong ngoặc; nhiều mục là nhóm tác phẩm.",
+            "wilson_artunpacked": "50 mục, mỗi mục bốn trang. Dàn trang và mục lục lấy từ EPUB, chữ sạch lấy từ XHTML.",
             "dasal_artcurious": "12 chương theo chủ đề (3 phần), không phải từng tác phẩm; tên chương lấy từ trang đầu chương.",
         }[bid]
         book = {"id": bid, "title": b["title"], "author": b["author"], "file": pdf.name, "pages": len(d),
@@ -915,6 +916,8 @@ def regroup(log=print) -> dict:
             k = w["artwork_key"]
             rebuilt.setdefault(k, {**artworks.get(k, {"title": w["title"], "artist": w.get("artist"),
                                                        "year": w.get("year")}), "works": []})["works"].append(w["id"])
+            if isinstance(w.get("flat_painting"), bool):
+                rebuilt[k]["flat_painting"] = w["flat_painting"]
     af = config.LIB_DIR / "artworks.json"
     try:
         previous = read_json(af) if af.is_file() else {}

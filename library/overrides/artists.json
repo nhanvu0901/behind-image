@@ -6,6 +6,7 @@
  "Diego Velázquez": ["Diego Velazquez"],
  "Salvador Dalí": ["Salvador Dali"],
  "Édouard Manet": ["Edouard Manet"],
+ "JR": {"variants": ["JR"], "key_name": "jr"},
  "Jean-François Millet": ["Jean-Francois Millet"],
  "Pierre-Auguste Renoir": ["Pierre Auguste Renoir"],
  "Georgia O’Keeffe": ["Georgia O Keeffe", "Georgia O’keeffe", "Georgia O'Keeffe"],
