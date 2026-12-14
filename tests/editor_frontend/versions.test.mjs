@@ -2,8 +2,8 @@
 // the three warnings a two-version job can leave.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stripView, versionsOf, versionsBody, pickSentence, VALUES } from '../../bti/editor/static/js/versionslogic.js';
-import { STEP_NARRATION_JUDGE } from '../../bti/editor/static/js/agentlogic.js';
+import { secondWriterBody, stripView, versionsOf, versionsBody, pickSentence, VALUES } from '../../bti/editor/static/js/versionslogic.js';
+import { STEP_NARRATION_JUDGE, STEP_SCRIPT_SECOND } from '../../bti/editor/static/js/agentlogic.js';
 import { VERSIONS_LABELS as L, AGENT_LABELS, SETTINGS_LABELS } from '../../bti/editor/static/js/labels.js';
 import { issueText } from '../../bti/editor/static/js/errmsg.js';
 import { mockApi } from '../../bti/editor/static/js/mockapi.js';
@@ -65,12 +65,27 @@ test('the words are Vietnamese; the step and its labels exist', () => {
 });
 
 test('the three warnings of a two-version job are said in Vietnamese, the English text stays as the detail', () => {
-  for (const code of ['judge_failed', 'second_version_failed', 'judge_pick_not_stored']) {
+  for (const code of ['judge_failed', 'second_version_failed', 'judge_pick_not_stored', 'second_writer_unavailable']) {
     const t = issueText({ level: 'warning', code, message: 'Two versions of the narration were written, but ...' });
     assert.match(t.text, VI, code);
     assert.ok(!t.generic, code);
     assert.equal(t.detail, 'Two versions of the narration were written, but ...');
   }
+});
+
+test('the second writer switch needs two versions and exposes its agent when enabled', async () => {
+  assert.deepEqual(stripView({ narration_versions: 1, narration_second_writer: true }).secondWriter,
+    { checked: true, disabled: true, showAgent: false });
+  assert.deepEqual(stripView({ narration_versions: 2 }).secondWriter,
+    { checked: false, disabled: false, showAgent: false });
+  const path = '/api/projects/mock/agent';
+  const initial = await mockApi.get(path);
+  assert.equal(initial.effective[STEP_SCRIPT_SECOND].id, 'solmed');
+  const two = await mockApi.put(path, { ...secondWriterBody(true, initial.rev), narration_versions: 2 });
+  assert.deepEqual(stripView(two).secondWriter, { checked: true, disabled: false, showAgent: true });
+  assert.equal(stripView(two).hint, L.hintTwoWriters);
+  const off = await mockApi.put(path, secondWriterBody(false, two.rev));
+  assert.equal(stripView(off).secondWriter.showAgent, false);
 });
 
 test('the mock agent route exposes the judge default and saves the step choice', async () => {

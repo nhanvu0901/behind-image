@@ -10,6 +10,7 @@ export const versionsOf = (doc) => (doc?.narration_versions === 2 ? 2 : 1);
 
 /** The body of PUT /api/projects/{pid}/agent that sets the option. */
 export const versionsBody = (n, rev) => ({ narration_versions: n === 2 ? 2 : 1, base_rev: rev });
+export const secondWriterBody = (checked, rev) => ({ narration_second_writer: checked === true, base_rev: rev });
 
 /** How the last two-version job chose, as one sentence, or '' when the narration on the page did not come from one. */
 export function pickSentence(v) {
@@ -25,12 +26,14 @@ export function stripView(doc, v = null, { busy = false } = {}) {
   const sentence = pickSentence(v);
   const reasons = sentence ? [...(v.pick_reasons || [])].filter((s) => typeof s === 'string' && s.trim()) : [];
   const weak = sentence ? [...(v.weak_points_of_pick || [])].filter((s) => typeof s === 'string' && s.trim()) : [];
+  const checked = doc?.narration_second_writer === true;
   return {
     value: String(n),
     options: VALUES.map((x) => ({ value: String(x), text: L.option[x] })),
     disabled: !doc || busy,
-    hint: n === 2 ? L.hintTwo : '',
+    hint: n === 2 ? (checked ? L.hintTwoWriters : L.hintTwo) : '',
     judge: n === 2,                                       // the judge's agent select is shown only while the option is on
+    secondWriter: { checked, disabled: n !== 2 || !doc || busy, showAgent: n === 2 && checked },
     sentence,
     canOpen: !!sentence && (reasons.length > 0 || weak.length > 0),
     reasons, weak,

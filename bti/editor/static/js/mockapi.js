@@ -4,7 +4,7 @@ import { defaultParams } from './formgen.js';
 import { renderMockFrame, thumbDataUrl, assetThumb } from './placeholder.js';
 import { ApiError } from './errors.js';
 import { PREVIEW_BASE } from './config.js';
-import { STEP_NARRATION_JUDGE } from './agentlogic.js';
+import { STEP_NARRATION_JUDGE, STEP_SCRIPT_SECOND } from './agentlogic.js';
 
 const fx = (n) => fetch(new URL(`../mock/${n}`, import.meta.url)).then((r) => r.json());
 const delay = (ms = 60) => new Promise((r) => setTimeout(r, ms));
@@ -50,9 +50,11 @@ const projectBody = () => ({ storyboard: resolved(S.sb), timing: S.timing, issue
 // The agent select (agentpick.js) in mock mode keeps its choices in memory.
 const MOCK_AGENTS = [{ id: 'gemini', label: 'Gemini 3.8 Flash', model: 'agy:gemini-3.8-flash-high', available: true, reason: null },
   { id: 'opus', label: 'Opus 5.5 High', model: 'claude:claude-opus-5-5@high', available: true, reason: null },
-  { id: 'opuslow', label: 'Opus 5.5 Low', model: 'claude:claude-opus-5-5@low', available: true, reason: null }];
-const MOCK_STEPS = ['script', 'picks', 'storyboard', 'review', STEP_NARRATION_JUDGE];
-let agentChoice = { agent: null, steps: {}, rev: 'mock-agent-1', narration_versions: 1 };      // narration_versions: brief 7
+  { id: 'opuslow', label: 'Opus 5.5 Low', model: 'claude:claude-opus-5-5@low', available: true, reason: null },
+  { id: 'solmed', label: 'GPT-6.2-Sol Medium', model: 'codex:gpt-6.2-sol@medium', available: true, reason: null }];
+const MOCK_STEPS = ['script', 'picks', 'storyboard', 'review', STEP_NARRATION_JUDGE, STEP_SCRIPT_SECOND];
+const MOCK_STEP_DEFAULTS = { [STEP_NARRATION_JUDGE]: 'opuslow', [STEP_SCRIPT_SECOND]: 'solmed' };
+let agentChoice = { agent: null, steps: {}, rev: 'mock-agent-1', narration_versions: 1, narration_second_writer: false };
 let machineDefault = null;
 let agentAllSteps = false;
 let autoNew = false;
@@ -60,15 +62,15 @@ const agentSettings = () => ({ agents: MOCK_AGENTS, default: 'gemini', machine_d
 const agentDoc = () => {
   const eff = {};
   for (const st of MOCK_STEPS) {
-    const judgeDefault = st === STEP_NARRATION_JUDGE ? 'opuslow' : null;
-    const sources = [['step', agentChoice.steps[st]], ['step_default', !agentAllSteps && judgeDefault],
+    const stepDefault = MOCK_STEP_DEFAULTS[st];
+    const sources = [['step', agentChoice.steps[st]], ['step_default', !agentAllSteps && stepDefault],
       ['project', agentChoice.agent], [agentAllSteps ? 'machine_all_steps' : 'default', machineDefault],
-      ['step_default', judgeDefault], ['default', 'gemini']];
+      ['step_default', stepDefault], ['default', 'gemini']];
     const [source, id] = sources.find(([, choice]) => choice);
     const a = MOCK_AGENTS.find((x) => x.id === id);
     eff[st] = { id, label: a.label, model: a.model, source };
   }
-  return { rev: agentChoice.rev, agent: agentChoice.agent, steps: { ...agentChoice.steps }, effective: eff, warnings: [], narration_versions: agentChoice.narration_versions };
+  return { ...agentChoice, steps: { ...agentChoice.steps }, effective: eff, warnings: [] };
 };
 
 export const mockApi = {
@@ -93,8 +95,12 @@ export const mockApi = {
     }
     if (!/^\/api\/projects\/[^/]+\/agent$/.test(path)) throw new ApiError(404, { detail: 'not found' }, path);
     if (body?.base_rev !== agentChoice.rev) throw new ApiError(409, { detail: 'stale', code: 'stale', rev: agentChoice.rev }, path);
+    if ('narration_second_writer' in body && typeof body.narration_second_writer !== 'boolean') {
+      throw new ApiError(422, { detail: 'narration_second_writer must be a boolean', code: 'invalid_payload' }, path);
+    }
     if ('agent' in body) agentChoice.agent = body.agent;
     if ('narration_versions' in body) agentChoice.narration_versions = body.narration_versions === 2 ? 2 : 1;
+    if ('narration_second_writer' in body) agentChoice.narration_second_writer = body.narration_second_writer;
     if ('steps' in body) agentChoice.steps = body.steps === null ? {} : { ...agentChoice.steps, ...Object.fromEntries(Object.entries(body.steps).filter(([, v]) => v)) };
     agentChoice.rev = 'mock-agent-' + (Number(agentChoice.rev.split('-').pop()) + 1);
     return agentDoc();

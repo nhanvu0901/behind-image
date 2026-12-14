@@ -10,8 +10,8 @@ import { MOCK } from './config.js';
 import { h, kids, toast, errorToast, modal } from './util.js';
 import { VERSIONS_LABELS as L, AGENT_LABELS as AL } from './labels.js';
 import { mountAgentPick, loadProjectAgent, putProjectAgent, onAgentChange } from './agentpick.js';
-import { STEP_NARRATION_JUDGE } from './agentlogic.js';
-import { stripView, versionsBody } from './versionslogic.js';
+import { STEP_NARRATION_JUDGE, STEP_SCRIPT_SECOND } from './agentlogic.js';
+import { secondWriterBody, stripView, versionsBody } from './versionslogic.js';
 
 const STYLE_ID = 'versions-panel-style';
 const CSS = `
@@ -21,6 +21,8 @@ const CSS = `
 .versions-strip .meta { color: var(--muted); font-size: 12px; }
 .versions-strip .agent-pick { display: inline-flex; gap: 6px; align-items: center; }
 .versions-strip .agent-pick .agent-line { display: none; }
+.versions-strip .second-writer-toggle { display: inline-flex; align-items: center; gap: 5px; }
+.versions-strip .second-writer-toggle.inactive { color: var(--muted); }
 .versions-dlg .body { max-width: 680px; }
 .versions-dlg h4 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 `;
@@ -36,11 +38,20 @@ function ensureStyle() {
 let seq = 0;
 export function mountVersionsPanel(host, { pid, scope, versions = () => null }) {
   ensureStyle();
-  let dead = false, doc = null, busy = false, pick = null;
+  let dead = false, doc = null, busy = false, pick = null, writerPick = null;
   const uid = ++seq;
   const root = h('div', { class: 'versions-strip', 'data-versions': '' });
-  const sel = h('select', { id: `versions-select-${uid}`, class: 'versions-select', 'aria-label': L.name, title: L.hint, onchange: () => choose(Number(sel.value)) });
+  const sel = h('select', { id: `versions-select-${uid}`, class: 'versions-select', 'aria-label': L.name, title: L.hint, onchange: () => {
+    const n = Number(sel.value);
+    save((rev) => versionsBody(n, rev), n === 2 ? L.setTwo : L.setOne, L.changeFail);
+  } });
   const pickHost = h('span', { class: 'versions-agent' });
+  const writerInput = h('input', { type: 'checkbox', role: 'switch', onchange: () => {
+    const checked = writerInput.checked;
+    save((rev) => secondWriterBody(checked, rev), checked ? L.secondWriterOn : L.secondWriterOff, L.secondWriterFail);
+  } });
+  const toggle = h('label', { class: 'second-writer-toggle', title: L.secondWriterHint }, writerInput, L.secondWriter);
+  const writerHost = h('span', { class: 'versions-agent' });
   host.replaceChildren(root);
 
   function paint() {
@@ -52,10 +63,19 @@ export function mountVersionsPanel(host, { pid, scope, versions = () => null }) 
     root.dataset.value = v.value;
     if (v.judge && !pick) pick = mountAgentPick(pickHost, { pid, step: STEP_NARRATION_JUDGE, scope, label: AL.judgeStep });
     pickHost.hidden = !v.judge;
+    writerInput.checked = v.secondWriter.checked;
+    writerInput.disabled = v.secondWriter.disabled;
+    toggle.classList.toggle('inactive', v.secondWriter.disabled);
+    if (v.secondWriter.showAgent && !writerPick) {
+      writerPick = mountAgentPick(writerHost, { pid, step: STEP_SCRIPT_SECOND, scope, label: AL.secondWriterStep });
+    }
+    writerHost.hidden = !v.secondWriter.showAgent;
     root.replaceChildren(...kids(
       h('label', { class: 'name', for: sel.id, text: L.name, title: L.hint }),
       sel,
       pickHost,
+      toggle,
+      writerHost,
       v.hint ? h('span', { class: 'meta', id: 'versions-hint', text: v.hint }) : null,
       v.sentence ? h('span', { class: 'meta', id: 'versions-picked', text: v.sentence }) : null,
       v.canOpen ? h('button', { class: 'small', id: 'versions-open', text: L.open, onclick: () => openDialog(v) }) : null));
@@ -67,13 +87,13 @@ export function mountVersionsPanel(host, { pid, scope, versions = () => null }) 
     paint();
   }
 
-  async function choose(n) {
+  async function save(body, success, failure) {
     if (busy || !doc) { paint(); return; }
     busy = true; paint();
     try {
-      doc = await putProjectAgent(pid, (rev) => versionsBody(n, rev), doc);
-      toast(n === 2 ? L.setTwo : L.setOne, 'ok', 5000);
-    } catch (e) { errorToast(e, L.changeFail, 8000); await load(); }
+      doc = await putProjectAgent(pid, body, doc);
+      toast(success, 'ok', 5000);
+    } catch (e) { errorToast(e, failure, 8000); await load(); }
     busy = false; paint();
   }
 

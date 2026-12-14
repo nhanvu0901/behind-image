@@ -1590,14 +1590,21 @@ Object.assign(CODE, {
 
 // brief 7: two narrations per run. The option on the script page, the judge's agent select, the strip's words (the three warnings a two-version job can leave are in errmsg.js).
 AGENT_LABELS.judgeStep = 'Agent chấm chọn';
-Object.assign(SETTINGS_LABELS.role, { narration_judge: 'Chấm chọn lời dẫn' });
+AGENT_LABELS.secondWriterStep = 'Agent viết bản thứ hai';
+Object.assign(SETTINGS_LABELS.role, { narration_judge: 'Chấm chọn lời dẫn', script_second: 'Viết bản lời dẫn thứ hai' });
 export const VERSIONS_LABELS = {
   name: 'Số bản lời dẫn',
   hint: 'Với 2 bản, mỗi lần "Viết lời dẫn" viết hai bản đầy đủ từ cùng một dàn ý, rồi một mô hình chấm chọn giữ một bản. Viết lại một chương thì vẫn chỉ một bản.',
   option: { 1: '1 bản', 2: '2 bản, chấm chọn một' },
   hintTwo: 'Mất khoảng gấp đôi thời gian viết, cộng một lần chấm ngắn.',
+  hintTwoWriters: 'Thời gian bằng hai lượt viết của hai agent cộng một lượt chấm ngắn.',
+  secondWriter: 'Người viết thứ hai',
+  secondWriterHint: 'Dùng agent riêng để viết bản thứ hai khi chọn viết hai bản.',
+  secondWriterOn: 'Bản thứ hai sẽ dùng agent riêng.',
+  secondWriterOff: 'Hai bản sẽ dùng cùng agent viết lời dẫn.',
+  secondWriterFail: 'Không đổi được người viết thứ hai: ',
   setOne: 'Từ lần viết sau, lời dẫn chỉ viết một bản.',
-  setTwo: 'Từ lần viết sau, lời dẫn được viết hai bản rồi chấm chọn một. Mất khoảng gấp đôi thời gian.',
+  setTwo: 'Từ lần viết sau, lời dẫn được viết hai bản rồi chấm chọn một.',
   loadFail: 'Không đọc được số bản lời dẫn của dự án: ',
   changeFail: 'Không đổi được số bản lời dẫn: ',
   first: 'bản viết trước',
