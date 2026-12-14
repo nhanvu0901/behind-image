@@ -142,6 +142,8 @@ NOTES: list[tuple[str, str, dict]] = [
     ("", "anatsui", dict(status="not-flat", yt="not checked", repro="not checked", note="Hanging sculpture.")),
     ("", "julien", dict(status="not-flat", yt="not checked", repro="not checked", note="Film installation.")),
     ("", "houghton", dict(status="not-flat", yt="not checked", repro="not checked", note="Not a flat painting.")),
+    ("the great day of his wrath", "john martin", dict(status="excluded", yt="not checked", repro="not checked",
+        note="nudity, excluded by the owner 2026-12-12")),
     # dedicated videos of Great Art Explained already downloaded (research_media/great-art-explained, views when downloaded)
     ("hunters in the snow", "bruegel", dict(status="covered", yt="heavy: Great Art Explained 177k", repro="not checked", note="")),
     ("last supper", "vinci", dict(status="covered", yt="heavy: Great Art Explained 1.08 million", repro="not checked", note="")),
@@ -233,7 +235,7 @@ TEST_BATCH = ["christus-st-eligius", "friedrich-chalk-cliffs-on-rugen", "rembran
               "surikov-the-boyarina-morozova", "titian-bacchus-and-ariadne"]
 PROJECT_STATUS: dict[str, str] = {}              # artwork key -> `done` | `in-progress` (filled from an index.json)
 ORDER = ["done", "in-progress", "recommended-1", "recommended-2", "recommended-3", "recommended-4", "recommended-5", "runner-up", "considered", "candidate",
-         "covered", "covered-assumed", "not-flat", "thin-text", "theme"]
+         "covered", "covered-assumed", "not-flat", "excluded", "thin-text", "theme"]
 
 
 def cell(s: str) -> str:

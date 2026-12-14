@@ -442,5 +442,36 @@ def parse_hagen(doc) -> list[dict]:
     return out
 
 
+WILSON_ENTRIES = (11, 18, 22, 25, 27, 28, 30, 34, 39, 43, 49)
+
+
+def parse_wilson_toc(toc: list, page_count: int) -> list[dict]:
+    """Read the selected entries, retaining their numbers in the original edition."""
+    works = []
+    if len(toc) != 4 * len(WILSON_ENTRIES) or page_count != 1 + 4 * len(WILSON_ENTRIES):
+        raise ValueError("Expected the cover and the 11 selected Art Unpacked entries")
+    for i, n in enumerate(WILSON_ENTRIES):
+        index = 4 * i
+        level, label, page = toc[index]
+        number, _, title = label.partition(" ")
+        if level != 1 or number != f"{n:02d}" or not title or page != 2 + 4 * i:
+            raise ValueError(f"Invalid Art Unpacked bookmark: {label!r} at page {page}")
+        fields = {}
+        for field, (depth, detail, destination) in zip(
+            ("artist", "year", "headline"), toc[index + 1:index + 4], strict=True
+        ):
+            prefix = field.title() + ": "
+            if depth != 2 or destination != page or not detail.startswith(prefix) or not detail[len(prefix):]:
+                raise ValueError(f"Invalid Art Unpacked {field} bookmark for entry {n}")
+            fields[field] = detail[len(prefix):]
+        works.append(dict(n=n, title=title, pdf_pages=[page, page + 3], **fields))
+    return works
+
+
+def parse_wilson(doc) -> list[dict]:
+    return parse_wilson_toc(_toc(doc), len(doc))
+
+
 PARSERS = {"payne_gae": parse_payne, "hodge_aid": parse_hodge, "hagen_wgps": parse_hagen,
-           "grovier_nws": parse_grovier, "brookehitching_mad": parse_madman, "dasal_artcurious": parse_artcurious}
+           "grovier_nws": parse_grovier, "brookehitching_mad": parse_madman, "dasal_artcurious": parse_artcurious,
+           "wilson_artunpacked": parse_wilson}

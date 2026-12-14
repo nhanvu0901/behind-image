@@ -1,6 +1,6 @@
 # The paintings of the library, as a queue for the pipeline
 
-Generated on 2026-11-19 by `tools/paintings_table.py` from `library/artworks.json` and `library/dossiers/` and an `output/index.json` (297 entries: 285 artworks and 12 themed chapters). Do not edit the table by hand: change the script's notes and run it again.
+Generated on 2026-11-19 by `tools/paintings_table.py` from `library/artworks.json` and `library/dossiers/` and an `output/index.json` (308 entries: 296 artworks and 12 themed chapters). Do not edit the table by hand: change the script's notes and run it again.
 
 ## How to read it
 
@@ -39,7 +39,7 @@ Generated on 2026-11-19 by `tools/paintings_table.py` from `library/artworks.jso
 | `covered` | 26 |
 | `covered-assumed` | 10 |
 | `not-flat` | 10 |
-| `thin-text` | 151 |
+| `thin-text` | 162 |
 | `theme` | 12 |
 
 ## The table
@@ -221,125 +221,136 @@ Generated on 2026-11-19 by `tools/paintings_table.py` from `library/artworks.jso
 | 173 | `thin-text` | `frankenthaler-mountains-and-sea` | Mountains and Sea | Helen Frankenthaler | 1952 | hodge_aid | 926 / 0 / 0 | 0 | unknown |  | not checked | not checked |  |  |
 | 174 | `thin-text` | `keeffe-oriental-poppies` | Oriental Poppies | Georgia O’Keeffe | 1927 | hodge_aid | 926 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
 | 175 | `thin-text` | `magritte-the-human-condition` | The Human Condition | René Magritte | 1933 | hodge_aid | 925 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
-| 176 | `thin-text` | `dali-metamorphosis-of-narcissus` | Metamorphosis of Narcissus | Salvador Dalí | 1937 | hodge_aid | 912 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
-| 177 | `thin-text` | `kiefer-black-flakes` | Black Flakes | Anselm Kiefer | 2006 | hodge_aid | 904 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
-| 178 | `thin-text` | `francesca-madonna-and-child-with-saints` | Madonna and Child with Saints | Piero della Francesca | 1472–1474 | hodge_aid | 885 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 179 | `thin-text` | `messerschmidt-the-ghost-heads-of-franz` | The Ghost Heads of Franz Xaver Messerschmidt | Franz Xaver Messerschmidt | 1770–1783 | brookehitching_mad | 877 / 0 / 0 | 13 | pd_likely |  | not checked | not checked |  |  |
-| 180 | `thin-text` | `constable-chain-pier-brighton` | Chain Pier, Brighton | John Constable | 1826–1827 | hodge_aid | 875 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 181 | `thin-text` | `manzoni-merda-d-artista` | Merda d’Artista | Piero Manzoni | 1961 | brookehitching_mad | 875 / 0 / 0 | 2 | copyright_likely |  | not checked | not checked |  |  |
-| 182 | `thin-text` | `monet-autumn-effect-at-argenteuil` | Autumn Effect at Argenteuil | Claude Monet | 1873 | hodge_aid | 874 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 183 | `thin-text` | `friedrich-moonrise-over-the-sea` | Moonrise Over the Sea | Caspar David Friedrich | 1822 | hodge_aid | 872 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 184 | `thin-text` | `kandinsky-cossacks` | Cossacks | Wassily Kandinsky | 1910–1911 | hodge_aid | 858 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 185 | `thin-text` | `lorrain-seaport-with-the-embarkation-of` | Seaport with the Embarkation of the Queen of Sheba | Claude Lorrain | 1648 | hodge_aid | 854 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 186 | `thin-text` | `freud-benefits-supervisor-sleeping` | Benefits Supervisor Sleeping | Lucian Freud | 1995 | hodge_aid | 850 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
-| 187 | `thin-text` | `tiepolo-the-finding-of-moses` | The Finding of Moses | Giovanni Battista Tiepolo | c. 1730–1735 | hodge_aid | 848 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 188 | `thin-text` | `estes-telephone-booths` | Telephone Booths | Richard Estes | 1967 | hodge_aid | 845 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
-| 189 | `thin-text` | `millet-the-gleaners` | The Gleaners | Jean-François Millet | 1857 | hodge_aid | 844 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 190 | `thin-text` | `poussin-the-adoration-of-the-golden` | The Adoration of the Golden Calf | Nicolas Poussin | 1633–1634 | hodge_aid | 843 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 191 | `thin-text` | `unknown-typus-religionis` | Typus Religionis |  | c. 1700 | brookehitching_mad | 843 / 0 / 0 | 6 | pd_likely |  | not checked | not checked |  |  |
-| 192 | `thin-text` | `david-the-oath-of-the-horatii` | The Oath of the Horatii | Jacques-Louis David | 1784 | hodge_aid | 839 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 193 | `thin-text` | `millais-ophelia` | Ophelia | John Everett Millais | 1851–1852 | hodge_aid | 836 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 194 | `thin-text` | `lichtenstein-whaam` | Whaam! | Roy Lichtenstein | 1963 | hodge_aid | 835 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
-| 195 | `thin-text` | `hogarth-marriage-a-la-mode-1` | Marriage À-la-Mode: 1, The Marriage Settlement | William Hogarth | c. 1743 | hodge_aid | 834 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 196 | `thin-text` | `pissarro-the-boulevard-montmartre-at-night` | The Boulevard Montmartre at Night | Camille Pissarro | 1897 | hodge_aid | 831 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 197 | `thin-text` | `craesbeeck-the-temptation-of-st-anthony` | The Temptation of St Anthony | Joos van Craesbeeck | c. 1650 | brookehitching_mad | 827 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 198 | `thin-text` | `kauffmann-cornelia-mother-of-the-gracchi` | Cornelia, Mother of the Gracchi | Angelica Kauffmann | c. 1785 | hodge_aid | 824 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 199 | `thin-text` | `pritchard-bream-in-25-feet-of` | Bream in 25 Feet of Water Off the West Coast of Scotland | Zarh Pritchard | 1910 | brookehitching_mad | 824 / 0 / 0 | 2 | unknown |  | not checked | not checked |  |  |
-| 200 | `thin-text` | `lautrec-at-the-moulin-rouge` | At the Moulin Rouge | Henri de Toulouse-Lautrec | 1892–1895 | hodge_aid | 822 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 201 | `thin-text` | `unknown-the-getty-kouros` | The Getty Kouros |  |  | brookehitching_mad | 822 / 0 / 0 | 4 | unknown |  | not checked | not checked |  |  |
-| 202 | `thin-text` | `hopper-house-by-the-railroad` | House by the Railroad | Edward Hopper | 1925 | hodge_aid | 821 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
-| 203 | `thin-text` | `kirchner-bathers-at-moritzburg` | Bathers at Moritzburg | Ernst Ludwig Kirchner | 1909–1926 | hodge_aid | 817 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 204 | `thin-text` | `cassatt-the-tea` | The Tea | Mary Stevenson Cassatt | c. 1880 | hodge_aid | 814 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 205 | `thin-text` | `durer-adoration-of-the-magi` | Adoration of the Magi | Albrecht Dürer | 1504 | hodge_aid | 812 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 206 | `thin-text` | `rousseau-tiger-in-a-tropical-storm` | Tiger in a Tropical Storm (Surprised!) | Henri Rousseau | 1891 | hodge_aid | 809 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 207 | `thin-text` | `canaletto-arrival-of-the-french-ambassador` | Arrival of the French Ambassador in Venice | Canaletto | c. 1727–1745 | hodge_aid | 806 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 208 | `thin-text` | `bruegel-netherlandish-proverbs` | Netherlandish Proverbs | Pieter Bruegel the Elder | 1559 | hodge_aid | 804 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 209 | `thin-text` | `unknown-portrait-of-edmond-de-belamy` | Portrait of Edmond de Belamy |  | 2018 | brookehitching_mad | 802 / 0 / 0 | 4 | copyright_likely |  | not checked | not checked |  |  |
-| 210 | `thin-text` | `rembrandt-the-night-watch` | The Night Watch | Rembrandt van Rijn | 1642 | hodge_aid | 797 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 211 | `thin-text` | `hausmann-the-art-critic` | The Art Critic | Raoul Hausmann | 1919–1920 | brookehitching_mad | 789 / 0 / 0 | 4 | unknown |  | not checked | not checked |  |  |
-| 212 | `thin-text` | `pollock-autumn-rhythm` | Autumn Rhythm | Jackson Pollock | 1950 | hodge_aid | 778 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
-| 213 | `thin-text` | `botticelli-primavera` | Primavera | Sandro Botticelli | c. 1481–1482 | hodge_aid | 777 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 214 | `thin-text` | `courbet-the-artist-s-studio` | The Artist’s Studio | Gustave Courbet | 1854–1855 | hodge_aid | 773 / 0 / 0 | 0 | pd_likely |  | not checked | not checked | Same painting as `courbet-the-studio`: merge the two first. |  |
-| 215 | `thin-text` | `unknown-ripley-scroll` | Ripley Scroll |  |  | brookehitching_mad | 759 / 0 / 0 | 9 | pd_likely |  | not checked | not checked |  |  |
-| 216 | `thin-text` | `oreno-mona-vanna-the-nude-mona` | Mona Vanna, the Nude Mona Lisa | Gian Giacomo Caprotti da Oreno | c. 1510 | brookehitching_mad | 755 / 0 / 0 | 8 | pd_likely |  | not checked | not checked |  |  |
-| 217 | `thin-text` | `drolling-interior-of-a-kitchen` | Interior of a Kitchen | Martin Drölling | 1815 | brookehitching_mad | 750 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 218 | `thin-text` | `manet-le-dejeuner-sur-l-herbe` | Le Déjeuner sur l’Herbe | Édouard Manet | 1862–1863 | hodge_aid | 746 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 219 | `thin-text` | `matsys-the-ugly-duchess` | The Ugly Duchess | Quentin Matsys | c. 1513 | brookehitching_mad | 733 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 220 | `thin-text` | `unknown-christ-in-the-storm-on` | Christ in the Storm on the Sea of Galilee |  | 1633 | brookehitching_mad | 718 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 221 | `thin-text` | `unknown-tomb-of-the-diver` | Tomb of the Diver |  | c. 480 BC | brookehitching_mad | 704 / 0 / 0 | 8 | pd_likely |  | not checked | not checked |  |  |
-| 222 | `thin-text` | `uccello-the-battle-of-san-romano` | The Battle of San Romano | Paolo Uccello | c. 1438–1440 | hodge_aid | 692 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 223 | `thin-text` | `oliver-man-consumed-by-flames` | Man Consumed by Flames | Isaac Oliver | 1600–1610 | brookehitching_mad | 684 / 0 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
-| 224 | `thin-text` | `tadema-the-roses-of-heliogabalus` | The Roses of Heliogabalus | Sir Lawrence Alma-Tadema | 1888 | brookehitching_mad | 647 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 225 | `thin-text` | `delacroix-entry-of-the-crusaders-into` | Entry of the Crusaders into Constantinople | Eugène Delacroix | 1840 | hodge_aid | 646 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
-| 226 | `thin-text` | `unknown-tapuya-woman` | Tapuya Woman |  | 1641 | brookehitching_mad | 642 / 0 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
-| 227 | `thin-text` | `heintz-competition-on-the-ponte-dei` | Competition on the Ponte dei Pugni in Venice | Joseph Heintz the Younger | 1673 | brookehitching_mad | 637 / 0 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
-| 228 | `thin-text` | `unknown-hikeshi-banten` | Hikeshi-banten |  |  | brookehitching_mad | 636 / 0 / 0 | 7 | pd_likely |  | not checked | not checked |  |  |
-| 229 | `thin-text` | `burgkmair-triumphal-procession-of-emperor-maximilian` | Triumphal Procession of Emperor Maximilian I | Hans Burgkmair the Elder | 1512–1526 | brookehitching_mad | 606 / 0 / 0 | 16 | pd_likely |  | not checked | not checked |  |  |
-| 230 | `thin-text` | `hampton-the-throne-of-the-third` | The Throne of the Third Heaven… | James Hampton | c. 1950–1964 | brookehitching_mad | 601 / 0 / 0 | 7 | unknown |  | not checked | not checked |  |  |
-| 231 | `thin-text` | `unknown-nebra-sky-disc` | Nebra Sky Disc |  | c. 1600 BC | brookehitching_mad | 596 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 232 | `thin-text` | `piranesi-the-imaginary-prisons-of-giovanni` | The Imaginary Prisons of Giovanni Battista Piranesi | Giovanni Battista Piranesi | 1750 | brookehitching_mad | 593 / 0 / 0 | 11 | pd_likely |  | not checked | not checked |  |  |
-| 233 | `thin-text` | `klein-mondo-cane-shroud` | Mondo Cane Shroud | Yves Klein | 1961 | brookehitching_mad | 570 / 0 / 0 | 3 | copyright_likely |  | not checked | not checked |  |  |
-| 234 | `thin-text` | `marc-fate-of-the-animals` | Fate of the Animals | Franz Marc | 1913 | brookehitching_mad | 567 / 0 / 0 | 1 | copyright_likely |  | not checked | not checked |  |  |
-| 235 | `thin-text` | `unknown-japanese-kusozu` | Japanese Kusozu |  |  | brookehitching_mad | 557 / 0 / 0 | 11 | pd_likely |  | not checked | not checked |  |  |
-| 236 | `thin-text` | `barker-mr-barker-s-monster-panoramas` | Mr Barker’s Monster Panoramas | Robert Barker | 1789 | brookehitching_mad | 556 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 237 | `thin-text` | `unknown-statue-of-glycon-the-false` | Statue of Glycon, the False Snake Deity |  |  | brookehitching_mad | 556 / 0 / 0 | 3 | unknown |  | not checked | not checked |  |  |
-| 238 | `thin-text` | `mazzanti-joseph-of-cupertino-takes-flight` | Joseph of Cupertino Takes Flight... | Ludovico Mazzanti |  | brookehitching_mad | 550 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 239 | `thin-text` | `unknown-lucifer-s-new-row-barge` | Lucifer’s New Row-Barge |  | c. 1722 | brookehitching_mad | 542 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 240 | `thin-text` | `unknown-st-christopher-dog-head` | St Christopher Dog-head |  |  | brookehitching_mad | 538 / 0 / 0 | 7 | pd_likely |  | not checked | not checked |  |  |
-| 241 | `thin-text` | `brassau-the-art-of-pierre-brassau` | The Art of Pierre Brassau | Pierre Brassau | 1964 | brookehitching_mad | 537 / 0 / 0 | 5 | copyright_likely |  | not checked | not checked |  |  |
-| 242 | `thin-text` | `dadd-the-fairy-feller-s-master` | The Fairy Feller’s Master-Stroke | Richard Dadd | 1855–1864 | brookehitching_mad | 517 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 243 | `thin-text` | `stace-the-eternity-of-arthur-stace` | The Eternity of Arthur Stace | Arthur Stace | 1932–1967 | brookehitching_mad | 506 / 0 / 0 | 1 | unknown |  | not checked | not checked |  |  |
-| 244 | `thin-text` | `comte-the-coronation-of-ines-de` | The Coronation of Inês de Castro in 1361 | Pierre Charles Comte | c. 1849 | brookehitching_mad | 503 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 245 | `thin-text` | `unknown-gabrielle-d-estrees-and-one` | Gabrielle d’Estrées and One of Her Sisters |  | c. 1594 | brookehitching_mad | 500 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
-| 246 | `thin-text` | `unknown-wound-man` | Wound Man |  |  | brookehitching_mad | 492 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 247 | `thin-text` | `unknown-venus-of-hohle-fels` | Venus of Hohle Fels |  | 38,000–33,000 BC | brookehitching_mad | 491 / 0 / 0 | 7 | pd_likely |  | not checked | not checked |  |  |
-| 248 | `thin-text` | `unknown-central-african-minkisi-power-figures` | Central African Minkisi Power Figures |  |  | brookehitching_mad | 489 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 249 | `thin-text` | `unknown-angeles-arcabuceros-the-art-of` | Ángeles Arcabuceros – The Art of the Angel Musketeer |  |  | brookehitching_mad | 485 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 250 | `thin-text` | `unknown-portrait-of-the-devil-codex` | Portrait of the Devil, Codex Gigas |  |  | brookehitching_mad | 482 / 0 / 0 | 2 | unknown |  | not checked | not checked |  |  |
-| 251 | `thin-text` | `unknown-doom-paintings` | Doom Paintings |  |  | brookehitching_mad | 455 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 252 | `thin-text` | `kahlo-the-wounded-deer` | The Wounded Deer | Frida Kahlo | 1946 | brookehitching_mad | 451 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 253 | `thin-text` | `unknown-fool-s-cap-map-of` | Fool’s Cap Map of the World |  | c. 1580–1590 | brookehitching_mad | 450 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
-| 254 | `thin-text` | `arcimboldo-the-composite-art-of-arcimboldo` | The Composite Art of Arcimboldo | Giuseppe Arcimboldo | c. 1563–1590 | brookehitching_mad | 430 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 255 | `thin-text` | `unknown-colossal-heads-of-the-olmec` | Colossal Heads of the Olmec |  | c. 900 BC | brookehitching_mad | 422 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 256 | `thin-text` | `dalem-the-legend-of-the-baker` | The Legend of the Baker of Eeklo | Cornelis van Dalem | c. 1550–1650 | brookehitching_mad | 392 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
-| 257 | `thin-text` | `francesca-portrait-of-federico-da-montefeltro` | Portrait of Federico da Montefeltro | Piero della Francesca | c. 1473–1475 | brookehitching_mad | 373 / 0 / 0 | 7 | pd_likely |  | not checked | not checked |  |  |
-| 258 | `thin-text` | `hemessen-self-portrait` | Self-Portrait | Catharina van Hemessen | 1548 | grovier_nws | 0 / 1078 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 259 | `thin-text` | `unknown-the-frescoes-of-the-villa` | The Frescoes of the Villa of the Mysteries, Pompeii |  |  | grovier_nws | 0 / 934 / 0 | 2 | unknown |  | not checked | not checked |  |  |
-| 260 | `thin-text` | `rembrandt-self-portrait-with-two-circles` | Self-Portrait with Two Circles | Rembrandt van Rijn | c. 1665–1669 | grovier_nws | 0 / 919 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 261 | `thin-text` | `wood-american-gothic` | American Gothic | Grant Wood | 1930 | grovier_nws | 0 / 895 / 0 | 5 | unknown |  | not checked | not checked |  |  |
-| 262 | `thin-text` | `cornell-the-elements-of-natural-history` | The Elements of Natural History | Joseph Cornell | 1940 | grovier_nws | 0 / 873 / 0 | 4 | unknown |  | not checked | not checked |  |  |
-| 263 | `thin-text` | `constable-the-hay-wain` | The Hay Wain | John Constable | 1821 | grovier_nws | 0 / 864 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 264 | `thin-text` | `derby-an-experiment-on-a-bird` | An Experiment on a Bird in the Air Pump | Joseph Wright of Derby | 1768 | grovier_nws | 0 / 861 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
-| 265 | `thin-text` | `richter-betty` | Betty | Gerhard Richter |  | grovier_nws | 0 / 858 / 0 | 4 | unknown |  | not checked | not checked |  |  |
-| 266 | `thin-text` | `unknown-the-terracotta-army-of-qin` | The Terracotta Army of Qin Shi Huang |  | c. 210 BC | grovier_nws | 0 / 856 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
-| 267 | `thin-text` | `kuan-travelers-among-mountains-and-streams` | Travelers among Mountains and Streams | Fan Kuan |  | grovier_nws | 0 / 848 / 0 | 3 | unknown |  | not checked | not checked |  |  |
-| 268 | `thin-text` | `pollock-one-number-31` | One: Number 31 | Jackson Pollock | 1950 | grovier_nws | 0 / 838 / 0 | 3 | copyright_likely |  | not checked | not checked |  |  |
-| 269 | `thin-text` | `cezanne-the-large-bathers` | The Large Bathers | Paul Cézanne | 1900–1906 | grovier_nws | 0 / 836 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 270 | `thin-text` | `damascus-trajan-s-column` | Trajan's Column | Apollodorus of Damascus | AD 113 | grovier_nws | 0 / 826 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
-| 271 | `thin-text` | `masaccio-the-expulsion-of-adam-and` | The Expulsion of Adam and Eve | Masaccio | c. 1427 | grovier_nws | 0 / 823 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
-| 272 | `thin-text` | `unknown-the-book-of-kells` | The Book of Kells |  |  | grovier_nws | 0 / 822 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 273 | `thin-text` | `warhol-brillo-boxes` | Brillo Boxes | Andy Warhol | 1964 | grovier_nws | 0 / 821 / 0 | 2 | copyright_likely |  | not checked | not checked |  |  |
-| 274 | `thin-text` | `unknown-the-lion-hunt-of-ashurbanipal` | The Lion Hunt of Ashurbanipal |  | 645–635 BC | grovier_nws | 0 / 817 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 275 | `thin-text` | `whistler-arrangement-in-grey-and-black` | Arrangement in Grey and Black No. 1 (Portrait of the Artist's Mother) | James Abbott McNeill Whistler | 1871 | grovier_nws | 0 / 803 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 276 | `thin-text` | `eyck-the-ghent-altarpiece` | The Ghent Altarpiece | Jan van Eyck | 1430–1432 | grovier_nws | 0 / 800 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 277 | `thin-text` | `mantegna-the-lamentation-over-the-dead` | The Lamentation over the Dead Christ | Andrea Mantegna | c. 1480 | grovier_nws | 0 / 792 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
-| 278 | `thin-text` | `unknown-laocoon-and-his-sons` | Laocoön and His Sons |  | 27 BC–AD 68 | grovier_nws | 0 / 792 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
-| 279 | `thin-text` | `matisse-dance` | Dance | Henri Matisse | 1909–1910 | grovier_nws | 0 / 784 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
-| 280 | `thin-text` | `klint-the-ten-largest-group-iv` | The Ten Largest, Group IV, No. 7, Adulthood | Hilma af Klint | 1907 | grovier_nws | 0 / 779 / 0 | 4 | unknown |  | not checked | not checked |  |  |
-| 281 | `thin-text` | `bingen-the-cosmic-man` | The Cosmic Man | Hildegard of Bingen | 1165 | grovier_nws | 0 / 722 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 282 | `thin-text` | `scully-back-and-front` | Back and Front | Sean Scully | 1981 | grovier_nws | 0 / 0 / 713 | 3 | copyright_likely |  | not checked | not checked |  |  |
-| 283 | `thin-text` | `duchamp-fountain` | Fountain | Marcel Duchamp | 1917 | grovier_nws | 0 / 658 / 0 | 3 | unknown |  | not checked | not checked |  |  |
-| 284 | `thin-text` | `unknown-the-parthenon-sculptures` | The Parthenon Sculptures |  | 444 BC | grovier_nws | 0 / 627 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
-| 285 | `thin-text` | `abramovic-the-artist-is-present` | The Artist Is Present | Marina Abramović | 2010 | grovier_nws | 0 / 410 / 0 | 1 | copyright_likely |  | not checked | not checked |  |  |
-| 286 | `theme` | `theme-dasal_artcurious-05` | The Lady Vanishes: The (Multiple) Thefts and Forgeries of the Mona Lisa |  |  | dasal_artcurious | 8447 / 0 / 0 | 1 | unknown |  |  |  |  |  |
-| 287 | `theme` | `theme-dasal_artcurious-11` | A Ready-Made Revelation: Is a German Baroness Responsible for a Marcel Duchamp Masterpiece? |  |  | dasal_artcurious | 8345 / 0 / 0 | 1 | unknown |  |  |  |  |  |
-| 288 | `theme` | `theme-dasal_artcurious-07` | The (Possible) Murder of Vincent van Gogh |  |  | dasal_artcurious | 8002 / 0 / 0 | 1 | unknown |  |  |  |  |  |
-| 289 | `theme` | `theme-dasal_artcurious-03` | Was British Painter Walter Sickert Really Jack the Ripper? |  |  | dasal_artcurious | 6686 / 0 / 0 | 1 | unknown |  |  |  |  |  |
-| 290 | `theme` | `theme-dasal_artcurious-09` | Séances and Surprises: The Spiritualist Women Who Invented Modern Art |  |  | dasal_artcurious | 6084 / 0 / 0 | 1 | unknown |  |  |  |  |  |
-| 291 | `theme` | `theme-dasal_artcurious-01` | Your Mom’s Favorite Painter Was a Badass: Claude Monet and the Subversive Impressionists |  |  | dasal_artcurious | 5996 / 0 / 0 | 1 | unknown |  |  |  |  |  |
-| 292 | `theme` | `theme-dasal_artcurious-08` | The Odyssey of an Oddity, or the Many Adventures of Salvator Mundi |  |  | dasal_artcurious | 5700 / 0 / 0 | 2 | unknown |  |  |  |  |  |
-| 293 | `theme` | `theme-dasal_artcurious-04` | Sentimental, Cheesy, and . . . Socially Conscious: Norman Rockwell and the 1960s |  |  | dasal_artcurious | 5629 / 0 / 0 | 2 | unknown |  |  |  |  |  |
-| 294 | `theme` | `theme-dasal_artcurious-12` | Toenails and Junk Mail: Andy Warhol’s Time Capsules |  |  | dasal_artcurious | 5429 / 0 / 0 | 0 | unknown |  |  |  |  |  |
-| 295 | `theme` | `theme-dasal_artcurious-02` | Secrets and Lines: The CIA/AbEx Connection |  |  | dasal_artcurious | 5427 / 0 / 0 | 1 | unknown |  |  |  |  |  |
-| 296 | `theme` | `theme-dasal_artcurious-06` | A Corpse Cornucopia: Renaissance Artists, Anatomy, and the Myth of Body Trafficking |  |  | dasal_artcurious | 4982 / 0 / 0 | 1 | unknown |  |  |  |  |  |
-| 297 | `theme` | `theme-dasal_artcurious-10` | Booty Tunes: The “Butt Music” of Bosch’s The Garden of Earthly Delights |  |  | dasal_artcurious | 4887 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 176 | `thin-text` | `turner-snow-storm-steam-boat-off` | Snow Storm – Steam-Boat off a Harbour’s Mouth | J.M.W. Turner | 1842 | wilson_artunpacked | 913 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 177 | `thin-text` | `dali-metamorphosis-of-narcissus` | Metamorphosis of Narcissus | Salvador Dalí | 1937 | hodge_aid | 912 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
+| 178 | `thin-text` | `delaunay-prismes-electriques` | Prismes électriques | Sonia Delaunay | 1914 | wilson_artunpacked | 906 / 0 / 0 | 1 | unknown |  | not checked | not checked |  |  |
+| 179 | `thin-text` | `korin-red-and-white-plum-blossoms` | Red and White Plum Blossoms | Ogata Kōrin | c. 1712–1716 | wilson_artunpacked | 906 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 180 | `thin-text` | `kiefer-black-flakes` | Black Flakes | Anselm Kiefer | 2006 | hodge_aid | 904 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
+| 181 | `thin-text` | `scotland-office-of-the-dead-spinola` | Office of the Dead (Spinola Hours) | Master of James IV of Scotland | c. 1510–1520 | wilson_artunpacked | 896 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 182 | `thin-text` | `francesca-madonna-and-child-with-saints` | Madonna and Child with Saints | Piero della Francesca | 1472–1474 | hodge_aid | 885 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 183 | `thin-text` | `mengfu-twin-pines-level-distance` | Twin Pines, Level Distance | Zhao Mengfu | c. 1310 | wilson_artunpacked | 882 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 184 | `thin-text` | `messerschmidt-the-ghost-heads-of-franz` | The Ghost Heads of Franz Xaver Messerschmidt | Franz Xaver Messerschmidt | 1770–1783 | brookehitching_mad | 877 / 0 / 0 | 13 | pd_likely |  | not checked | not checked |  |  |
+| 185 | `thin-text` | `constable-chain-pier-brighton` | Chain Pier, Brighton | John Constable | 1826–1827 | hodge_aid | 875 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 186 | `thin-text` | `manzoni-merda-d-artista` | Merda d’Artista | Piero Manzoni | 1961 | brookehitching_mad | 875 / 0 / 0 | 2 | copyright_likely |  | not checked | not checked |  |  |
+| 187 | `thin-text` | `monet-autumn-effect-at-argenteuil` | Autumn Effect at Argenteuil | Claude Monet | 1873 | hodge_aid | 874 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 188 | `thin-text` | `friedrich-moonrise-over-the-sea` | Moonrise Over the Sea | Caspar David Friedrich | 1822 | hodge_aid | 872 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 189 | `thin-text` | `brun-self-portrait-in-a-straw` | Self-portrait in a Straw Hat | Élisabeth Vigée Le Brun | 1782 | wilson_artunpacked | 869 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 190 | `thin-text` | `kandinsky-cossacks` | Cossacks | Wassily Kandinsky | 1910–1911 | hodge_aid | 858 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 191 | `thin-text` | `lorrain-seaport-with-the-embarkation-of` | Seaport with the Embarkation of the Queen of Sheba | Claude Lorrain | 1648 | hodge_aid | 854 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 192 | `thin-text` | `freud-benefits-supervisor-sleeping` | Benefits Supervisor Sleeping | Lucian Freud | 1995 | hodge_aid | 850 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
+| 193 | `thin-text` | `tiepolo-the-finding-of-moses` | The Finding of Moses | Giovanni Battista Tiepolo | c. 1730–1735 | hodge_aid | 848 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 194 | `thin-text` | `estes-telephone-booths` | Telephone Booths | Richard Estes | 1967 | hodge_aid | 845 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
+| 195 | `thin-text` | `millet-the-gleaners` | The Gleaners | Jean-François Millet | 1857 | hodge_aid | 844 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 196 | `thin-text` | `poussin-the-adoration-of-the-golden` | The Adoration of the Golden Calf | Nicolas Poussin | 1633–1634 | hodge_aid | 843 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 197 | `thin-text` | `unknown-typus-religionis` | Typus Religionis |  | c. 1700 | brookehitching_mad | 843 / 0 / 0 | 6 | pd_likely |  | not checked | not checked |  |  |
+| 198 | `thin-text` | `david-the-oath-of-the-horatii` | The Oath of the Horatii | Jacques-Louis David | 1784 | hodge_aid | 839 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 199 | `thin-text` | `millais-ophelia` | Ophelia | John Everett Millais | 1851–1852 | hodge_aid | 836 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 200 | `thin-text` | `lichtenstein-whaam` | Whaam! | Roy Lichtenstein | 1963 | hodge_aid | 835 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
+| 201 | `thin-text` | `hogarth-marriage-a-la-mode-1` | Marriage À-la-Mode: 1, The Marriage Settlement | William Hogarth | c. 1743 | hodge_aid | 834 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 202 | `thin-text` | `pissarro-the-boulevard-montmartre-at-night` | The Boulevard Montmartre at Night | Camille Pissarro | 1897 | hodge_aid | 831 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 203 | `thin-text` | `craesbeeck-the-temptation-of-st-anthony` | The Temptation of St Anthony | Joos van Craesbeeck | c. 1650 | brookehitching_mad | 827 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 204 | `thin-text` | `kauffmann-cornelia-mother-of-the-gracchi` | Cornelia, Mother of the Gracchi | Angelica Kauffmann | c. 1785 | hodge_aid | 824 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 205 | `thin-text` | `pritchard-bream-in-25-feet-of` | Bream in 25 Feet of Water Off the West Coast of Scotland | Zarh Pritchard | 1910 | brookehitching_mad | 824 / 0 / 0 | 2 | unknown |  | not checked | not checked |  |  |
+| 206 | `thin-text` | `lautrec-at-the-moulin-rouge` | At the Moulin Rouge | Henri de Toulouse-Lautrec | 1892–1895 | hodge_aid | 822 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 207 | `thin-text` | `unknown-the-getty-kouros` | The Getty Kouros |  |  | brookehitching_mad | 822 / 0 / 0 | 4 | unknown |  | not checked | not checked |  |  |
+| 208 | `thin-text` | `hopper-house-by-the-railroad` | House by the Railroad | Edward Hopper | 1925 | hodge_aid | 821 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
+| 209 | `thin-text` | `kirchner-bathers-at-moritzburg` | Bathers at Moritzburg | Ernst Ludwig Kirchner | 1909–1926 | hodge_aid | 817 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 210 | `thin-text` | `cassatt-the-tea` | The Tea | Mary Stevenson Cassatt | c. 1880 | hodge_aid | 814 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 211 | `thin-text` | `durer-adoration-of-the-magi` | Adoration of the Magi | Albrecht Dürer | 1504 | hodge_aid | 812 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 212 | `thin-text` | `velazquez-juan-de-pareja` | Juan de Pareja | Diego Velázquez | 1650 | wilson_artunpacked | 810 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 213 | `thin-text` | `rousseau-tiger-in-a-tropical-storm` | Tiger in a Tropical Storm (Surprised!) | Henri Rousseau | 1891 | hodge_aid | 809 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 214 | `thin-text` | `canaletto-arrival-of-the-french-ambassador` | Arrival of the French Ambassador in Venice | Canaletto | c. 1727–1745 | hodge_aid | 806 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 215 | `thin-text` | `bruegel-netherlandish-proverbs` | Netherlandish Proverbs | Pieter Bruegel the Elder | 1559 | hodge_aid | 804 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 216 | `thin-text` | `unknown-portrait-of-edmond-de-belamy` | Portrait of Edmond de Belamy |  | 2018 | brookehitching_mad | 802 / 0 / 0 | 4 | copyright_likely |  | not checked | not checked |  |  |
+| 217 | `thin-text` | `rembrandt-the-night-watch` | The Night Watch | Rembrandt van Rijn | 1642 | hodge_aid | 797 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 218 | `thin-text` | `tjakamarra-story-of-the-women-s` | Story of the Women’s Camp and the Origin of Damper | Anatjari Tjakamarra | 1973 | wilson_artunpacked | 795 / 0 / 0 | 1 | copyright_likely |  | not checked | not checked |  |  |
+| 219 | `thin-text` | `hausmann-the-art-critic` | The Art Critic | Raoul Hausmann | 1919–1920 | brookehitching_mad | 789 / 0 / 0 | 4 | unknown |  | not checked | not checked |  |  |
+| 220 | `thin-text` | `sava-the-concourse-of-the-birds` | The Concourse of the Birds | Habiballah of Sava | c. 1600 | wilson_artunpacked | 783 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 221 | `thin-text` | `pollock-autumn-rhythm` | Autumn Rhythm | Jackson Pollock | 1950 | hodge_aid | 778 / 0 / 0 | 0 | copyright_likely |  | not checked | not checked |  |  |
+| 222 | `thin-text` | `botticelli-primavera` | Primavera | Sandro Botticelli | c. 1481–1482 | hodge_aid | 777 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 223 | `thin-text` | `courbet-the-artist-s-studio` | The Artist’s Studio | Gustave Courbet | 1854–1855 | hodge_aid | 773 / 0 / 0 | 0 | pd_likely |  | not checked | not checked | Same painting as `courbet-the-studio`: merge the two first. |  |
+| 224 | `thin-text` | `unknown-ripley-scroll` | Ripley Scroll |  |  | brookehitching_mad | 759 / 0 / 0 | 9 | pd_likely |  | not checked | not checked |  |  |
+| 225 | `thin-text` | `oreno-mona-vanna-the-nude-mona` | Mona Vanna, the Nude Mona Lisa | Gian Giacomo Caprotti da Oreno | c. 1510 | brookehitching_mad | 755 / 0 / 0 | 8 | pd_likely |  | not checked | not checked |  |  |
+| 226 | `thin-text` | `drolling-interior-of-a-kitchen` | Interior of a Kitchen | Martin Drölling | 1815 | brookehitching_mad | 750 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 227 | `thin-text` | `manet-le-dejeuner-sur-l-herbe` | Le Déjeuner sur l’Herbe | Édouard Manet | 1862–1863 | hodge_aid | 746 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 228 | `thin-text` | `rego-war` | War | Paula Rego | 2003 | wilson_artunpacked | 735 / 0 / 0 | 1 | copyright_likely |  | not checked | not checked |  |  |
+| 229 | `thin-text` | `matsys-the-ugly-duchess` | The Ugly Duchess | Quentin Matsys | c. 1513 | brookehitching_mad | 733 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 230 | `thin-text` | `vermeer-woman-holding-a-balance` | Woman Holding a Balance | Johannes Vermeer | c. 1664 | wilson_artunpacked | 726 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 231 | `thin-text` | `unknown-christ-in-the-storm-on` | Christ in the Storm on the Sea of Galilee |  | 1633 | brookehitching_mad | 718 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 232 | `thin-text` | `unknown-tomb-of-the-diver` | Tomb of the Diver |  | c. 480 BC | brookehitching_mad | 704 / 0 / 0 | 8 | pd_likely |  | not checked | not checked |  |  |
+| 233 | `thin-text` | `uccello-the-battle-of-san-romano` | The Battle of San Romano | Paolo Uccello | c. 1438–1440 | hodge_aid | 692 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 234 | `thin-text` | `oliver-man-consumed-by-flames` | Man Consumed by Flames | Isaac Oliver | 1600–1610 | brookehitching_mad | 684 / 0 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
+| 235 | `thin-text` | `tadema-the-roses-of-heliogabalus` | The Roses of Heliogabalus | Sir Lawrence Alma-Tadema | 1888 | brookehitching_mad | 647 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 236 | `thin-text` | `delacroix-entry-of-the-crusaders-into` | Entry of the Crusaders into Constantinople | Eugène Delacroix | 1840 | hodge_aid | 646 / 0 / 0 | 0 | pd_likely |  | not checked | not checked |  |  |
+| 237 | `thin-text` | `unknown-tapuya-woman` | Tapuya Woman |  | 1641 | brookehitching_mad | 642 / 0 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
+| 238 | `thin-text` | `heintz-competition-on-the-ponte-dei` | Competition on the Ponte dei Pugni in Venice | Joseph Heintz the Younger | 1673 | brookehitching_mad | 637 / 0 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
+| 239 | `thin-text` | `unknown-hikeshi-banten` | Hikeshi-banten |  |  | brookehitching_mad | 636 / 0 / 0 | 7 | pd_likely |  | not checked | not checked |  |  |
+| 240 | `thin-text` | `burgkmair-triumphal-procession-of-emperor-maximilian` | Triumphal Procession of Emperor Maximilian I | Hans Burgkmair the Elder | 1512–1526 | brookehitching_mad | 606 / 0 / 0 | 16 | pd_likely |  | not checked | not checked |  |  |
+| 241 | `thin-text` | `hampton-the-throne-of-the-third` | The Throne of the Third Heaven… | James Hampton | c. 1950–1964 | brookehitching_mad | 601 / 0 / 0 | 7 | unknown |  | not checked | not checked |  |  |
+| 242 | `thin-text` | `unknown-nebra-sky-disc` | Nebra Sky Disc |  | c. 1600 BC | brookehitching_mad | 596 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 243 | `thin-text` | `piranesi-the-imaginary-prisons-of-giovanni` | The Imaginary Prisons of Giovanni Battista Piranesi | Giovanni Battista Piranesi | 1750 | brookehitching_mad | 593 / 0 / 0 | 11 | pd_likely |  | not checked | not checked |  |  |
+| 244 | `thin-text` | `klein-mondo-cane-shroud` | Mondo Cane Shroud | Yves Klein | 1961 | brookehitching_mad | 570 / 0 / 0 | 3 | copyright_likely |  | not checked | not checked |  |  |
+| 245 | `thin-text` | `marc-fate-of-the-animals` | Fate of the Animals | Franz Marc | 1913 | brookehitching_mad | 567 / 0 / 0 | 1 | copyright_likely |  | not checked | not checked |  |  |
+| 246 | `thin-text` | `unknown-japanese-kusozu` | Japanese Kusozu |  |  | brookehitching_mad | 557 / 0 / 0 | 11 | pd_likely |  | not checked | not checked |  |  |
+| 247 | `thin-text` | `barker-mr-barker-s-monster-panoramas` | Mr Barker’s Monster Panoramas | Robert Barker | 1789 | brookehitching_mad | 556 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 248 | `thin-text` | `unknown-statue-of-glycon-the-false` | Statue of Glycon, the False Snake Deity |  |  | brookehitching_mad | 556 / 0 / 0 | 3 | unknown |  | not checked | not checked |  |  |
+| 249 | `thin-text` | `mazzanti-joseph-of-cupertino-takes-flight` | Joseph of Cupertino Takes Flight... | Ludovico Mazzanti |  | brookehitching_mad | 550 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 250 | `thin-text` | `unknown-lucifer-s-new-row-barge` | Lucifer’s New Row-Barge |  | c. 1722 | brookehitching_mad | 542 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 251 | `thin-text` | `unknown-st-christopher-dog-head` | St Christopher Dog-head |  |  | brookehitching_mad | 538 / 0 / 0 | 7 | pd_likely |  | not checked | not checked |  |  |
+| 252 | `thin-text` | `brassau-the-art-of-pierre-brassau` | The Art of Pierre Brassau | Pierre Brassau | 1964 | brookehitching_mad | 537 / 0 / 0 | 5 | copyright_likely |  | not checked | not checked |  |  |
+| 253 | `thin-text` | `dadd-the-fairy-feller-s-master` | The Fairy Feller’s Master-Stroke | Richard Dadd | 1855–1864 | brookehitching_mad | 517 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 254 | `thin-text` | `stace-the-eternity-of-arthur-stace` | The Eternity of Arthur Stace | Arthur Stace | 1932–1967 | brookehitching_mad | 506 / 0 / 0 | 1 | unknown |  | not checked | not checked |  |  |
+| 255 | `thin-text` | `comte-the-coronation-of-ines-de` | The Coronation of Inês de Castro in 1361 | Pierre Charles Comte | c. 1849 | brookehitching_mad | 503 / 0 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 256 | `thin-text` | `unknown-gabrielle-d-estrees-and-one` | Gabrielle d’Estrées and One of Her Sisters |  | c. 1594 | brookehitching_mad | 500 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 257 | `thin-text` | `unknown-wound-man` | Wound Man |  |  | brookehitching_mad | 492 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 258 | `thin-text` | `unknown-venus-of-hohle-fels` | Venus of Hohle Fels |  | 38,000–33,000 BC | brookehitching_mad | 491 / 0 / 0 | 7 | pd_likely |  | not checked | not checked |  |  |
+| 259 | `thin-text` | `unknown-central-african-minkisi-power-figures` | Central African Minkisi Power Figures |  |  | brookehitching_mad | 489 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 260 | `thin-text` | `unknown-angeles-arcabuceros-the-art-of` | Ángeles Arcabuceros – The Art of the Angel Musketeer |  |  | brookehitching_mad | 485 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 261 | `thin-text` | `unknown-portrait-of-the-devil-codex` | Portrait of the Devil, Codex Gigas |  |  | brookehitching_mad | 482 / 0 / 0 | 2 | unknown |  | not checked | not checked |  |  |
+| 262 | `thin-text` | `unknown-doom-paintings` | Doom Paintings |  |  | brookehitching_mad | 455 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 263 | `thin-text` | `kahlo-the-wounded-deer` | The Wounded Deer | Frida Kahlo | 1946 | brookehitching_mad | 451 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 264 | `thin-text` | `unknown-fool-s-cap-map-of` | Fool’s Cap Map of the World |  | c. 1580–1590 | brookehitching_mad | 450 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 265 | `thin-text` | `arcimboldo-the-composite-art-of-arcimboldo` | The Composite Art of Arcimboldo | Giuseppe Arcimboldo | c. 1563–1590 | brookehitching_mad | 430 / 0 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 266 | `thin-text` | `unknown-colossal-heads-of-the-olmec` | Colossal Heads of the Olmec |  | c. 900 BC | brookehitching_mad | 422 / 0 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 267 | `thin-text` | `dalem-the-legend-of-the-baker` | The Legend of the Baker of Eeklo | Cornelis van Dalem | c. 1550–1650 | brookehitching_mad | 392 / 0 / 0 | 1 | pd_likely |  | not checked | not checked |  |  |
+| 268 | `thin-text` | `francesca-portrait-of-federico-da-montefeltro` | Portrait of Federico da Montefeltro | Piero della Francesca | c. 1473–1475 | brookehitching_mad | 373 / 0 / 0 | 7 | pd_likely |  | not checked | not checked |  |  |
+| 269 | `thin-text` | `hemessen-self-portrait` | Self-Portrait | Catharina van Hemessen | 1548 | grovier_nws | 0 / 1078 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 270 | `thin-text` | `unknown-the-frescoes-of-the-villa` | The Frescoes of the Villa of the Mysteries, Pompeii |  |  | grovier_nws | 0 / 934 / 0 | 2 | unknown |  | not checked | not checked |  |  |
+| 271 | `thin-text` | `rembrandt-self-portrait-with-two-circles` | Self-Portrait with Two Circles | Rembrandt van Rijn | c. 1665–1669 | grovier_nws | 0 / 919 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 272 | `thin-text` | `wood-american-gothic` | American Gothic | Grant Wood | 1930 | grovier_nws | 0 / 895 / 0 | 5 | unknown |  | not checked | not checked |  |  |
+| 273 | `thin-text` | `cornell-the-elements-of-natural-history` | The Elements of Natural History | Joseph Cornell | 1940 | grovier_nws | 0 / 873 / 0 | 4 | unknown |  | not checked | not checked |  |  |
+| 274 | `thin-text` | `constable-the-hay-wain` | The Hay Wain | John Constable | 1821 | grovier_nws | 0 / 864 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 275 | `thin-text` | `derby-an-experiment-on-a-bird` | An Experiment on a Bird in the Air Pump | Joseph Wright of Derby | 1768 | grovier_nws | 0 / 861 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
+| 276 | `thin-text` | `richter-betty` | Betty | Gerhard Richter |  | grovier_nws | 0 / 858 / 0 | 4 | unknown |  | not checked | not checked |  |  |
+| 277 | `thin-text` | `unknown-the-terracotta-army-of-qin` | The Terracotta Army of Qin Shi Huang |  | c. 210 BC | grovier_nws | 0 / 856 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
+| 278 | `thin-text` | `kuan-travelers-among-mountains-and-streams` | Travelers among Mountains and Streams | Fan Kuan |  | grovier_nws | 0 / 848 / 0 | 3 | unknown |  | not checked | not checked |  |  |
+| 279 | `thin-text` | `pollock-one-number-31` | One: Number 31 | Jackson Pollock | 1950 | grovier_nws | 0 / 838 / 0 | 3 | copyright_likely |  | not checked | not checked |  |  |
+| 280 | `thin-text` | `cezanne-the-large-bathers` | The Large Bathers | Paul Cézanne | 1900–1906 | grovier_nws | 0 / 836 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 281 | `thin-text` | `damascus-trajan-s-column` | Trajan's Column | Apollodorus of Damascus | AD 113 | grovier_nws | 0 / 826 / 0 | 4 | pd_likely |  | not checked | not checked |  |  |
+| 282 | `thin-text` | `masaccio-the-expulsion-of-adam-and` | The Expulsion of Adam and Eve | Masaccio | c. 1427 | grovier_nws | 0 / 823 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
+| 283 | `thin-text` | `unknown-the-book-of-kells` | The Book of Kells |  |  | grovier_nws | 0 / 822 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 284 | `thin-text` | `warhol-brillo-boxes` | Brillo Boxes | Andy Warhol | 1964 | grovier_nws | 0 / 821 / 0 | 2 | copyright_likely |  | not checked | not checked |  |  |
+| 285 | `thin-text` | `unknown-the-lion-hunt-of-ashurbanipal` | The Lion Hunt of Ashurbanipal |  | 645–635 BC | grovier_nws | 0 / 817 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 286 | `thin-text` | `whistler-arrangement-in-grey-and-black` | Arrangement in Grey and Black No. 1 (Portrait of the Artist's Mother) | James Abbott McNeill Whistler | 1871 | grovier_nws | 0 / 803 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 287 | `thin-text` | `eyck-the-ghent-altarpiece` | The Ghent Altarpiece | Jan van Eyck | 1430–1432 | grovier_nws | 0 / 800 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 288 | `thin-text` | `mantegna-the-lamentation-over-the-dead` | The Lamentation over the Dead Christ | Andrea Mantegna | c. 1480 | grovier_nws | 0 / 792 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
+| 289 | `thin-text` | `unknown-laocoon-and-his-sons` | Laocoön and His Sons |  | 27 BC–AD 68 | grovier_nws | 0 / 792 / 0 | 3 | pd_likely |  | not checked | not checked |  |  |
+| 290 | `thin-text` | `matisse-dance` | Dance | Henri Matisse | 1909–1910 | grovier_nws | 0 / 784 / 0 | 5 | pd_likely |  | not checked | not checked |  |  |
+| 291 | `thin-text` | `klint-the-ten-largest-group-iv` | The Ten Largest, Group IV, No. 7, Adulthood | Hilma af Klint | 1907 | grovier_nws | 0 / 779 / 0 | 4 | unknown |  | not checked | not checked |  |  |
+| 292 | `thin-text` | `bingen-the-cosmic-man` | The Cosmic Man | Hildegard of Bingen | 1165 | grovier_nws | 0 / 722 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 293 | `thin-text` | `scully-back-and-front` | Back and Front | Sean Scully | 1981 | grovier_nws | 0 / 0 / 713 | 3 | copyright_likely |  | not checked | not checked |  |  |
+| 294 | `thin-text` | `duchamp-fountain` | Fountain | Marcel Duchamp | 1917 | grovier_nws | 0 / 658 / 0 | 3 | unknown |  | not checked | not checked |  |  |
+| 295 | `thin-text` | `unknown-the-parthenon-sculptures` | The Parthenon Sculptures |  | 444 BC | grovier_nws | 0 / 627 / 0 | 2 | pd_likely |  | not checked | not checked |  |  |
+| 296 | `thin-text` | `abramovic-the-artist-is-present` | The Artist Is Present | Marina Abramović | 2010 | grovier_nws | 0 / 410 / 0 | 1 | copyright_likely |  | not checked | not checked |  |  |
+| 297 | `theme` | `theme-dasal_artcurious-05` | The Lady Vanishes: The (Multiple) Thefts and Forgeries of the Mona Lisa |  |  | dasal_artcurious | 8447 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 298 | `theme` | `theme-dasal_artcurious-11` | A Ready-Made Revelation: Is a German Baroness Responsible for a Marcel Duchamp Masterpiece? |  |  | dasal_artcurious | 8345 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 299 | `theme` | `theme-dasal_artcurious-07` | The (Possible) Murder of Vincent van Gogh |  |  | dasal_artcurious | 8002 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 300 | `theme` | `theme-dasal_artcurious-03` | Was British Painter Walter Sickert Really Jack the Ripper? |  |  | dasal_artcurious | 6686 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 301 | `theme` | `theme-dasal_artcurious-09` | Séances and Surprises: The Spiritualist Women Who Invented Modern Art |  |  | dasal_artcurious | 6084 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 302 | `theme` | `theme-dasal_artcurious-01` | Your Mom’s Favorite Painter Was a Badass: Claude Monet and the Subversive Impressionists |  |  | dasal_artcurious | 5996 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 303 | `theme` | `theme-dasal_artcurious-08` | The Odyssey of an Oddity, or the Many Adventures of Salvator Mundi |  |  | dasal_artcurious | 5700 / 0 / 0 | 2 | unknown |  |  |  |  |  |
+| 304 | `theme` | `theme-dasal_artcurious-04` | Sentimental, Cheesy, and . . . Socially Conscious: Norman Rockwell and the 1960s |  |  | dasal_artcurious | 5629 / 0 / 0 | 2 | unknown |  |  |  |  |  |
+| 305 | `theme` | `theme-dasal_artcurious-12` | Toenails and Junk Mail: Andy Warhol’s Time Capsules |  |  | dasal_artcurious | 5429 / 0 / 0 | 0 | unknown |  |  |  |  |  |
+| 306 | `theme` | `theme-dasal_artcurious-02` | Secrets and Lines: The CIA/AbEx Connection |  |  | dasal_artcurious | 5427 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 307 | `theme` | `theme-dasal_artcurious-06` | A Corpse Cornucopia: Renaissance Artists, Anatomy, and the Myth of Body Trafficking |  |  | dasal_artcurious | 4982 / 0 / 0 | 1 | unknown |  |  |  |  |  |
+| 308 | `theme` | `theme-dasal_artcurious-10` | Booty Tunes: The “Butt Music” of Bosch’s The Garden of Earthly Delights |  |  | dasal_artcurious | 4887 / 0 / 0 | 1 | unknown |  |  |  |  |  |
