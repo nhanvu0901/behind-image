@@ -1,5 +1,4 @@
 from io import BytesIO
-from xml.etree import ElementTree as ET
 
 import pymupdf
 import pytest
@@ -21,14 +20,14 @@ def test_staged_pdf_catalogues_fixed_spreads_and_only_exposes_artwork_crops(tmp_
     monkeypatch.setattr(config, "PROJECTS_DIR", tmp_path / "projects")
     monkeypatch.setattr(extract, "_DOCS", {})
     entries = []
-    for n in range(1, 51):
-        first = 4 * n + (4 if n > 1 else 0)
+    for i, n in enumerate(parse.WILSON_ENTRIES):
+        first = 2 + 4 * i
         entries.append(dict(n=n, title=f"Study {n}", artist="Jane Example", year="1901",
                             headline="The example", pdf_pages=[first, first + 3]))
     with pymupdf.open() as pdf:
         for _ in range(entries[-1]["pdf_pages"][-1]):
             pdf.new_page()
-        page = pdf[3]
+        page = pdf[1]
         for size in (wilson.PAGE_SIZE, (300, 200)):
             with BytesIO() as stream:
                 Image.new("RGB", size, "blue").save(stream, format="PNG")
@@ -39,41 +38,54 @@ def test_staged_pdf_catalogues_fixed_spreads_and_only_exposes_artwork_crops(tmp_
 
     path = lib / "clean_text" / BID
     path.mkdir(parents=True)
-    (path / "page_0004.txt").write_text("[page-type] body\n\nA plain example.\n", encoding="utf-8")
-    catalogue.write_json(lib / "overrides" / f"{BID}.json", {"2": {"flat_painting": False}})
-    assert catalogue.build(only=[BID])["books"] == {BID: 50}
+    (path / "page_0002.txt").write_text("[page-type] body\n\nA plain example.\n", encoding="utf-8")
+    assert catalogue.build(only=[BID])["books"] == {BID: 11}
     works = catalogue.load_works(BID)
-    assert works[0]["pdf_pages"] == [4, 7]
-    assert works[1]["pdf_pages"] == [12, 15]
+    assert works[0]["id"] == f"{BID}/011" and works[0]["pdf_pages"] == [2, 5]
+    assert works[1]["id"] == f"{BID}/018" and works[1]["pdf_pages"] == [6, 9]
     assert extract.work_text(works[0])["text"] == "A plain example."
     assert works[0]["n_images"] == 1
-    assert extract.images(BID, 4, 7)[0]["width"] == 300
-    assert catalogue.get_artwork(works[1]["artwork_key"])["flat_painting"] is False
+    assert extract.images(BID, 2, 5)[0]["width"] == 300
 
 
-def test_wilson_bookmarks_reject_overlapping_spreads():
-    toc = [[1, "01 Study", 2], [2, "Artist: Jane Example", 2], [2, "Year: 1901", 2],
-           [2, "Headline: The example", 2], [1, "02 Another study", 5]]
+def test_wilson_bookmarks_reject_an_omitted_or_unselected_entry():
+    entries = [dict(n=n, title="Study", artist="Jane Example", year="1901",
+                    headline="The example", pdf_pages=[2 + 4 * i, 5 + 4 * i])
+               for i, n in enumerate(parse.WILSON_ENTRIES)]
+    toc = wilson.bookmarks(entries)
+    with pytest.raises(ValueError, match="11 selected"):
+        parse.parse_wilson_toc(toc[4:], 45)
+    toc[0][1] = "12 Unselected work"
     with pytest.raises(ValueError, match="Invalid Art Unpacked bookmark"):
-        parse.parse_wilson_toc(toc, 242)
+        parse.parse_wilson_toc(toc, 45)
 
 
-def test_xhtml_clean_page_keeps_callouts_metadata_and_endnote_numbers():
-    root = ET.fromstring("""
-        <html xmlns="http://www.w3.org/1999/xhtml"><body>
-        <p class="chtitle">1. A study</p>
-        <p class="noindent">A soft­<br/>wrapped word.<a href="notes.xhtml#fn_7"><sup>7</sup></a></p>
-        <p class="caption1">Ink on paper<br/>Example collection</p>
-        <p class="a-head"><span class="cicr1">!</span> Gesture</p>
-        <p class="tab-head">linked practitioners</p>
-        <p class="tab-text-h">Another artist</p>
-        <p class="pgnuml">3</p>
-        </body></html>
-    """)
-    kind, cleaned = wilson.clean_page(root, 3, 0)
-    assert kind == "body"
-    assert cleaned.split("\n\n") == [
-        "[page-type] body", "# 1. A study", "A softwrapped word.", "[note] Endnote 7",
-        "[meta] Ink on paper Example collection", "## Gesture", "[sidebar-start]",
-        "linked practitioners", "Another artist", "[sidebar-end]\n",
-    ]
+def test_transcription_preserves_every_content_line(tmp_path):
+    target = tmp_path / "11-study.txt"
+    target.write_text(
+        "=== Page_016 ===\n[title] A study  \n\nA splling error, an em dash—left in place.¹\n"
+        "=== Page_017 ===\n[meta] Ink on paper\n[caption] ‘Example’\n"
+        "=== Page_018 ===\n[callout] 2. Gesture\n[callout 3] Movement\nKeep this sentence.\n[list] Companion works\n[section] Further examples\n"
+        "=== Page_019 ===\n[caption] End.\n",
+        encoding="utf-8",
+    )
+    pages = wilson.read_transcriptions(tmp_path, [{"n": 11, "printed": 16}])
+    assert list(pages) == [16, 17, 18, 19]
+    assert wilson.clean_page(pages[16]) == (
+        "body", "[page-type] body\n\n# A study  \n\nA splling error, an em dash—left in place.¹\n",
+    )
+    assert wilson.clean_page(pages[17]) == (
+        "plate", "[page-type] plate\n\n[meta] Ink on paper\n[caption] ‘Example’\n",
+    )
+    assert wilson.clean_page(pages[18]) == (
+        "body", "[page-type] body\n\n## 2. Gesture\n## 3 Movement\nKeep this sentence.\n## Companion works\n## Further examples\n",
+    )
+
+
+def test_transcriptions_reject_missing_files_and_wrong_page_numbers(tmp_path):
+    entries = [{"n": 11, "printed": 16}]
+    with pytest.raises(ValueError, match=r"missing \[11\]"):
+        wilson.read_transcriptions(tmp_path, entries)
+    (tmp_path / "11-study.txt").write_text("=== Page_017 ===\nSome text.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unexpected page marker"):
+        wilson.read_transcriptions(tmp_path, entries)

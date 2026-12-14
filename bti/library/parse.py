@@ -442,15 +442,19 @@ def parse_hagen(doc) -> list[dict]:
     return out
 
 
+WILSON_ENTRIES = (11, 18, 22, 25, 27, 28, 30, 34, 39, 43, 49)
+
+
 def parse_wilson_toc(toc: list, page_count: int) -> list[dict]:
-    """The staged EPUB has 50 numbered bookmarks, each with three metadata children."""
+    """Read the selected entries, retaining their numbers in the original edition."""
     works = []
-    last = 0
-    for index in range(0, len(toc), 4):
+    if len(toc) != 4 * len(WILSON_ENTRIES) or page_count != 1 + 4 * len(WILSON_ENTRIES):
+        raise ValueError("Expected the cover and the 11 selected Art Unpacked entries")
+    for i, n in enumerate(WILSON_ENTRIES):
+        index = 4 * i
         level, label, page = toc[index]
         number, _, title = label.partition(" ")
-        n = len(works) + 1
-        if level != 1 or number != f"{n:02d}" or not title or not last < page <= page_count - 3:
+        if level != 1 or number != f"{n:02d}" or not title or page != 2 + 4 * i:
             raise ValueError(f"Invalid Art Unpacked bookmark: {label!r} at page {page}")
         fields = {}
         for field, (depth, detail, destination) in zip(
@@ -460,10 +464,7 @@ def parse_wilson_toc(toc: list, page_count: int) -> list[dict]:
             if depth != 2 or destination != page or not detail.startswith(prefix) or not detail[len(prefix):]:
                 raise ValueError(f"Invalid Art Unpacked {field} bookmark for entry {n}")
             fields[field] = detail[len(prefix):]
-        last = page + 3
-        works.append(dict(n=n, title=title, pdf_pages=[page, last], **fields))
-    if len(works) != 50:
-        raise ValueError(f"Expected 50 Art Unpacked entries, got {len(works)}")
+        works.append(dict(n=n, title=title, pdf_pages=[page, page + 3], **fields))
     return works
 
 
