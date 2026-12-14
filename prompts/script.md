@@ -31,7 +31,7 @@ Three worked cold opens (different kinds of paintings and of turns):
 Example 1 (landscape, a why question; the turn is a thing on the picture that does not fit, and the first sentence points at it — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
 ```
 ## c01 COLD OPEN
-In 1565, Pieter Bruegel the Elder painted Hunters in the Snow, and he put one thing in it that his country never had. At first, it's a winter evening at home. Three hunters and their dogs come back over a hill, above a village with skaters on its frozen ponds.
+In 1565, Pieter Bruegel the Elder painted Hunters in the Snow, and he put one thing in it that his country never had. It could be any winter evening at home. Three hunters and their dogs come back over a hill, above a village with skaters on its frozen ponds.
 But behind that village rise jagged, snowy peaks, and no mountain stands anywhere in Flanders. So why did he set a wall of Alps behind his own village? Walk down that hill with me, and keep watching those peaks.
 ```
 
@@ -61,7 +61,9 @@ Each line names the rule to check against; the rule and its numbers are written 
 - Each fact told: for every chapter, each fact of its FACTS line is cited by a beat of that chapter, each view is said, and each thing named has what it is or meant (principle 3).
 - Each detail short: no detail runs past two sentences, interrupts another thing or ends a chapter (principle 3).
 - How it sounds: say each beat as you would to a friend. A sentence that sounds like a label on a wall is said again as talk, with the same facts (TALK, DO NOT READ ALOUD).
-- The rhythm: in every step, find the short landings and any three sentences in a row of nearly one length (LONG, THEN SHORT).
+- The rhythm: read every short sentence together with the one before it. One that only repeats, sums up or announces is cut. Then find any three sentences in a row of nearly one length (LONG, THEN SHORT).
+- The joins: count the sentences that open with "So", and read the first sentence of every step. It moves on to its thing and tells nothing again (principle 4, THE CHAPTERS).
+- The unsure reading: where a second reading or a likely name opens, the possibility is named once in the words of the story, what follows keeps "would", and no sentence reads as a step of a proof (ONE DOUBT, SAID ONCE).
 - How sure: count the softeners (HOW SURE YOU SOUND). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
 - The "I": every "I" sentence says a fact marked view, cited in its >> line, and is no surer than that fact; none rules on an either-or question (THE NARRATOR'S "I", THE ANSWER).
 - Silent reasoning and own voice: no word of weighing, and no statement handed to unnamed people (principles 2 and 6).
