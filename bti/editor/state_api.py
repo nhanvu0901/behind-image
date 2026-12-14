@@ -146,7 +146,10 @@ SPECS: list[Spec] = [
     Spec("narration.import", "script", "Dán lời dẫn", "POST", P + "/narration/import",
          when="A project made from a book. Needs an outline; the caller supplies the narration text (`fill`)."),
     Spec("narration.ops", "script", "Sửa lời dẫn", "POST", P + "/narration/ops",
-         when="Needs a narration; the caller supplies the typed operations (`fill`)."),
+         when="Needs a narration; the caller supplies the typed operations (`fill`): split, merge, drop, insert, move, drop_chapter, add_chapter, "
+              "order_like_outline, replace_text (change some words of one beat: `old` must occur once) and set_facts (the fact ids a beat cites); "
+              "`bti schema ops narration` gives each schema and an example. Optional `dry_run`, `actor`, `note`. A batch that wrote the narration "
+              "is in the change log (`bti changes`, `bti undo`). replace_text is refused (`narration_voiced`) while the narration is approved and its voice is made."),
     Spec("narration.approve", "script", "Duyệt lời dẫn", "POST", P + "/narration/approve", gate=True,
          when="While the narration is not approved. Needs a narration and the approved outline. Advances."),
     Spec("outline.cancel", "script", "Dừng", "POST", "/api/jobs/{job_id}/cancel", when="While an outline job of the project runs."),
@@ -820,7 +823,7 @@ def b_narration_ops(c: Ctx):
     if not _script_open(c):
         return None
     needs = ["documents_readable"] if c.script_error else (["narration"] if c.narration is None else [])
-    return E(needs, fill=["ops"], template={"base_rev": c.narration_rev, "ops": None})
+    return E(needs, fill=["ops"], template={"base_rev": c.narration_rev, "actor": c.actor("script"), "ops": None, "dry_run": False})
 
 
 def b_narration_approve(c: Ctx):

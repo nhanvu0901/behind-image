@@ -13,6 +13,8 @@ from bti import agents as agents_mod
 from bti.script import brief as brief_mod
 from bti.script import endcard, endcard_job                # worker endcard: the ending card of the painting
 from bti.script import generate, models as models_mod, ops as ops_mod, store, validate
+from bti.script import oplog                          # brief 8: narration batches in the change log, and the voice check of a text change
+from bti.ops.batch import _ACTOR
 from bti.script import versions as versions_mod             # brief 7: two narrations per run and the judge that picks one
 from bti.script.parse import parse_outline, parse_script
 from bti.script.prompting import PromptError, build_prompt
@@ -482,7 +484,21 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
 
     @r.post("/projects/{pid}/narration/ops")
     def narration_ops(pid: str, body: dict = Body(...)):
+        """Typed operations on the narration (bti/script/ops.py), all or nothing: one save per batch, a refused batch writes nothing.
+        Body: `base_rev` (required), `ops` (required), and optionally `dry_run` (check and describe, write nothing), `actor` and `note` (kept in
+        the change log, brief 8). The answer is the narration payload (with its new `issues`), plus `results`, `changes`, `applied`, `batch`
+        (the change log record, null for a dry run or a batch that changed nothing) and `dry_run`. A dry run answers the narration as the batch
+        would leave it, with `rev` still the current revision."""
         d = pdir(pid)
+        dry = body.get("dry_run", False)
+        if not isinstance(dry, bool):
+            raise ApiError(422, "dry_run must be true or false", code="invalid_field", field="dry_run")
+        actor = body.get("actor")
+        if actor is not None and (not isinstance(actor, str) or not _ACTOR.match(actor)):
+            raise ApiError(422, "actor must be human, agent:<model id> or cli:<name>", code="invalid_field", field="actor")
+        note = body.get("note") or ""
+        if not isinstance(note, str) or len(note) > 2000:
+            raise ApiError(422, "note must be a text of at most 2000 characters", code="invalid_field", field="note")
         with hold(d):
             n = store.load_narration(d)
             if n is None:
@@ -495,13 +511,27 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                 raise ApiError(422, "ops must be a non-empty list of operations", code="invalid_field", field="ops")
             results = []
             outline = store.load_outline(d)
+            before = store.Narration.from_dict(n.to_dict())
+            if oplog.changes_text(ops) and oplog.voiced(d, n, outline):
+                raise ApiError(409, oplog.VOICED_DETAIL, code="narration_voiced")      # brief 8, 1.4
+            changes = []
             try:
                 for op in ops:
-                    results.append(ops_mod.apply_op(n, op, outline))
+                    res = ops_mod.apply_op(n, op, outline)
+                    results.append(res)
+                    changes.append(oplog.change_of(op, res))
             except ops_mod.OpError as e:
-                raise ApiError(422, str(e), code="op_invalid", field="ops")
-            store.save_narration(d, n, cur)
-            return {"results": results, **narr_payload(d, store.load_narration(d), brief_for(d))}
+                raise ApiError(422, str(e), code="op_invalid", field="ops", op_index=len(results))
+            done = {"results": results, "changes": changes, "applied": len(results), "dry_run": dry, "batch": None}
+            if dry:
+                return {**narr_payload(d, n, brief_for(d)), **done, "rev": cur, "rev_after": n.rev()}
+            if n.rev() == cur:
+                return {**done, **narr_payload(d, store.load_narration(d), brief_for(d))}
+            new_rev = store.save_narration(d, n, cur)
+            written = store.load_narration(d)
+            done["batch"] = oplog.log_batch(d, actor=actor or "human", note=note, ops=ops, changes=changes, before=before, after=written,
+                                            rev_before=cur, rev_after=new_rev)
+            return {**done, **narr_payload(d, written, brief_for(d))}
 
     @r.post("/projects/{pid}/narration/approve")
     def narration_approve(pid: str, body: dict = Body(...)):

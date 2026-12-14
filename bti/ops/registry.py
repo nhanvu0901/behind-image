@@ -54,8 +54,12 @@ def defs(doc: str) -> dict[str, OpDef]:
 
 
 def schema_document() -> dict:
-    """The answer of `GET /api/ops/schema`."""
-    return {d: {name: {"summary": o.summary, "schema": o.schema, "example": o.example} for name, o in _OPS[d].items()} for d in DOCS}
+    """The answer of `GET /api/ops/schema`. Brief 8: `narration` lists the narration's own operations (bti/script/ops.py, applied by
+    POST /api/projects/{pid}/narration/ops), which are not in this registry."""
+    from bti.script.ops import NARRATION_OPS
+    out = {d: {name: {"summary": o.summary, "schema": o.schema, "example": o.example} for name, o in _OPS[d].items()} for d in DOCS}
+    out["narration"] = {name: dict(o) for name, o in NARRATION_OPS.items()}
+    return out
 
 
 def check_ops(doc: str, ops: list) -> list[dict]:

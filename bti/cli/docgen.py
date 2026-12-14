@@ -93,9 +93,19 @@ def actions_table(step: str | None = None, *, agent_skill: bool = False) -> str:
 def ops_table(doc: str) -> str:
     from bti.ops import registry
     rows = ["| operation | what it does |", "|---|---|"]
-    for name, o in registry.defs(doc).items():
-        rows.append("| `%s` | %s |" % (name, _cell(o.summary)))
+    table = registry.schema_document()[doc]                   # brief 8: `narration` comes from bti/script/ops.py, the others from the registry
+    for name, o in table.items():
+        rows.append("| `%s` | %s |" % (name, _cell(o["summary"])))
     return "\n".join(rows)
+
+
+def _has_block(path: str, name: str) -> bool:
+    """Whether the document has the markers of a generated part (a part the hand-written text has not placed yet is left out)."""
+    try:
+        text = (REPO / path).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return BEGIN.format(name=name) in text and END.format(name=name) in text
 
 
 def techniques_table() -> str:
@@ -120,6 +130,8 @@ def generated_parts() -> dict[str, dict[str, str]]:
         parts = {"actions": actions_table(step, agent_skill=True)}
         if folder == "picks":
             parts["ops"] = ops_table("picks")
+        if folder == "script" and _has_block("skills/script/SKILL.md", "ops"):
+            parts["ops"] = ops_table("narration")             # brief 8: filled once the skill's text places `<!-- BEGIN GENERATED: ops -->` (main agent)
         if folder == "storyboard":
             parts["ops"] = ops_table("storyboard")
             parts["techniques"] = techniques_table()
