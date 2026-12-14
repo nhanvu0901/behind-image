@@ -15,7 +15,7 @@ The rules that stand around the judge, in code:
     * a version with an error-level validation issue loses to one without: the judge is not asked;
     * both have errors: the one with fewer wins, and the judge is still asked (its answer is recorded, it does not decide);
       the same number of errors, or none on either side: the judge decides;
-    * the judge fails, times out or gives no valid pick: the FIRST version stays, the narration gets the warning `judge_failed`,
+    * the judge fails, times out or gives no valid pick: the FIRST version stays when the error counts tie, the narration gets the warning `judge_failed`,
       and the job is done. The judge never blocks a narration;
     * the second version fails to write: the first stays, warning `second_version_failed`, no judge call;
     * the owner changed or approved the first version while the second was written and judged: the owner's document stays, the second
@@ -204,7 +204,6 @@ def parse_pick(text: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError("the judge's answer is not a JSON object")
     pick = data.get("pick")
-    pick = pick.strip().upper() if isinstance(pick, str) else None
     if pick not in ("A", "B"):
         raise ValueError("the judge's answer has no pick of A or B")
     return {"pick": pick, "reasons": _strings(data.get("reasons")), "weak_points_of_pick": _strings(data.get("weak_points_of_pick"))}
@@ -262,8 +261,9 @@ def decide(job: Job, judge: dict | None, outline: Outline, docs: dict, nums: dic
     except JudgeFailed as e:
         log.warning("narration judge gave no pick for %s (%s)", job.pid, e.why)
         said = {"failed": e.why}
-        warnings.append(_warning("judge_failed", "Two versions of the narration were written, but the judge gave no pick (%s). The version written first was kept; "
-                                                 "the other one is kept beside it (GET .../narration/alt)." % e.why))
+        kept = "The version with fewer error-level issues was chosen" if e1 != e2 else "The version written first was chosen"
+        warnings.append(_warning("judge_failed", f"Two versions of the narration were written, but the judge gave no pick ({e.why}). "
+                                                 f"{kept}. The alternative is available at GET .../narration/alt."))
     if e1 != e2:
         picked = "first" if e1 < e2 else "second"
         agrees = said.get("picked") == picked
@@ -285,41 +285,44 @@ def _write_record(pdir: Path, record: dict) -> None:
 
 
 def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "", *, wps: float = WPS_DEFAULT, base_locked=generate._UNSET,
-            library_root: Path | None = None, prompt_root: Path | None = None) -> None:
+            library_root: Path | None = None, prompt_root: Path | None = None, outline: Outline | None = None) -> None:
     """The body of a full narration.generate when the project asks for two versions. `judge`: {"spec", "agent", "problem"} of the judge's
     model as the route resolved it (`spec` None when its agent cannot run: the versions are still written, the rules decide what they can)."""
     before = load_narration(pdir)             # the document both versions start from
+    if outline is None:
+        outline = load_outline(pdir)
+    brief = build_brief(pdir, library_root=library_root)
     job.span, job.message = SPAN_FIRST, "Bản 1/2: đang viết"
-    generate.run_narration(job, pdir, spec, None, notes, wps=wps, base_locked=base_locked, library_root=library_root)
+    first = generate.run_narration(job, pdir, spec, None, notes, wps=wps, base_locked=base_locked,
+                                   outline=outline, brief=brief)
     first_result = dict(job.result)
     if job.stopped:
         return
-    if "issues" not in first_result:          # the first version is not a whole narration (a chapter was skipped): today's result, no second version
+    if first is None or first_result["skipped"]:
         job.span = None
         job.result = {**first_result, "versions": 1, "second_version": "not written: the first version is not complete"}
         return
-    first = load_narration(pdir)
     rev_first = first.rev()
-    outline = load_outline(pdir)
-    judge_public = {"model": ((judge or {}).get("spec") or {}).get("id"), "agent": (judge or {}).get("agent")}
+    judge_agent = (judge or {}).get("agent")
+    judge_model = ((judge or {}).get("spec") or {}).get("id") or (judge_agent or {}).get("model")
 
     def record(**kw) -> dict:
         return {"schema": SCHEMA, "at": now_iso(), "outline_rev": outline.rev() if outline else None, "writer_model": spec.get("id"),
-                "judge_model": judge_public["model"], "judge_agent": judge_public["agent"], **kw}
+                "judge_model": judge_model, "judge_agent": judge_agent, **kw}
 
     # ---- the second version: same outline, model and notes, from the document as it was before the first one; ids never reused
-    start = before or Narration(project=pdir.name, language="en")
+    start = before or Narration(project=pdir.name, title=first.title, language="en")
     start.counters["beat"] = max(start.counters["beat"], first.counters["beat"])
     target, side = MemoryTarget(start), _Side(job)
     job.span, job.message = SPAN_SECOND, "Bản 2/2: đang viết"
     second, why = None, ""
     try:
-        generate.run_narration(side, pdir, spec, None, notes, wps=wps, base_locked=base_locked, library_root=library_root, target=target)
+        second = generate.run_narration(side, pdir, spec, None, notes, wps=wps, base_locked=base_locked,
+                                        target=target, outline=outline, brief=brief)
         if job.stopped:
             return
-        if "issues" in side.result:
-            second = target.load()
-        else:
+        if second is None or side.result["skipped"]:
+            second = None
             why = "the second version is not complete"
     except JobError as e:
         if e.kind == "cancelled" or job.stopped:
@@ -345,7 +348,6 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
     # ---- the numbers, the rules, the judge
     job.span, job.message = SPAN_JUDGE, "Đang chấm chọn giữa hai bản"
     job.changed()
-    brief = build_brief(pdir, library_root=library_root)
     card = endcard.current(pdir, brief)
     docs = {"first": first, "second": second}
     nums = {which: numbers(doc, outline, wps=wps, brief=brief, card=card, pdir=pdir) for which, doc in docs.items()}
@@ -368,7 +370,7 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
                                                                   "beside it (GET .../narration/alt)."))
                 rev = cur.rev() if cur is not None else rev_first
             else:
-                rev = save_narration(pdir, second, base_rev=rev_first)
+                rev = save_narration(pdir, second, base_rev=rev_first, backup=False)
                 try:
                     if target.review is not None:
                         write_json_atomic(script_dir(pdir) / NARRATION_READER_FILE, target.review)

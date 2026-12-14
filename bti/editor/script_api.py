@@ -177,7 +177,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         except ApiError as e:
             if e.status == 400:
                 raise
-            res = agents_mod.model_for_project(d, versions_mod.ROLE)
+            res = agents_mod.model_for_project(d, versions_mod.ROLE, body.get("judge_model"))
             return {"spec": None, "agent": res.public(), "problem": "the judge's agent (%s) cannot run on this machine" % res.label}
         return {"spec": spec, "agent": res.public(), "problem": None}
 
@@ -382,7 +382,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
             # Writing single chapters again (`chapters`) stays one version. The job gets twice the usual limit and the judge's call on top.
             judge = judge_for(d, body)
             started = start_job("narration", pid, spec, lambda job: versions_mod.run_two(job, d, spec, judge, notes, wps=wps, base_locked=base_locked,
-                                                                                         library_root=library_root),
+                                                                                         library_root=library_root, outline=o),
                                 res, timeout=jobs.hard_timeout * 2 + float((judge["spec"] or {}).get("timeout") or generate.PER_CALL_TIMEOUT) + 60)
             return {**started, "versions": 2, "judge": {**judge["agent"], "usable": judge["spec"] is not None}}
         return start_job("narration", pid, spec, lambda job: generate.run_narration(job, d, spec, chapters, notes, wps=wps,

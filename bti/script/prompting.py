@@ -136,7 +136,7 @@ _CARD_AUTO = object()
 def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str] | None = None,
                  narration: Narration | None = None, outline: Outline | None = None, brief: dict | None = None,
                  retry_message: str | None = None, cut_message: str | None = None, wps: float = WPS_DEFAULT, root: Path | None = None,
-                 ending_card=_CARD_AUTO) -> dict:
+                 ending_card=_CARD_AUTO, options: dict | None = None) -> dict:
     """-> {"system", "user", "text"}; `text` is `user` (what the owner pastes into another chat). `retry_message` is the validator's sentence for a second try
     of an answer that could not be used; `cut_message` (made by `cut_note()`) is the note of the rewrite of a chapter that is over its budget.
     `ending_card` (worker endcard): the ending card of the painting (bti/script/endcard.py), None for none; left out, the card current for the project is used,
@@ -152,7 +152,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
     if ending_card is _CARD_AUTO:
         from . import endcard
         ending_card = endcard.current(pdir, brief)
-    opts = load_options(pdir)
+    opts = load_options(pdir) if options is None else options
     if phase == "outline" and opts["target_words"] is not None:
         notes = f"The owner asks for about {opts['target_words']} words.\n{notes}"
     limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),

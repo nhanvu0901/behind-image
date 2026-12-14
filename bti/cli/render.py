@@ -343,6 +343,10 @@ def job_end_lines(job: dict) -> list[str]:
     state = job.get("state")
     if state == "done":
         res = job.get("result")
+        if job.get("kind") == "narration" and isinstance(res, dict) and res.get("versions") == 2:
+            fields = ("versions", "picked", "judge_reasons")
+            return ["done: " + compact({k: v for k, v in res.items() if k not in fields}, 400),
+                    "  " + compact({k: res[k] for k in fields if k in res}, 400)]
         return ["done" + (": " + compact(res, 400) if res else "")]
     out = ["%s" % state]
     err = job.get("error")
