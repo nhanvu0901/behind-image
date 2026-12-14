@@ -151,3 +151,29 @@ def test_the_counts_say_when_a_found_clip_is_not_shown():
     assert clip_counts(visual, board) == {"asked": 1, "found": 1, "shown": 0}
     visual["wanted"].append({**visual["wanted"][0], "id": "w2", "status": "none", "picture": None})
     assert clip_counts(visual, None) == {"asked": 2, "found": 1, "shown": 0}
+
+
+# ---------------------------------------------------------------------------------------------------------------- the trace of a project
+def test_the_trace_names_the_save_that_left_the_clip_unshown(tmp_path, capsys):
+    from bti.visual import clip_trace
+    from bti.visual.store import revision
+
+    planned, _, _ = clip_documents()
+    planned["wanted"][0].update(status="open", picture=None)
+    found, _, _ = clip_documents()
+    reviewed = copy.deepcopy(found)
+    reviewed["moments"][1]["show"] = {"whole": True}
+    history = tmp_path / "history"
+    history.mkdir()
+    (history / "visual_1.json").write_text(json.dumps(planned))
+    (history / "visual_2.json").write_text(json.dumps(found))
+    (tmp_path / "visual.json").write_text(json.dumps(reviewed))
+    (history / "visual_change_3.json").write_text(json.dumps({"actor": "agent:review", "note": "review pass",
+                                                              "before": revision(found), "after": revision(reviewed)}))
+    report = clip_trace.trace(tmp_path)
+    clip, = report["clips"]
+    assert [(h["status"], h["moments"]) for h in clip["history"]] == [("open", ["m1"]), ("found", ["m1"]), ("found", [])]
+    assert clip["lost"]["file"] == "visual.json" and clip["lost"]["change"]["actor"] == "agent:review"
+    assert report["counts"] == {"asked": 1, "found": 1, "shown": 0}
+    assert clip_trace.main([str(tmp_path)]) == 0
+    assert "FIRST FOUND AND SHOWN BY NO MOMENT: visual.json, saved by agent:review" in capsys.readouterr().out
