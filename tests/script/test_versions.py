@@ -22,11 +22,11 @@ def two(approved, tmp_path, monkeypatch):
     mock.CALLS.clear()
     monkeypatch.setattr(versions, "assign_labels", lambda: NORMAL_LABELS)
 
-    def start(answer):
+    def start(answer, **options):
         mock.set_judge_canned([answer])
         try:
             job = run(jobs, "narration", pdir, lambda j: versions.run_two(
-                j, pdir, MOCK, {"spec": MOCK}, "Use short sentences.", prompt_root=tmp_path))
+                j, pdir, MOCK, {"spec": MOCK}, "Use short sentences.", prompt_root=tmp_path, **options))
         finally:
             mock.set_judge_canned([])
         assert job.state == "done", job.error
@@ -202,3 +202,27 @@ def test_edit_after_first_draft_stays_when_judge_picks_second(two, monkeypatch):
     assert alt.chapters[0].beats[0].text != narration.chapters[0].beats[0].text
     assert record["judge"]["picked"] == "second" and record["winner_rev"] == narration.rev()
     assert [i["code"] for i in result["issues"] if i["code"] == "judge_pick_not_stored"] == ["judge_pick_not_stored"]
+
+
+def test_second_writer_auth_failure_restarts_with_primary_writer(two, monkeypatch):
+    _, prompt, start = two
+    secondary = {**MOCK, "id": "fake-secondary-writer"}
+    original = generate.call_model
+    failed = []
+
+    def call(spec, system, user, job, **kwargs):
+        if spec["id"] == secondary["id"]:
+            failed.append(user)
+            raise JobError("auth", "Fake second writer needs to sign in.")
+        return original(spec, system, user, job, **kwargs)
+
+    monkeypatch.setattr(generate, "call_model", call)
+    result, narration, alt, record = start(answer("B"), second_spec=secondary)
+    assert len(failed) == 1
+    assert result["picked"] == "second" and alt is not None
+    assert result["writers"] == record["writers"] == {"first": "mock", "second": "mock"}
+    assert narration.source["model"] == "mock"
+    [warning] = [i for i in result["issues"] if i["code"] == "second_writer_unavailable"]
+    assert "Fake second writer needs to sign in." in warning["message"]
+    [material] = judge_calls(prompt)
+    assert secondary["id"] not in material

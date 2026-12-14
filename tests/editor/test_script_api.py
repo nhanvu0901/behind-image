@@ -412,7 +412,9 @@ def test_narration_default_keeps_single_pass_and_legacy_result(c, monkeypatch):
         return original(job, d, spec, chapters, notes, **kwargs)
 
     monkeypatch.setattr(generate, "run_narration", record)
-    assert c.get(P + "/agent").json()["narration_versions"] == 1
+    agent = c.get(P + "/agent").json()
+    assert agent["narration_versions"] == 1 and agent["narration_second_writer"] is False
+    assert c.put(P + "/agent", json={"base_rev": agent["rev"], "narration_second_writer": True}).status_code == 200
     started = c.post(P + "/narration/generate", json={"model": "mock", "notes": "A note."}).json()
     finished = job(c, started["job_id"])
     assert finished["state"] == "done", finished
@@ -420,7 +422,7 @@ def test_narration_default_keeps_single_pass_and_legacy_result(c, monkeypatch):
     result = finished["result"]
     saved = c.get(P + "/narration").json()
     assert result["rev"] == saved["rev"] and result["written"] and "issues" in result
-    assert not {"versions", "picked", "judge_reasons"}.intersection(result)
+    assert not {"versions", "picked", "judge_reasons", "writers"}.intersection(result)
     assert saved["versions"] is None
     assert not (store.script_dir(c.root / "arn") / store.NARRATION_ALT_FILE).exists()
     missing = c.get(P + "/narration/alt")
@@ -451,7 +453,8 @@ def test_narration_versions_routes_cost_and_single_chapter_regeneration(c, tmp_p
     assert started["versions"] == 2
     finished = job(c, started["job_id"])
     assert finished["state"] == "done" and finished["result"]["picked"] == "second", finished
-    assert '"versions":2,"picked":"second","judge_reasons":["Clearer ending"]' in job_end_lines(finished)[-1]
+    assert '"writers":{"first":"mock","second":"mock"}' in job_end_lines(finished)[-1]
+    assert '"judge_reasons":["Clearer ending"]' in job_end_lines(finished)[-1]
     saved = c.get(P + "/narration").json()
     alt_response = c.get(P + "/narration/alt")
     assert alt_response.status_code == 200, alt_response.text
@@ -485,3 +488,74 @@ def test_narration_versions_routes_cost_and_single_chapter_regeneration(c, tmp_p
     assert job(c, started["job_id"])["state"] == "done"
     assert c.get(P + "/narration").json()["versions"] is None
     assert c.get(P + "/narration/alt").status_code == 404
+
+
+@pytest.mark.parametrize("usable", [True, False])
+def test_second_writer_uses_step_model_or_falls_back(c, tmp_path, monkeypatch, usable):
+    from bti.cli.render import status_text
+    from bti.script import versions
+
+    outline_ready(c)
+    agent = c.get(P + "/agent").json()
+    r = c.put(P + "/agent", json={"base_rev": agent["rev"], "narration_versions": 2, "narration_second_writer": True})
+    assert r.status_code == 200 and r.json()["narration_second_writer"]
+    second_id = r.json()["effective"]["script_second"]["model"]
+    assert second_id == "codex:gpt-6.2-sol@medium"
+    first_id = "fixture-primary-writer"
+
+    original_resolve = models_mod.resolve
+
+    def resolve(model_id, path=None):
+        if model_id == first_id:
+            return {**original_resolve("mock", path), "id": first_id}
+        if model_id != second_id:
+            return original_resolve(model_id, path)
+        fake = {**original_resolve("mock", path), "id": second_id}
+        return fake if usable else {**fake, "unavailable": "Fake Codex authentication expired."}
+
+    monkeypatch.setattr(models_mod, "resolve", resolve)
+    monkeypatch.setattr(models_mod, "codex_status", lambda *a, **kw: {
+        "ok": usable, "reason": None if usable else "not_signed_in",
+        "message": None if usable else "Fake Codex authentication expired.",
+    })
+    state = c.get(P + "/state").json()
+    writer = state["narration_versions"]["second_writer"]
+    assert state["narration_versions"]["narration_second_writer"] is True
+    assert writer["id"] == "solmed" and writer["usable"] is usable
+    action = next(a for a in state["next_actions"] if a["id"] == "narration.generate")
+    assert "GPT-6.2-Sol Medium" in action["cost"]["about"] and "Gemini 3.8 Flash" in action["cost"]["about"]
+    assert "one short judge call" in action["cost"]["about"]
+    assert ("sum of their writing times" if usable else "writes both versions") in action["cost"]["about"]
+    assert any("second writer: on (GPT-6.2-Sol Medium)" in line for line in status_text(state))
+
+    instructions = "Judge the two drafts and return a JSON pick."
+    (tmp_path / versions.PROMPT_FILE).write_text(instructions, encoding="utf-8")
+    original_prompt = versions.judge_prompt
+    monkeypatch.setattr(versions, "judge_prompt", lambda *a, **kw: original_prompt(*a, root=tmp_path))
+    monkeypatch.setattr(versions, "assign_labels", lambda: {"A": "first", "B": "second"})
+    mock_mod.CALLS.clear()
+    mock_mod.set_judge_canned(['{"pick":"B","reasons":["A clearer focus"],"weak_points_of_pick":[]}'])
+    try:
+        started = c.post(P + "/narration/generate", json={"model": first_id, "judge_model": "mock"})
+        assert started.status_code == 200, started.text
+        finished = job(c, started.json()["job_id"])
+    finally:
+        mock_mod.set_judge_canned([])
+    assert finished["state"] == "done" and finished["result"]["picked"] == "second", finished
+
+    writer_id = second_id if usable else first_id
+    writers = {"first": first_id, "second": writer_id}
+    narration = c.get(P + "/narration").json()
+    alt = c.get(P + "/narration/alt").json()
+    assert finished["result"]["writers"] == narration["versions"]["writers"] == alt["judge"]["writers"] == writers
+    assert narration["narration"]["source"]["model"] == writer_id
+    assert alt["narration"]["source"]["model"] == first_id
+    reader_models = [call["model"] for call in mock_mod.CALLS if call["user"].startswith("PHASE: reader")]
+    assert reader_models == [first_id, writer_id]
+    [prompt] = [call["user"] for call in mock_mod.CALLS if call["user"].startswith(instructions)]
+    assert first_id not in prompt and second_id not in prompt and "GPT-6.2-Sol Medium" not in prompt
+    for issues in (finished["result"]["issues"], narration["issues"]):
+        warnings = [i for i in issues if i["code"] == "second_writer_unavailable"]
+        assert len(warnings) == int(not usable)
+        if warnings:
+            assert warnings[0]["level"] == "warning" and "Fake Codex authentication expired." in warnings[0]["message"]

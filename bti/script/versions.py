@@ -6,8 +6,9 @@ repetition repair, first-time viewer read and its repairs, validation). A judge 
 mixed between the two.
 
     first     the version written first. It goes through the project's store exactly as a single narration does today.
-    second    the version written second, from the same outline, model and notes, starting from the document as it was BEFORE the first
+    second    the version written second, from the same outline and notes, starting from the document as it was BEFORE the first
               one (so both get the same prompts). It is written in memory (`MemoryTarget`) and never touches narration.json unless it wins.
+              It can use a separate writer. The primary writer takes over if that writer is unavailable.
     A / B     the names the judge sees. They are given at random (`assign_labels`), the writing order is not told, and the mapping is
               recorded in the job's result and in narration_judge.json.
 
@@ -55,7 +56,7 @@ SYSTEM = "Follow the instructions in the user message exactly. Answer with one J
 MATERIAL_KEYS = ("OUTLINE", "NARRATION_A", "NARRATION_B", "NUMBERS_A", "NUMBERS_B")
 SPAN_FIRST, SPAN_SECOND, SPAN_JUDGE = (0.0, 0.45), (0.45, 0.9), (0.9, 0.9)
 ORDER = ("first", "second")
-WARNING_CODES = ("judge_failed", "second_version_failed", "judge_pick_not_stored")
+WARNING_CODES = ("judge_failed", "second_version_failed", "judge_pick_not_stored", "second_writer_unavailable")
 MAX_REASONS, MAX_REASON_CHARS = 8, 400
 
 
@@ -238,6 +239,10 @@ def _warning(code: str, message: str) -> dict:
     return validate.issue("warning", code, message)
 
 
+def _writer_warning(problem: str) -> dict:
+    return _warning("second_writer_unavailable", f"The second writer was unavailable ({problem[:300]}). The primary writer took over the second draft.")
+
+
 def _error_codes(num: dict) -> str:
     return ", ".join(sorted({i["code"] for i in num["issues"] if i["level"] == "error"}))
 
@@ -285,7 +290,8 @@ def _write_record(pdir: Path, record: dict) -> None:
 
 
 def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "", *, wps: float = WPS_DEFAULT, base_locked=generate._UNSET,
-            library_root: Path | None = None, prompt_root: Path | None = None, outline: Outline | None = None) -> None:
+            library_root: Path | None = None, prompt_root: Path | None = None, outline: Outline | None = None,
+            second_spec: dict | None = None, second_writer_problem: str | None = None) -> None:
     """The body of a full narration.generate when the project asks for two versions. `judge`: {"spec", "agent", "problem"} of the judge's
     model as the route resolved it (`spec` None when its agent cannot run: the versions are still written, the rules decide what they can)."""
     before = load_narration(pdir)             # the document both versions start from
@@ -303,25 +309,40 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
         job.result = {**first_result, "versions": 1, "second_version": "not written: the first version is not complete"}
         return
     rev_first = first.rev()
+    second_spec = second_spec or spec
+    writer_warnings = [_writer_warning(second_writer_problem)] if second_writer_problem else []
+    writers = {"first": spec["id"], "second": second_spec["id"]}
     judge_agent = (judge or {}).get("agent")
     judge_model = ((judge or {}).get("spec") or {}).get("id") or (judge_agent or {}).get("model")
 
     def record(**kw) -> dict:
         return {"schema": SCHEMA, "at": now_iso(), "outline_rev": outline.rev() if outline else None, "writer_model": spec.get("id"),
-                "judge_model": judge_model, "judge_agent": judge_agent, **kw}
+                "writers": writers, "judge_model": judge_model, "judge_agent": judge_agent, **kw}
 
-    # ---- the second version: same outline, model and notes, from the document as it was before the first one; ids never reused
+    # ---- the second version starts from the same document, with fresh beat IDs
     start = before or Narration(project=pdir.name, title=first.title, language="en")
     start.counters["beat"] = max(start.counters["beat"], first.counters["beat"])
-    target, side = MemoryTarget(start), _Side(job)
+
+    def write_second(writer: dict):
+        target, side = MemoryTarget(start), _Side(job)
+        narration = generate.run_narration(side, pdir, writer, None, notes, wps=wps, base_locked=base_locked,
+                                           target=target, outline=outline, brief=brief)
+        return narration, target, side.result
+
     job.span, job.message = SPAN_SECOND, "Bản 2/2: đang viết"
     second, why = None, ""
     try:
-        second = generate.run_narration(side, pdir, spec, None, notes, wps=wps, base_locked=base_locked,
-                                        target=target, outline=outline, brief=brief)
+        try:
+            second, target, second_result = write_second(second_spec)
+        except JobError as e:
+            if job.stopped or second_spec["id"] == spec["id"] or e.kind not in {"auth", "config", "real_models_off"}:
+                raise
+            writer_warnings.append(_writer_warning(f"{second_spec['id']}: {e.message}"))
+            writers["second"] = spec["id"]
+            second, target, second_result = write_second(spec)
         if job.stopped:
             return
-        if second is None or side.result["skipped"]:
+        if second is None or second_result["skipped"]:
             second = None
             why = "the second version is not complete"
     except JobError as e:
@@ -334,15 +355,15 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
         log.warning("second narration version failed for %s (%s)", pdir.name, type(e).__name__)
         why = type(e).__name__
     if second is None:
-        warning = _warning("second_version_failed", "The second version of the narration could not be written (%s). The first version was kept; no judge was asked." % why[:300])
+        warnings = [*writer_warnings, _warning("second_version_failed", "The second version of the narration could not be written (%s). The first version was kept; no judge was asked." % why[:300])]
         with script_lock(pdir):
             if job.stopped:
                 return
             _write_record(pdir, record(picked="first", picked_by="second_version_failed", pick=None, labels=None, reasons=[], weak_points_of_pick=[],
-                                       judge=None, winner_rev=rev_first, alt_rev=None, numbers=None, issues=[warning]))
+                                       judge=None, winner_rev=rev_first, alt_rev=None, numbers=None, issues=warnings))
         job.span, job.message = None, ""
         job.result = {**first_result, "versions": 2, "picked": "first", "picked_by": "second_version_failed", "judge_reasons": [],
-                      "issues": [*first_result.get("issues", []), warning]}
+                      "writers": writers, "issues": [*first_result.get("issues", []), *warnings]}
         return
 
     # ---- the numbers, the rules, the judge
@@ -355,7 +376,7 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
     verdict = decide(job, judge, outline, docs, nums, labels, root=prompt_root)
     if job.stopped:
         return
-    picked, warnings = verdict["picked"], list(verdict["warnings"])
+    picked, warnings = verdict["picked"], [*writer_warnings, *verdict["warnings"]]
 
     # ---- the winner through the project's store, the other one beside it
     with script_lock(pdir):
@@ -394,11 +415,11 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
                                    reasons=verdict["reasons"], weak_points_of_pick=verdict["weak_points_of_pick"], judge=verdict["judge"],
                                    winner_rev=rev, alt_rev=alt_rev, numbers={back[which]: {**nums[which], "written": which} for which in ORDER},
                                    issues=warnings))
-    winner_result = dict(side.result) if stored == "second" else first_result
+    winner_result = second_result if stored == "second" else first_result
     judge_said = verdict["judge"] or {}
     job.span, job.message = None, ""
     job.result = {**winner_result, "rev": rev, "versions": 2, "picked": stored, "picked_by": verdict["picked_by"] if stored == picked else "owner_edit",
-                  "labels": labels, "judge_reasons": judge_said.get("reasons", []), "pick_reasons": verdict["reasons"],
+                  "labels": labels, "writers": writers, "judge_reasons": judge_said.get("reasons", []), "pick_reasons": verdict["reasons"],
                   "weak_points_of_pick": verdict["weak_points_of_pick"], "alt_rev": alt_rev,
                   "issues": [*winner_result.get("issues", []), *warnings]}
 
@@ -414,7 +435,7 @@ def load_record(pdir: Path) -> dict | None:
 
 
 def stored_issues(pdir: Path) -> list[dict]:
-    """The warnings a two-version job left on the narration (`judge_failed`, `second_version_failed`, `judge_pick_not_stored`)."""
+    """The warnings a two-version job left on the narration."""
     rec = load_record(pdir)
     out = []
     for i in (rec or {}).get("issues") or []:
@@ -438,7 +459,7 @@ def load_alt(pdir: Path) -> Narration | None:
 
 def summary(pdir: Path, rev: str | None = None) -> dict | None:
     """The `versions` field of GET .../narration: None when no two-version job made this narration, else
-    {judged, picked, picked_by, pick_reasons, weak_points_of_pick, alt_rev, labels, judge_model, at, current}.
+    {judged, picked, picked_by, pick_reasons, weak_points_of_pick, alt_rev, labels, judge_model, writers, at, current}.
     `judged`: two versions were compared and one was picked (false when the second version could not be written).
     `current`: the narration is still the revision the job stored."""
     rec = load_record(pdir)
@@ -448,4 +469,5 @@ def summary(pdir: Path, rev: str | None = None) -> dict | None:
     return {"judged": rec.get("picked_by") != "second_version_failed" and rec.get("alt_rev") is not None,
             "picked": rec.get("picked"), "picked_by": rec.get("picked_by"), "pick_reasons": strings(rec.get("reasons")),
             "weak_points_of_pick": strings(rec.get("weak_points_of_pick")), "alt_rev": rec.get("alt_rev"), "labels": rec.get("labels"),
-            "judge_model": rec.get("judge_model"), "at": rec.get("at"), "current": rev is not None and rec.get("winner_rev") == rev}
+            "judge_model": rec.get("judge_model"), "writers": rec.get("writers"), "at": rec.get("at"),
+            "current": rev is not None and rec.get("winner_rev") == rev}

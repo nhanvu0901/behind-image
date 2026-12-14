@@ -82,8 +82,8 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
           outline_rev      the outline's revision now; `approved_outline_rev` the one the approval was given against.
           chapter_diff     {not_in_outline: [ids], missing_in_narration: [ids], empty_in_narration: [ids], order: bool}: the differences that refuse an approval.
           versions         brief 7: null unless a two-version job made this narration; else {judged, picked: "first" | "second" (writing order), picked_by,
-                           pick_reasons, weak_points_of_pick, alt_rev, labels, judge_model, at, current} (`bti.script.versions.summary`). The job's warnings
-                           (`judge_failed`, `second_version_failed`, `judge_pick_not_stored`) are among `issues`; the version that was not picked is
+                           pick_reasons, weak_points_of_pick, alt_rev, labels, judge_model, writers, at, current} (`bti.script.versions.summary`). The job's warnings
+                           are among `issues`. The alternative is at
                            GET .../narration/alt."""
         o = store.load_outline(d)
         if n is None:
@@ -379,11 +379,23 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         base_locked = sorted(b.id for c in n.chapters for b in c.beats if b.locked) if n else []     # fixed here, not in the thread
         if not chapters and agents_mod.narration_versions(d) == 2:
             # brief 7: the project asks for two versions of a full narration: both are written in this one job, then the judge picks one (bti/script/versions.py).
-            # Writing single chapters again (`chapters`) stays one version. The job gets twice the usual limit and the judge's call on top.
+            # Allow time to restart the second draft with the primary writer if a separate writer loses access during the job.
             judge = judge_for(d, body)
+            second_spec = None
+            second_writer_problem = None
+            if agents_mod.narration_second_writer(d):
+                writer = agents_mod.model_for_project(d, "script_second")
+                try:
+                    second_spec = model_for(writer.model)
+                except ApiError as e:
+                    if e.status not in (404, 409):
+                        raise
+                    second_writer_problem = f"{writer.label}: {e.detail}"
+            passes = 3 if second_spec and second_spec["id"] != spec["id"] else 2
             started = start_job("narration", pid, spec, lambda job: versions_mod.run_two(job, d, spec, judge, notes, wps=wps, base_locked=base_locked,
-                                                                                         library_root=library_root, outline=o),
-                                res, timeout=jobs.hard_timeout * 2 + float((judge["spec"] or {}).get("timeout") or generate.PER_CALL_TIMEOUT) + 60)
+                                                                                         library_root=library_root, outline=o, second_spec=second_spec,
+                                                                                         second_writer_problem=second_writer_problem),
+                                res, timeout=jobs.hard_timeout * passes + float((judge["spec"] or {}).get("timeout") or generate.PER_CALL_TIMEOUT) + 60)
             return {**started, "versions": 2, "judge": {**judge["agent"], "usable": judge["spec"] is not None}}
         return start_job("narration", pid, spec, lambda job: generate.run_narration(job, d, spec, chapters, notes, wps=wps,
                                                                                      base_locked=base_locked, library_root=library_root), res)

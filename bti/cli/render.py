@@ -182,13 +182,25 @@ def versions_line(st: dict) -> str | None:
     nv = st.get("narration_versions")
     if not isinstance(nv, dict):
         return None
+    writer = nv.get("second_writer") or {}
+    second = ""
+    if "narration_second_writer" in nv:
+        if not nv["narration_second_writer"]:
+            second = "; second writer: off"
+        elif nv.get("value") != 2:
+            second = "; second writer: on (applies to full two-version jobs)"
+        else:
+            label = writer.get("label") or "?"
+            fallback = " (unavailable, primary writer takes over)" if not writer.get("usable") else ""
+            second = f"; second writer: on ({label}){fallback}"
     if nv.get("value") != 2:
-        return "narration versions: 1 (set narration_versions to 2 with PUT /api/projects/<project>/agent to write two and have a judge pick one)"
+        return "narration versions: 1 (set narration_versions to 2 with PUT /api/projects/<project>/agent to write two and have a judge pick one)" + second
     judge = nv.get("judge") or {}
     who = judge.get("label") or "?"
     if not judge.get("usable"):
         who += ", cannot run now: both versions are still written and the first one is kept unless the rules in code decide"
-    return "narration versions: 2 (narration.generate writes two, about twice the time; the judge picks one: %s)" % who
+    timing = "" if nv.get("narration_second_writer") else ", about twice the time"
+    return f"narration versions: 2 (narration.generate writes two{timing}; the judge picks one: {who}){second}"
 
 
 def auto_line(st: dict) -> list[str]:
@@ -344,7 +356,7 @@ def job_end_lines(job: dict) -> list[str]:
     if state == "done":
         res = job.get("result")
         if job.get("kind") == "narration" and isinstance(res, dict) and res.get("versions") == 2:
-            fields = ("versions", "picked", "judge_reasons")
+            fields = ("versions", "picked", "writers", "judge_reasons")
             return ["done: " + compact({k: v for k, v in res.items() if k not in fields}, 400),
                     "  " + compact({k: res[k] for k in fields if k in res}, 400)]
         return ["done" + (": " + compact(res, 400) if res else "")]
