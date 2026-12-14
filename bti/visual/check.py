@@ -136,8 +136,11 @@ def require_valid(doc: dict, timing: dict, picks: dict, **kwargs) -> None:
         reject_issues(issues)
 
 
+NON_BLOCKING = ('review', 'warning')   # a finding to look at, and one the model is told about (wanted_unused) without failing the check
+
+
 def blocking_issues(issues: list[dict]) -> list[dict]:
-    return [issue for issue in issues if issue.get('level') != 'review']
+    return [issue for issue in issues if issue.get('level') not in NON_BLOCKING]
 
 
 def reject_issues(issues: list[dict], *, extra: dict | None = None, agent_error: str | None = None) -> None:
@@ -259,6 +262,9 @@ def run_check(root: Path, *, edit_scope: tuple[dict, list[str]] | None = None) -
                       'sources': sources.read_text(encoding='utf-8') if sources.is_file() else ''}
         if edit_scope is None:
             issues = validate(doc, picks=picks, **validation)
+            # While planning, every want is still open: one that no moment shows would be searched for nothing, so the plan
+            # must use it or drop it (brief 9). After the search it stays a warning (repair, edits, the page).
+            issues = [{k: v for k, v in i.items() if k != 'level'} if i.get('code') == 'wanted_unused' else i for i in issues]
         else:
             from bti.visual.edit import scope_issues, validate_edit
             before, ids = edit_scope
@@ -280,7 +286,8 @@ def print_report(report):
         print(region_info(report['region_changes']))
     for issue in report['issues']:
         code_tag = f" ({issue['code']})" if issue.get('code') else ''
-        print(f"{'REPORT' if issue.get('level') == 'review' else 'ERROR'} {issue['rule']}{code_tag}: {issue['message']}")
+        label = {'review': 'REPORT', 'warning': 'WARNING'}.get(issue.get('level'), 'ERROR')
+        print(f"{label} {issue['rule']}{code_tag}: {issue['message']}")
     print('OK' if report['ok'] else 'Please repair the errors and check again.')
     return 0 if report['ok'] else 1
 

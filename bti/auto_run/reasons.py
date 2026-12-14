@@ -264,6 +264,22 @@ def add_tolerated(result: dict, tolerated: list[dict]) -> dict:
     return result
 
 
+CLIPS_VI = "Clip: {asked} yêu cầu, {found} tìm được, {shown} đưa vào video."
+CLIPS_EN = "clips: {asked} asked, {found} found, {shown} shown."
+
+
+def add_clips(result: dict, counts: dict | None) -> dict:
+    """Beside the counts of pictures, say how many clips the visual script asked for, found and shows (brief 9). A run of a project
+    without a visual script (counts None) is as it was."""
+    if not isinstance(counts, dict) or not all(isinstance(counts.get(k), int) for k in ("asked", "found", "shown")):
+        return result
+    numbers = {k: counts[k] for k in ("asked", "found", "shown")}
+    result["clips"] = numbers
+    result["sentence"] = (str(result.get("sentence") or "").rstrip() + " " + CLIPS_VI.format(**numbers)).strip()
+    result["detail"] = (str(result.get("detail") or "").rstrip() + " " + CLIPS_EN.format(**numbers)).strip()
+    return result
+
+
 def label_of_step(step: str | None) -> str:
     return STEP_LABEL.get(step or "", "") or (step or "")
 

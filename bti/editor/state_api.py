@@ -1630,6 +1630,10 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
         visual = _try(lambda: visual_store.load(d), None)
         if isinstance(visual, dict):
             answer["visual_missing"] = _try(lambda: missing_sentences(visual), [])
+            # brief 9: the clips the plan asked for, found, and the storyboard shows (the end of an automatic run reports them)
+            from bti.script.store import read_object as _read_object
+            from bti.visual.helpers import clip_counts
+            answer["visual_clips"] = _try(lambda: clip_counts(visual, _read_object(d / "storyboard.json", "storyboard")), None)
             if answer["visual_missing"]:
                 picks_step = next((step for step in answer["steps"] if step["step"] == "picks"), None)
                 if picks_step is not None:

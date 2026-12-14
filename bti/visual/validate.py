@@ -10,6 +10,7 @@ from bti import textfold
 from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
+from .helpers import found_clip, unused_wants
 from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
 from .schema import VALIDATOR
 
@@ -248,6 +249,16 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V4", None, f"{w['id']}: choose one existing cast subject.")
         if w["status"] == "found" and (not w["picture"] or (picks is not None and w["picture"] not in assets)):
             issue("V4", None, f"{w['id']}: provide a found picture in the pool or change status.")
+    # A want no moment shows is searched (and paid for) for nothing, and a found clip of it never reaches the video (brief 9).
+    for w in unused_wants(doc):
+        if found_clip(w):
+            message = (f"{w['id']}: the clip found for this want is shown by no moment. Show it on the moment of the line it was asked for: "
+                       f"{{\"want\": \"{w['id']}\", \"else\": <a region or the whole painting>}}.")
+        else:
+            message = (f"{w['id']}: no moment shows this wanted picture. Show it on the moment it is for, "
+                       f"{{\"want\": \"{w['id']}\", \"else\": <a region or the whole painting>}}, or remove it from wanted.")
+        issue("V4", None, message, path="wanted", level="warning", code="wanted_unused",
+              args={"want": w["id"], "kind": w.get("kind"), "status": w.get("status")})
     if picks is not None:
         for member in cast:
             for place in member['shown_by']:
