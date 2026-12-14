@@ -832,3 +832,12 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - Seen on stills by the agent: the opening teaser circles (dog, mirror) and the channel card read well; the mirror close-up comes back many times (camera_repeated_views); the overshoes close view holds about 7 s unchanged.
 - File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v5.mp4` (1.6 GB). Contact sheet: `thumbnails/v5/contact.jpg`.
 - Owner comments: none yet.
+
+## The Arnolfini Portrait v6 (project arnolfini-v6, 2026-12-14)
+
+- What went in: prompts at `7d94f6e` (a thing the eye asks about, or one believed to act for the people of the question, is told; LEFT OUT only for a full chapter or a thing too small to find); script Opus 5.5 High; automatic run started by the owner; all gates `agent:auto`.
+- Narration: 1,728 words; the single lit candle, the saint (Margaret or Martha) and the oranges came back; the gargoyles stayed out ("too small to find").
+- Video: 10:56, `Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v6.mp4`.
+- Title candidates: "A Wedding Day or a Husband's Farewell?", "Signed One Year After His Wife's Death", "This Marriage Portrait Might Be a Memorial".
+- Review leftovers (3): camera_restless at 4:15 and 7:44, picture_mismatch at 10:23.
+- Owner comments: none yet.
