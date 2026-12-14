@@ -51,7 +51,8 @@ def put_visual(pid: str, request: Request, body: dict = Body(...)):
         raise ApiError(409, "timing is required", code="timing_missing")
     picks = read_object(project / "picks.json", "picks")
     issues = validate(document, picks=picks, **project_validation_inputs(project, timing))
-    if any(issue.get("level") != "review" for issue in issues):
+    from .check import blocking_issues
+    if blocking_issues(issues):
         raise ApiError(422, "visual document has issues", code="validation_failed", issues=issues)
     try:
         rev = store.save(project, document, base_rev=body["base_rev"], actor=actor)

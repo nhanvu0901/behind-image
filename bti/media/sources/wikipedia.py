@@ -25,7 +25,7 @@ import re
 import threading
 import time
 from typing import Any, Callable
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import quote, unquote, urlencode, urlparse
 
 from .. import http
 from ..errors import NotFound
@@ -255,6 +255,57 @@ class WikipediaSource:
 
         width, height = dimension("P2049"), dimension("P2048")
         return width / height if width and height else None
+
+    def work_facts(self, item: str) -> dict | None:
+        """What Wikidata says of a work that helps find its picture (two requests): `{"names": its labels and aliases (English first, then the
+        main European languages), "creators": the labels of its creators (P170), "museums": [{"name", "site"}] for the collections that hold it
+        (P195, with the host of each one's official website, P856)}`. None when the item is not a work with a creator."""
+        if not re.fullmatch(r"Q[1-9][0-9]*", item or ""):
+            return None
+        langs = "en|fr|de|it|es|nl|pt"
+        data = self._get("https://www.wikidata.org/w/api.php", {
+            "action": "wbgetentities", "format": "json", "ids": item, "props": "labels|aliases|claims", "languages": langs})
+        ent = (data.get("entities") or {}).get(item) or {}
+        claims = ent.get("claims") or {}
+
+        def targets(prop):
+            out = []
+            for claim in claims.get(prop) or []:
+                if claim.get("rank") == "deprecated":
+                    continue
+                value = ((claim.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+                qid = value.get("id") if isinstance(value, dict) else None
+                if isinstance(qid, str) and re.fullmatch(r"Q[1-9][0-9]*", qid) and qid not in out:
+                    out.append(qid)
+            return out
+
+        creators, museums = targets("P170"), targets("P195")[:3]
+        if not creators:
+            return None
+        names: list[str] = []
+        for lang in langs.split("|"):
+            label = ((ent.get("labels") or {}).get(lang) or {}).get("value")
+            for value in [label] + [a.get("value") for a in (ent.get("aliases") or {}).get(lang) or [] if isinstance(a, dict)]:
+                if isinstance(value, str) and value.strip() and value.strip() not in names:
+                    names.append(value.strip())
+        more = self._get("https://www.wikidata.org/w/api.php", {
+            "action": "wbgetentities", "format": "json", "ids": "|".join((creators[:3] + museums)), "props": "labels|claims",
+            "languages": "en"})
+        ents = more.get("entities") or {}
+
+        def label_of(qid):
+            return (((ents.get(qid) or {}).get("labels") or {}).get("en") or {}).get("value") or ""
+
+        def site_of(qid):
+            for claim in ((ents.get(qid) or {}).get("claims") or {}).get("P856") or []:
+                value = ((claim.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+                if isinstance(value, str) and value.lower().startswith(("https://", "http://")):
+                    host = (urlparse(value).hostname or "").lower()
+                    return host[4:] if host.startswith("www.") else host
+            return ""
+
+        return {"names": names[:20], "creators": [c for c in map(label_of, creators[:3]) if c],
+                "museums": [{"name": label_of(q), "site": site_of(q)} for q in museums if label_of(q) or site_of(q)]}
 
     def page_pictures(self, title: str, lang: str | None = None, limit: int = 12) -> list[dict]:
         """The pictures of ONE named article (a Wikipedia address found by a web search): its lead image first, then the article's own pictures."""

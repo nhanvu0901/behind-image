@@ -134,7 +134,8 @@ def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sour
             if original and moment.get('show') == original[1]:
                 moment['show'] = original[0]
         picks, _ = captioned_picks(visual, picks)
-        issues.extend(check.validate(visual, timing, picks, facts=facts, sources=sources))
+        visual, found = keep_found_clips(before, visual, lambda doc: check.validate(doc, timing, picks, facts=facts, sources=sources))
+        issues.extend(found)
     except check.RegionErrors as exc:
         issues.extend(exc.issues)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
@@ -177,3 +178,27 @@ def cannot_fix(root: Path) -> list[dict] | None:
     except (OSError, ValueError, KeyError):
         pass
     return None
+
+
+def keep_found_clips(before: dict, after: dict, validate) -> tuple[dict, list[dict]]:
+    """A FOUND clip that a model pass dropped goes back on its line (brief 9), unless that makes the script less valid.
+
+    `validate(doc)` returns the issues of a script. Returns the script to keep and its issues; each clip put back adds a
+    `clip_restored` finding (level review), each one that could not be put back keeps its `wanted_unused` warning."""
+    from bti.visual.helpers import restore_found_clips
+
+    restored = copy.deepcopy(after)
+    notes = restore_found_clips(before, restored)
+    if not any(note['action'] != 'not_placed' for note in notes):
+        return after, validate(after)
+    without, with_clips = validate(after), validate(restored)
+    if len(check.blocking_issues(with_clips)) > len(check.blocking_issues(without)):
+        return after, without
+    for note in notes:
+        if note['action'] == 'not_placed':
+            continue
+        marks = f"; {note['dropped_marks']} mark(s) on the painting taken off that moment" if note['dropped_marks'] else ''
+        with_clips.append({'rule': 'V4', 'moment': note['moment'], 'level': 'review', 'code': 'clip_restored',
+                           'message': f"{note['moment']}: the found clip {note['want']} was put back on this moment{marks}.",
+                           'args': {'want': note['want'], 'action': note['action']}})
+    return restored, with_clips

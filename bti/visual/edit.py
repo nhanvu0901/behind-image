@@ -105,7 +105,7 @@ def validate_edit(before, after, ids, *, input_picks, picks, **validation):
     scoped = []
     for issue in issues:
         affected = issue.get('moments') or [issue.get('moment')]
-        if set(affected) <= untouched and issue.get('level') != 'review' and issue['rule'] != 'shape':
+        if set(affected) <= untouched and issue.get('level') not in check.NON_BLOCKING and issue['rule'] != 'shape':
             if identity(issue) in inherited:
                 issue = {**issue, 'level': 'review', 'outside_scope': True}
             else:
@@ -328,7 +328,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     def invoke(root, checker, label):
         def problems():
             report = checker(root)
-            return '\n'.join(i['message'] for i in report['issues'] if i.get('level') != 'review') or None
+            return '\n'.join(i['message'] for i in check.blocking_issues(report['issues'])) or None
         try:
             outcome = session.run_session(root, model=model, project_dir=pdir, ctx=ctx, label=label,
                                           limits=limits, check_fn=problems, python=seams.get('python'),
@@ -456,7 +456,14 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
         simulated['assets'][key].setdefault('regions', {})[op['region']] = repair.stored_region(op)
     validation = workspace.project_validation_inputs(
         pdir, timing, evidence={'facts': inp.facts, 'sources': (ws / 'inputs/sources.md').read_text(encoding='utf-8')})
-    issues = validate_edit(before, visual, ids, input_picks=inp.picks, picks=simulated, **validation)
+    def checked(doc):
+        return validate_edit(before, doc, ids, input_picks=inp.picks, picks=simulated, **validation)
+
+    if allow_wanted:
+        issues = checked(visual)
+    else:
+        # The review pass may not drop a found clip with the view it rewrites (brief 9); the owner's own edit may.
+        visual, issues = repair.keep_found_clips(before, visual, checked)
     if check.blocking_issues(issues):
         check.reject_issues(issues)
     operations = projection.operations(projection.project(visual, timing, key))

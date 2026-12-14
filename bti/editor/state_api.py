@@ -182,8 +182,14 @@ SPECS: list[Spec] = [
          when="Once the picks step is open. Always ready; the body searches the painting's title when the project knows it."),
     Spec("picks.main_auto", "picks", "Tự chọn ảnh tranh chính", "POST", P + "/picks/main-auto", long_job=True, follow=LONGJOBS,
          when="Once the picks step is open and no picks or agent job runs. Advances while the main painting is missing, before visual.plan. "
-              "Searches Commons and Wikipedia's lead images for the whole painting, then imports the best match in one logged batch. "
-              "Free, without a model. If no suitable image is found, choose the main painting on the page and run again."),
+              "Searches Commons and Wikipedia's lead images for the whole painting, then the other names Wikidata and the books give the work and Commons "
+              "with the artist and the holding museum; while the owner's web-search switch is on, at most 4 web searches (museum and reference sites first). "
+              "Imports the best match in one logged batch. Without a model. If no suitable image is found, the error lists the names, the searches and why "
+              "the nearest pictures failed: set the main painting with picks.main_set or on the page, and run again."),
+    Spec("picks.main_set", "picks", "Đặt ảnh tranh chính", "POST", P + "/picks/main-set",
+         when="Once the picks step is open and no picks or agent job runs. The caller supplies `file`: a Wikimedia Commons file name (File:….jpg), its page or its "
+              "address on upload.wikimedia.org (`fill`). Imports it and makes it the main painting in one logged batch (an existing main painting is replaced; "
+              "its picture stays in the picks). Use it when picks.main_auto found nothing and the right file is known."),
     Spec("picks.import", "picks", "Nhập hình", "POST", P + "/picks/import",
          when="Once the picks step is open. The caller supplies a source and source_id from a search (`fill`)."),
     Spec("picks.import_book_image", "picks", "Nhập hình từ sách", "POST", P + "/picks/import-book-image",
@@ -957,6 +963,12 @@ def b_picks_main_auto(c: Ctx):
     return E(needs, {"actor": "human"}, advances=not c.picks_main)
 
 
+def b_picks_main_set(c: Ctx):
+    if not _picks_open(c):
+        return None
+    return E(["no_running_job"] if c.agent_busy("picks") else [], fill=["file"], template={"file": None, "actor": "human"})
+
+
 def b_picks_import(c: Ctx):
     return E(fill=["source", "source_id"], template={"source": None, "source_id": None, "as_main": False}) if _picks_open(c) else None
 
@@ -1330,6 +1342,21 @@ def b_export_accept_leftovers(c: Ctx):
 RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit"})
 
 
+def main_auto_cost(spec: Spec) -> dict | None:
+    """picks.main_auto is free (Wikimedia, no model) unless the owner's web-search switch is on: then it may make a few paid web searches."""
+    if spec.id != "picks.main_auto":
+        return None
+    from bti.picks import main_auto, websettings
+    try:
+        on = websettings.for_run()
+    except Exception:       # noqa: BLE001 - a damaged settings file never breaks the state answer
+        return None
+    if not on["on"]:
+        return None
+    n = min(main_auto.WEB_MAX, on["max"])
+    return {"kind": "machine_time", "about": "free Wikimedia sources first, then up to %d web searches (You.com) only if they find nothing" % n}
+
+
 def cost_about(spec: Spec, c: Ctx | None = None) -> str:
     """Describe the action's cost and any web searches the owner's switch permits."""
     about = spec.cost[1]
@@ -1474,7 +1501,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "outline.generate": b_outline_generate, "outline.import": b_outline_import, "outline.approve": b_outline_approve,
     "narration.generate": b_narration_generate, "narration.import": b_narration_import, "narration.ops": b_narration_ops,
     "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "title.choose": b_title_choose, "voice.generate": b_voice_generate,
-    "picks.main_auto": b_picks_main_auto, "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
+    "picks.main_auto": b_picks_main_auto, "picks.main_set": b_picks_main_set, "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
     "picks.import_clip": b_picks_import_clip, "picks.suggest": b_picks_suggest, "picks.put": b_picks_put,
     "visual.resolve_maps": b_visual_resolve_maps,
     "visual.plan": b_visual_plan,  # planner
@@ -1510,7 +1537,8 @@ def _action(spec: Spec, e: dict, c: Ctx, job: dict | None = None) -> dict:
     out = {"id": spec.id, "step": e.get("step") or spec.step, "label": _label(spec, c), "method": spec.method, "path": path, "body": e["body"],
            "ready": not needs, "needs": needs, "gate": spec.gate, "auto_ok": _auto_ok(spec, c), "long_job": spec.long_job,
            "uses_model": spec.role is not None, "agent": c.agent(spec.role) if spec.role else None,
-           "cost": ({"kind": spec.cost[0], "about": cost_about(spec, c)} if spec.cost else None) if spec.id != "auto.run" else e.get("run_cost"),      # c6auto: the run's own cost
+           "cost": (({"kind": spec.cost[0], "about": cost_about(spec, c)} if spec.cost else main_auto_cost(spec)) if spec.id != "auto.run"
+                    else e.get("run_cost")),      # c6auto: the run's own cost
            "advances": bool(e["advances"]) and not needs and spec.id != "auto.run"}
     if spec.id == GATE_ACTION["leftovers"]:
         out["manual_ok"] = auto_mod.gate_allowed(c.auto, "leftovers", manual=True)
@@ -1633,6 +1661,10 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
         visual = _try(lambda: visual_store.load(d), None)
         if isinstance(visual, dict):
             answer["visual_missing"] = _try(lambda: missing_sentences(visual), [])
+            # brief 9: the clips the plan asked for, found, and the storyboard shows (the end of an automatic run reports them)
+            from bti.script.store import read_object as _read_object
+            from bti.visual.helpers import clip_counts
+            answer["visual_clips"] = _try(lambda: clip_counts(visual, _read_object(d / "storyboard.json", "storyboard")), None)
             if answer["visual_missing"]:
                 picks_step = next((step for step in answer["steps"] if step["step"] == "picks"), None)
                 if picks_step is not None:

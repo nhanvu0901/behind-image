@@ -91,6 +91,7 @@ class Run:
         self.card_tried = False                                   # worker endcard: the ending card is taken at most once by a run, and it never stops it
         self.card_warning: str | None = None                      # ... why the run went on without a card (the code of the failure), None when it did not
         self.publishing_title: dict = {}
+        self.visual_clips: dict | None = None                     # brief 9: clips asked, found and shown, from the last look at the state
         self.done_steps = 0
         self.of = len(reasons.STEPS)
         self.t0 = clock()
@@ -152,6 +153,7 @@ class Run:
                     continue
                 st = self._state()
                 self.publishing_title = st.get("title") or {}
+                self.visual_clips = st.get("visual_clips") if isinstance(st.get("visual_clips"), dict) else self.visual_clips
                 self._note(st)
                 stop, action = self._decide(st)
                 if stop is not None:
@@ -560,6 +562,7 @@ class Run:
         if self.card_warning:                                     # worker endcard
             result.setdefault("warnings", []).append({"code": "ending_card_none", "detail": "Không làm được thẻ kết (%s); dàn ý được lập không có thẻ kết." % self.card_warning})
             result["sentence"] = str(result.get("sentence") or "").rstrip() + " Không làm được thẻ kết; dàn ý được lập không có thẻ kết."
+        reasons.add_clips(result, self.visual_clips)
         if suggestions := self.publishing_title.get("suggestions"):
             result["title_suggestions"] = suggestions
         if chosen := self.publishing_title.get("youtube_title"):

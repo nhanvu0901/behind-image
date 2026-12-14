@@ -8,8 +8,8 @@ import pytest
 from state_helpers import DEMO_SRC, PID, STAGES, action, approve_replacement_outline, build, ids, make_book_project, route_ok, wait_job
 
 SCRIPT_REDO = ["outline.generate", "outline.import", "narration.generate", "narration.import", "narration.ops"]
-PICKS_OPEN = ["picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.edit", "picks.ops"]
-PICKS_OPEN_MAIN = ["picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.auto", "picks.edit", "picks.ops"]    # c3picks: with a main painting the agent's choice of pictures is ready too, before the request box
+PICKS_OPEN = ["picks.search", "picks.main_set", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.edit", "picks.ops"]
+PICKS_OPEN_MAIN = ["picks.search", "picks.main_set", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.auto", "picks.edit", "picks.ops"]    # c3picks: with a main painting the agent's choice of pictures is ready too, before the request box
 EDIT_OPEN = ["draft.start", "storyboard.validate", "storyboard.preview", "storyboard.put", "storyboard.ops", "draft.edit", "identity.set"]
 EDIT_OPEN_NO_DRAFT = EDIT_OPEN[1:]       # titlestep: with no title written and an agent that could write it, `draft.start` waits (need `title_done`) and comes last, after the other gated calls
 
@@ -516,7 +516,7 @@ def test_the_exact_visual_action_ids_at_each_stage(at, stage, monkeypatch):
     if stage in {"picks_approved", "proposal_waiting", "drafted", "storyboard_approved", "exported"}:
         (c.root / pid / "visual.json").write_text('{"wanted": [], "moments": []}', encoding="utf-8")
     rows = ids(c.get(f"/api/projects/{pid}/state").json())
-    picks = ["picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put"]
+    picks = ["picks.search", "picks.main_set", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put"]
     edit = ["storyboard.validate", "storyboard.preview", "storyboard.put", "storyboard.ops", "identity.set"]
     late = ["pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *picks, "visual.plan", "picks.ops", *edit, "music.set"]
     expected = {
