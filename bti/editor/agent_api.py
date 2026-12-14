@@ -4,10 +4,13 @@ own `pdir`, so that an unknown or deleted project is the same 404 as everywhere)
     GET /api/agents                      -> {agents: [{id, label, model, available, reason, reason_code}], default, machine_default, agent_all_steps, warnings}
                                             `available` comes from what the app already caches (`agy models`, the Claude Code check); the route
                                             never calls a model. `?refresh=1` asks those two checks again.
-    GET /api/projects/{pid}/agent        -> {rev, agent, steps, effective: {step: {id, label, model, source}}, warnings}
-    PUT /api/projects/{pid}/agent        {agent?, steps?, base_rev}  -> the same answer. A key present with null clears that choice (`steps: null`
-                                            clears every step choice); a key left out stays. 409 `stale` for an old `base_rev` (with the current
-                                            `rev`), 422 `unknown_agent` / `unknown_step` / `invalid_payload`.
+    GET /api/projects/{pid}/agent        -> {rev, agent, steps, narration_versions, narration_second_writer, effective, warnings}
+    PUT /api/projects/{pid}/agent        {agent?, steps?, narration_versions?, narration_second_writer?, base_rev} -> the same answer. Null clears an agent or step choice
+                                            (`steps: null` clears every step choice). An omitted field stays. `narration_versions` (brief 7)
+                                            is 1 or 2: with 2, `narration.generate` writes two full narrations and the step `narration_judge`
+                                            picks one. With `narration_second_writer: true`, `script_second` writes the second draft.
+                                            409 `stale` for an old `base_rev` (with the current `rev`), 422 `unknown_agent` /
+                                            `unknown_step` / `invalid_payload`.
 The machine's default agent is `PUT /api/settings/agent` (settings_api.py). Whatever the page chooses is read by every model call of steps 2
 to 5 through `bti.agents.model_for_project`; no route here starts a model.
 """
@@ -45,7 +48,8 @@ def make_router(*, pdir: Callable[[str], Path]) -> APIRouter:
         if not isinstance(body, dict):
             raise ApiError(422, "body must be an object", code="invalid_payload")
         try:
-            return AG.update_project(d, {k: body[k] for k in ("agent", "steps") if k in body}, body.get("base_rev"))
+            fields = ("agent", "steps", "narration_versions", "narration_second_writer")
+            return AG.update_project(d, {k: body[k] for k in fields if k in body}, body.get("base_rev"))
         except AG.AgentError as e:
             raise agent_error(e)
 

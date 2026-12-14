@@ -71,11 +71,14 @@ def test_the_tracked_file_is_the_contract():
                                                            ("hydrogen", "Gemini 4 Hydrogen XHigh", "agy:gemini-4-hydrogen-xhigh"),   # owner 12-03: the Orchestrators left Antigravity
                                                            ("sonnet", "Sonnet 5.5 High", "claude:claude-sonnet-5-5@high"),      # worker endcard
                                                            ("neonhigh", "Gemini 4 Neon High", "agy:gemini-4-neon-high"),       # owner 12-06: the video viewer
-                                                           ("solmed", "GPT-6.2-Sol Medium", CODEX_MODEL)]                      # brief 4.5: a choice through Codex; no default points at it
+                                                           ("solmed", "GPT-6.2-Sol Medium", CODEX_MODEL),
+                                                           ("opuslow", "Opus 5.5 Low", "claude:claude-opus-5-5@low")]
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
                                                         "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
-                                                        "ending_card": ["ending_card"]}                                                    # worker endcard
-    assert c.step_defaults == (("ending_card", "sonnet"), ("review", "neonhigh")) and c.step_default("ending_card") == "sonnet" and c.step_default("script") is None
+                                                        "ending_card": ["ending_card"], "narration_judge": ["narration_judge"],
+                                                        "script_second": ["script_second"]}
+    assert dict(c.step_defaults) == {"ending_card": "sonnet", "review": "neonhigh", "narration_judge": "opuslow", "script_second": "solmed"}
+    assert c.step_default("ending_card") == "sonnet" and c.step_default("script") is None
     assert c.step_default("review") == "neonhigh"
     assert c.step_of("edit.deep") == "storyboard" and c.step_of("review") == "review" and c.step_of("library.restore") is None
 
@@ -392,11 +395,12 @@ def test_the_codex_check_is_cached_and_does_not_touch_the_other_agents(tmp_path,
     assert AG.model_availability("codex:broken")["reason_code"] == "unknown_model"              # a malformed id is not the family's
 
 
-def test_no_default_points_at_the_codex_choice(proj):
+def test_only_the_optional_second_writer_defaults_to_the_codex_choice(proj):
     c = AG.load_choices()
-    assert c.default != "solmed" and "solmed" not in dict(c.step_defaults).values()
+    assert c.default != "solmed"
+    assert {step for step, choice in c.step_defaults if choice == "solmed"} == {"script_second"}
     assert all(not str(S.model_for(r)).startswith("codex:") for r in S.ROLES)
-    assert all(not AG.model_for_project(proj, r).model.startswith("codex:") for r in S.ROLES)
+    assert {r for r in S.ROLES if AG.model_for_project(proj, r).model == CODEX_MODEL} == {"script_second"}
 
 
 def test_choosing_the_codex_agent_for_a_project_gives_every_step_its_model(proj, tmp_path, monkeypatch):
@@ -515,3 +519,46 @@ def test_project_choices_win_with_agent_all_steps_enabled(proj, settings_file):
     resolved = AG.model_for_project(proj, "ending_card")
     assert (resolved.agent_id, resolved.source) == ("gemini", "project")
     assert AG.model_for_project(proj, "ending_card", OPUS_MODEL).source == "request"
+
+
+def test_narration_versions_and_judge_use_the_project_agent_document(proj):
+    initial = AG.project_view(proj)
+    assert initial["narration_versions"] == 1
+    assert initial["effective"]["narration_judge"]["model"] == "claude:claude-opus-5-5@low"
+
+    for invalid in (None, True, False, 0, 3, 1.0, 2.0, "2", [], {}):
+        with pytest.raises(AG.AgentError) as exc:
+            AG.update_project(proj, {"narration_versions": invalid}, initial["rev"])
+        assert exc.value.code == "invalid_payload"
+    assert not (proj / "agent.json").exists()
+
+    two = AG.update_project(proj, {"narration_versions": 2, "steps": {"narration_judge": "opuslow"}}, initial["rev"])
+    assert two["narration_versions"] == AG.narration_versions(proj) == 2
+    assert two["effective"]["narration_judge"]["source"] == "step"
+    changed = AG.update_project(proj, {"steps": {"narration_judge": "opus"}}, two["rev"])
+    assert changed["narration_versions"] == 2
+    assert changed["effective"]["narration_judge"]["model"] == OPUS_MODEL
+    one = AG.update_project(proj, {"narration_versions": 1}, changed["rev"])
+    assert one["narration_versions"] == AG.narration_versions(proj) == 1
+    assert "narration_versions" not in json.loads((proj / "agent.json").read_text())
+
+
+def test_second_narration_writer_is_an_opt_in_project_setting(proj):
+    initial = AG.project_view(proj)
+    assert initial["narration_second_writer"] is False
+    assert initial["effective"]["script_second"]["model"] == CODEX_MODEL
+    for invalid in (None, 1, 0, "true", [], {}):
+        with pytest.raises(AG.AgentError) as exc:
+            AG.update_project(proj, {"narration_second_writer": invalid}, initial["rev"])
+        assert exc.value.code == "invalid_payload"
+    assert not (proj / "agent.json").exists()
+
+    enabled = AG.update_project(proj, {"narration_second_writer": True, "steps": {"script_second": "opus"}}, initial["rev"])
+    assert AG.narration_second_writer(proj) is True
+    assert enabled["effective"]["script_second"]["model"] == OPUS_MODEL
+    assert enabled["effective"]["script_second"]["source"] == "step"
+    two = AG.update_project(proj, {"narration_versions": 2}, enabled["rev"])
+    assert two["narration_second_writer"] is True
+    disabled = AG.update_project(proj, {"narration_second_writer": False}, two["rev"])
+    assert disabled["narration_second_writer"] is False and AG.narration_second_writer(proj) is False
+    assert "narration_second_writer" not in json.loads((proj / "agent.json").read_text())

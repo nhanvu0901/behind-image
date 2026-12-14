@@ -177,6 +177,32 @@ def card_line(st: dict) -> str | None:
     return "ending card: none yet (made by itself for a new project; ending_card.generate makes it, the outline job makes it first)"
 
 
+def versions_line(st: dict) -> str | None:
+    """Brief 7: how many narrations `narration.generate` writes for the project (None for an app of an earlier version or an imported video)."""
+    nv = st.get("narration_versions")
+    if not isinstance(nv, dict):
+        return None
+    writer = nv.get("second_writer") or {}
+    second = ""
+    if "narration_second_writer" in nv:
+        if not nv["narration_second_writer"]:
+            second = "; second writer: off"
+        elif nv.get("value") != 2:
+            second = "; second writer: on (applies to full two-version jobs)"
+        else:
+            label = writer.get("label") or "?"
+            fallback = " (unavailable, primary writer takes over)" if not writer.get("usable") else ""
+            second = f"; second writer: on ({label}){fallback}"
+    if nv.get("value") != 2:
+        return "narration versions: 1 (set narration_versions to 2 with PUT /api/projects/<project>/agent to write two and have a judge pick one)" + second
+    judge = nv.get("judge") or {}
+    who = judge.get("label") or "?"
+    if not judge.get("usable"):
+        who += ", cannot run now: both versions are still written and the first one is kept unless the rules in code decide"
+    timing = "" if nv.get("narration_second_writer") else ", about twice the time"
+    return f"narration versions: 2 (narration.generate writes two{timing}; the judge picks one: {who}){second}"
+
+
 def auto_line(st: dict) -> list[str]:
     auto = st.get("auto") or {}
     if not auto.get("enabled"):
@@ -203,6 +229,9 @@ def status_text(st: dict) -> list[str]:
     cl = card_line(st)                                  # worker endcard
     if cl:
         out.append(cl)
+    vl = versions_line(st)                              # brief 7
+    if vl:
+        out.append(vl)
     audit = st.get("screen_audit")
     if isinstance(audit, dict):
         out.append("Chưa đối chiếu được màn hình" if audit.get("error") else "Lời đối chiếu màn hình: %d chỗ cần xem" % len(audit.get("items") or []))
@@ -326,6 +355,10 @@ def job_end_lines(job: dict) -> list[str]:
     state = job.get("state")
     if state == "done":
         res = job.get("result")
+        if job.get("kind") == "narration" and isinstance(res, dict) and res.get("versions") == 2:
+            fields = ("versions", "picked", "writers", "judge_reasons")
+            return ["done: " + compact({k: v for k, v in res.items() if k not in fields}, 400),
+                    "  " + compact({k: res[k] for k in fields if k in res}, 400)]
         return ["done" + (": " + compact(res, 400) if res else "")]
     out = ["%s" % state]
     err = job.get("error")

@@ -1303,3 +1303,11 @@ Object.assign(STAGE_CODES.export, {
   main_repeats: 'Nhạc nền chính đã dùng gần đây. Hãy chọn bản thu khác.',
   recording_over_half: 'Một bản thu chiếm quá nửa video. Hãy rút ngắn hoặc đổi bớt nhạc.',
 });
+
+// brief 7: two narrations per run (bti/script/versions.py): the three warnings a two-version job can leave on the narration
+Object.assign(BUILD, {
+  judge_failed: () => 'Đã viết hai bản lời dẫn. Bước chấm chọn không cho kết quả. Bản còn lại vẫn được lưu bên cạnh.',
+  second_version_failed: () => 'Bản lời dẫn thứ hai không viết được, nên bản thứ nhất được giữ và không có bước chấm chọn.',
+  second_writer_unavailable: () => 'Agent riêng cho bản thứ hai chưa dùng được. Agent chính đảm nhận bản thứ hai.',
+  judge_pick_not_stored: () => 'Bản thứ hai được chọn, nhưng lời dẫn đã được sửa hoặc duyệt trong lúc đó, nên bản của bạn được giữ. Bản được chọn vẫn được lưu bên cạnh.',
+});

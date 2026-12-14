@@ -717,6 +717,24 @@ def save_narration(pdir: Path, n: Narration, base_rev: str | None = None, *, bac
         return rev
 
 
+# brief 7: a narration.generate that wrote two versions keeps the one that was not picked and the judge's record beside narration.json
+NARRATION_ALT_FILE = "narration_alt.json"                    # the version that was not picked (same schema as narration.json)
+NARRATION_ALT_READER_FILE = "narration_alt.reader.json"      # its first-time viewer read (same shape as narration.reader.json)
+NARRATION_JUDGE_FILE = "narration_judge.json"                # the pick, the A/B mapping, the reasons, both versions' numbers, the judge model, the time
+VERSION_FILES = (NARRATION_ALT_FILE, NARRATION_ALT_READER_FILE, NARRATION_JUDGE_FILE)
+
+
+def clear_versions(pdir: Path) -> None:
+    """Remove what an earlier two-version job left beside the narration (bti/script/versions.py): they describe a narration that is being
+    replaced as a whole (a new full narration.generate, a full paste). Best effort: a file that cannot be removed never fails the caller."""
+    with script_lock(pdir):
+        for name in VERSION_FILES:
+            try:
+                (script_dir(pdir) / name).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def disk_rev(path: Path, kind: str = "narration") -> str | None:
     cls = Outline if kind == "outline" else Narration
     return cls.from_dict(_load(path)).rev() if path.is_file() else None

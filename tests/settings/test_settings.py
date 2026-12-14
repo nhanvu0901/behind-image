@@ -32,7 +32,8 @@ def client(clean_settings, tmp_path):
     return TestClient(app)
 
 
-TRACKED = {"ending_card": "claude:claude-sonnet-5-5@high"}      # worker endcard: the ending card's own default in config/agents.json (Sonnet 5.5 High)
+TRACKED = {"ending_card": "claude:claude-sonnet-5-5@high", "narration_judge": "claude:claude-opus-5-5@low",
+           "script_second": "codex:gpt-6.2-sol@medium"}
 
 
 def test_model_for_defaults(clean_settings):
@@ -55,7 +56,7 @@ def test_get_settings_api(client):
     assert "roles" in data
     assert "models" in data
     roles = {r["role"]: r for r in data["roles"]}
-    assert len(roles) == 10         # reviewmodel: review is the ninth role; worker endcard: the ending card is the tenth
+    assert set(roles) == set(ROLES)
     for r in ROLES:
         assert r in roles
         assert roles[r]["label"] == ROLE_LABELS[r]

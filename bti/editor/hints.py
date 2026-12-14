@@ -122,6 +122,7 @@ HINTS: dict[str, dict] = {
     "outline_not_approved": _t("after_fix", "Approve the outline: POST /api/projects/{pid}/outline/approve with {\"rev\": <outline rev>}."),
     "outline_stale": _t("after_fix", "The outline changed after it was approved: approve it again (POST /api/projects/{pid}/outline/approve)."),
     "no_outline": _t("after_fix", "There is no outline: make it with POST /api/projects/{pid}/outline/generate or /outline/import."),
+    "no_alt_narration": _t("after_fix", "There is no alternative narration: set narration_versions to 2 via PUT /api/projects/{pid}/agent and run a full narration.generate."),
     "no_narration": _t("after_fix", "There is no narration: write it with POST /api/projects/{pid}/narration/generate or /narration/import."),
     "outline_has_errors": _t("after_fix", "Fix the errors listed in `issues` (PUT /api/projects/{pid}/outline), then approve again."),
     "narration_has_errors": _t("after_fix", "Fix the errors listed in `issues` and `chapter_diff` (PUT /api/projects/{pid}/narration or POST .../narration/ops), then approve again."),

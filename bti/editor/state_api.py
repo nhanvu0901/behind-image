@@ -137,7 +137,12 @@ SPECS: list[Spec] = [
          when="While the outline is not approved. Needs an outline. Advances."),
     Spec("narration.generate", "script", "Viết lời dẫn", "POST", P + "/narration/generate", long_job=True, follow=JOBS, role="script.narration",
          cost=("model", "a few minutes"),
-         when="A project made from a book. Needs the approved outline; refused while beats are locked unless forced; ready unless a model job is running or the agent cannot run. Advances while there is no narration."),
+         when="A project made from a book. Needs the approved outline; refused while beats are locked unless forced; ready unless a model job is running or the agent cannot run. Advances while there is no narration. "
+              "With the project's `narration_versions` at 2 (PUT /api/projects/{pid}/agent; `narration_versions` of this answer) the job writes two whole narrations "
+              "from the same outline, one after the other, and the step `narration_judge` picks one: the job's result then carries `versions`, `picked` and "
+              "`judge_reasons` and `writers`, and the other version is GET .../narration/alt. With `narration_second_writer` on, step `script_second` writes the second draft. "
+              "The primary writer takes over if that agent is unavailable (`second_writer_unavailable`). Writing single chapters again (`chapters`) "
+              "is always one version. A judge that fails or cannot run never fails the job (warning `judge_failed`)."),
     Spec("narration.import", "script", "Dán lời dẫn", "POST", P + "/narration/import",
          when="A project made from a book. Needs an outline; the caller supplies the narration text (`fill`)."),
     Spec("narration.ops", "script", "Sửa lời dẫn", "POST", P + "/narration/ops",
@@ -1325,6 +1330,16 @@ RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "pic
 def cost_about(spec: Spec, c: Ctx | None = None) -> str:
     """Describe the action's cost and any web searches the owner's switch permits."""
     about = spec.cost[1]
+    if spec.id == "narration.generate" and c is not None and _try(lambda: AG.narration_versions(c.d), 1) == 2:
+        if _try(lambda: AG.narration_second_writer(c.d), False):
+            first, second = c.agent("script.narration"), c.agent("script_second")
+            first_label, second_label = first["label"] or "primary writer", second["label"] or "second writer"
+            if second["usable"]:
+                return f"{first_label} writes the first version and {second_label} writes the second, about the sum of their writing times plus one short judge call"
+            return f"{second_label} is unavailable. {first_label} writes both versions, about twice its writing time plus one short judge call"
+        # brief 7: the truth when the project writes two versions: twice the writer's time and one short judge call
+        about = ("two versions are written, so about twice the time of one narration (about 30 minutes on Opus 5.5 High, where one takes about 15), "
+                 "plus one short judge call")
     if spec.id == "visual.plan":
         about += ", plus one model repair turn if the final check needs it"
     # ---- partexport: tell an agent when prior exported parts exist that a small edit only re-renders its changed parts
@@ -1597,6 +1612,12 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
     answer = {"project": pid, "pipeline": c.pipeline, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
               "next_actions": build_actions(c), "jobs": jobs, "problems": problems,
               "auto": auto_mod.public(c.auto), "approvals": _try(lambda: approvals_of(c), {g: None for g in auto_mod.GATES})}      # c5cli
+    if not c.imported:                                               # brief 7: how many narrations narration.generate writes, and who judges when it is two
+        nv = _try(lambda: AG.narration_versions(d), 1)
+        second_writer = _try(lambda: AG.narration_second_writer(d), False)
+        answer["narration_versions"] = {"value": nv, "judge": c.agent("narration_judge") if nv == 2 else None,
+                                        "narration_second_writer": second_writer,
+                                        "second_writer": c.agent("script_second") if nv == 2 and second_writer else None}
     # screenaudit: informational only; never affects readiness or approvals.
     from bti.scorecard.build import load_scorecard
     scorecard = _try(lambda: load_scorecard(d), None)

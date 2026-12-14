@@ -377,3 +377,6 @@ TOLERATED["leftovers"] = frozenset()
 
 # worker cardhold: conversational narration checks are observational warnings.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_bookish", "view_form_repeated"})
+# brief 7: what a two-version narration job says about itself (bti/script/versions.py). None of them is about the text of the narration that was kept:
+# The run goes on and its log keeps the count.
+TOLERATED["narration"] |= frozenset({"judge_failed", "second_version_failed", "judge_pick_not_stored", "second_writer_unavailable"})

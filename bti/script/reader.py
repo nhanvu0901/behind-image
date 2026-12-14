@@ -39,6 +39,9 @@ def _first_object(text: str) -> dict:
     raise ValueError("the reader's answer has no JSON object")
 
 
+first_object = _first_object       # brief 7: the judge of two narrations reads its answer with the same tolerant reader (bti/script/versions.py)
+
+
 def _text(value) -> str:
     return value.strip() if isinstance(value, str) else ""
 
