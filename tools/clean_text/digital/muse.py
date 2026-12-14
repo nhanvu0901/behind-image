@@ -1,4 +1,4 @@
-"""Stage the painting chapters of Muse from its US EPUB (ISBN 9781639361564).
+"""Stage the selected painting chapters of Muse from its US EPUB (ISBN 9781639361564).
 
 Run from the repository root: python -m tools.clean_text.digital.muse path/to/Muse.epub
 The EPUB is opened read-only. All outputs are private library data.
@@ -35,16 +35,12 @@ PAINTINGS = {
     9: ("The Painter", "Marlene Dumas", "1994", "Painting", "Museum of Modern Art, New York"),
     12: ("The Black Dress", "Alex Katz", "1960", "Oil on canvas", "Museum Brandhorst collection, Munich"),
     13: ("Portrait of George Dyer in a Mirror", "Francis Bacon", "1968", "Oil on canvas", "Private collection"),
-    14: ("The Turkish Bath", "Sylvia Sleigh", "1973", "Oil on canvas", "Smart Museum of Art, Chicago"),
-    15: ("Dream Caused by the Flight of a Bee around a Pomegranate a Second before Waking", "Salvador Dalí", "1944",
-         "Oil on panel", "Museo Nacional Thyssen-Bornemisza, Madrid"),
     21: ("Ophelia", "John Everett Millais", "1851–52", "Oil on canvas", "Tate, London"),
     22: ("Rosa Mutabilis", "Sidney Nolan", "1945", "Enamel on board", "Heide Museum of Modern Art, Bulleen"),
     23: ("Lady Ottoline Morrell", "Augustus John", "1919", "Oil painting", None),
     24: ("The Marchesa Casati", "Augustus John", "1919", "Oil painting", "Art Gallery of Ontario"),
     25: ("Christina’s World", "Andrew Wyeth", "1948", "Egg tempera on panel", "Museum of Modern Art, New York"),
     26: ("No Woman, No Cry", "Chris Ofili", "1998", "Mixed-media painting on canvas", "Tate, London"),
-    27: ("Benefits Supervisor Sleeping", "Lucian Freud", "1995", "Oil on canvas", "Private collection"),
     28: ("Start the Riot", "Kim Leutwyler", "2015", "Painting on canvas", None),
     29: ("After Memling’s Portrait of a Man in a Red Hat", "Kehinde Wiley", "2013", "Painted wood panel", None),
 }
@@ -253,6 +249,9 @@ def stage(epub: Path, books_dir: Path, clean_dir: Path) -> None:
                 "by_method": {"script": len(pdf)}, "read_by_model": 0, "known_gaps": [],
             },
         })
+        for page_file in clean_dir.glob("page_[0-9][0-9][0-9][0-9].txt"):
+            if page_file.stem.removeprefix("page_") not in page_meta:
+                page_file.unlink()
 
 
 if __name__ == "__main__":

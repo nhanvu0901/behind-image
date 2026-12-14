@@ -50,12 +50,17 @@ def test_muse_import_keeps_chapter_bounds_text_and_page_previews(tmp_path, monke
     monkeypatch.setattr(config, "PROJECTS_DIR", tmp_path / "projects")
     monkeypatch.setattr(extract, "_DOCS", {})
     make_epub(epub)
+    clean.mkdir(parents=True)
+    stale_page = clean / "page_0060.txt"
+    stale_page.write_text("A page from an earlier selection.", encoding="utf-8")
     muse.stage(epub, books_dir, clean)
 
-    assert catalogue.build(only=[muse.BOOK_ID])["books"] == {muse.BOOK_ID: 20}
+    assert not stale_page.exists()
+    assert catalogue.build(only=[muse.BOOK_ID])["books"] == {muse.BOOK_ID: 17}
     works = catalogue.load_works(muse.BOOK_ID)
     assert [work["n"] for work in works] == list(parse.MUSE_CHAPTERS)
-    assert [work["pdf_pages"] for work in works] == [[n, n + 2] for n in range(1, 61, 3)]
+    assert not {14, 15, 27}.intersection(work["n"] for work in works)
+    assert [work["pdf_pages"] for work in works] == [[n, n + 2] for n in range(1, 52, 3)]
     assert works[0]["title"] == "Juan de Pareja"
     assert works[0]["headline"] == "Muse 1 Chapter Title"
     assert (clean / "page_0002.txt").read_text().endswith("[continues]\n")
@@ -81,7 +86,7 @@ def test_muse_import_keeps_chapter_bounds_text_and_page_previews(tmp_path, monke
     meta = json.loads((clean / "meta.json").read_text())
     assert meta["pages"]["0001"]["preceding_blank_anchors"] == ["page_10"]
     assert meta["chapters"]["1"]["bibliography"] == ["Reference 1"]
-    assert "7" not in meta["chapters"]
+    assert not {"7", "14", "15", "27"}.intersection(meta["chapters"])
 
 
 def test_muse_rejects_bookmark_for_wrong_chapter():

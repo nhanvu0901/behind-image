@@ -472,14 +472,14 @@ def parse_wilson(doc) -> list[dict]:
     return parse_wilson_toc(_toc(doc), len(doc))
 
 
-MUSE_CHAPTERS = (1, 2, 3, 4, 5, 6, 9, 12, 13, 14, 15, 21, 22, 23, 24, 25, 26, 27, 28, 29)
+MUSE_CHAPTERS = (1, 2, 3, 4, 5, 6, 9, 12, 13, 21, 22, 23, 24, 25, 26, 28, 29)
 
 
 def parse_muse(doc) -> list[dict]:
     """The staged PDF has one bookmark group per selected chapter, in EPUB order."""
     toc = _toc(doc)
     if len(toc) != 4 * len(MUSE_CHAPTERS):
-        raise ValueError("Expected the 20 selected Muse chapters")
+        raise ValueError(f"Expected the {len(MUSE_CHAPTERS)} selected Muse chapters")
     works = []
     for index, chapter in enumerate(MUSE_CHAPTERS):
         offset = 4 * index
