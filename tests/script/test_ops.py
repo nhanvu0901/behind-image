@@ -2,7 +2,7 @@ import pytest
 
 from bti.script import ops
 from bti.script.store import Narration
-from script_helpers import make_narration
+from script_helpers import make_narration, make_outline
 
 
 def beats(n, cid):
@@ -99,3 +99,86 @@ def test_apply_op_dispatch():
     for bad in ({"op": "nope"}, {"op": "split"}, {"op": "split", "beat": "b0001", "at_word": "x"}):
         with pytest.raises(ops.OpError):
             ops.apply_op(n, bad)
+
+
+# ---------------------------------------------------------------- brief 8: replace_text and set_facts
+def _line(n, bid):
+    hit = n.find_beat(bid)
+    return hit[0].beats[hit[1]]
+
+
+def test_replace_text_found_once_changes_only_those_words():
+    n = make_narration()
+    b = _line(n, "b0003")
+    b.text = "Religious critics have looked at this very counter and seen the Godeberta legend in it. The rest stays."
+    res = ops.apply_op(n, {"op": "replace_text", "beat": "b0003",
+                           "old": "Religious critics have looked at this very counter and seen the Godeberta legend in it.",
+                           "new": "This counter may also tell the Godeberta legend."})
+    assert b.text == "This counter may also tell the Godeberta legend. The rest stays."
+    assert res["id"] == "b0003" and res["before"].startswith("Religious") and res["after"] == b.text
+    assert b.facts == ["f01"] and b.show == ["the mirror"]              # nothing else of the beat changes
+
+
+def test_replace_text_not_found_and_found_twice_are_refused():
+    n = make_narration()
+    b = _line(n, "b0001")
+    b.text = "The glass shows the room. The glass is round."
+    with pytest.raises(ops.OpError, match="not found"):
+        ops.apply_op(n, {"op": "replace_text", "beat": "b0001", "old": "the window", "new": "x"})
+    with pytest.raises(ops.OpError, match="found 2 times"):
+        ops.apply_op(n, {"op": "replace_text", "beat": "b0001", "old": "The glass", "new": "A mirror"})
+    assert b.text == "The glass shows the room. The glass is round."
+    with pytest.raises(ops.OpError):
+        ops.apply_op(n, {"op": "replace_text", "beat": "b0001", "old": "", "new": "x"})
+    with pytest.raises(ops.OpError, match="new"):
+        ops.apply_op(n, {"op": "replace_text", "beat": "b0001", "old": "round"})
+    with pytest.raises(ops.OpError, match="not found"):
+        ops.apply_op(n, {"op": "replace_text", "beat": "b9999", "old": "round", "new": "flat"})
+
+
+def test_replace_text_with_empty_new_removes_the_words_and_one_space():
+    n = make_narration()
+    b = _line(n, "b0002")
+    b.text = "The glass, they say, shows the room. Very likely so."
+    ops.apply_op(n, {"op": "replace_text", "beat": "b0002", "old": "they say,", "new": ""})
+    assert b.text == "The glass, shows the room. Very likely so."          # the double space collapses; the comma is left as it is
+    ops.apply_op(n, {"op": "replace_text", "beat": "b0002", "old": "Very likely so.", "new": ""})
+    assert b.text == "The glass, shows the room."                         # no space left at the end
+    ops.apply_op(n, {"op": "replace_text", "beat": "b0002", "old": "The glass,", "new": ""})
+    assert b.text == "shows the room."                                    # nor at the start
+    with pytest.raises(ops.OpError, match="no words left"):
+        ops.apply_op(n, {"op": "replace_text", "beat": "b0002", "old": "shows the room.", "new": ""})
+
+
+def test_replace_text_and_set_facts_refuse_a_locked_beat():
+    n = make_narration()
+    b = _line(n, "b0004")
+    b.locked, text = True, b.text
+    with pytest.raises(ops.OpError, match="locked"):
+        ops.apply_op(n, {"op": "replace_text", "beat": "b0004", "old": text.split()[0], "new": "x"})
+    with pytest.raises(ops.OpError, match="locked"):
+        ops.apply_op(n, {"op": "set_facts", "beat": "b0004", "facts": ["f02"]}, make_outline())
+    assert b.text == text and b.facts == ["f01"]
+
+
+def test_set_facts_takes_known_ids_and_refuses_an_unknown_one():
+    n, o = make_narration(), make_outline()
+    res = ops.apply_op(n, {"op": "set_facts", "beat": "b0003", "facts": ["f02", "f02"]}, o)
+    assert _line(n, "b0003").facts == ["f02"] and res == {"id": "b0003", "before": ["f01"], "after": ["f02"]}
+    assert ops.apply_op(n, {"op": "set_facts", "beat": "b0003", "facts": []}, o)["after"] == []
+    with pytest.raises(ops.OpError, match="f47"):
+        ops.apply_op(n, {"op": "set_facts", "beat": "b0003", "facts": ["f01", "f47"]}, o)
+    assert _line(n, "b0003").facts == []
+    with pytest.raises(ops.OpError, match="no outline"):
+        ops.apply_op(n, {"op": "set_facts", "beat": "b0003", "facts": ["f01"]}, None)
+    with pytest.raises(ops.OpError, match="list"):
+        ops.apply_op(n, {"op": "set_facts", "beat": "b0003", "facts": "f01"}, o)
+
+
+def test_every_narration_operation_is_described_and_its_example_fits_its_schema():
+    from bti.ops import schemacheck
+    assert list(ops.NARRATION_OPS) == ["split", "merge", "drop", "drop_chapter", "add_chapter", "order_like_outline", "insert", "move",
+                                       "replace_text", "set_facts"]
+    for name, o in ops.NARRATION_OPS.items():
+        assert o["summary"] and o["example"]["op"] == name
+        assert schemacheck.validate(o["schema"], o["example"], "ops[0]") == [], name

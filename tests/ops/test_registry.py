@@ -74,8 +74,10 @@ def test_schema_route_has_every_operation(client):
     r = client.get("/api/ops/schema")
     assert r.status_code == 200
     j = r.json()
-    assert list(j) == ["picks", "storyboard"]
+    assert list(j) == ["picks", "storyboard", "narration"]           # brief 8: the narration's own operations are listed too
     assert list(j["picks"]) == PICKS and list(j["storyboard"]) == STORYBOARD
+    assert list(j["narration"]) == ["split", "merge", "drop", "drop_chapter", "add_chapter", "order_like_outline", "insert", "move",
+                                    "replace_text", "set_facts"]
     for doc in j.values():
         for name, entry in doc.items():
             assert set(entry) == {"summary", "schema", "example"}
