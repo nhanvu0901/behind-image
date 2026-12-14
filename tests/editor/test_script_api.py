@@ -392,3 +392,96 @@ def test_left_out_lines_are_kept_shown_and_never_given_to_the_narrator(c):
     assert c.post(P + "/outline/approve", json={"rev": saved["rev"]}).status_code == 200
     t = c.get(P + "/prompt", params={"phase": "script"}).text
     assert "carved figures" not in t
+
+
+def set_narration_versions(c, count):
+    agent = c.get(P + "/agent").json()
+    r = c.put(P + "/agent", json={"base_rev": agent["rev"], "narration_versions": count})
+    assert r.status_code == 200 and r.json()["narration_versions"] == count
+
+
+def test_narration_default_keeps_single_pass_and_legacy_result(c, monkeypatch):
+    from bti.script import generate
+
+    outline_ready(c)
+    calls = []
+    original = generate.run_narration
+
+    def record(job, d, spec, chapters, notes, **kwargs):
+        calls.append((chapters, notes))
+        return original(job, d, spec, chapters, notes, **kwargs)
+
+    monkeypatch.setattr(generate, "run_narration", record)
+    assert c.get(P + "/agent").json()["narration_versions"] == 1
+    started = c.post(P + "/narration/generate", json={"model": "mock", "notes": "A note."}).json()
+    finished = job(c, started["job_id"])
+    assert finished["state"] == "done", finished
+    assert calls == [(None, "A note.")]
+    result = finished["result"]
+    saved = c.get(P + "/narration").json()
+    assert result["rev"] == saved["rev"] and result["written"] and "issues" in result
+    assert not {"versions", "picked", "judge_reasons"}.intersection(result)
+    assert saved["versions"] is None
+    assert not (store.script_dir(c.root / "arn") / store.NARRATION_ALT_FILE).exists()
+    missing = c.get(P + "/narration/alt")
+    assert missing.status_code == 404 and missing.json()["code"] == "no_alt_narration"
+
+
+def test_narration_versions_routes_cost_and_single_chapter_regeneration(c, tmp_path, monkeypatch):
+    from bti.cli.render import job_end_lines, status_text
+    from bti.script import generate, versions
+
+    outline = outline_ready(c)
+    set_narration_versions(c, 2)
+    state = c.get(P + "/state").json()
+    assert state["narration_versions"]["value"] == 2
+    assert state["narration_versions"]["judge"]["id"] == "opuslow"
+    assert any(line.startswith("narration versions: 2") for line in status_text(state))
+    action = next(a for a in state["next_actions"] if a["id"] == "narration.generate")
+    assert action["cost"]["kind"] == "model"
+    assert "30 minutes" in action["cost"]["about"] and "one short judge call" in action["cost"]["about"]
+
+    (tmp_path / versions.PROMPT_FILE).write_text("Compare both narrations and return JSON.", encoding="utf-8")
+    original_prompt = versions.judge_prompt
+    monkeypatch.setattr(versions, "judge_prompt", lambda *a, **kw: original_prompt(*a, root=tmp_path))
+    monkeypatch.setattr(versions, "assign_labels", lambda: {"A": "first", "B": "second"})
+    mock_mod.set_judge_canned(['{"pick":"B","reasons":["Clearer ending"],"weak_points_of_pick":[]}'])
+    payload = {"model": "mock", "judge_model": "mock"}
+    started = c.post(P + "/narration/generate", json=payload).json()
+    assert started["versions"] == 2
+    finished = job(c, started["job_id"])
+    assert finished["state"] == "done" and finished["result"]["picked"] == "second", finished
+    assert '"versions":2,"picked":"second","judge_reasons":["Clearer ending"]' in job_end_lines(finished)[-1]
+    saved = c.get(P + "/narration").json()
+    alt_response = c.get(P + "/narration/alt")
+    assert alt_response.status_code == 200, alt_response.text
+    alt = alt_response.json()
+    assert saved["rev"] == finished["result"]["rev"] != alt["rev"]
+    assert saved["versions"]["judged"] and saved["versions"]["current"]
+    assert saved["versions"]["alt_rev"] == alt["rev"]
+    assert saved["versions"]["pick_reasons"] == ["Clearer ending"]
+    assert alt["written"] == "first" and alt["judge"]["winner_rev"] == saved["rev"]
+    assert store.Narration.from_dict(alt["narration"]).rev() == alt["rev"]
+    assert "stats" in alt and "issues" in alt
+
+    calls = []
+    original = generate.run_narration
+
+    def record(job, d, spec, chapters, notes, **kwargs):
+        calls.append(chapters)
+        return original(job, d, spec, chapters, notes, **kwargs)
+
+    monkeypatch.setattr(generate, "run_narration", record)
+    chapters = [outline["outline"]["chapters"][1]["id"]]
+    started = c.post(P + "/narration/generate", json={**payload, "chapters": chapters}).json()
+    finished = job(c, started["job_id"])
+    assert finished["state"] == "done" and finished["result"]["written"] == chapters
+    assert calls == [chapters] and "versions" not in finished["result"]
+    assert c.get(P + "/narration/alt").json()["rev"] == alt["rev"]
+    assert c.get(P + "/narration").json()["versions"]["current"] is False
+
+    set_narration_versions(c, 1)
+    started = c.post(P + "/narration/generate", json=payload).json()
+    assert job(c, started["job_id"])["state"] == "done"
+    assert c.get(P + "/narration").json()["versions"] is None
+    assert c.get(P + "/narration/alt").status_code == 404
