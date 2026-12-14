@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from . import extract, restored as restored_text, textfix
+from . import config, extract, restored as restored_text, textfix
 
 TAG = re.compile(r"^\[([A-Za-z][\w-]*)\]\s?(.*)$")
 NON_BODY_TYPES = {"front", "contents", "notes", "credits", "index", "back", "blank"}
@@ -62,6 +62,7 @@ def entry(work: dict, restored: bool = False) -> dict:
     every [[? ... ?]] passage becomes the mark […]; plate pages are left out; no caption is kept (the review found the captions still
     machine text, so outline["captions"] is empty); headings and the [meta] line stay; the words are the words that remain."""
     book_id = work["id"].split("/")[0]
+    include_notes = config.BOOK_BY_ID.get(book_id, {}).get("include_source_notes", False)
     a, b = work["pdf_pages"]
     recs, pages, srcs = [], [], []
     for p in range(a, b + 1):
@@ -74,7 +75,10 @@ def entry(work: dict, restored: bool = False) -> dict:
         pages.append({"page": p, "source": src, "type": pg["type"]})
         brk = pg["type"] in NON_BODY_TYPES or (restored and pg["type"] == "plate")
         recs.append({"page": p, "break": brk, "continues": pg["continues"] and not brk,
-                     "blocks": [] if brk else [{**blk, "page": p} for blk in pg["blocks"]]})
+                     "blocks": [] if brk else [
+                         {**blk, "page": p, "kind": "p" if include_notes and blk["kind"] == "note" else blk["kind"]}
+                         for blk in pg["blocks"]
+                     ]})
     fixes = textfix.prepare(work, recs, restored=restored)
 
     headings, captions, meta = [], [], []

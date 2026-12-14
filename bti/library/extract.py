@@ -86,7 +86,7 @@ def headings(book_id: str, a: int, b: int, limit: int = 10) -> list[str]:
 def images(book_id: str, a: int, b: int) -> list[dict]:
     """Embedded images (>= MIN_IMG px) in the page range, de-duplicated by xref. Digital books only."""
     book = config.BOOK_BY_ID[book_id]
-    if book["pdf_type"] != "digital":
+    if book["pdf_type"] != "digital" or not book.get("artwork_images", True):
         return []
     out, seen = [], set()
     with _LOCK:

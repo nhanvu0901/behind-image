@@ -472,6 +472,34 @@ def parse_wilson(doc) -> list[dict]:
     return parse_wilson_toc(_toc(doc), len(doc))
 
 
+MUSE_CHAPTERS = (1, 2, 3, 4, 5, 6, 9, 12, 13, 14, 15, 21, 22, 23, 24, 25, 26, 27, 28, 29)
+
+
+def parse_muse(doc) -> list[dict]:
+    """The staged PDF has one bookmark group per selected chapter, in EPUB order."""
+    toc = _toc(doc)
+    if len(toc) != 4 * len(MUSE_CHAPTERS):
+        raise ValueError("Expected the 20 selected Muse chapters")
+    works = []
+    for index, chapter in enumerate(MUSE_CHAPTERS):
+        offset = 4 * index
+        level, label, start = toc[offset]
+        number, _, title = label.partition(" ")
+        end = toc[offset + 4][2] - 1 if index + 1 < len(MUSE_CHAPTERS) else len(doc)
+        if level != 1 or number != f"{chapter:02d}" or not title or not 1 <= start <= end <= len(doc) or (index == 0 and start != 1):
+            raise ValueError(f"Invalid Muse chapter bookmark: {label!r} at page {start}")
+        fields = {}
+        for name, (depth, detail, page) in zip(
+            ("artist", "year", "headline"), toc[offset + 1:offset + 4], strict=True
+        ):
+            prefix = name.title() + ": "
+            if depth != 2 or page != start or not detail.startswith(prefix) or not detail[len(prefix):]:
+                raise ValueError(f"Invalid Muse {name} bookmark for chapter {chapter}")
+            fields[name] = detail[len(prefix):]
+        works.append(dict(n=chapter, title=title, pdf_pages=[start, end], **fields))
+    return works
+
+
 PARSERS = {"payne_gae": parse_payne, "hodge_aid": parse_hodge, "hagen_wgps": parse_hagen,
            "grovier_nws": parse_grovier, "brookehitching_mad": parse_madman, "dasal_artcurious": parse_artcurious,
-           "wilson_artunpacked": parse_wilson}
+           "wilson_artunpacked": parse_wilson, "millington_muse": parse_muse}
