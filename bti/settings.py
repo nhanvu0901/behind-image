@@ -32,6 +32,7 @@ ROLES = (
     "music",
     "ending_card",          # worker endcard: the ending card of a painting, made from the books before the outline (bti/script/endcard.py)
     "narration_judge",      # brief 7: the judge that picks one of two narrations of the same outline (bti/script/versions.py)
+    "script_second",
 )
 AGENTIC_ROLES = {"draft", "edit.deep", "script.title", "review", "music"}
 
@@ -47,6 +48,7 @@ ROLE_LABELS = {
     "music": "Chọn nhạc",
     "ending_card": "Thẻ kết (từ sách)",
     "narration_judge": "Chấm chọn lời dẫn",
+    "script_second": "Viết bản lời dẫn thứ hai",
 }
 
 

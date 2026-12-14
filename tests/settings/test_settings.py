@@ -32,7 +32,8 @@ def client(clean_settings, tmp_path):
     return TestClient(app)
 
 
-TRACKED = {"ending_card": "claude:claude-sonnet-5-5@high", "narration_judge": "claude:claude-opus-5-5@low"}
+TRACKED = {"ending_card": "claude:claude-sonnet-5-5@high", "narration_judge": "claude:claude-opus-5-5@low",
+           "script_second": "codex:gpt-6.2-sol@medium"}
 
 
 def test_model_for_defaults(clean_settings):

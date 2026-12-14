@@ -50,7 +50,7 @@ BUILTIN = {
         {"id": "opus", "label": "Opus 5.5 High", "model": "claude:claude-opus-5-5@high"},
     ],
     "steps": {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"], "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
-              "ending_card": ["ending_card"], "narration_judge": ["narration_judge"]},
+              "ending_card": ["ending_card"], "narration_judge": ["narration_judge"], "script_second": ["script_second"]},
 }
 STEP_FALLBACK = {"review": "picks"}
 NARRATION_VERSIONS = (1, 2)       # brief 7: how many full narrations `narration.generate` writes (2: a judge picks one of them)
@@ -260,6 +260,8 @@ def normalize(raw: Any) -> dict:
             doc["steps"] = {k: v for k, v in st.items() if isinstance(k, str) and k and isinstance(v, str) and v}
         if type(raw.get("narration_versions")) is int and raw["narration_versions"] == 2:
             doc["narration_versions"] = 2
+        if raw.get("narration_second_writer") is True:
+            doc["narration_second_writer"] = True
     return doc
 
 
@@ -268,6 +270,11 @@ def narration_versions(project_dir: Path | str | None) -> int:
     (`narration_versions` of the project's agent.json), else 1. A missing or damaged file is 1."""
     doc, _ = read_project(project_dir)
     return 2 if doc.get("narration_versions") == 2 else 1
+
+
+def narration_second_writer(project_dir: Path | str | None) -> bool:
+    doc, _ = read_project(project_dir)
+    return doc.get("narration_second_writer", False)
 
 
 def revision(doc: dict) -> str:
@@ -390,12 +397,13 @@ def _warnings(doc: dict, machine: str | None, ch: Choices, problem: str | None) 
 
 
 def project_view(project_dir: Path | str) -> dict:
-    """GET /api/projects/{pid}/agent: {rev, agent, steps, narration_versions, effective: {step: {id, label, model, source}}, warnings}."""
+    """The project agent choices, narration settings, effective agents by step and warnings."""
     ch = load_choices()
     doc, problem = read_project(project_dir)
     machine, all_steps = S.get_machine_agent_settings()
     effective = {step: _resolve(doc, machine, all_steps, ch, roles[0], None).public() for step, roles in ch.steps.items()}
-    return {"rev": revision(doc), "agent": doc["agent"], "steps": doc["steps"], "narration_versions": 2 if doc.get("narration_versions") == 2 else 1,
+    return {"rev": revision(doc), "agent": doc["agent"], "steps": doc["steps"], "narration_versions": doc.get("narration_versions", 1),
+            "narration_second_writer": doc.get("narration_second_writer", False),
             "effective": effective, "warnings": _warnings(doc, machine, ch, problem)}
 
 
@@ -411,7 +419,7 @@ def _quarantine(path: Path) -> None:
 
 
 def update_project(project_dir: Path | str, changes: dict, base_rev: Any) -> dict:
-    """PUT /api/projects/{pid}/agent: `changes` holds `agent`, `steps` and/or `narration_versions` (a key present with null clears that
+    """PUT /api/projects/{pid}/agent: `changes` holds `agent`, `steps` and narration settings (a key present with null clears that
     agent choice, `steps: null` clears every step choice, a key left out stays). 422 `unknown_agent` /
     `unknown_step` / `invalid_payload` (`narration_versions` is 1 or 2, nothing else), 409 `stale` when `base_rev` is not the revision of
     the saved document (nothing is written). Answers like `project_view`."""
@@ -421,8 +429,11 @@ def update_project(project_dir: Path | str, changes: dict, base_rev: Any) -> dic
     agent = changes.get("agent", _ABSENT)
     steps = changes.get("steps", _ABSENT)
     versions = changes.get("narration_versions", _ABSENT)
+    second_writer = changes.get("narration_second_writer", _ABSENT)
     if versions is not _ABSENT and (type(versions) is not int or versions not in NARRATION_VERSIONS):
         raise AgentError("invalid_payload", "narration_versions must be 1 or 2 (got %r)" % (str(versions)[:40],), 422, allowed=list(NARRATION_VERSIONS))
+    if second_writer is not _ABSENT and type(second_writer) is not bool:
+        raise AgentError("invalid_payload", "narration_second_writer must be a boolean", 422)
     if agent is not _ABSENT and agent is not None and ch.agent(agent) is None:
         raise AgentError("unknown_agent", "unknown agent %r (choose one of: %s)" % (str(agent)[:40], ", ".join(ch.ids)), 422, allowed=ch.ids)
     if steps is not _ABSENT and steps is not None:
@@ -443,6 +454,8 @@ def update_project(project_dir: Path | str, changes: dict, base_rev: Any) -> dic
         new = {"schema": SCHEMA, "agent": doc["agent"], "steps": dict(doc["steps"])}
         if (doc.get("narration_versions") if versions is _ABSENT else versions) == 2:
             new["narration_versions"] = 2
+        if (doc.get("narration_second_writer") if second_writer is _ABSENT else second_writer) is True:
+            new["narration_second_writer"] = True
         if agent is not _ABSENT:
             new["agent"] = agent
         if steps is None:

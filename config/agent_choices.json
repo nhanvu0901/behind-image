@@ -87,11 +87,15 @@
     ],
     "narration_judge": [
       "narration_judge"
+    ],
+    "script_second": [
+      "script_second"
     ]
   },
   "step_defaults": {
     "ending_card": "sonnet",
     "review": "neonhigh",
-    "narration_judge": "opuslow"
+    "narration_judge": "opuslow",
+    "script_second": "solmed"
   }
 }
