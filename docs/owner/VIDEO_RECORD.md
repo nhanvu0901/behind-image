@@ -822,3 +822,13 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
   - Good: "Not bad".
   - Not good: "the intro: we zoom right into the signature but then the title below shows Costanza". Found: moments m02 (intro Costanza) and m02b (read the signature, 1434) were joined into one shot and the reading starts at the shot's start, under her name card.
   - Wants (pipeline): no generated thumbnail; after every run the agent suggests titles, the owner picks one, then the pipeline writes a prompt for ChatGPT to make the thumbnail. Brief: `~/Desktop/prompt/2.md`.
+
+## 2026-12-13 (17:30 server time): The Arnolfini Portrait, v5 (project arnolfini-v5, code 852686b)
+
+- Runner: main agent, outline and narration by hand-started actions (Opus 5.5 High on the script step), then `bti run` to export (run 20261213-160904-283a, 13 steps, exit done). 9:26 (565.7 s). Title: "Wedding Vows or a Last Goodbye?"
+- New in this render: the cold open of brief 6 (first sentence "For a long time, ... was taken for a picture of a wedding", a turning sentence "two small things here can be seen another way", the dog and the ten scenes round the mirror teased, a bridge with a promise); no verdict on the either-or (the answer ends on the light grip of the hands; the close leaves the wedding reading standing); outro asks the viewer which of the two they see; rhythm 11% short sentences, 8.9 softeners per 1,000 words. Narration text: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/narration-v5g.md`.
+- Outline warning approved by the agent: `closing_on_do_not_use` (the close uses f14, the green dress as hope for children, from paragraph HOD-08 whose do-not-use note is about the saint on the chair).
+- Tolerated by the run: picks asset_flag x6, visual_missing x2 (no picture found for a photograph of Erwin Panofsky, nor for a late medieval tomb effigy with a dog); storyboard small_painting_share, borrowed_pictures, subject_not_shown, unfilled_identity, camera_repeated_views (one each).
+- Seen on stills by the agent: the opening teaser circles (dog, mirror) and the channel card read well; the mirror close-up comes back many times (camera_repeated_views); the overshoes close view holds about 7 s unchanged.
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v5.mp4` (1.6 GB). Contact sheet: `thumbnails/v5/contact.jpg`.
+- Owner comments: none yet.
