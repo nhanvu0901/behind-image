@@ -330,6 +330,17 @@ def auto_main_painting(pid: str, request: Request, body: dict = Body(None)):
     return {"job_id": job["id"]}
 
 
+@router.post("/projects/{pid}/picks/main-set")
+@guard
+def set_main_painting(pid: str, request: Request, body: dict = Body(...)):
+    """picks.main_set: a Wikimedia Commons file (its name or its address) becomes the main painting, in one logged batch."""
+    from bti.picks import main_auto
+    from .auto_api import actor_of
+    d = _pdir(request, pid)
+    out = main_auto.set_main(d, _str(body, "file", True, 600), actor_of(body))
+    return _full(request, pid, d, asset_key=out["asset_key"])
+
+
 @router.post("/projects/{pid}/picks/auto")
 @guard
 def auto_picks(pid: str, request: Request, body: dict = Body(None)):

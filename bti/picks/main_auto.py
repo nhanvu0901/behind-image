@@ -7,15 +7,26 @@ from urllib.parse import unquote
 
 from bti.library.catalogue import norm, title_norm
 from bti.media import api, http
+from bti.media.errors import RealModelsOff
 from bti.media.sources.commons import expected_size
 
-from . import context, doc, service
+from . import context, doc, service, websettings
 from .errors import PicksError
 
 ACTION = "main_auto"
 LABEL = "Tự chọn ảnh tranh chính"
 NOT_FOUND = "main_asset_not_found"
 CHOOSE_MAIN = "Choose the main painting on the page, then run again."
+RATIO_TOLERANCE = 1.2               # a picture's width / height may differ this much from the work's
+MIN_NAME_CHARS = 4                  # a shorter name of the work matches too much
+MAX_LEADS = 3                       # Wikidata items looked at for other names
+MAX_NAME_SEARCHES = 2               # Commons searches with other names
+WEB_MAX = 4                         # paid web searches of one run of this job (also never more than auto_web_search_max)
+REFERENCE_HOSTS = ("wikipedia.org", "wikimedia.org", "artsandculture.google.com", "wga.hu")
+MIN_WEB_SHORT_SIDE = api.MIN_SHORT_SIDE   # px: a picture found on the web must not be what the import would flag "small" (1200)
+PAGE_TEXT_CHARS = 20000
+_MUSEUM = re.compile(r"\b(?:museum|museo|mus[eé]e|museu|gallery|galleria|galerie|galer[ií]a|kunsthalle|collection|rijksmuseum|louvre|prado|"
+                     r"hermitage|uffizi|pinacoteca|gem[aä]ldegalerie)\b", re.I)
 
 _PARTIAL = re.compile(
     r"\b(?:details?|crop|cropped|cropping|fragments?|close[ -]?ups?|cutouts?|sections?|"
@@ -42,46 +53,74 @@ def _ratio(record: dict) -> float | None:
     return width / height if min(width, height) > 0 and math.isfinite(width + height) else None
 
 
-def _match(card: dict, identity: dict) -> int:
-    """Return the strength of the title match after excluding parts and derivative works."""
-    title = title_norm(identity["title"])
+def _names(identity: dict) -> list[str]:
+    """The normalised names a match may use: the project's title first, then the other names the work is known by."""
+    out = []
+    for name in [identity["title"], *(identity.get("names") or [])]:
+        n = title_norm(name)
+        if len(n) >= MIN_NAME_CHARS and n not in out:
+            out.append(n)
+    return out
+
+
+def _judge(card: dict, identity: dict) -> tuple[int, str]:
+    """The strength of the title match (0 when none) after excluding parts and derivative works, and why a card fails."""
     artist = norm(identity["artist"])
     displayed = title_norm(card.get("title"))
     filename = norm(re.sub(r"\.[^.]+$", "", unquote(card["source_id"]).removeprefix("File:")))
     article = title_norm(card.get("page_title"))
     titles = (displayed, filename, article)
+    names = _names(identity)
+    named = [name for name in names if any(_contains(text, name) for text in titles)]
+    if not named:
+        return 0, "no known name of the work in its title"
+    title = named[0]
     # A work may itself have one of these words in its title. Check what the
     # source adds to the known title, including suffixes hidden by ObjectName.
-    if any(_PARTIAL.search(f" {text} ".replace(f" {title} ", " ")) for text in titles):
-        return 0
-    if not any(_contains(text, title) for text in titles):
-        return 0
+    hit = next((m.group(0) for text in titles if (m := _PARTIAL.search(f" {text} ".replace(f" {title} ", " ")))), None)
+    if hit:
+        return 0, f"a part or a copy of the work ({hit})"
 
     author = norm(card.get("author"))
-    snippet = norm(card.get("snippet")) if article == title else ""
+    snippet = norm(card.get("snippet")) if article in names else ""
     if artist:
         surname = artist.split()[-1]
         full_match = any(_contains(text, artist) for text in (author, filename, displayed, snippet))
         short_match = author in (surname, "") and _contains(filename, surname)
         if not (full_match or short_match):
-            return 0
-    elif title not in titles:
-        return 0
+            return 0, "the artist is not named"
+    elif not any(text in names for text in titles):
+        return 0, "no artist known and the title is not exactly a name of the work"
 
-    return 2 if title in titles else 1
+    return (2 if any(text in names for text in titles) else 1), ""
 
 
-def _best(cards: list[dict], identity: dict, ratio: float | None) -> dict | None:
+def _match(card: dict, identity: dict) -> int:
+    """Return the strength of the title match after excluding parts and derivative works."""
+    return _judge(card, identity)[0]
+
+
+def _shape_ok(w: int, h: int, ratio: float | None) -> bool:
+    return not ratio or 1 / RATIO_TOLERANCE <= (w / h) / ratio <= RATIO_TOLERANCE
+
+
+def _best(cards: list[dict], identity: dict, ratio: float | None, misses: list | None = None, *, min_short: int = 0) -> dict | None:
     ranked = []
     years = set(re.findall(r"\b\d{4}\b", identity["year"]))
     for card in cards:
         if card.get("kind") != "image" or not card.get("source_id"):
             continue
-        match = _match(card, identity)
+        match, why = _judge(card, identity)
         w, h = expected_size(card)
-        if not match or not min(w, h):
-            continue
-        if ratio and not 1 / 1.2 <= (w / h) / ratio <= 1.2:
+        if match and not min(w, h):
+            why = "its size is not known"
+        elif match and not _shape_ok(w, h, ratio):
+            why = f"its shape ({w} × {h} px) differs from the work's"
+        elif match and min_short and min(w, h) < min_short:
+            why = f"too small ({w} × {h} px, under {min_short} px on its short side)"
+        if why:
+            if misses is not None:
+                misses.append({"card": _label(card), "why": why, "near": bool(match)})
             continue
         dates = set(re.findall(r"\b\d{4}\b", card.get("date") or ""))
         long_side = max(w, h)
@@ -90,7 +129,71 @@ def _best(cards: list[dict], identity: dict, ratio: float | None) -> dict | None
     return max(ranked, key=lambda row: row[0])[1] if ranked else None
 
 
-def select(pdir, actor: str, cancelled) -> dict | None:
+def _label(card: dict) -> str:
+    if card.get("source") == "web":
+        return str(card.get("page_url") or card.get("url") or card.get("source_id"))[:120]
+    return str(card.get("source_id") or card.get("title"))[:120]
+
+
+# ---------------------------------------------------------------------------------------------------------------- other names of the work
+def dossier_names(dossier: dict) -> list[str]:
+    """The titles the books give the work (the dossier's identity, its title variants, each source's own title)."""
+    out = []
+    ident = dossier.get("identity") if isinstance(dossier.get("identity"), dict) else {}
+    values = [ident.get("title")]
+    values += [v.get("value") for v in ((dossier.get("variants") or {}).get("title") or []) if isinstance(v, dict)]
+    values += [s.get("title") for s in dossier.get("sources") or [] if isinstance(s, dict)]
+    for value in values:
+        if isinstance(value, str) and value.strip() and value.strip() not in out:
+            out.append(value.strip())
+    return out
+
+
+def dossier_museums(dossier: dict) -> list[str]:
+    """Museums the books name on the work's label (the `meta` lines of each source's outline: medium, size, museum)."""
+    out = []
+    for source in dossier.get("sources") or []:
+        meta = ((source or {}).get("outline") or {}).get("meta") if isinstance(source, dict) else None
+        for line in meta or []:
+            text = line.get("text") if isinstance(line, dict) else line
+            for part in re.split(r"[;,\n]", str(text or "")):
+                part = " ".join(part.split()).strip(" .")
+                if _MUSEUM.search(part) and len(part) <= 80 and part not in out:
+                    out.append(part)
+    return out[:3]
+
+
+def _lead_facts(wikipedia, candidates: list[dict], identity: dict, trail: dict, cancelled) -> list[dict]:
+    """Wikidata facts of the works behind the articles the search found, when their creator is the project's artist."""
+    out = []
+    artist = norm(identity["artist"])
+    surname = artist.split()[-1] if artist else ""
+    items = list(dict.fromkeys(card["wikidata_id"] for card in candidates if card.get("wikidata_id")))[:MAX_LEADS]
+    work_facts = getattr(wikipedia, "work_facts", None)
+    for item in items:
+        if cancelled() or work_facts is None:
+            break
+        try:
+            facts = work_facts(item)
+        except http.MediaHTTPError as exc:
+            trail["searches"].append(f"Wikidata {item}: failed ({exc})")
+            continue
+        if not facts:
+            continue
+        creators = [norm(c) for c in facts.get("creators") or []]
+        if surname and not any(_contains(c, surname) for c in creators):
+            trail["searches"].append(f"Wikidata {item}: another artist ({', '.join(facts.get('creators') or [])})")
+            continue
+        trail["searches"].append(f"Wikidata {item}: {len(facts.get('names') or [])} names")
+        out.append(facts)
+    return out
+
+
+def select(pdir, actor: str, cancelled, *, web=None, probe=None) -> dict | None:
+    """Find the whole work and import it as the main painting (one logged batch). Free sources first (Commons with the dated title, Wikipedia's lead
+    images; then the other names Wikidata and the books give the work, and Commons with the artist and the museum that holds it); then, only while
+    the owner's switch `auto_web_search` is on, at most `WEB_MAX` web searches (museum and reference sites first, then the whole web). `web` and
+    `probe` are seams for the tests (the web source and the size check of a web picture)."""
     picks = doc.load_or_new(pdir)
     if picks["main_asset"]:
         return {"asset_key": picks["main_asset"]}
@@ -104,17 +207,21 @@ def select(pdir, actor: str, cancelled) -> dict | None:
     subject = " ".join(identity[key] for key in ("title", "artist") if identity[key])
     dated = " ".join(filter(None, (subject, identity["year"])))
     commons, wikipedia = api.get_source("commons"), api.get_source("wikipedia")
+    trail: dict = {"names": [title], "searches": [], "misses": [], "museums": [], "sites": []}
     errors = []
-    candidates = []
-    searches = [lambda: commons.search(dated, limit=24), lambda: wikipedia.search_leads(subject)]
-    for search in searches:
+    candidates: list[dict] = []
+    searches = [("Commons", dated, lambda: commons.search(dated, limit=24)),
+                ("Wikipedia", subject, lambda: wikipedia.search_leads(subject))]
+    for where, query, search in searches:
         if cancelled():
             return None
         try:
             found = search()
         except http.MediaHTTPError as exc:
             errors.append(exc)
+            trail["searches"].append(f"{where} '{query}': failed ({exc})")
             continue
+        trail["searches"].append(f"{where} '{query}': {len(found)} pictures")
         candidates.extend(found)
     if ratio is None:
         lead = next((card for card in candidates if card.get("wikidata_id") and _match(card, identity) and
@@ -130,24 +237,244 @@ def select(pdir, actor: str, cancelled) -> dict | None:
     if chosen is None and dated != subject and not cancelled():
         # Search indexes may omit the date or give a different date range.
         try:
-            chosen = _best(commons.search(subject, limit=24), identity, ratio)
-        except http.MediaHTTPError:
-            pass
+            found = commons.search(subject, limit=24)
+            trail["searches"].append(f"Commons '{subject}': {len(found)} pictures")
+            candidates.extend(found)
+            chosen = _best(found, identity, ratio)
+        except http.MediaHTTPError as exc:
+            trail["searches"].append(f"Commons '{subject}': failed ({exc})")
+    if chosen is None and len(errors) < len(searches) and not cancelled():
+        chosen = _other_names(commons, wikipedia, candidates, identity, dossier, ratio, trail, cancelled)
     if cancelled():
         return None
+    via_web = None
+    if chosen is None and websettings.enabled():
+        via_web = _web(pdir, web, probe, identity, ratio, trail, cancelled)
+        if cancelled():
+            return None
+        chosen = via_web["card"] if via_web else None
     if chosen is None:
-        if len(errors) == len(searches):
+        if len(errors) == len(searches) and not trail.get("web_searches"):
             raise service._translate(errors[0])
-        raise _not_found()
+        _best(candidates, identity, ratio, trail["misses"])
+        raise _not_found(trail)
     source_id = chosen["source_id"]
     match = "khớp tác phẩm và tác giả" if identity["artist"] else "khớp tên tác phẩm"
-    note = f"{source_id} — {match}, ảnh toàn cảnh {chosen['width']} × {chosen['height']} px"
+    if via_web:
+        w, h = via_web["size"]
+        page = chosen.get("page_url") or chosen.get("article_url") or ""
+        note = f"Tìm trên web (trang {page}): {source_id.split(' ')[0]} — {match}, ảnh toàn cảnh {w} × {h} px"
+    else:
+        note = f"{source_id} — {match}, ảnh toàn cảnh {chosen['width']} × {chosen['height']} px"
     if ratio:
         note += ", tỷ lệ phù hợp với kích thước tác phẩm"
-    return service.import_asset(pdir, "commons", source_id, as_main=True, actor=actor,
+    return service.import_asset(pdir, chosen.get("source") or "commons", source_id, as_main=True, actor=actor,
                                 note=note[:2000], base_rev=doc.revision(picks))
 
 
-def _not_found() -> PicksError:
-    return PicksError(422, "No Wikimedia image matches the whole painting.", NOT_FOUND,
-                      fix=CHOOSE_MAIN, retry="after_fix")
+def _other_names(commons, wikipedia, candidates: list[dict], identity: dict, dossier: dict, ratio, trail: dict, cancelled) -> dict | None:
+    """The second free try: the names Wikidata and the books give the work (on the pictures already found, then one Commons search for each new
+    name), then Commons with the artist and the museum that holds the work. Sets `identity["names"]` and fills the trail."""
+    facts = _lead_facts(wikipedia, candidates, identity, trail, cancelled)
+    known = {title_norm(identity["title"])}
+    extra = []
+    for name in dossier_names(dossier) + [n for f in facts for n in f.get("names") or []]:
+        n = title_norm(name)
+        if len(n) >= MIN_NAME_CHARS and n not in known:
+            known.add(n)
+            extra.append(name)
+    identity["names"] = extra
+    trail["names"] += extra
+    trail["museums"] = list(dict.fromkeys([m["name"] for f in facts for m in f.get("museums") or [] if m.get("name")] + dossier_museums(dossier)))
+    trail["sites"] = list(dict.fromkeys(m["site"] for f in facts for m in f.get("museums") or [] if m.get("site")))
+    chosen = _best(candidates, identity, ratio) if extra else None
+    queries = [" ".join(filter(None, (name, identity["artist"]))) for name in extra[:MAX_NAME_SEARCHES]]
+    if trail["museums"] and identity["artist"]:
+        queries.append(f"{identity['artist']} {trail['museums'][0]}")
+    for query in queries:
+        if chosen is not None or cancelled():
+            break
+        try:
+            found = commons.search(query, limit=24)
+        except http.MediaHTTPError as exc:
+            trail["searches"].append(f"Commons '{query}': failed ({exc})")
+            continue
+        trail["searches"].append(f"Commons '{query}': {len(found)} pictures")
+        candidates.extend(found)
+        chosen = _best(found, identity, ratio)
+    return chosen
+
+
+# ---------------------------------------------------------------------------------------------------------------- the web (paid, switch on)
+def _page_texts(payload: dict) -> dict[str, str]:
+    """Page address -> the normalised words of the page (title, description, snippets, markdown), for the artist test of a web picture."""
+    out = {}
+    rows = (payload.get("results") or {}).get("web") if isinstance(payload.get("results"), dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not row.get("url"):
+            continue
+        contents = row.get("contents") if isinstance(row.get("contents"), dict) else {}
+        parts = [row.get("title"), row.get("description"), " ".join(map(str, row.get("snippets") or [])),
+                 str(contents.get("markdown") or "")[:PAGE_TEXT_CHARS]]
+        out[str(row["url"])] = norm(" ".join(str(p or "") for p in parts))
+    return out
+
+
+def _web_card_judge(card: dict, identity: dict, page_text: str) -> tuple[int, str]:
+    """The tests of `_judge` for a picture of some web page: a name of the work in the page's title or the picture's words, no word of a part or
+    a copy beside it, and the artist named on the page."""
+    names = _names(identity)
+    texts = (title_norm(card.get("page_title")), title_norm(card.get("title")), title_norm(card.get("snippet")))
+    named = [name for name in names if any(_contains(text, name) for text in texts)]
+    if not named:
+        return 0, "no known name of the work on the page"
+    hit = next((m.group(0) for text in texts[:2] if (m := _PARTIAL.search(f" {text} ".replace(f" {named[0]} ", " ")))), None)
+    if hit:
+        return 0, f"a part or a copy of the work ({hit})"
+    artist = norm(identity["artist"])
+    if artist and not (_contains(page_text, artist) or _contains(page_text, artist.split()[-1])):
+        return 0, "the artist is not named on the page"
+    return 1, ""
+
+
+def default_probe(pdir, card: dict) -> tuple[int, int]:
+    """The real size of a web picture: download it into the project's cache, read its size, delete it. (0, 0) when it cannot be had."""
+    from pathlib import Path
+    from bti.media.imageinfo import image_size
+    from bti.media.sources import web as webmod
+    folder = Path(pdir) / "cache" / "main_auto"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / "probe.raw"
+    got = None
+    try:
+        got = webmod.fetch_image(str(card.get("url") or ""), dest)
+        w, h = image_size(got)
+        return int(w or 0), int(h or 0)
+    except Exception:       # noqa: BLE001 - a picture that cannot be had is simply not a candidate
+        return 0, 0
+    finally:
+        for f in {dest, got} - {None}:
+            Path(f).unlink(missing_ok=True)
+
+
+def _web(pdir, web, probe, identity: dict, ratio, trail: dict, cancelled) -> dict | None:
+    """At most `WEB_MAX` web searches (never more than the run's `auto_web_search_max`): each name of the work, first on the museum's site and the
+    reference sites, then on the whole web. -> {"card", "size"} for the first picture that passes every test, else None."""
+    from bti.media.sources import web as webmod
+    web = web or api.get_source("web")
+    probe = probe or default_probe
+    cap = min(WEB_MAX, websettings.max_searches())
+    hosts = tuple(dict.fromkeys([*(trail.get("sites") or []), *REFERENCE_HOSTS]))
+    names = trail["names"][:2]
+    plan = []
+    for name in names:
+        query = " ".join(filter(None, (name, identity["artist"])))
+        plan += [(query, hosts), (query, ())]
+    trail["web_searches"] = 0
+    for query, domains in plan:
+        if trail["web_searches"] >= cap or cancelled():
+            break
+        where = "museum and reference sites" if domains else "the whole web"
+        try:
+            with webmod.ticket():
+                payload = web.search_payload(query, domains=domains)
+                trail["web_searches"] += 1
+                cards = web.candidates_from(payload, limit=24)
+        except (webmod.WebError, RealModelsOff) as exc:
+            trail["searches"].append(f"web '{query}' ({where}): refused ({getattr(exc, 'code', type(exc).__name__)})")
+            break
+        except http.MediaHTTPError as exc:
+            trail["web_searches"] += 1
+            trail["searches"].append(f"web '{query}' ({where}): failed ({exc})")
+            continue
+        trail["searches"].append(f"web '{query}' ({where}): {len(cards)} pictures")
+        texts = _page_texts(payload)
+        ranked = []
+        for card in cards:
+            if cancelled():
+                return None
+            if card.get("kind", "image") != "image" or not card.get("source_id"):
+                continue
+            if card.get("source") == "web":
+                match, why = _web_card_judge(card, identity, texts.get(str(card.get("page_url")), ""))
+                size = probe(pdir, card) if match else (0, 0)
+            else:
+                match, why = _judge(card, identity)
+                size = expected_size(card)
+            w, h = size
+            if match and not min(w, h):
+                why = "its size could not be read"
+            elif match and not _shape_ok(w, h, ratio):
+                why = f"its shape ({w} × {h} px) differs from the work's"
+            elif match and min(w, h) < MIN_WEB_SHORT_SIDE:
+                why = f"too small ({w} × {h} px, under {MIN_WEB_SHORT_SIDE} px on its short side)"
+            if why:
+                trail["misses"].append({"card": _label(card), "why": why, "near": bool(match)})
+                continue
+            ranked.append(((match, card.get("source") != "web", min(w, h)), card, (w, h)))
+        if ranked:
+            _, card, size = max(ranked, key=lambda row: row[0])
+            return {"card": card, "size": size}
+    return None
+
+
+def _not_found(trail: dict | None = None) -> PicksError:
+    detail = "No Wikimedia image matches the whole painting."
+    if trail:
+        misses = sorted(trail.get("misses") or [], key=lambda m: not m["near"])
+        near = "; ".join(f"{m['card']}: {m['why']}" for m in misses[:6])
+        parts = [f"Names tried: {', '.join(trail.get('names') or [])}.",
+                 f"Searched: {'; '.join(trail.get('searches') or [])}."]
+        if trail.get("museums"):
+            parts.append(f"Museum: {', '.join(trail['museums'])}.")
+        if not websettings.enabled():
+            parts.append("The web search is off.")
+        if near:
+            parts.append(f"Nearest candidates: {near}.")
+        detail = "No image of the whole painting was found. " + " ".join(parts)
+    return PicksError(422, detail[:3000], NOT_FOUND, fix=CHOOSE_MAIN, retry="after_fix")
+
+
+# ---------------------------------------------------------------------------------------------------------------- picks.main_set
+_UPLOAD = re.compile(r"^/wikipedia/commons/(?:thumb/)?[0-9a-f]/[0-9a-f]{2}/([^/]+)(?:/[^/]*)?$")
+
+
+def commons_file(text: str) -> str | None:
+    """`File:<name>` from what the owner pastes: a Commons file name (with or without `File:`), its Commons or Wikipedia page
+    (`…/wiki/File:<name>`), or its address on upload.wikimedia.org (also a thumbnail's). None when it is none of these."""
+    from urllib.parse import urlsplit
+    text = " ".join(str(text or "").split())
+    if not text:
+        return None
+    if text.lower().startswith(("https://", "http://")):
+        parts = urlsplit(text)
+        host = (parts.hostname or "").lower()
+        path = unquote(parts.path)
+        if host == "upload.wikimedia.org":
+            m = _UPLOAD.match(path)
+            name = m.group(1) if m else None
+        elif host == "commons.wikimedia.org" or host.endswith(".wikipedia.org") or host == "commons.m.wikimedia.org":
+            m = re.match(r"^/wiki/(?:File|Image|Tập_tin):(.+)$", path, re.I)
+            name = m.group(1) if m else None
+        else:
+            return None
+    else:
+        name = re.sub(r"^(?:file|image):", "", text, flags=re.I)
+    if not name:
+        return None
+    name = name.replace("_", " ").strip()
+    if not re.search(r"\.(?:jpe?g|png|tiff?|webp)$", name, re.I) or "/" in name or "|" in name:
+        return None
+    return "File:" + name
+
+
+def set_main(pdir, text: str, actor: str = "human") -> dict:
+    """picks.main_set: import a Commons file (named, or by its address) as the main painting, in one logged batch. Replaces the main painting
+    when there is one (the old picture stays in the picks)."""
+    source_id = commons_file(text)
+    if source_id is None:
+        raise PicksError(422, "Give a Wikimedia Commons file: its name (File:….jpg), its page or its address on upload.wikimedia.org.",
+                         "invalid_field", field="file")
+    picks = doc.load_or_new(pdir)
+    return service.import_asset(pdir, "commons", source_id, as_main=True, actor=actor,
+                                note=f"{source_id} — đặt làm tranh chính theo yêu cầu", base_rev=doc.revision(picks))
