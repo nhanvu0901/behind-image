@@ -11,7 +11,8 @@ def test_instructions_cover_varied_art_and_fit_the_budget():
     # It also includes the opening's turn exception, label sets, compared numbers, the time axis and the family tree (2026-12-12).
     # It also includes two-line captions and clip wants (2026-12-12).
     # It also includes the close hold, the locator with its enlarged detail, the opening's cut-outs and a reading's translation (2026-12-13).
-    assert len((plan + ' ' + choose).split()) <= 3340
+    # It also includes the broader clip rule and how a clip is named (brief 9, 2026-12-14).
+    assert len((plan + ' ' + choose).split()) <= 3540
     assert all(word in plan.lower() for word in ('portrait', 'landscape', 'religious', 'still life'))
     assert 'arnolfini' not in plan.lower()
     assert not re.search(r'\b(?:MAP|LAY|DOC|KEY|NUM|HI|AN|X-ANN)-\d', plan + choose)

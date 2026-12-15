@@ -6,6 +6,7 @@ You wrote this visual script. Since then the program looked for the pictures you
 
 - `out/visual.json` is the script as it stands now: your moments, with the chosen pictures filled in and the requests that found nothing turned into their fallback.
 - `out/regions.json` holds the regions as they are now stored. A region may be tighter than the box you drew, so a view can cover less than you planned: two neighbouring moments that were one view before can now be two views, and a thing that lay inside a region can now lie outside it.
+- A clip the search found is one of the chosen pictures, and the rules you asked for it by still hold (`inputs/PLAN.md`): footage of a craft or a place needs no named maker, and its caption names what is done or where it is. Keep it on its line; when you split or rewrite that line, one of its moments goes on showing it. Take a found clip out only when the footage shows something other than what the sentence says, and say that in the moment's `why`.
 - No new picture can be asked for now: `wanted` takes no new entry. Use the regions, the pool pictures in `inputs/catalogue.json`, or the whole painting.
 
 ## What to do
