@@ -45,9 +45,10 @@ def test_the_family_parser_refuses_everything_else(bad):
 
 def test_the_command_switches_web_search_off_and_names_no_key_or_other_provider():
     cmd = cx.build_command("codex", "gpt-6.2-sol", "medium", "/work", "/side/answer.txt")
-    assert cmd == ["codex", "exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium", "-c", "web_search=disabled", "--sandbox", "read-only",
+    assert cmd == ["codex", "exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium", "-c", "web_search=disabled",
+                   "--dangerously-bypass-approvals-and-sandbox",
                    "--skip-git-repo-check", "--cd", "/work", "--json", "--output-last-message", "/side/answer.txt", "-"]
-    for never in ("--search", "--dangerously-bypass-approvals-and-sandbox", "--full-auto", "--yolo", "danger-full-access", "--oss", "--profile", "--add-dir"):
+    for never in ("--search", "--sandbox", "--full-auto", "--yolo", "danger-full-access", "--oss", "--profile", "--add-dir"):
         assert never not in cmd, never
     assert not any("api_key" in a.lower() or "base_url" in a.lower() or "model_provider" in a.lower() for a in cmd)
 
@@ -62,7 +63,8 @@ def test_success_and_what_the_program_was_given(fake, monkeypatch):
     assert call(on_progress=seen.append) == "FINAL SCRIPT\n\n## c01 COLD OPEN\nHello there.\n" and seen == [1.0]
     (c,) = fake.calls("call")
     a = c["argv"]
-    assert a[:8] == ["exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium", "-c", "web_search=disabled", "--sandbox"] and a[8] == "read-only"
+    assert a[:8] == ["exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium", "-c", "web_search=disabled",
+                     "--dangerously-bypass-approvals-and-sandbox"]
     assert "--skip-git-repo-check" in a and "--json" in a and a[-1] == "-"
     assert c["stdin_head"].startswith("SYS TEXT\n\nUSER TEXT") and "USER TEXT" not in " ".join(a)       # the prompt goes through stdin, never as an argument
     assert not {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"} & set(c["env"]) and "CODEX_HOME" in c["env"] and "PATH" in c["env"]
@@ -164,11 +166,13 @@ def test_a_failure_written_only_on_stderr_is_still_classified(fake):
     assert e.value.kind == "auth" and e.value.message == OWNER_SIGNED_OUT
 
 
-def test_an_old_build_without_an_option_is_refused_and_never_run(fake):
-    fake.mode("old_cli")
+@pytest.mark.parametrize(("mode", "missing"), [("old_cli", "--json"), ("no_bypass", "--dangerously-bypass-approvals-and-sandbox")])
+def test_an_old_build_without_an_option_is_refused_and_never_run(fake, mode, missing):
+    fake.mode(mode)
     with pytest.raises(ProviderError) as e:
         call()
-    assert e.value.kind == "config" and e.value.code == "codex_config" and "--json" in e.value.message and "npm install -g @openai/codex" in e.value.message
+    assert e.value.kind == "config" and e.value.code == "codex_config"
+    assert missing in e.value.message and "npm install -g @openai/codex" in e.value.message
     assert fake.calls("call") == []
 
 

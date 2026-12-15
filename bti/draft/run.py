@@ -244,6 +244,10 @@ def vi(code: str, fallback: str = "") -> str:
         from bti.script.providers.claudecode import OUTDATED_HEAD
         if fallback.startswith(OUTDATED_HEAD):
             return fallback
+    if code == "codex_config":
+        from bti.script.providers.codex import CLI_OUTDATED_HEAD
+        if fallback.startswith(CLI_OUTDATED_HEAD):
+            return fallback
     return VI.get(code) or fallback or code
 
 

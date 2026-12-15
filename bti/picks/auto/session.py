@@ -1,10 +1,9 @@
 """One session of the agent in a work folder (the runners: Antigravity's `agy`, Claude Code's `claude`, and Codex's `codex`).
 
-The runners are those of the storyboard draft (`bti/draft/providers/`): the same command lines, the same confinement (the folder holds
-copies only; `claude` may write only under out/ and run only the helper commands this job names; `codex` runs in its `workspace-write`
-sandbox, which has no such per-command rules (see bti/draft/providers/codex.py); the project is listed before and after by the draft's
-guard), the same repair message sent into the SAME conversation (for `codex`: into the resumed session, one program per turn), the same
-result object. What is added here:
+This reuses the storyboard draft's runners (`bti/draft/providers/`), repair flow and result object. The work folder holds copies,
+and the draft's guard lists the project before and after the run. `claude` may write only under out/ and run only the helper commands
+this job names. `codex` runs without a sandbox (see bti/draft/providers/codex.py) and repairs resume the same session in a new process.
+What is added here:
 
   * limits against a run that never ends: a time limit and a limit of steps (tool calls) per session, and one repair round. The time limit
     is the runner's own watchdog; the step limit is ours (the progress events count the steps, and the process tree is ended when the count

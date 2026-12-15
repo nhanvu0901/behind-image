@@ -1,8 +1,7 @@
 """Web pages as the research job keeps them: one record per address, its text cut into numbered paragraphs.
 
-A page's text is QUOTED MATERIAL: it reaches the model sessions as a file to read, never as instructions (the templates say so, the sessions
-run sandboxed, and nothing a page says changes what the job does next: the job only follows addresses the gate session lists, and only those
-that appear in a page it already read).
+A page's text reaches the model session as a file of quoted material, as specified in the task templates. The job follows only
+addresses the gate session lists that also appear in a page the job already read.
 """
 from __future__ import annotations
 
