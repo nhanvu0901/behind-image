@@ -240,6 +240,8 @@ class Run:
         todo = [a for a in acts if a.get("ready") is True and a.get("advances") is True and not a["id"].startswith("auto.") and not a["id"].endswith(".cancel")
                 and not (a["id"] == "music.auto" and self.music_tried) and not (a["id"] == CARD_ACTION and self.card_tried)]
         if not todo:
+            if st.get("current") == "export" and (issues := st.get("automatic_export_issues")):
+                return reasons.make("automatic_export_blocked", pid=self.pid, step="export", issues=issues), None
             return self._nothing_to_do(st, acts), None
         a = todo[0]
         if title is not None and not title_ready and a.get("step") in ("edit", "export"):
@@ -264,6 +266,8 @@ class Run:
         if pending_review is not None and (a["id"] == "storyboard.approve" or
                                            (visual and a["id"] in ("scorecard.make", "music.auto", "export.start", "export.accept_leftovers"))):
             return self._nothing_to_do(st, [pending_review]), None
+        if a["id"] in ("storyboard.approve", "export.start", "export.accept_leftovers") and (issues := st.get("automatic_export_issues")):
+            return reasons.make("automatic_export_blocked", pid=self.pid, step="export", action=a["id"], issues=issues), None
         refusal = self._allowed(a, auto)
         if refusal is not None:
             if a["id"] == "music.auto":
@@ -467,6 +471,8 @@ class Run:
             if reason == "gate_not_allowed" and a["id"] == "export.accept_leftovers":
                 reason = "review_leftovers_need_owner"
             self._finish(reasons.make(reason, gate=self._gate_of_action(a["id"]), **base))
+        elif code == "automatic_export_blocked":
+            self._finish(reasons.make(code, **base, issues=body.get("issues")))
         elif code == "review_leftovers_need_owner":
             self._finish(reasons.make("review_leftovers_need_owner", pid=self.pid, step="export", action=a["id"]))
         elif code == "main_asset_not_found" and a["id"] == "picks.main_auto":

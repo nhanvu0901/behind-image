@@ -24,6 +24,9 @@ the picture is imported and when it is the main painting (`bti.media.contentbox`
 painting), or set by `set_content_box`. The camera of the video never leaves the box of the main painting. A document without it is read and saved exactly
 as before; `save` gives the main painting the finding of its file when it has none.
 
+The optional `whole_check` field records the result of comparing the main image with a reference. The warnings apply while that asset is
+the main painting.
+
 Revision = sha1 of the canonical JSON without the `approval` block (the same rule as the script documents). An approval
 stores that revision and the revision of the narration it was given against; it stands only while both still match and the
 narration itself is approved. Saving a changed document drops the approval. Writes are atomic, take the picks lock, and
@@ -226,6 +229,9 @@ def _asset(a: Any) -> dict | None:
     out = {"file": _s(a["file"]), "kind": "video" if a.get("kind") == "video" else "image", "title": _s(a.get("title")),
            "artist": _s(a.get("artist")), "year": _s(a.get("year")), "width": _int(a.get("width")),
            "height": _int(a.get("height")), "credit": credit, "regions": regions}
+    from .whole import MESSAGES
+    if a.get("whole_check") in (*MESSAGES, "whole"):
+        out["whole_check"] = a["whole_check"]
     if isinstance(a.get("description"), str) and a["description"]:
         out["description"] = a["description"]
     if isinstance(a.get("caption"), str) and a["caption"]:
@@ -614,6 +620,17 @@ def stamp_approval(pdir: Path, rev: str, narration_rev: str, by: str | None = No
 
 
 # ---------------------------------------------------------------- checks
+def main_whole_issue(picks: dict | None) -> dict | None:
+    from .whole import MESSAGES
+
+    picks = picks or {}
+    main = picks.get("main_asset")
+    code = ((picks.get("assets") or {}).get(main) or {}).get("whole_check")
+    if isinstance(code, str) and code in MESSAGES:
+        return {"level": "warning", "code": code, "asset": main, "message": MESSAGES[code]}
+    return None
+
+
 def issues(d: dict | None, pdir: Path | None = None, beat_ids: list[str] | None = None) -> list[dict]:
     """What is wrong or worth a look, as `{level, code, message, beat?, asset?}` (`level` is `error` or `warning`).
     Errors stop the approval: no main painting, an item that points at an asset or a region that does not exist, a missing
@@ -625,6 +642,9 @@ def issues(d: dict | None, pdir: Path | None = None, beat_ids: list[str] | None 
     main = d.get("main_asset")
     if not main or main not in assets:
         out.append({"level": "error", "code": "no_main", "message": "no main painting is chosen"})
+    warning = main_whole_issue(d)
+    if warning:
+        out.append(warning)
     cb = (assets.get(main) or {}).get("content_box") if main else None
     if isinstance(cb, dict) and cb.get("how") == "unsure":      # panelbox: the program found a dark or light band it did not believe: it uses the whole picture, and says so
         out.append({"level": "warning", "code": "content_box_unsure", "asset": main,

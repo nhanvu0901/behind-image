@@ -65,6 +65,8 @@ def test_main_auto_imports_whole_work_and_logs_one_batch(root, proj, monkeypatch
     picks = doc.load(proj)
     assert picks["main_asset"] == "MAIN"
     assert picks["assets"]["MAIN"]["credit"]["licence"] == "PD"
+    assert picks["assets"]["MAIN"]["whole_check"] == "whole_unverified"
+    assert any(issue["code"] == "whole_unverified" for issue in client.get(f"/api/projects/{proj.name}/state").json()["problems"])
     batch, = ChangeLog(proj).records("picks")
     assert batch["actor"] == "cli:test"
     assert best["source_id"] in batch["note"] and "3200 × 4000" in batch["note"]

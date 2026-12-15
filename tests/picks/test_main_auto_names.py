@@ -72,7 +72,7 @@ def page(url, title, markdown=""):
 def imports(monkeypatch):
     got = []
 
-    def fake(pdir, source, source_id, as_main=False, *, base_rev=None, actor="human", note=""):
+    def fake(pdir, source, source_id, as_main=False, *, base_rev=None, actor="human", note="", whole_check=None):
         got.append({"source": source, "source_id": source_id, "as_main": as_main, "actor": actor, "note": note})
         return {"asset_key": "MAIN", "batch": "b1"}
     monkeypatch.setattr(service, "import_asset", fake)

@@ -262,7 +262,7 @@ def build_body(act: dict, body_file: str | None, sets: list[str], actor: str) ->
         if missing:
             raise UsageError("%s needs content: give %s (for example %s)" % (act["id"], ", ".join(missing), " ".join("--set %s=..." % m for m in missing)))
         body = {k: v for k, v in body.items() if v is not None}
-    if isinstance(body, dict) and (act.get("gate") or act["id"] == "picks.suggest" or "actor" in body):
+    if isinstance(body, dict) and (act.get("gate") or act["id"] in ("picks.suggest", "export.start") or "actor" in body):
         body["actor"] = actor
     return body
 
@@ -507,7 +507,9 @@ def finish_run(ctx: Ctx, jid: str, job: dict) -> int:
         lines.append("  action: %s" % res["action"])
     for i in (res.get("issues") or [])[:8]:
         if isinstance(i, dict):
-            lines.append("  %s %s: %s" % (i.get("level"), i.get("code"), i.get("why") or i.get("message")))
+            when = f"{i['time']} · " if i.get("time") else ""
+            where = f"{i['shot']} · " if i.get("shot") and i.get("time") else ""
+            lines.append("  %s %s: %s%s%s" % (i.get("level"), i.get("code"), when, where, (i.get("why_vi") if when else i.get("why")) or i.get("message")))
     if res.get("waiting_for"):
         lines.append("  waiting for: " + ", ".join(str(x) for x in res["waiting_for"]))
     if err:

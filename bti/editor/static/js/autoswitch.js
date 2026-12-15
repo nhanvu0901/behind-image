@@ -158,7 +158,12 @@ function paintRun() {
     return;
   }
   const pid = current.pid, id = runItem.id;
-  bar.replaceChildren(...kids(h('b', { class: 'hd', text: end.heading + ': ' }), h('span', { class: 'msg', text: end.sentence }),
+  const timed = (runItem.result?.issues || []).filter(issue => issue.time && issue.why_vi);
+  const findings = timed.length ? h('details', null,
+    h('summary', { text: 'Các lỗi theo thời điểm' }),
+    h('ul', null, timed.map(issue => h('li', { text: [issue.time, issue.why_vi].join(' · ') })))) : null;
+  bar.replaceChildren(...kids(h('b', { class: 'hd', text: end.heading + ': ' }),
+    h('div', { class: 'msg' }, h('span', { text: end.sentence }), findings),
     end.link && h('a', { class: 'go', href: end.link.href, text: end.link.text }),
     h('button', { class: 'small', type: 'button', text: R.close, onclick: () => { markSeen(pid, id); paintRun(); } })));
 }

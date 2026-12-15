@@ -61,8 +61,9 @@ test('the newest run is the first of the list; the page reads the project again 
 
 test('every end the server can make is one sentence of the server, with the heading and the tone of its outcome and a link to its step', () => {
   const tone = { done: 'ok', failed: 'err', needs_owner: 'warn', nothing_to_do: 'warn', cancelled: 'warn', limit: 'warn' };
-  assert.equal(RESULTS.length, 23);
+  assert.equal(new Set(RESULTS.map((r) => r.reason)).size, RESULTS.length);
   assert.ok(RESULTS.some((r) => r.reason === 'review_leftovers_need_owner'));
+  assert.ok(RESULTS.some((r) => r.reason === 'automatic_export_blocked' && r.outcome === 'needs_owner'));
   for (const res of RESULTS) {
     const v = endView(finished(res));
     assert.ok(v, res.reason);

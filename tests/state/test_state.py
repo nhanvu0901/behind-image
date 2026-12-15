@@ -822,3 +822,33 @@ def test_project_kind_uses_library_and_accepts_a_revision_checked_override(at):
     assert c.get(f"{base}/brief").json()["kind"] == "reading"
     assert c.put(kind_action["path"], json=body).status_code == 409
     assert c.put(kind_action["path"], json={"kind": [], "base_rev": response.json()["rev"]}).status_code == 422
+
+
+def test_visual_export_critical_finding_only_the_owner_can_accept(at, monkeypatch):
+    from bti import auto
+    from bti.draft.review import _revision, save_report
+    from bti.editor import export_api, state_api
+
+    c, pid, _ = at('storyboard_approved')
+    project = c.root / pid
+    meta_path = project / 'project.json'
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))
+    meta_path.write_text(json.dumps({**meta, 'pipeline': 'visual'}), encoding='utf-8')
+    monkeypatch.setattr(state_api, 'visual_composition_needs', lambda d: [])
+    monkeypatch.setattr(export_api.run, 'start', lambda d: {'id': 'export-test'})
+    auto.update(project, {'enabled': True, 'gates': {'leftovers': True}}, auto.view(project)['rev'])
+    rev = _revision(project)
+    save_report(project, {'revision': rev, 'review_kind': 'visual', 'run_id': 'fake', 'warnings': [],
+                          'standing': [{'shot': 's1', 'code': 'picture_mismatch', 'detail': 'Sai thành phố.',
+                                        'row': {'start': 21}}]})
+    base = f'/api/projects/{pid}'
+    st = c.get(base + '/state').json()
+    assert st['automatic_export_issues'][0]['time'] == '00:21.00'
+    accept = action(st, 'export.accept_leftovers')
+    assert not accept['auto_ok'] and not accept['manual_ok']
+    refused = c.post(accept['path'], json={'base_rev': rev, 'actor': 'cli:test'})
+    assert refused.status_code == 403 and refused.json()['code'] == 'automatic_export_blocked'
+    assert c.post(accept['path'], json={'base_rev': rev}).status_code == 200
+    refused = c.post(base + '/export/start', json={'actor': 'agent:auto'})
+    assert refused.status_code == 403 and refused.json()['issues'] == st['automatic_export_issues']
+    assert c.post(base + '/export/start').json()['job_id'] == 'export-test'

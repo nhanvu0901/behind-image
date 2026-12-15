@@ -185,6 +185,29 @@
  },
  {
   "outcome": "needs_owner",
+  "reason": "automatic_export_blocked",
+  "sentence": "Dừng trước bước “Xuất video” vì còn 1 lỗi. Hãy xem danh sách theo thời điểm.",
+  "detail": "Automatic export stopped for 1 unresolved issue(s). The picture contradicts the narration.",
+  "fix": "Fix the listed issues and run again, or review them and export manually on the page.",
+  "step": "export",
+  "step_label": "Xuất video",
+  "link": "#/project/arn/export",
+  "action": "export.start",
+  "action_label": null,
+  "gate": null,
+  "kind": null,
+  "issues": [
+   {
+    "code": "picture_mismatch",
+    "level": "warning",
+    "time": "00:24.20",
+    "message": "The picture contradicts the narration.",
+    "why_vi": "Hình không khớp với nội dung lời dẫn."
+   }
+  ]
+ },
+ {
+  "outcome": "needs_owner",
   "reason": "review_leftovers_need_owner",
   "sentence": "Dừng trước khi xuất: hãy xem các điểm còn lại của dự án và cho phép xuất ở bước Xuất video.",
   "detail": "The owner must review the findings on this project's export page before export.",

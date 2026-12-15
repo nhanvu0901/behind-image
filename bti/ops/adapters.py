@@ -43,8 +43,9 @@ def import_error(e: PicksError, index: int) -> OpError:
 class PicksAdapter:
     kind = "picks"
 
-    def __init__(self, pdir: Path):
+    def __init__(self, pdir: Path, *, whole_check=None):
         self.pdir = Path(pdir)
+        self.whole_check = whole_check
 
     def lock(self):
         return pdoc.Held(self.pdir)
@@ -65,6 +66,9 @@ class PicksAdapter:
             if o.get("op") == "import":
                 try:
                     out[i] = psvc.fetch_asset(self.pdir, o["source"], o["source_id"])
+                    if self.whole_check is not None and o.get("as_main"):
+                        asset = out[i]["asset"]
+                        out[i] = {**out[i], "asset": {**asset, "whole_check": self.whole_check(asset)}}
                 except PicksError as e:
                     raise import_error(e, i)
         return out

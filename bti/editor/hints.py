@@ -45,6 +45,7 @@ def _t(retry: str, fix: str) -> dict:
 # ----------------------------------------------------------------------------------------------------------------- the table
 HINTS: dict[str, dict] = {
     # leftovers
+    "automatic_export_blocked": _t("after_fix", "Fix the timed issues or ask the owner to review them and export manually on the page."),
     "review_leftovers_need_owner": _t("after_fix", "Ask the owner to review the findings and allow export on the project's export page."),
     "youtube_title_needed": _t("after_fix", "Choose the YouTube title on the export page or with title.choose."),
     "thumbnail_regions_needed": _t("after_fix", "Add a named region to the main painting on the picks page."),
@@ -207,6 +208,9 @@ HINTS: dict[str, dict] = {
     # --- tightbox (2026-11-21): picks.tighten (POST /api/projects/{pid}/picks/tighten, bti/picks/auto/tighten_job.py)
     "tighten_nothing_to_do": _t("no", "Every region on the main painting is already tight (or there are no regions to tighten)."),
     # --- join2: the one agent run of a project (the pictures agent, a prompt-box turn and a draft run one at a time)
+    "whole_unverified": _t("after_fix", "Check the main painting against a reproduction of the whole work."),
+    "main_painting_partial": _t("after_fix", "Choose a reproduction that shows the whole painting."),
+    "main_painting_mismatch": _t("after_fix", "Check that the main image shows the project's painting."),
     "main_asset_not_found": _t("after_fix", "Choose the main painting on the page, then run again."),
     "clip_taken_out": _t("no", "Read the moment's reason for leaving this found clip out and review the edit if needed."),
     "borrowed_picture_returns": _t("no", "Use a different picture of the subject or show the detail the narration is about."),

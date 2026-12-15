@@ -520,11 +520,11 @@ def start(pid, project_dir, *, manager=None, run_ok=False):
     draft_run._check_agent_installed(resolved.model)
     m = manager or draft_run._manager()
     return m.start(kind="draft", pid=pid, project_dir=project_dir,
-                   parts=make_job_parts(project_dir, resolved.model),
+                   parts=make_job_parts(project_dir, resolved.model, repair_mismatches=run_ok),
                    meta={"mode": "review", "model": resolved.model, "agent": resolved.public()})
 
 
-def make_job_parts(project_dir, model, *, review_round=None, edit=None, draft_issues=None):
+def make_job_parts(project_dir, model, *, review_round=None, edit=None, draft_issues=None, repair_mismatches=False):
     """Separate review and repair rounds so each has its own long-job time limit."""
     import json
     import uuid
@@ -538,6 +538,8 @@ def make_job_parts(project_dir, model, *, review_round=None, edit=None, draft_is
     root = project_dir / "cache" / "draft" / "viewer_review" / uuid.uuid4().hex
     state = {"revision": None, "inputs": None, "history": [], "pending": [], "rounds": 0, "finished": False, "found": {}, "draft_extra": {}, "incomplete": 0}
     prefix = "Fix these viewer-review problems using only the narration and project sources:\n"
+    mismatch_repair_done = False
+    prior_review = None
 
     def check(ctx):
         if ctx.cancelled():
@@ -562,11 +564,14 @@ def make_job_parts(project_dir, model, *, review_round=None, edit=None, draft_is
 
     def examine(n):
         def part(ctx):
+            nonlocal mismatch_repair_done, prior_review
             if state["finished"]:
                 return
             if state["revision"] is None:
                 state["revision"] = _revision(project_dir)
                 state["inputs"] = _input_signature(project_dir)
+                if repair_mismatches:
+                    prior_review = load_report(project_dir, state["revision"])
             check(ctx)
             sb = json.loads((project_dir / "storyboard.json").read_text(encoding="utf-8"))
             ids = [shot["id"] for shot in sb.get("shots", [])]
@@ -585,7 +590,13 @@ def make_job_parts(project_dir, model, *, review_round=None, edit=None, draft_is
             state["history"].append(found)
             flagged = [sid for sid in ids if combined[sid]]
             state["pending"] = []
-            if not flagged or n == 2:
+            if repair_mismatches and not mismatch_repair_done and (n == 2 or prior_review):
+                mismatches = {sid: [p for p in found[sid] if p["code"] == "picture_mismatch"] for sid in ids}
+                if any(mismatches.values()):
+                    state["pending"] = _build_repair_batches(ids, mismatches, prefix)
+                    mismatch_repair_done = True
+                    return
+            if not flagged or n >= 2 or mismatch_repair_done or prior_review:
                 state["finished"] = True
                 return
             state["pending"] = _build_repair_batches(ids, combined, prefix)
@@ -620,6 +631,8 @@ def make_job_parts(project_dir, model, *, review_round=None, edit=None, draft_is
         draft_warnings = [{"level": "warn", "code": p["code"], "shot": sid, "message": p["detail"].strip()}
                           for sid in state["found"] for p in (state.get("draft_extra") or {}).get(sid, [])]
         result = {"revision": state["revision"], "inputs": state["inputs"], "rounds": state["rounds"], "warnings": warnings, "history": state["history"]}
+        if repair_mismatches:
+            result["mismatch_repair_done"] = True
         if draft_warnings:
             result["draft_warnings"] = draft_warnings
         with save_lock(project_dir):
@@ -628,9 +641,12 @@ def make_job_parts(project_dir, model, *, review_round=None, edit=None, draft_is
         ctx.progress(1.0, "Đã xem lại storyboard.")
         return result
 
+    rounds = [("review", 0), ("repair", 0), ("review", 1), ("repair", 1), ("review", 2)]
+    if repair_mismatches:
+        rounds.extend([("repair", 2), ("review", 3)])
     return [Part(key="review_%d" % (n + 1), title="Xem lại storyboard lần %d" % (n + 1), run=guarded(examine(n)), est_seconds=900)
             if k == "review" else Part(key="repair_%d" % (n + 1), title="Sửa cảnh lần %d" % (n + 1), run=guarded(repair), est_seconds=900)
-            for k, n in (("review", 0), ("repair", 0), ("review", 1), ("repair", 1), ("review", 2))] + [
+            for k, n in rounds] + [
                 Part(key="review_save", title="Lưu kết quả xem lại", run=guarded(finish), est_seconds=1)]
 
 

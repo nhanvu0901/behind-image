@@ -166,6 +166,9 @@ export function issueSentence(issue, { numberOf = () => null, assets = {} } = {}
     case 'unknown_region': return W.issue.unknownRegion(line);
     case 'beat_unknown': return W.issue.beatUnknown;
     case 'asset_file_missing': return W.issue.fileMissing(pic);
+    case 'whole_unverified':
+    case 'main_painting_partial':
+    case 'main_painting_mismatch': return issue.message;
     case 'asset_flag': return W.issue.flag(pic, issue.flag);
     default: return issue?.level === 'error' ? W.issue.otherError : W.issue.otherWarn;
   }

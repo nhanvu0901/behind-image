@@ -30,6 +30,7 @@ The visual path uses `visual.plan` and the picks gate; `picks.auto` and `picks.e
 |---|---|---|---|---|---|
 | `picks.search` | picks | Tìm hình |  |  |  |
 | `picks.main_auto` | picks | Tự chọn ảnh tranh chính |  |  | yes |
+| `picks.main_set` | picks | Đặt ảnh tranh chính |  |  |  |
 | `picks.import` | picks | Nhập hình |  |  |  |
 | `picks.import_book_image` | picks | Nhập hình từ sách |  |  |  |
 | `picks.import_clip` | picks | Cắt clip video |  | machine_time: about 1 minute | yes |

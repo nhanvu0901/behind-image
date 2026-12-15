@@ -92,6 +92,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
     },
     "storyboard": {
         # worker viewreview: the viewer model found a remaining substantive issue.
+        "review_main_painting_partial": ("the main image shows only part of the painting", "ảnh tranh chính chỉ chụp một phần tác phẩm"),
         "review_picture_mismatch": ("the picture does not show the spoken subject", "hình chưa cho thấy điều lời dẫn đang nói"),
         "review_text_wrong": ("on-screen text is wrong, duplicated, or says nothing the voice and the picture do not", "chữ trên hình sai, lặp hoặc không thêm thông tin"),
         "review_context_missing": ("a name or detail lacks its introduction or meaning", "tên hoặc chi tiết chưa được giới thiệu rõ"),
@@ -168,6 +169,8 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
     },
 }
 # gate -> codes that never stop the run (they stay in the log)
+STOPS["picks"]["main_painting_partial"] = ("the main image shows only part of the painting",
+                                         "ảnh tranh chính chỉ chụp một phần tác phẩm")
 TOLERATED: dict[str, frozenset[str]] = {
     # outline_note (worker fixscript): the model's own remark to the owner (a NOTE line, never part of a fact or of the narration). The page shows it among the checks and the
     # run log keeps it with its count; it does not stop the run, because the narration never sees it and the outline already handled the thing it talks about
@@ -180,7 +183,7 @@ TOLERATED: dict[str, frozenset[str]] = {
     # a flagged picture (size, licence or the like) is not a reason to stop: the owner said copyright is not a blocker, and a picture from the owner's own books always carries
     # the flag "unknown". The run goes on and writes the count into its log.
     # panelbox: the painted area of the main painting was not sure (`content_box_unsure`): the whole picture is used, which is the old behaviour; the warning stays in the log
-    "picks": frozenset({"asset_flag", "content_box_unsure"}),
+    "picks": frozenset({"asset_flag", "content_box_unsure", "whole_unverified", "main_painting_mismatch"}),
     # fixdraft: `shot_short` (under 2.5 s) is a flash, not a defect of substance: the video is still watchable and the owner sees it in the list
     "storyboard": frozenset({"project_name_differs", "unknown_source", "unknown_intent", "first_shot_transition", "shot_short"}),
 }
@@ -288,6 +291,75 @@ def vet(gate: str, issues: Any, lines: int | None = None, outside: int | None = 
 
 
 # worker pipewire: only these individual scorecard findings block visual exports.
+def _time(value):
+    if isinstance(value, (int, float)) and 0 <= value < float("inf"):
+        minutes, seconds = divmod(value, 60)
+        return f"{int(minutes):02d}:{seconds:05.2f}"
+    return value if isinstance(value, str) and value else None
+
+
+def head_cut_issues(scorecard: dict) -> list[dict]:
+    """Older scorecards may omit the metric."""
+    metric = next((m for m in scorecard.get("metrics") or [] if isinstance(m, dict) and m.get("key") == "head_cut_views"), {})
+    items = [i for i in metric.get("items") or [] if isinstance(i, dict)]
+    count = metric.get("value")
+    if not items and (metric.get("ok") is False or isinstance(count, (int, float)) and count > 0):
+        items = [{}]
+    reason = "Khung hình cắt mất một phần đầu người."
+    return [{"code": "head_cut_views", "metric": "head_cut_views", "level": "warning",
+             "message": reason, "why": "the frame cuts off part of a person's head", "why_vi": reason,
+             "shot": i.get("shot"), "region": i.get("region"),
+             "time": _time(next((i[key] for key in ("time", "start", "at", "t0") if i.get(key) is not None), None))} for i in items]
+
+
+def export_stoppers(project_dir):
+    """The three faults that an agent cannot accept, even with prior approvals."""
+    from bti.draft.review import _revision, load_report
+    from bti.picks import doc
+    from bti.scorecard.build import is_stale, load_scorecard
+    from bti.visual.leftovers import items_for_project, partial_main_finding
+    from .reasons import _is_vietnamese
+
+    issues = []
+    main = doc.main_whole_issue(doc.load(project_dir))
+    if main and main["code"] == "main_painting_partial":
+        issues.append({**main, "why_vi": main["message"], "time": _time(0)})
+    try:
+        report = load_report(project_dir, _revision(project_dir))
+    except (OSError, ValueError, TypeError):
+        report = None
+    items = []
+    if report:
+        items = (items_for_project(project_dir, report=report) if report.get("review_kind") == "visual"
+                 else report.get("warnings") or [])
+    mismatches = [i for i in items if partial_main_finding(i) or i.get("code") in (
+        "picture_mismatch", "named_not_seen", "review_picture_mismatch", "review_named_not_seen")]
+    shots = {}
+    if any(not i.get("time") and (i.get("row") or {}).get("start") is None and i.get("shot") for i in mismatches):
+        from bti.engine.api import open_project
+        from bti.engine.errors import DataError
+        try:
+            shots = {s["id"]: s.get("_t0") for s in open_project(project_dir).resolve().get("shots", [])}
+        except (OSError, ValueError, KeyError, DataError):
+            pass
+    for item in mismatches:
+        row = item.get("row") or {}
+        detail = item.get("detail") or item.get("finding") or item.get("message")
+        crop = partial_main_finding(item)
+        code = "main_painting_partial" if crop else "picture_mismatch"
+        reason = "Ảnh tranh chính chỉ chụp một phần tác phẩm." if crop else "Hình không khớp với nội dung lời dẫn."
+        why = "the main image shows only part of the painting" if crop else "the picture contradicts the narration"
+        if detail and _is_vietnamese(detail):
+            reason += " " + detail
+        issues.append({"code": code, "level": "warning", "shot": item.get("shot"),
+                       "moment": item.get("moment"), "time": _time(item.get("time")) or _time(row.get("start", shots.get(item.get("shot")))),
+                       "message": reason, "why": why, "why_vi": reason, "detail": detail})
+    scorecard = load_scorecard(project_dir)
+    if scorecard and not is_stale(project_dir, scorecard):
+        issues.extend(head_cut_issues(scorecard))
+    return issues
+
+
 def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
     hard, other = [], []
     labels = {
@@ -370,7 +442,7 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
         if metric is None or metric.get("ok") is not True:
             hard.append({"code": "validation_failed", "metric": key, "level": "warning",
                          "message": description, "why": key, "why_vi": description})
-    return hard, other
+    return [*hard, *head_cut_issues(scorecard)], other
 
 # worker unifycode: both historical spellings have the same automatic-run policy.
 # worker echofix: observational narrator I measures remain warnings.

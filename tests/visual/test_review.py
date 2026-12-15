@@ -644,3 +644,59 @@ def test_sheet_frames_are_drawn_in_parallel_and_kept_in_order(monkeypatch):
 
     assert R._render_frames(Project(), [0, 1, 2, 3, 4], lambda: False) == [0, 1, 2, 3, 4]
     assert len(seen) > 1
+
+
+@pytest.mark.parametrize('fixed', [True, False])
+def test_auto_review_adds_one_repair_for_only_the_mismatched_moment(fixed):
+    rows = [{**row('s1', 'm1', 'city'), 'moments': ['m1', 'm2'], 'fingerprint': 'a'},
+            {**row('s2', 'm3', 'caption'), 'fingerprint': 'b'}]
+    edits = []
+
+    def review(ids):
+        mismatch = {'code': 'picture_mismatch', 'detail': 'Sai thành phố.', 'moment': 'm2'}
+        return {'shots': [{'id': sid, 'problems': (
+            [{'code': 'text_wrong', 'detail': 'Chữ bị lặp.'}] if sid == 's2'
+            else [] if fixed and len(edits) == 3 else [mismatch])} for sid in ids]}
+
+    def edit(ids, instruction):
+        edits.append((ids, instruction))
+        rows[0]['fingerprint'] += 'x'
+        return {}
+
+    result = review_and_repair(lambda: rows, review, edit, repair_mismatches=True)
+    assert result['mismatch_repair_done'] and result['rounds'] == 3
+    assert edits[-1][0] == ['m2'] and '`else`' in edits[-1][1]
+    assert {i['code'] for i in result['standing']} == ({'text_wrong'} if fixed else {'text_wrong', 'picture_mismatch'})
+
+
+def test_auto_review_targets_a_mismatch_in_an_existing_review():
+    rows = [{**row('s1', 'm1', 'city'), 'fingerprint': 'a'}, {**row('s2', 'm2', 'caption'), 'fingerprint': 'b'}]
+    calls = []
+    findings = {'s1': {'code': 'picture_mismatch', 'detail': 'Sai thành phố.'}, 's2': {'code': 'text_wrong', 'detail': 'Chữ bị lặp.'}}
+    previous = {'shot_fingerprints': {'s1': 'a', 's2': 'b'}, 'shot_order': ['s1', 's2'], 'run_id': 'old',
+                'standing': [{**findings[r['id']], 'shot': r['id'], 'row': r.copy(), 'first_round': 1} for r in rows]}
+
+    def review(ids):
+        assert ids == ['s1']
+        return {'shots': [{'id': 's1', 'problems': []}]}
+
+    def edit(ids, instruction):
+        calls.append(ids)
+        rows[0]['fingerprint'] = 'changed'
+        return {}
+
+    result = review_and_repair(lambda: rows, review, edit, previous_report=previous, repair_mismatches=True)
+    assert calls == [['m1']]
+    assert [i['code'] for i in result['standing']] == ['text_wrong']
+
+
+def test_a_review_finding_of_a_cropped_main_image_requires_replacing_the_source():
+    rows = [row('s1', 'm1', 'words')]
+    report = review_and_repair(
+        lambda: rows,
+        lambda ids: {'shots': [{'id': 's1', 'problems': [
+            {'code': 'picture_mismatch', 'detail': 'The mirror is missing from this cropped painting.'}]}]},
+        lambda *args: pytest.fail('a scoped repair cannot replace the main image'),
+        repair_mismatches=True,
+    )
+    assert [i['code'] for i in report['standing']] == ['main_painting_partial']

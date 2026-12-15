@@ -437,7 +437,7 @@ def test_the_codes_of_the_lists_are_codes_the_checks_really_make():
     script = "".join((root / "script" / name).read_text(encoding="utf-8")
                      for name in ("validate.py", "endcard.py", "reader.py"))
     src = {"outline": script, "narration": script + (root / "script" / "versions.py").read_text(encoding="utf-8"),
-           "picks": (root / "picks" / "doc.py").read_text(encoding="utf-8"),
+           "picks": "".join((root / "picks" / name).read_text(encoding="utf-8") for name in ("doc.py", "whole.py")),
            "storyboard": (root / "engine" / "storyboard.py").read_text(encoding="utf-8") + (root / "engine" / "registry.py").read_text(encoding="utf-8")
                          + (root / "engine" / "api.py").read_text(encoding="utf-8")
                          + (root / "engine" / "viewchecks.py").read_text(encoding="utf-8")
@@ -739,3 +739,15 @@ def test_run_reports_suggestions_without_taking_publishing_actions(tmp_path):
     assert result["title_suggestions"] == suggestions
     assert posts(transport) == []
     assert log.rec["steps"] == []
+
+
+@pytest.mark.parametrize("aid", ["export.accept_leftovers", "export.start"])
+def test_automatic_export_stoppers_take_precedence_over_leftovers_permission(tmp_path, aid):
+    action = act(aid, "export", gate=aid == "export.accept_leftovers")
+    state = made_state([action], done=('artwork', 'script', 'voice', 'picks', 'edit'), current='export')
+    issues = [{"code": "picture_mismatch", "time": "00:14.00", "why_vi": "Hình không khớp với lời dẫn."}]
+    state["automatic_export_issues"] = issues
+    transport = Scripted(PID, [state])
+    result, _, _ = run_loop(tmp_path, transport)
+    assert (result["outcome"], result["reason"], result["issues"]) == ("needs_owner", "automatic_export_blocked", issues)
+    assert posts(transport) == []
