@@ -92,6 +92,12 @@ def build_one(key: str, art: dict, out_dir: Path | None = None, log=None) -> dic
             images.append({"work_id": w["id"], **im})
     ident = _identity(works)
     ident["conflicts"] += textfix.dossier_conflicts([w["id"] for w in works])
+    research = _research_source(art, d)                 # brief 2: the accepted web research of the painting, after the books
+    if research:
+        sources.append(research)
+        for f in ("title", "artist", "year"):
+            if not ident["identity"].get(f) and research.get(f):
+                ident["identity"][f] = research[f]
     srcs = {s["text_source"] for s in sources}
     doc = {"artwork_key": key, "kind": "theme" if key.startswith("theme-") else "artwork", **ident, "sources": sources,
            "totals": {"books": len({s["book_id"] for s in sources}), "sources": len(sources),
@@ -99,10 +105,12 @@ def build_one(key: str, art: dict, out_dir: Path | None = None, log=None) -> dic
                       "words_normal": sum(s["words"] for s in sources if s["trust"] == "normal"),
                       "words_restored": sum(s["words"] for s in sources if s["trust"] == "restored"),
                       "words_low": sum(s["words"] for s in sources if s["trust"] == "low"),
+                      "words_research": sum(s["words"] for s in sources if s["trust"] == "research"),
                       "pages_clean": sum(s["pages_clean"] for s in sources),
                       "pages_total": sum(s["pages_total"] for s in sources)},
            "only_low_trust": bool(sources) and all(s["trust"] == "low" for s in sources),     # every source is `low`
-           "no_normal_source": bool(sources) and not any(s["trust"] == "normal" for s in sources),  # none is `normal` (restored and/or low)
+           # none is `normal` or checked web research (restored and/or low)
+           "no_normal_source": bool(sources) and not any(s["trust"] in ("normal", "research") for s in sources),
            "images": images,
            "details": next((s["outline"]["details"] for s in sources if s["outline"].get("details")), []),
            "rights": min((w.get("rights") or {"status": "unknown"} for w in works),
@@ -111,6 +119,14 @@ def build_one(key: str, art: dict, out_dir: Path | None = None, log=None) -> dic
            "text_source": next(iter(srcs)) if len(srcs) == 1 else "mixed"}      # clean, layer or restored; any mix is "mixed"
     catalogue.write_json(d / "dossier.json", doc)
     return doc
+
+
+def _research_source(art: dict, d: Path) -> dict | None:
+    rid = art.get("research")
+    if not isinstance(rid, str) or not rid:
+        return None
+    from .research import entry
+    return entry.source_for(rid, d)
 
 
 def build_all(keys: list[str] | None = None, log=print) -> dict:
@@ -149,6 +165,8 @@ def live_trust(src: dict) -> dict:
     """{trust, trust_note} of a source of a dossier as the library says now (an edit of overrides/books.json shows at once), but
     never `restored` unless the dossier's own text for this source was built from the restored pages: a dossier that was not
     rebuilt after a review keeps the text it has, and a label must not promise more than the text is."""
+    if src.get("book_id") == "web_research":           # brief 2: not a book; its level is its own
+        return {"trust": "research", "trust_note": src.get("trust_note") or ""}
     now = catalogue.work_trust({"id": src["work_id"], "pdf_pages": src["pdf_pages"]})
     if now["trust"] == "restored" and src.get("trust") != "restored":
         kept = src.get("trust")
@@ -215,6 +233,8 @@ def merge_artworks(key_a: str, key_b: str) -> str:
         raise KeyError("artwork not found")
     if key_a == key_b:
         raise ValueError("cannot merge an artwork with itself")
+    if not arts[key_a]["works"] or not arts[key_b]["works"]:
+        raise ValueError("a painting known only from web research has no book entry to merge")
     ids = arts[key_a]["works"] + arts[key_b]["works"]
     ovr = catalogue.load_artwork_overrides()
     ovr["split"] = [x for x in ovr["split"] if x not in ids]

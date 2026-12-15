@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse
 
+from bti.library.research import entry as research_entry
 from bti.library import catalogue, config as libcfg, dossiers, extract
 from bti.library import projects as libprojects
 
@@ -171,7 +172,7 @@ def make_router(projects_root: Path) -> APIRouter:
         ids = a["works"]
         books_ = []
         levels = []                         # the trust level of each work of the artwork (normal, restored, low), as the library says now
-        srcs = {x.get("work_id"): x for x in d.get("sources") or [] if isinstance(x, dict) and "pdf_pages" in x}
+        srcs = {x.get("work_id"): x for x in d.get("sources") or [] if isinstance(x, dict) and x.get("pdf_pages")}
         yn = None
         status = "unknown"
         projs = []
@@ -187,21 +188,28 @@ def make_router(projects_root: Path) -> APIRouter:
                 if p["id"] not in [x["id"] for x in projs]:
                     projs.append(p)
         rt = d.get("rights") or {"status": "unknown", "basis": ""}
+        rid = a.get("research") if isinstance(a.get("research"), str) else None
+        if rid:                              # brief 2: the accepted web research counts as one source, of its own level
+            levels.append("research")
         return {"artwork_key": key, "title": d.get("identity", {}).get("title") or a["title"],
                 "artist": d.get("identity", {}).get("artist") or a.get("artist"),
                 "year": d.get("identity", {}).get("year") or a.get("year"), "year_raw": a.get("year_raw"), "kind": d.get("kind", "artwork"),
                 "century": None if yn is None else ((yn - 1) // 100 + 1 if yn > 0 else 0),
-                "books": books_, "n_sources": len(ids), "words": (d.get("totals") or {}).get("words", 0),
+                "books": books_, "n_sources": len(ids) + (1 if rid else 0), "words": (d.get("totals") or {}).get("words", 0),
                 "words_normal": (d.get("totals") or {}).get("words_normal", 0),
                 "words_restored": (d.get("totals") or {}).get("words_restored", 0),
                 "words_low": (d.get("totals") or {}).get("words_low", 0),
+                "words_research": (d.get("totals") or {}).get("words_research", 0),
+                "research": rid, "research_only": not ids and bool(rid),
+                "thin_text": research_entry.thin_text(a, d),
                 "only_low_trust": bool(d.get("only_low_trust")),                      # every source is `low`
-                "no_normal_source": bool(levels) and "normal" not in levels,          # none is `normal` (restored and/or low)
+                "no_normal_source": bool(levels) and not {"normal", "research"} & set(levels),   # none is `normal` or research
                 "low_trust_books": [b for b, lv in zip(books_, levels) if lv == "low"],
                 "restored_books": [b for b, lv in zip(books_, levels) if lv == "restored"],
                 "text_source": d.get("text_source"), "n_conflicts": len(d.get("conflicts") or []),
                 "rights": rt, "projects": projs,
-                "thumb_url": _thumb_for(ids[0]), **({"data_error": bad} if bad else {})}
+                "thumb_url": _thumb_for(ids[0]) if ids else (f"/api/library/research/{rid}/picture?w=240" if rid else None),
+                **({"data_error": bad} if bad else {})}
 
     def _thumb_for(wid: str) -> str:
         bid, n = wid.split("/")
@@ -258,6 +266,9 @@ def make_router(projects_root: Path) -> APIRouter:
             for s in d["sources"]:
                 s.update(dossiers.live_trust(s))  # live, so a change in overrides/books.json shows at once (never `restored` for a text that is not)
                 s["text_url"] = f"/api/library/artworks/{artwork_key}/source/{Path(s['file']).stem}"
+                if not s.get("pdf_pages"):       # the web research (brief 2): its pages are web pages, listed in `web_pages`
+                    s["pages"] = []
+                    continue
                 s["pages"] = [{"page": p, "url": f"/api/library/works/{s['book_id']}/{s['n']}/page/{p}.jpg?w=900"}
                               for p in range(s["pdf_pages"][0], s["pdf_pages"][1] + 1)]
             for im in d["images"]:
@@ -329,6 +340,11 @@ def make_router(projects_root: Path) -> APIRouter:
             raise ApiError(e.status, str(e), code="project_create_refused")
         except FileNotFoundError as e:
             raise ApiError(404, str(e), code="project_source_missing")
+        # brief 2: a project of a researched painting with no book takes the research's picture as its main picture
+        art = catalogue.load_artworks().get(proj.get("artwork_key")) if isinstance(proj, dict) else None
+        if art and research_entry.is_research_only(art) and not wids:
+            proj = {**proj, "main_picture": research_entry.set_main_picture(Path(projects_root) / proj["id"], art["research"],
+                                                                            actor=body.get("actor") if isinstance(body.get("actor"), str) else "human")}
         # worker endcard: the painting's ending card is made by itself once its painting and sources are set (owner decision 2026-12-03), in the
         # background, when the painting has none for these sources and the card's agent can run; it never delays or fails the creation
         jobs = getattr(request.app.state, "script_jobs", None)

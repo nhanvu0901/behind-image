@@ -36,8 +36,8 @@ KEY_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 RUN_RE = re.compile(r"run-\d{8}-\d{1,3}")
 RID_RE = re.compile(r"([a-z0-9][a-z0-9-]{0,79})--(run-\d{8}-\d{1,3})")
 PAGE_RE = re.compile(r"P\d{2}")
-STATUSES = ("running", "rerun", "needs_owner", "ready", "accepted", "rejected", "not_enough_material", "failed", "cancelled")
-FINAL_STATUSES = ("accepted", "rejected")
+STATUSES = ("running", "rerun", "needs_owner", "ready", "accepted", "rejected", "replaced", "not_enough_material", "failed", "cancelled")
+FINAL_STATUSES = ("accepted", "rejected", "replaced")
 _LOCK = threading.RLock()
 
 
