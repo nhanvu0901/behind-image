@@ -124,15 +124,14 @@ def source_for(rid: str, out_dir: Path) -> dict | None:
 
 # ---------------------------------------------------------------------------------------------------------------- accept / reject
 def can_accept(run: dict, actor: str | None) -> tuple[bool, str]:
-    """Whoever started the run accepts it: a run started on the web page (by a person) only by a person; a run an agent started, by that
-    agent too. A run that waited on the owner for nudity or gore is accepted only by a person."""
-    human = not (actor or "").startswith("agent:")
-    if human:
+    """Whoever started the run accepts it: a run started on the web page (actor `human`) only by the owner; a run started from a terminal
+    or by an agent (`agent:<model>`, `cli:<name>`: the API, `bti research`) by an agent or a terminal too. A run that waited on the owner for nudity or gore is accepted only by a person."""
+    if (actor or "human") == "human":
         return True, ""
     if any(a.get("kind") == "nudity" for a in run.get("answers") or []):
         return False, "the owner answered a question on this run (nudity or gore): only the owner accepts it"
-    started = run.get("actor") or ""
-    if not started.startswith("agent:"):
+    started = run.get("actor") or "human"
+    if started == "human":
         return False, "this run was started on the web page: only the owner accepts it"
     return True, ""
 

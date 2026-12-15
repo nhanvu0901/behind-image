@@ -678,9 +678,6 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
-
 # Bridge and outro checks.
 HINTS.update({
     "cold_open_no_closing_question": _t("after_fix", "Put an open question immediately before the bridge."),
@@ -705,3 +702,36 @@ HINTS.update({
     "closing_view_outro_marks": _t("after_fix", "Hold the closing view through the outro with no new marks or text."),
     "hard_words": _t("after_fix", "Replace the uncommon word with one that is easy to understand by ear."),
 })
+
+# brief 2: the web research of a painting (bti/editor/research_api.py, bti/library/research/)
+HINTS.update({
+    "web_off": _t("after_fix", "Ask the owner to turn on the web search on the settings page, then call again."),
+    "web_no_key": _t("after_fix", "Ask the owner to set YDC_API_KEY in the environment of the server, then call again."),
+    "research_budget": _t("after_fix", "The run used its calls or its dollars: read `detail`, then start it again from the pass it stopped in "
+                                       "(POST /api/library/research/{id}/rerun) or ask the owner to raise the limits in config/research.json."),
+    "spend_cap": _t("no", "You.com says the account's money or spending cap ran out: ask the owner to add money; do not call again before."),
+    "already_in_library": _t("after_fix", "The painting is in the library from a book: send its key as `artwork_key` to add web research to it."),
+    "research_exists": _t("after_fix", "Finish the open run of this painting first (accept, reject or cancel it: GET /api/library/research/{id} "
+                                       "lists the calls), then start a new one."),
+    "not_enough_material": _t("after_fix", "The web has too little on this painting: start again with a better title, painter or museum, or "
+                                           "give up on it."),
+    "research_not_ready": _t("after_fix", "Only a run that is ready can be accepted: read its status with GET /api/library/research/{id}."),
+    "research_not_found": _t("no", "No research run has this id: list them with GET /api/library/research."),
+    "research_page_not_found": _t("no", "No stored page has this number: list them with GET /api/library/research/{id}/pages."),
+    "research_no_text": _t("later", "The run has no text yet: wait until its pass `write` is finished."),
+    "research_no_question": _t("no", "The run asks nothing now: read its status with GET /api/library/research/{id}."),
+    "research_final": _t("no", "This run is accepted, rejected or replaced: start a new run instead (POST /api/library/research)."),
+    "research_prompt_missing": _t("after_fix", "Install the instructions of the research sessions in skills/research/ (the owner's work), then "
+                                               "start the run again from the pass it stopped in."),
+    "research_no_picture": _t("after_fix", "Give the address of a picture of the whole work in the `picture` field and start again."),
+    "research_picture_not_whole": _t("after_fix", "Give the address of a picture of the WHOLE work (not a crop) in the `picture` field and "
+                                                  "start again."),
+    "research_picture_download": _t("later", "The picture could not be downloaded: start the run again from `look`, or give another address."),
+    "research_no_output": _t("later", "The session gave no valid answer: start the run again from the pass it stopped in."),
+    "research_tampered": _t("after_fix", "The session wrote outside its folder and nothing was kept: tell the owner, then start the pass again."),
+    "research_nudity": _t("after_fix", "The painting shows nudity or gore: only the owner answers (POST /api/library/research/{id}/continue)."),
+})
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

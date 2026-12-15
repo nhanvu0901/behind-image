@@ -329,6 +329,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `agy_no_result` | later | Call again: agy stopped without an answer. |
 | `agy_rate_limit` | later | The agy quota is used up: call again after `retry_after_seconds`, or choose the other agent (PUT /api/projects/{pid}/agent). |
 | `agy_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
+| `already_in_library` | after_fix | The painting is in the library from a book: send its key as `artwork_key` to add web research to it. |
 | `already_undone` | no | This turn was already undone. |
 | `answer_budget_high` | after_fix | Keep the answer chapter budget at most 60 words. |
 | `answer_too_long` | after_fix | Answer directly in at most 60 words. Go straight to the thing kept for the answer. |
@@ -508,6 +509,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `no_voice` | after_fix | There is no voice mix yet: make it with POST /api/projects/{pid}/voice/generate. |
 | `not_approved` | after_fix | Approve the storyboard first: POST /api/projects/{pid}/approve with {"rev": <storyboard rev>}. |
 | `not_consecutive` | after_fix | Give shots that follow each other in the storyboard, in their order. |
+| `not_enough_material` | after_fix | The web has too little on this painting: start again with a better title, painter or museum, or give up on it. |
 | `not_found` | after_fix | Use an id that exists: for a picture of the project's books take a source_id from GET /api/projects/{pid}/picks/book-images, for anything else list what exists with the matching GET route. |
 | `not_needs_choice` | no | This turn is not waiting for a choice: GET /api/projects/{pid}/draft/thread shows its status. |
 | `nothing_to_restore` | no | Leave the storyboard as it is: storyboard.json is readable, there is nothing to restore. |
@@ -581,6 +583,21 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `region_outside` | after_fix | Keep the region inside the picture (x and y between 0 and 1): see `region`. |
 | `region_shape` | after_fix | Give the region numeric x and y (and a short label): see `region` for the bad one. |
 | `render_failed` | after_fix | Change the values of the shot (and overlay, technique, asset) the answer names, save the storyboard, then render again. |
+| `research_budget` | after_fix | The run used its calls or its dollars: read `detail`, then start it again from the pass it stopped in (POST /api/library/research/{id}/rerun) or ask the owner to raise the limits in config/research.json. |
+| `research_exists` | after_fix | Finish the open run of this painting first (accept, reject or cancel it: GET /api/library/research/{id} lists the calls), then start a new one. |
+| `research_final` | no | This run is accepted, rejected or replaced: start a new run instead (POST /api/library/research). |
+| `research_no_output` | later | The session gave no valid answer: start the run again from the pass it stopped in. |
+| `research_no_picture` | after_fix | Give the address of a picture of the whole work in the `picture` field and start again. |
+| `research_no_question` | no | The run asks nothing now: read its status with GET /api/library/research/{id}. |
+| `research_no_text` | later | The run has no text yet: wait until its pass `write` is finished. |
+| `research_not_found` | no | No research run has this id: list them with GET /api/library/research. |
+| `research_not_ready` | after_fix | Only a run that is ready can be accepted: read its status with GET /api/library/research/{id}. |
+| `research_nudity` | after_fix | The painting shows nudity or gore: only the owner answers (POST /api/library/research/{id}/continue). |
+| `research_page_not_found` | no | No stored page has this number: list them with GET /api/library/research/{id}/pages. |
+| `research_picture_download` | later | The picture could not be downloaded: start the run again from `look`, or give another address. |
+| `research_picture_not_whole` | after_fix | Give the address of a picture of the WHOLE work (not a crop) in the `picture` field and start again. |
+| `research_prompt_missing` | after_fix | Install the instructions of the research sessions in skills/research/ (the owner's work), then start the run again from the pass it stopped in. |
+| `research_tampered` | after_fix | The session wrote outside its folder and nothing was kept: tell the owner, then start the pass again. |
 | `retry_no_files` | after_fix | The saved files of the last run (cache/picks_auto: plan, search, choice) are not in the project: call POST /api/projects/{pid}/picks/auto with these lines and redo true; it chooses again. |
 | `retry_nothing_to_do` | no | No line of the picks says that a chosen picture could not be downloaded (`missing` with the code import_limited): there is nothing to retry. |
 | `review_failed` | after_fix | Read the job detail, fix the reported review or edit problem, then call storyboard.review again. |
@@ -610,6 +627,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `sources_work_missing` | after_fix | A work of the project is not in the library any more (`missing`): rebuild the library (python -m bti.library build) or make a new project from the painting. |
 | `span_mismatch` | after_fix | Make the first new shot start where the replaced run starts and keep every other start inside the run. |
 | `spec_invalid` | later | The model answered in the wrong shape, or with operations the server refused, even after one repair: call again with the request said more plainly. |
+| `spend_cap` | no | You.com says the account's money or spending cap ran out: ask the owner to add money; do not call again before. |
 | `spend_needs_human` | no | Ask the owner to start this call on the page. Actions of cost kind paid require the owner. |
 | `split_refused` | after_fix | Read `detail`: choose a work that can be split off. |
 | `stale` | after_fix | Read the document again, apply your change to the revision in `current_rev`, then send the call again with base_rev set to it. |
@@ -708,6 +726,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `voice_worker_failed` | later | The voice worker failed: call POST /api/projects/{pid}/voice/generate again, finished sentences are kept. |
 | `wanted_same_source_picture` | after_fix | Choose a different source picture for the second wanted entry, or leave it unresolved. |
 | `wanted_unused` | after_fix | Show the wanted picture on the moment of its line, {"want": id, "else": a region or the whole painting}, or remove it from wanted. |
+| `web_no_key` | after_fix | Ask the owner to set YDC_API_KEY in the environment of the server, then call again. |
+| `web_off` | after_fix | Ask the owner to turn on the web search on the settings page, then call again. |
 | `work_not_found` | no | Use a work id (book/n) listed by GET /api/library/books/{book}/works. |
 | `workspace_invalid` | after_fix | The draft workspace is damaged: run the draft again. |
 | `wrong_technique_kind` | after_fix | Use a technique of the kind that fits: base or card for a shot, overlay for an overlay. |

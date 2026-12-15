@@ -111,20 +111,22 @@ def start(rid: str, *, from_pass: str = "look", env: PS.Env | None = None, manag
     names = list(PS.PASSES[PS.PASSES.index(from_pass):])
     m = _manager(manager)
     parts = [make_part(n, rid, env, names[-1]) for n in names]
-    run = store.load(rid)
-    before = {k: run.get(k) for k in ("status", "pass", "error")}
-    run["status"], run["pass"], run["error"] = "running", from_pass, None      # before the job's thread reads it (the parts set job_id)
-    _history(run, "started", **{"from": from_pass})
-    store.save(run)
-    try:
-        rec = m.start(kind=KIND, pid=LIBRARY_PID, project_dir=m.library_dir(), parts=parts,
-                      meta={"action": "research", "run": rid, "from": from_pass, "requested_by": run.get("actor")})
-    except Busy as e:
-        store.update(rid, lambda r: r.update(before))
-        raise ResearchError("busy", "A web research is already running: wait for it or cancel it.", 409, job_id=e.job_id)
-    except Exception:
-        store.update(rid, lambda r: r.update(before))
-        raise
+    with store.lock():          # a reader (`view`) never sees the run `running` with no job, or with the job of an earlier start
+        run = store.load(rid)
+        before = {k: run.get(k) for k in ("status", "pass", "error", "job_id")}
+        run["status"], run["pass"], run["error"], run["job_id"] = "running", from_pass, None, None   # before the job's thread reads it
+        _history(run, "started", **{"from": from_pass})
+        store.save(run)
+        try:
+            rec = m.start(kind=KIND, pid=LIBRARY_PID, project_dir=m.library_dir(), parts=parts,
+                          meta={"action": "research", "run": rid, "from": from_pass, "requested_by": run.get("actor")})
+        except Busy as e:
+            store.update(rid, lambda r: r.update(before))
+            raise ResearchError("busy", "A web research is already running: wait for it or cancel it.", 409, job_id=e.job_id)
+        except Exception:
+            store.update(rid, lambda r: r.update(before))
+            raise
+        store.update(rid, lambda r: r.update(job_id=r.get("job_id") or rec["id"]))
     return rec
 
 
@@ -133,27 +135,35 @@ def view(run: dict, manager=None) -> dict:
     if run.get("status") != "running":
         return run
     from bti.longjob import LIBRARY_PID
-    try:
-        m = _manager(manager)
-        job = m.get(run["job_id"]) if run.get("job_id") else m.active(LIBRARY_PID, kind=KIND)
-    except Exception:       # noqa: BLE001
-        job = None
-    if job is not None and (job.get("meta") or {}).get("run") not in (None, run["id"]):
-        job = None
-    if job is not None and job.get("state") in ("queued", "waiting", "running"):
-        parts = job.get("parts") or []
-        run["job"] = {"id": job.get("id"), "state": job.get("state"), "progress": job.get("progress"),
-                      "note": parts[_part_index(job)].get("note") if parts else None}
-        return run
+    with store.lock():
+        run = store.load(run["id"])
+        if run.get("status") != "running":
+            return run
+        try:
+            m = _manager(manager)
+            job = m.get(run["job_id"]) if run.get("job_id") else m.active(LIBRARY_PID, kind=KIND)
+        except Exception:       # noqa: BLE001
+            job = None
+        if job is not None and (job.get("meta") or {}).get("run") not in (None, run["id"]):
+            job = None
+        if job is not None and job.get("state") in ("queued", "waiting", "running"):
+            parts = job.get("parts") or []
+            run["job"] = {"id": job.get("id"), "state": job.get("state"), "progress": job.get("progress"),
+                          "note": parts[_part_index(job)].get("note") if parts else None}
+            return run
+        if job is not None and job.get("state") == "done":
+            fresh = store.load(run["id"])           # the last part saved the run after the job's state was read
+            if fresh.get("status") != "running":
+                return fresh
 
-    def mark(r):
-        if r.get("status") == "running":
-            r["status"] = "failed"
-            r["error"] = {"code": "interrupted", "detail": "The job stopped before the run finished (the server restarted or the job ended). "
-                                                           f"Start it again from the pass `{r.get('pass') or 'look'}`."}
-            _history(r, "failed", code="interrupted", **{"pass": r.get("pass")})
-        return r
-    return store.update(run["id"], mark)
+        def mark(r):
+            if r.get("status") == "running":
+                r["status"] = "failed"
+                r["error"] = {"code": "interrupted", "detail": "The job stopped before the run finished (the server restarted or the job "
+                                                               f"ended). Start it again from the pass `{r.get('pass') or 'look'}`."}
+                _history(r, "failed", code="interrupted", **{"pass": r.get("pass")})
+            return r
+        return store.update(run["id"], mark)
 
 
 def _part_index(job: dict) -> int:

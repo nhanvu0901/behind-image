@@ -994,6 +994,8 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
 
     from .library_api import make_router as _library_router
     app.include_router(_library_router(root))
+    from .research_api import make_router as _research_router  # brief 2: web research of a painting into the library
+    app.include_router(_research_router())
     # the four stages and the long-job routes. They MUST come before the GET catch-all `/{path:path}` at the end of this
     # function: a router included after it never answers a GET.
     app.include_router(longjob_router)
