@@ -25,6 +25,7 @@ CHOOSE_MAIN = "Choose the main painting on the page, then run again."
 RATIO_TOLERANCE = 1.2               # a picture's width / height may differ this much from the work's
 # Allow small measurement and reproduction differences, but reject the observed 8% drift.
 WIKIDATA_TOLERANCE = 1.05
+COVERAGE_PREFERENCE = 0.02
 MIN_NAME_CHARS = 4                  # a shorter name of the work matches too much
 MAX_LEADS = 3                       # Wikidata items looked at for other names
 MAX_NAME_SEARCHES = 2               # Commons searches with other names
@@ -128,19 +129,35 @@ def _best(cards: list[dict], identity: dict, ratio: float | None, misses: list, 
         long_side = max(w, h)
         ranked.append(((match, long_side >= 3000, long_side, w * h,
                         max(card["width"], card["height"]), bool(years & dates)), card, (w, h)))
-    fallback = None
-    for _, card, (w, h) in sorted(ranked, key=lambda row: row[0], reverse=True):
-        chosen = check(card)
+    chosen, _ = _choose_ranked(ranked, check, ratio, misses, tolerance)
+    return chosen
+
+
+def _choose_ranked(ranked, check, ratio, misses, tolerance):
+    """Keep the size-based order among equal matches within two points of best coverage."""
+    fallback = None, None
+    accepted = []
+    for rank, card, (w, h) in sorted(ranked, key=lambda row: row[0], reverse=True):
+        if accepted and rank[0] < accepted[0][0]:
+            break
+        chosen, coverage = check(card)
         if chosen is None:
             continue
         if chosen is not card:
-            if fallback is None:
-                fallback = chosen
+            if fallback[0] is None:
+                fallback = chosen, expected_size(chosen)
             continue
-        if _shape_ok(w, h, ratio, tolerance()):
-            return card
-        misses.append({"card": _label(card), "why": f"its shape ({w} × {h} px) differs from the work's", "near": True})
-    return fallback
+        if not _shape_ok(w, h, ratio, tolerance()):
+            misses.append({"card": _label(card), "why": f"its shape ({w} × {h} px) differs from the work's", "near": True})
+            continue
+        if coverage is None or (not accepted and coverage >= 1 - COVERAGE_PREFERENCE):
+            return card, (w, h)
+        accepted.append((rank[0], card, (w, h), coverage))
+    if not accepted:
+        return fallback
+    best_coverage = max(row[3] for row in accepted)
+    _, card, size, _ = next(row for row in accepted if row[3] + COVERAGE_PREFERENCE + 1e-9 >= best_coverage)
+    return card, size
 
 
 def _label(card: dict) -> str:
@@ -274,16 +291,16 @@ def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=No
 
     def check(card):
         if cancelled():
-            return None
+            return None, None
         if not refs.entries:
-            return card
-        picture = refs.picture(card)
-        status, reason, fallback = refs.assess(picture)
+            return card, None
+        status, reason, fallback, coverage = refs.assess(refs.picture(card))
         if status == "whole":
-            return card
-        trail["misses"].append({"card": _label(card), "near": True,
+            return card, coverage
+        trail["misses"].append({"card": _label(card), "near": True, "coverage": coverage,
+                                "source": card.get("source") or "commons",
                                 "why": reason or "its picture could not be read for comparison with the reference"})
-        return fallback
+        return fallback, None
 
     def best(cards):
         return _best(cards, identity, ratio, trail["misses"], check, tolerance)
@@ -311,6 +328,9 @@ def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=No
     if chosen is None:
         if len(errors) == len(searches) and not trail.get("web_searches"):
             raise service._translate(errors[0])
+        trail["reference_large_enough"] = any(
+            min(expected_size(card)) >= api.MIN_SHORT_SIDE for _, card, _ in refs.preferred()
+        )
         raise _not_found(trail)
     source_id = chosen["source_id"]
     match = "khớp tác phẩm và tác giả" if identity["artist"] else "khớp tên tác phẩm"
@@ -468,17 +488,15 @@ def _web(pdir, web, probe, identity: dict, ratio, trail: dict, cancelled, refs, 
             w, h = size
             if match and not min(w, h):
                 why = "its size could not be read"
-            elif match and not _shape_ok(w, h, ratio, tolerance()):
-                why = f"its shape ({w} × {h} px) differs from the work's"
             elif match and min(w, h) < MIN_WEB_SHORT_SIDE:
                 why = f"too small ({w} × {h} px, under {MIN_WEB_SHORT_SIDE} px on its short side)"
             if why:
                 trail["misses"].append({"card": _label(card), "why": why, "near": bool(match)})
                 continue
             ranked.append(((match, card.get("source") != "web", min(w, h)), card, (w, h)))
-        for _, card, size in sorted(ranked, key=lambda row: row[0], reverse=True):
-            if chosen := check(card):
-                return {"card": chosen, "size": size if chosen is card else expected_size(chosen)}
+        chosen, size = _choose_ranked(ranked, check, ratio, trail["misses"], tolerance)
+        if chosen:
+            return {"card": chosen, "size": size}
     return None
 
 
@@ -486,16 +504,25 @@ def _not_found(trail: dict | None = None) -> PicksError:
     detail = "No Wikimedia image matches the whole painting."
     if trail:
         misses = sorted((trail.get("misses") or []), key=lambda m: not m["near"])
-        near = "; ".join(list(dict.fromkeys(f"{m['card']}: {m['why']}" for m in misses))[:6])
         parts = [f"Names tried: {', '.join(trail.get('names') or [])}.",
                  f"Searched: {'; '.join(trail.get('searches') or [])}."]
         if trail.get("museums"):
             parts.append(f"Museum: {', '.join(trail['museums'])}.")
         if not websettings.enabled():
             parts.append("The web search is off.")
+        detail = "No image of the whole painting was found. "
+        contenders = [miss for miss in misses if miss["near"]]
+        if contenders and not trail.get("reference_large_enough") and all(miss.get("coverage") is not None for miss in contenders):
+            best = max(contenders, key=lambda miss: miss["coverage"])
+            detail += ("All matching candidates show only part of the painting. No reference is large enough to import. "
+                       f"The closest candidate, {best['card']}, covers {best['coverage']:.1%} of the reference. ")
+            detail += ("Use picks.main_set if you want to select it manually. " if best["source"] == "commons"
+                       else "You can select a reproduction manually on the picks page. ")
+            misses = [best, *misses]
+        near = "; ".join(list(dict.fromkeys(f"{m['card']}: {m['why']}" for m in misses))[:6])
         if near:
             parts.append(f"Nearest candidates: {near}.")
-        detail = "No image of the whole painting was found. " + " ".join(parts)
+        detail += " ".join(parts)
     return PicksError(422, detail[:3000], NOT_FOUND, fix=CHOOSE_MAIN, retry="after_fix")
 
 

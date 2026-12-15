@@ -16,6 +16,8 @@ def pictures(tmp_path):
     painting = Image.fromarray(rng.integers(0, 255, (140, 120), dtype=np.uint8)).resize((600, 700), Image.Resampling.BICUBIC)
     images = {
         "whole": painting,
+        "trim_1_5": painting.crop((9, 11, 591, 689)),
+        "trim_6": painting.crop((36, 42, 564, 658)),
         "frame": ImageOps.expand(ImageEnhance.Brightness(painting).enhance(.68), border=15, fill=0),
         "crop": painting.crop((125, 150, 470, 525)).resize((600, 650)),
         "other": Image.fromarray(rng.integers(0, 255, (140, 120), dtype=np.uint8)).resize((600, 700), Image.Resampling.BICUBIC),
@@ -37,13 +39,40 @@ def test_bidirectional_painted_area(pictures):
     assert whole.compare_whole(pictures["other"], reference).status == "different"
 
 
+def test_small_edge_trim_passes_but_six_percent_each_side_is_partial(pictures):
+    reference = pictures["whole"]
+    small_trim = pictures["trim_1_5"]
+    for candidate, ref in ((small_trim, reference), (reference, small_trim)):
+        comparison = whole.compare_whole(candidate, ref)
+        assert comparison.status == "whole"
+        assert min(comparison.reference_coverage, comparison.candidate_coverage) == pytest.approx(.94, abs=.01)
+    comparison = whole.compare_whole(pictures["trim_6"], reference)
+    assert comparison.status == "partial"
+    assert comparison.reference_coverage == pytest.approx(.7744, abs=.01)
+    assert whole.compare_whole(reference, pictures["trim_6"]).status == "coverage"
+
+
+@pytest.mark.parametrize(("large_coverage", "small_match", "chosen"), [
+    (.94, 2, "small"),
+    (.98, 2, "large"),
+    (.99, 2, "large"),
+    (.94, 1, "large"),
+])
+def test_coverage_precedes_size_only_for_a_meaningful_gain_at_equal_match(large_coverage, small_match, chosen):
+    large, small = {"source_id": "large"}, {"source_id": "small"}
+    ranked = [((2, 4000), large, (4000, 4000)), ((small_match, 2000), small, (2000, 2000))]
+    coverage = {"large": large_coverage, "small": 1.0}
+    result, _ = main_auto._choose_ranked(ranked, lambda card: (card, coverage[card["source_id"]]), None, [], lambda: 1.2)
+    assert result["source_id"] == chosen
+
+
 def test_two_independent_references_outweigh_the_other_one(pictures):
     refs = References(lambda card: whole.features(pictures[card["source_id"]]))
     refs.add("wikidata", {"source_id": "crop", "width": 2600, "height": 2900})
     refs.add("wikipedia", {"source_id": "whole", "width": 1600, "height": 1850})
     refs.add("museum", {"source_id": "frame", "width": 3000, "height": 3500})
     assert refs.assess(whole.features(pictures["frame"]))[0] == "whole"
-    status, reason, fallback = refs.assess(whole.features(pictures["crop"]))
+    status, reason, fallback, _ = refs.assess(whole.features(pictures["crop"]))
     assert status == whole.PARTIAL and "covers 31% of reference" in reason
     assert fallback["source_id"] == "frame"
 
@@ -52,11 +81,14 @@ def test_main_auto_replaces_crop_and_main_set_warns(proj, monkeypatch, pictures)
     title, artist = "The Test Painting", "A. Painter"
     reference = {"source_id": "File:Main.jpg", "source": "commons", "kind": "image", "width": 1300, "height": 1500}
     crop = {**reference, "source_id": "File:Alternate.jpg", "title": title, "author": artist, "width": 2600, "height": 2900}
-    paths = {reference["source_id"]: pictures["whole"], crop["source_id"]: pictures["crop"]}
+    closer_crop = {**crop, "source_id": "File:Closer.jpg", "width": 2000, "height": 2250}
+    paths = {reference["source_id"]: pictures["whole"], crop["source_id"]: pictures["crop"],
+             closer_crop["source_id"]: pictures["trim_6"]}
+    candidates = [crop]
 
     class Commons:
         def search(self, query, limit):
-            return [crop]
+            return candidates
 
         def fetch_meta(self, file, *, thumb_width):
             assert file == "Main.jpg" and thumb_width == 500
@@ -88,8 +120,15 @@ def test_main_auto_replaces_crop_and_main_set_warns(proj, monkeypatch, pictures)
     assert result == {"asset_key": crop["source_id"], "warning": whole.PARTIAL}
 
     reference["width"] = 800
-    with pytest.raises(PicksError, match="covers 31% of reference"):
+    candidates.append(closer_crop)
+    with pytest.raises(PicksError) as refused:
         main_auto.select(proj, "cli:test", lambda: False)
+    detail = refused.value.detail
+    assert "All matching candidates show only part" in detail
+    assert "No reference is large enough to import" in detail
+    assert "The closest candidate, File:Closer.jpg, covers 77." in detail
+    assert "Nearest candidates: File:Closer.jpg:" in detail
+    assert "Use picks.main_set" in detail
 
 
 def test_wikidata_dimensions_tighten_shape_when_reference_is_unavailable(proj, monkeypatch):

@@ -8,7 +8,8 @@ from PIL import Image, ImageOps
 
 from bti.media import contentbox
 
-COVERAGE = 0.95
+# A photograph trimmed by 1.5% on each edge still shows about 94% of the work.
+COVERAGE = 0.90
 SIDE = 640
 MAX_BORDER = 0.06
 UNVERIFIED = "whole_unverified"
@@ -95,5 +96,5 @@ def compare_features(candidate, reference) -> Comparison:
 
 
 def compare_whole(candidate, reference) -> Comparison:
-    """Compare two image paths. Both painted surfaces must overlap by at least 95%."""
+    """Compare two image paths. Measure overlap against COVERAGE in both directions."""
     return compare_features(features(candidate), features(reference))

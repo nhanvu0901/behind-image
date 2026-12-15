@@ -732,8 +732,10 @@ or depth limit before it reaches a route (`too_large`, `too_deep`) has them too.
 
 **Main painting.** `picks.main_auto` compares candidate previews with the work's Wikidata P18 image, Wikipedia article lead, or official museum image.
 Two independent references that agree take precedence. The comparison allows a border and colour differences. Both painted areas must overlap by at least
-95%. A sufficiently large reference can be imported when the candidate is a crop. If no reference is available, selection uses the existing title and artist
-checks and a 5% aspect-ratio tolerance when Wikidata supplies the dimensions. This allows small discrepancies in measurement and reproduction while excluding
+90%. This allows the modest edge trimming common in photographs. For equally matched candidates, coverage takes precedence over size when it differs
+by more than two percentage points. A sufficiently large reference can be imported when the candidate is a crop. If every matching image is a crop
+and the reference is too small to import, the error names the crop with the most coverage and reports its share of the reference.
+If no reference is available, selection uses the existing title and artist checks and a 5% aspect-ratio tolerance when Wikidata supplies the dimensions. This allows small discrepancies in measurement and reproduction while excluding
 the 8% discrepancy of the cropped Eligius image. The asset's `whole_check` is then `whole_unverified`, a warning visible in picks and state that lets the run
 continue. `picks.main_set` saves the chosen image and reports the same comparison as a warning when appropriate. The reusable comparator is
 `bti.picks.main_auto.compare_whole(candidate_path, reference_path)`.

@@ -103,24 +103,25 @@ class References:
         self._preferred = max(groups, key=lambda g: (len(g), max(priority[e[0]] for e in g)), default=[])
         return self._preferred
 
-    def assess(self, picture):
+    def assess(self, picture) -> tuple[str, str, dict | None, float | None]:
         refs = self.preferred()
         if not refs or picture is None:
-            return whole.UNVERIFIED, "", None
+            return whole.UNVERIFIED, "", None, None
         compared = [(whole.compare_features(picture, ref), card) for _, card, ref in refs]
-        if any(result.status == "whole" for result, _ in compared):
-            return "whole", "", None
+        best_whole = max((result.reference_coverage for result, _ in compared if result.status == "whole"), default=None)
+        if best_whole is not None:
+            return "whole", "", None, best_whole
         partials = [(result, card) for result, card in compared if result.status == "partial"]
         if partials:
             from bti.media.sources.commons import expected_size
 
-            result, _ = partials[0]
+            result, _ = max(partials, key=lambda pair: pair[0].reference_coverage)
             fallback = max((card for _, card in partials if min(expected_size(card)) >= api.MIN_SHORT_SIDE
                             and (card.get("source") != "met" or card.get("isPublicDomain"))),
                            key=lambda card: min(expected_size(card)), default=None)
-            return whole.PARTIAL, result.reason, fallback
+            return whole.PARTIAL, result.reason, fallback, result.reference_coverage
         result, _ = max(compared, key=lambda pair: pair[0].reference_coverage)
-        return whole.DIFFERENT, result.reason, None
+        return whole.DIFFERENT, result.reason, None, None
 
     def load(self, commons, leads, facts, cancelled):
         fetch = getattr(commons, "fetch_meta", None)
