@@ -1595,6 +1595,8 @@ Object.assign(CODE, {
 AGENT_LABELS.judgeStep = 'Agent chấm chọn';
 AGENT_LABELS.secondWriterStep = 'Agent viết bản thứ hai';
 Object.assign(SETTINGS_LABELS.role, { narration_judge: 'Chấm chọn lời dẫn', script_second: 'Viết bản lời dẫn thứ hai' });
+// brief 2: the web research of a painting (library).
+Object.assign(SETTINGS_LABELS.role, { 'research.write': 'Nghiên cứu web: xem tranh và viết', 'research.check': 'Nghiên cứu web: kiểm tra' });
 export const VERSIONS_LABELS = {
   name: 'Số bản lời dẫn',
   hint: 'Với 2 bản, mỗi lần "Viết lời dẫn" viết hai bản đầy đủ từ cùng một dàn ý, rồi một mô hình chấm chọn giữ một bản. Viết lại một chương thì vẫn chỉ một bản.',

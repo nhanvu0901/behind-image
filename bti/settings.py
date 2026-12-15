@@ -33,8 +33,10 @@ ROLES = (
     "ending_card",          # worker endcard: the ending card of a painting, made from the books before the outline (bti/script/endcard.py)
     "narration_judge",      # brief 7: the judge that picks one of two narrations of the same outline (bti/script/versions.py)
     "script_second",
+    "research.write",       # brief 2: the web research of a painting: looks at the picture, judges the gate, writes the text (bti/library/research)
+    "research.check",       # brief 2: checks the research text against the picture and the pages, in a new session
 )
-AGENTIC_ROLES = {"draft", "edit.deep", "script.title", "review", "music"}
+AGENTIC_ROLES = {"draft", "edit.deep", "script.title", "review", "music", "research.write", "research.check"}
 
 ROLE_LABELS = {
     "script.outline": "Dàn ý kịch bản",
@@ -49,6 +51,8 @@ ROLE_LABELS = {
     "ending_card": "Thẻ kết (từ sách)",
     "narration_judge": "Chấm chọn lời dẫn",
     "script_second": "Viết bản lời dẫn thứ hai",
+    "research.write": "Nghiên cứu web: xem tranh và viết",
+    "research.check": "Nghiên cứu web: kiểm tra",
 }
 
 
