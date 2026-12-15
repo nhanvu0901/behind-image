@@ -512,6 +512,10 @@ class Run:
         web = result.get("web") or {}
         searches = web.get("searches")
         accounting = {"web_searches": searches} if type(searches) is int else {}
+        clip_findings = [issue for field in ("issues", "edit_notes") for issue in (result.get(field) or [])
+                         if isinstance(issue, dict) and issue.get("code") == "clip_taken_out"]
+        if state == "done" and clip_findings:
+            accounting["issues"] = clip_findings
         self.log.update_step(rec, job_state=state, seconds=secs, **accounting)
         if state == "done":
             self.stale = 0

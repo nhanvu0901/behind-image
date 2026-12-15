@@ -368,6 +368,8 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                           for item in result.get('kept_pictures', []))
         edit_notes.extend({'round': rounds, 'moment': issue['moment'], 'note': issue['message']}
                           for issue in result.get('issues', []) if issue.get('outside_scope'))
+        edit_notes.extend({**issue, 'round': rounds, 'note': issue['message']}
+                          for issue in result.get('issues', []) if issue.get('code') == 'clip_taken_out')
         cannot_fix.extend({**item, 'round': rounds} for item in result.get('cannot_fix', []) if isinstance(item, dict))
         refused_moments.update(item['moment'] for item in result.get('cannot_fix', [])
                                if isinstance(item, dict) and isinstance(item.get('moment'), str))

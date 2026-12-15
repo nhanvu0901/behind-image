@@ -328,78 +328,41 @@ def found_clip(want: dict) -> bool:
     return want.get("kind") == "clip" and want.get("status") == "found" and bool(want.get("picture"))
 
 
-_REGION_MARKS = ("point", "labels", "read")    # marks drawn on the painting; footage has none of its regions
-
-
-def _plain_view(show: dict) -> dict | None:
-    """A show that can stand as a want's fallback (`else`): a region or the whole painting."""
-    if isinstance(show, dict) and set(show) == {"region"} and isinstance(show["region"], str):
-        return {"region": show["region"]}
-    if isinstance(show, dict) and show.get("whole") is True and set(show) == {"whole"}:
-        return {"whole": True}
-    return None
-
-
-def restore_found_clips(before: dict, after: dict) -> list[dict]:
-    """Put back a FOUND clip that a later pass (the repair after the search, a review edit) dropped from the moments.
-
-    `after` is changed in place. A moment of `after` that shows the clip's picture by its key gets its want back (so the
-    projection, the refusal route and the counts still see it). A clip no moment of `after` shows any more goes back on the
-    moment of the same line that overlaps most the words of the moment that showed it in `before`: the show becomes
-    `{"want": id, "else": <that moment's region or whole view>}`, and marks on painting regions, which footage cannot carry,
-    are taken off that moment. A clip whose line has no plain moment left (only explainers, maps or pairs) is not placed.
-    Returns one note per clip handled: {want, moment, action: "relinked" | "placed" | "not_placed", dropped_marks}."""
-    notes = []
-    wanted = {w["id"]: w for w in after.get("wanted") or [] if isinstance(w, dict) and isinstance(w.get("id"), str)}
-    clips = {wid: w for wid, w in wanted.items() if found_clip(w)}
-    if not clips:
-        return notes
+def relink_found_clips(before: dict, after: dict) -> list[dict]:
+    """Relink direct clip views in place and report clips that lost every view."""
     moments = [m for m in after.get("moments") or [] if isinstance(m, dict)]
-    origin = {}
-    for old in before.get("moments") or []:
-        if not isinstance(old, dict):
-            continue
-        for part in show_parts(old.get("show")):
-            if part.get("want") in clips and part["want"] not in origin:
-                origin[part["want"]] = (old, part)
+    previous = [m for m in before.get("moments") or [] if isinstance(m, dict)]
+    current_by_id = {m.get("id"): m for m in moments}
     referenced = {part["want"] for m in moments for part in show_parts(m.get("show")) if isinstance(part.get("want"), str)}
-    for wid, want in clips.items():
+    shown_pictures = {part["picture"] for m in moments for part in show_parts(m.get("show"))
+                      if isinstance(part.get("picture"), str)}
+    findings = []
+    for want in after.get("wanted") or []:
+        if not isinstance(want, dict) or not isinstance(want.get("id"), str) or not found_clip(want):
+            continue
+        wid, picture = want["id"], want["picture"]
         if wid in referenced:
             continue
-        fallback = (origin.get(wid) or (None, {}))[1].get("else")
-        fallback = fallback if isinstance(fallback, dict) and fallback else {"whole": True}
-        # The repair works on the settled script, where the want already reads as its picture: keep that view, relink it.
-        relinked = next((m for m in moments if m.get("show") == {"picture": want["picture"]}), None)
-        if relinked is not None:
-            relinked["show"] = {"want": wid, "else": fallback}
-            notes.append({"want": wid, "moment": relinked.get("id"), "action": "relinked", "dropped_marks": 0})
-            continue
-        if wid not in origin:
-            notes.append({"want": wid, "moment": None, "action": "not_placed", "dropped_marks": 0})
-            continue
-        old = origin[wid][0]
 
-        def overlap(m):
-            if m.get("line") != old.get("line") or not all(isinstance(m.get(k), int) for k in ("w0", "w1")):
-                return 0
-            return max(0, min(m["w1"], old["w1"]) - max(m["w0"], old["w0"]))
-
-        candidates = [m for m in moments if overlap(m) > 0 and _plain_view(m.get("show")) is not None]
-        if not candidates:
-            notes.append({"want": wid, "moment": old.get("id"), "action": "not_placed", "dropped_marks": 0})
+        origin = next(((m, part) for m in previous for part in show_parts(m.get("show"))
+                       if part.get("want") == wid or part.get("picture") == picture), None)
+        direct = next((m for m in moments if m.get("show") == {"picture": picture}), None)
+        if direct is not None:
+            fallback = origin[1].get("else") if origin else None
+            fallback = fallback if isinstance(fallback, dict) and fallback else {"whole": True}
+            direct["show"] = {"want": wid, "else": fallback}
             continue
-        # The same moment first, then a moment without marks on the painting, then the widest overlap.
-        target = max(candidates, key=lambda m: (m.get("id") == old.get("id"),
-                                                not any(k in i for i in m.get("say") or [] for k in _REGION_MARKS),
-                                                overlap(m)))
-        target["show"] = {"want": wid, "else": _plain_view(target["show"])}
-        if target.get("move") not in ("hold", "push"):
-            target["move"] = "hold"
-        say = target.get("say") or []
-        kept = [intent for intent in say if not any(k in intent for k in _REGION_MARKS)]
-        target["say"] = kept
-        notes.append({"want": wid, "moment": target.get("id"), "action": "placed", "dropped_marks": len(say) - len(kept)})
-    return notes
+        if origin is None or picture in shown_pictures:
+            continue
+
+        mid = origin[0].get("id")
+        why = current_by_id.get(mid, {}).get("why")
+        message = f"{mid}: the model took out the found clip {wid}."
+        if why:
+            message += f" {why}"
+        findings.append({"rule": "V4", "moment": mid, "level": "review", "code": "clip_taken_out",
+                         "message": message, "args": {"want": wid, "why": why}})
+    return findings
 
 
 def clip_counts(visual: dict | None, storyboard: dict | None) -> dict:

@@ -522,6 +522,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             require_current(current)
             if ctx.cancelled():
                 return result
+            clip_findings = [issue for issue in remaining if issue.get('code') == 'clip_taken_out']
+            if clip_findings:
+                result['issues'] = clip_findings
             visual = fixed
             additions += added
             _, caption_ops = repair.captioned_picks(visual, simulated)
@@ -554,6 +557,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             projection.send_projection(writer, ops, current, projection_note)
         note_fields = {'note': fallback_note} if fallback_note else {}
         store.save(pdir, visual, base_rev=base_rev, actor='agent:' + resolved.model, **note_fields)
+        for issue in result.get('issues', []):
+            ctx.log(issue['message'])
         checkpoint.discard(pdir)
         if any(want['kind'] == 'clip' for want in visual['wanted']):
             clips.clear_previews(pdir, sheets=True)

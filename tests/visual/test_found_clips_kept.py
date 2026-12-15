@@ -1,13 +1,10 @@
-"""Brief 9 B.3: a FOUND clip is never lost between the search and the video.
-
-The warning `wanted_unused` (blocking only while planning), the repair after the search and a review edit that put a dropped clip back on
-its line, and the count of clips at the end of a run (asked / found / shown)."""
+"""Check clip links, removals during repair, and asked / found / shown counts."""
 import copy
 import json
 
 from bti.compose import compose
 from bti.visual import check, repair
-from bti.visual.helpers import clip_counts, restore_found_clips, unused_wants
+from bti.visual.helpers import clip_counts, relink_found_clips, unused_wants
 from bti.visual.validate import validate
 from test_check import _region_workspace
 from test_validation import valid
@@ -81,67 +78,73 @@ def test_while_planning_the_check_refuses_a_want_no_moment_shows(tmp_path):
     assert "level" not in issue
 
 
-# ---------------------------------------------------------------------------------------------------------------- putting it back
 def test_a_moment_that_still_shows_the_clip_by_its_key_gets_its_want_back():
     before, _, _ = clip_documents()
+    before["moments"][1]["show"]["else"] = {"region": "FURNACE"}
     after = copy.deepcopy(before)
     after["moments"][1].update(id="m1b", show={"picture": "clip"})
-    notes = restore_found_clips(before, after)
-    assert notes == [{"want": "w1", "moment": "m1b", "action": "relinked", "dropped_marks": 0}]
-    assert after["moments"][1]["show"] == {"want": "w1", "else": {"whole": True}}
+    assert relink_found_clips(before, after) == []
+    assert after["moments"][1]["show"] == {"want": "w1", "else": {"region": "FURNACE"}}
 
 
-def test_a_rewritten_line_gets_the_clip_back_on_its_plain_moment_without_marks_on_the_painting():
+def test_a_split_line_keeps_the_model_views_and_marks_when_the_clip_is_taken_out():
     before, _, _ = clip_documents()
+    before["moments"][1]["show"] = {"picture": "clip"}
     after = copy.deepcopy(before)
     first, second = dict(after["moments"][1]), dict(after["moments"][1])
-    first.update(id="m1a", w1=first["w0"] + 3, show={"region": "FURNACE"}, move="push",
-                 say=[{"point": [{"region": "FURNACE", "word": first["w0"] + 1}]}])
-    second.update(id="m1b", w0=first["w1"], show={"pair": [{"whole": True}, {"region": "FURNACE"}]})
+    first.update(w1=first["w0"] + 3, show={"region": "FURNACE"}, move="push",
+                 say=[{"point": [{"region": "FURNACE", "word": first["w0"] + 1}]}],
+                 why="The furnace detail is clearer in the painting.")
+    second.update(id="m1b", w0=first["w1"], show={"whole": True})
     after["moments"][1:2] = [first, second]
-    notes = restore_found_clips(before, after)
-    assert notes == [{"want": "w1", "moment": "m1a", "action": "placed", "dropped_marks": 1}]
-    m1a = after["moments"][1]
-    assert m1a["show"] == {"want": "w1", "else": {"region": "FURNACE"}} and m1a["say"] == [] and m1a["move"] == "push"
+    answer = copy.deepcopy(after)
+    finding, = relink_found_clips(before, after)
+    assert after == answer
+    assert finding["moment"] == "m1"
+    assert finding["args"] == {"want": "w1", "why": first["why"]}
+    assert relink_found_clips(after, copy.deepcopy(after)) == []
 
 
-def test_a_line_left_with_no_plain_moment_is_not_given_the_clip():
-    before, _, _ = clip_documents()
-    after = copy.deepcopy(before)
-    after["moments"][1]["show"] = {"pair": [{"whole": True}, {"region": "FURNACE"}]}
-    assert restore_found_clips(before, after)[0]["action"] == "not_placed"
-    assert after["moments"][1]["show"] == {"pair": [{"whole": True}, {"region": "FURNACE"}]}
-
-
-def test_the_clip_goes_back_only_when_that_does_not_add_blocking_issues():
+def test_the_clip_link_goes_back_only_when_that_does_not_add_blocking_issues():
     before, timing, picks = clip_documents()
     after = copy.deepcopy(before)
-    after["moments"][1]["show"] = {"whole": True}
+    after["moments"][1]["show"] = {"picture": "clip"}
     kept, issues = repair.keep_found_clips(before, after, lambda doc: validate(doc, timing, picks))
-    assert kept["moments"][1]["show"] == {"want": "w1", "else": {"whole": True}}
-    assert [i["code"] for i in issues if i.get("code") in ("clip_restored", "wanted_unused")] == ["clip_restored"]
-    worse = lambda doc: validate(doc, timing, picks) + ([{"rule": "x", "moment": None, "message": "bad"}] if "want" in doc["moments"][1]["show"] else [])
-    kept, issues = repair.keep_found_clips(before, after, worse)
-    assert kept is after and unused(issues)
+    assert kept["moments"][1]["show"] == before["moments"][1]["show"]
+    assert not unused(issues)
+
+    def worse(doc):
+        issues = validate(doc, timing, picks)
+        if "want" in doc["moments"][1]["show"]:
+            issues.append({"rule": "x", "moment": None, "message": "bad"})
+        return issues
+
+    kept, _ = repair.keep_found_clips(before, after, worse)
+    assert kept is after
 
 
-def test_the_repair_after_the_search_cannot_lose_the_found_clip(tmp_path):
+def test_a_found_clip_taken_out_by_repair_stays_out_and_the_finding_carries_why(tmp_path):
     before, timing, picks = clip_documents()
     answer = repair.with_settled_shows(before)
     assert answer["moments"][1]["show"] == {"picture": "clip"}
-    answer["moments"][1]["show"] = {"whole": True}                  # the repair model rewrote the clip's view
+    why = "The footage depicts a later process. Hold on the painting under this line."
+    answer["moments"][1].update(show={"whole": True}, why=why)
     (tmp_path / "out").mkdir()
     (tmp_path / "out/visual.json").write_text(json.dumps(answer), encoding="utf-8")
     (tmp_path / "out/regions.json").write_text("{}", encoding="utf-8")
-    visual, additions, issues = repair.evaluate(tmp_path, before, timing, picks, facts={}, sources="")
+    visual, _, issues = repair.evaluate(tmp_path, before, timing, picks, facts={}, sources="")
     assert not check.blocking_issues(issues), issues
-    assert visual["moments"][1]["show"] == {"want": "w1", "else": {"whole": True}}
-    assert any(i.get("code") == "clip_restored" for i in issues) and not unused(issues)
+    assert visual == answer
+    warning, = unused(issues)
+    assert warning["args"]["want"] == "w1"
+    finding, = [i for i in issues if i.get("code") == "clip_taken_out"]
+    assert (finding["rule"], finding["level"], finding["moment"]) == ("V4", "review", "m1")
+    assert finding["args"] == {"want": "w1", "why": why}
+    assert why in finding["message"]
 
     board, _ = compose(visual, timing, picks, {"id": "gae"})
-    shot, = [s for s in board["shots"] if s["technique"] == "FOOT-01"]
-    assert shot["slots"] == {"footage": {"asset": "clip"}}
-    assert clip_counts(visual, board) == {"asked": 1, "found": 1, "shown": 1}
+    assert not any(s["technique"] == "FOOT-01" for s in board["shots"])
+    assert clip_counts(visual, board) == {"asked": 1, "found": 1, "shown": 0}
 
 
 def test_the_counts_say_when_a_found_clip_is_not_shown():

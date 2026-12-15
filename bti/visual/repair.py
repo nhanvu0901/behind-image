@@ -181,24 +181,14 @@ def cannot_fix(root: Path) -> list[dict] | None:
 
 
 def keep_found_clips(before: dict, after: dict, validate) -> tuple[dict, list[dict]]:
-    """A FOUND clip that a model pass dropped goes back on its line (brief 9), unless that makes the script less valid.
+    """Keep valid clip links and include any removal findings alongside validation issues."""
+    from bti.visual.helpers import relink_found_clips
 
-    `validate(doc)` returns the issues of a script. Returns the script to keep and its issues; each clip put back adds a
-    `clip_restored` finding (level review), each one that could not be put back keeps its `wanted_unused` warning."""
-    from bti.visual.helpers import restore_found_clips
-
-    restored = copy.deepcopy(after)
-    notes = restore_found_clips(before, restored)
-    if not any(note['action'] != 'not_placed' for note in notes):
-        return after, validate(after)
-    without, with_clips = validate(after), validate(restored)
-    if len(check.blocking_issues(with_clips)) > len(check.blocking_issues(without)):
-        return after, without
-    for note in notes:
-        if note['action'] == 'not_placed':
-            continue
-        marks = f"; {note['dropped_marks']} mark(s) on the painting taken off that moment" if note['dropped_marks'] else ''
-        with_clips.append({'rule': 'V4', 'moment': note['moment'], 'level': 'review', 'code': 'clip_restored',
-                           'message': f"{note['moment']}: the found clip {note['want']} was put back on this moment{marks}.",
-                           'args': {'want': note['want'], 'action': note['action']}})
-    return restored, with_clips
+    relinked = copy.deepcopy(after)
+    findings = relink_found_clips(before, relinked)
+    issues = validate(after)
+    if relinked != after:
+        linked_issues = validate(relinked)
+        if len(check.blocking_issues(linked_issues)) <= len(check.blocking_issues(issues)):
+            return relinked, linked_issues + findings
+    return after, issues + findings
