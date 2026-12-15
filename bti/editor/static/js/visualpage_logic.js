@@ -64,14 +64,20 @@ export function momentWordsText(moment, words) {
   };
 }
 
-function singlePictureInfo(assetKey, { assets, mainKey }) {
+function singlePictureInfo(assetKey, { assets, mainKey, captions }) {
   const a = assets?.[assetKey] || null;
-  const cap = cleanText(a?.caption);
+  const recordTitle = cleanText(a?.caption);
+  const override = captions?.[assetKey];
+  const cap = cleanText(typeof override === 'string' ? override : override?.title) || recordTitle;
+  const captionBy = override && typeof override === 'object'
+    ? cleanText(override.by)
+    : cap === recordTitle ? cleanText(a?.caption_by) : '';
   const title = cleanText(a?.title);
   return {
     assetKey,
     asset: a,
     caption: cap || title || VL.step4.show.noCaption,
+    captionBy,
     hasCaption: Boolean(cap),
     gone: !a,
     isMain: assetKey === mainKey,
@@ -79,7 +85,7 @@ function singlePictureInfo(assetKey, { assets, mainKey }) {
 }
 
 /** Resolve any SHOW object (whole | region | picture | want | pair | map) into view data. */
-export function resolveShow(show, { wantedById = new Map(), castById = new Map(), assets = {}, mainKey = null } = {}) {
+export function resolveShow(show, { wantedById = new Map(), castById = new Map(), assets = {}, mainKey = null, captions = {} } = {}) {
   if (!show || typeof show !== 'object') {
     return { kind: 'whole', label: VL.step4.show.whole, assetKey: mainKey, region: null, borrowedCount: 0, notFound: false };
   }
@@ -100,10 +106,11 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
     };
   }
   if (typeof show.picture === 'string') {
-    const info = singlePictureInfo(show.picture, { assets, mainKey });
+    const info = singlePictureInfo(show.picture, { assets, mainKey, captions });
+    const isClip = info.asset?.kind === 'video';
     return {
-      kind: 'picture',
-      label: VL.step4.show.picture(info.caption),
+      kind: isClip ? 'clip' : 'picture',
+      label: isClip ? VL.step4.show.clip : VL.step4.show.picture(info.caption),
       ...info,
       borrowedCount: 1,
       notFound: false,
@@ -114,22 +121,21 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
     const subj = w?.subject ? castById.get(w.subject) : null;
     const subjectName = cleanText(subj?.name) || cleanText(w?.search) || VL.step4.show.noCaption;
     const tried = Array.isArray(w?.tried) ? w.tried.map(cleanText).filter(Boolean) : [];
-    const fallback = resolveShow(show.else || { whole: true }, { wantedById, castById, assets, mainKey });
+    const clipWant = w?.kind === 'clip' ? { wantedKind: 'clip', refused: Array.isArray(w.refused) ? w.refused : [] } : {};
+    const fallback = resolveShow(show.else || { whole: true }, { wantedById, castById, assets, mainKey, captions });
     if (w?.status === 'found' && typeof w.picture === 'string') {
-      const info = singlePictureInfo(w.picture, { assets, mainKey });
+      const resolved = resolveShow({ picture: w.picture }, { assets, mainKey, captions });
       return {
-        kind: 'picture',
-        label: VL.step4.show.picture(info.caption),
-        ...info,
+        ...resolved,
+        ...clipWant,
         wantedId: show.want,
         subjectName,
-        borrowedCount: 1,
-        notFound: false,
       };
     }
     if (w?.status === 'none') {
       return {
         kind: 'want_none',
+        ...clipWant,
         wantedId: show.want,
         subjectName,
         search: cleanText(w.search),
@@ -142,6 +148,7 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
     }
     return {
       kind: 'want_open',
+      ...clipWant,
       wantedId: show.want,
       subjectName,
       search: cleanText(w?.search),
@@ -153,7 +160,7 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
     };
   }
   if (Array.isArray(show.pair)) {
-    const items = show.pair.map((part) => resolveShow(part, { wantedById, castById, assets, mainKey }));
+    const items = show.pair.map((part) => resolveShow(part, { wantedById, castById, assets, mainKey, captions }));
     return {
       kind: 'pair',
       label: VL.step4.show.pair,
@@ -166,7 +173,7 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
     const places = Array.isArray(show.map.places) ? show.map.places.map(cleanText).filter(Boolean) : [];
     const mapKey = typeof show.map.picture === 'string' ? show.map.picture : null;
     const hasMap = Boolean(mapKey && assets?.[mapKey]);
-    const fallback = !hasMap && show.else ? resolveShow(show.else, { wantedById, castById, assets, mainKey }) : null;
+    const fallback = !hasMap && show.else ? resolveShow(show.else, { wantedById, castById, assets, mainKey, captions }) : null;
     return {
       kind: 'map',
       places,
@@ -177,6 +184,25 @@ export function resolveShow(show, { wantedById = new Map(), castById = new Map()
       borrowedCount: hasMap ? 1 : 0,
       notFound: false,
     };
+  }
+  if (show.dates && typeof show.dates === 'object') {
+    const items = (Array.isArray(show.dates.items) ? show.dates.items : [])
+      .map((it) => ({ date: it?.date, label: cleanText(it?.label), accent: Boolean(it?.accent) }))
+      .filter((it) => Number.isInteger(it.date) && it.label);
+    const text = items.map((it) => `${it.date < 0 ? `${-it.date} TCN` : it.date} ${it.label}`).join(' · ');
+    const fallback = show.else ? resolveShow(show.else, { wantedById, castById, assets, mainKey, captions }) : null;
+    return { kind: 'dates', items, label: VL.step4.show.dates(text), fallback, borrowedCount: 0, notFound: false };
+  }
+  if (show.relations && typeof show.relations === 'object') {
+    const people = (Array.isArray(show.relations.people) ? show.relations.people : [])
+      .map((p) => ({ id: p?.id, name: cleanText(p?.name), sub: cleanText(p?.sub) })).filter((p) => p.name);
+    const byId = new Map(people.map((p) => [p.id, p.name]));
+    const ties = (Array.isArray(show.relations.ties) ? show.relations.ties : [])
+      .filter((t) => byId.has(t?.from) && byId.has(t?.to))
+      .map((t) => ({ from: byId.get(t.from), to: byId.get(t.to), kind: t.kind, label: cleanText(t.label) }));
+    const fallback = show.else ? resolveShow(show.else, { wantedById, castById, assets, mainKey, captions }) : null;
+    return { kind: 'relations', people, ties, label: VL.step4.show.relations(people.map((p) => p.name).join(', ')),
+      fallback, borrowedCount: 0, notFound: false };
   }
   return { kind: 'whole', label: VL.step4.show.whole, assetKey: mainKey, region: null, borrowedCount: 0, notFound: false };
 }
@@ -221,9 +247,15 @@ export function describeIntents(moment, { castById = new Map(), mainAsset = null
       });
       if (items.length) out.labels.push(items.join(', '));
     } else if (intent.number && typeof intent.number === 'object') {
-      const num = cleanText(intent.number.text);
-      const of = cleanText(intent.number.of);
-      out.numbers.push(of ? `${num} — ${of}` : num);
+      const rows = Array.isArray(intent.number.rows) ? intent.number.rows : [intent.number];
+      const parts = rows.map((row) => {
+        const num = cleanText(row?.text);
+        const of = cleanText(row?.of);
+        const where = wordAtText(words, row?.word);
+        const text = of ? `${num} — ${of}` : num;
+        return rows.length > 1 && where ? `${text} (“${where}”)` : text;
+      }).filter(Boolean);
+      if (parts.length) out.numbers.push(parts.join(' so với '));
     }
   }
   return out;
@@ -241,6 +273,7 @@ export function buildVisualScriptView({ visual = null, picks = null, narration =
   const castById = new Map((visual?.cast || []).map((c) => [c.id, c]));
   const wantedById = new Map((visual?.wanted || []).map((w) => [w.id, w]));
   const assets = picks?.assets || {};
+  const captions = visual?.captions || {};
   const mainKey = picks?.main_asset || null;
   const mainAsset = mainKey ? assets[mainKey] || null : null;
 
@@ -251,7 +284,7 @@ export function buildVisualScriptView({ visual = null, picks = null, narration =
   const momentsByLine = new Map();
 
   for (const m of visual?.moments || []) {
-    const resolved = resolveShow(m.show, { wantedById, castById, assets, mainKey });
+    const resolved = resolveShow(m.show, { wantedById, castById, assets, mainKey, captions });
     borrowedCount += resolved.borrowedCount || 0;
     if (resolved.notFound) {
       notFoundCount++;

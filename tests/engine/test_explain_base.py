@@ -94,9 +94,12 @@ def time_project(tmp_path, items=None, name="timelab", end=10.0, **params):
     return make_project(tmp_path, "TIME-01", pr, end=end, name=name)
 
 
+OPTIONAL_PICTURE = [{"name": "image", "type": "image", "required": False, "region": False}]   # the painting under the diagram when `ground` is painting
+
+
 def test_the_time_registry_entry_is_complete_and_the_default_data_is_the_example():
     sp = spec("TIME-01")
-    assert sp["kind"] == "base" and sp["engine"]["available"] and sp["label_vi"] and sp["description"] and sp["usage_rule"] and sp["slots"] == []
+    assert sp["kind"] == "base" and sp["engine"]["available"] and sp["label_vi"] and sp["description"] and sp["usage_rule"] and sp["slots"] == OPTIONAL_PICTURE
     assert sp["timing"]["min_s"] == 3.0 and sp["timing"]["default_s"] == 8.0
     d = TIME_DEFAULT_PARAMS
     assert [(i["date"], i["at"], i["accent"]) for i in d["items"]] == [(1500, 0.8, False), (1510, 1.7, False), (1520, 2.6, False), (1530, 3.5, False), (1540, 4.4, False), (1550, 5.3, True)]
@@ -244,6 +247,8 @@ def test_every_ink_pixel_of_the_finished_axis_belongs_to_the_axis_a_stalk_a_dot_
         y_end = int(E.AXIS_Y - pl.length) if pl.side == "up" else int(E.AXIS_Y + pl.length)
         allowed[min(int(E.AXIS_Y), y_end) - 2:max(int(E.AXIS_Y), y_end) + 3, int(pl.x) - 3:int(pl.x) + 4] = True
     allowed[int(E.AXIS_Y) - 22:int(E.AXIS_Y) + 23, :] = True                 # the axis, its ticks and the dot
+    for y, left, base, tink in r.tick_years:                                 # the years under the named ticks
+        allowed[int(base + tink.box[1]) - 4:int(base + tink.box[3]) + 5, max(0, int(left + tink.box[0]) - 4):int(left + tink.box[2]) + 5] = True
     assert int((m & ~allowed).sum()) == 0
 
 
@@ -442,7 +447,7 @@ def solved_tree(nodes, edges, cap=2.55):
 
 def test_the_tree_registry_entry_is_complete_and_the_default_data_is_the_example():
     sp = spec("TREE-01")
-    assert sp["kind"] == "base" and sp["engine"]["available"] and sp["label_vi"] and sp["description"] and sp["usage_rule"] and sp["slots"] == []
+    assert sp["kind"] == "base" and sp["engine"]["available"] and sp["label_vi"] and sp["description"] and sp["usage_rule"] and sp["slots"] == OPTIONAL_PICTURE
     assert sp["timing"]["min_s"] == 3.0
     d = TREE_DEFAULT
     assert [x["id"] for x in d["nodes"]] == ["patron", "artist", "family", "sitter_a", "sitter_b", "work"] and [x["at"] for x in d["nodes"]] == [0.5, 1.5, 2.4, 3.3, 4.2, 5.6]
@@ -656,8 +661,8 @@ def test_a_three_generation_family_with_two_marriages_is_laid_out_as_a_family(tm
     dup = [e for e in res.edges if e["skip"]]
     assert len(dup) == 2, "the second parent's descent line to the same child is not drawn again"
     kept = [e for e in res.edges if e["kind"] == "descent" and not e["skip"]]
-    mid = lambda a, b: pair(a, b)
-    assert kept[0]["path"][0][0] == pytest.approx(mid("cosimo", "contessina"), abs=1.5), "a descent from a married couple starts at the middle of their marriage line"
+    line = next(e["path"] for e in res.edges if e["kind"] == "marriage" and {e["from"], e["to"]} == {MEDICI_NODES.index(next(x for x in MEDICI_NODES if x["id"] == "cosimo")), MEDICI_NODES.index(next(x for x in MEDICI_NODES if x["id"] == "contessina"))})
+    assert kept[0]["path"][0] == pytest.approx(((line[0][0] + line[-1][0]) / 2, line[0][1]), abs=0.5), "a descent from a married couple leaves the drawn marriage line at its middle"
     assert len({round(nl["base1"]) for nl in res.nodes}) == 3
     assert res.nodes[0]["box"][1] < 0.25 * H and res.nodes[5]["box"][3] > 0.55 * H
 
@@ -1053,3 +1058,45 @@ def test_validate_accepts_only_what_the_three_can_draw(tmp_path):
                     p.use_draft(None)
         assert not holes, holes[:6]
     assert drawn > 60
+
+
+# ============================================================================= fix 8-D: years on the ticks, and the dimmed painting as ground
+def test_named_ticks_carry_their_year_under_the_axis_clear_of_every_item(tmp_path):
+    p = time_project(tmp_path, FIVE, name="tickyears")
+    r = renderer(p)
+    assert 2 <= len(r.tick_years) <= E.TICK_YEAR_MAX
+    assert all(r.a <= y <= r.b and y in r.ticks for y, _l, _b, _i in r.tick_years)
+    for y, left, base, tink in r.tick_years:
+        box = (left + tink.box[0], base + tink.box[1], left + tink.box[2], base + tink.box[3])
+        assert box[1] > E.AXIS_Y and E.FRAME_X <= box[0] and box[2] <= W - E.FRAME_X
+        assert not any(E._hit(box, rr, 0, 0) for it in r.items for rr in it["pl"].rects)
+    img = frame(p, 9.5)
+    y, left, base, tink = r.tick_years[0]
+    assert box_ink(img, (left + tink.box[0], base + tink.box[1], left + tink.box[2], base + tink.box[3])) > 10, "the tick's year is drawn"
+
+
+def _painted(tmp_path, tid, name, maker):
+    d = Path(tmp_path) / name
+    (d / "media").mkdir(parents=True, exist_ok=True)
+    make_image(d / "media" / "p.jpg", 1200, 900, 3)
+    cr = {"source": "test", "source_url": "", "author": "x", "licence": "PD", "licence_url": ""}
+    assets = {"P": {"file": "media/p.jpg", "kind": "image", "title": "t", "width": 1200, "height": 900, "credit": cr}}
+    return make_project(tmp_path, tid, maker(), name=name, slots={"image": {"asset": "P"}}, assets=assets)
+
+
+@pytest.mark.parametrize("tid", ["TIME-01", "TREE-01"])
+def test_ground_painting_draws_the_whole_painting_dimmed_and_dark_stays_the_default(tmp_path, tid):
+    dark = make_project(tmp_path, tid, {}, name="dark" + tid[:4])
+    assert renderer(dark).ground.over is False
+    corner = frame(dark, 9.5)[5:40, 5:40].reshape(-1, 3)
+    assert np.abs(corner.astype(int) - GROUND).max() <= 3, "the dark ground by default"
+    p = _painted(tmp_path, tid, "paint" + tid[:4], lambda: {"ground": "painting", "ground_dim": 0.3})
+    assert not errors(p)
+    g = renderer(p).ground
+    assert g.over and g.dim == 0.3
+    img = frame(p, 9.5).astype(np.float32)
+    mid = img[100:1000, 400:1500]
+    assert mid.std() > 5.0, "the painting shows under the diagram"
+    assert np.percentile(mid, 90) <= 0.3 * 255 + 2, "and it is dimmed (only the text is brighter)"
+    keep = _painted(tmp_path, tid, "keep" + tid[:4], lambda: {})
+    assert renderer(keep).ground.over is False, "an image alone does not change the ground"

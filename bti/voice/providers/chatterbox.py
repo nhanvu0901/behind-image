@@ -1,6 +1,5 @@
-"""The real voice: the comic pipeline's Chatterbox worker, run as a child process with the comic voice Python. Both are only
-read: the worker is a stand-alone script (no import from the comic repository) that takes a job file and writes one WAV per
-chunk. Paths come from `config/server.json`.
+"""The real voice runs BTI's stand-alone Chatterbox worker in the configured voice Python. The worker takes a job file
+and writes one WAV per chunk. `config/server.json` can select a different worker script.
 
 Job file: {"chunks": [{"text", "exaggeration", "cfg_weight", "seed"}], "out_dir", "audio_prompt", "temperature", "device", "seed"}.
 The worker writes `out_dir/chunk_<i:05d>.wav` and prints one JSON line per chunk: {"i", "sec", "sr"} or {"i", "error"}.

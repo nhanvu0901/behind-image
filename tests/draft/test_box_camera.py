@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import subprocess
+import math
 import sys
 from pathlib import Path
 
@@ -192,17 +193,18 @@ def test_all_five_offered_camera_techniques_and_early_arrival(proj):
     ends = starts[1:] + [tm.resolve(res.storyboard["end"])]
     by_sid = {s["id"]: (s, a, b) for s, a, b in zip(res.storyboard["shots"], starts, ends)}
 
-    # With spotlight starting at w16 -> arrives at <= w16 - 0.3s using 3 keys
+    # With spotlight starting at w16 -> arrives at <= w16 - 0.3s, then the drift speeds up from rest (one ramp key)
     s_hi, a_hi, b_hi = by_sid[sh[1]["id"]]
     cams_hi = s_hi["params"]["camera"]
-    assert len(cams_hi) == 3 and cams_hi[0]["ease"] == "inout_cubic"
+    assert len(cams_hi) == 4 and cams_hi[0]["ease"] == CAM.TRAVEL_EASE and cams_hi[1]["ease"] == "in_quad"
     t_arr_hi = a_hi + cams_hi[1]["at"]["rel"] * (b_hi - a_hi)
     assert t_arr_hi <= tm.word_start(16) - 0.30 + 0.02
 
-    # A repeated region holds the previous shot even with an explicit from="whole".
+    # A repeated region holds the previous shot even with an explicit from="whole": it starts there and only drifts.
     cams_no = sh[5]["params"]["camera"]
     previous = sh[4]["params"]["camera"][-1]
-    assert all(tuple(k[f] for f in ("cx", "cy", "zoom")) == tuple(previous[f] for f in ("cx", "cy", "zoom")) for k in cams_no)
+    assert tuple(cams_no[0][f] for f in ("cx", "cy", "zoom")) == tuple(previous[f] for f in ("cx", "cy", "zoom"))
+    assert all(abs(math.log(k["zoom"] / previous["zoom"])) <= math.log(1.0 + CAM.DRIFT_MAX_PCT) + 1e-6 for k in cams_no)
 
     # Pull-back CAM-03 ends at whole-painting zoom (wider than start)
     s_pull = by_sid[sh[2]["id"]][0]
@@ -245,9 +247,10 @@ def test_zoom_rate_limit_both_directions():
     assert keys_in_fast[0]["zoom"] < keys_in_fast[-1]["zoom"] <= VC.SHARP_ZOOM
     assert VC.box_inside_frame(VC.region_box(asset["regions"]["WOMAN"]), keys_in_fast[0]["cx"], keys_in_fast[0]["cy"], keys_in_fast[0]["zoom"])[0]
 
-    # 1b. Zoom-in within ZOOM_RATE_MAX: same whole -> WOMAN over 8.5 s (t_arr=3.825 s -> 0.876 oct/s <= 1.0, sideways 0.14 fw/s <= 0.35) travels in 3 keys
+    # 1b. Zoom-in within ZOOM_RATE_MAX: same whole -> WOMAN over 8.5 s (t_arr=3.825 s -> 0.876 oct/s <= 1.0, sideways 0.14 fw/s <= 0.35) travels in 3 keys,
+    # plus the ramp key where the drift speeds up from rest
     keys_in_ok = CAM.build_main_camera("CAM-05", "WOMAN", "whole", asset, None, None, 0.0, 8.5)
-    assert len(keys_in_ok) == 3
+    assert len(keys_in_ok) == 4
     assert keys_in_ok[0]["zoom"] == pytest.approx(whole[2], abs=1e-4)
     assert keys_in_ok[1]["at"]["rel"] <= 0.45 + 1e-4
 
@@ -307,9 +310,9 @@ def test_zoom_rate_limit_alone_with_no_sideways_way_in_both_directions():
     fast_in = CAM.build_main_camera("CAM-05", "FACE", "previous", asset, None, wide, 0.0, 3.5)
     assert len(fast_in) == 2 and fast_in[0]["zoom"] < fast_in[-1]["zoom"]
     assert fast_in[-1]["zoom"] / fast_in[0]["zoom"] < 1.2 and fast_in[0]["zoom"] > wide[2] * 3.0
-    # the same move over 8 s (arrival at 3.6 s -> under 1 octave/s): it travels, with three keys, and the travel stays within the limit
+    # the same move over 8 s (arrival at 3.6 s -> under 1 octave/s): it travels, with three keys and the ramp key into the drift, and the travel stays within the limit
     slow_in = CAM.build_main_camera("CAM-05", "FACE", "previous", asset, None, wide, 0.0, 8.0)
-    assert len(slow_in) == 3 and slow_in[0]["zoom"] == pytest.approx(wide[2], abs=1e-4)
+    assert len(slow_in) == 4 and slow_in[0]["zoom"] == pytest.approx(wide[2], abs=1e-4)
     assert abs(math.log2(slow_in[1]["zoom"] / slow_in[0]["zoom"])) / (slow_in[1]["at"]["rel"] * 8.0) <= CAM.ZOOM_RATE_MAX + 1e-6
 
     # out (tight -> wide): the same, the other way; the fallback cuts to the wide end region and pushes in a little (it never pulls back across the whole way)
@@ -317,13 +320,13 @@ def test_zoom_rate_limit_alone_with_no_sideways_way_in_both_directions():
     assert len(fast_out) == 2 and fast_out[0]["zoom"] < fast_out[-1]["zoom"] and fast_out[-1]["zoom"] / fast_out[0]["zoom"] < 1.2
     assert fast_out[-1]["zoom"] == pytest.approx(wide[2], abs=1e-4) and fast_out[0]["zoom"] < tight[2] / 3.0
     slow_out = CAM.build_main_camera("CAM-05", "COUPLE", "previous", asset, None, tight, 0.0, 8.0)
-    assert len(slow_out) == 3 and slow_out[0]["zoom"] == pytest.approx(tight[2], abs=1e-4)
+    assert len(slow_out) == 4 and slow_out[0]["zoom"] == pytest.approx(tight[2], abs=1e-4)
     assert abs(math.log2(slow_out[1]["zoom"] / slow_out[0]["zoom"])) / (slow_out[1]["at"]["rel"] * 8.0) <= CAM.ZOOM_RATE_MAX + 1e-6
 
     # the same limit through CAM-01 (from a region) and CAM-03 (pull back to a wider region)
     assert len(CAM.build_main_camera("CAM-01", "FACE", "COUPLE", asset, None, None, 0.0, 3.5)) == 2
     assert len(CAM.build_main_camera("CAM-03", "COUPLE", "FACE", asset, None, None, 0.0, 3.5)) == 2
-    assert len(CAM.build_main_camera("CAM-03", "COUPLE", "FACE", asset, None, None, 0.0, 8.0)) == 3
+    assert len(CAM.build_main_camera("CAM-03", "COUPLE", "FACE", asset, None, None, 0.0, 8.0)) == 4          # travel, arrival, ramp into the drift, end
 
 
 def test_pull_back_over_a_very_long_shot_does_not_overflow_the_zoom_rate_power():
@@ -374,7 +377,8 @@ def test_three_keys_survive_retime_and_tempo_change(tmp_path):
     }
     res = compile_specs(inp, sp, draw=False)
     sb = res.storyboard
-    three_id = next(s["id"] for s in sb["shots"] if s.get("technique") == "CAM-05" and len((s.get("params") or {}).get("camera") or []) == 3)
+    three_id = next(s["id"] for s in sb["shots"] if s.get("technique") == "CAM-05" and len((s.get("params") or {}).get("camera") or []) >= 3)
+    n_keys = len(next(s for s in sb["shots"] if s["id"] == three_id)["params"]["camera"])
 
     # Apply 0.8x faster (with shorter lead -> removes opening shot) and 1.25x slower tempo + longer lead
     for lead_val, title_val, spacing in ((1.0, 6.0, 0.4), (6.0, 12.0, 0.625)):
@@ -385,7 +389,7 @@ def test_three_keys_survive_retime_and_tempo_change(tmp_path):
         assert RT.off_voice(retimed, new_timing, style, meta={"main_asset": "A"}) == []
         s_after = next(s for s in retimed["shots"] if s["id"] == three_id)
         cams = s_after["params"]["camera"]
-        assert [k["at"]["rel"] for k in cams] == sorted([k["at"]["rel"] for k in cams]) and len(cams) == 3
+        assert [k["at"]["rel"] for k in cams] == sorted([k["at"]["rel"] for k in cams]) and len(cams) == n_keys
         issues = SB.validate(retimed, Timing(new_timing), R.load_bundle("gae"), pdir)
         assert not [i for i in issues if i["level"] == "error"], issues
 

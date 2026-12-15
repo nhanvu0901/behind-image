@@ -1,5 +1,5 @@
-"""The two runners (`agy` and `claude`) driving the work-folder session of the automatic picks job, against FAKE executables (the ones of the
-draft tests: tests/draft/fake_agy.py and tests/script/fake_claude.py). No real program, model or network. What is checked: the command lines (as
+"""The runners (`agy`, `claude` and `codex`) driving the work-folder session of the automatic picks job, against FAKE executables (the ones of the
+draft tests: tests/draft/fake_agy.py, tests/script/fake_claude.py and tests/script/fake_codex.py). No real program, model or network. What is checked: the command lines (as
 the draft tests check them), the repair round, the limits that stop a session that does not end, cancel, and whole jobs through each runner."""
 import json
 import os
@@ -13,7 +13,7 @@ import pytest
 from auto_helpers import CHOICE, PLAN, FakeAgent, Env, fake_book_thumb, fake_thumb, install_sources, make_auto_project
 
 from bti.draft.guard import Guard
-from bti.draft.providers import agy, claudecode as dcc
+from bti.draft.providers import agy, claudecode as dcc, codex as dcx
 from bti.picks.auto import helper, inputs as ainputs, job, session, workspace
 from bti.script import models as models_mod
 from bti.script.providers import claudecode as cc
@@ -22,6 +22,9 @@ REPO = Path(__file__).resolve().parents[2]
 DRAFT_TESTS = REPO / "tests" / "draft"
 SCRIPT_TESTS = REPO / "tests" / "script"
 MODEL_CLAUDE = "claude:claude-opus-5-5@high"
+MODEL_CODEX = "codex:gpt-6.2-sol@medium"
+sys.path.insert(0, str(SCRIPT_TESTS))
+from codex_testkit import THREAD, gone, install_fake  # noqa: E402  (the fake `codex` on a temporary path)
 
 
 def _alive(pid):
@@ -125,6 +128,13 @@ def fakeclaude(tmp_path, monkeypatch, pdir, ws):
     return f
 
 
+@pytest.fixture
+def fakecodex(tmp_path, monkeypatch, pdir, ws):
+    f = install_fake(tmp_path / "bin_codex", monkeypatch)
+    f.mode("ok", specs=specs_for(ws.root), victim=str(pdir / "project.json"))
+    return f
+
+
 def guard(pdir):
     return Guard(pdir, extra=lambda: None, repo_root=pdir.parent)
 
@@ -189,6 +199,89 @@ def test_claude_command_line_names_the_two_helpers_and_nothing_else(fakeclaude, 
         assert never not in a
     assert a[a.index("--append-system-prompt") + 1] == dcc.CONFINEMENT and Path(c["cwd"]).resolve() == ws.root.resolve()
     assert "TASK.md" in fakeclaude.prompts()[0] and (ws.root / "out" / "plan.json").is_file()
+
+
+def test_codex_command_line_is_the_drafts_and_the_job_gives_it_no_permission_rules(fakecodex, ws, pdir):
+    out = go(ws, pdir, MODEL_CODEX, transcript=ws.root.parent / "events.jsonl")
+    assert out.status == "ok" and out.steps == 3 and out.turns == 1 and out.repairs == 0 and out.code is None and helper.run_check(ws.root).ok
+    (c,) = fakecodex.calls("run")
+    a = c["argv"]
+    assert a == dcx.build_command(fakecodex.exe_path, MODEL_CODEX, ws.root)[1:]                    # exactly the draft's command line
+    assert a[:3] == ["exec", "-m", "gpt-6.2-sol"] and "model_reasoning_effort=medium" in a and "web_search=disabled" in a
+    assert a[a.index("--sandbox") + 1] == "workspace-write" and a[a.index("--cd") + 1] == str(ws.root) and "--json" in a
+    assert not [x for x in a if "Edit(" in x or "Bash(" in x]                                      # the helper rules are Claude Code's own; Codex has its sandbox
+    assert session.agent_module(MODEL_CODEX) is dcx and dcx.SUPPORTS_ALLOW is False
+    assert c["stdin_len"] is None and Path(c["cwd"]).resolve() == ws.root.resolve()
+    assert "TASK.md" in fakecodex.prompts()[0] and (ws.root / "out" / "plan.json").is_file()
+    assert '"type": "turn.completed"' in (ws.root.parent / "events.jsonl").read_text()
+
+
+def test_a_codex_repair_message_goes_into_the_resumed_session_once(fakecodex, ws, pdir):
+    seen = []
+
+    def check_fn():
+        seen.append(1)
+        return "ERROR lines[0] (b0001): reason must be one short sentence" if len(seen) == 1 else None
+    out = go(ws, pdir, MODEL_CODEX, check_fn=check_fn)
+    assert out.status == "ok" and out.turns == 2 and out.repairs == 1 and out.steps == 6
+    p = fakecodex.prompts()
+    assert len(p) == 2 and "found problems" in p[1] and "ERROR lines[0] (b0001)" in p[1]
+    first, second = fakecodex.calls("run")                                                        # one program per turn; the second resumes the first's session
+    assert "resume" not in first["argv"] and second["argv"][-3:] == ["resume", THREAD, "-"]
+    out = go(ws, pdir, MODEL_CODEX, check_fn=lambda: "ERROR always")
+    assert out.status == "ok" and out.turns == 2 and out.repairs == 1                             # only one repair round, then the problems are left
+
+
+def test_the_step_limit_ends_a_codex_session_that_does_not_end(fakecodex, ws, pdir):
+    fakecodex.mode("stuck")
+    ctx = JobCtx()
+    t0 = time.time()
+    out = go(ws, pdir, MODEL_CODEX, limits=session.Limits(minutes=5, steps=4, repairs=1), ctx=ctx)
+    assert out.status == "limit" and out.code == "picks_auto_limit" and time.time() - t0 < 30 and "giới hạn" in out.message
+    time.sleep(0.5)
+    assert all(gone(p) for p in fakecodex.pids())
+    assert ctx.notes and ctx.notes[-1][1].startswith("Agent đang lập danh sách hình: bước 4/4")
+    assert len(fakecodex.calls("run")) == 1                                                       # no repair turn after the stop
+
+
+def test_the_codex_time_limit_and_cancel(fakecodex, ws, pdir):
+    fakecodex.mode("slow")
+    out = go(ws, pdir, MODEL_CODEX, limits=session.Limits(minutes=0.04, steps=80, repairs=1))
+    assert out.status == "timeout" and out.code == "codex_timeout" and "quá thời gian" in out.message
+    time.sleep(0.5)
+    assert all(gone(p) for p in fakecodex.pids())
+    ctx = JobCtx()
+    threading.Timer(2.0, ctx.event.set).start()
+    out = go(ws, pdir, MODEL_CODEX, ctx=ctx)
+    assert out.status == "cancelled"
+    time.sleep(0.5)
+    assert all(gone(p) for p in fakecodex.pids())
+
+
+def test_codex_failures_reach_the_session_with_their_own_codes(fakecodex, ws, pdir, monkeypatch):
+    from bti.draft.inputs import DraftError
+    fakecodex.mode("limit")
+    out = go(ws, pdir, MODEL_CODEX)
+    assert out.status == "error" and out.code == "codex_rate_limit" and out.retry_after_seconds == 11520
+    assert out.message.startswith("Hạn mức Codex của tài khoản ChatGPT đã hết. Thử lại sau 3 giờ 12 phút")
+    fakecodex.mode("auth")
+    out = go(ws, pdir, MODEL_CODEX)
+    assert out.status == "error" and out.code == "codex_auth" and "codex login" in out.message
+    fakecodex.mode("tamper")
+    out = go(ws, pdir, MODEL_CODEX)
+    assert out.status == "tampered" and out.code == "picks_auto_tampered" and any("project.json" in t for t in out.tampered)
+    fakecodex.mode("signed_out")
+    models_mod.reset_cache()
+    with pytest.raises(DraftError) as e:
+        session.check_installed(MODEL_CODEX)
+    assert e.value.code == "codex_auth" and "codex login" in session.refuse_text(e.value)
+    monkeypatch.setenv("BTI_CODEX_BIN", "")
+    with pytest.raises(DraftError) as e:
+        session.check_installed(MODEL_CODEX)
+    assert e.value.code == "codex_missing" and "npm install -g @openai/codex" in session.refuse_text(e.value)
+    with pytest.raises(DraftError) as e:
+        go(ws, pdir, MODEL_CODEX)
+    assert e.value.code == "codex_missing"
 
 
 def test_a_job_can_name_its_own_rules_and_the_default_stays_the_pictures_jobs(fakeclaude, ws, pdir):
@@ -336,15 +429,19 @@ def whole_job(tmp_path, monkeypatch, pdir_root, fake, model):
     return e, e.run(model=model, timeout=120)
 
 
-@pytest.mark.parametrize("which,model", [("fakeagy", "agy:some-model"), ("fakeclaude", MODEL_CLAUDE)])
+@pytest.mark.parametrize("which,model", [("fakeagy", "agy:some-model"), ("fakeclaude", MODEL_CLAUDE), ("fakecodex", MODEL_CODEX)])
 def test_the_whole_job_runs_through_each_runner(which, model, request, pdir, tmp_path, monkeypatch):
     fake = request.getfixturevalue(which)
     e, job = whole_job(tmp_path, monkeypatch, pdir, fake, model)
     assert job["state"] == "done", job.get("error")
     assert job["result"]["lines_done"] == 6 and job["result"]["sentence"] == "Agent đã chọn hình cho 6/6 đoạn."
     assert job["meta"]["model"] == model
-    runs = fake.calls("run") if which == "fakeclaude" else fake.calls()
-    assert len(runs) == 2                                                                           # the plan session and the choose session
+    runs = fake.calls() if which == "fakeagy" else fake.calls("run")
+    if which == "fakecodex":                                                                        # one program per turn: the choose session's second turn (the check
+        assert len(runs) == 3 and runs[2]["argv"][-3:] == ["resume", THREAD, "-"]                   # sheets) resumes its first, where the other runners write into one program
+        assert ["resume" in r["argv"] for r in runs] == [False, False, True] and runs[2]["cwd"] == runs[1]["cwd"] != runs[0]["cwd"]
+    else:
+        assert len(runs) == 2                                                                       # the plan session and the choose session
     assert all(Path(r["cwd"]).name.startswith("bti-picks-") for r in runs)                          # each session ran in a work folder of its own
     assert e.picks()["beats"]["b0006"]["status"] == "skip" and e.picks()["approval"]["approved"] is False
     assert {r["actor"] for r in e.changes()} == {"agent:" + model}

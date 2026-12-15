@@ -6,8 +6,9 @@ from copy import deepcopy
 from bti.compose import compose
 from bti.draft.camera import ensure_no_one_sided_edge
 from bti.engine import registry, storyboard
+from bti.engine.techniques.explain_over import key_label_layout, key_layout_inputs, min_read_seconds
 from bti.engine.timing import Timing
-from bti.engine.viewchecks import camera_at
+from bti.engine.viewchecks import box_inside_frame, camera_at, region_point_box
 from bti.scorecard.pointer import pointer_metrics
 
 
@@ -45,6 +46,62 @@ def _make_scene(durations, *, width=3840, height=5253, regions=None, cast=None, 
         "moments": moments,
     }
     return visual, timing, picks
+
+
+def test_pull_reframes_to_keep_a_single_point_visible_for_its_overlay():
+    regions = {
+        "LOW": {"x": 1900, "y": 2950, "rx": 250, "ry": 250},
+        "SUBJECT": {"x": 1800, "y": 2250, "rx": 760, "ry": 1490},
+        "DETAIL": {"x": 2850, "y": 250, "rx": 140, "ry": 90},
+    }
+    visual, timing, picks = _make_scene([5, 10], height=3800, regions=regions)
+    first, second = visual["moments"]
+    first["show"] = {"region": "LOW"}
+    second.update(show={"region": "SUBJECT"}, move="pull", **{"from": "previous"},
+                  say=[{"point": [{"region": "DETAIL", "word": second["w0"] + 4}]}])
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    shot = next(shot for shot in sb["shots"] if shot["moment"] == second["id"])
+    mark = next((ov for ov in shot["overlays"] if ov["params"].get("at") == "DETAIL"), None)
+    assert mark is not None
+    tm = Timing(timing)
+    keys = [(tm.resolve(k["at"], shot["start"]["t"], timing["duration"]),
+             k["cx"], k["cy"], k["zoom"], k["ease"]) for k in shot["params"]["camera"]]
+    box = region_point_box(regions["DETAIL"])
+    for i in range(21):
+        pose = camera_at(keys, mark["start"]["t"] + i * mark["dur"] / 20)
+        assert box_inside_frame(box, *pose, tol=0)[0]
+
+
+def test_camera_makes_vertical_label_room_for_three_adjacent_parts():
+    regions = {
+        "GROUP": {"x": 2100, "y": 1000, "rx": 335, "ry": 265},
+        "LEFT": {"x": 1890, "y": 1000, "rx": 125, "ry": 265},
+        "MIDDLE": {"x": 2100, "y": 1000, "rx": 60, "ry": 265},
+        "RIGHT": {"x": 2310, "y": 1000, "rx": 125, "ry": 265},
+    }
+    visual, timing, picks = _make_scene([12], regions=regions)
+    visual["moments"][0].update(show={"region": "GROUP"}, move="push", say=[{"labels": [
+        {"region": "RIGHT", "text": "Right", "word": 5},
+        {"region": "MIDDLE", "text": "Middle", "word": 12},
+        {"region": "LEFT", "text": "Left", "word": 18},
+    ]}])
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    mark = next(ov for ov in sb["shots"][0]["overlays"] if ov["technique"] == "KEY-01")
+    assert [row["ref"] for row in mark["params"]["labels"]] == ["RIGHT", "MIDDLE", "LEFT"]
+    last = sb["shots"][0]["params"]["camera"][-1]
+    inputs = key_layout_inputs(mark["params"]["labels"], sb["assets"]["A"],
+                               (last["cx"], last["cy"], last["zoom"]), registry.load_bundle("gae"),
+                               mark["dur"], mark["params"]["avoid_regions"])
+    positions, _ = key_label_layout(*inputs)
+    _, mid_baseline, _ = positions[1]
+    group_top, group_bottom = inputs[5][1], inputs[5][3]
+    assert mid_baseline < group_top or mid_baseline > group_bottom
+    metric = pointer_metrics(sb, visual, timing, picks)[-1]
+    assert metric["drawn"] == 3 and metric["value"] == 0
 
 
 def test_rule1_key01_frames_union_uses_word_field_avoids_regions_and_cuts_long_labels():
@@ -130,20 +187,22 @@ def test_rule5_number_frames_counted_region_keeps_bright_sits_outside_or_omits()
 
 def test_rule3_last_ring_of_list_held_at_least_2_5s_and_passes_pointer_scorecard():
     regs = {
+        "CLOSING": {"x": 1920, "y": 2600, "rx": 1200, "ry": 1100, "label": "main subject"},
         "LEFT": {"x": 1820, "y": 1570, "rx": 180, "ry": 300, "label": "left side"},
         "R1": {"x": 1946, "y": 1800, "rx": 36, "ry": 36, "label": "one"},
         "R2": {"x": 1712, "y": 1484, "rx": 36, "ry": 36, "label": "two"},
         "R3": {"x": 1950, "y": 1324, "rx": 36, "ry": 36, "label": "three"},
     }
-    # Last ring word (index 7) is at ~3.6s, sentence ends at 4.0s, shot 1 has plenty of slack (6.0s).
+    # The last ring word is near 3.6s. The next shot can lend time before the closing line.
     visual, timing, picks = _make_scene(
-        [4.0, 6.0], regions=regs,
+        [4.0, 6.0, 3.0], regions=regs,
         words_list=[["Look", "at", "one", "and", "two", "and", "also", "three"], ["Then", "the", "next", "thing", "begins", "here", "after", "that"]],
     )
     visual["moments"][0].update(
         show={"region": "LEFT"}, move="push",
         say=[{"point": [{"region": "R1", "word": 2}, {"region": "R2", "word": 4}, {"region": "R3", "word": 7}]}],
     )
+    visual["moments"][-1]["show"] = {"region": "CLOSING"}
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     rings = [o for o in sb["shots"][0]["overlays"] if o["technique"] == "AN-01"]
     assert len(rings) == 3
@@ -156,13 +215,14 @@ def test_rule3_last_ring_of_list_held_at_least_2_5s_and_passes_pointer_scorecard
 
     # Tight boundary: the final ring cannot hold 2.5 seconds and is omitted.
     v2, t2, p2 = _make_scene(
-        [4.0, 3.0], regions=regs,
+        [4.0, 3.0, 3.0], regions=regs,
         words_list=[["Look", "at", "one", "and", "two", "and", "also", "three"], ["Short", "next", "shot", "only", "three", "seconds"]],
     )
     v2["moments"][0].update(
         show={"region": "LEFT"}, move="push",
         say=[{"point": [{"region": "R1", "word": 2}, {"region": "R2", "word": 4}, {"region": "R3", "word": 7}]}],
     )
+    v2["moments"][-1]["show"] = {"region": "CLOSING"}
     sb2, _ = compose(v2, t2, p2, {"id": "gae"})
     rings2 = [o for o in sb2["shots"][0]["overlays"] if o["technique"] == "AN-01"]
     assert len(rings2) == 2
@@ -241,9 +301,9 @@ def test_key_precheck_omits_each_offscreen_label_with_reason(monkeypatch):
             {'at': {'rel': 1}, 'cx': 1920, 'cy': 1000, 'zoom': 1.5, 'ease': 'linear'}]
     monkeypatch.setattr(composer, 'build_main_camera', lambda *args, **kwargs: deepcopy(keys))
     regions = {
-        'LEFT': {'x': 50, 'y': 1000, 'rx': 10, 'ry': 10},
+        'LEFT': {'x': -500, 'y': 1000, 'rx': 10, 'ry': 10},
         'MID': {'x': 1920, 'y': 1000, 'rx': 10, 'ry': 10},
-        'RIGHT': {'x': 3790, 'y': 1000, 'rx': 10, 'ry': 10},
+        'RIGHT': {'x': 4340, 'y': 1000, 'rx': 10, 'ry': 10},
     }
     visual, timing, picks = _make_scene([8], regions=regions)
     visual['moments'][0].update(show={'region': 'MID'}, say=[{'labels': [
@@ -255,9 +315,8 @@ def test_key_precheck_omits_each_offscreen_label_with_reason(monkeypatch):
     overlay = next(o for o in sb['shots'][0]['overlays'] if o['technique'] == 'KEY-01')
     refs = {row['ref'] for row in overlay['params']['labels']}
     omitted = {n.get('region') for n in notes if n.get('reason') == 'outside_frame'}
-    assert omitted
-    assert omitted.isdisjoint(refs)
-    assert omitted | refs == set(regions)
+    assert omitted == {'LEFT', 'RIGHT'}
+    assert refs == {'MID'}
     assert all('outside' in n['what'] for n in notes if n.get('reason') == 'outside_frame')
 
 
@@ -280,3 +339,95 @@ def test_key_precheck_notes_every_label_without_space(monkeypatch):
         assert 'no space inside frame' in note['what']
         assert note['region'] == 'CENTRE'
         assert any(row['text'] in note['what'] for row in rows if row['text'] not in kept)
+
+
+def _six_labelled_moments(monkeypatch, *, factor=8, spoken_apart=True):
+    """Six moments on the whole painting (C1 joins them into one shot), one label each; the labels are drawn `factor` times
+    larger than normal so that the six do not fit on screen at once, as on a triptych shown whole with a crowded avoid list."""
+    from bti.engine.techniques import explain_over
+    original_art = explain_over.Art
+    monkeypatch.setattr(explain_over, 'Art', lambda text, kind, cap, *args: original_art(text, kind, cap * factor, *args))
+    regions = {'P%d' % (k + 1): {'x': 700 + 1200 * (k % 3), 'y': 900 + 600 * (k // 3), 'rx': 80, 'ry': 80} for k in range(6)}
+    visual, timing, picks = _make_scene([6] * 6, width=3840, height=2400, regions=regions)
+    first = visual['moments'][0]
+    for k, moment in enumerate(visual['moments']):
+        word = moment['w0'] + 1 if spoken_apart else first['w0'] + 1 + k
+        label = {'region': 'P%d' % (k + 1), 'text': 'Part%d' % (k + 1), 'word': word}
+        owner = moment if spoken_apart else first
+        if not owner['say']:
+            owner['say'] = [{'labels': []}]
+        owner['say'][0]['labels'].append(label)
+    return visual, timing, picks
+
+
+def test_joined_moments_show_crowded_labels_in_turn_instead_of_dropping_one(monkeypatch):
+    visual, timing, picks = _six_labelled_moments(monkeypatch)
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    assert len(sb['shots']) == 1
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle('gae'))
+    assert not [issue for issue in issues if issue['level'] == 'error']
+    shot = sb['shots'][0]
+    keys = [o for o in shot['overlays'] if o['technique'] == 'KEY-01']
+    assert not [n for n in notes if n.get('reason') in ('no_space', 'outside_frame')]
+    assert len(keys) >= 2
+    assert any('consecutive keys' in n['what'] for n in notes)
+    shown = [row['text'] for key in keys for row in key['params']['labels']]
+    assert shown == ['Part%d' % k for k in range(1, 7)]
+    words = timing['words']
+    spoken = {'Part%d' % (k + 1): words[m['w0'] + 1]['s'] for k, m in enumerate(visual['moments'])}
+    fade = float(keys[0]['params'].get('fade_s', 0.3))
+    for key, following in zip(keys, keys[1:] + [None]):
+        rows = key['params']['labels']
+        assert len(rows) >= 2                                   # never a one-label key (device_too_little)
+        start, stop = key['start']['t'], key['start']['t'] + key['dur']
+        assert shot['start']['t'] <= start < stop <= timing['duration'] + 1e-6
+        for row in rows:
+            assert abs(start + row['at'] - spoken[row['text']]) < 1e-3
+        leave = float(key['params'].get('leave_s', 0.5))
+        if following is not None:
+            # the key starts leaving when the next one starts and is gone leave_s later (a cross-fade, never stacked to the end)
+            assert key['params'].get('spoken_leave') is True
+            assert abs(stop - leave - following['start']['t']) < 1e-6
+            last = rows[-1]
+            assert following['start']['t'] - (start + last['at']) - fade >= min_read_seconds(last['text']) - 1e-6
+        else:
+            assert not key['params'].get('spoken_leave')            # the last key stays to the end of the shot
+    metrics = {m['key']: m for m in pointer_metrics(sb, visual, timing, picks)}
+    assert metrics['pointers_asked_vs_drawn']['ok']
+
+
+def test_crowded_labels_are_not_split_if_the_next_key_is_too_short(monkeypatch):
+    visual, timing, picks = _six_labelled_moments(monkeypatch)
+    for moment in visual['moments'][3:]:
+        moment['say'][0]['labels'][0]['word'] = len(timing['words']) - 1
+
+    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle('gae'))
+    assert not [issue for issue in issues if issue['level'] == 'error']
+    keys = [ov for shot in sb['shots'] for ov in shot['overlays'] if ov['technique'] == 'KEY-01']
+    assert len(keys) == 1
+    assert not keys[0]['params'].get('spoken_leave')
+
+
+def test_crowded_labels_spoken_close_together_are_not_split(monkeypatch):
+    # Labels a word apart leave no reading time between keys, so the crowded key uses the edge.
+    visual, timing, picks = _six_labelled_moments(monkeypatch, spoken_apart=False)
+    sb, notes = compose(visual, timing, picks, {'id': 'gae'})
+    keys = [o for s in sb['shots'] for o in s['overlays'] if o['technique'] == 'KEY-01']
+    assert len(keys) == 1
+    assert len(keys[0]['params']['labels']) == 6
+    assert [n for n in notes if n.get('reason') == 'edge']
+    assert not [n for n in notes if n.get('reason') == 'no_space']
+    assert not any('consecutive keys' in n['what'] for n in notes)
+
+
+def test_number_kept_at_edge_when_counted_region_fills_the_frame():
+    regions = {"SHIELD": {"x": 960, "y": 800, "rx": 950, "ry": 790}}
+    visual, timing, picks = _make_scene([8.0], width=1920, height=1600, regions=regions)
+    visual["moments"][0].update(show={"region": "SHIELD"}, say=[{"number": {"text": "12", "of": "rivets"}}])
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    number = next(o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "NUM-01")
+    assert number["params"]["frame_edge"]
+    assert number["params"]["highlight_regions"] == ["SHIELD"]
+    assert any(n.get("reason") == "edge" and n.get("region") == "SHIELD" for n in notes)
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]

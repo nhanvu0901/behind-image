@@ -43,6 +43,12 @@ def signature(project_dir):
 def landmarks(storyboard, timing):
     chapters = [c.get("start") for c in timing.chapters if isinstance(c, dict)]
     answer = {"chapters": chapters}
+    roles = {c["id"]: c["role"] for c in timing.chapters if c.get("role") in ("closing", "outro")}
+    if "outro" in roles.values():
+        for beat in timing.beats:
+            role = roles.get(beat.get("chapter"))
+            if role and role not in answer and isinstance(beat.get("start"), (int, float)):
+                answer[role] = beat["start"]
     for shot in storyboard.get("shots", []):
         tech = str(shot.get("technique", ""))
         if tech == "X-CARD-02" or tech.startswith("ID-BRAND-"):
@@ -57,7 +63,8 @@ def prepare(project_dir, timing_data, storyboard, duration):
         return None
     rows = library.index()
     timing = Timing(timing_data)
-    cues = validate(doc, rows, timing, duration, landmarks(storyboard, timing))
+    marks = landmarks(storyboard, timing)
+    cues = validate(doc, rows, timing, duration, marks)
     root = library.directory()
     from .inputs import pauses
     gaps = pauses(timing.words)
@@ -80,7 +87,8 @@ def prepare(project_dir, timing_data, storyboard, duration):
         row = rows[cue["recording"]]
         if row.get("license") not in ("CC0", "Public domain"):
             raise MusicError("recording licence is not CC0 or public domain")
-        paths.append((recording_path(root, row), {**cue, "pauses": gaps, "voice_end": last_word, "speech": speech}))
+        quiet = {"outro_start": marks["outro"]} if "outro" in marks else {}
+        paths.append((recording_path(root, row), {**cue, **quiet, "pauses": gaps, "voice_end": last_word, "speech": speech}))
         if cue["recording"] not in seen:
             seen.add(cue["recording"])
             title = str(row.get("title") or "").strip()

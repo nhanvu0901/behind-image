@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -14,8 +15,10 @@ from typing import Any
 from bti.fsio import atomic_replace
 from bti.script.brief import REPO_ROOT
 from bti.script.providers.claudecode import is_claude_id
+from bti.script.providers.codex import is_codex_id
 
 DEFAULT_MODEL = "agy:gemini-3.8-flash-high"
+_WRITE_LOCK = threading.Lock()
 
 ROLES = (
     "script.outline",
@@ -28,6 +31,8 @@ ROLES = (
     "review",
     "music",
     "ending_card",          # worker endcard: the ending card of a painting, made from the books before the outline (bti/script/endcard.py)
+    "narration_judge",      # brief 7: the judge that picks one of two narrations of the same outline (bti/script/versions.py)
+    "script_second",
 )
 AGENTIC_ROLES = {"draft", "edit.deep", "script.title", "review", "music"}
 
@@ -42,6 +47,8 @@ ROLE_LABELS = {
     "review": "Xem thử",
     "music": "Chọn nhạc",
     "ending_card": "Thẻ kết (từ sách)",
+    "narration_judge": "Chấm chọn lời dẫn",
+    "script_second": "Viết bản lời dẫn thứ hai",
 }
 
 
@@ -108,9 +115,10 @@ def validate_model_updates(updates: dict[str, Any]) -> None:
         if not isinstance(model_id, str) or not model_id.strip():
             raise SettingsError("invalid_model", f"Model id for role {role!r} must be a non-empty string", 422)
         model_id = model_id.strip()
-        if role in AGENTIC_ROLES and not (model_id.startswith("agy:") or is_claude_id(model_id)):
+        if role in AGENTIC_ROLES and not (model_id.startswith("agy:") or is_claude_id(model_id) or is_codex_id(model_id)):
             raise SettingsError("agentic_role_needs_agy",
-                                f"Role {role!r} requires an agent model: 'agy:<model>' or 'claude:<model>@<effort>' (got {model_id!r})", 422)
+                                f"Role {role!r} requires an agent model: 'agy:<model>', 'claude:<model>@<effort>' or "
+                                f"'codex:<model>@<effort>' (got {model_id!r})", 422)
         spec = models_mod.resolve(model_id)
         if spec is None:
             raise SettingsError("unknown_model", f"Unknown model id: {model_id!r}", 422)
@@ -127,32 +135,63 @@ def _write_user_settings(current: dict) -> None:
 
 def save_model_settings(updates: dict[str, Any]) -> dict:
     validate_model_updates(updates)
-    current = load_user_settings()
-    models = dict(current.get("models") or {}) if isinstance(current.get("models"), dict) else {}
-    for r, m in updates.items():
-        models[r] = m.strip()
-    current["models"] = models
-    _write_user_settings(current)
+    with _WRITE_LOCK:
+        current = load_user_settings()
+        models = dict(current.get("models") or {}) if isinstance(current.get("models"), dict) else {}
+        for r, m in updates.items():
+            models[r] = m.strip()
+        current["models"] = models
+        _write_user_settings(current)
     return get_model_settings()
 
 
 def get_machine_agent() -> str | None:
     """The agent id the owner set as the default for projects without a choice (`run/settings.json`, key `agent`), or None.
     Whether the id is still listed in `config/agent_choices.json` is `bti.agents`' business."""
-    val = load_user_settings().get("agent")
-    return val.strip() if isinstance(val, str) and val.strip() else None
+    return get_machine_agent_settings()[0]
 
 
-def set_machine_agent(agent_id: str | None) -> None:
-    """Store (or, with None, remove) the machine's default agent id. The other settings are kept."""
+def get_machine_agent_settings() -> tuple[str | None, bool]:
+    """Read the machine agent and its all-steps switch from one settings snapshot."""
     current = load_user_settings()
-    if agent_id is None:
-        if "agent" not in current:
-            return
-        current.pop("agent", None)
-    else:
-        current["agent"] = str(agent_id).strip()
-    _write_user_settings(current)
+    val = current.get("agent")
+    agent = val.strip() if isinstance(val, str) and val.strip() else None
+    return agent, current.get("agent_all_steps") is True
+
+
+def set_machine_agent(agent_id: str | None, *, agent_all_steps: bool | None = None, keep_agent: bool = False) -> None:
+    """Store the chosen agent (None clears it) and update the switch when supplied."""
+    with _WRITE_LOCK:
+        current = load_user_settings()
+        updated = dict(current)
+        if not keep_agent:
+            if agent_id is None:
+                updated.pop("agent", None)
+            else:
+                updated["agent"] = agent_id.strip()
+        if agent_all_steps is not None:
+            updated["agent_all_steps"] = agent_all_steps
+        if updated != current:
+            _write_user_settings(updated)
+
+
+def get_auto_new() -> dict:
+    """Whether new projects start with automatic running enabled, and who set it."""
+    block = load_user_settings().get("auto_new")
+    if not isinstance(block, dict):
+        block = {}
+    return {"enabled": block.get("enabled") is True, "actor": block.get("actor") or "human"}
+
+
+def set_auto_new(enabled: bool, actor: str) -> dict:
+    if not isinstance(enabled, bool):
+        raise SettingsError("invalid_payload", "enabled must be true or false", 422)
+    block = {"enabled": enabled, "actor": actor}
+    with _WRITE_LOCK:
+        current = load_user_settings()
+        current["auto_new"] = block
+        _write_user_settings(current)
+    return block
 
 
 def get_model_settings(refresh: bool = False) -> dict:
@@ -190,11 +229,12 @@ def set_output_clean(flag: bool) -> dict:
     """Switch the cleaning on or off; the other settings are kept. Returns `get_output_settings()`."""
     if not isinstance(flag, bool):
         raise SettingsError("invalid_payload", "clean_after_export must be true or false", 422)
-    current = load_user_settings()
-    block = dict(current.get("output")) if isinstance(current.get("output"), dict) else {}
-    block["clean_after_export"] = flag
-    current["output"] = block
-    _write_user_settings(current)
+    with _WRITE_LOCK:
+        current = load_user_settings()
+        block = dict(current.get("output")) if isinstance(current.get("output"), dict) else {}
+        block["clean_after_export"] = flag
+        current["output"] = block
+        _write_user_settings(current)
     return get_output_settings()
 
 
@@ -207,9 +247,10 @@ def get_picks_block() -> dict:
 
 def set_picks_block(updates: dict) -> dict:
     """Merge `updates` into the owner's `picks` block (the other settings are kept) and write it. Returns the block."""
-    current = load_user_settings()
-    block = dict(current.get("picks")) if isinstance(current.get("picks"), dict) else {}
-    block.update(updates)
-    current["picks"] = block
-    _write_user_settings(current)
+    with _WRITE_LOCK:
+        current = load_user_settings()
+        block = dict(current.get("picks")) if isinstance(current.get("picks"), dict) else {}
+        block.update(updates)
+        current["picks"] = block
+        _write_user_settings(current)
     return dict(block)

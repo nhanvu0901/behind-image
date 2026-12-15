@@ -603,9 +603,11 @@ def _asset_words(c: _Ctx, shot: dict) -> set:
 
 
 def usable_picture_title(record, asset_id=""):
-    from bti.picks.doc import caption_valid
-    title = (record or {}).get("caption") or (record or {}).get("title") or ""
-    return (caption_valid(title, asset_id) and not PLACEHOLDER.search(title)
+    from bti.picks.doc import caption_parts, caption_value_valid, picture_caption_value
+    record = record or {}
+    caption = picture_caption_value(record) or record.get("title") or ""
+    title, _ = caption_parts(caption)
+    return (caption_value_valid(caption, asset_id) and not PLACEHOLDER.search(title)
             and title.strip().casefold() not in PLACEHOLDER_WHOLE)
 
 
@@ -642,9 +644,12 @@ def _borrowed_without_caption(c):
                        (_overlay_span(c, o, sp) for o in overlays if o.get("technique") == "X-ANN-02")):
                     continue
             record = dict(c.assets.get(key) or {})
-            caption = ((picks.get("assets") or {}).get(key) or {}).get("caption")
-            if caption:
-                record["caption"] = caption
+            picked = (picks.get("assets") or {}).get(key) or {}
+            if picked.get("caption"):
+                record["caption"] = picked["caption"]
+                record.pop("caption_by", None)
+                if "caption_by" in picked:
+                    record["caption_by"] = picked["caption_by"]
             if not usable_picture_title(record, key):
                 out.append(_issue("borrowed_without_caption", "shots[%d]" % i,
                                   "Picture %s has no usable record for a caption." % key, shot=c.sid(i), asset=key))
@@ -688,6 +693,13 @@ def _panel_metadata(c: _Ctx, path: str, i: int, params: dict, shot: dict) -> lis
         a = c.assets.get(key)
         main, sub = params.get("caption_%s" % side), params.get("caption_%s_sub" % side)
         if not (isinstance(a, dict) and isinstance(main, str) and isinstance(sub, str) and main.strip() and sub.strip()):
+            continue
+        if c._picks is None:
+            c._picks = _picks_doc(c.project_dir)
+        picked_assets = c._picks.get("assets")
+        picked = picked_assets.get(key) if isinstance(picked_assets, dict) else None
+        credit = (picked if isinstance(picked, dict) else a).get("caption_by")
+        if isinstance(credit, str) and sub.strip().casefold() == credit.strip().casefold():
             continue
         meta = tokens("%s %s" % (a.get("artist") or "", a.get("year") or ""))
         own = set(tokens(a.get("title") or "")) | set(tokens(a.get("artist") or ""))
@@ -1289,7 +1301,7 @@ def _text_windows(c, tid, p, span, spec):
     if tid == "KEY-01":
         labels=[dict(it,at=_resolved_at(c,it.get("at"),t0)) for it in p.get("labels",[]) if isinstance(it,dict)]
         fade=float(p.get("fade_s",.3)); spoken = p.get("spoken_timing", False)
-        leave=0.0 if spoken else float(p.get("leave_s",.5))
+        leave=0.0 if spoken and not p.get("spoken_leave") else float(p.get("leave_s",.5))
         for it, at in zip(labels,plan_label_times(labels,t0,dur,fade,leave,spoken_timing=spoken)):
             yield str(it.get("text", "")), max(0.0,dur-leave-at-fade)
         return
@@ -1459,8 +1471,12 @@ def _name_not_shown(c):
         overlapping = [i for i, sp in enumerate(c.spans) if sp and min(sp[1], beat["end"]) > max(sp[0], beat["start"])]
         matching = [i for i in overlapping if any(isinstance(slot, dict) and slot.get("asset") == asset
                     for slot in ((c.shots[i].get("slots") or {}).values() if isinstance(c.shots[i].get("slots"), dict) else []))]
-        shown = False
-        for i in matching:
+        # A relations tree writes the names it ties on the screen: the name is shown there, whatever picture the line holds.
+        shown = any(c.shots[i].get("technique") == "TREE-01" and tokens(name)
+                    and any(tokens(str(node.get("name", ""))) == tokens(name)
+                            for node in ((c.shots[i].get("params") or {}).get("nodes") or []) if isinstance(node, dict))
+                    for i in overlapping)
+        for i in ([] if shown else matching):
             sp = c.spans[i]
             for path, si, oid, spec, params, shot in items_by_shot.get(i, []):
                 match = re.search(r"\.overlays\[(\d+)\]$", path)
@@ -1628,6 +1644,14 @@ def subject_visible_at(shot: dict, span: tuple[float, float], t: float, subject:
         names = [tokens(n) for n in [subject.get("name"), *(subject.get("also") or [])]]
         if any(label and name and all(word in name for word in label) for label in labels for name in names):
             return True
+    if shot.get("technique") in ("TIME-01", "TREE-01"):
+        # A time axis or a tree stands in for the painting while its sentence says dates or ties: a tree shows a person by
+        # name; otherwise the subject cannot be judged on it (None), so the shot never counts as hiding the subject.
+        if shot.get("technique") == "TREE-01" and subject.get("kind") == "person":
+            nodes = [tokens(n.get("name")) for n in (shot.get("params") or {}).get("nodes", []) if isinstance(n, dict)]
+            if any(tokens(n) in nodes for n in [subject.get("name"), *(subject.get("also") or [])] if n):
+                return True
+        return None
     places = subject_places(subject)
     if isinstance(subject.get("where"), list):
         results = [subject_visible_at(shot, span, t, {**subject, "where": place}, main=main, assets=assets,
@@ -2312,6 +2336,41 @@ def box_inside_frame(box: tuple[float, float, float, float], cx: float, cy: floa
     hw, hh = L.CANVAS_W / (2.0 * zoom), L.CANVAS_H / (2.0 * zoom)
     miss = max(0.0, (cx - hw) - box[0], (cy - hh) - box[1], box[2] - (cx + hw), box[3] - (cy + hh))
     return (miss <= tol, miss)
+
+
+def screen_box(box, cx, cy, zoom):
+    """Project a source box to the fixed render canvas."""
+    return tuple(middle + (edge - center) * zoom
+                 for edge, center, middle in zip(box, (cx, cy, cx, cy),
+                                                 (L.CANVAS_W / 2, L.CANVAS_H / 2) * 2))
+
+
+def visible_mark_box(box, min_share, frame=(0, 0, L.CANVAS_W, L.CANVAS_H)):
+    """Return the intersection with the frame if enough of the box is visible."""
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    left, top = max(x0, frame[0]), max(y0, frame[1])
+    right, bottom = min(x1, frame[2]), min(y1, frame[3])
+    if left > right or top > bottom:
+        return None
+    x_share = (right - left) / (x1 - x0) if x1 > x0 else 1
+    y_share = (bottom - top) / (y1 - y0) if y1 > y0 else 1
+    share = x_share * y_share
+    if share >= min_share:
+        return left, top, right, bottom
+    return None
+
+
+def mark_band(box, config, *, pointer_word=False):
+    """Classify screen-space size. C6 also has an early camera-only cutoff at the spoken word."""
+    width, height = box[2] - box[0], box[3] - box[1]
+    size = max(width, height) / L.CANVAS_H
+    fills = (size >= config["pointer_fills"] if pointer_word
+             else width >= L.CANVAS_W or height >= L.CANVAS_H)
+    if fills:
+        return "fills"
+    return "small" if size <= config["pointer_ring"] else "large"
 
 
 def _shot_target(shot: dict, t0: float, t1: float, main: str, regs: dict, rows: list) -> tuple[str | None, dict | None]:

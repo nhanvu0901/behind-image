@@ -48,13 +48,13 @@ def actor_of(body: Any) -> str:
     return a
 
 
-def gate_actor(d: Path, gate: str, body: Any) -> str:
+def gate_actor(d: Path, gate: str, body: Any, *, by_run: bool = False) -> str:
     """The actor of an approval of `gate`, after the rule: an actor that is not `human` needs the owner's `auto` to allow the gate (403
     `gate_needs_human` otherwise). Returns the actor to record."""
     actor = actor_of(body)
     if actor != "human":
         doc, _ = A.read_project(d)
-        why = A.gate_refusal(doc, gate)
+        why = A.gate_refusal(doc, gate, manual=not by_run)
         if why:
             detail = ("The %s gate can only be approved by the owner: automatic running is off for this project." % gate if why == "auto_off"
                       else "The owner did not allow an agent to approve the %s gate of this project." % gate)

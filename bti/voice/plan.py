@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bti.script import store
+from bti.script.limits import END_SCREEN_HOLD_S
 
 from . import files
 from .chunks import Chunk, build_chunks
@@ -43,7 +44,8 @@ def settings_signature(provider: str, worker: dict | None) -> str:
 
 def assemble_signature(chunks: list[Chunk], narration, settings: dict, cfg: dict) -> str:
     struct = [[c.id, c.beat, c.chapter, round(c.gap, 3), len(c.written)] for c in chunks]
-    chapters = [[c.id, c.title, bool(c.card)] for c in narration.chapters]
+    outro = any(c.role == "outro" for c in narration.chapters)
+    chapters = [[c.id, c.title, bool(c.card), *([c.role] if outro else [])] for c in narration.chapters]
     return _sha(files.canonical({"chunks": struct, "chapters": chapters, "tempo": settings["tempo"], "pad": settings["pad"],
                                  "padcfg": cfg["pad"], "tail": cfg["silence"]["tail"], "fade": cfg["fade_ms"],
                                  "loud": cfg["loudness"], "aac": cfg["aac_bitrate"]}))
@@ -71,6 +73,8 @@ def make_plan(pdir: Path, *, cfg: dict | None = None, provider: str, worker: dic
     saved = files.read_settings(pdir)
     settings = project_settings(saved, cfg)
     cfg = silenced(cfg, saved)          # the gaps of this project: its own `lead` and `title` over the config's (the same cfg when it has none)
+    if any(c.role == "outro" for c in n.chapters):
+        cfg = {**cfg, "silence": {**cfg["silence"], "tail": END_SCREEN_HOLD_S}}
     sig = settings_signature(provider, worker)
     chunks = build_chunks(n, table, cfg, sig, seeds)
     if not chunks:

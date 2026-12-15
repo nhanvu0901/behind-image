@@ -1,6 +1,99 @@
 import json
+import pytest
 from bti.visual.check import run_check
 from test_validation import valid, timing
+
+
+def _region_workspace(root, doc, regions, mode='plan', timeline=None):
+    for name in ('inputs', 'out'):
+        (root / name).mkdir()
+    before = valid()
+    files = {'inputs/timing.json': timeline or timing(), 'inputs/visual.json': before,
+             'inputs/picks.json': {'main_asset': 'A', 'assets': {'A': {'width': 100, 'height': 100, 'regions': {}}}},
+             'inputs/context.json': {'mode': mode} if mode != 'edit' else {'repair_regions': True},
+             'inputs/facts.json': {}, 'inputs/scope.json': ['m1'],
+             'out/visual.json': doc, 'out/regions.json': regions}
+    (root / 'inputs/sources.md').write_text('', encoding='utf-8')
+    for path, data in files.items():
+        (root / path).write_text(json.dumps(data), encoding='utf-8')
+
+
+@pytest.mark.parametrize(('name', 'fields'), [
+    ('group', {'name': 'group', 'description': 'three people'}),
+    ('three_walkers', {'what': 'three people'}),
+    ('Walkers_', {'what': 'three people'}),
+])
+def test_region_replay_passes_and_prints_one_info_line(tmp_path, monkeypatch, capsys, name, fields):
+    from bti.visual.check import main
+
+    visual = valid()
+    visual['cast'][0].update(id='walkers', name='walkers', shown_by=[{'region': name}])
+    first = visual['moments'][0]
+    visual['moments'] = [dict(first, w1=2),
+                         dict(first, id='m2', w0=2, w1=4, show={'region': name}, about='walkers',
+                              say=[{'point': [{'region': name, 'word': 3}]}]),
+                         dict(first, id='m3', line='b2', w0=4, w1=6)]
+    timeline = {'words': [{'w': word, 's': i * 1.5, 'e': (i + 1) * 1.5}
+                          for i, word in enumerate('A landscape, three walkers, a seashore.'.split())],
+                 'beats': [{'id': 'b1', 'w0': 0, 'w1': 4}, {'id': 'b2', 'w0': 4, 'w1': 6}]}
+    _region_workspace(tmp_path, visual, {name: {'box': [.1, .1, .5, .5], **fields}}, timeline=timeline)
+    monkeypatch.chdir(tmp_path)
+    assert main() == 0
+    output = capsys.readouterr().out
+    info = [line for line in output.splitlines() if line.startswith('INFO ')]
+    assert len(info) == 1 and name in info[0] and name.upper() in info[0]
+    if 'description' in fields:
+        assert 'description' in info[0] and 'what' in info[0] and 'name' in info[0]
+    assert output.splitlines()[-1] == 'OK'
+
+
+@pytest.mark.parametrize('mode', ['plan', 'edit', 'repair'])
+def test_regions_report_all_bad_rows_with_field_reasons(tmp_path, mode):
+    from bti.visual.edit import edit_check
+
+    _region_workspace(tmp_path, valid(), {
+        'bad-name': {'box': [.1, .1, .5, .5], 'what': ' '},
+        'outside': {'box': [.1, .1, 1.5, .5]},
+        'WRONG_ROW': [],
+    }, mode)
+    report = (edit_check if mode == 'edit' else run_check)(tmp_path)
+    assert not report['ok']
+    messages = [issue['message'] for issue in report['issues']]
+    assert any('bad-name' in message and '[A-Z][A-Z0-9_]{0,23}' in message and 'THREE_WALKERS' in message for message in messages)
+    assert any('bad-name' in message and '`what`' in message for message in messages)
+    assert any('outside' in message and '`what`' in message for message in messages)
+    assert any('outside' in message and 'box [0.1, 0.1, 1.5, 0.5] lies outside the painting' in message for message in messages)
+    assert any('WRONG_ROW' in message and 'object' in message for message in messages)
+
+
+def test_region_names_that_differ_only_in_case_do_not_overwrite(tmp_path):
+    row = {'box': [.1, .1, .5, .5], 'what': 'a detail'}
+    _region_workspace(tmp_path, valid(), {'Walkers': row, 'walkers': row})
+    report = run_check(tmp_path)
+    assert not report['ok']
+    assert any('Walkers' in issue['message'] and 'walkers' in issue['message'] and 'WALKERS' in issue['message']
+               for issue in report['issues'])
+
+
+def test_read_answer_only_renames_references_to_new_regions(tmp_path):
+    from bti.visual.check import read_plan_answer
+
+    visual = valid()
+    visual['cast'][0]['shown_by'] = [{'region': 'walkers'}, {'region': 'legacy'}, {'picture': 'walkers'}]
+    visual['moments'][0].update(show={'pair': [{'picture': 'walkers'}, {'want': 'walkers', 'else': {'region': 'Walkers'}}]},
+                               say=[{'read': {'region': 'walkers', 'text': 'walkers'}},
+                                    {'labels': [{'region': 'WAlkers', 'text': 'walkers'}]}],
+                               why='walkers', **{'from': 'walkers'})
+    _region_workspace(tmp_path, visual, {'walkers': {'box': [.1, .1, .5, .5], 'what': 'people'}})
+    picks = {'main_asset': 'A', 'assets': {'A': {'regions': {'legacy': {}}}}}
+    normalized, regions, _ = read_plan_answer(tmp_path, picks)
+    assert set(regions) == {'WALKERS'}
+    assert normalized['cast'][0]['shown_by'] == [{'region': 'WALKERS'}, {'region': 'legacy'}, {'picture': 'walkers'}]
+    moment = normalized['moments'][0]
+    assert moment['show'] == {'pair': [{'picture': 'walkers'}, {'want': 'walkers', 'else': {'region': 'WALKERS'}}]}
+    assert moment['say'] == [{'read': {'region': 'WALKERS', 'text': 'walkers'}},
+                             {'labels': [{'region': 'WALKERS', 'text': 'walkers'}]}]
+    assert moment['from'] == 'WALKERS' and moment['why'] == 'walkers'
 
 
 def test_check_refuses_errors_but_reports_whole_without_refusal(tmp_path):
@@ -16,7 +109,12 @@ def test_check_refuses_errors_but_reports_whole_without_refusal(tmp_path):
     assert {'V1', 'V2', 'V3', 'V6'} <= {i['rule'] for i in report['issues']}
     assert not report['ok']
     doc = valid()
-    doc['moments'][0].update(about=None, show={'whole': True})
+    first = doc['moments'][0]
+    first.update(about=None, show={'whole': True}, w1=4)
+    doc['moments'] = [first, {**first, 'id': 'm2', 'w0': 4, 'w1': 8}, {**first, 'id': 'm3', 'line': 'b2', 'w0': 8, 'w1': 12}]
+    long = {"words": [{"w": w, "s": i * .8, "e": (i + 1) * .8} for i, w in enumerate(["A", "river", "flows", "towards", "Bruges", "and", "the", "sea", "under", "a", "grey", "sky."])],
+            "beats": [{"id": "b1", "w0": 0, "w1": 8}, {"id": "b2", "w0": 8, "w1": 12}]}
+    (tmp_path / 'inputs/timing.json').write_text(json.dumps(long), encoding='utf-8')
     (tmp_path / 'out/visual.json').write_text(json.dumps(doc), encoding='utf-8')
     report = run_check(tmp_path)
     assert report['ok'] and any(i['rule'] == 'V9' for i in report['issues'])
@@ -34,14 +132,13 @@ def test_choose_check_reports_invalid_candidate(tmp_path):
     assert run_check(tmp_path)['ok']
 
 
-def test_check_rejects_invalid_new_regions(tmp_path):
-    for name in ('inputs', 'out'):
-        (tmp_path / name).mkdir()
-    (tmp_path / 'inputs/timing.json').write_text(json.dumps(timing()))
-    (tmp_path / 'inputs/picks.json').write_text(json.dumps({'main_asset': 'A', 'assets': {'A': {'regions': {}}}}))
-    (tmp_path / 'out/visual.json').write_text(json.dumps(valid()))
-    (tmp_path / 'out/regions.json').write_text(json.dumps({'RIVER': {'box': [0.9, 0.2, 0.1, 0.3], 'what': 'river'}}))
-    assert not run_check(tmp_path)['ok']
+def test_check_prints_the_out_of_range_box(tmp_path, monkeypatch, capsys):
+    from bti.visual.check import main
+
+    _region_workspace(tmp_path, valid(), {'RIVER': {'box': [.1, .1, 1.5, .5], 'what': 'river'}})
+    monkeypatch.chdir(tmp_path)
+    assert main() == 1
+    assert 'ERROR region: RIVER: box [0.1, 0.1, 1.5, 0.5] lies outside the painting; every number must be between 0 and 1' in capsys.readouterr().out
 
 
 def test_check_rejects_outdated_source_hashes(tmp_path):
@@ -109,7 +206,9 @@ def test_plan_count_excludes_unused_proven_agent_regions(tmp_path):
     (tmp_path / 'inputs/timing.json').write_text(json.dumps(timing()))
     existing = {f'R{i}': {} for i in range(80)}
     existing['RIVER'] = existing.pop('R0')
-    (tmp_path / 'inputs/picks.json').write_text(json.dumps({'main_asset': 'A', 'assets': {'A': {'regions': existing}}}))
+    (tmp_path / 'inputs/picks.json').write_text(json.dumps({
+        'main_asset': 'A', 'assets': {'A': {'width': 100, 'height': 100, 'regions': existing}},
+    }))
     (tmp_path / 'inputs/context.json').write_text(json.dumps({'agent_regions': ['R1']}))
     (tmp_path / 'out/visual.json').write_text(json.dumps(valid()))
     (tmp_path / 'out/regions.json').write_text(json.dumps({'NEW': {'box': [.1, .1, .2, .2], 'what': 'a detail'}}))

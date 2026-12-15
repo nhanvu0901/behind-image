@@ -57,6 +57,22 @@ test('visual vs legacy detection preserves legacy pages when visual script is ab
   assert.equal(isVisualStoryboard({ storyboard: { shots: [{ id: 's_m0001', moment: 'm0001' }] } }), true);
 });
 
+test('visual picks show the clip and the refused source ids, including after falling back', () => {
+  const want = { id: 'w1', kind: 'clip', status: 'found', picture: 'v1', refused: ['aaaaaaaaaaa'] };
+  const data = { wantedById: new Map([['w1', want]]), assets: { v1: { kind: 'video', title: 'Foundry film' } } };
+  const show = { want: 'w1', else: { whole: true } };
+  let row = resolveShow(show, data);
+  assert.equal(row.kind, 'clip');
+  assert.equal(row.caption, 'Foundry film');
+  assert.deepEqual(row.refused, ['aaaaaaaaaaa']);
+  want.status = 'none';
+  row = resolveShow(show, data);
+  assert.equal(row.kind, 'want_none');
+  assert.equal(row.wantedKind, 'clip');
+  assert.equal(row.fallback.kind, 'whole');
+  assert.deepEqual(row.refused, ['aaaaaaaaaaa']);
+});
+
 test('visualEditAction reads state.next_actions without hard-coding readiness', () => {
   assert.equal(visualEditAction(null), null);
   assert.equal(visualEditAction({ next_actions: [{ id: 'picks.approve', ready: true }] }), null);
@@ -226,4 +242,30 @@ test('extractReviewFindings deduplicates and formats Vietnamese sentences', () =
   assert.equal(findings[0].shotNumber, 2);
   assert.ok(VI.test(findings[0].text));
   assert.doesNotMatch(findings[0].text, /English/);
+});
+
+test('dates, relations and compared numbers read as plain Vietnamese with their fallback', () => {
+  const assets = { main: { regions: { SKY: { label: 'Bầu trời' } } } };
+  const dates = resolveShow({ dates: { items: [{ date: 1415, label: 'born', word: 1 }, { date: 1444, label: 'citizen', word: 2 },
+    { date: -50, label: 'founded', word: 3 }] }, else: { region: 'SKY' } }, { assets, mainKey: 'main' });
+  assert.equal(dates.kind, 'dates');
+  assert.match(dates.label, /^Trục thời gian: 1415 born · 1444 citizen · 50 TCN founded$/);
+  assert.equal(dates.fallback.kind, 'region');
+  const tree = resolveShow({ relations: { people: [{ id: 'a', name: 'Ada', word: 0 }, { id: 'b', name: 'Bo', word: 1 }, { id: 'c', name: 'Cy', word: 2 }],
+    ties: [{ from: 'a', to: 'b', kind: 'marriage' }, { from: 'a', to: 'c', kind: 'descent' }] }, else: { whole: true } }, { assets, mainKey: 'main' });
+  assert.equal(tree.kind, 'relations');
+  assert.equal(tree.label, 'Sơ đồ quan hệ: Ada, Bo, Cy');
+  assert.equal(tree.ties.length, 2);
+  const words = [{ w: 'Six' }, { w: 'and' }, { w: 'two' }];
+  const said = describeIntents({ say: [{ number: { rows: [{ text: '6', of: 'painted', word: 0 }, { text: '2', of: 'survive', word: 2 }] } }] }, { words });
+  assert.equal(said.numbers[0], '6 — painted (“Six”) so với 2 — survive (“two”)');
+});
+
+test('visual caption resolves both a structured override and a saved second line', () => {
+  const assets = { B: { caption: 'Silk damask', caption_by: 'Italy, about 1500' } };
+  const show = { picture: 'B' };
+  assert.equal(resolveShow(show, { assets, captions: { B: 'Silk damask' } }).captionBy, 'Italy, about 1500');
+  const planned = resolveShow(show, { assets, captions: { B: { title: 'Tomb effigy', by: 'France, 13th century' } } });
+  assert.equal(planned.caption, 'Tomb effigy');
+  assert.equal(planned.captionBy, 'France, 13th century');
 });

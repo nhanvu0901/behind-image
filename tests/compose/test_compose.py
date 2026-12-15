@@ -46,8 +46,9 @@ def test_intro_and_picture_caption_are_only_sourced_from_script_and_pool():
     visual["moments"][1]["show"] = {"picture": "B"}
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     assert sb["shots"][0]["overlays"][0]["params"]["text"] == "Village"
-    assert sb["shots"][0]["overlays"][0]["params"]["pop_in_s"] == 0
-    assert sb["shots"][0]["overlays"][0]["params"]["fade_out_s"] == 0
+    # name strips fade as measured (style label_strip): 0.1 s in, 0.2 s out
+    assert sb["shots"][0]["overlays"][0]["params"]["pop_in_s"] == pytest.approx(0.1)
+    assert sb["shots"][0]["overlays"][0]["params"]["fade_out_s"] == pytest.approx(0.2)
     assert sb["shots"][1]["overlays"][0]["params"]["title"] == "A river view"
     issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
     assert not [issue for issue in issues if issue["level"] == "error"]
@@ -97,6 +98,95 @@ def test_devices_follow_intent_without_sample_data():
     assert not [issue for issue in issues if issue["level"] == "error"]
 
 
+def _joined_reading_case(intro_word, *, trailing_view=False):
+    visual, timing, picks = fixture("landscape")
+    count = 4 if trailing_view else 2
+    visual["moments"] = visual["moments"][:count]
+    timing["words"] = timing["words"][:count * 5]
+    timing["beats"] = timing["beats"][:count]
+    timing["chapters"][0]["w1"] = count * 5
+    timing["duration"] = count * 2.5
+    visual["cast"][0].update(kind="person", name="Mira", strip=True, shown_by=[{"whole": True}])
+    timing["words"][intro_word]["w"] = "Mira"
+    visual["moments"][0].update(show={"whole": True}, say=[{"intro": "village", "word": intro_word}])
+    visual["moments"][1].update(show={"whole": True}, say=[{"read": {"region": "RIVER", "text": "Written words"}}])
+    if trailing_view:
+        picks["assets"]["B"] = {"kind": "image", "file": "other.png", "width": 400, "height": 300}
+        visual["moments"][2].update(show={"picture": "B"})
+        visual["moments"][3].update(show={"whole": True})
+        timing["duration"] += 2
+    return visual, timing, picks
+
+
+@pytest.mark.parametrize(("intro_word", "cue"), [(1, 2.5), (4, 3.5)])
+def test_joined_reading_starts_on_its_word_after_unrelated_name_card(intro_word, cue):
+    visual, timing, picks = _joined_reading_case(intro_word)
+    timing["duration"] = 8
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    assert any(n["moment"] == "m0002" and n["rule"] == "C1" and "joined" in n["what"] for n in notes)
+    shot = sb["shots"][0]
+    overlays = {o["technique"]: o for o in shot["overlays"]}
+    card, reading = overlays["X-ANN-01"], overlays["DOC-01"]
+    assert card["dur"] >= 1.5
+    assert card["start"]["t"] + card["dur"] == pytest.approx(cue)
+    assert reading["start"]["t"] == pytest.approx(cue)
+    assert reading["params"]["lit"][0]["at"] == reading["params"]["reading_at"] == 0
+    assert reading["params"]["ramp_s"] > 0
+    assert reading["dur"] >= 3.0
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"]
+
+
+@pytest.mark.parametrize("trailing_view", [False, True])
+def test_joined_reading_without_room_moves_to_matching_view_or_has_c7_note(trailing_view):
+    visual, timing, picks = _joined_reading_case(4, trailing_view=trailing_view)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    readings = [(s["moment"], o) for s in sb["shots"] for o in s["overlays"] if o["technique"] == "DOC-01"]
+    if trailing_view:
+        assert [mid for mid, _ in readings] == ["m0004"]
+        assert readings[0][1]["dur"] >= 3.0
+        assert any(n["moment"] == "m0002" and n["rule"] == "C7" and "moved" in n["what"] for n in notes)
+    else:
+        assert readings == []
+        assert any(n["moment"] == "m0002" and n["rule"] == "C7" and n.get("reason") == "reading_minimum" for n in notes)
+
+
+def test_joined_reading_does_not_wait_for_its_own_subjects_card():
+    visual, timing, picks = _joined_reading_case(4)
+    visual["cast"][0]["shown_by"].append({"region": "RIVER"})
+    timing["duration"] = 8
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    overlays = {o["technique"]: o for o in sb["shots"][0]["overlays"]}
+    card, reading = overlays["X-ANN-01"], overlays["DOC-01"]
+    assert reading["start"]["t"] == pytest.approx(timing["words"][5]["s"])
+    assert card["start"]["t"] + card["dur"] > reading["start"]["t"]
+
+
+@pytest.mark.parametrize(("intent", "technique"), [
+    ({"point": [{"region": "RIVER", "word": 5}]}, "AN-01"),
+    ({"labels": [{"region": "RIVER", "text": "Waterway"}]}, "KEY-01"),
+    ({"number": {"text": "12", "of": "boats"}}, "NUM-01"),
+])
+def test_joined_later_devices_start_at_or_after_their_own_moment(intent, technique):
+    visual, timing, picks = _joined_reading_case(1)
+    timing["duration"] = 8
+    visual["moments"][0].update(show={"region": "RIVER"}, say=[])
+    visual["moments"][1].update(show={"region": "RIVER"}, say=[intent])
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    assert len(sb["shots"]) == 1
+    overlay = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == technique)
+    assert overlay["start"]["t"] == pytest.approx(timing["words"][5]["s"])
+
+
+def test_joined_pointer_cannot_borrow_time_before_its_moment():
+    visual, timing, picks = _joined_reading_case(1)
+    visual["moments"][0]["say"] = []
+    visual["moments"][1]["say"] = [{"point": [{"region": "RIVER", "word": 5}]}]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    assert not any(o["technique"] in ("AN-01", "X-HI-01") for o in sb["shots"][0]["overlays"])
+    assert any(n["moment"] == "m0002" and n["rule"] == "C6" and n.get("reason") == "hold" for n in notes)
+
+
 def _distinct_views(picks, factor=10):
     """The landscape fixture is 400 x 300 px: every region frame shows the whole picture, so its moments are one view and
     are joined (camcalm, genuinely). Ten times larger, its regions are distinct views again, as these tests need."""
@@ -140,6 +230,26 @@ def test_opening_uses_entire_painting_when_voice_has_lead():
     assert sb["shots"][0]["id"] == "s0000"
     assert sb["shots"][0]["start"] == {"t": 0.0}
     assert sb["shots"][1]["start"]["t"] < timing["words"][0]["s"]
+
+
+def test_new_storyboard_uses_the_artwork_record_for_the_opening(tmp_path):
+    visual, timing, picks = fixture("landscape")
+    for word in timing["words"]:
+        word["s"] += 3
+        word["e"] += 3
+    timing["duration"] += 3
+    timing["chapters"][0]["lead"] = {"kind": "plain", "start": 0, "end": 3}
+    artwork = {"title": "Chalk Cliffs on Rügen", "artist": "Caspar David Friedrich", "year": "c. 1818"}
+    (tmp_path / "project.json").write_text(json.dumps(artwork), encoding="utf-8")
+    picks["assets"][picks["main_asset"]].update(
+        title="Caspar David Friedrich - Kreidefelsen auf Rügen (1818)", artist="Caspar David Friedrich", year="1818")
+
+    sb, _ = compose(visual, timing, picks, "gae", project_dir=tmp_path)
+    assert sb["title"] == artwork["title"]
+    assert sb["meta"] == artwork
+    label = next(o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "ID-LABEL-01")
+    assert label["params"]["title"] == artwork["title"]
+    assert label["params"]["artist_year"] == "Caspar David Friedrich, c. 1818"
 
 
 def test_chapter_lead_becomes_identity_mark():
@@ -291,18 +401,17 @@ def test_caption_comes_from_pool_after_recompose():
     assert any(o["technique"] == "X-ANN-02" and o["params"]["title"] == "Pool caption" for o in picture["overlays"])
 
 
-def test_region_shots_of_low_resolution_fixture_fill_the_frame():
+def test_low_resolution_region_frames_use_the_minimum_filling_zoom():
+    from bti.engine.viewchecks import cover_zoom
+
     visual, timing, picks = fixture("landscape")
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
-    for shot in sb["shots"]:
-        slot = shot.get("slots", {}).get("image", {})
-        if slot.get("region"):
-            for key in shot["params"]["camera"]:
-                assert key["zoom"] * 400 >= 1920 - 0.1
-                assert key["zoom"] * 300 >= 1080 - 0.1
+    region_shots = [shot for shot in sb["shots"] if shot["slots"].get("image", {}).get("region")]
+    assert region_shots
+    assert all(key["zoom"] == cover_zoom(400, 300) for shot in region_shots for key in shot["params"]["camera"])
 
 
-def test_point_inside_full_figure_can_be_marked():
+def test_small_point_inside_person_box_is_allowed_unless_listed_on_the_cast():
     visual, timing, picks = fixture("landscape")
     extend_first_shot(visual, timing)
     regions = picks["assets"]["A"]["regions"]
@@ -313,6 +422,9 @@ def test_point_inside_full_figure_can_be_marked():
     visual["moments"][0]["say"] = [{"point": [{"region": "BOOK", "word": 0}]}]
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
     assert any(o["technique"] == "AN-01" for o in sb["shots"][0]["overlays"])
+    visual["cast"][-1]["shown_by"].append({"region": "BOOK"})
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    assert not any(o["technique"] in ("AN-01", "X-HI-01", "HI-01") for o in sb["shots"][0]["overlays"])
 
 
 def test_point_partially_overlapping_person_is_not_assumed_person():
@@ -341,6 +453,74 @@ def test_pair_uses_simultaneous_panels_and_captions():
     assert shot["params"]["caption_right"] == "C caption"
 
 
+def test_pair_resolves_found_want_to_picture_slot():
+    visual, timing, picks = fixture("landscape")
+    for key in ("B", "C"):
+        picks["assets"][key] = {"file": key + ".png", "kind": "image", "width": 400, "height": 300, "caption": key + " caption"}
+    visual["wanted"] = [{"id": "w1", "status": "found", "picture": "B"}]
+    visual["moments"][0]["show"] = {"pair": [{"want": "w1", "else": {"region": "VILLAGE"}}, {"picture": "C"}]}
+    visual["moments"][1]["show"] = visual["moments"][0]["show"]
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "LAY-01"
+    assert shot["slots"] == {"left": {"asset": "B"}, "right": {"asset": "C"}}
+    assert shot["params"]["caption_left"] == "B caption"
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
+
+
+@pytest.mark.parametrize(("fallback", "want_first"), [({"region": "VILLAGE"}, True), ({"whole": True}, False)],
+                         ids=["region", "whole"])
+def test_pair_holds_remaining_picture_when_want_not_found(fallback, want_first):
+    visual, timing, picks = fixture("landscape")
+    picks["assets"]["B"] = {"file": "B.png", "kind": "image", "width": 400, "height": 300, "caption": "B caption"}
+    visual["wanted"] = [{"id": "w1", "status": "none", "picture": None}]
+    want, picture = {"want": "w1", "else": fallback}, {"picture": "B"}
+    visual["moments"][0]["show"] = {"pair": [want, picture] if want_first else [picture, want]}
+    visual["moments"][1]["show"] = visual["moments"][0]["show"]
+
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "X-LAY-01"
+    assert shot["slots"] == {"image": {"asset": "B"}}
+    assert len({(key["cx"], key["cy"], key["zoom"]) for key in shot["params"]["camera"]}) == 1
+    assert any(n["moment"] == "m0001" and "LAY-01" in n["what"] and "fallback" in n["what"] for n in notes)
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
+
+
+def test_scorecard_recognizes_found_wanted_subject_in_pair():
+    from bti.scorecard.visual import moments_subject_not_shown
+
+    visual, timing, _ = fixture("landscape")
+    visual["moments"] = visual["moments"][:1]
+    visual["cast"][0]["shown_by"] = []
+    visual["wanted"] = [{"id": "w1", "subject": "village", "status": "found", "picture": "B"}]
+    visual["moments"][0].update(about="village", show={"pair": [
+        {"picture": "C"}, {"want": "w1", "else": {"whole": True}},
+    ]})
+
+    assert moments_subject_not_shown(visual, timing) == []
+
+
+def test_pair_uses_first_painting_fallback_when_both_wants_are_missing():
+    visual, timing, picks = fixture("landscape")
+    _distinct_views(picks)
+    visual["wanted"] = [{"id": key, "status": "none", "picture": None} for key in ("w1", "w2")]
+    visual["moments"][0].update(move="push", show={"pair": [
+        {"want": "w1", "else": {"region": "VILLAGE"}},
+        {"want": "w2", "else": {"whole": True}},
+    ]})
+
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "STATIC-01"
+    assert shot["slots"] == {"image": {"asset": "A", "region": "VILLAGE"}}
+    assert any(n["moment"] == "m0001" and "first recorded fallback" in n["what"] for n in notes)
+
+
 def test_caption_remains_fully_visible_through_borrowed_shot():
     visual, timing, picks = fixture("landscape")
     picks["assets"]["B"] = {"kind": "image", "file": "b.png", "width": 400, "height": 300, "caption": "A caption"}
@@ -355,10 +535,24 @@ def test_caption_remains_fully_visible_through_borrowed_shot():
 
 def test_similar_small_fixture_views_are_kept():
     visual, timing, picks = fixture("landscape")
+    visual["moments"][-1].update(show={"whole": True}, about=None, say=[])
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
-    assert len(sb["shots"]) == 1
+    assert [s["slots"]["image"].get("region") for s in sb["shots"]] == ["VILLAGE", "CLOUD", None]
     assert any(n["rule"] == "C3" and "kept the view" in n["what"] for n in notes)
 
+
+
+def test_closing_view_starts_on_time_when_its_mark_needs_a_longer_shot():
+    visual, timing, picks = fixture("landscape")
+    visual["moments"][-2].update(show={"whole": True}, about=None, say=[])
+    closing = visual["moments"][-1]
+    closing.update(show={"region": "WINDOW"}, about=None, say=[{"number": {"text": "1", "of": "window"}}])
+    picks["assets"]["A"]["regions"]["WINDOW"].update(rx=85, ry=55)
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    assert sb["shots"][-1]["slots"]["image"]["region"] == "WINDOW"
+    assert sb["shots"][-1]["start"] == {"t": timing["words"][closing["w0"]]["s"]}
 
 
 def test_filled_fixture_cameras_still_target_distinct_regions():
@@ -387,13 +581,14 @@ def test_borrowed_picture_before_chapter_mark_keeps_its_floor():
     assert times[picture_index + 1] - times[picture_index] >= 3.0 - 1e-6
 
 
-def test_named_hand_does_not_get_a_pointer():
-    visual, timing, picks = fixture('landscape')
-    picks['assets']['A']['regions']['HAND'] = {'x': 200, 'y': 150, 'rx': 5, 'ry': 5}
-    visual['moments'][0]['show'] = {'whole': True}
-    visual['moments'][0]['say'] = [{'point': [{'region': 'HAND', 'word': 0}]}]
-    sb, _ = compose(visual, timing, picks, {'id': 'gae'})
-    assert not any(o['technique'] in ('AN-01', 'X-HI-01', 'HI-01') for o in sb['shots'][0]['overlays'])
+def test_hand_and_plain_region_names_with_same_box_are_treated_the_same():
+    for region_name in ('woman_hand', 'FINGERS_REST'):
+        visual, timing, picks = fixture('landscape')
+        picks['assets']['A']['regions'][region_name] = {'x': 200, 'y': 150, 'rx': 5, 'ry': 5}
+        visual['moments'][0]['show'] = {'whole': True}
+        visual['moments'][0]['say'] = [{'point': [{'region': region_name, 'word': 0}]}]
+        sb, _ = compose(visual, timing, picks, {'id': 'gae'})
+        assert any(o['technique'] == 'AN-01' for o in sb['shots'][0]['overlays'])
 
 
 def test_composed_storyboard_skips_legacy_view_checks(monkeypatch):
@@ -429,7 +624,7 @@ def test_point_mostly_overlapping_face_is_not_marked():
     visual, timing, picks = fixture("landscape")
     regions = picks["assets"]["A"]["regions"]
     regions["FACE"] = {"x": 200, "y": 150, "rx": 12, "ry": 12}
-    regions["OBJECT"] = {"x": 205, "y": 150, "rx": 5, "ry": 5}
+    regions["OBJECT"] = {"x": 208, "y": 150, "rx": 7, "ry": 7}
     visual["cast"].append({"id": "p", "kind": "person", "name": "Person", "shown_by": [{"region": "FACE"}]})
     visual["moments"][0].update(show={"whole": True}, say=[{"point": [{"region": "OBJECT", "word": 0}]}])
     sb, _ = compose(visual, timing, picks, {"id": "gae"})
@@ -780,6 +975,7 @@ def test_late_intro_continues_into_next_shot_with_same_subject_and_validates():
     assert o2["params"]["fade_out_s"] == 0.0
     assert o3["start"]["t"] == pytest.approx(s3["start"]["t"])
     assert o3["params"]["pop_in_s"] == 0.0
+    assert o2["params"]["pop_in_s"] == pytest.approx(0.1) and o3["params"]["fade_out_s"] == pytest.approx(0.2)
     assert o2["dur"] + o3["dur"] == pytest.approx(15.0 - 11.3, abs=1e-2)
     assert any(n["rule"] == "C4" and n["moment"] == "m2" and "continued into next shot" in n["what"] for n in notes)
     issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
@@ -967,3 +1163,173 @@ def test_joined_intro_cards_handoff_at_names_and_use_slack_after_the_cut():
     assert cards[0]["start"]["t"] + cards[0]["dur"] == pytest.approx(64.2, abs=0.001)
     assert cards[1]["start"]["t"] == pytest.approx(64.2)
     assert cards[1]["dur"] >= 1.8
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_visual_caption_replaces_the_picture_records_caption(tmp_path, planned):
+    from bti.scorecard.metrics import _ctx_for, _metric_borrowed_pictures
+    from bti.scorecard.targets import load_targets
+
+    visual, timing, picks = fixture("landscape")
+    visual["moments"] = visual["moments"][:2]
+    timing["duration"] = 9.0
+    extend_first_shot(visual, timing)
+    picks["assets"]["B"] = {"kind": "image", "file": "b.png", "width": 400, "height": 300, "caption": "A river view"}
+    visual["moments"][1]["show"] = {"picture": "B"}
+    visual["captions"] = {"B": "The Old Bridge, Bruges"} if planned else {}
+    sb, _ = compose(visual, timing, picks, "gae")
+    caption = next(o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "X-ANN-02")
+    assert caption["params"]["title"] == ("The Old Bridge, Bruges" if planned else "A river view")
+    ctx = _ctx_for(tmp_path, sb, timing, registry.load_bundle("gae"))
+    assert _metric_borrowed_pictures(ctx, picks["main_asset"], load_targets("gae"))["value"]["unnamed_count"] == 0
+
+
+@pytest.mark.parametrize("opening_cut", [7.4816, 6.6])
+def test_opening_label_has_three_fully_visible_seconds_before_painter(opening_cut):
+    visual, timing, picks = fixture("landscape")
+    main = picks["main_asset"]
+    picks["assets"][main].update(title="The Arnolfini Portrait", artist="Jan van Eyck", year="1434")
+    narration = "This is The Arnolfini Portrait, painted by Jan van Eyck in 1434. A rich merchant stands here."
+    starts = [2, 2.43, 2.81, 2.99, 3.69, 4.21, 4.79, 5.07, 5.37, 5.59, 5.95, 6.17, 7.4816, 7.9, 8.2, 9, 10]
+    starts[12] = opening_cut
+    timing = {"words": [{"w": word, "s": at, "e": at + .18} for word, at in zip(narration.split(), starts)],
+              "duration": 13, "beats": [{"id": "b1", "w0": 0, "w1": len(starts), "chapter": "c01"}],
+              "chapters": [{"id": "c01", "name": "COLD OPEN", "start": 0, "end": 13, "card": False,
+                            "lead": {"kind": "plain", "start": 0, "end": 2}}]}
+    visual["cast"] = [{"id": "jan", "kind": "person", "name": "Jan van Eyck", "also": [], "strip": True,
+                       "sub": "About 1390 to 1441, court painter in Bruges", "shown_by": [{"whole": True}]}]
+    visual["moments"] = [{"id": "m01", "line": "b1", "w0": 0, "w1": 12, "show": {"whole": True}, "move": "hold",
+                          "say": [{"intro": "jan", "word": 7}]},
+                         {"id": "m02", "line": "b1", "w0": 12, "w1": len(starts), "show": {"region": "RIVER"},
+                          "move": "hold", "say": []}]
+    sb, _ = compose(visual, timing, picks, "gae")
+    tm = Timing(timing)
+    labels = [o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "ID-LABEL-01"]
+    strip, *continued = [o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "X-ANN-01"]
+    begin = tm.resolve(labels[0]["start"])
+    end = tm.resolve(labels[-1]["start"]) + labels[-1]["dur"]
+    assert end - begin - labels[0]["params"]["fade_in_s"] - labels[-1]["params"]["fade_out_s"] >= 3 - .001
+    assert end == pytest.approx(tm.resolve(strip["start"]), abs=.001)
+    assert tm.resolve(strip["start"]) <= starts[7]
+    assert strip["params"]["sub"] == visual["cast"][0]["sub"]
+    assert strip["dur"] + sum(o["dur"] for o in continued) >= 3 - .000001
+    assert tm.resolve(strip["start"]) + strip["dur"] == pytest.approx(opening_cut)
+    if opening_cut < 7:
+        continuation, = continued
+        assert tm.resolve(continuation["start"]) == pytest.approx(opening_cut)
+        assert 0 < continuation["dur"] <= 1.5
+    else:
+        assert not continued
+
+
+def test_outro_keeps_the_closing_view_without_new_overlays():
+    visual, timing, picks = fixture("landscape")
+    close, outro = visual["moments"][-2:]
+    close.update(show={"whole": True}, move="hold", about=None, say=[])
+    outro.update(show={"region": "CLOUD"}, move="push", say=[{"number": {"text": "1", "of": "Cloud"}}])
+    for role, moment in (("closing", close), ("outro", outro)):
+        line = next(b for b in timing["beats"] if b["id"] == moment["line"])
+        line["chapter"] = role
+        timing["chapters"].append({"id": role, "role": role, "start": timing["words"][moment["w0"]]["s"]})
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+    assert sb["shots"][-1]["slots"]["image"] == {"asset": picks["main_asset"]}
+    assert sb["shots"][-1].get("moment") != outro["id"]
+    end = sb["end"]["t"]
+    start = sb["shots"][-1]["start"]["t"]
+    keys = sb["shots"][-1]["params"]["camera"]
+    assert keys[-1]["at"]["rel"] < 1
+    assert start + keys[-1]["at"]["rel"] * (end - start) == pytest.approx(timing["words"][outro["w0"]]["s"], abs=.001)
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
+
+
+def test_compared_numbers_make_one_overlay_with_each_row_on_its_word():
+    visual, timing, picks = fixture("landscape")
+    extend_first_shot(visual, timing)
+    w1 = visual["moments"][0]["w1"]
+    visual["moments"][0]["say"] = [{"number": {"rows": [{"text": "12", "of": "houses", "word": 0},
+                                                         {"text": "3", "of": "boats", "word": w1 - 1}]}}]
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    overlays = [ov for ov in sb["shots"][0]["overlays"] if ov["technique"] == "NUM-01"]
+    assert len(overlays) == 1
+    rows = overlays[0]["params"]["rows"]
+    assert [row["value"] for row in rows] == ["12", "3"]
+    assert rows[1]["at"] >= rows[0]["at"] + 1.2 - 1e-9
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"]
+
+
+def _explainer_case(show, words_from=40.0):
+    visual, timing, picks = fixture("landscape")
+    for word in timing["words"]:
+        word["s"] += words_from
+        word["e"] += words_from
+    timing["duration"] += words_from
+    extend_first_shot(visual, timing)
+    first = visual["moments"][0]
+    first["show"] = show(first["w0"], first["w1"])
+    first["say"] = []
+    return visual, timing, picks
+
+
+def test_dates_show_composes_a_time_axis_with_each_date_on_its_word():
+    def show(w0, w1):
+        return {"dates": {"items": [{"date": 1415, "label": "born", "word": w0},
+                                    {"date": 1444, "label": "citizen", "word": w0 + 1, "accent": True},
+                                    {"date": 1462, "label": "guild", "word": w1 - 1}]}, "else": {"region": "VILLAGE"}}
+    visual, timing, picks = _explainer_case(show)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "TIME-01" and shot["slots"] == {}
+    items = shot["params"]["items"]
+    assert [i["date"] for i in items] == [1415, 1444, 1462] and items[1]["accent"] is True
+    assert items[0]["at"] <= items[1]["at"] <= items[2]["at"]
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"], issues
+
+
+def test_relations_show_composes_a_tree_and_vietnamese_names_fall_back():
+    def show(w0, w1):
+        people = [{"id": "a", "name": "Ada", "word": w0}, {"id": "b", "name": "Bo", "word": w0 + 1}, {"id": "c", "name": "Cy", "word": w1 - 1}]
+        ties = [{"from": "a", "to": "b", "kind": "marriage"}, {"from": "a", "to": "c", "kind": "descent", "label": "son"}]
+        return {"relations": {"people": people, "ties": ties}, "else": {"region": "VILLAGE"}}
+    visual, timing, picks = _explainer_case(show)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] == "TREE-01"
+    assert [n["name"] for n in shot["params"]["nodes"]] == ["Ada", "Bo", "Cy"]
+    assert all(e["at"] >= 0 for e in shot["params"]["edges"])
+    issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
+    assert not [issue for issue in issues if issue["level"] == "error"], issues
+    visual["moments"][0]["show"]["relations"]["people"][2]["name"] = "Người con"
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] != "TREE-01" and shot["slots"]["image"]["region"] == "VILLAGE"
+
+
+def test_explainer_in_the_first_half_minute_uses_its_fallback():
+    def show(w0, w1):
+        return {"dates": {"items": [{"date": 1415, "label": "born", "word": w0}, {"date": 1444, "label": "citizen", "word": w0 + 1},
+                                    {"date": 1462, "label": "guild", "word": w1 - 1}]}, "else": {"region": "VILLAGE"}}
+    visual, timing, picks = _explainer_case(show, words_from=0.0)
+    sb, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+    assert shot["technique"] != "TIME-01" and shot["slots"]["image"]["region"] == "VILLAGE"
+    assert any("recorded fallback" in n["what"] for n in notes if n["moment"] == "m0001")
+
+
+def test_explainer_over_the_painting_takes_the_main_picture_and_adds_no_issue(monkeypatch):
+    def show(w0, w1):
+        return {"dates": {"items": [{"date": 1415, "label": "born", "word": w0}, {"date": 1444, "label": "citizen", "word": w0 + 1},
+                                    {"date": 1462, "label": "guild", "word": w1 - 1}]}, "else": {"region": "VILLAGE"}}
+    bundle = registry.load_bundle("gae")
+    seen = {}
+    for ground in ("dark", "painting"):
+        visual, timing, picks = _explainer_case(show)
+        monkeypatch.setitem(bundle.style, "compose", {**bundle.style.get("compose", {}), "explainer_ground": ground})
+        sb, notes = compose(visual, timing, picks, {"id": "gae"})
+        shot = next(s for s in sb["shots"] if s.get("moment") == "m0001")
+        seen[ground] = (shot, {(i["code"], i["level"]) for i in storyboard.validate(sb, Timing(timing), bundle)})
+    dark, painted = seen["dark"][0], seen["painting"][0]
+    assert dark["slots"] == {} and dark["params"].get("ground", "dark") == "dark"
+    assert painted["technique"] == "TIME-01" and painted["params"]["ground"] == "painting" and list(painted["slots"]) == ["image"]
+    assert seen["painting"][1] == seen["dark"][1], "the painting under the axis changes no check"

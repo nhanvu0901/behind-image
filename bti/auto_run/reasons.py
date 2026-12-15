@@ -34,7 +34,7 @@ GATE_NAME = {"outline": "dàn ý", "narration": "lời dẫn", "picks": "chọn 
 GATE_ACTION = {"outline": "outline.approve", "narration": "narration.approve", "picks": "picks.approve", "storyboard": "storyboard.approve", "leftovers": "export.accept_leftovers"}
 KIND_VI = {"model": "để agent làm việc (gọi mô hình)", "machine_time": "chiếm máy chủ rất lâu", "paid": "tốn tiền"}
 JOB_KIND_VI = {"outline": "dàn ý", "narration": "lời dẫn", "voice": "giọng đọc", "draft": "dựng hình hoặc sửa bằng lời", "export": "xuất video", "picks": "chọn hình",
-               "preview": "xem thử", "title": "viết tựa video", "ending_card": "làm thẻ kết"}      # titlestep: `title`; worker endcard: `ending_card`
+               "preview": "xem thử", "title": "viết tựa video", "ending_card": "làm thẻ kết", "thumbnail_prompt": "viết prompt ảnh bìa"}      # titlestep: `title`; worker endcard: `ending_card`
 
 # what a gate refusal means for the owner (the codes of the four approval routes that report a problem with the document)
 REFUSAL_VI = {
@@ -61,6 +61,7 @@ NEED_VI = {
     "narration_approved": "bạn duyệt lời dẫn",
     "voice_done": "giọng đọc làm xong",
     "picks": "bạn chọn hình cho dự án (chưa có hình nào)",
+    "main_asset_missing": "dự án chưa có ảnh tranh chính",
     "main_asset": "bạn chọn tranh chính",
     "picks_errors": "bạn sửa lỗi trong phần chọn hình",
     "picks_approved": "bạn duyệt chọn hình",
@@ -78,6 +79,10 @@ NEED_VI = {
     "draft_proposal": "bản nháp dựng xong",
     "storyboard_fits_voice": "bạn bấm \"Khớp lại với giọng đọc\" (thẻ chương, tên kênh và điểm cuối đang lệch so với giọng đọc mới)",
     "auto_enabled": "bạn bật \"Cho agent tự chạy dự án này\"",
+    "thumbnail_template": "máy chủ có mẫu hướng dẫn viết prompt ảnh bìa",
+    "youtube_title_needed": "bạn chọn tựa YouTube",
+    "thumbnail_regions_needed": "bạn đặt tên cho vùng chi tiết trên tranh chính",
+    "thumbnail_prompt_template": "máy chủ có mẫu hướng dẫn viết prompt ảnh bìa",
     "title_done": "tựa video được viết xong (hoặc bạn đặt tựa video)",      # titlestep
 }
 
@@ -144,17 +149,21 @@ REASONS: dict[str, tuple[str, str, str, str | None]] = {
         "Cổng duyệt {gate_name} từ chối vì {refusal_vi}. Hãy xem ở bước \"{step_label}\" rồi bấm \"Chạy tự động\" lại.",
         "The server refused to approve the {gate} gate: {error_code} ({error_detail}).",
         "Ask the owner to fix what the refusal names (step {step}), then run again."),
+    "main_asset_not_found": (
+        "needs_owner",
+        "Hãy chọn ảnh tranh chính ở bước Chọn hình rồi bấm \"Chạy tự động\" lại vì hệ thống chưa tìm được ảnh toàn bộ tác phẩm.",
+        "No Wikimedia image matches the whole painting.",
+        "Choose the main painting on the page, then run again."),
     "repair_needed": (
         "needs_owner",
         "Dừng vì storyboard bị hỏng. Hãy xem ở bước \"{step_label}\" và khôi phục bản gần nhất rồi bấm \"Chạy tự động\" lại.",
         "storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it.",
         "Ask the owner to restore the storyboard on the page (step {step}), then run again."),
-    # leftovers: this decision belongs to the owner.
     "review_leftovers_need_owner": (
         "needs_owner",
-        "Dừng trước khi xuất: hãy xem các điểm còn lại trong thư mục tranh và cho phép xuất ở bước Xuất video.",
-        "The owner must review output/<artwork key>/review_leftovers.md before export.",
-        "Ask the owner to inspect review_leftovers.md and allow export on the page."),
+        "Dừng trước khi xuất: hãy xem các điểm còn lại của dự án và cho phép xuất ở bước Xuất video.",
+        "The owner must review the findings on this project's export page before export.",
+        "Ask the owner to review the findings and allow export on the project's export page."),
     # ---- nothing to do
     "nothing_to_do": (
         "nothing_to_do",
@@ -255,6 +264,22 @@ def add_tolerated(result: dict, tolerated: list[dict]) -> dict:
     return result
 
 
+CLIPS_VI = "Clip: {asked} yêu cầu, {found} tìm được, {shown} đưa vào video."
+CLIPS_EN = "clips: {asked} asked, {found} found, {shown} shown."
+
+
+def add_clips(result: dict, counts: dict | None) -> dict:
+    """Beside the counts of pictures, say how many clips the visual script asked for, found and shows (brief 9). A run of a project
+    without a visual script (counts None) is as it was."""
+    if not isinstance(counts, dict) or not all(isinstance(counts.get(k), int) for k in ("asked", "found", "shown")):
+        return result
+    numbers = {k: counts[k] for k in ("asked", "found", "shown")}
+    result["clips"] = numbers
+    result["sentence"] = (str(result.get("sentence") or "").rstrip() + " " + CLIPS_VI.format(**numbers)).strip()
+    result["detail"] = (str(result.get("detail") or "").rstrip() + " " + CLIPS_EN.format(**numbers)).strip()
+    return result
+
+
 def label_of_step(step: str | None) -> str:
     return STEP_LABEL.get(step or "", "") or (step or "")
 
@@ -325,6 +350,7 @@ def samples(pid: str = "arn") -> list[dict]:
         "quality_error": {"gate": "outline", "action": "outline.approve", "action_label": "Duyệt dàn ý",
                           "issues": [{"code": "no_thesis", "level": "error", "message": "The thesis is empty.", "why": "The thesis is empty.", "why_vi": "có lỗi trong tài liệu này"}], "count": 1},
         "gate_refused": {"gate": "storyboard", "action": "storyboard.approve", "action_label": "Duyệt storyboard", "error": {"status": 422, "code": "undrawable", "detail": "x"}},
+        "main_asset_not_found": {"step": "picks", "action": "picks.main_auto"},
         "repair_needed": {"step": "edit", "action": "storyboard.restore", "action_label": "Khôi phục bản gần nhất"},
         "review_leftovers_need_owner": {"step": "export", "action": "export.start"},
         "nothing_to_do": {"step": "picks", "action": "picks.approve", "action_label": "Duyệt chọn hình", "waiting_for": ["main_asset"]},

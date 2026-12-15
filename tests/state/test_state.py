@@ -5,11 +5,11 @@ import threading
 
 import pytest
 
-from state_helpers import DEMO_SRC, PID, STAGES, action, build, ids, make_book_project, route_ok, wait_job
+from state_helpers import DEMO_SRC, PID, STAGES, action, approve_replacement_outline, build, ids, make_book_project, route_ok, wait_job
 
 SCRIPT_REDO = ["outline.generate", "outline.import", "narration.generate", "narration.import", "narration.ops"]
-PICKS_OPEN = ["picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.edit", "picks.ops"]
-PICKS_OPEN_MAIN = ["picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.auto", "picks.edit", "picks.ops"]    # c3picks: with a main painting the agent's choice of pictures is ready too, before the request box
+PICKS_OPEN = ["picks.search", "picks.main_set", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.edit", "picks.ops"]
+PICKS_OPEN_MAIN = ["picks.search", "picks.main_set", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.auto", "picks.edit", "picks.ops"]    # c3picks: with a main painting the agent's choice of pictures is ready too, before the request box
 EDIT_OPEN = ["draft.start", "storyboard.validate", "storyboard.preview", "storyboard.put", "storyboard.ops", "draft.edit", "identity.set"]
 EDIT_OPEN_NO_DRAFT = EDIT_OPEN[1:]       # titlestep: with no title written and an agent that could write it, `draft.start` waits (need `title_done`) and comes last, after the other gated calls
 
@@ -21,19 +21,20 @@ EXPECTED = {
     "outline_waiting": ["outline.approve", "pipeline.set", "outline.generate", "outline.import", "narration.import", "title.set", "narration.generate",
                         "narration.ops", "narration.approve", "title.generate"],
     # titlestep: once the narration is approved the title is the first thing that advances (the step `script` comes before the voice); with a storyboard it is ready but does not advance
-    "narration_approved": ["title.generate", "voice.generate", "pipeline.set", *SCRIPT_REDO, "title.set", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],       # no main painting yet: picks.auto is gated (needs main_asset)
-    "voiced": ["title.generate", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],
-    "picks_approved": ["title.generate", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.suggest", "draft.start"],
-    "proposal_waiting": ["title.generate", "proposal.apply", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.suggest", "draft.start"],
-    "drafted": ["storyboard.review", "storyboard.approve", "pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.suggest", "draft.start", "music.auto"],
-    "storyboard_approved": ["export.start", "pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.suggest", "draft.start", "music.auto"],
-    "exported": ["pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "export.start", "scorecard.make", "picks.suggest", "draft.start", "music.auto"],
+    "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", *SCRIPT_REDO, "title.set", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],       # no main painting yet: picks.auto is gated (needs main_asset)
+    "voiced": ["title.generate", "picks.main_auto", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],
+    "picks_approved": ["title.generate", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
+    "proposal_waiting": ["title.generate", "proposal.apply", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
+    "drafted": ["storyboard.review", "storyboard.approve", "pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
+    "storyboard_approved": ["export.start", "pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
+    "exported": ["pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "export.start", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
 }
 STAGE_OF = {"new": "selected", "outline_waiting": "selected", "narration_approved": "script", "voiced": "voiced",
             "picks_approved": "picked", "proposal_waiting": "picked", "drafted": "storyboard", "storyboard_approved": "approved",
             "exported": "rendered"}
 GATES = {"outline.approve", "narration.approve", "picks.approve", "storyboard.approve"}
 OPS_ACTIONS = ("picks.ops", "storyboard.ops")
+PUBLISHING_ACTIONS = {"title.choose", "thumbnail.prompt"}
 ACTION_KEYS = {"id", "step", "label", "method", "path", "body", "ready", "needs", "gate", "auto_ok", "long_job", "uses_model", "agent",
                "cost", "advances"}
 
@@ -46,7 +47,8 @@ def fakes(monkeypatch):
     import bti.editor.jobs as jobs_mod
     import bti.export.run as export_run
     import bti.voice.run as voice_run
-    from bti.picks import service
+    from bti.picks import main_auto, service
+    monkeypatch.setattr(main_auto, "select", lambda *a: {})
     monkeypatch.setattr(voice_run, "start", lambda *a, **k: {"id": "fakevoicejob"})
     monkeypatch.setattr(draft_run, "start", lambda *a, **k: {"id": "fakedraftjob", "meta": {}})
     from bti.picks import auto as picks_auto                                          # c3picks: the agent's choice of pictures starts no model either
@@ -73,7 +75,8 @@ def at(client, monkeypatch):
 @pytest.mark.parametrize("stage", STAGES)
 def test_the_exact_action_ids_at_each_stage(at, stage):
     c, pid, st = at(stage)
-    assert ids(st) == EXPECTED[stage], repr(ids(st))
+    assert [aid for aid in ids(st) if aid not in PUBLISHING_ACTIONS] == EXPECTED[stage], repr(ids(st))
+    assert PUBLISHING_ACTIONS <= set(ids(st))
     assert st["project"] == pid and st["stage"] == STAGE_OF[stage]
 
 
@@ -120,6 +123,50 @@ def test_costs_and_models_are_declared(at):
     c, pid, st = at("storyboard_approved")
     assert action(st, "voice.generate")["cost"] == {"kind": "machine_time", "about": "about 1 hour"}
     assert action(st, "export.start")["cost"] == {"kind": "machine_time", "about": "about 25 minutes"}
+
+
+@pytest.mark.parametrize("replace_chapter,locked,has_approval,has_source", [
+    (True, False, True, True),
+    (True, True, True, True),
+    (False, False, False, True),
+    (True, False, False, False),
+])
+def test_a_new_approved_outline_advances_narration_generation(at, replace_chapter, locked, has_approval, has_source):
+    from bti.script import store
+
+    c, pid, before = at("narration_approved")
+    assert before["approvals"]["narration"]["stands"]
+    project = c.root / pid
+    narration = store.load_narration(project)
+    if locked:
+        narration.chapters[0].beats[0].locked = True
+        store.save_narration(project, narration)
+        store.approve(project, "narration", narration.rev())
+    if not has_approval:
+        store.unapprove(project, "narration")
+    if not has_source:
+        narration = store.load_narration(project)
+        narration.source.pop("outline_sha1")
+        store.save_narration(project, narration)
+    approve_replacement_outline(c, pid, replace_chapter=replace_chapter)
+    after = c.get(f"/api/projects/{pid}/state").json()
+
+    generate = action(after, "narration.generate")
+    assert generate["advances"] is True
+    assert generate["body"] == ({"force": True} if locked else {})
+    assert action(after, "narration.approve")["advances"] is False
+
+
+def test_a_stale_title_advances_even_with_an_existing_storyboard(at):
+    from bti.title import store
+
+    c, pid, _ = at("drafted")
+    store.write_generated(c.root / pid, [{"text": "The Old Title"}], by="agent:mock",
+                          narration_rev_="old-narration", written={})
+    state = c.get(f"/api/projects/{pid}/state").json()
+
+    assert state["title"]["state"] == "stale"
+    assert action(state, "title.generate")["advances"] is True
 
 
 def test_export_cost_mentions_incremental_parts_when_parts_exist(at, tmp_path):
@@ -469,23 +516,25 @@ def test_the_exact_visual_action_ids_at_each_stage(at, stage, monkeypatch):
     if stage in {"picks_approved", "proposal_waiting", "drafted", "storyboard_approved", "exported"}:
         (c.root / pid / "visual.json").write_text('{"wanted": [], "moments": []}', encoding="utf-8")
     rows = ids(c.get(f"/api/projects/{pid}/state").json())
-    picks = ["picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put"]
+    picks = ["picks.search", "picks.main_set", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put"]
     edit = ["storyboard.validate", "storyboard.preview", "storyboard.put", "storyboard.ops", "identity.set"]
     late = ["pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *picks, "visual.plan", "picks.ops", *edit, "music.set"]
     expected = {
         "new": EXPECTED["new"],
         "outline_waiting": EXPECTED["outline_waiting"],
-        "narration_approved": ["title.generate", "voice.generate", "pipeline.set", *SCRIPT_REDO, "title.set", *picks, "picks.ops", "visual.plan", "picks.approve"],
-        "voiced": ["title.generate", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "visual.plan", "picks.approve"],
-        "picks_approved": ["title.generate", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "visual.plan", "storyboard.compose"],
+        "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", *SCRIPT_REDO, "title.set", *picks, "picks.ops", "visual.plan", "picks.approve"],
+        "voiced": ["title.generate", "picks.main_auto", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "visual.plan", "picks.approve"],
+        "picks_approved": ["title.generate", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "picks.main_auto", "visual.plan", "storyboard.compose"],
         "proposal_waiting": ["title.generate", "storyboard.compose", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "visual.plan", "picks.ops"],
-        "drafted": ["storyboard.compose", *late, "scorecard.make", "storyboard.review", "storyboard.approve", "music.auto"],
-        "storyboard_approved": ["storyboard.compose", "export.start", "scorecard.make", *late, "music.auto"],
-        "exported": ["storyboard.compose", "scorecard.make", *late, "export.start", "music.auto"],
+        "drafted": ["storyboard.compose", *late, "scorecard.make", "storyboard.review", "picks.main_auto", "storyboard.approve", "music.auto"],
+        "storyboard_approved": ["storyboard.compose", "export.start", "scorecard.make", *late, "picks.main_auto", "music.auto"],
+        "exported": ["storyboard.compose", "scorecard.make", *late, "export.start", "picks.main_auto", "music.auto"],
     }
     # wireup: visual edits are available once a visual script exists.
     if stage in {"picks_approved", "proposal_waiting"}:
         expected[stage].append("visual.edit")
+        if stage == "proposal_waiting":
+            expected[stage].append("picks.main_auto")
     elif stage in {"drafted", "storyboard_approved", "exported"}:
         expected[stage].insert(expected[stage].index("music.set"), "visual.edit")
     if stage == "drafted":
@@ -503,7 +552,7 @@ def test_the_exact_visual_action_ids_at_each_stage(at, stage, monkeypatch):
         assert not a["ready"] and "review_leftovers_accepted" in a["needs"]
         rows.remove("export.start")
         expected[stage].remove("export.start")
-    assert rows == expected[stage]
+    assert [aid for aid in rows if aid not in PUBLISHING_ACTIONS] == expected[stage]
 
 
 def test_auto_picks_gate_leaves_compose_as_the_next_run_action(at, monkeypatch):
@@ -559,6 +608,28 @@ def test_visual_edit_builder_waits_for_timing_and_edit_step(tmp_path):
     assert b_visual_edit(c) is None
 
 
+@pytest.mark.parametrize("model_allowed", [True, False])
+def test_visual_edit_permission_follows_model_spend(at, monkeypatch, model_allowed):
+    from bti.editor import state_api
+
+    monkeypatch.setattr(state_api, "visual_errors", lambda d: [])
+    c, pid, st = at("picks_approved")
+    p = f"/api/projects/{pid}"
+    assert c.put(f"{p}/pipeline-setting", json={"pipeline": "visual", "base_rev": st["pipeline"]["rev"]}).status_code == 200
+    auto = c.get(f"{p}/auto").json()
+    assert c.put(f"{p}/auto", json={"base_rev": auto["rev"], "enabled": True,
+                                  "spend": {"model": model_allowed}}).status_code == 200
+    project = c.root / pid
+    (project / "visual.json").write_text('{"wanted": [], "moments": []}', encoding="utf-8")
+    shutil.copy(DEMO_SRC / "timing.json", project / "timing.json")
+
+    edit = action(c.get(f"{p}/state").json(), "visual.edit")
+    assert edit["ready"]
+    assert edit["auto_ok"] is model_allowed
+    assert edit["cost"]["kind"] == "model" and not edit["advances"]
+    assert edit["fill"] == ["instruction", "scope"]
+
+
 def test_visual_picks_gate_refuses_an_invalid_visual_script(at):
     c, pid, st = at("voiced")
     p = c.root / pid
@@ -570,6 +641,44 @@ def test_visual_picks_gate_refuses_an_invalid_visual_script(at):
     response = c.post(f"/api/projects/{pid}/picks/approve", json={"rev": None})
     assert response.status_code == 422 and response.json()["code"] == "validation_failed"
     assert c.get(f"/api/projects/{pid}/visual").json()["issues"]
+
+
+@pytest.mark.parametrize("source_has_years", [True, False], ids=["with-evidence", "without-evidence"])
+def test_visual_picks_gate_uses_project_evidence_for_name_card_years(at, source_has_years):
+    from bti.picks import doc
+
+    c, pid, st = at("picks_approved")
+    path = f"/api/projects/{pid}"
+    project = c.root / pid
+    picks = doc.load(project)
+    picks["approval"] = {}
+    doc.save(project, picks)
+    assert c.put(f"{path}/pipeline-setting", json={"pipeline": "visual", "base_rev": st["pipeline"]["rev"]}).status_code == 200
+
+    timing = {"words": [{"w": word, "s": i, "e": i + 1}
+                        for i, word in enumerate("Here is the painter Clara Reed.".split())],
+              "beats": [{"id": "b0001", "w0": 0, "w1": 6}]}
+    visual = {"schema": "bti.visual/1", "made_from": {"narration": "n", "timing": "t"},
+              "cast": [{"id": "clara", "kind": "person", "name": "Clara Reed", "also": [], "strip": True,
+                        "sub": "2317–2391", "shown_by": []}], "wanted": [],
+              "moments": [{"id": "m1", "line": "b0001", "w0": 0, "w1": 6, "about": "clara",
+                           "show": {"whole": True}, "move": "hold", "from": "whole",
+                           "say": [{"intro": "clara", "word": 4}], "why": "Giới thiệu họa sĩ."}]}
+    (project / "timing.json").write_text(json.dumps(timing), encoding="utf-8")
+    (project / "visual.json").write_text(json.dumps(visual), encoding="utf-8")
+    if source_has_years:
+        (project / "source" / "gatecheck_1.txt").write_text(
+            "Clara Reed was born in 2317 and died in 2391.\n", encoding="utf-8")
+
+    page = c.get(f"{path}/visual")
+    assert page.status_code == 200, page.text
+    assert [i["rule"] for i in page.json()["issues"] if i.get("level") != "review"] == ([] if source_has_years else ["V7"])
+    state = c.get(f"{path}/state")
+    assert state.status_code == 200, state.text
+    gate = action(state.json(), "picks.approve")
+    assert gate["needs"] == ([] if source_has_years else ["visual_script_valid"])
+    assert gate["ready"] is source_has_years
+    assert action(state.json(), "visual.plan")["advances"] is not source_has_years
 
 
 def test_visual_compose_is_not_ready_for_invalid_script(at):
@@ -634,6 +743,45 @@ def test_stale_visual_script_and_music_against_new_timing_advance_in_state(at, t
     mctx = SimpleNamespace(sb_exists=True, sb_corrupt=False, d=p, has_timing=True,
                            actor=lambda role: "agent:mock", agent_busy=lambda kind: False)
     assert state_api.b_music_auto(mctx)["advances"] is True
+
+
+def test_maps_wait_for_a_visual_plan_covering_the_new_narration(at):
+    c, pid, st = at("picks_approved")
+    project = c.root / pid
+    shutil.copy(DEMO_SRC / "timing.json", project / "timing.json")
+    (project / "visual.json").write_text(json.dumps({"moments": [
+        {"line": "b9999", "show": {"map": {"places": ["Bruges", "Ghent"]}}},
+    ]}), encoding="utf-8")
+    path = f"/api/projects/{pid}"
+    assert c.put(path + "/pipeline-setting", json={"pipeline": "visual", "base_rev": st["pipeline"]["rev"]}).status_code == 200
+    rows = c.get(path + "/state").json()
+
+    assert action(rows, "visual.plan")["advances"] is True
+    assert action(rows, "visual.resolve_maps")["advances"] is False
+
+
+def test_music_from_earlier_voice_timing_advances_even_when_cues_still_fit(at, monkeypatch):
+    import os
+
+    from bti.music import library
+    from bti.script import store
+
+    c, pid, _ = at("drafted")
+    project = c.root / pid
+    monkeypatch.setattr(library, "index", lambda: {"rec1": {"duration": 120}})
+    music = project / "music.json"
+    music.write_text(json.dumps({"cues": [
+        {"recording": "rec1", "start": {"t": 0.0}, "end": {"t": 1.0}, "offset": 0.0,
+         "level": "normal", "fade_in": 0.0, "fade_out": 0.0, "role": "bed", "why": "Old music."},
+    ]}), encoding="utf-8")
+    store.write_json_atomic(project / "voice" / "voice.json", {"narration_rev": store.load_narration(project).rev()})
+    narration_time = (project / "script" / "narration.json").stat().st_mtime
+    os.utime(music, (narration_time - 60, narration_time - 60))
+
+    path = f"/api/projects/{pid}/state"
+    assert action(c.get(path).json(), "music.auto")["advances"] is True
+    os.utime(music, (narration_time + 60, narration_time + 60))
+    assert action(c.get(path).json(), "music.auto")["advances"] is False
 
 
 def test_visual_export_waits_for_review_owner_decision(at, monkeypatch):

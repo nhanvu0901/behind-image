@@ -98,16 +98,16 @@ To change something, run the generator again with a note (`bti do arn outline.ge
 replace text with `outline.import` / `narration.import` (`--set text=...`; for the narration `--set merge=true` replaces only the chapters that are in the pasted text).
 
 The `notes` of `narration.generate` (and of `outline.generate`) are the owner's instruction for THIS run, put at the top of the prompt where they override the model's taste: what to
-shorten, which object to dwell on, which dispute to drop. They do not change the rules of the prompt (no author names, a budget is a ceiling, one sentence limit), so do not repeat those
+shorten, which object to dwell on, which dispute to drop. They do not change the rules of the prompt (no author names, the budget window, one sentence limit), so do not repeat those
 rules there, and never put in a note a remark meant for the owner: whatever is in the note may end up in the narration. When a note names a number, name the number ("at most 230 words").
 
-A narration that is too long. Each chapter's budget is a ceiling in the prompt. A chapter that still comes out more than 10% over its budget is written again by the job itself, once, with a
+A narration that is too long. Each chapter's budget is a guide with a window: the prompt lets a chapter run up to 20% under or over it. A chapter that still comes out more than 20% over its budget is written again by the job itself, once, with a
 note that says how many words to cut and shows the model its own text (at most 4 chapters per job; each one is **one model call more**, so a whole narration is 6 to 8 calls and at most 4 more).
-The job says so: the chapter's line in the progress reads `đã cắt từ 310 xuống 247 từ (ngân sách 250)`, and the job's `result` carries `"shortened": [{"chapter": "c02", "words": 310,
-"budget": 250, "after": 247, "kept": "rewrite"}]`; `"kept": "first"` with a `why` means the rewrite failed, could not be used or was not nearer to the budget, and the first text stayed. What is
-still over then is the ordinary warning (`chapter_off_budget` at 30% off, `words_off_target` at 15% off the target). Then, in this order: (1) `narration.generate` again for only the chapters
+The job says so: the chapter's line in the progress reads `đã cắt từ 310 xuống 252 từ (ngân sách 250)`, and the job's `result` carries `"shortened": [{"chapter": "c02", "words": 310,
+"budget": 250, "after": 252, "kept": "rewrite"}]`; `"kept": "first"` with a `why` means the rewrite failed, could not be used or was not nearer to the budget, and the first text stayed. What is
+still over then is the ordinary warning (`chapter_off_budget` and `words_off_target`, each at 20% off). Then, in this order: (1) `narration.generate` again for only the chapters
 that are over, with a note that names the number; (2) `narration.ops` (`drop` a line, `merge` two) for the last few words; (3) only when the target itself was wrong, change the target of words in the brief options and
-make the outline again. Do not approve a narration more than 15% over its target: the voice is about an hour of machine time and reads every word.
+make the outline again. Do not approve a narration more than 20% over its target: the voice is about an hour of machine time and reads every word.
 
 ## What a good result is
 
@@ -125,9 +125,13 @@ Take the numbers from `docs/APP_GUIDE.md` (sections 5.1 to 5.5); the page shows 
 - **A fact is not a message.** A remark to the owner ("check this before it is used") does not belong in a fact or its conflict: the narration is written from it and may speak it. That is the warning
   `fact_for_owner` and it stops an automatic run before the outline gate. The model's own remarks to the owner are the `NOTE` lines of the outline, shown among the checks as `outline_note` (a warning that
   does not stop a run; read them before you approve the outline, and tell the owner what they say). The narration never sees them.
-- **A hook first.** The outline carries the main question and three candidate openings; the cold open (`ROLE: cold_open`, 60 to 145 words) starts with a short visual first line (at most 25 words), speaks both the painting's name and the painter's name in ordinary speech within about 60 words, sets the contradiction ("but"/"yet") before about word 72, and ends on an open question (`?`) with no plan-of-the-video phrases.
+- **A hook first.** The outline carries the main question and three wordings of the turn, the one fact that makes the question worth asking (chosen by the ending card, or none); the cold open (`ROLE: cold_open`, 35 to 90 words, three to five sentences) names the painting, the painter and the year in its first sentence (at most 25 words), says what a first-time viewer sees and takes the picture for, tells the turn in one or two plain sentences when there is one, and ends on an open question (`?`) with no plan-of-the-video phrases, no second puzzle and no small object.
 - **Cold-open warnings.** Narration checks report `cold_open_missing_name`, `cold_open_no_closing_question` and `cold_open_roadmap` (these stop an automatic run so the voice stage does not read an incomplete opening), plus `cold_open_late_name`, `cold_open_first_line_long`, `cold_open_no_early_turn` and `cold_open_word_count`.
 - **Repeated points.** A fact in three outline chapters is an error (`fact_in_too_many_chapters`). In narration, `fact_said_too_often`, `return_same_words` and `sentence_repeated` warn about repeated citations or wording and stop the automatic run at the narration gate. The narration job attempts one repair round for later mentions; fix any warnings that remain. Names are exempt from the four-word return check only when supplied by the painting title, artist or the visual cast.
+- **A warning about one sentence is yours to fix.** When an automatic run stops at the narration gate and the warning names one line (a line that leans on "critics" or "historians", a later line that tells a ground fact again, a sentence that is too long), fix that line yourself:
+  `bti ops <project> narration` with `replace_text` (the exact words now in the line, and the words that replace them), and `set_facts` when the new words no longer tell a fact the line cited. Keep the meaning and the facts of the sources and add nothing new. A beat that returns to a ground fact holds
+  thirty words at most: when the warning is `ground_told_again`, shorten the return or `split` the beat after it. Then run `bti status <project>`; when the warning is gone, start the run again and tell the owner the old words and the new ones. A warning about more than a sentence or two (a chapter,
+  the order, the question, the ending) is not fixed by hand: write the narration again (`narration.generate`), or ask the owner. Once the voice is made, the words change only on the owner's word (`narration_voiced`).
 - **Each line says what to show.** The `show` hint of a line ("the mirror; the writing above it") is what the picture step works from; a line with none is a warning (`no_show`).
 - **Overlap with the books** is only information (the owner decided copyright is not a blocker), but a line that copies a sentence of a book is a poor line: write it again in your own words.
 

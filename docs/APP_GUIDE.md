@@ -160,7 +160,7 @@ Bấm vào mã dữ kiện (`f03`) hoặc mã đoạn nguồn (`PAY-07`) ở c�
 2. **Lập dàn ý**. Đọc, sửa, đặc biệt: câu hỏi chính, chọn câu mở, bảng dữ kiện (kiểm tra các mã nguồn), ngân sách từ của chương. Chỗ nào các sách mâu thuẫn, mô hình phải ghi ở cột "Mâu thuẫn" (chỉ ghi các sách nói gì, không kèm lời nhắn hay lời dặn cho bạn: nếu có, hộp Kiểm tra cảnh báo); bạn là người quyết định, hệ thống không tự chọn.
 3. Lưu, **Duyệt dàn ý**.
 4. **Viết lời dẫn**. Thanh dưới hiện từng chương: xanh dương đang chạy, xanh lá xong, đỏ lỗi. Chương nào không qua kiểm tra (có ký hiệu trong lời đọc, dòng trống, thiếu chương) được mô hình viết lại một lần, kèm thông báo lỗi của bộ kiểm tra. Nếu vẫn lỗi, tác vụ dừng, các chương đã xong được giữ, câu trả lời lỗi nằm ở ô "Dán".
-   **Độ dài.** Dàn ý chia số từ theo nội dung từng chương. Tổng số từ và số phút ước tính hiện trong dàn ý và bảng thống kê lời dẫn. Số từ mong muốn ở cột Nguồn được gửi như ghi chú khi lập dàn ý. Số từ ngân sách của chương là mức trần: prompt dặn viết nhiều nhất bằng số đó. Chương nào xong mà dài hơn ngân sách quá 10% thì được viết lại **một lần**, kèm lời nhắn nói cần cắt bao nhiêu từ và cho mô hình xem lại bản vừa viết (tối đa 4 chương mỗi lần chạy; mỗi lần viết lại là **một lần gọi mô hình thêm**). Thanh tiến độ ghi "đã cắt từ 310 xuống 247 từ", và kết quả của tác vụ (`shortened`) liệt kê các chương đó. Bản viết lại chỉ được giữ khi dùng được và gần ngân sách hơn bản đầu; nếu không, bản đầu được giữ và cảnh báo "Lệch dàn ý" hoặc "Chương lệch ngân sách" vẫn hiện như trước. Khi còn quá dài, bấm "Viết lại chương" cho các chương ấy với ghi chú nói rõ con số ("nhiều nhất 230 từ"), hoặc tách, gộp, bỏ dòng bằng tay.
+   **Độ dài.** Dàn ý chia số từ theo nội dung từng chương. Tổng số từ và số phút ước tính hiện trong dàn ý và bảng thống kê lời dẫn. Số từ mong muốn ở cột Nguồn được gửi như ghi chú khi lập dàn ý. Một chương được ngắn hoặc dài hơn ngân sách tới 20%. Phần mở đầu giữ trong khoảng 35 đến 90 từ, phần trả lời tối đa 60 từ và đoạn kết tối đa 80 từ. Cả hai phần có mục tiêu 90 đến 140 từ. Câu cuối tối đa 25 từ. Chương nào xong mà dài quá mức trên của biên độ đó thì được viết lại **một lần**, kèm lời nhắn nói cần cắt bao nhiêu từ và cho mô hình xem lại bản vừa viết (tối đa 4 chương mỗi lần chạy; mỗi lần viết lại là **một lần gọi mô hình thêm**). Thanh tiến độ ghi "đã cắt từ 310 xuống 252 từ", và kết quả của tác vụ (`shortened`) liệt kê các chương đó. Bản viết lại chỉ được giữ khi dùng được và gần ngân sách hơn bản đầu; nếu không, bản đầu được giữ và cảnh báo "Lệch dàn ý" hoặc "Chương lệch ngân sách" vẫn hiện như trước. Khi còn quá dài, bấm "Viết lại chương" cho các chương ấy với ghi chú nói rõ con số ("khoảng 230 từ"), hoặc tách, gộp, bỏ dòng bằng tay.
 5. Sửa lời dẫn:
    - sửa chữ trực tiếp trong ô;
    - **Tách**: đặt con trỏ vào giữa dòng rồi bấm Tách (dòng mới có mã mới);
@@ -231,6 +231,27 @@ Có hai bộ chạy, mỗi bộ chạy bằng chương trình của chính hãng
 
 Lỗi thường gặp (hiện tiếng Việt): chưa đăng nhập (`claude auth login`), hết hạn mức của gói kèm giờ mở lại, tên mô hình bị từ chối, quá thời gian, chưa cài `claude`. Cần Claude Code từ 2.1.233 (bản trên máy chủ); bản quá cũ thiếu các tùy chọn trên thì bị từ chối kèm lời nhắc `claude update`.
 
+### 5.4c Bộ chạy thứ ba: Codex (`codex`)
+
+Lựa chọn agent **GPT-6.2-Sol Medium** (`solmed`) chạy bằng **Codex CLI** (`codex`) theo tài khoản ChatGPT của bạn. Mã mô hình có dạng `codex:<mô hình>@<mức nỗ lực>` (mức: `minimal`, `low`, `medium`, `high`, `xhigh`), hiện là `codex:gpt-6.2-sol@medium`. Mã này được nhận ở mọi chỗ nhận mã `agy:` và `claude:`. Không mặc định nào đổi: muốn dùng thì chọn agent này cho dự án hoặc cho một bước.
+
+**Cài và đăng nhập một lần trên máy chủ** (trong phiên làm việc của chủ máy, như `agy` và `claude`):
+
+```
+npm install -g @openai/codex
+codex login
+```
+
+Chưa cài hoặc chưa đăng nhập thì agent hiện "(chưa dùng được)" kèm lý do. Việc kiểm tra dùng `codex login status`, không gọi mô hình, nhớ 10 phút (1 phút nếu đang lỗi). Ứng dụng không bao giờ truyền `OPENAI_API_KEY` cho `codex`, nên luôn chạy theo gói đăng ký.
+
+**Một lần gọi** (dàn ý, lời dẫn, sửa nhanh): `codex exec -m <mô hình> -c model_reasoning_effort=<mức> -c web_search=disabled --sandbox read-only --skip-git-repo-check --cd <thư mục tạm trống> --json --output-last-message <tệp> -`, prompt đi qua đầu vào chuẩn. Câu trả lời bị bỏ nếu Codex đã sửa tệp, gọi công cụ MCP hoặc tìm web.
+
+**Agent làm việc trong thư mục** (tựa, chọn hình, dựng storyboard, sửa sâu, duyệt, nhạc): `codex exec -m <mô hình> -c model_reasoning_effort=<mức> -c web_search=disabled --sandbox workspace-write --skip-git-repo-check --cd <thư mục làm việc> --json "Read TASK.md in this folder and do the task."`, đầu vào chuẩn đóng. Mỗi lượt là một lần chạy chương trình; khi kiểm tra còn lỗi, lời nhắc sửa đi vào cùng phiên bằng `codex exec ... resume <mã phiên> -` (nếu bản Codex trên máy không chạy được lệnh này thì lời nhắc đi vào một phiên mới, đọc lại `TASK.md`). Tìm web của Codex luôn tắt; nếu vẫn thấy Codex tìm web thì lượt chạy bị dừng.
+
+**Khác với Claude Code:** Codex không có danh sách lệnh được phép. Sandbox `workspace-write` cho nó chạy lệnh bất kỳ và ghi trong thư mục làm việc. Dự án vẫn được liệt kê trước và sau mỗi lượt (thay đổi ngoài thư mục làm việc thì kết quả bị bỏ). Trước khi dùng lựa chọn này cho video thật, cần thử trên máy chủ Windows xem sandbox có được thực thi và Codex có đọc được tệp ngoài thư mục làm việc hay không.
+
+Lỗi thường gặp (hiện tiếng Việt): chưa cài `codex` (`codex_missing`), chưa đăng nhập (`codex_auth`), hết hạn mức kèm giờ mở lại (`codex_rate_limit`), quá thời gian (`codex_timeout`), tên mô hình bị từ chối (`codex_model`), bản Codex quá cũ thiếu tùy chọn (`codex_config`).
+
 ### 5.5 Ý nghĩa các thông báo kiểm tra
 
 **Lỗi (chặn duyệt)**
@@ -250,11 +271,16 @@ Dàn ý có lỗi `fact_in_too_many_chapters` khi một dữ kiện nằm trong 
 
 | Thông báo | Nghĩa là gì |
 |---|---|
-| Dữ kiện được nói quá hai lần (`fact_said_too_often`) | Các dòng dẫn cùng dữ kiện quá hai lần; gộp hoặc cắt bớt. |
+| Dữ kiện được nói quá hai lần (`fact_said_too_often`) | Mỗi dữ kiện có một chỗ kể chính và tối đa một lượt nhắc lại. Lượt nhắc ở đoạn kết cũng được tính. |
 | Lần nhắc lại dùng cùng lời (`return_same_words`) | Hai dòng dẫn cùng dữ kiện và lặp từ; viết lần sau bằng lời mới cho một lý do mới. |
-| Câu chữ bị lặp (`sentence_repeated`) | Hai dòng lặp ít nhất sáu từ liên tiếp; viết lại dòng sau. |
-| Lệch dàn ý quá 15% (`words_off_target`) | Số từ lời dẫn lệch hơn 15% so với tổng số từ của dàn ý. |
-| Chương lệch ngân sách quá 30% (`chapter_off_budget`) | Một chương dài hoặc ngắn hơn ngân sách hơn 30%. Thanh ngân sách ở dưới cùng đổi sang vàng (lệch trên 15%) hoặc đỏ (trên 30%). |
+| Câu chữ bị lặp (`sentence_repeated`) | Hai dòng lặp ít nhất sáu từ liên tiếp. Khi đoạn kết nhắc lại một dữ kiện theo dàn ý, cảnh báo này áp dụng cho câu lặp nguyên văn. |
+| Dữ kiện đoạn kết chưa đúng (`closing_extra_facts`) | Ghi tối đa một nhận định và ba dữ kiện đã kể ở các chương trước. |
+| Lệch dàn ý quá 20% (`words_off_target`) | Số từ lời dẫn lệch hơn 20% so với tổng số từ của dàn ý. |
+| Chương lệch ngân sách quá 20% (`chapter_off_budget`) | Một chương thân bài dài hoặc ngắn hơn ngân sách hơn 20%. Mở đầu, phần trả lời và đoạn kết không dùng cảnh báo này: chúng có kiểm tra độ dài riêng. |
+| Độ dài phần mở đầu chưa phù hợp (`cold_open_word_count`) | Lời dẫn mở đầu nằm ngoài khoảng 35 đến 90 từ. |
+| Mở đầu có quá nhiều dữ kiện (`cold_open_too_many_facts`) | Dàn ý phần mở đầu có hơn ba dữ kiện. Chỉ giữ những dữ kiện cần cho cảnh trước mắt và câu hỏi. |
+| Mở đầu có dữ kiện bên lề hoặc bối cảnh (`cold_open_side_fact`) | Bỏ dữ kiện ấy khỏi phần mở đầu. Chạy tự động dừng ở bước duyệt dàn ý nếu gặp cảnh báo này. |
+| Ngân sách từ của phần mở đầu quá cao (`cold_open_budget`) | Dàn ý dự kiến hơn 90 từ cho phần mở đầu. Hạ ngân sách xuống tối đa 90 từ. |
 | Dòng quá dài (`beat_too_long`) | Một dòng hơn 90 từ. Nên Tách. |
 | Mã dữ kiện không có trong dàn ý (`unknown_fact`) | Dòng hoặc chương nhắc tới một mã không có ở bảng dữ kiện. |
 | Dòng chưa có gợi ý hình (`no_show`) | Ô "cho xem" trống. Cần cho bước chọn hình sau này. |
@@ -323,13 +349,14 @@ Trên trang Kịch bản có khung **Tựa video** (dưới thanh nút):
 
 ### 5.10 Thẻ kết (làm từ sách, trước dàn ý)
 
-Đoạn kết của video phải quay lại chủ thể của câu hỏi (hai người trong bức chân dung, nơi chốn của bức phong cảnh...), không phải một chuyện gặp trên đường như cách vẽ hay người mua sau này. Vì vậy, trước khi lập dàn ý, một mô hình (mặc định **Sonnet 5.5 High**) đọc các nguồn sách của bức tranh và làm **thẻ kết**: với một đến ba câu hỏi video có thể đặt ra, thẻ ghi điều giữ cho phần trả lời, nhận định của sách, chủ thể và chi tiết đoạn kết quay về, các dữ kiện phần kết cần được kể trước, một đoạn kết mẫu 70 đến 100 từ, và phạm vi loại trừ của từng đoạn sách. Đoạn nói về tranh khác hoặc chữ hỏng do quét bị loại khỏi cả video. Đoạn chỉ không hợp với phần trả lời và đoạn kết vẫn có thể dùng trong thân bài.
+Đoạn kết của video phải quay lại chủ thể của câu hỏi, chẳng hạn hai người trong bức chân dung hoặc nơi chốn của bức phong cảnh. Trước khi lập dàn ý, một mô hình (mặc định **Sonnet 5.5 High**) đọc các nguồn sách của bức tranh và làm **thẻ kết** cho một hoặc hai câu hỏi. Mỗi câu hỏi có mục **Người xem thấy đầu tiên** và **Dữ kiện mở đầu**, kèm loại dữ kiện và mã đoạn sách làm nguồn. Khi sách không có dữ kiện phù hợp, mục mở đầu ghi **không có**. Thẻ cũng ghi điều dành cho phần trả lời, nhận định của sách, chủ thể và hình cuối, các dữ kiện cần kể trước, đoạn kết mẫu 90 đến 140 từ và các đoạn sách cần loại. Đoạn nói về tranh khác hoặc chữ hỏng do quét bị loại khỏi cả video. Đoạn chỉ bị loại khỏi phần trả lời và đoạn kết vẫn dùng được trong thân bài.
 
-- Thẻ được làm **tự động** khi bạn tạo dự án từ một bức tranh trong thư viện; nếu chưa có, bấm **Lập dàn ý** thì thẻ được làm trước rồi mới tới dàn ý (lâu hơn vài phút). Thẻ thuộc về bức tranh: mọi dự án của cùng bức tranh, cùng nguồn sách, dùng chung một thẻ. Thẻ cần làm lại khi nguồn sách đổi hoặc thẻ cũ chưa ghi phạm vi loại trừ.
+- Thẻ được làm **tự động** khi bạn tạo dự án từ thư viện. Nếu chưa có thẻ, bấm **Lập dàn ý** để làm thẻ trước khi lập dàn ý. Các dự án của cùng một bức tranh dùng chung thẻ khi có cùng nguồn sách. Thẻ cần làm lại khi nguồn sách hoặc quy tắc lập thẻ thay đổi.
 - Dàn ý nhận thẻ sau các nguồn; khi viết lời dẫn, chỉ **chương trả lời** và **đoạn kết** nhận phần thẻ của câu hỏi của video. Đoạn kết mẫu chỉ là kế hoạch, không chép nguyên văn.
 - Làm thẻ lỗi (mô hình trả lời sai hai lần, agent chưa chạy được) **không bao giờ chặn dàn ý**: dàn ý vẫn được lập, chỉ không có thẻ, và thông báo nói rõ.
 - Trên trang Kịch bản có dòng **Thẻ kết** dưới thanh nút: trạng thái, agent và lúc làm, nút **Xem thẻ kết** (chỉ xem: các câu hỏi, đoạn kết mẫu, các đoạn sách bị loại và lý do; nội dung thẻ là tiếng Anh, giữ nguyên), nút **Làm lại thẻ kết**, và ô chọn **Agent thẻ kết** (ghi "Mặc định của bước này" khi đang dùng Sonnet).
 - Mục **Kiểm tra** báo khi một chương chỉ có nguồn bị loại khỏi cả video cho một dữ kiện, hoặc khi đoạn kết dựa vào đoạn sách thẻ loại ra. Đoạn kết của lời dẫn dựa hoàn toàn vào những đoạn đó được viết lại một lần.
+- Hộp **Xem thẻ kết** hiện lưu ý khi thiếu cái nhìn đầu tiên, loại dữ kiện mở đầu chưa rõ, dữ kiện thiếu nguồn hoặc tiết lộ điều dành cho phần trả lời. Thẻ vẫn được lưu khi có các lưu ý này.
 - Thẻ được lưu ở `library/cache/ending_cards/<khóa bức tranh>.json`.
 
 ### 5.11 Cập nhật nguồn sách (lấy lại chữ sách đã sửa từ thư viện)
@@ -532,7 +559,11 @@ The style is applied to the saved storyboard under the same lock, revision rule 
 
 ### Mở đầu bằng cả bức tranh, tựa video dưới tên kênh, và nút "Khớp lại với giọng đọc"
 
-**Cảnh mở đầu.** Video làm mới bắt đầu bằng khoảng lặng 2 giây trước lời đầu tiên (`lead` 2,0 giây; dự án tạo mới nhận sẵn mức này). Khi lời đầu tiên bắt đầu từ giây 1,2 trở đi, máy tự viết cảnh đầu tiên của video: **cả bức tranh, đủ 100 %**, từ giây 0 đến 0,35 giây trước lời đầu, hơi tiến vào chậm; vệt sáng mở đầu quét xong trước khi vào giọng để bức tranh sáng đủ ít nhất 0,6 giây. Nhãn tên tác phẩm và tên họa sĩ nay lớn hơn, rõ hơn, hiện từ giây 0,3 và giữ xuyên qua điểm cắt sang cảnh đầu tiên có lời nói đến khoảng giây 8 (không nhấp nháy ở chỗ chuyển cảnh, và tự tắt sớm nếu có dải tên riêng xuất hiện). Phần kiểm tra lời dẫn cũng nhắc ngay nếu đoạn mở đầu (60–145 từ) chưa nói rõ tên tranh và tên họa sĩ, câu mở đầu quá 25 từ, thiếu bước ngoặt mâu thuẫn sớm hoặc chưa kết bằng một câu hỏi mở.
+**Cảnh mở đầu.** Video làm mới bắt đầu bằng khoảng lặng 2 giây trước lời đầu tiên (`lead` 2,0 giây; dự án tạo mới nhận sẵn mức này). Khi lời đầu tiên bắt đầu từ giây 1,2 trở đi, máy tự viết cảnh đầu tiên của video: **cả bức tranh, đủ 100 %**, từ giây 0 đến 0,35 giây trước lời đầu, hơi tiến vào chậm; vệt sáng mở đầu quét xong trước khi vào giọng để bức tranh sáng đủ ít nhất 0,6 giây. Nhãn tên tác phẩm và tên họa sĩ nay lớn hơn, rõ hơn, hiện từ giây 0,3 và giữ xuyên qua điểm cắt sang cảnh đầu tiên có lời nói đến khoảng giây 8 (không nhấp nháy ở chỗ chuyển cảnh, và tự tắt sớm nếu có dải tên riêng xuất hiện).
+
+Phần mở đầu dài 35 đến 90 từ. Câu đầu nói tên tranh và họa sĩ trong tối đa 25 từ. Lời dẫn kể người xem thấy gì trước, dùng một dữ kiện dẫn vào câu hỏi nếu sách có dữ kiện phù hợp, rồi kết bằng câu hỏi mở.
+
+Kịch bản hình báo **Cảnh mở đầu quá cận** (`opening_close_view`) nếu vùng được chọn chiếm dưới một phần tư diện tích ảnh và không chạy hết (90%) chiều cao hay chiều ngang của tranh (trọn một tấm của bộ tranh ba tấm thì được). Riêng câu kể điểm ngoặt của phần mở đầu được tiến gần đến vật nhỏ. Trình lập kế hoạch nhận lỗi ở lượt sửa. Hãy dùng khung toàn tranh, cả nhóm người hoặc trọn một nhân vật. Với vật nhỏ, dùng dấu chỉ trong khung rộng.
 
 **Tên kênh giữ lâu hơn và có tựa video.** Đoạn hiện tên kênh nay dài khoảng 9 giây: vệt sáng quét một lần hiện tên kênh, giữ một lúc, quét lần nữa hiện **tựa video** ở dòng dưới, rồi giữ thêm. Dưới tựa có một dòng nhỏ chữ hoa: tên bức tranh và tên họa sĩ, năm. Chưa đặt tựa video thì dòng tựa là tên bức tranh. Tựa video là một dòng, tối đa 60 ký tự khi gõ ở khung **Tựa video** (có ở trang Kịch bản và trang Dựng hình, xem mục 5.9); một agent có thể đặt bằng lệnh `title.set` hoặc `PUT /api/projects/{pid}/identity` với `video_title` (tối đa 90 ký tự, gõ `""` để bỏ). Đổi tựa thì chữ ở đoạn tên kênh đổi theo; việc đổi là một lần lưu (bản trước nằm trong `history/`).
 
@@ -655,6 +686,9 @@ Tab *Hình*: tìm trên Wikimedia Commons hoặc The Met. Nguồn và giấy ph�
 
 ## 8. Bước 6: Xuất video
 
+Khung **Tựa YouTube** cho bạn chọn một trong ba tựa agent đề xuất hoặc nhập tựa riêng. Lựa chọn này chỉ dùng khi đăng. Sau khi chọn, bấm **Viết prompt** rồi **Chép prompt** để dán vào ChatGPT cùng ảnh chụp bức tranh.
+
+
 **Xuất video** là bước cuối: máy dựng bản video hoàn chỉnh từ storyboard đã duyệt và giọng đọc.
 
 1. Vào bước **Xuất video**. Nếu trang báo "Chưa xuất được", làm theo nút bên dưới (thường là duyệt storyboard ở bước Dựng hình, hoặc làm xong Giọng đọc).
@@ -706,7 +740,7 @@ Trong `projects/<dự-án>/script/`:
 
 Mặc định mọi cổng duyệt (dàn ý, lời dẫn, chọn hình, storyboard) do bạn duyệt trên trang. Một agent trong terminal (Claude Code, Codex, Antigravity) muốn duyệt thay bạn sẽ bị máy chủ từ chối.
 
-- **Công tắc.** Khi đang mở một dự án, thanh trên cùng có nút **Agent tự chạy: tắt** (hoặc **bật**). Bấm vào là mở hộp **Cho agent tự chạy dự án này**: bật công tắc, rồi tick những cổng agent được tự duyệt (mặc định tick cả bốn: duyệt dàn ý, lời dẫn, chọn hình, storyboard). Mỗi lần đổi được lưu ngay, chỉ cho dự án đang mở (tệp `projects/<mã dự án>/auto.json`), và không đổi việc bạn tự duyệt trên trang.
+- **Công tắc.** Khi đang mở một dự án, thanh trên cùng có nút **Agent tự chạy: tắt** (hoặc **bật**). Bấm vào để mở hộp **Cho agent tự chạy dự án này**. Khi bật công tắc, mặc định tất cả các cổng đều được chọn, gồm dàn ý, lời dẫn, chọn hình, storyboard và **Xuất dù còn điểm chưa sửa**. Mỗi lần đổi được lưu ngay cho dự án đang mở (tệp `projects/<mã dự án>/auto.json`). Bạn vẫn có thể tự duyệt trên trang.
 - **Việc tốn tiền luôn cần bạn.** Agent không bao giờ tự chạy việc tốn tiền (ví dụ nút "Gợi ý hình"). Việc tốn giờ máy (giọng đọc, xuất video) hoặc một lần gọi mô hình chỉ chạy khi agent xác nhận rõ ràng bằng `--yes-cost`.
 - **Ai đã duyệt.** Mỗi lần duyệt ghi lại ai duyệt: `human` là bạn trên trang, `cli:...` hoặc `agent:...` là một agent. Lệnh `bti status <dự án>` hiện dòng này cho cả bốn cổng.
 - **Lệnh `bti`** là lệnh mỏng gọi đúng API của trang đang chạy (`tools/bti`, trên máy chủ `tools\bti.bat`; xem `docs/WINDOWS.md`). Agent bắt đầu bằng `bti status <dự án>` và chạy lệnh ở dòng cuối `next:`. Tài liệu cho agent là `AGENTS.md` và `skills/<bước>/SKILL.md`; danh sách trong đó được sinh từ mã và có bài test, nên không lệch với ứng dụng.
@@ -719,6 +753,7 @@ Khi công tắc **Agent tự chạy** đang bật, bên cạnh nó có nút **Ch
 - **Nó làm gì.** Mỗi lần nó lấy đúng việc đầu tiên mà trang sẽ gợi ý làm tiếp (việc làm dự án tiến lên): dựng dàn ý, viết lời dẫn, đọc giọng, dựng bản nháp, áp dụng bản nháp, xuất video, và duyệt các cổng. Nó không làm gì khác: không tự sửa lời dẫn, không tự sửa storyboard, không tự chọn hình thay bạn.
 - **Cổng duyệt.** Nó chỉ duyệt cổng bạn đã tick trong hộp **Cho agent tự chạy dự án này**. Trước mỗi cổng nó đọc đúng những cảnh báo mà trang cho bạn xem trước khi duyệt, và **dừng lại nếu còn lỗi, hoặc một cảnh báo thuộc loại quan trọng**: dàn ý có dữ kiện chưa ghi nguồn, nguồn lạ hay nguồn bạn đã loại, dữ kiện tranh cãi chưa nói rõ mâu thuẫn, dữ kiện chứa lời nhắn cho bạn (lời dẫn viết từ đó có thể đọc to); lời dẫn lệch độ dài quá 15%, nhắc dữ kiện không có trong dàn ý, nêu tên tác giả sách nguồn hoặc nói về chính các sách và nguồn (giọng đọc mất khoảng một giờ nên chặn trước còn rẻ hơn sửa sau); chọn hình có **hơn một phần tư số dòng lời dẫn chưa có hình** hoặc hình gắn vào dòng không còn trong lời dẫn; storyboard thiếu âm thanh, dài hơn giọng đọc, cảnh đầu không bắt đầu ở giây 0, nhãn chưa có vị trí, hình ghi sai kích thước, và tám kiểu "cái người xem sẽ thấy" (bức tranh chính nhỏ giữa hai dải đen quá lâu, vùng sáng ngoài khung hoặc làm hình gần như đen, chữ giữ chỗ hoặc lặp, chữ hay con số lời dẫn không nói, hình không dòng nào chọn, sơ đồ nền riêng trong nửa phút đầu). Các cảnh báo về cách viết (dấu câu khó đọc, câu dài, dòng chưa có gợi ý hình, ngân sách chương lệch...) và ghi chú của mô hình cho bạn (`outline_note`) nó cho qua và ghi lại trong nhật ký. Cảnh báo lạ chưa ai xếp loại cũng làm nó dừng.
 - **Hai chỗ nó cho qua ở bước Chọn hình.** (1) **Hình bị gắn cờ** (ảnh nhỏ, chưa rõ giấy phép) không làm nó dừng: bản quyền không phải điều chặn, và ảnh lấy từ sách của bạn luôn mang cờ "chưa rõ"; nó ghi số hình có cờ vào nhật ký. (2) **Dòng chưa có hình**: từ một phần tư số dòng lời dẫn trở xuống nó vẫn đi tiếp (bản nháp dùng tranh chính ở các dòng đó), và nhật ký lẫn câu cuối cùng của lần chạy nói rõ có bao nhiêu dòng như vậy ("Có 3 dòng lời dẫn không có hình riêng: bản nháp dùng tranh chính ở các dòng đó."); nhiều hơn một phần tư thì nó dừng để bạn chọn hình.
+- **Các điểm còn lại sau khi xem video.** Mặc định lần chạy tự động vẫn xuất video và ghi số điểm cùng danh sách vào nhật ký. Bỏ chọn **Xuất dù còn điểm chưa sửa** nếu bạn muốn tự duyệt trước khi xuất. Nếu thư mục của tranh thuộc một dự án khác, xem danh sách của dự án đang mở ở bước **Xuất video** hoặc trong nhật ký của lần chạy.
 - **Dòng nói về thứ ngoài bức tranh mà chưa có hình riêng** (chỉ có tranh chính, vì chưa tìm được hình của chính thứ đó; xem mục 6, "Dòng nói về thứ ngoài bức tranh"): được tính riêng, trên số dòng loại này chứ không phải trên mọi dòng. Đến khoảng một phần ba (34%) nó vẫn đi tiếp và ghi số dòng vào nhật ký; nhiều hơn thì nó dừng để bạn chọn hình.
 - **Việc tốn giờ máy hoặc gọi mô hình** chỉ chạy khi bạn cho phép loại việc đó; **việc tốn tiền thì không bao giờ**. Nó cũng không bao giờ khôi phục một storyboard bị hỏng: đó là quyết định của bạn.
 - **Không chạy hai việc cùng lúc** trên một dự án. Nếu bạn đang chạy một việc (ví dụ giọng đọc) thì chưa bấm được "Chạy tự động"; nếu một việc khác bắt đầu giữa chừng, nó dừng lại và nói rõ. Ngược lại, trong lúc chạy tự động, **ô sửa bằng lời (bước 4 và bước 5) và nút "Để agent chọn hình" bấm tay bị từ chối** với câu "Agent đang làm một việc khác cho dự án này...", vì chính lần chạy tự động tự làm các việc ấy từng bước; chờ nó xong hoặc bấm Dừng rồi mới dùng.

@@ -1,8 +1,10 @@
 """Building blocks of the visual planning job."""
 from __future__ import annotations
 
-from bti.visual.helpers import timing_with_chapter_roles
 import copy
+import math
+
+from bti.picks.doc import caption_fields, caption_value_valid
 
 
 def search_requests(visual: dict) -> list[dict]:
@@ -11,9 +13,11 @@ def search_requests(visual: dict) -> list[dict]:
     out = []
     for n, w in enumerate(visual['wanted'], 1):
         line = next((m['line'] for m in visual['moments'] if any(part.get('want') == w['id'] for part in [m['show'], *m['show'].get('pair', [])])), '')
-        out.append({'id': w['id'], 'beat': line, 'n': n, 'type': 'context', 'kind': w['kind'],
+        out.append({'id': w['id'], 'beat': line, 'n': n, 'type': 'clip' if w['kind'] == 'clip' else 'context', 'kind': w['kind'],
                     'what': members[w['subject']]['name'], 'entity': members[w['subject']]['name'],
                     'search': w['search'], 'alt': w['alt'], 'period': w['period'], 'kinds': ['outside']})
+        if w['kind'] == 'clip' and w.get('refused'):
+            out[-1]['refused'] = list(w['refused'])
     return out
 
 
@@ -46,8 +50,27 @@ def missing_sentences(visual: dict) -> list[str]:
             for w in visual['wanted'] if w.get('status') == 'none']
 
 
+def _clip_choice_errors(wid: str, row: dict, candidates: list[dict]) -> list[str]:
+    from bti.picks.auto.clips import MIN_SPAN, MAX_SPAN
+
+    errors = []
+    candidate = next((c for c in candidates if type(row['pick']) is int and c['n'] == row['pick']), None)
+    if not candidate or not candidate.get('clip_window'):
+        errors.append(f'{wid}: choose a clip candidate number on its sheet')
+    start, end = row.get('start'), row.get('end')
+    if not (type(start) in (int, float) and type(end) in (int, float)
+            and 0 <= start < end < math.inf and MIN_SPAN - 1e-6 <= end - start <= MAX_SPAN + 1e-6):
+        errors.append(f'{wid}: choose a clip span of 4 to 10 seconds in source time')
+    elif candidate and candidate.get('clip_window'):
+        first, last = candidate['clip_window']
+        if start < first - 1e-6 or end > last + 1e-6:
+            errors.append(f'{wid}: keep the span inside the candidate’s preview window')
+    if not caption_value_valid(row.get('caption')):
+        errors.append(f'{wid}: supply a short title and, if known, a distinct maker or place and date line')
+    return errors
+
+
 def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
-    from bti.picks.doc import caption_valid
     if not isinstance(choice, dict):
         return ['choice must be an object keyed by wanted id']
     errors = []
@@ -61,10 +84,13 @@ def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
         if row['pick'] is None:
             continue
         candidates = search.get('wants', {}).get(wid, {}).get('candidates', [])
-        if not any(c['n'] == row['pick'] for c in candidates):
-            errors.append(f'{wid}: choose a candidate number on its sheet')
-        if not caption_valid(row.get('caption')):
-            errors.append(f'{wid}: supply a short descriptive caption')
+        if w.get('kind') == 'clip':
+            errors.extend(_clip_choice_errors(wid, row, candidates))
+        else:
+            if not any(c['n'] == row['pick'] for c in candidates):
+                errors.append(f'{wid}: choose a candidate number on its sheet')
+            if not caption_value_valid(row.get('caption')):
+                errors.append(f'{wid}: supply a short picture title and, if known, a distinct maker or place and date line')
         if not isinstance(row.get('shows'), list) or any(i not in ids for i in row['shows']):
             errors.append(f'{wid}: shows must list known cast ids')
         if row.get('period') not in ('then', 'later', 'today', None) or 'period' not in row:
@@ -94,15 +120,16 @@ def apply_maps(visual: dict, keys: dict) -> dict:
     return out
 
 
-def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
+def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **seams):
     """Start a visual-script job using the project's picks agent."""
     import json
+    import time
     from pathlib import Path
     from bti.draft import run as draft_run
     from bti.longjob import Part, PartError
-    from bti.picks.auto import inputs, session, search, write
+    from bti.picks.auto import clips, inputs, session, search, write
     from bti.picks import doc
-    from bti.visual import check, projection, store, workspace
+    from bti.visual import check, checkpoint, projection, repair, store, workspace
     from bti.script.store import read_object
 
     pdir = Path(pdir)
@@ -122,23 +149,34 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
     base_rev = store.revision(before) if before else None
     from bti.picks import websettings
     web_config = seams.get('web') if isinstance(seams.get('web'), dict) else websettings.for_run()
-    if by_run:
-        web_config = {'on': False, 'max': 0}
+    web_budget = search.Web(**web_config)
     state = {}
+    evidence = workspace.source_text(pdir)
+    storyboard = read_object(pdir / 'storyboard.json', 'storyboard') or {}
+    input_hashes = checkpoint.hashes(pdir, timing, inp.narration_rev)
+    cache_key = checkpoint.key_for(inp, input_hashes, model=resolved.model, web=web_budget.public(),
+                                   storyboard=storyboard, templates=workspace.REPO / 'skills/visual_plan',
+                                   sources=evidence)
+    cache = {'key': cache_key, 'narration': input_hashes['narration'], 'parts': {}}
     limits_plan = session.Limits(minutes=30, steps=140, repairs=2)
     limits_choose = session.Limits(minutes=30, steps=200, repairs=2)
 
-    def invoke(root, ctx, limits, label):
-        def problems():
-            report = check.run_check(root)
-            return '\n'.join(i['message'] for i in report['issues'] if i.get('level') != 'review') or None
+    def run_session(root, ctx, limits, label, problems, *, allow=None):
         from bti.draft.inputs import DraftError
         try:
             outcome = session.run_session(root, model=resolved.model, project_dir=pdir, ctx=ctx, label=label,
                                           limits=limits, check_fn=problems, python=seams.get('python'),
-                                          guard_factory=seams.get('guard_factory'))
+                                          guard_factory=seams.get('guard_factory'), allow=allow)
         except DraftError as e:
             raise PartError(e.code, session.refuse_text(e)) from e
+        if outcome.retry_after_seconds:
+            ctx.meta.update(draft_run.rate_limit_fields(outcome.retry_after_seconds))
+        return outcome
+
+    def invoke(root, ctx, limits, label):
+        def problems():
+            return '\n'.join(i['message'] for i in check.blocking_issues(check.run_check(root)['issues'])) or None
+        outcome = run_session(root, ctx, limits, label, problems)
         # Recover unambiguous misplaced outputs only after the session has ended.
         from bti.fsio import atomic_replace
         mode = json.loads((root / 'inputs/context.json').read_text(encoding='utf-8'))['mode']
@@ -149,26 +187,31 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
             if dest.parent.is_dir() and not dest.exists() and src.is_file():
                 atomic_replace(src, dest)
                 notes.append(f'Moved {source} to {destination}.')
-        if outcome.retry_after_seconds:
-            ctx.meta.update(draft_run.rate_limit_fields(outcome.retry_after_seconds))
         if outcome.status != 'ok' or problems():
             raise PartError(outcome.code or 'picks_auto_no_output', outcome.message or problems() or 'Agent không viết được kết quả.')
         return notes
 
     def run_plan(ctx):
-        ws = workspace.build_plan(inp, timing)
+        ws = workspace.build_plan(inp, timing, sources=evidence)
+        state['plan_workspace'] = ws
         notes = invoke(ws, ctx, limits_plan, 'Agent đang viết kịch bản hình')
-        state['visual'] = json.loads((ws / 'out/visual.json').read_text(encoding='utf-8'))
-        f = ws / 'out/regions.json'
-        state['regions'] = json.loads(f.read_text(encoding='utf-8')) if f.exists() else {}
+        state['visual'], state['regions'], _ = check.read_plan_answer(ws, inp.picks)
         return {'moments': len(state['visual']['moments']), 'notes': notes}
 
     def run_search(ctx):
         visual = state['visual']
         requests = search_requests(visual) + map_requests(visual)
         from bti.picks import service
-        web = search.Web(on=web_config.get('on', False), max=web_config.get('max', 0), search=web_config.get('search')) if web_config.get('on') else None
+        web = web_budget if web_budget.on else None
         result = search.new_state()
+        clip_thumb = seams.get('fetch_clip_sheet')
+        clock = seams.get('clock') or time.time
+        deadline = clock() + search.SEARCH_SECONDS
+
+        def free_sheet(project, candidate, limited, now):
+            return clips.free_sheet(project, candidate, limited, now, log=ctx.log,
+                                    time_left=lambda: deadline - clock())
+
         for req in requests:
             tried = []
             def track(fn):
@@ -181,33 +224,29 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
                                 progress=ctx.progress, save=lambda _: None,
                                 search=track(seams.get('search') or service.search),
                                 wiki_search=track(seams.get('wiki_search') or service.search),
-                                fetch_thumb=seams.get('fetch_thumb'), web=web)
+                                fetch_thumb=((clip_thumb or free_sheet) if req['type'] == 'clip' else seams.get('fetch_thumb')),
+                                clock=clock, web=web)
             row = result['wants'][req['id']]
             row['tried_queries'] = list(dict.fromkeys(tried + row.get('tried_queries', [])))
             if row.get('status') == 'pending' and not ctx.cancelled():
                 raise PartError('picks_auto_no_output', 'Việc tìm hình chưa hoàn tất; hãy chạy lại.')
         state['search'] = result
-        state['web'] = web
-        return {'wanted': len(requests)}
+        return {'wanted': len(requests), 'web': web_budget.public()}
 
     def run_choose(ctx):
         visual, found = state['visual'], state['search']
+        state.update(choice={}, region_context={}, region_choices={})
         if not visual['wanted'] and not state['regions']:
-            state['choice'] = {}
             return {'chosen': 0}
         from bti.ops.log import ChangeLog
-        from bti.visual.regions import agent_regions, cleanup_names
+        from bti.visual.regions import agent_regions
         asset = inp.picks['assets'][inp.painting.key]
         existing = asset.get('regions') or {}
         story = read_object(pdir / 'storyboard.json', 'storyboard') or {}
-        removable = cleanup_names(existing, visual, story, agent_regions(ChangeLog(pdir), inp.painting.key, existing))
-        from bti.visual.regions import _strings
-        legacy_names = [n for n in inp.picks.get('names', []) if isinstance(n, dict) and n.get('line') in timing_lines]
-        removable -= set(_strings(legacy_names))
-        new_lines = {m['line'] for m in visual['moments']}
-        for bid, beat in inp.picks.get('beats', {}).items():
-            if bid in timing_lines and bid not in new_lines:
-                removable -= set(_strings(beat))
+        removable = check.removable_plan_regions(
+            existing, visual, story, agent_regions(ChangeLog(pdir), inp.painting.key, existing),
+            timing_lines=timing_lines, names=inp.picks.get('names', []), beats=inp.picks.get('beats', {}),
+        )
         kept = set(existing) - removable
         region_context = {'kept_regions': len(kept), 'existing_regions': sorted(kept), 'planned_regions': sorted(state['regions'])}
         state['region_context'] = region_context
@@ -222,21 +261,31 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         return {'chosen': len(state['choice']), 'notes': notes}
 
     def run_web(ctx):
-        import time
         from bti.picks.auto import webround
-        web = state.get('web')
-        if web is None or not web.usable():
+        web = web_budget
+        if not web.usable():
             return {'searched': 0}
         visual, found = state['visual'], state['search']
+        requests = search_requests(visual)
+        clock = seams.get('clock') or time.time
+        deadline = clock() + search.SEARCH_SECONDS
         first = {'wants': {wid: {'pick': row.get('pick')} for wid, row in state['choice'].items()}}
-        found = webround.search_round_two(pdir, search_requests(visual), found, first, main_key=inp.painting.key,
+        found = webround.search_round_two(pdir, requests, found, first, main_key=inp.painting.key,
                      web=web, fetch_thumb=seams.get('fetch_thumb') or search.default_fetch_thumb,
-                     clock=seams.get('clock') or time.time, cancelled=ctx.cancelled, progress=ctx.progress,
+                     clock=clock, cancelled=ctx.cancelled, progress=ctx.progress,
                      save=lambda _: None, search=seams.get('search'), wiki_search=seams.get('wiki_search'))
+        def save_budget():
+            # A paid request can finish just after cancellation. Keep its count for a resumed job.
+            cache['web'] = web.public()
+            checkpoint.save(pdir, cache, cancelled=lambda: False)
+
+        clips.search_round_two(pdir, requests, found, state['choice'], web=web, clock=clock,
+                               cancelled=ctx.cancelled, log=ctx.log, paid_search=seams.get('clip_search'),
+                               time_left=lambda: deadline - clock(), progress=ctx.progress, save_budget=save_budget)
         for row in found['wants'].values():
             row['tried_queries'] = list(dict.fromkeys(row.get('tried_queries', []) + (row.get('web') or {}).get('queries', [])))
         state['search'] = found
-        return {'searched': web.spent}
+        return {'searched': web.spent, 'web': web.public()}
 
     def run_choose2(ctx):
         from bti.picks.auto import webround
@@ -256,11 +305,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
                 state['choice'][wid] = row
         return {'chosen': len(second), 'notes': notes}
 
-    def run_write(ctx):
-        writer = write.Writer(pdir, 'agent:' + resolved.model, redo=True)
-        visual = state['visual']
+    def require_current(picks):
         from bti.picks import context
-        current = doc.load_or_new(pdir)
         current_visual = store.load(pdir)
         if (store.revision(current_visual) if current_visual is not None else None) != base_rev:
             raise PartError('picks_auto_stale', 'Kịch bản hình đã thay đổi trong lúc agent làm việc.')
@@ -268,18 +314,101 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         latest_narration = context.narration_view(pdir)
         if latest_timing != timing or latest_narration.get('rev') != inp.narration_rev or not latest_narration.get('approved'):
             raise PartError('picks_auto_stale', 'Lời dẫn hoặc thời gian đã thay đổi trong lúc agent làm việc.')
-        if doc.revision(current) != doc.revision(inp.picks):
+        if doc.revision(doc.load_or_new(pdir)) != doc.revision(picks):
             raise PartError('picks_auto_stale', 'Chọn hình đã thay đổi trong lúc agent làm việc.')
+
+    def retry_dropped_regions(ctx):
+        from tempfile import TemporaryDirectory
+        from bti.picks.auto import helper, workspace as picks_workspace
+
+        choices = state['region_choices']
+        entries = [
+            {'name': name, 'raw': {'rough': row['rough_px']}, 'label': row['what'], 'thing': row['thing']}
+            for name, row in choices.items() if row['action'] == 'drop'
+        ]
+        if not entries or ctx.cancelled():
+            return
+        chosen = cache['parts'].get('choose', {})
+        if 'wider_choices' in chosen:
+            choices.update(chosen['wider_choices'])
+            return
+
+        asset = inp.picks['assets'][inp.painting.key]
+        limits = session.Limits(minutes=10, steps=80, repairs=2)
+        label = 'Agent đang tìm lại vùng trong ảnh cắt rộng hơn'
+        ctx.progress(0, label)
+        ctx.log(label)
+        recovered = {}
+        try:
+            with TemporaryDirectory(prefix='bti-visual-wider-') as root:
+                ws, _ = picks_workspace.build_tighten(pdir, asset, entries, limits, root=Path(root), retry_wider=True)
+                outcome = run_session(ws.root, ctx, limits, label, lambda: helper.run_check(ws.root).problems(),
+                                      allow=session.allow_rules(helpers=('check',)))
+                if outcome.status == 'tampered':
+                    raise PartError(outcome.code, outcome.message)
+                report = helper.run_check(ws.root)
+                if report.ok and not ctx.cancelled():
+                    recovered = {name: row for name, row in report.value['regions'].items()
+                                 if row['action'] == 'tight' and row['confirmed']}
+                elif outcome.message:
+                    ctx.log(outcome.message)
+        except (OSError, picks_workspace.WorkspaceError) as exc:
+            ctx.log(f'Không thể mở lượt tìm vùng trong ảnh cắt rộng hơn: {exc}')
+        except PartError as exc:
+            if exc.code == 'picks_auto_tampered':
+                raise
+            ctx.log(exc.message)
+        if chosen and not ctx.cancelled():
+            chosen['wider_choices'] = recovered
+            checkpoint.save(pdir, cache, cancelled=ctx.cancelled)
+        choices.update(recovered)
+
+    def prepare_write(ctx):
+        require_current(inp.picks)
+        retry_dropped_regions(ctx)
+        if ctx.cancelled():
+            return
+        require_current(inp.picks)
+        writer = write.Writer(pdir, 'agent:' + resolved.model, redo=True)
+        visual = state['visual']
+        from bti.media.http import MediaHTTPError
         from bti.ops import OpError
         choices = {}
+        clock = seams.get('clock') or time.time
+        limited = state['search']['limited']
+        clip_ids = {want['id'] for want in visual['wanted'] if want['kind'] == 'clip'}
         for wid, choice in state['choice'].items():
+            if ctx.cancelled():
+                return
             if choice['pick'] is None:
                 continue
             cand = next(c for c in state['search']['wants'][wid]['candidates'] if c['n'] == choice['pick'])
-            ops = [{'op': 'import', 'source': cand['source'], 'source_id': cand['source_id'], 'ref': 'pic'},
-                   {'op': 'set_caption', 'asset': '$pic', 'caption': choice['caption']}]
+            caption = choice['caption']
+            source = cand['source']
+            prefetched = None
+            if wid in clip_ids:
+                if limited.get(source, 0) > clock():
+                    ctx.log(f'{wid}: Nguồn clip đang giới hạn lượt tải ({source}).')
+                    continue
+                try:
+                    importer = seams.get('import_clip') or clips.import_choice
+                    prefetched = {0: importer(pdir, cand, choice['start'], choice['end'])}
+                except clips.CLIP_ERRORS as e:
+                    if isinstance(e, MediaHTTPError) and e.rate_limited:
+                        limited[source] = clock() + (e.retry_after or search.DEFAULT_WAIT)
+                    ctx.log(f'{wid}: Không thể nhập clip ({e}).')
+                    continue
+                if ctx.cancelled():
+                    return
+                if source == 'youtube':
+                    source = 'web'
+            ops = [{'op': 'import', 'source': source, 'source_id': cand['source_id'], 'ref': 'pic'},
+                   {'op': 'set_caption', 'asset': '$pic', **caption_fields(caption)}]
             try:
-                result = writer.send(ops, 'Agent viết kịch bản hình: nhập ảnh')
+                if prefetched is None:
+                    result = writer.send(ops, 'Agent viết kịch bản hình: nhập ảnh')
+                else:
+                    result = writer.send(ops, 'Agent viết kịch bản hình: nhập clip', prefetched=prefetched)
             except OpError as e:
                 if e.code not in ('import_failed', 'source_rate_limited'):
                     raise
@@ -291,6 +420,8 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
             period = choice['period'] if choice['period'] is not None else asset.get('period')
             writer.send([{'op': 'set_picture_info', 'asset': key, 'shows': shows, 'period': period}], 'Agent viết kịch bản hình: thông tin ảnh')
             choices[wid] = {'status': 'found', 'picture': key}
+        if clip_ids:
+            clips.clear_previews(pdir)
         visual = apply_choices(visual, choices, state['search'])
         maps = {}
         map_notes = []
@@ -313,61 +444,192 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, **seams):
         old_regions = asset.get('regions') or {}
         storyboard = read_object(pdir / 'storyboard.json', 'storyboard') or {}
         eligible = region_cleanup.agent_regions(ChangeLog(pdir), key, old_regions)
-        removed = region_cleanup.cleanup_names(old_regions, visual, storyboard, eligible)
-        # Legacy cast names and lines outside the new script must not be broken.
-        legacy_names = [n for n in current.get('names', []) if isinstance(n, dict) and n.get('line') in timing_lines]
-        removed -= set(region_cleanup._strings(legacy_names))
-        new_lines = {m['line'] for m in visual['moments']}
-        for bid, beat in current.get('beats', {}).items():
-            if bid in timing_lines and bid not in new_lines:
-                removed -= set(region_cleanup._strings(beat))
+        removed = check.removable_plan_regions(
+            old_regions, visual, storyboard, eligible,
+            timing_lines=timing_lines, names=current.get('names', []), beats=current.get('beats', {}),
+        )
         keep, dropped = write.final_regions({'regions': state['regions']}, {'regions': state.get('region_choices', {})})
-        if dropped:
-            raise PartError('validation_failed', 'Có vùng không tìm thấy trong tranh; hãy sửa kịch bản và chạy lại.')
         without = {**asset, 'regions': {n: r for n, r in old_regions.items() if n not in removed}}
         additions, names, _ = write.region_ops(key, without, keep, inp.painting.width, inp.painting.height)
-        if any(names.get(k) != k for k in state['regions']):
+        if any(names.get(k) != k for k in keep):
             raise PartError('picks_auto_stale', 'Tên vùng đã thay đổi; hãy chạy lại.')
         simulated = copy.deepcopy(current)
         for name in removed:
             simulated['assets'][key]['regions'].pop(name, None)
         for op in additions:
-            simulated['assets'][key]['regions'][op['region']] = op
-        caption_ops = [{'op': 'set_caption', 'asset': k, 'caption': v} for k, v in (visual.get('captions') or {}).items() if k in simulated['assets'] and simulated['assets'][k].get('caption') != v]
-        for op in caption_ops:
-            simulated['assets'][op['asset']]['caption'] = op['caption']
-        issues = check.validate(visual, timing_with_chapter_roles(timing, pdir), simulated, facts=inp.facts)
-        if any(i.get('level') != 'review' for i in issues):
-            raise PartError('validation_failed', 'Kịch bản hình không hợp lệ sau khi tìm hình.')
+            simulated['assets'][key]['regions'][op['region']] = repair.stored_region(op)
+        fallback_notes = []
+        if dropped:
+            from bti.engine.viewchecks import region_point_box
+            region_choices = state['region_choices']
+            candidates = {}
+            for name in state['regions'].keys() & keep.keys():
+                stored = keep[name].get('stored_box') or region_point_box(simulated['assets'][key]['regions'][name])
+                rough = region_choices.get(name, {}).get('rough_px') or stored
+                # Tightening can shift a box over an unrelated detail, or away
+                # from a detail it was supposed to contain.
+                candidates[name] = (rough, stored)
+            missing_boxes = {name: region_choices[name]['rough_px'] for name in dropped}
+            fallback_notes = region_cleanup.apply_region_fallbacks(visual, missing_boxes, candidates)
+        state['write'] = (writer, visual, current, key, removed, additions, simulated, map_notes, fallback_notes)
+        if fallback_notes:
+            notes = [note for part in cache['parts'].values() for note in part['result'].get('notes', [])]
+            return {'notes': notes + fallback_notes}
+
+    def run_write(ctx):
+        from bti.visual import regions as region_cleanup
+
+        writer, visual, current, key, removed, additions, simulated, map_notes, fallback_notes = state['write']
+        require_current(current)
+        validation_inputs = workspace.project_validation_inputs(
+            pdir, timing, evidence={'facts': inp.facts, 'sources': evidence})
+        with_captions, caption_ops = repair.captioned_picks(visual, simulated)
+        issues = check.blocking_issues(check.validate(visual, picks=with_captions, **validation_inputs))
+        result = {}
+        if issues:
+            label = 'Sửa kịch bản hình sau khi tìm hình'
+            ctx.progress(0, label)
+            ctx.log(label)
+            ws = repair.build_workspace(inp, validation_inputs['timing'], visual, simulated, issues, sources=evidence,
+                                        style=storyboard.get('style', 'gae'), root=state.get('plan_workspace'))
+
+            def evaluate():
+                return repair.evaluate(ws, visual, picks=simulated, **validation_inputs)
+
+            def problems():
+                return '\n'.join(i['message'] for i in check.blocking_issues(evaluate()[2])) or None
+
+            started = time.monotonic()
+            agent_error = None
+            try:
+                outcome = run_session(ws, ctx, session.Limits(limits_plan.minutes, limits_plan.steps, repairs=0),
+                                      label, problems)
+                if outcome.status != 'ok':
+                    agent_error = outcome.message or 'Agent không hoàn tất lượt sửa kịch bản hình.'
+            except PartError as exc:
+                agent_error = exc.message
+            except OSError as exc:
+                ctx.log(f'Repair session could not run: {exc}')
+                agent_error = 'Không chạy được agent để sửa kịch bản hình.'
+            fixed, added, remaining = evaluate()
+            result['repair'] = {'issues_before': len(issues), 'issues_after': len(check.blocking_issues(remaining)),
+                                'seconds': round(time.monotonic() - started, 3)}
+            cannot_fix = repair.cannot_fix(ws)
+            if cannot_fix is not None:
+                result['cannot_fix'] = cannot_fix
+            if check.blocking_issues(remaining) or agent_error:
+                check.reject_issues(remaining, extra=result, agent_error=agent_error)
+            require_current(current)
+            if ctx.cancelled():
+                return result
+            clip_findings = [issue for issue in remaining if issue.get('code') == 'clip_taken_out']
+            if clip_findings:
+                result['issues'] = clip_findings
+            visual = fixed
+            additions += added
+            _, caption_ops = repair.captioned_picks(visual, simulated)
         if caption_ops:
             writer.send(caption_ops, 'Agent viết kịch bản hình: chú thích ảnh')
             current = doc.load_or_new(pdir)
         proj = projection.project(visual, timing, key)
         ops = projection.operations(proj)
+        fallback_note = '. '.join(fallback_notes)
+        projection_note = 'Agent viết kịch bản hình: chọn hình theo đoạn'
+        replacement_note = 'Agent viết kịch bản hình: thay vùng chi tiết'
+        if fallback_note:
+            projection_note += '. ' + fallback_note
+            replacement_note += '. ' + fallback_note
         if removed:
             region_ops, rest = region_cleanup.replacement_batch(current, key, removed, additions, ops, keep_beats=timing_lines)
             if len(region_ops) + len(rest) <= 200:
-                writer.send(region_ops + rest, 'Agent viết kịch bản hình: thay vùng chi tiết', expected_rev=doc.revision(current))
+                writer.send(region_ops + rest, replacement_note, expected_rev=doc.revision(current))
             else:
                 if len(region_ops) > 200:
                     raise PartError('validation_failed', 'Quá nhiều thay đổi vùng để lưu trong một lô; hãy dùng lại các vùng hiện có.')
-                writer.send(region_ops, 'Agent viết kịch bản hình: thay vùng chi tiết', expected_rev=doc.revision(current))
+                writer.send(region_ops, replacement_note, expected_rev=doc.revision(current))
                 for offset in range(0, len(rest), 200):
-                    writer.send(rest[offset:offset + 200], 'Agent viết kịch bản hình: chọn hình theo đoạn')
+                    writer.send(rest[offset:offset + 200], projection_note)
         elif additions and len(additions) + len(ops) <= 200:
-            writer.send([ops[0]] + additions + ops[1:], 'Agent viết kịch bản hình: chọn hình theo đoạn')
+            writer.send([ops[0]] + additions + ops[1:], projection_note)
         else:
             if additions:
                 writer.send(additions, 'Agent viết kịch bản hình: vùng chi tiết')
-            projection.send_projection(writer, ops, current, 'Agent viết kịch bản hình: chọn hình theo đoạn')
-        store.save(pdir, visual, base_rev=base_rev, actor='agent:' + resolved.model)
+            projection.send_projection(writer, ops, current, projection_note)
+        note_fields = {'note': fallback_note} if fallback_note else {}
+        store.save(pdir, visual, base_rev=base_rev, actor='agent:' + resolved.model, **note_fields)
+        for issue in result.get('issues', []):
+            ctx.log(issue['message'])
+        checkpoint.discard(pdir)
+        if any(want['kind'] == 'clip' for want in visual['wanted']):
+            clips.clear_previews(pdir, sheets=True)
         missing = missing_sentences(visual) + map_notes
-        return {'sentence': 'Đã viết kịch bản hình.', 'missing': missing}
+        return {'sentence': 'Đã viết kịch bản hình.', 'missing': missing, **result}
 
-    parts = [Part('plan', 'Viết kịch bản hình', run_plan), Part('search', 'Tìm hình', run_search),
-             Part('choose', 'Chọn hình', run_choose)]
-    if web_config.get('on'):
-        parts += [Part('web', 'Tìm thêm trên web', run_web), Part('choose2', 'Chọn hình tìm thêm', run_choose2)]
-    parts.append(Part('write', 'Lưu kịch bản hình', run_write))
+    stages = [
+        ('plan', 'Viết kịch bản hình', run_plan, ('visual', 'regions')),
+        ('search', 'Tìm hình', run_search, ('search',)),
+        ('choose', 'Chọn hình', run_choose, ('choice', 'region_context', 'region_choices')),
+    ]
+    if web_budget.on:
+        stages += [
+            ('web', 'Tìm thêm trên web', run_web, ('search',)),
+            ('choose2', 'Chọn hình tìm thêm', run_choose2, ('choice',)),
+        ]
+
+    def restore():
+        saved = checkpoint.read(pdir)
+        if afresh or saved.get('key') != cache_key or not isinstance(saved.get('parts'), dict):
+            checkpoint.discard(pdir)
+            return
+        records = cache['parts']
+        for name, _, _, fields in stages:
+            row = saved['parts'].get(name)
+            if not isinstance(row, dict) or not isinstance(row.get('state'), dict):
+                break
+            if (row['state'].keys() != set(fields) or not isinstance(row.get('result'), dict)
+                    or not checkpoint.files_available(pdir, row.get('files'))):
+                break
+            records[name] = row
+        if records:
+            state['resumed_from'] = next(reversed(records))
+        # Preserve the web budget even if a missing file forces a new search.
+        old_web = saved.get('web')
+        if isinstance(old_web, dict):
+            spent, stopped = old_web.get('searches'), old_web.get('stopped')
+            if type(spent) is int and spent >= 0:
+                web_budget.spent = spent
+            if isinstance(stopped, str):
+                web_budget.stopped = stopped
+
+    def stage_part(name, title, run, fields):
+        def finished(ctx):
+            if name == 'plan':
+                restore()
+            row = cache['parts'].get(name)
+            if row is not None:
+                state.update(copy.deepcopy(row['state']))
+                note = f'Tiếp tục kịch bản hình: đã xong bước {title.lower()}.'
+                ctx.progress(1, note)
+                ctx.log(note)
+                return {**row['result'], 'resumed_from': state['resumed_from'], 'web': web_budget.public()}
+            result = run(ctx)
+            if not ctx.cancelled():
+                files = []
+                if name == 'plan':
+                    files = checkpoint.picture_files(state['visual'], inp.picks)
+                elif name in ('search', 'web'):
+                    files = checkpoint.search_files(state['search'])
+                cache['parts'][name] = {
+                    'state': copy.deepcopy({key: state[key] for key in fields}),
+                    'files': files, 'result': result,
+                }
+                cache['web'] = web_budget.public()
+                checkpoint.save(pdir, cache, cancelled=ctx.cancelled)
+            return result
+        return Part(name, title, finished)
+
+    parts = [stage_part(*stage) for stage in stages]
+    # Keep imports and the full model budget for the repair under separate part limits.
+    parts += [Part('prepare', 'Chuẩn bị hình để lưu kịch bản', prepare_write), Part('write', 'Lưu kịch bản hình', run_write)]
     return manager.start(kind='picks', pid=pid, project_dir=pdir, parts=parts,
                          meta={'action': 'auto', 'visual_action': 'plan', 'model': resolved.model, 'agent': resolved.public()})

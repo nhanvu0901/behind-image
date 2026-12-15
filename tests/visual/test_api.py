@@ -1,4 +1,6 @@
 import json
+
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -69,9 +71,15 @@ def test_visual_plan_action_starts_long_job(tmp_path, monkeypatch):
         return {'id': '1234567890abcdef', 'meta': {'model': 'fake', 'agent': {}}}
     monkeypatch.setattr(job, 'start', start)
     app = create_app(projects_root=tmp_path, engine_module=None, media_module=None, output_root=False)
-    res = TestClient(app).post('/api/projects/demo/visual/plan', json={})
+    client = TestClient(app)
+    route = '/api/projects/demo/visual/plan'
+    res = client.post(route, json={})
     assert res.status_code == 200 and res.json()['job_id'] == '1234567890abcdef'
-    assert calls[0][0] == 'demo'
+    assert calls[0][0] == 'demo' and calls[0][2]['afresh'] is False
+    assert client.post(route, json={'afresh': True}).status_code == 200
+    assert calls[1][2]['afresh'] is True
+    assert client.post(route, json={'afresh': 'true'}).status_code == 422
+    assert len(calls) == 2
 
 
 def test_visual_plan_is_listed_in_state_actions():
@@ -94,23 +102,43 @@ def test_visual_plan_can_be_taken_by_the_automatic_run():
     assert 'visual.plan' not in RUN_MANUAL
 
 
-def test_agent_visual_plan_never_enables_paid_web(tmp_path, monkeypatch):
+def test_only_owner_and_automatic_run_use_web_switch_for_visual_plan(tmp_path, monkeypatch):
     from bti.editor.app import create_app
     from bti.visual import job
     (tmp_path / 'demo').mkdir()
     calls = []
     monkeypatch.setattr(job, 'start', lambda pid, pdir, **kw: calls.append(kw) or {'id': 'fake', 'meta': {}})
     app = create_app(projects_root=tmp_path, engine_module=None, media_module=None, output_root=False)
-    r = TestClient(app).post('/api/projects/demo/visual/plan', json={'actor': 'cli:test'})
-    assert r.status_code == 200
-    assert calls[0]['web']['on'] is False
+    client = TestClient(app)
+    for actor in ('cli:test', 'agent:auto', 'human'):
+        r = client.post('/api/projects/demo/visual/plan', json={'actor': actor})
+        assert r.status_code == 200
+    assert calls[0]['web'] == {'on': False, 'max': 0}
+    assert calls[1]['by_run'] is True and calls[1]['web'] is None
+    assert calls[2]['by_run'] is False and calls[2]['web'] is None
 
 
-def test_visual_edit_cost_discloses_enabled_web_search(monkeypatch):
+def test_visual_review_cost_discloses_web_budget_only_for_visual_pipeline(monkeypatch):
+    from types import SimpleNamespace
     from bti.editor.state_api import SPEC, cost_about
     from bti.picks import websettings
     monkeypatch.setattr(websettings, 'for_run', lambda: {'on': True, 'max': 7})
-    assert '7 web searches' in cost_about(SPEC['visual.edit'])
+    review = SPEC['storyboard.review']
+    assert review.cost[0] == 'model'
+    assert '7 web searches' in cost_about(review, SimpleNamespace(pipeline={'value': 'visual'}))
+    assert 'web searches' not in cost_about(review, SimpleNamespace(pipeline={'value': 'legacy'}))
+
+
+@pytest.mark.parametrize('web_on', [True, False])
+def test_visual_edit_cost_discloses_web_search_like_plan(monkeypatch, web_on):
+    from bti.editor.state_api import SPEC, cost_about
+    from bti.picks import websettings
+    monkeypatch.setattr(websettings, 'for_run', lambda: {'on': web_on, 'max': 7})
+    suffix = ', up to 7 web searches (You.com)' if web_on else ''
+    for action in ('visual.edit', 'visual.plan'):
+        spec = SPEC[action]
+        repair = ', plus one model repair turn if the final check needs it' if action == 'visual.plan' else ''
+        assert cost_about(spec) == spec.cost[1] + repair + suffix
 
 
 def test_visual_edit_holds_project_agent_slot():

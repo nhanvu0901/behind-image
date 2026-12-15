@@ -74,6 +74,20 @@ def make_picks(c, pid: str = PID) -> None:
     assert r.status_code == 200, r.text
 
 
+def approve_replacement_outline(c, pid: str = PID, *, replace_chapter: bool = True) -> None:
+    path = f"/api/projects/{pid}/outline"
+    current = c.get(path).json()
+    outline = current["outline"]
+    if replace_chapter:
+        outline["chapters"][2]["id"] = f"c{outline['counters']['chapter'] + 1:02d}"
+    else:
+        outline["thesis"] += " Look again at the room."
+    response = c.put(path, json={"outline": outline, "base_rev": current["rev"]})
+    assert response.status_code == 200, response.text
+    response = c.post(path + "/approve", json={"rev": response.json()["rev"]})
+    assert response.status_code == 200, response.text
+
+
 def put_storyboard(c, pid: str = PID, audio: bool = True) -> None:
     """The demo project's storyboard and timing as this project's first storyboard (no approval)."""
     d = c.root / pid

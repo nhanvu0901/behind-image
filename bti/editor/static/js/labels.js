@@ -54,11 +54,11 @@ export const noNormalSource = (levels) => levels.length > 0 && levels.every((v) 
 export const CODE = {
   chapter_missing: 'Thiếu chương', empty_chapter: 'Chương chưa có chữ', chapter_order: 'Chương xếp sai thứ tự', empty_beat: 'Dòng trống', markup_in_text: 'Có ký hiệu trong lời đọc', words_under: 'Quá ngắn (dưới 70% mục tiêu)',
   outline_stale: 'Dàn ý đã đổi sau khi duyệt', outline_not_approved: 'Dàn ý chưa duyệt', outline_missing: 'Chưa có dàn ý',
-  words_off_target: 'Lệch mục tiêu quá 15%', chapter_off_budget: 'Chương lệch ngân sách quá 30%', beat_too_long: 'Dòng quá dài (trên 90 từ)',
+  words_off_target: 'Lệch mục tiêu quá 20%', chapter_off_budget: 'Chương lệch ngân sách quá 20%', beat_too_long: 'Dòng quá dài (trên 90 từ)',
   unknown_fact: 'Mã dữ kiện không có trong dàn ý', no_show: 'Dòng chưa có gợi ý hình', unknown_chapter: 'Chương không có trong dàn ý',
   spoken_chars: 'Dấu câu giọng đọc không ngắt được', length: 'Độ dài', sentence_profile: 'Nhịp câu', source_share: 'Phần nguồn đã dùng',
   overlap: 'Trùng với văn bản nguồn', no_thesis: 'Chưa có câu hỏi chính', no_chapters: 'Chưa có chương', duplicate_chapter: 'Trùng mã chương',
-  chapter_no_title: 'Chương chưa có tên', chapter_no_budget: 'Chương chưa có ngân sách từ', duplicate_fact: 'Trùng mã dữ kiện',
+  chapter_no_title: 'Chương chưa có tên', chapter_title_shrunk: 'Tên chương bị thu nhỏ trên thẻ chương', chapter_title_dropped: 'Tên chương quá dài, thẻ chương không có tên', chapter_no_budget: 'Chương chưa có ngân sách từ', duplicate_fact: 'Trùng mã dữ kiện',
   fact_no_source: 'Dữ kiện không dẫn đoạn nguồn', unknown_source_id: 'Mã đoạn nguồn không có trong tập sách', disputed_no_conflict: 'Dữ kiện tranh cãi chưa mô tả mâu thuẫn',
   fact_unused: 'Dữ kiện chưa chương nào dùng', no_hook_choice: 'Chưa chọn câu mở', budget_sum: 'Tổng ngân sách lệch mục tiêu',
 };
@@ -86,6 +86,7 @@ export const VALUE = {
   ...EASE,
   // composer: pair entrance
   together: 'Hiện cùng lúc',
+  center: 'Căn giữa', strip: 'Dải nền', plain: 'Chữ nghiêng, không dải nền',
   log: 'Theo tỉ lệ (log)', upper_all: 'In hoa toàn bộ', upper: 'In hoa', as_is: 'Giữ nguyên', as_typed: 'Như đã gõ',
   right: 'Phải', left: 'Trái', top: 'Trên', bottom: 'Dưới',
   all: 'Tất cả', cross: 'Chữ thập', frame: 'Khung hình', cover: 'Phủ kín (cắt bớt)', stretch: 'Kéo giãn', contain: 'Vừa trong khung',
@@ -402,6 +403,7 @@ export const AGENT_LABELS = {
   sourceStep: 'Riêng cho bước này',
   sourceProject: 'Theo dự án',
   sourceDefault: 'Theo mặc định',
+  sourceMachineAllSteps: 'Theo model mặc định cho mọi bước',
   whole: 'Dùng cho cả dự án',
   wholeHint: 'Mọi bước của dự án này dùng agent này, không cần chọn lại ở từng bước.',
   wholeDone: (label) => `${label} là agent của cả dự án. Các bước sau dùng agent này, không cần chọn lại.`,
@@ -435,6 +437,9 @@ export const AGENT_LABELS = {
     title: 'Cài đặt',
     defaultTitle: 'Agent mặc định cho dự án mới',
     defaultHint: 'Dự án chưa chọn agent thì dùng agent này. Mỗi dự án vẫn đổi được agent của mình ở từng bước.',
+    allSteps: 'Dùng model mặc định cho mọi bước',
+    autoNew: 'Dự án mới tự chạy',
+    autoNewHint: 'Các dự án tạo sau đó tự duyệt các cổng; chi phí paid luôn tắt.',
     saved: 'Đã lưu agent mặc định.',
     saveFail: 'Không lưu được agent mặc định: ',
     advanced: 'Nâng cao',
@@ -865,7 +870,7 @@ export const PICKS_PAGE_LABELS = {
 /* worker fixscript: the labels of the new checks of the script step */
 export const CODE_FIXSCRIPT = {
   source_author_named: 'Lời dẫn nêu tên tác giả sách nguồn', source_talk: 'Lời dẫn nói về chính các nguồn',
-  fact_for_owner: 'Dữ kiện có lời nhắn cho người duyệt', outline_note: 'Ghi chú của mô hình cho bạn',
+  fact_for_owner: 'Dữ kiện có lời nhắn cho người duyệt', outline_note: 'Ghi chú của mô hình cho bạn', outline_left_out: 'Chi tiết dàn ý bỏ qua',
 };
 Object.assign(CODE, CODE_FIXSCRIPT);
 
@@ -904,9 +909,9 @@ PICKS_PAGE_LABELS.issue.outsideNoPicture = (line) => `${line} nói về thứ ng
 // ---- websearch: the web search of the automatic choice of pictures (bti/picks/auto/webround.py): the one switch in the settings dialog (websearchswitch.js)
 export const WEBSEARCH_LABELS = {
   loading: 'Đang tải...',
-  title: 'Chọn hình tự động',
-  on: 'Tìm hình trên web khi chọn hình tự động',
-  hint: (n) => `Khi bật, lúc agent chọn hình tự động mà Wikipedia và các nguồn ảnh miễn phí chưa có hình đúng, ứng dụng tìm thêm trên web bằng dịch vụ You.com. Việc này tốn tiền: mỗi lần chạy tối đa ${n} lượt tìm. Tắt thì không tốn khoản nào. Hình tìm được trên web chưa rõ giấy phép nên được đánh dấu để bạn xem lại.`,
+  title: 'Tìm trên web',
+  on: 'Cho phép tìm trên web bằng You.com',
+  hint: (n) => `Khi bật, chọn hình tự động có thể dùng tối đa ${n} lượt You.com mỗi lần chạy. Khi lập dàn ý, ứng dụng có thể dùng thêm một lượt để tìm tiểu sử họa sĩ nếu Wikipedia chưa có kết quả và thư viện chưa lưu lần tra cứu. Các lượt You.com đều tốn tiền. Hình chưa rõ giấy phép được đánh dấu để bạn xem lại.`,
   saved: 'Đã lưu.',
   saveFail: 'Chưa lưu được: ',
   loadFail: 'Chưa đọc được cài đặt này: ',
@@ -1035,10 +1040,9 @@ export const CODE_INTRORULES = {
   cold_open_missing_name: 'Mở đầu thiếu tên tranh hoặc họa sĩ',
   cold_open_late_name: 'Mở đầu đọc tên tranh hoặc họa sĩ muộn',
   cold_open_first_line_long: 'Dòng mở đầu quá dài',
-  cold_open_no_early_turn: 'Mở đầu chưa đặt mâu thuẫn sớm',
   cold_open_no_closing_question: 'Mở đầu chưa kết bằng câu hỏi mở',
   cold_open_roadmap: 'Mở đầu có câu giới thiệu kế hoạch video',
-  cold_open_word_count: 'Độ dài phần mở đầu ngoài 60–145 từ',
+  cold_open_word_count: 'Độ dài phần mở đầu chưa phù hợp',
 };
 Object.assign(CODE, CODE_INTRORULES);
 
@@ -1065,13 +1069,17 @@ Object.assign(CODE, CODE_VOICEPLAIN);
 // worker viewreview: remaining findings after the viewer review.
 Object.assign(CODE, {
   review_picture_mismatch: 'Hình chưa khớp lời dẫn',
-  review_text_wrong: 'Chữ trên hình chưa đúng',
   review_context_missing: 'Thiếu lời giới thiệu',
   review_picture_repeated: 'Hình bị lặp',
   // camcalm
   review_camera_restless: 'Máy quay chuyển động không hợp lý',
+  review_mark_unneeded: 'Dấu chỉ không cần thiết',
   // end camcalm
 
+});
+// worker introfix: redundant on-screen text is a viewer review finding.
+Object.assign(CODE, {
+  review_text_wrong: 'Chữ trên hình sai, lặp hoặc thừa',
 });
 // worker subjdraft: subject visibility and year label.
 Object.assign(CODE, {
@@ -1106,7 +1114,11 @@ Object.assign(VALUE, {
 // worker reviewfix: incomplete viewer review.
 Object.assign(CODE, { review_incomplete: "Chưa xem hết các cảnh" });
 // capwrite: the caption shown under a borrowed picture.
-export const CAPWRITE_LABEL = "Chú thích trên video";
+export const CAPWRITE_LABEL = {
+  title: 'Tên tác phẩm hoặc sự vật',
+  by: 'Tác giả hoặc địa danh, năm',
+  save: 'Lưu chú thích',
+};
 // ---- worker scorecard: quality scorecard and contact sheets on the export page
 export const SCORECARD_LABELS = {
   // screenaudit: information only.
@@ -1127,7 +1139,7 @@ export const SCORECARD_LABELS = {
   // pointrule: requested versus drawn pointer counts.
   pointerCounts: (asked, drawn, missed) => `${asked} yêu cầu, ${drawn} đã vẽ, ${missed} chưa đạt`,
   pointerReason: {
-    outside: 'Vùng nằm ngoài khung hình.', person: 'Vùng là người hoặc một phần cơ thể.',
+    outside: 'Vùng nằm ngoài khung hình.', person: 'Vùng là người.',
     fills: 'Vùng chiếm khung hình; camera đã chỉ vào vùng này.', read: 'Hộp đọc đã chỉ vào vùng này.',
     repeat: 'Vùng đã được chỉ hai lần.', timing: 'Không đủ thời gian trong ranh giới cảnh.',
     group: 'Một vùng khác trong cùng danh sách không thể hiện.', device_overlap: 'Dấu chỉ trùng thời gian với một thiết bị khác.',
@@ -1236,11 +1248,22 @@ export const VISUAL_PAGE_LABELS = {
       region: (name) => `Cận cảnh: ${name}`,
       regionAny: 'một chi tiết của tranh',
       picture: (cap) => (cap ? `Hình mượn: ${cap}` : 'Hình mượn'),
+      clip: 'Đoạn video',
+      clipNotFound: 'Chưa tìm thấy clip',
+      clipOpen: 'Đang chờ tìm clip',
+      refusedClips: (ids) => `Video nguồn đã loại: ${ids.join(', ')}`,
+      refuseClip: 'Loại clip nguồn',
+      confirmRefuseClip: 'Loại video nguồn này và dùng hình dự phòng cho các đoạn đang dùng clip?',
       noCaption: 'Chưa có chú thích hình',
       pair: 'Ghép hai hình cạnh nhau',
       map: (places) => (places ? `Bản đồ: ${places}` : 'Bản đồ'),
       mapSign: 'Bản đồ',
       mapFallback: 'Chưa dựng được bản đồ, đang dùng hình dự phòng:',
+      dates: (items) => (items ? `Trục thời gian: ${items}` : 'Trục thời gian'),
+      datesSign: 'Trục thời gian',
+      relations: (names) => (names ? `Sơ đồ quan hệ: ${names}` : 'Sơ đồ quan hệ'),
+      relationsSign: 'Sơ đồ quan hệ',
+      explainerFallback: (view) => `Nếu không dựng được thì dùng: ${view}`,
       notFoundBadge: 'Chưa tìm thấy hình cần tìm',
       openWantedBadge: 'Đang chờ tìm hình',
       notFoundSubject: (name) => `Cần tìm hình: ${name}`,
@@ -1339,7 +1362,7 @@ export const CODE_POINTSEQ = {
 };
 Object.assign(CODE, CODE_POINTSEQ);
 // worker narrcheck: observational narration measures.
-Object.assign(CODE, { softener_density: 'Mật độ từ rào đón', softener_stack: 'Nhiều từ rào đón trong câu', ledger_words: 'Từ cân đo', instruction_echo: 'Lặp lời hướng dẫn', too_many_things: 'Quá nhiều hình trong lời', opener_repeated: 'Lặp cách mở câu' });
+Object.assign(CODE, { softener_density: 'Mật độ từ rào đón', softener_stack: 'Nhiều từ rào đón trong câu', ledger_words: 'Từ cân đo', instruction_echo: 'Lặp lời hướng dẫn', too_many_things: 'Quá nhiều hình trong lời', opener_repeated: 'Lặp cách mở câu', look_invites: 'Quá nhiều lời mời nhìn' });
 
 // worker formrules: label word limit check.
 export const CODE_FORMRULES = {
@@ -1365,6 +1388,9 @@ Object.assign(CODE, { review_leftovers_need_owner: 'Chờ chủ dự án cho ph�
 // worker unifycode: both historical review spellings share one label.
 Object.assign(CODE, { review_picture_mismatch: 'Hình chưa rõ nội dung lời dẫn', review_named_not_seen: 'Hình chưa rõ nội dung lời dẫn' });
 
+// worker markmiss: missing viewer marks.
+Object.assign(CODE, { review_mark_missing: 'Thiếu dấu chỉ hoặc chữ đọc' });
+
 // worker leftgate: the owner may allow the agent to accept review leftovers.
 AUTO_LABELS.gate.leftovers = 'Xuất dù còn điểm chưa sửa';
 AUTO_LABELS.gateShort.leftovers = 'xuất dù còn điểm chưa sửa';
@@ -1381,8 +1407,14 @@ Object.assign(CODE, { i_in_ground: 'Ngôi tôi trong phần bối cảnh', i_con
 // worker holdfix: opening painting validation.
 Object.assign(CODE, { first_moment_not_whole: 'Đoạn đầu chưa hiện cả bức tranh' });
 
+// worker closeview: closing view validation.
+Object.assign(CODE, {
+  closing_view_changes: 'Đoạn kết đổi góc nhìn',
+  closing_view_detail: 'Góc nhìn đoạn kết chưa bao quát chủ thể',
+});
+
 // worker viewfact: source authors' views.
-Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'Nhận định trong phần mở đầu hoặc bối cảnh', closing_no_view: 'Đoạn kết thiếu nhận định', i_without_view: 'Ngôi tôi thiếu nhận định có nguồn', view_unused: 'Nhận định chưa được kể' });
+Object.assign(CODE, { views_none: 'Chưa có nhận định', view_in_ground: 'Nhận định trong phần mở đầu hoặc bối cảnh', closing_no_view: 'Đoạn kết thiếu nhận định', i_without_view: 'Ngôi tôi thiếu nhận định có nguồn', view_unused: 'Nhận định chưa được kể', fact_untold: 'Dữ kiện chưa được kể', closing_extra_facts: 'Đoạn kết ghi quá một dữ kiện', closing_last_not_view: 'Video chưa kết bằng nhận định' });
 
 // worker reviewmodel
 Object.assign(SETTINGS_LABELS.role, { review: 'Xem thử' });
@@ -1446,7 +1478,9 @@ export const ENDCARD_LABELS = {
   view: 'Nhận định',
   noView: 'Sách không có nhận định riêng.',
   close: 'Đoạn kết trở lại',
-  closeThing: 'Chi tiết cho đoạn kết',
+  closeView: 'Ý kết (câu cuối của video)',
+  noCloseView: 'Sách không có nhận định về cả bức tranh.',
+  closeLook: 'Hình cuối',
   needs: 'Dữ kiện phần kết cần (kể trước đó)',
   ending: 'Đoạn kết mẫu (chỉ là kế hoạch, không chép)',
   sameSubject: 'Câu cuối cùng chủ thể với câu hỏi',
@@ -1458,6 +1492,9 @@ export const ENDCARD_LABELS = {
     card_kind_unknown: 'Một câu hỏi có loại không rõ.',
     card_ending_has_ids: 'Một đoạn kết mẫu có mã đoạn sách hoặc dấu ngoặc.',
     card_no_book_endings: 'Thẻ chưa nói mỗi cuốn sách kết ở đâu.',
+    card_close_no_view: 'Một đoạn kết chưa có nhận định về cả bức tranh; câu cuối sẽ chỉ tả điều nhìn thấy.',
+    card_close_look_missing: 'Một đoạn kết chưa nói hình cuối cho thấy gì.',
+    card_no_book_answers: 'Thẻ chưa nói mỗi cuốn sách trả lời câu hỏi ở đâu.',
   },
   warningOther: 'Có một lưu ý khác về thẻ.',
   noCard: 'Chưa có thẻ kết.',
@@ -1470,11 +1507,121 @@ Object.assign(CODE, {
   outline_short: 'Dàn ý ngắn',
   fact_on_do_not_use_all: 'Dữ kiện chỉ dựa vào đoạn sách bị loại khỏi cả video',
   words_under: 'Lời dẫn ngắn hơn 70% số từ của dàn ý',
-  words_off_target: 'Số từ lời dẫn lệch dàn ý hơn 15%',
+  words_off_target: 'Số từ lời dẫn lệch dàn ý hơn 20%',
 });
 export const ENDCARD_SCOPE_LABELS = {
   hint: 'Thẻ kết ghi câu hỏi, chi tiết để trả lời và kết video, cùng những đoạn sách cần loại khỏi cả video hoặc riêng phần kết.',
   all: 'Loại khỏi cả video',
   ending: 'Loại khỏi phần trả lời và đoạn kết',
   stale: 'Thẻ này cần làm lại cho nguồn hoặc quy tắc hiện tại.',
+};
+
+// worker coldopen
+Object.assign(ENDCARD_LABELS, {
+  firstSight: 'Người xem thấy đầu tiên',
+  opening: 'Dữ kiện mở đầu',
+  openingKind: { clash: 'không khớp', hidden: 'nhìn lại', consequence: 'hệ quả', unknown: 'khoảng trống', none: 'không có' },
+});
+Object.assign(CODE, {
+  cold_open_too_many_facts: 'Mở đầu có quá nhiều dữ kiện',
+  cold_open_side_fact: 'Mở đầu có dữ kiện bên lề hoặc bối cảnh',
+  cold_open_budget: 'Ngân sách từ của phần mở đầu quá cao',
+  opening_close_view: 'Cảnh mở đầu quá cận',
+  explainer_marks: 'Dấu trên tranh khi đang hiện sơ đồ',
+  explainer_misplaced: 'Sơ đồ đặt sai chỗ',
+  card_first_sight_missing: 'Thẻ thiếu cái nhìn đầu tiên',
+  card_opening_kind_unknown: 'Loại dữ kiện mở đầu không rõ',
+  card_opening_none_has_fact: 'Dữ kiện mở đầu mâu thuẫn với loại đã chọn',
+  card_opening_missing_evidence: 'Thẻ thiếu dữ kiện mở đầu hoặc nguồn',
+  card_opening_unknown_paragraph: 'Dữ kiện mở đầu dẫn đoạn sách ngoài nguồn',
+  card_opening_is_answer: 'Dữ kiện mở đầu tiết lộ câu trả lời',
+});
+
+// worker linescript
+export const FACT_MARK = {
+  ground: 'nền', step: 'bước', other: 'phía kia', aside: 'bên lề', background: 'bối cảnh', unmarked: 'chưa đánh dấu',
+};
+Object.assign(CODE, {
+  fact_no_mark: 'Dữ kiện chưa có vai trò',
+  chapter_no_step: 'Chương chưa có bước trả lời',
+  off_line_share: 'Tỷ lệ từ dự kiến cho phần bên lề và bối cảnh',
+  ground_mark_elsewhere: 'Dữ kiện nền ở ngoài phần Nền',
+  line_share: 'Tỷ lệ từ theo vai trò dữ kiện',
+  off_line_over: 'Lời dẫn dành nhiều từ cho phần bên lề và bối cảnh',
+  reader_chapter_adds_nothing: 'Chương chưa giúp trả lời câu hỏi',
+  reader_lost: 'Đoạn làm người xem mất mạch',
+  reader_answer_unprepared: 'Người xem chưa thấy câu trả lời bắt nguồn từ đâu',
+  reader_unexplained: 'Điều người xem còn thắc mắc',
+  reader_question: 'Câu hỏi và câu trả lời theo cách người xem hiểu',
+  reader_skipped: 'Chưa có nhận xét của người xem lần đầu',
+});
+
+// worker bridge
+Object.assign(CODE, {
+  cold_open_no_closing_question: 'Mở đầu thiếu câu hỏi mở',
+  cold_open_bridge_missing: 'Mở đầu thiếu câu dẫn',
+  cold_open_bridge_length: 'Câu dẫn sai độ dài',
+  bridge_generic: 'Câu dẫn còn chung chung',
+  bridge_repeats: 'Câu dẫn trùng lời video trước',
+  bridge_view_changes: 'Câu dẫn đổi góc nhìn',
+  outro_missing: 'Thiếu lời mời cuối',
+  outro_order: 'Sai vị trí lời mời cuối',
+  outro_role: 'Sai vai trò lời mời cuối',
+  outro_card: 'Lời mời cuối có thẻ chương',
+  outro_facts: 'Lời mời cuối có dữ kiện',
+  outro_budget: 'Ngân sách lời mời cuối sai',
+  outro_beats: 'Lời mời cuối có nhiều đoạn',
+  outro_word_count: 'Lời mời cuối sai độ dài',
+  outro_sentences: 'Lời mời cuối có quá hai câu',
+  outro_two_asks: 'Lời mời cuối có hai lời nhờ',
+  outro_banned: 'Lời mời cuối dùng câu sáo',
+  outro_tells_fact: 'Lời mời cuối kể dữ kiện',
+  outro_repeats: 'Lời mời cuối trùng lời video trước',
+  closing_view_outro_marks: 'Lời mời cuối có dấu chỉ hoặc chữ',
+  closing_last_not_view: 'Đoạn kết chưa khép lại bằng nhận định',
+  hard_words: 'Có từ tiếng Anh khó',
+});
+
+// worker plain
+Object.assign(CODE, {
+  facts_overlap: 'Hai dữ kiện nói trùng',
+  fact_left_out_for_viewer: 'Dữ kiện được lược sau lượt đọc thử',
+});
+
+// brief 7: two narrations per run. The option on the script page, the judge's agent select, the strip's words (the three warnings a two-version job can leave are in errmsg.js).
+AGENT_LABELS.judgeStep = 'Agent chấm chọn';
+AGENT_LABELS.secondWriterStep = 'Agent viết bản thứ hai';
+Object.assign(SETTINGS_LABELS.role, { narration_judge: 'Chấm chọn lời dẫn', script_second: 'Viết bản lời dẫn thứ hai' });
+export const VERSIONS_LABELS = {
+  name: 'Số bản lời dẫn',
+  hint: 'Với 2 bản, mỗi lần "Viết lời dẫn" viết hai bản đầy đủ từ cùng một dàn ý, rồi một mô hình chấm chọn giữ một bản. Viết lại một chương thì vẫn chỉ một bản.',
+  option: { 1: '1 bản', 2: '2 bản, chấm chọn một' },
+  hintTwo: 'Mất khoảng gấp đôi thời gian viết, cộng một lần chấm ngắn.',
+  hintTwoWriters: 'Thời gian bằng hai lượt viết của hai agent cộng một lượt chấm ngắn.',
+  secondWriter: 'Người viết thứ hai',
+  secondWriterHint: 'Dùng agent riêng để viết bản thứ hai khi chọn viết hai bản.',
+  secondWriterOn: 'Bản thứ hai sẽ dùng agent riêng.',
+  secondWriterOff: 'Hai bản sẽ dùng cùng agent viết lời dẫn.',
+  secondWriterFail: 'Không đổi được người viết thứ hai: ',
+  setOne: 'Từ lần viết sau, lời dẫn chỉ viết một bản.',
+  setTwo: 'Từ lần viết sau, lời dẫn được viết hai bản rồi chấm chọn một.',
+  loadFail: 'Không đọc được số bản lời dẫn của dự án: ',
+  changeFail: 'Không đổi được số bản lời dẫn: ',
+  first: 'bản viết trước',
+  second: 'bản viết sau',
+  by: {
+    judge: 'do mô hình chấm chọn',
+    errors: 'vì bản kia còn lỗi',
+    fewer_errors: 'vì ít lỗi hơn bản kia',
+    judge_failed: 'vì bước chấm không cho kết quả',
+    owner_edit: 'vì bạn đã sửa hoặc duyệt nó trong lúc bản kia được viết',
+  },
+  picked: (which, by) => `Lời dẫn này là ${which} trong hai bản, được giữ ${by}.`,
+  open: 'Xem lý do chọn',
+  dialogTitle: 'Vì sao bản này được chọn',
+  englishNote: 'Lý do là tiếng Anh, giữ nguyên như mô hình chấm viết.',
+  reasons: 'Lý do chọn',
+  weak: 'Điểm còn yếu của bản được chọn',
+  altNote: 'Bản không được chọn vẫn được giữ bên cạnh để đọc lại, không tự thay cho bản này.',
+  close: 'Đóng',
 };

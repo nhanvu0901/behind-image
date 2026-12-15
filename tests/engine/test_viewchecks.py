@@ -403,6 +403,15 @@ def test_a_sub_caption_that_is_only_the_artist_and_year_of_the_file_raises_under
         assert "caption_placeholder" not in codes(doc, tm, d), main
 
 
+def test_a_panels_explicit_caption_credit_is_not_flagged_as_incidental_metadata(tmp_path):
+    assets = {"A": {**asset(1000, 1500, artist="Jan van Eyck", year="1434", title="The Arnolfini Portrait"),
+                    "caption": "The Arnolfini Portrait", "caption_by": "Jan van Eyck, 1434"},
+              "B": {**asset(900, 700), "file": "media/b.jpg"}}
+    doc, tm, d = make(tmp_path, [lay(text_left="Wedding portrait", sub_left="JAN VAN EYCK, 1434")],
+                      assets=assets, end=20.0, n_words=40)
+    assert "caption_placeholder" not in codes(doc, tm, d)
+
+
 # --- text the narration does not carry
 NARRATION = "In 1426 Giovanni married Costanza in Lucca and moved to Bruges. About twenty three paintings survive and a hundred pine martens died for one gown".split()
 

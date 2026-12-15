@@ -85,13 +85,14 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
                       "6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT."):
         assert principle in v, principle
     assert "every one you give is a fact the table marks `view`" in v
+    own_voice = v.split("2. ONE NARRATOR,", 1)[1].split("3. THE FIRST TIME", 1)[0]
+    assert "NEVER speak the name of an author of a source" in own_voice
     assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
-    assert 'THE CLOSE is your last word: one or two sentences, at most forty words' in v
-    # worker endcard: the coordinator's commit 492dea8 reworded the close ("Say the view the outline kept for the close ... as "I" or as a plain statement")
+    assert 'THE CLOSE is your last word, at most eighty words' in v
     assert 'as "I" or as a plain statement' in v and 'at most twenty-five words' in v
-    assert "one last look at the subject of the video's question" in v and "THE ENDING CARD." in v
-    assert 'the two together come to 70 to 100 words' in v and 'not the two possibilities' in v
+    assert 'THE TURN BACK.' in v and 'WHAT THE WORK COMES TO.' in v and 'THE ENDING CARD.' in v
+    assert '90 to 140 words together' in v and 'not the two possibilities' in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
     assert "Never quote a book about the painting" in v
     assert not __import__("re").search(r"\bat most six\b", v)                         # no count that only fits one video
@@ -105,17 +106,57 @@ def test_the_outline_prompt_keeps_exact_attributions_for_the_fact_table_and_keep
     assert "A conflict is never a remark to the owner or an instruction" in t and "a remark placed there gets spoken" in t
     assert "put it on a NOTE line" in t and "the narrator never sees them" in t and "do not build a fact on it" in t
     assert "never plan a chapter as a comparison of the books" in t
-    assert "Each budget you set is a ceiling" in t
+    assert "A budget is your estimate, and the narration may run up to 20 percent under or over it" in t and "ceiling" not in t
     fmt = (prompting.PROMPTS / "rules_format.md").read_text(encoding="utf-8")
     assert "NOTE: one sentence for the owner" in prompting._format_section("outline", None)
     assert "NOTE lines" in fmt and "note: one short sentence" in prompting._format_section("script", None)
 
 
-def test_the_chapter_budget_is_a_ceiling_in_the_task_and_in_the_rules(tproj):
-    t = build_prompt("script", tproj, outline=make_outline(approved=True), chapters=["c02"])["text"]
-    assert "- c02 THE ROOM: at most 200 words (aim for 180 to 200)" in t and "about 200 words" not in t
-    assert "Each chapter's budget is a CEILING: do not go over it" in t and "Aim for 90 to 100 percent of it" in t
-    assert "comes to 400 words or fewer" in t
+def test_the_chapter_budget_is_a_window_in_the_task_and_in_the_rules(tproj):
+    o = make_outline(approved=True)                                  # c01 cold open 100, c02 the answer 200 (right before the closing), c03 closing 100
+    t = build_prompt("script", tproj, outline=o)["text"]
+    assert "- c01 COLD OPEN: about 100 words (80 to 90)" in t
+    assert "- c02 THE ROOM: at most 60 words" in t and "- c03 CLOSING: at most 80 words" in t
+    assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 20 percent under or over it" in t
+    assert "comes to about 400 words" in t and "{{" not in t and "aim for" not in t and "CEILING" not in t
+    o.chapters[2].role = "chapter"                                   # no closing: c02 is a body chapter
+    t = build_prompt("script", tproj, outline=o, chapters=["c02"])["text"]
+    assert "- c02 THE ROOM: about 200 words (160 to 240)" in t
+
+
+def test_the_budget_window_is_filled_in_both_prompts_and_no_placeholder_is_left(tproj):
+    for t in (build_prompt("outline", tproj)["text"], build_prompt("script", tproj, outline=make_outline(approved=True))["text"]):
+        assert "{{" not in t and "}}" not in t and "20 percent under or over" in t
+
+
+def test_off_line_limit_is_in_the_outline_prompt(tproj):
+    from bti.script.limits import OFF_LINE_MAX
+
+    assert OFF_LINE_MAX == 1 / 3
+    text = build_prompt("outline", tproj)["text"]
+    assert f"at most {round(OFF_LINE_MAX * 100)} percent of the words" in text
+
+
+def test_the_window_of_each_kind_of_chapter():
+    from bti.script.prompting import word_range
+    o = make_outline()
+    cold, answer, closing = o.chapters
+    assert word_range(o, cold) == (80, 90)
+    cold.word_budget = 40
+    assert word_range(o, cold) == (35, 48)
+    cold.word_budget = 20
+    assert word_range(o, cold) == (35, 35)                           # clipped to the cold open's own limits
+    cold.word_budget = 200
+    assert word_range(o, cold) == (90, 90)
+    assert word_range(o, answer) == (0, 60)                          # the answer: at most 60
+    answer.word_budget = 30
+    assert word_range(o, answer) == (0, 36)
+    assert word_range(o, closing) == (0, 80)                         # the closing: at most 80
+    closing.word_budget = 30
+    assert word_range(o, closing) == (0, 36)
+    closing.role = "chapter"
+    answer.word_budget = 250
+    assert word_range(o, answer) == (200, 300) and word_range(o, closing) == (24, 36)
 
 
 def test_one_sentence_limit_in_the_prompts_and_the_checks(tproj):
@@ -125,7 +166,7 @@ def test_one_sentence_limit_in_the_prompts_and_the_checks(tproj):
         assert "{{" not in t and f"none over {limit}" in t and "none over 28" not in t
     for f in ("outline.md", "script.md", "rules_voice.md", "rules_format.md"):
         raw = (prompting.PROMPTS / f).read_text(encoding="utf-8")
-        assert "28" not in raw and "none over 25" not in raw                          # the number is said once, through the word MAX_SENTENCE_WORDS
+        assert "28" not in raw.replace("12 to 28 words", "") and "none over 25" not in raw                          # the number is said once, through the word MAX_SENTENCE_WORDS
     n = make_narration()
     n.chapters[0].beats[0].text = " ".join(["Word"] * (stats.MAX_SENTENCE_WORDS + 1)) + "."
     assert f"more than {limit}" in [i for i in validate.validate_narration(n, make_outline(approved=True)) if i["code"] == "long_sentence"][0]["message"]
@@ -158,6 +199,28 @@ def test_retry_message_is_appended(tproj):
     assert t.rstrip().splitlines()[-2].startswith(prompting.RETRY_MARK) and "beat b1 has markup" in t
 
 
+def test_task_quotes_written_cold_open_for_matching_outline_facts(tproj):
+    o = make_outline()
+    o.chapters[1].facts = ['f01']
+    n = make_narration(per_chapter=1)
+    turn = 'His first wife, Costanza, died in 1433.'
+    cold = n.chapters[0]
+    cold.beats[0].text = turn
+    cold.beats.append(store.Beat(n.new_beat_id(), 'Who is standing here?', ['f02']))
+
+    def task(chapters, narration=n):
+        prompt = build_prompt('script', tproj, outline=o, narration=narration, chapters=chapters)['text']
+        return prompt.split('YOUR TASK', 1)[1]
+
+    later = task(['c02'])
+    assert turn in later and 'f01' in later and 'Who is standing here?' not in later
+    assert 'in full here in new words' in later and 'no run of four words' in later
+    assert 'except names, numbers and dates' in later
+    assert turn not in task(['c03'])
+    assert turn not in task(['c01', 'c02'])
+    assert turn not in task(['c02'], None)
+
+
 def test_errors(tproj):
     with pytest.raises(PromptError):
         build_prompt("script", tproj, outline=None)
@@ -169,18 +232,21 @@ def test_errors(tproj):
 
 def test_rendered_outline_is_readable_by_the_parser():
     o = make_outline()
+    o.facts[0].does = "ground"
     o.hook_options = [store.Hook("h1", "Look at it."), store.Hook("h2", "Or this.")]
     o.hook_choice = "h2"
     o.chapters[-2].word_budget = 60
     o.chapters[-1].word_budget = 40
-    r = parse_outline(render_outline(o))
+    text = render_outline(o)
+    assert "f01 | ground | established | PAY-01" in text
+    assert "f02 | disputed | PAY-02" in text
+    r = parse_outline(text)
     assert r.ok
     back = r.outline
     assert back.thesis == o.thesis and back.hook_choice == "h2" and [h.text for h in back.hook_options] == ["Look at it.", "Or this."]
     assert [(c.id, c.title, c.word_budget, c.role, c.card, c.facts) for c in back.chapters] == \
            [(c.id, c.title, c.word_budget, c.role, c.card, c.facts) for c in o.chapters]
-    assert [(f.id, f.certainty, f.sources, f.claim, f.conflict) for f in back.facts] == \
-           [(f.id, f.certainty, f.sources, f.claim, f.conflict) for f in o.facts]
+    assert back.facts == o.facts
     assert back.target_words == o.budget_total
 
 
@@ -211,26 +277,30 @@ def test_sentence_length_targets_and_split_examples(tproj):
 
 def test_ground_prompt_contract():
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
-    script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
+    voice = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
     fmt = (prompting.PROMPTS / "rules_format.md").read_text(encoding="utf-8")
     assert "second chapter is the ground" in outline and "{{GROUND_MIN}} to {{GROUND_MAX}} percent" in outline
-    assert "never in a late chapter" in outline and "ROLE: ground" in script
-    assert "use them in a clause, never tell them again" in script
-    assert "cold_open, ground, chapter or closing" in fmt
+    assert "never in a late chapter" in outline
+    assert "THE GROUND comes straight after the cold open (ROLE: ground" in voice
+    assert "Later chapters use the ground in a clause, never tell it again" in voice
+    assert "cold_open, ground, chapter, closing or outro" in fmt
+    assert "the last two are the closing and the outro" in fmt
 
 
 def test_unified_cold_open_and_answer_rules_are_in_one_place():
     voice = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
     script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
-    assert "each in its own sentence" in voice and "open question" in voice
+    card = (prompting.PROMPTS / "ending_card.md").read_text(encoding="utf-8")
+    assert "THE COLD OPEN (35 to 90 words" in voice and "Then the turn" in voice and "open question" in voice
     assert "{{RULES_VOICE}}" in outline and "{{RULES_VOICE}}" in script
     assert "either-or" in voice and "why, a what or a who" in voice
-    assert "Then two strange things" not in outline and "Then two strange things" not in script
+    assert all("Then two strange things" not in text for text in (voice, outline, script, card))
+    assert '"first_sight"' in card and '"opening"' in card
 
 
 def test_instruction_limits_use_placeholders(tproj):
-    from bti.script.limits import GROUND_TARGET, SOFTENERS_PER_1000, WORDS_PER_THING
+    from bti.script.limits import GROUND_TARGET, LOOK_INVITES_MAX, SOFTENERS_PER_1000, WORDS_PER_THING
     voice = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
     script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
@@ -240,6 +310,7 @@ def test_instruction_limits_use_placeholders(tproj):
         text = build_prompt(phase, tproj, outline=make_outline(approved=True))["text"]
         assert f"{GROUND_TARGET[0]} to {GROUND_TARGET[1]} percent" in text
         assert f"at least {WORDS_PER_THING} words" in text
+        assert f"at most {LOOK_INVITES_MAX} in a script" in text
         if phase == "script":
             assert f"More than {SOFTENERS_PER_1000} in a thousand" in text
         assert "{{" not in text
@@ -254,6 +325,6 @@ def test_requested_length_is_an_optional_outline_note(tproj):
     assert text.count("The owner asks for about 1450 words.") == 1
     o = make_outline()
     o.target_words = 2000
-    assert f"The whole narration comes to {o.budget_total} words" in build_prompt("script", tproj, outline=o)["text"]
+    assert f"The whole narration comes to about {o.budget_total} words" in build_prompt("script", tproj, outline=o)["text"]
     save_options(tproj, {"target_words": None})
     assert "The owner asks for about" not in build_prompt("outline", tproj)["text"]

@@ -2,6 +2,85 @@
 from __future__ import annotations
 
 
+def apply_region_fallbacks(visual, missing_boxes, candidate_boxes):
+    """Replace missing views while omitting marks that require the exact target."""
+    from collections import Counter
+
+    def area(box):
+        return (box[2] - box[0]) * (box[3] - box[1])
+
+    def contains(outer, inner):
+        return outer[0] <= inner[0] <= inner[2] <= outer[2] and outer[1] <= inner[1] <= inner[3] <= outer[3]
+
+    candidates = sorted(candidate_boxes, key=lambda name: (area(candidate_boxes[name][0]), name))
+    targets = {}
+    for name, box in missing_boxes.items():
+        targets[name] = next((n for n in candidates if all(contains(b, box) for b in candidate_boxes[n])), None)
+
+    def replace_view(view):
+        region = view.get('region')
+        if region in targets:
+            target = targets[region]
+            return {'region': target} if target else {'whole': True}
+        if 'else' in view:
+            return {**view, 'else': replace_view(view['else'])}
+        if 'pair' in view:
+            return {'pair': [replace_view(part) for part in view['pair']]}
+        return view
+
+    lost_depictions = {}
+    for member in visual['cast']:
+        places = []
+        for place in member['shown_by']:
+            view = replace_view(place)
+            if 'whole' in view:
+                lost_depictions.setdefault(member['id'], []).append(place)
+            elif view not in places:
+                places.append(view)
+        member['shown_by'] = places
+
+    wants = {want['id']: want for want in visual['wanted']}
+
+    def uses_lost_depiction(show, places):
+        if 'pair' in show:
+            return any(uses_lost_depiction(part, places) for part in show['pair'])
+        if 'want' in show and wants[show['want']]['status'] == 'none':
+            show = show['else']
+        elif 'map' in show and not show['map'].get('picture'):
+            show = show['else']
+        return show in places
+
+    removed_marks = Counter()
+    for moment in visual['moments']:
+        show = moment['show']
+        moment['show'] = replace_view(show)
+        places = lost_depictions.get(moment['about'])
+        if places and uses_lost_depiction(show, places):
+            moment.setdefault('about_not_shown', 'Không tìm thấy vùng thể hiện chủ thể trong tranh.')
+        start = moment['from']
+        if start in targets:
+            moment['from'] = targets[start] or 'whole'
+        intents = []
+        for intent in moment['say']:
+            if 'point' in intent or 'labels' in intent:
+                kind = 'point' if 'point' in intent else 'labels'
+                marks = [mark for mark in intent[kind] if mark['region'] not in targets]
+                removed_marks.update(mark['region'] for mark in intent[kind] if mark['region'] in targets)
+                if marks:
+                    intents.append({kind: marks})
+            elif 'read' in intent and intent['read']['region'] in targets:
+                removed_marks[intent['read']['region']] += 1
+            else:
+                intents.append(intent)
+        moment['say'] = intents
+
+    return [
+        f"Không tìm thấy vùng {name}; dùng {target or 'toàn cảnh tranh'}"
+        + (f'; bỏ {removed_marks[name]} dấu chỉ hoặc nhãn' if removed_marks[name] else '')
+        for name, target in targets.items()
+    ]
+
+
 def _strings(value):
     if isinstance(value, str):
         yield value

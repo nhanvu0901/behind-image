@@ -1,5 +1,6 @@
 import json
 
+from bti.draft.camera import DRIFT_MAX_PCT
 from bti.draft.compile import compile_specs
 from bti.draft.inputs import load_inputs
 from helpers import clean_spec, shot, spec
@@ -26,7 +27,9 @@ def test_repeated_region_holds_previous_stored_frame(proj):
     shots = [s for s in result.storyboard["shots"] if s.get("source") == "agent" and s.get("technique") == "CAM-05"]
     first, second = [s["params"]["camera"] for s in shots[:2]]
     assert pose(second[0]) == pose(first[-1])
-    assert pose(second[-1]) == pose(first[-1])
+    # it holds that view and only drifts: same centre, at most a gentle push
+    assert pose(second[-1])[:2] == pose(first[-1])[:2]
+    assert 1.0 <= pose(second[-1])[2] / pose(first[-1])[2] <= 1.0 + DRIFT_MAX_PCT + 1e-6
 
 
 def test_small_step_starts_at_previous_frame():
@@ -38,3 +41,13 @@ def test_small_step_starts_at_previous_frame():
     previous = (1930.0, 2600.0, 0.68)
     keys = build_main_camera("CAM-05", "TARGET", "START", asset, None, previous, 0, 10)
     assert pose(keys[0]) == previous
+
+
+def test_same_view_again_drifts_on_from_the_previous_frame():
+    from bti.draft.camera import build_main_camera
+    asset = {"width": 3840, "height": 5253, "regions": {"TARGET": {"x": 2300, "y": 2200, "rx": 400, "ry": 400}}}
+    first = build_main_camera("CAM-05", "TARGET", None, asset, None, None, 0, 6)
+    previous = pose(first[-1])
+    keys = build_main_camera("CAM-05", "TARGET", None, asset, None, previous, 6, 12)
+    assert pose(keys[0]) == previous
+    assert all(k["zoom"] >= previous[2] - 1e-6 for k in keys)        # no step out wider and back in

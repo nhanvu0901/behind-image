@@ -37,9 +37,29 @@
       "model": "agy:gemini-pro-orchestrator-neon"
     },
     {
+      "id": "hydrogen",
+      "label": "Gemini 4 Hydrogen XHigh",
+      "model": "agy:gemini-4-hydrogen-xhigh"
+    },
+    {
       "id": "sonnet",
       "label": "Sonnet 5.5 High",
       "model": "claude:claude-sonnet-5-5@high"
+    },
+    {
+      "id": "neonhigh",
+      "label": "Gemini 4 Neon High",
+      "model": "agy:gemini-4-neon-high"
+    },
+    {
+      "id": "solmed",
+      "label": "GPT-6.2-Sol Medium",
+      "model": "codex:gpt-6.2-sol@medium"
+    },
+    {
+      "id": "opuslow",
+      "label": "Opus 5.5 Low",
+      "model": "claude:claude-opus-5-5@low"
     }
   ],
   "steps": {
@@ -64,9 +84,18 @@
     ],
     "ending_card": [
       "ending_card"
+    ],
+    "narration_judge": [
+      "narration_judge"
+    ],
+    "script_second": [
+      "script_second"
     ]
   },
   "step_defaults": {
-    "ending_card": "sonnet"
+    "ending_card": "sonnet",
+    "review": "neonhigh",
+    "narration_judge": "opuslow",
+    "script_second": "solmed"
   }
 }

@@ -4,14 +4,10 @@ from __future__ import annotations
 import re
 import statistics
 
+from .limits import MAX_SENTENCE_WORDS
 from .store import Narration, Outline
 
 WPS_DEFAULT = 2.41          # words per second, measured for this voice
-
-# THE sentence limit: the prompts say it (prompts/script.md, prompts/rules_voice.md, filled in by prompting.py), `long_sentence` checks it
-# (validate.py), the bench criterion `narration.max_sentence_words` defaults to it, and the documents quote it. One number, one place:
-# it used to be 28 in the prompts and the check but 25 in the profile and the documents, so a 26-word sentence passed silently.
-MAX_SENTENCE_WORDS = 25
 
 # style targets for the sentence profile (research: corpus median 17, p90 36, 23% over 25;
 # the spoken-text rule of the comic channel: mostly 8-22, never a fragment under 4). The longest sentence is not a target any more:
@@ -94,7 +90,14 @@ def narration_stats(n: Narration, outline: Outline | None = None, wps: float = W
 
 # narrcheck: one vocabulary for the counters and the warnings.
 SOFTENERS = frozenset('probably could may might seems seem seemed perhaps maybe possibly possible likely unlikely suggests suggest suggested apparent apparently presumably uncertain uncertainty'.split())
-LEDGER_RE = re.compile(r"\b(?:leans?|leaning|tips?|weigh(?:s|ed)?|scales?|evidence|verdict|in our view|sides? with)\b", re.I)
+LEDGER_RE = re.compile(
+    r"\b(?:the\s+(?:evidence|verdict|scales\s+tip(?:ped)?)|on\s+balance|in\s+our\s+view"
+    r"|(?:weigh(?:s|ed|ing)?|lean(?:s|ed|ing|t)?|sid(?:e[sd]?|ing)"
+    r"|tip(?:s|ped|ping)?(?:\s+the\s+(?:scales?|balance))?)"
+    r"\s+(?:towards?|against|in\s+favou?r\s+of|(?:the\s+(?:other|same)|both)\s+ways?)"
+    r"|sid(?:e[sd]?|ing)\s+with\s+(?:the|a|an)\s+(?:(?:first|second|other)\s+)?(?:reading|interpretation))\b",
+    re.I,
+)
 WORD_RE = re.compile(r"\b[\w]+(?:['’][\w]+)?\b")
 
 

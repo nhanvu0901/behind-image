@@ -2,7 +2,7 @@
 
 The rule, in five lines (the state answer decides what "advancing" means; nothing here knows the steps of the pipeline):
 
-    1. Read `GET /api/projects/{pid}/state`. Stop when the project is exported (or the `until` step is done), when automatic running was turned off,
+    1. Read `GET /api/projects/{pid}/state`. Stop when the project is exported (or the `until` step is done) and no title step is ready, when automatic running was turned off,
        or when a job that is not ours runs on the project (never two things at once).
     2. Take the FIRST action of `next_actions` with `ready` and `advances` (the state sorts them: the repair of a damaged project first, then what moves the
        project forward, in the order of the steps). It never picks another one, never edits a document, never sends operations.
@@ -59,6 +59,7 @@ def _outside_of(doc: dict) -> int | None:
 
 
 CARD_ACTION = "ending_card.generate"          # worker endcard: the one step a run takes that may fail without stopping it (with music.auto)
+TITLE_ACTION = "title.generate"
 
 
 class _Stop(Exception):
@@ -82,11 +83,15 @@ class Run:
         self.stale = 0
         self.recent: list[str] = []
         self.tolerated: dict[tuple[str, str], dict] = {}          # (gate, code) -> {gate, code, count, lines?}: the warnings the run let through (the last look at each gate)
+        self.review_leftovers: dict = {}
         self.music_tried = False
+        self.title_tried = False
         self.scorecard_seen: set[str] = set()
         self.music_warning = False
         self.card_tried = False                                   # worker endcard: the ending card is taken at most once by a run, and it never stops it
         self.card_warning: str | None = None                      # ... why the run went on without a card (the code of the failure), None when it did not
+        self.publishing_title: dict = {}
+        self.visual_clips: dict | None = None                     # brief 9: clips asked, found and shown, from the last look at the state
         self.done_steps = 0
         self.of = len(reasons.STEPS)
         self.t0 = clock()
@@ -109,14 +114,14 @@ class Run:
             self._sleep_fn(min(0.2, left))
 
     # ------------------------------------------------------------------------------------------------------------------------- http
-    def call(self, method: str, path: str, body: Any = None) -> Reply:
+    def call(self, method: str, path: str, body: Any = None, *, attempts: int = 3) -> Reply:
         last: Unreachable | None = None
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
                 return self.t.request(method, path, body, self.timeout)
             except Unreachable as e:
                 last = e
-                if attempt < 2:
+                if attempt < attempts - 1:
                     self.sleep(1.0)
                 if self.cancelled():
                     break
@@ -147,6 +152,8 @@ class Run:
                     self._poll_child()
                     continue
                 st = self._state()
+                self.publishing_title = st.get("title") or {}
+                self.visual_clips = st.get("visual_clips") if isinstance(st.get("visual_clips"), dict) else self.visual_clips
                 self._note(st)
                 stop, action = self._decide(st)
                 if stop is not None:
@@ -197,17 +204,21 @@ class Run:
         target = self.until or "export"
         visual = (st.get("pipeline") or {}).get("value") == "visual"
         target_done = (steps.get(target) or {}).get("state") == "done"
+        title = None
+        if (st.get("title") or {}).get("state") in ("none", "stale"):
+            title = next((a for a in acts if a["id"] == TITLE_ACTION and "narration_approved" not in (a.get("needs") or [])), None)
+        title_ready = title is not None and title.get("advances") is True
         # wireup: an inherited storyboard can look finished before the visual
         # script has been composed. Do not stop at that obsolete edit step.
         if visual and target == "edit" and any(
             (a["id"] == "storyboard.compose" and (a.get("advances") or not a.get("ready"))) or
-            (a["id"] == "visual.plan" and a.get("advances")) or
+            (a["id"] in ("picks.main_auto", "visual.plan") and a.get("advances")) or
             (a["id"] == "picks.approve" and "visual_script" in (a.get("needs") or []))
             for a in acts
         ):
             target_done = False
         post_score = visual and target == "export" and target_done and "post" not in self.scorecard_seen
-        if target_done and not post_score:
+        if target_done and not post_score and (not title_ready or target == "artwork"):
             return reasons.make("until_reached" if self.until and self.until != "export" else "exported", pid=self.pid, step=target), None
         if auto.get("enabled") is not True:
             return reasons.make("auto_turned_off", pid=self.pid, step=st.get("current")), None
@@ -216,7 +227,9 @@ class Run:
             kinds = sorted({str(j.get("kind")) for j in busy})
             return reasons.make("busy_elsewhere", pid=self.pid, step=st.get("current"),
                                 jobs_vi=", ".join(reasons.JOB_KIND_VI.get(k, k) for k in kinds), jobs_en=", ".join(kinds)), None
-        if post_score:
+        if title_ready and self.title_tried:
+            return reasons.make("no_progress", pid=self.pid, step=title["step"], action=TITLE_ACTION, action_label=title.get("label"), count=1), None
+        if post_score and not title_ready:
             score = next((a for a in acts if a["id"] == "scorecard.make" and a.get("ready")), None)
             if score is None:
                 return self._nothing_to_do(st, acts), None
@@ -227,6 +240,8 @@ class Run:
         if not todo:
             return self._nothing_to_do(st, acts), None
         a = todo[0]
+        if title is not None and not title_ready and a.get("step") in ("edit", "export"):
+            return self._nothing_to_do(st, [title]), None
         if visual and a["id"] in ("storyboard.approve", "export.start") and "pre" not in self.scorecard_seen:
             score = next((x for x in acts if x["id"] == "scorecard.make" and x.get("ready")), None)
             if score is None:
@@ -322,10 +337,7 @@ class Run:
             body["actor"] = self.actor
         base = {"pid": self.pid, "action": a["id"], "action_label": a.get("label"), "step": a.get("step")}
         warnings: list[dict] = []
-        leftover_items: list[dict] | None = None
-        if a["id"] == "export.accept_leftovers":
-            leftover_items = self._leftover_items()
-        elif a.get("gate"):
+        if a.get("gate") and a["id"] != "export.accept_leftovers":
             warnings = self._quality_bar(a, base, st)
             if a["id"] == "picks.approve" and (st.get("pipeline") or {}).get("value") == "visual":
                 warnings.extend({"code": "visual_missing", "level": "warning", "message": str(s)} for s in st.get("visual_missing") or [])
@@ -337,16 +349,14 @@ class Run:
         self._note(st, a, text=str(a.get("label") or a["id"]))
         counts = checks.tally(warnings)
         note = ("tolerated warnings: " + ", ".join("%s x%d" % (c, n) for c, n in counts.items())) if counts else ""
-        if leftover_items is not None:
-            note = "accepted %d review leftover(s)" % len(leftover_items)
         rec = self.log.begin_step(self.steps, a.get("step"), a, body, note=note)
         if counts:
             self.log.update_step(rec, tolerated=[{"code": c, "count": n} for c, n in counts.items()])
-        if leftover_items is not None:
-            self.log.update_step(rec, leftovers=leftover_items, leftovers_count=len(leftover_items))
         t0 = self.clock()
         if a["id"] == "music.auto":
             self.music_tried = True
+        if a["id"] == TITLE_ACTION:
+            self.title_tried = True
         if a["id"] == CARD_ACTION:
             self.card_tried = True
         rep = self.call(a["method"], a["path"], body)
@@ -376,16 +386,36 @@ class Run:
             self.meta.update(child_job=jid, child_progress=0.0)
             return
         self.stale = 0
-        self.log.update_step(rec, status=rep.status, ok=True, seconds=secs)
+        accepted = {}
+        if a["id"] == "export.accept_leftovers" and isinstance(rep.data, dict):
+            self.review_leftovers = self._leftovers_summary(rep.data.get("leftovers"), rep.data.get("output_folder_owner"))
+            accepted = {**self.review_leftovers, "note": "accepted %d review leftover(s)" % self.review_leftovers["leftovers_count"]}
+        self.log.update_step(rec, status=rep.status, ok=True, seconds=secs, **accepted)
 
-    def _leftover_items(self) -> list[dict]:
-        """Read the current merged review leftovers list for the run log."""
-        rep = self.call("GET", "/api/projects/%s/export" % self.pid)
-        if not rep.ok or not isinstance(rep.data, dict):
-            return []
-        rl = rep.data.get("review_leftovers")
-        items = rl.get("items") if isinstance(rl, dict) else None
-        return [dict(i) for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    @staticmethod
+    def _leftovers_summary(items, owner) -> dict:
+        items = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+        summary = {"leftovers": items, "leftovers_count": len(items)}
+        if isinstance(owner, str) and owner:
+            summary["output_folder_owner"] = owner
+        return summary
+
+    def _refresh_export_leftovers(self) -> None:
+        """Read the project review after publishing, including any acceptance carried over from an earlier run."""
+        try:
+            rep = self.call("GET", "/api/projects/%s/export" % self.pid)
+        except _Stop:
+            return  # The export succeeded. Keep the acceptance receipt if the server is briefly unreachable.
+        review = rep.data.get("review_leftovers") if rep.ok and isinstance(rep.data, dict) else None
+        if not isinstance(review, dict):
+            return
+        owner = review.get("output_folder_owner")
+        if "leftovers_count" not in self.review_leftovers and (review.get("acceptance") or {}).get("stands") is True:
+            self.review_leftovers = self._leftovers_summary(review.get("items"), owner)
+        elif owner:
+            self.review_leftovers["output_folder_owner"] = owner
+        else:
+            self.review_leftovers.pop("output_folder_owner", None)
 
     def _quality_bar(self, a: dict, base: dict, st: dict | None = None) -> list[dict]:
         """Read the document behind the gate and judge its checks; ends the run (raises _Stop) when it should not be approved. Returns the tolerated warnings."""
@@ -429,9 +459,14 @@ class Run:
             self.stale += 1                                   # somebody edited the document between the state and the call: read it again
             return
         if code == "gate_needs_human":
-            self._finish(reasons.make("auto_turned_off" if body.get("reason") == "auto_off" else "gate_not_allowed", gate=self._gate_of_action(a["id"]), **base))
+            reason = "auto_turned_off" if body.get("reason") == "auto_off" else "gate_not_allowed"
+            if reason == "gate_not_allowed" and a["id"] == "export.accept_leftovers":
+                reason = "review_leftovers_need_owner"
+            self._finish(reasons.make(reason, gate=self._gate_of_action(a["id"]), **base))
         elif code == "review_leftovers_need_owner":
             self._finish(reasons.make("review_leftovers_need_owner", pid=self.pid, step="export", action=a["id"]))
+        elif code == "main_asset_not_found" and a["id"] == "picks.main_auto":
+            self._finish(reasons.make(code, error=err, **base))
         elif code == "auto_needs_human":
             self._finish(reasons.make("auto_turned_off", **base))
         elif code == "spend_needs_human":
@@ -473,10 +508,20 @@ class Run:
             return
         secs = round(self.clock() - c["t0"], 2)
         self.child = None
-        self.log.update_step(rec, job_state=state, seconds=secs)
+        result = job.get("result") or {}
+        web = result.get("web") or {}
+        searches = web.get("searches")
+        accounting = {"web_searches": searches} if type(searches) is int else {}
+        clip_findings = [issue for field in ("issues", "edit_notes") for issue in (result.get(field) or [])
+                         if isinstance(issue, dict) and issue.get("code") == "clip_taken_out"]
+        if state == "done" and clip_findings:
+            accounting["issues"] = clip_findings
+        self.log.update_step(rec, job_state=state, seconds=secs, **accounting)
         if state == "done":
             self.stale = 0
             self.meta.update(child_job=None, child_progress=None)
+            if a["id"] == "export.start":
+                self._refresh_export_leftovers()
             return
         if a["id"] == "music.auto":
             self.music_warning = True
@@ -489,6 +534,11 @@ class Run:
             self._finish(reasons.make("job_cancelled_elsewhere", **base))
             return
         err = {"code": str(job.get("error_code") or job.get("error_kind") or state or "job_failed"), "detail": str(job.get("error") or job.get("message") or "")[:300]}
+        if a["id"] == "picks.main_auto" and err["code"] == "main_asset_not_found":
+            err.update({key: job[key] for key in ("detail", "fix", "retry") if job.get(key)})
+            self.log.update_step(rec, ok=False, code=err["code"], note=err["detail"])
+            self._finish(reasons.make(err["code"], error=err, **base))
+            return
         self._finish(reasons.make("job_failed", error=err, error_vi=(err["detail"] if reasons._is_vietnamese(err["detail"]) else ""), **base))
 
     def _cancel(self) -> dict:
@@ -505,12 +555,22 @@ class Run:
         if self.result is not None:
             return self.result
         result = reasons.add_tolerated(dict(result), list(self.tolerated.values()))
+        result.update(self.review_leftovers)
+        if "leftovers_count" in result:
+            result["sentence"] += " Đã cho phép xuất với %d điểm chưa sửa." % result["leftovers_count"]
+        if owner := result.get("output_folder_owner"):
+            result["sentence"] += " Thư mục của tranh thuộc dự án %s." % owner
         if self.music_warning:
             result.setdefault("warnings", []).append({"code": "music_none", "detail": "Không có nhạc; video được xuất với giọng đọc."})
             result["sentence"] = str(result.get("sentence") or "").rstrip() + " Không có nhạc; video dùng giọng đọc."
         if self.card_warning:                                     # worker endcard
             result.setdefault("warnings", []).append({"code": "ending_card_none", "detail": "Không làm được thẻ kết (%s); dàn ý được lập không có thẻ kết." % self.card_warning})
             result["sentence"] = str(result.get("sentence") or "").rstrip() + " Không làm được thẻ kết; dàn ý được lập không có thẻ kết."
+        reasons.add_clips(result, self.visual_clips)
+        if suggestions := self.publishing_title.get("suggestions"):
+            result["title_suggestions"] = suggestions
+        if chosen := self.publishing_title.get("youtube_title"):
+            result["youtube_title"] = chosen
         result.setdefault("link", ("#/project/%s/%s" % (self.pid, result["step"])) if result.get("step") else None)
         result.update(steps_taken=self.steps, run_id=self.run_id, started=self.started, ended=runlog.now_iso(), seconds=round(self.clock() - self.t0, 1))
         self.result = result

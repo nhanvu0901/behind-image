@@ -695,6 +695,8 @@ def build(only: list[str] | None = None, log=print) -> dict:
             "hagen_wgps": "Bản scan 2 cột, không TOC. 80 tranh x 6 trang từ PDF 12 (sách tr.8). Mục lục (PDF 9-11) được ghép theo cột/toạ độ.",
             "grovier_nws": "TOC 57 mục `NN  Artist, Title`; một số mục không có tác giả (công trình, tác phẩm vô danh). Không có năm trong TOC.",
             "brookehitching_mad": "TOC ~60 mục, định dạng tiêu đề hỗn hợp, năm trong ngoặc; nhiều mục là nhóm tác phẩm.",
+            "wilson_artunpacked": "11 tranh được chọn từ EPUB. Mỗi mục giữ số gốc và bốn trang nguồn.",
+            "millington_muse": "17 chương về tranh phẳng từ EPUB. Mỗi chương giữ số gốc, toàn văn và mốc trang in. Hình trong PDF do Dina Razin minh họa.",
             "dasal_artcurious": "12 chương theo chủ đề (3 phần), không phải từng tác phẩm; tên chương lấy từ trang đầu chương.",
         }[bid]
         book = {"id": bid, "title": b["title"], "author": b["author"], "file": pdf.name, "pages": len(d),

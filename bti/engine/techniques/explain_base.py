@@ -222,6 +222,38 @@ def _hit(a, b, padx=0.0, pady=0.0) -> bool:
     return not (a[2] + padx <= b[0] or b[2] + padx <= a[0] or a[3] + pady <= b[1] or b[3] + pady <= a[1])
 
 
+# ----------------------------------------------------------------------------- the ground: dark, or the painting dimmed
+GROUND_FIT_W = 0.955                           # the whole painting fits 95.5 percent of the frame's width or height, whichever is tighter
+LINE_OVER_PICTURE = 0.85                       # hairlines over the dimmed painting: the picture text colour at 85 percent
+
+
+class Ground:
+    """What a diagram of this module stands on: the channel's dark ground, or (`ground` = painting with an image in slot `image`) the whole
+    painting, fitted and still, dimmed by a gain of `ground_dim` (a multiplication, never a flat box). Over the painting the text takes the
+    picture colour with the soft caption shadow and the hairlines the picture colour at 85 percent, so they stay readable on any painting."""
+
+    def __init__(self, r):
+        self.ctx = r.ctx
+        self.key = r.slot_asset("image") if r.p.get("ground") == "painting" else None
+        self.dim = float(r.p.get("ground_dim", 0.3) or 0.3)
+        self.over = bool(self.key)
+        self.text = PICTURE_F if self.over else TEXT_F
+        self.hair = PICTURE_F if self.over else HAIR_F
+        self.hair_a = LINE_OVER_PICTURE if self.over else 1.0
+        self._frame = None
+
+    def frame(self):
+        if not self.over:
+            f = np.empty((H, W, 3), np.float32)
+            f[:] = GROUND_F
+            return f
+        if self._frame is None:
+            img = self.ctx.image(self.key)
+            z = min(fit_zoom(img.h), GROUND_FIT_W * W / float(img.w))
+            self._frame = compose_matte(img, img.w / 2.0, img.h / 2.0, z, W, H, shadow=False).astype(np.float32) * self.dim
+        return self._frame.copy()
+
+
 # ============================================================================= TIME-01
 AXIS_Y = 0.56 * H                              # the axis sits at 56 percent of the height
 AXIS_X0, AXIS_X1 = 0.06 * W, 0.94 * W          # the hairline runs from 6 to 94 percent of the width
@@ -232,6 +264,7 @@ TICK_MAJOR, TICK_MINOR = 0.018 * H, 0.009 * H  # half lengths of the ticks
 STALK_S, YEAR_AT, YEAR_S, LABEL_AT, LABEL_S = 0.35, 0.2, 0.3, 0.35, 0.35
 FOCUS_S = 0.8                                  # the accented item brightens and the others dim over 0.8 s
 DOT_D, DOT_GROWTH = 0.016 * H, 1.5
+TICK_YEAR_K, TICK_YEAR_GAP, TICK_YEAR_MAX = 0.62, 0.7, 7   # tick years: 0.62 of the label's cap height, 0.7 of their own cap below a major tick, at most seven
 TIERS = {"up": (0.13 * H, 0.24 * H, 0.35 * H), "down": (0.13 * H, 0.24 * H)}   # stalk lengths: three above the axis, two below
 YEAR_K = 1.4375                                # the year is 4.6 / 3.2 of the label (the mock-up's font sizes)
 GAP_UP, GAP_DOWN, LINE_K = 1.56, 1.4, 2.06     # in label cap heights: stalk end to label baseline, stalk end to year cap top, year baseline to label baseline
@@ -401,6 +434,31 @@ def _fallback_place(m, item, a, b, c, szl, szy):
     return pl
 
 
+def tick_labels(ticks: list, step: int, a: int, b: int, places, cap_px: float):
+    """The ticks that carry their year under the axis: every k-th tick (k chosen so that at most seven are named, counted from a round multiple),
+    leaving out a year that would touch an item's year, label or stalk or leave the frame. Returns ([(year, left, baseline)], font size)."""
+    kind = "eb_medium"
+    size = font_size(kind, cap_px * TICK_YEAR_K)
+    if not ticks:
+        return [], size
+    cap = size * vfx.cap_ratio(kind)
+    k = max(1, math.ceil(len(ticks) / float(TICK_YEAR_MAX)))
+    base = AXIS_Y + TICK_MAJOR + TICK_YEAR_GAP * cap + cap
+    out = []
+    for y in ticks:
+        if (y // step) % k:
+            continue
+        w, bb = measure(year_text(y), kind, size)
+        left = time_x(y, a, b) - w / 2.0
+        box = (left + bb[0], base + bb[1], left + bb[2], base + bb[3])
+        if box[0] < FRAME_X or box[2] > W - FRAME_X:
+            continue
+        if any(_hit(box, r, PAD_X, PAD_Y) for pl in places for r in pl.rects) or any(_hit(box, pl.stalk, PAD_X * 0.5, 0.0) for pl in places):
+            continue
+        out.append((y, left, base))
+    return out, size
+
+
 def time_items_key(p) -> tuple:
     return tuple((int(round(it["date"])), str(it["label"]), it["side"], bool(it["accent"])) for it in p["items"])
 
@@ -450,6 +508,9 @@ class TimeAxis(BaseRenderer):
             self.items.append({"at": R.at_seconds(it.get("at"), self.t0, 0.0), "accent": bool(it["accent"]), "pl": pl,
                                "year": get_ink(ctx, year_text(it["date"]), ky, szy), "label": get_ink(ctx, str(it["label"]), kl, szl)})
         self.ticks, self.step = tick_years(self.a, self.b, p["tick_every"])
+        named, tsize = tick_labels(self.ticks, self.step, self.a, self.b, self.places, self.cap_px)
+        self.tick_years = [(y, left, base, get_ink(ctx, year_text(y), "eb_medium", tsize)) for y, left, base in named]
+        self.ground = Ground(self)
         self.has_accent = any(i["accent"] for i in self.items)
         self.dim_to = float(p["dim_to"])
         self.focus_s = R.at_seconds(p["focus_s"], self.t0, 6.0)               # seconds, or a word anchor (a param of type `at`)
@@ -459,18 +520,23 @@ class TimeAxis(BaseRenderer):
 
     def render(self, t):
         tau = float(t) - self.t0
-        f = np.empty((H, W, 3), np.float32)
-        f[:] = GROUND_F
+        g = self.ground
+        f = g.frame()
+        sh = g.over
         grow = ease_inout(seg(tau, 0.0, AXIS_S))
-        fill_rect(f, AXIS_X0, AXIS_Y - HAIR_PX / 2.0, AXIS_X0 + grow * (AXIS_X1 - AXIS_X0), AXIS_Y + HAIR_PX / 2.0, HAIR_F)
+        fill_rect(f, AXIS_X0, AXIS_Y - HAIR_PX / 2.0, AXIS_X0 + grow * (AXIS_X1 - AXIS_X0), AXIS_Y + HAIR_PX / 2.0, g.hair, g.hair_a)
         n = len(self.ticks)
         stagger = min(TICK_STAGGER, 0.48 / max(1, n - 1))
+        tick_alpha = {}
         for k, y in enumerate(self.ticks):
             al = seg(tau, TICK_FROM + k * stagger, TICK_FROM + TICK_S + k * stagger)
+            tick_alpha[y] = al
             major = (y // self.step) % 5 == 0 and y % self.step == 0
             half = TICK_MAJOR if major else TICK_MINOR
             x = time_x(y, self.a, self.b)
-            fill_rect(f, x - HAIR_PX / 2.0, AXIS_Y - half, x + HAIR_PX / 2.0, AXIS_Y + half, HAIR_F, al)
+            fill_rect(f, x - HAIR_PX / 2.0, AXIS_Y - half, x + HAIR_PX / 2.0, AXIS_Y + half, g.hair, al * g.hair_a)
+        for y, left, base, ink in self.tick_years:                      # the years of the named ticks, small, in the hairline colour
+            paint(f, ink, left, base, g.hair, tick_alpha.get(y, 1.0) * g.hair_a, shadow=sh)
         focus = self.focus(tau)
         for it in self.items:
             pl = it["pl"]
@@ -478,12 +544,12 @@ class TimeAxis(BaseRenderer):
             grown = ease_out(seg(tau, it["at"], it["at"] + STALK_S))
             if grown > 0:
                 y_end = AXIS_Y - grown * pl.length if pl.side == "up" else AXIS_Y + grown * pl.length
-                fill_rect(f, pl.x - HAIR_PX / 2.0, min(AXIS_Y, y_end), pl.x + HAIR_PX / 2.0, max(AXIS_Y, y_end), TEXT_F if it["accent"] else HAIR_F, dim)
-            paint(f, it["year"], pl.year_left, pl.year_base, TEXT_F, seg(tau, it["at"] + YEAR_AT, it["at"] + YEAR_AT + YEAR_S) * dim)
-            paint(f, it["label"], pl.label_left, pl.label_base, TEXT_F, seg(tau, it["at"] + LABEL_AT, it["at"] + LABEL_AT + LABEL_S) * dim)
+                fill_rect(f, pl.x - HAIR_PX / 2.0, min(AXIS_Y, y_end), pl.x + HAIR_PX / 2.0, max(AXIS_Y, y_end), g.text if it["accent"] else g.hair, dim * (1.0 if it["accent"] else g.hair_a))
+            paint(f, it["year"], pl.year_left, pl.year_base, g.text, seg(tau, it["at"] + YEAR_AT, it["at"] + YEAR_AT + YEAR_S) * dim, shadow=sh)
+            paint(f, it["label"], pl.label_left, pl.label_base, g.text, seg(tau, it["at"] + LABEL_AT, it["at"] + LABEL_AT + LABEL_S) * dim, shadow=sh)
         for it in self.items:
             if it["accent"]:
-                blend_disc(f, it["pl"].x, AXIS_Y, DOT_D / 2.0 * lerp(1.0, DOT_GROWTH, focus), TEXT_F, seg(tau, it["at"], it["at"] + 0.3))
+                blend_disc(f, it["pl"].x, AXIS_Y, DOT_D / 2.0 * lerp(1.0, DOT_GROWTH, focus), g.text, seg(tau, it["at"], it["at"] + 0.3))
         return f
 
     @classmethod
@@ -869,7 +935,8 @@ def _tree_attempt(nodes, edges, cap, scale, spread=1.0) -> TreeResult:
             key = (b, min(a, spouse[a]))                    # both spouses write the same child: one connector, from the middle of the marriage
             item["skip"] = key in seen_descent
             seen_descent.add(key)
-            start = ((xs[a] + xs[spouse[a]]) / 2.0, marry_y(a) + 0.012 * H)
+            line = side_line(a, spouse[a])                  # the stem leaves the drawn marriage line at its middle (names of unequal width
+            start = ((line[0][0] + line[-1][0]) / 2.0, marry_y(a))   # put the middle of the two names off the line's own middle)
         else:
             start = (xs[up], boxes[up][3] + START_GAP)
         end = (xs[dn], boxes[dn][1] - END_GAP)
@@ -1039,6 +1106,7 @@ class RelationTree(BaseRenderer):
                 continue
             self.edges.append({"at": R.at_seconds(e.get("at"), self.t0, 0.0), "el": el, "path": tuple((float(x), float(y)) for x, y in el["path"]),
                                "label": get_ink(ctx, e["label"], "eb_italic", L.label_size) if e["label"] and el["label_at"] else None})
+        self.ground = Ground(self)
 
     @staticmethod
     def _edge_source(p, L):
@@ -1053,27 +1121,28 @@ class RelationTree(BaseRenderer):
 
     def render(self, t):
         tau = float(t) - self.t0
-        f = np.empty((H, W, 3), np.float32)
-        f[:] = GROUND_F
+        g = self.ground
+        f = g.frame()
+        sh = g.over
         rects = []
         for e in self.edges:
             pr = ease_inout(seg(tau, e["at"], e["at"] + EDGE_S))
             if pr > 0:
                 rects += path_rects(_partial(e["path"], round(pr, 5)), LINE_PX)
-        fill_union(f, rects, HAIR_F)
+        fill_union(f, rects, g.hair, g.hair_a)
         for e in self.edges:
             if e["label"] is not None:
                 lx, lb = e["el"]["label_at"]
-                paint(f, e["label"], lx, lb, TEXT_F, seg(tau, e["at"] + EDGE_LABEL_AT, e["at"] + EDGE_LABEL_AT + EDGE_LABEL_S) * SECOND)
+                paint(f, e["label"], lx, lb, g.text, seg(tau, e["at"] + EDGE_LABEL_AT, e["at"] + EDGE_LABEL_AT + EDGE_LABEL_S) * SECOND, shadow=sh)
         for nd in self.nodes:
             a = seg(tau, nd["at"], nd["at"] + NODE_S)
             if a <= 0:
                 continue
             nl = nd["nl"]
             x = nl["x"]
-            paint(f, nd["name"], x - nd["name"].width / 2.0, nl["base1"], TEXT_F, a)
+            paint(f, nd["name"], x - nd["name"].width / 2.0, nl["base1"], g.text, a, shadow=sh)
             if nd["sub"] is not None:
-                paint(f, nd["sub"], x - nd["sub"].width / 2.0, nl["base2"], TEXT_F, a * SECOND)
+                paint(f, nd["sub"], x - nd["sub"].width / 2.0, nl["base2"], g.text, a * SECOND, shadow=sh)
         return f
 
     @classmethod

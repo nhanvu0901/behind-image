@@ -85,7 +85,8 @@ def headings(book_id: str, a: int, b: int, limit: int = 10) -> list[str]:
 
 def images(book_id: str, a: int, b: int) -> list[dict]:
     """Embedded images (>= MIN_IMG px) in the page range, de-duplicated by xref. Digital books only."""
-    if config.BOOK_BY_ID[book_id]["pdf_type"] != "digital":
+    book = config.BOOK_BY_ID[book_id]
+    if book["pdf_type"] != "digital" or not book.get("artwork_images", True):
         return []
     out, seen = [], set()
     with _LOCK:
@@ -93,7 +94,7 @@ def images(book_id: str, a: int, b: int) -> list[dict]:
         for p in range(a, min(b, len(d)) + 1):
             for im in d[p - 1].get_images(full=True):
                 xref, w, h = im[0], im[2], im[3]
-                if xref in seen or min(w, h) < MIN_IMG:
+                if xref in seen or min(w, h) < MIN_IMG or (w, h) == book.get("page_bitmap"):
                     continue
                 seen.add(xref)
                 out.append({"xref": xref, "page": p, "width": w, "height": h})

@@ -60,6 +60,15 @@ VI = {
     "claude_error": "Claude Code báo lỗi khi chạy.",
     "claude_no_result": "Claude Code dừng mà không trả kết quả.",
     "claude_timeout": "Agent chạy quá thời gian cho phép nên đã bị dừng.",
+    # brief 4.5, part A: the third runner, Codex (`codex`, under the owner's ChatGPT plan)
+    "codex_missing": "Chưa cài Codex (lệnh `codex`) trên máy chủ. Cài bằng lệnh `npm install -g @openai/codex`, đăng nhập một lần bằng lệnh `codex login`, rồi thử lại.",
+    "codex_auth": "Codex trên máy chủ chưa đăng nhập. Hãy đăng nhập một lần trên máy chủ bằng lệnh `codex login`, rồi thử lại.",
+    "codex_rate_limit": "Hạn mức Codex của tài khoản ChatGPT đã dùng hết hoặc bị giới hạn. Đợi hết chu kỳ hoặc chọn agent khác.",
+    "codex_model": "Codex không nhận ra tên mô hình này (hoặc tài khoản chưa được dùng nó). Chọn mô hình khác.",
+    "codex_config": "Codex trên máy chủ không dùng được cho việc này (quá cũ hoặc không chạy được). Cập nhật bằng lệnh `npm install -g @openai/codex` trên máy chủ rồi thử lại.",
+    "codex_error": "Codex báo lỗi khi chạy.",
+    "codex_no_result": "Codex dừng mà không trả kết quả.",
+    "codex_timeout": "Agent chạy quá thời gian cho phép nên đã bị dừng.",
     "draft_tampered": "Agent đã thay đổi tệp ngoài thư mục làm việc của nó. Kết quả bị bỏ; hãy kiểm tra dự án rồi chạy lại.",
     "draft_no_output": "Agent không viết tệp kết quả nào trong thư mục out/. Chưa có bản nháp.",
     "timing_missing": "Chưa có timing.json: làm bước Giọng đọc trước.", "picks_missing": "Chưa có picks.json: làm bước Chọn hình trước.",
@@ -89,23 +98,40 @@ PROVIDER_CODES = {"auth": "agy_auth", "rate_limit": "agy_rate_limit", "timeout":
                   "real_models_off": "real_models_off", "empty": "agy_no_result", "http": "agy_error", "blocked": "agy_error"}
 
 
-RATE_LIMIT_CODES = ("agy_rate_limit", "claude_rate_limit")
+RATE_LIMIT_CODES = ("agy_rate_limit", "claude_rate_limit", "codex_rate_limit")
 
 
 def provider_code(e, model_id: str | None) -> str:
-    """The owner-facing code of a single-call provider error: the runner's own (`e.code`, set by the Claude Code provider), else the
-    kind's code of the other runner."""
+    """The owner-facing code of a single-call provider error: the runner's own (`e.code`, set by the Claude Code and Codex providers),
+    else the kind's code of the Antigravity runner."""
     return getattr(e, "code", None) or PROVIDER_CODES.get(getattr(e, "kind", None), "agy_error")
 
 
 def _bad_model_name(model: str | None) -> bool:
-    """A model name the request may not carry: not a plain id, or an id of the `claude:` family that is not `claude:<model>@<effort>`."""
-    return model is not None and (not MODEL_RE.fullmatch(model) or (model.startswith(("claude:", "claudeapi:")) and not _is_claude(model)))
+    """A model name the request may not carry: not a plain id, or an id of the `claude:` family that is not `claude:<model>@<effort>`
+    (the same for `codex:<model>@<effort>`)."""
+    return model is not None and (not MODEL_RE.fullmatch(model) or (model.startswith(("claude:", "claudeapi:")) and not _is_claude(model))
+                                  or (model.startswith("codex:") and not _is_codex(model)))
 
 
 def _is_claude(model_id: str | None) -> bool:
     from bti.script.providers.claudecode import is_claude_id
     return is_claude_id(model_id)
+
+
+def _is_codex(model_id: str | None) -> bool:
+    from bti.script.providers.codex import is_codex_id
+    return is_codex_id(model_id)
+
+
+def timeout_code(model_id: str | None) -> str:
+    """The code of a run that overran its time, for a runner result that names none."""
+    return "claude_timeout" if _is_claude(model_id) else "codex_timeout" if _is_codex(model_id) else "agy_timeout"
+
+
+def error_code(model_id: str | None) -> str:
+    """The code of a failed run, for a runner result that names none."""
+    return "claude_error" if _is_claude(model_id) else "codex_error" if _is_codex(model_id) else "agy_error"
 
 
 def agy_mod():
@@ -114,16 +140,20 @@ def agy_mod():
 
 
 def _agent_module(model_id: str | None):
-    """The runner of an agent model id: the Claude Code one for `claude:<model>@<effort>`, else the Antigravity one (`agy:<slug>`)."""
+    """The runner of an agent model id: the Claude Code one for `claude:<model>@<effort>`, the Codex one for `codex:<model>@<effort>`,
+    else the Antigravity one (`agy:<slug>`)."""
     if _is_claude(model_id):
         from .providers import claudecode
         return claudecode
+    if _is_codex(model_id):
+        from .providers import codex
+        return codex
     from .providers import agy
     return agy
 
 
 def _check_agent_installed(model_id: str | None) -> None:
-    """Before a job starts: the runner of this model must be installed, and Claude Code must not be known to be signed out."""
+    """Before a job starts: the runner of this model must be installed, and Claude Code or Codex must not be known to be signed out."""
     if _is_claude(model_id):
         from .providers import claudecode
         from bti.script.providers import ProviderError, claudecode as cc
@@ -143,6 +173,17 @@ def _check_agent_installed(model_id: str | None) -> None:
             info = models_mod.claude_status(refresh=True)         # the owner may have signed in since the answer was cached
         if not info["ok"] and info["reason"] == "not_signed_in":
             raise DraftError("claude_auth", "Claude Code is not signed in on this machine")
+        return
+    if _is_codex(model_id):
+        from .providers import codex
+        if not codex.find_codex():
+            raise DraftError("codex_missing", "Codex (the `codex` command) is not installed on this machine")
+        from bti.script import models as models_mod
+        info = models_mod.codex_status()
+        if not info["ok"]:
+            info = models_mod.codex_status(refresh=True)          # the owner may have signed in since the answer was cached
+        if not info["ok"] and info["reason"] == "not_signed_in":
+            raise DraftError("codex_auth", "Codex is not signed in on this machine")
         return
     from .providers import agy
     if not agy.find_agy():
@@ -176,6 +217,8 @@ def rate_limit_sentence(code: str, seconds: int | None, message: str = "") -> st
     if code not in RATE_LIMIT_CODES or not seconds:
         return base
     from bti.script.providers.antigravity import retry_at, wait_words
+    if code == "codex_rate_limit":
+        return "Hạn mức Codex của tài khoản ChatGPT đã hết. Thử lại sau %s (khoảng %s)." % (wait_words(int(seconds)), retry_at(int(seconds)))
     plan = "Claude Code" if code == "claude_rate_limit" else "Antigravity"
     return "Hạn mức của gói %s đã hết. Thử lại sau %s (khoảng %s)." % (plan, wait_words(int(seconds)), retry_at(int(seconds)))
 
@@ -284,19 +327,19 @@ def other_agent_job(pid: str, own_kind: str, manager=None, *, run_ok: bool = Fal
     m = manager or _manager()
     if m is None:
         return None
-    for kind in (KIND, "picks", "auto", "title", "compose"):          # titlestep: the title writer (kind `title`) is an agent run too
+    for kind in (KIND, "picks", "auto", "title", "compose", "thumbnail_prompt"):          # titlestep: the title writer (kind `title`) is an agent run too
         if kind == own_kind or (kind == "auto" and run_ok):
             continue
         try:
             rec = m.active(pid, kind)
         except Exception:       # noqa: BLE001 - a registry that cannot answer never blocks a start
             continue
-        if rec and (kind != "picks" or ((rec.get("meta") or {}).get("action") in ("auto", "tighten") or (rec.get("meta") or {}).get("visual_action") == "edit")):
+        if rec and (kind != "picks" or ((rec.get("meta") or {}).get("action") in ("auto", "tighten", "main_auto") or (rec.get("meta") or {}).get("visual_action") == "edit")):
             return rec
     return None
 
 
-AGENT_JOB_WHO = {"auto": "an automatic run", "picks": "the pictures agent", "draft": "a prompt-box turn or a draft", "title": "the title writer"}
+AGENT_JOB_WHO = {"auto": "an automatic run", "picks": "the pictures agent", "draft": "a prompt-box turn or a draft", "title": "the title writer", "thumbnail_prompt": "the thumbnail prompt writer"}
 
 
 def refuse_while_agent_busy(pid: str, manager=None, *, run_ok: bool = False) -> None:
@@ -378,7 +421,7 @@ def _author(r: _Run) -> str:
     if r.provider == "auto":
         return "agent:auto"
     m = r.resolved.model if r.resolved else (r.model or model_for("draft"))
-    if _is_claude(m):
+    if _is_claude(m) or _is_codex(m):
         return f"agent:{m}"
     slug = m[len("agy:"):] if m.startswith("agy:") else m
     return f"agent:agy:{slug}"
@@ -489,7 +532,7 @@ def make_parts(project_dir: Path, provider: str, model: str | None, chapters: li
             from .guard import Guard
             from .workspace import workspace_compile
             m_agent = r.resolved.model                          # the request's model, else the project's agent
-            agent_mod = _agent_module(m_agent)                  # agy for `agy:<slug>`, Claude Code for `claude:<model>@<effort>`
+            agent_mod = _agent_module(m_agent)                  # agy for `agy:<slug>`, Claude Code for `claude:<model>@<effort>`, Codex for `codex:<model>@<effort>`
             guard = guard_factory(r.project_dir) if guard_factory else Guard(r.project_dir)
             n_ch = max(1, len(r.inputs.in_scope()))
 
@@ -859,7 +902,7 @@ def make_edit_parts(project_dir: Path, *, model: str | None = None, instruction:
             st.deep_model = m_deep
             if turn_id:                                         # an edit that escalated from the fast path says which agent did the deep part
                 update_turn(project_dir, turn_id, model=m_deep, agent=res_deep.public())
-            deep_mod = _agent_module(m_deep)                    # agy for `agy:<slug>`, Claude Code for `claude:<model>@<effort>`
+            deep_mod = _agent_module(m_deep)                    # agy for `agy:<slug>`, Claude Code for `claude:<model>@<effort>`, Codex for `codex:<model>@<effort>`
             try:
                 _check_agent_installed(m_deep)
             except DraftError as e:
@@ -876,7 +919,7 @@ def make_edit_parts(project_dir: Path, *, model: str | None = None, instruction:
             conv_id = None
             turns = load_thread(project_dir)
             now_ts = time.time()
-            for t in reversed(turns if deep_mod is agy_mod() else []):         # a Claude Code run keeps no session: its context is rebuilt from the thread
+            for t in reversed(turns if deep_mod is agy_mod() else []):         # a Claude Code or Codex run keeps no session: its context is rebuilt from the thread
                 if t.get("id") != turn_id and t.get("conversation_id") and t.get("at"):
                     try:
                         t_struct = time.strptime(t["at"][:19], "%Y-%m-%dT%H:%M:%S")

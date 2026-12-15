@@ -26,6 +26,11 @@ BOOKS = [
          author="Edward Brooke-Hitching", pdf_type="digital", unit="short_entries"),
     dict(id="dasal_artcurious", key="ArtCurious", title="ArtCurious", author="Jennifer Dasal",
          pdf_type="digital", unit="themed_chapter"),
+    dict(id="wilson_artunpacked", key="Art_Unpacked", title="Art Unpacked: 50 Works of Art: Uncovered, Explored, Explained",
+         author="Matthew Wilson", pdf_type="digital", unit="fixed_spread", page_bitmap=(1200, 1433)),
+    dict(id="millington_muse", key="Millington_Muse", title="Muse: Uncovering the Hidden Figures Behind Art History’s Masterpieces",
+         author="Ruth Millington", pdf_type="digital", unit="chapter_per_artwork", artwork_images=False,
+         include_source_notes=True),
 ]
 TRUST_NOTE_LOW = "Bản dịch máy, không dùng làm nguồn sự kiện: văn xuôi thiếu tin cậy, nhiều tên riêng bị dịch sai."
 # The note for a work whose machine-translated text was restored and reviewed (trust level `restored`, see restored.py).

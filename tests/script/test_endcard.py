@@ -2,6 +2,7 @@
 asked again, a card refused twice), where it is kept and when it is stale, the outline job that makes it first or waits for it and never stops for it, the blocks
 the outline and the two last chapters of the narration receive, the two checks of the close, the routes, the state answer and the card started when a project
 is made. No real model is called."""
+import hashlib
 import json
 import re
 import threading
@@ -93,10 +94,17 @@ def test_a_good_card_is_kept_per_painting_with_the_hash_of_its_brief(painted, tm
     assert doc["schema"] == EC.SCHEMA and doc["artwork_key"] == KEY and len(doc["cards"]) == 1
     entry = doc["cards"][0]
     assert entry["brief_sha"] == EC.brief_sha(brief) and entry["model"] == "mock" and entry["project"] == painted.name
-    assert len(entry["card"]["questions"]) == 1 and entry["card"]["do_not_use"]
+    assert len(entry["card"]["questions"]) == 2 and entry["card"]["do_not_use"]
+    assert all(q["material"] for q in entry["card"]["questions"])
+    opening, no_turn = entry["card"]["questions"]
+    assert opening["first_sight"] and opening["opening"]["kind"] in EC.OPENING_KINDS[:-1]
+    assert opening["opening"]["fact"] and set(opening["opening"]["paragraphs"]) <= set(brief["paragraph_ids"])
+    assert opening["opening"]["paragraphs"] and no_turn["first_sight"]
+    assert no_turn["opening"] == {"kind": "none", "fact": "", "paragraphs": []}
+    assert not entry["warnings"]
     st = EC.state_of(painted)
-    assert st["state"] == "current" and st["questions"] == [entry["card"]["questions"][0]["question"]]
-    assert j.result["questions"] == 1 and j.chapters[0]["id"] == EJ.ROW and j.chapters[0]["state"] == "done"
+    assert st["state"] == "current" and st["questions"] == [q["question"] for q in entry["card"]["questions"]]
+    assert j.result["questions"] == 2 and j.chapters[0]["id"] == EJ.ROW and j.chapters[0]["state"] == "done"
     # the prompt is prompts/ending_card.md with the SAME source block as the outline's (the same paragraph ids)
     user = mock_mod.CALLS[-1]["user"]
     assert render_brief(brief) in user and "{{" not in user and "ANSWER WITH ONE JSON OBJECT" in user
@@ -130,7 +138,7 @@ def test_a_card_refused_twice_is_recorded_and_the_outline_goes_on_without_one(pa
 
 
 @pytest.mark.parametrize("change, problem", [
-    ({"questions": []}, "1 to 3 questions"),
+    ({"questions": []}, "1 to 2 questions"),
     ({"questions": "x"}, "must be a list"),
     ({"do_not_use": [{"paragraphs": ["ZZZ-01"], "why": "x"}]}, "ZZZ-01"),
 ])
@@ -141,18 +149,25 @@ def test_the_checks_of_a_card(painted, change, problem):
     assert r.card is None and any(problem in p for p in r.problems), r.problems
 
 
-def test_four_questions_a_long_ending_and_a_view_with_a_bad_id_are_refused(painted):
+def test_three_questions_and_a_view_with_a_bad_id_are_refused(painted):
     ids = set(build_brief(painted)["paragraph_ids"])
     card = json.loads(card_answer(painted))
-    card["questions"] = card["questions"] * 4
-    assert any("1 to 3" in p for p in EC.parse_card(json.dumps(card), ids).problems)
-    long = card_answer(painted, ending=" ".join(["word"] * 120) + ".")
-    assert any("120 words" in p for p in EC.parse_card(long, ids).problems)
+    card["questions"].append(card["questions"][0])
+    assert any("1 to 2" in p for p in EC.parse_card(json.dumps(card), ids).problems)
     view = card_answer(painted, view={"text": "v", "paragraphs": ["PAY-77"]}, follows="PAY-78 and why")
     probs = EC.parse_card(view, ids).problems
     assert any("PAY-77" in p and "PAY-78" in p for p in probs)
     ok = EC.parse_card(card_answer(painted, same_subject="no: the last sentence is about the varnish", kind="how"), ids)
     assert ok.card is not None and {w["code"] for w in ok.warnings} >= {"card_close_off_subject", "card_kind_unknown"}
+
+
+@pytest.mark.parametrize(("words", "valid"), [(89, False), (90, True), (140, True), (141, False)])
+def test_card_ending_length_range(painted, words, valid):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    result = EC.parse_card(card_answer(painted, ending=" ".join(["word"] * words) + "."), ids)
+    assert (result.card is not None) == valid
+    if not valid:
+        assert any(f"{words} words" in problem for problem in result.problems)
 
 
 def test_a_change_of_the_sources_makes_the_card_stale_and_the_outline_makes_it_again(painted):
@@ -194,7 +209,9 @@ def test_the_outline_job_makes_the_card_first_and_gets_it_after_the_sources(pain
     assert user.rindex("=== SOURCE") < block < user.index("THE JOB")                       # after the sources, before the instructions
     card = EC.current(painted)
     q = card["questions"][0]
-    assert q["question"] in user and q["answer_thing"] in user and q["close_thing"] in user and q["ending"] in user
+    assert q["question"] in user and q["answer_thing"] in user and q["close_view"]["text"] in user and q["close_look"] in user and q["ending"] in user
+    assert (f"- The close: the picture holds {q['close_subject']} as a whole ({q['close_look']}); the words turn back and say what the work comes to, never what is seen. The last sentence of the video is this view: "
+            f"{q['close_view']['text']} ({', '.join(q['close_view']['paragraphs'])})") in user
     assert "DO NOT USE IN THE ANSWER OR CLOSING" in user and card["do_not_use"][0]["paragraphs"][0] in user
     o = store.load_outline(painted)
     assert o.source["ending_card"]["brief_sha"] == EC.brief_sha(build_brief(painted))
@@ -281,12 +298,15 @@ def test_only_the_answer_and_the_closing_chapters_get_the_card(painted):
     o = store.load_outline(painted)
     store.approve(painted, "outline", o.rev())
     ans, clo = EC.answer_and_closing(o)
-    assert (ans, clo) == (o.chapters[-2].id, o.chapters[-1].id)
+    assert (ans, clo) == (o.chapters[-3].id, o.chapters[-2].id)
+    assert o.chapters[-1].role == "outro"
     mock_mod.CALLS.clear()
     j = wait(ScriptJobs().start("narration", painted.name, "mock", lambda job: generate.run_narration(job, painted, MOCK)))
     assert j.state == "done", j.error
     seen = {}
     for c in mock_mod.CALLS:
+        if not c["user"].startswith("PHASE: script"):
+            continue
         cid = re.search(r"Chapters to write now: ([\w, ]+)", c["user"]).group(1)
         seen.setdefault(cid, set()).add("THE ENDING CARD (for" in c["user"])
     assert seen[ans] == {True} and seen[clo] == {True}
@@ -382,7 +402,7 @@ def test_the_routes_and_the_state_answer(client, tproj):
     card_act = next(x for x in st["next_actions"] if x["id"] == "ending_card.generate")
     assert st["ending_card"]["state"] == "current" and card_act["ready"] and not card_act["advances"]
     from bti.cli.render import card_line
-    assert card_line(st).startswith("ending card: current (1 question")
+    assert card_line(st).startswith("ending card: current (2 questions")
 
 
 def test_a_card_refused_does_not_advance_and_the_state_says_so(client, painted):
@@ -498,3 +518,150 @@ def test_unscoped_card_is_stale_and_can_be_made_again(painted):
     assert EC.current(painted, brief) is None and EJ.needs_making(painted)
     assert outline_job(painted).state == "done"
     assert EC.state_of(painted)["state"] == "current"
+
+
+def test_the_close_of_a_card_is_a_view_of_the_whole_picture_and_a_last_look(painted):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    r = EC.parse_card(card_answer(painted), ids)
+    q = r.card["questions"][0]
+    assert q["close_view"]["text"] and q["close_view"]["paragraphs"] and q["close_look"] == "the two of them standing together"
+    assert "close_thing" not in q and "close_paragraphs" not in q                       # new cards never carry the old fields
+    assert r.card["book_answers"][0]["last_thought"] and r.card["book_answers"][0]["paragraphs"]
+    assert not {w["code"] for w in r.warnings} & {"card_close_no_view", "card_close_look_missing", "card_no_book_answers"}
+    bad = EC.parse_card(card_answer(painted, close_view={"text": "v", "paragraphs": ["PAY-77"]}), ids)
+    assert bad.card is None and any("PAY-77" in p and "question 1 close view" in p for p in bad.problems)   # its ids are cited like the view's
+    doc = json.loads(card_answer(painted, close_view=None, close_look=""))
+    doc["book_answers"] = []
+    kept = EC.parse_card(json.dumps(doc), ids)
+    assert kept.card is not None and kept.card["questions"][0]["close_view"] is None    # kept with warnings, never refused
+    msgs = {w["code"]: w["message"] for w in kept.warnings}
+    assert msgs["card_close_no_view"] == "The ending of question 1 has no view for the close. End on what the work comes to if the sources support it."
+    assert msgs["card_close_look_missing"] == "The ending of question 1 does not say what the picture holds during the close."
+    assert msgs["card_no_book_answers"] == "The card does not say where each book answers its question."
+    del doc["book_answers"]
+    assert "card_no_book_answers" in {w["code"] for w in EC.parse_card(json.dumps(doc), ids).warnings}
+
+
+def test_the_close_line_the_prompts_get_with_and_without_a_view():
+    q = {"question": "Who?", "kind": "who", "answer_thing": "the mirror", "view": None, "needs": [], "ending": "e", "close_subject": "the couple",
+         "close_view": {"text": "The room keeps a promise.", "paragraphs": ["PAY-02"]}, "close_look": "the two of them standing together"}
+    lines = EC._entry_lines(q, "Question")
+    assert ("- The close: the picture holds the couple as a whole (the two of them standing together); the words turn back and say what the work comes to, never what is seen. The last sentence of the video is this view: "
+            "The room keeps a promise. (PAY-02)") in lines
+    q["close_view"] = None
+    no_view = "The sources give no closing view. End on what the work comes to if the sources support it."
+    assert f"- The close: the picture holds the couple as a whole (the two of them standing together); the words turn back and say what the work comes to, never what is seen. {no_view}" in EC._entry_lines(q, "Question")
+    q["close_look"] = ""
+    assert f"- The close: the picture holds the couple as a whole; the words turn back and say what the work comes to, never what is seen. {no_view}" in EC._entry_lines(q, "Question")
+    old = {"question": "Who?", "close_subject": "the couple", "close_thing": "their hands", "close_paragraphs": ["PAY-02"], "ending": "e"}    # a stored older card
+    assert f"- The close: the picture holds the couple as a whole; the words turn back and say what the work comes to, never what is seen. {no_view}" in EC._entry_lines(old, "Question")
+
+
+def test_a_card_made_before_the_close_view_is_stale_and_made_again(painted):
+    brief = build_brief(painted)
+    old_sha = hashlib.sha1(("scoped ending card\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    assert EC.brief_sha(brief) != old_sha
+    card = json.loads(card_answer(painted))
+    for q in card["questions"]:
+        q.pop("close_view"), q.pop("close_look")
+        q.update(close_thing="their joined hands", close_paragraphs=["PAY-01"])
+    EC.store(KEY, old_sha, card, painted, model="mock", agent=None, warnings=[])
+    st = EC.state_of(painted)
+    assert st["state"] == "stale" and st["questions"]                                       # an older card is read without a crash
+    assert EC.render_for_outline(card) and EC.current(painted, brief) is None and EJ.needs_making(painted)
+
+
+def test_material_keeps_only_known_paragraphs_and_is_only_for_the_outline(painted):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    known = sorted(ids)[:2]
+    parsed = EC.parse_card(card_answer(painted, material=[known[0], "PAY-99", known[1]]), ids)
+    assert parsed.card["questions"][0]["material"] == known
+    line = "- The paragraphs that help to answer it: " + ", ".join(known)
+    assert line in EC.render_for_outline(parsed.card)
+    assert line not in EC.render_for_narration(parsed.card, "", "c05", "c06")
+
+
+def test_card_keeps_first_sight_and_opening_in_both_prompts(painted):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    data = json.loads(card_answer(painted, first_sight=" Two people stand in a room. ",
+                                 opening={"kind": "clash", "fact": " The dates do not fit. ", "paragraphs": ["[PAY-01]"]}))
+    data["questions"][1].update(first_sight="The room looks quiet.", opening={"kind": "none", "fact": "", "paragraphs": []})
+    result = EC.parse_card(json.dumps(data), ids)
+    assert not result.problems and not result.warnings
+    q = result.card["questions"][0]
+    assert q["first_sight"] == "Two people stand in a room."
+    assert q["opening"] == {"kind": "clash", "fact": "The dates do not fit.", "paragraphs": ["PAY-01"]}
+    opening_lines = ["- What a viewer sees at first: Two people stand in a room.",
+                     "- The fact that opens the video (clash): The dates do not fit. (PAY-01)"]
+    assert EC._entry_lines(q, "Question")[1:3] == opening_lines
+    for prompt in (EC.render_for_outline(result.card),
+                   EC.render_for_narration(result.card, q["question"], "c05", "c06")):
+        assert all(line in prompt for line in opening_lines)
+    assert "- The fact that opens the video: none in the sources; the cold open has no turn" in EC.render_for_outline(result.card)
+
+
+@pytest.mark.parametrize(("change", "code"), [
+    ({"first_sight": "  "}, "card_first_sight_missing"),
+    ({"opening": {"kind": "odd", "fact": "The dates differ.", "paragraphs": ["PAY-01"]}}, "card_opening_kind_unknown"),
+    ({"opening": {"kind": "none", "fact": "The dates differ.", "paragraphs": []}}, "card_opening_none_has_fact"),
+    ({"opening": {"kind": "clash", "fact": "", "paragraphs": ["PAY-01"]}}, "card_opening_missing_evidence"),
+    ({"opening": {"kind": "hidden", "fact": "The glass is convex.", "paragraphs": []}}, "card_opening_missing_evidence"),
+    ({"opening": {"kind": "unknown", "fact": "No record gives a name.", "paragraphs": ["PAY-99"]}}, "card_opening_unknown_paragraph"),
+    ({"answer_thing": "the mirror", "opening": {"kind": "hidden", "fact": "A Mirror!", "paragraphs": ["PAY-01"]}}, "card_opening_is_answer"),
+])
+def test_card_opening_problems_are_warnings(painted, change, code):
+    ids = set(build_brief(painted)["paragraph_ids"])
+    data = json.loads(card_answer(painted, first_sight="Two people stand in a room.",
+                                 opening={"kind": "none", "fact": "", "paragraphs": []}))
+    data["questions"][0].update(change)
+    result = EC.parse_card(json.dumps(data), ids)
+    assert result.card and not result.problems
+    assert any(w["code"] == code and w["question"] == 1 for w in result.warnings)
+    if code == "card_opening_unknown_paragraph":
+        assert result.card["questions"][0]["opening"]["paragraphs"] == []
+
+
+def test_older_card_without_openings_is_readable_and_stale(painted):
+    brief = build_brief(painted)
+    old_sha = hashlib.sha1(("ending card: two questions with material\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    card = json.loads(card_answer(painted))
+    for q in card["questions"]:
+        q.pop("first_sight", None)
+        q.pop("opening", None)
+    EC.store(KEY, old_sha, card, painted, model="mock", agent=None, warnings=[])
+    assert EC.brief_sha(brief) != old_sha
+    assert EC.state_of(painted)["state"] == "stale" and EC.current(painted, brief) is None and EJ.needs_making(painted)
+    q = card["questions"][0]
+    assert EC._entry_lines(q, "Question")[1].startswith("- The thing kept for the answer:")
+    assert q["question"] in EC.render_for_outline(card)
+    assert q["question"] in EC.render_for_narration(card, q["question"], "c05", "c06")
+
+
+def test_three_question_card_without_material_is_readable_but_replaced(painted):
+    brief = build_brief(painted)
+    old_sha = hashlib.sha1(("ending card: close view\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    card = json.loads(card_answer(painted))
+    card["questions"].append(dict(card["questions"][0]))
+    for q in card["questions"]:
+        q.pop("material", None)
+    EC.store(KEY, old_sha, card, painted, model="mock", agent=None, warnings=[])
+    assert EC.lookup(KEY, old_sha, painted)["card"] == card
+    assert EC.state_of(painted)["state"] == "stale"
+    assert EC.current(painted, brief) is None
+    assert "Question 3" in EC.render_for_outline(card)
+    j = outline_job(painted)
+    assert j.state == "done", j.error
+    assert len(EC.current(painted, brief)["questions"]) == 2
+
+
+def test_match_entry_normalizes_possessives_and_curly_apostrophes():
+    card = {
+        "questions": [
+            {"question": "Why does Belshazzar’s hand freeze before Rembrandt’s wall?"},
+            {"question": "Who commissioned the banquet table?"},
+        ]
+    }
+    entry, score = EC.match_entry(card, "Why does Belshazzar's hand freeze before Rembrandt's wall?")
+    assert entry is card["questions"][0] and score == 1.0
+    entry2, score2 = EC.match_entry(card, "Why does Belshazzar freeze before Rembrandt on this wall?")
+    assert entry2 is card["questions"][0] and score2 >= 0.75

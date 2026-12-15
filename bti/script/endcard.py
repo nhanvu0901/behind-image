@@ -1,5 +1,5 @@
 """The ending card of a painting (worker endcard; owner decision 2026-12-03): for each question a video can ask of the painting, the plan of its
-ending, made from the books by a model BEFORE the outline (prompts/ending_card.md), then given to the outline and to the two last chapters of the
+ending, made from the books by a model BEFORE the outline (prompts/ending_card.md), then given to the outline and to the answer and closing chapters of the
 narration (the answer and the close). This module holds the parts that call no model: where a card is kept, which card is current, the prompt,
 the reading and checking of the model's JSON, the blocks the prompts receive, and the two checks of the close. The job that calls the model is
 `endcard_job.py`.
@@ -31,8 +31,10 @@ from pathlib import Path
 from typing import Any
 
 from .brief import PARA_ID_RE, render_brief
+from .limits import ENDING_MAX_WORDS, ENDING_MIN_WORDS
 from .stats import count_words
 from .store import DocumentCorrupt, now_iso, read_object, write_json_atomic
+from .. import textfold
 
 SCHEMA = "bti.ending_card/1"
 ROLE = "ending_card"                  # the agent role, and the step of config/agent_choices.json (default agent: Sonnet 5.5 High)
@@ -41,9 +43,9 @@ ENV_DIR = "BTI_ENDING_CARDS_DIR"
 KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
 KEEP_CARDS = 4
 KEEP_FAILURES = 4
-QUESTIONS = (1, 3)                    # how many questions a card has
-ENDING_WORDS = (70, 100)              # the model ending of each question
+QUESTIONS = (1, 2)                    # how many questions a card has
 KINDS = ("either_or", "why", "what", "who")
+OPENING_KINDS = ("clash", "hidden", "consequence", "unknown", "none")
 ANSWER_KEPT = 20000                   # characters of a refused answer kept in the failure record (for the owner to read)
 
 
@@ -72,8 +74,9 @@ def card_path(key: str, pdir: Path) -> Path:
 
 
 def brief_sha(brief: dict) -> str:
-    """Hash the source text and card format, so older unscoped entries stay readable but stale."""
-    return hashlib.sha1(("scoped ending card\n" + render_brief(brief)).encode("utf-8")).hexdigest()
+    """Hash the source text and card format. Cards from older formats stay readable but stale."""
+    return hashlib.sha1(("ending card: two questions with material and an opening\n"
+                         + render_brief(brief, include_bio=False)).encode("utf-8")).hexdigest()
 
 
 _LOCKS: dict[str, threading.Lock] = {}
@@ -171,7 +174,7 @@ def state_of(pdir: Path, brief: dict | None = None) -> dict | None:
     """What the state answer, `bti status` and the page say about the card; None for a project without a library painting.
         {state: current | stale | failed | none, key, brief_sha, made_at, model, agent, questions: [text], do_not_use: n, warnings,
          failure: {at, kind, error} | null, problem: sentence | null}
-    `stale`: the painting has a card, made from other sources than the project's now. `failed`: no card of these sources, and the last try was refused."""
+    `stale`: the painting has a card for other sources or an older format. `failed`: no current card and the last try was refused."""
     key = artwork_key(pdir)
     if not key:
         return None
@@ -190,9 +193,9 @@ def state_of(pdir: Path, brief: dict | None = None) -> dict | None:
 
 # ----------------------------------------------------------------------------------------------------------------------- the prompt
 def build_prompt(brief: dict, root: Path | None = None) -> str:
-    """prompts/ending_card.md with {{BRIEF}} filled by the SAME source block as the outline's (so the paragraph ids are the outline's)."""
+    """Fill the ending card prompt with the brief's book sources."""
     from .prompting import _fill, _read
-    text = _fill(_read("ending_card.md", root), {"BRIEF": render_brief(brief)})
+    text = _fill(_read("ending_card.md", root), {"BRIEF": render_brief(brief, include_bio=False)})
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
@@ -238,9 +241,11 @@ def _str(v: Any) -> str:
 
 
 def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
-    """Read and check the model's JSON. Refused (problems): not one JSON object, no 1 to 3 questions, a question without its text or its model
-    ending, an ending outside 70 to 100 words, a paragraph id that is not in the brief. Kept with a warning: a kind outside the four, a missing
-    book list, an ending whose last sentence is not about the subject of its question (the model's own `same_subject` says no)."""
+    """Read and check the model's JSON. Refused (problems): not one JSON object, an invalid question count, a question without its text or its model
+    ending, an ending outside the shared ending range, an ending citation that is not in the brief. Kept with a warning: a kind outside the four, a missing
+    book list or list of where the books answer, an ending whose last sentence is not about the subject of its question (the model's own
+    `same_subject` says no), a question with no view of the whole picture for the close (`close_view`) or no last look (`close_look`),
+    and missing or inconsistent opening material."""
     out = CardResult()
     d = _json_object(text)
     if d is None:
@@ -272,17 +277,54 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
             out.problems.append(f"{w} has no `ending`")
         else:
             words = count_words(ending)
-            if not ENDING_WORDS[0] <= words <= ENDING_WORDS[1]:
-                out.problems.append(f"the ending of {w} has {words} words; write {ENDING_WORDS[0]} to {ENDING_WORDS[1]}")
+            if not ENDING_MIN_WORDS <= words <= ENDING_MAX_WORDS:
+                out.problems.append(f"the ending of {w} has {words} words; write {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS}")
             if PARA_ID_RE.search(ending) or "[" in ending:
                 out.warnings.append({"code": "card_ending_has_ids", "question": n, "message": f"The model ending of {w} contains paragraph ids or brackets; it is text for the ear."})
         kind = _str(q.get("kind"))
         if kind not in KINDS:
             out.warnings.append({"code": "card_kind_unknown", "question": n, "message": f"The kind of {w} is {kind!r}, not one of {', '.join(KINDS)}."})
+        first_sight = _str(q.get("first_sight"))
+        if not first_sight:
+            out.warnings.append({"code": "card_first_sight_missing", "question": n,
+                                 "message": f"{w} does not say what a viewer sees at first."})
+        opening = q.get("opening") if isinstance(q.get("opening"), dict) else {}
+        opening_kind = _str(opening.get("kind"))
+        opening_fact = _str(opening.get("fact"))
+        opening_ids = _ids(opening.get("paragraphs"))
+        if opening_kind not in OPENING_KINDS:
+            out.warnings.append({"code": "card_opening_kind_unknown", "question": n,
+                                 "message": f"The opening kind of {w} is {opening_kind!r}; use one of {', '.join(OPENING_KINDS)}."})
+        elif opening_kind == "none":
+            if opening_fact:
+                out.warnings.append({"code": "card_opening_none_has_fact", "question": n,
+                                     "message": f"The opening of {w} says there is no turn but gives a fact."})
+        elif not opening_fact or not opening_ids:
+            out.warnings.append({"code": "card_opening_missing_evidence", "question": n,
+                                 "message": f"The opening of {w} needs both a fact and its source paragraphs."})
+        unknown_ids = sorted(set(opening_ids) - paragraph_ids)
+        if unknown_ids:
+            out.warnings.append({"code": "card_opening_unknown_paragraph", "question": n, "paragraphs": unknown_ids,
+                                 "message": f"The opening of {w} cites paragraphs not in the brief: {', '.join(unknown_ids)}."})
+        answer_thing = _str(q.get("answer_thing"))
+        opening_words = _words(opening_fact)
+        if opening_words and opening_words == _words(answer_thing):
+            out.warnings.append({"code": "card_opening_is_answer", "question": n,
+                                 "message": f"The opening of {w} gives away the thing kept for the answer."})
         view = q.get("view")
         view_out = None
         if isinstance(view, dict) and _str(view.get("text")):
             view_out = {"text": _str(view.get("text")), "paragraphs": cite(w + " view", view.get("paragraphs"))}
+        close_view = q.get("close_view")
+        close_view_out = None
+        if isinstance(close_view, dict) and _str(close_view.get("text")):
+            close_view_out = {"text": _str(close_view.get("text")), "paragraphs": cite(w + " close view", close_view.get("paragraphs"))}
+        else:
+            out.warnings.append({"code": "card_close_no_view", "question": n,
+                                 "message": f"The ending of {w} has no view for the close. End on what the work comes to if the sources support it."})
+        close_look = _str(q.get("close_look"))
+        if not close_look:
+            out.warnings.append({"code": "card_close_look_missing", "question": n, "message": f"The ending of {w} does not say what the picture holds during the close."})
         needs = []
         for k, nd in enumerate(q.get("needs") or [] if isinstance(q.get("needs"), list) else []):
             if isinstance(nd, dict) and _str(nd.get("fact")):
@@ -294,10 +336,14 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
                                  "message": f"The model says the last sentence of the ending of {w} is not about the subject of its question: {same}"})
         follows = _str(q.get("follows"))
         mention(f"{w} follows", follows)
-        questions.append({"question": text_q, "kind": kind, "answer_thing": _str(q.get("answer_thing")),
+        questions.append({"question": text_q, "kind": kind, "first_sight": first_sight,
+                          "opening": {"kind": opening_kind, "fact": opening_fact,
+                                      "paragraphs": [pid for pid in opening_ids if pid in paragraph_ids]},
+                          "answer_thing": answer_thing,
+                          "material": [pid for pid in _ids(q.get("material")) if pid in paragraph_ids],
                           "answer_paragraphs": cite(w + " answer", q.get("answer_paragraphs")), "view": view_out,
-                          "close_subject": _str(q.get("close_subject")), "close_thing": _str(q.get("close_thing")),
-                          "close_paragraphs": cite(w + " close", q.get("close_paragraphs")), "needs": needs, "ending": ending,
+                          "close_subject": _str(q.get("close_subject")), "close_view": close_view_out, "close_look": close_look,
+                          "needs": needs, "ending": ending,
                           "follows": follows, "same_subject": same})
     dnu = []
     raw_dnu = d.get("do_not_use")
@@ -323,9 +369,12 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
     for k, x in enumerate(d.get("book_answers") or [] if isinstance(d.get("book_answers"), list) else []):
         if isinstance(x, dict):
             answers.append({"source": _str(x.get("source")), "question": _str(x.get("question")),
-                            "paragraphs": cite(f"book_answers {k + 1}", x.get("paragraphs")), "open": x.get("open") is True})
+                            "paragraphs": cite(f"book_answers {k + 1}", x.get("paragraphs")), "open": x.get("open") is True,
+                            "last_thought": _str(x.get("last_thought"))})
     if not endings:
         out.warnings.append({"code": "card_no_book_endings", "message": "The card does not say where each book ends."})
+    if not answers:
+        out.warnings.append({"code": "card_no_book_answers", "message": "The card does not say where each book answers its question."})
     bad = sorted({x for _, x in cited if x not in paragraph_ids})
     if bad:
         where = sorted({w for w, x in cited if x in bad})
@@ -351,12 +400,36 @@ def _ids_text(ids: list[str]) -> str:
     return f" ({', '.join(ids)})" if ids else ""
 
 
-def _entry_lines(q: dict, head: str) -> list[str]:
+def _close_line(q: dict) -> str:
+    """The close of an entry: the view of the whole picture that is the last sentence of the video, over the last look (an older card, made
+    before `close_view`, reads as a card without one). The parenthesis of the last look is left out when the card gives none."""
+    subject, look = q.get("close_subject") or "-", _str(q.get("close_look"))
+    seen = f" ({look})" if look else ""
+    cv = q.get("close_view") if isinstance(q.get("close_view"), dict) else {}
+    text = _str(cv.get("text"))
+    line = f"- The close: the picture holds {subject} as a whole{seen}; the words turn back and say what the work comes to, never what is seen."
+    if text:
+        ids = _ids_text(cv.get("paragraphs") or [])
+        return f"{line} The last sentence of the video is this view: {text}{ids}"
+    return f"{line} The sources give no closing view. End on what the work comes to if the sources support it."
+
+
+def _entry_lines(q: dict, head: str, *, include_material: bool = False) -> list[str]:
     view = q.get("view") or None
-    L = [f"{head} ({q.get('kind') or 'question'}): {q.get('question')}",
-         f"- The thing kept for the answer: {q.get('answer_thing') or '-'}{_ids_text(q.get('answer_paragraphs') or [])}",
+    L = [f"{head} ({q.get('kind') or 'question'}): {q.get('question')}"]
+    if first_sight := _str(q.get("first_sight")):
+        L.append(f"- What a viewer sees at first: {first_sight}")
+    opening = q.get("opening") if isinstance(q.get("opening"), dict) else {}
+    kind, fact = _str(opening.get("kind")), _str(opening.get("fact"))
+    if kind == "none":
+        L.append("- The fact that opens the video: none in the sources; the cold open has no turn")
+    elif kind in OPENING_KINDS and fact:
+        L.append(f"- The fact that opens the video ({kind}): {fact}{_ids_text(_ids(opening.get('paragraphs')))}")
+    if include_material and (material := _ids(q.get("material"))):
+        L.append("- The paragraphs that help to answer it: " + ", ".join(material))
+    L += [f"- The thing kept for the answer: {q.get('answer_thing') or '-'}{_ids_text(q.get('answer_paragraphs') or [])}",
          f"- The view on the answer: {view['text']}{_ids_text(view.get('paragraphs') or [])}" if view else "- The view on the answer: none in the sources",
-         f"- The close returns to: {q.get('close_subject') or '-'}; the thing for the close: {q.get('close_thing') or '-'}{_ids_text(q.get('close_paragraphs') or [])}"]
+         _close_line(q)]
     if q.get("needs"):
         L.append("- The facts this ending needs (told in the chapters before it):")
         L += [f"  - {n['fact']}{_ids_text(n.get('paragraphs') or [])}" for n in q["needs"]]
@@ -379,11 +452,11 @@ def _dnu_lines(card: dict) -> list[str]:
 
 
 def render_for_outline(card: dict) -> str:
-    """The ENDING CARD block the outline prompt gets after the sources (plain text: per question, the answer thing, the view, the close
-    subject and thing, the needs and the model ending; then the do-not-use list)."""
+    """The ENDING CARD block the outline prompt gets after the sources (plain text: per question, the opening, the answer thing, the view, the close
+    (its view of the whole picture and the last look), the needs and the model ending; then the do-not-use list)."""
     L = ["ENDING CARD (made from these books for this painting before this outline; see \"The ending card\" in THE JOB)"]
     for n, q in enumerate(card.get("questions") or [], 1):
-        L += [""] + _entry_lines(q, f"Question {n}")
+        L += [""] + _entry_lines(q, f"Question {n}", include_material=True)
     L += [""] + _dnu_lines(card)
     return "\n".join(L)
 
@@ -394,7 +467,7 @@ _STOP = set("a an the of in on at to for by with and or but is are was were be b
 
 
 def _words(s: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9']+", (s or "").lower()) if w not in _STOP and len(w) > 2}
+    return {w for w in textfold.words_no_possessive(s) if w not in _STOP and len(w) > 2}
 
 
 def match_entry(card: dict | None, thesis: str) -> tuple[dict | None, float]:
@@ -487,6 +560,6 @@ def narration_issues(n, o, card: dict | None) -> list[dict]:
             if f and f.sources and all(p in dnu for p in f.sources):
                 why = "; ".join(f"{p}: {dnu[p]}" for p in f.sources if dnu[p]) or "listed by the ending card"
                 out.append(_issue("close_on_do_not_use", f"{ch.id}/{b.id}: the close rests on fact {fid}, whose only sources ({', '.join(f.sources)}) the ending card lists as not "
-                                  f"to be used ({why}). Rewrite the close as one last look at the subject of the video's question, resting on a thing or a view that does not come "
+                                  f"to be used ({why}). Rewrite the close by its rules (the turn back, what the work comes to, the view), resting on a thing or a view that does not come "
                                   "from those paragraphs.", chapter=ch.id, beat=b.id, fact=fid, paragraphs=list(f.sources)))
     return out

@@ -792,8 +792,8 @@ const rowsApi = {
   whyMissing: (beatId) => auto?.whyMissing?.(beatId) || '',
   thumb: (a, region, box) => thumb(a, region, box),
   videoUrl: (a) => api.fileUrl(S.pid, a.file),
-  setCaption: (key, value) => serverOp(async () => {
-    await api.post(`${P()}/ops`, { base_rev: R, actor: 'human', ops: [captionEditOp(key, value)] });
+  setCaption: (key, title, by) => serverOp(async () => {
+    await api.post(`${P()}/ops`, { base_rev: R, actor: 'human', ops: [captionEditOp(key, title, by)] });
     return api.get(P());
   }),
   isDirty: () => dirty, busy: () => dirty || Q.busy === true,

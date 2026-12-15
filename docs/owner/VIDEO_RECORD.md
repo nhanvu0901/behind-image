@@ -93,13 +93,253 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   choose the classical", 11-26); placed consistently by the pipeline, not by hand in an editor.
 - Nothing that looks like an AI slide: no card-like title layouts; motion with a meaning (11-18, 11-26).
 
+**The narration's line** (added 2026-12-04)
+- On point, straight and logical comes before covering every detail: the 12-03 night video, which cut details, "is
+  actually pretty good. Because it's on point, It has straightforward narration. Logic" (12-04). Earlier the owner had
+  missed its details (the orange, the chandelier, the gargoyle, the sculpture, 12-03); how the two go together is the
+  open design question of 12-04.
+- A word must be heard as written: "under a wide hat" was heard as "white hat" over a black hat (12-04).
+- No circle on a hand while the people are presented in the opening ("why circle the hand", 12-04).
+
 **How the work is done**
+- Once and for all (12-04): find every error from the record already held and fix them together, with no overlap
+  between the prompts, the pipeline and the rules, instead of one complaint at a time.
 - Permanent fixes in the pipeline, never a hand edit of one video ("never sua tay everything need permanent", 11-22).
 - General rules, not rules fitted to one painting ("I don't want it to be overfit", 11-22).
 - A change re-renders only the scenes it touches (11-21).
 - Report first; code only with their yes (11-21).
 
 ## 2. Renders
+
+### 2026-12-04 (afternoon): Arnolfini, the line of the narration, the details back, all Opus 5.5 High
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (9:46, 80 shots). The 12-03 late night video was kept as
+  `eyck-the-arnolfini-portrait (03-12 late night).mp4`. Code `b1064af` (trial-line merged as `9109c45`: fact marks, two-question card,
+  the first-time reader, asides at most a third, details with a meaning always told, marks only where needed; then the fixes of the
+  run below). Owner: "yes deploy then gen me the first video with these new fix all with opus high in the step", "fix it I need it
+  run end to end", and the standing rule "from now on when error not related to the writting and logic of the pipeline then auto fix
+  it using codex".
+- Every step Opus 5.5 High, the ending card too (was Sonnet). Card Q1 "a wedding picture, or a portrait of a wife who was already
+  dead?"; Q2 "why so many costly things, yet nothing lordly?". Outline: the first one stopped on `disputed_no_conflict` (f15, the
+  1934 marriage-record idea) and was written again; 8 chapters, 68 facts. Narration 1,569 words (`Claude Render/arnolfini-2026-12-04/`),
+  the reader rewrote c03 to c05, final reader follows yes, asides 29%. Title "A Bride or a Wife Already Dead?".
+- Stops on the way, each fixed by Codex and deployed with the owner's "yes deploy": the run did not rewrite a narration made for an
+  older outline (`20ffddd`); `ground_told_again` stopped a short planned return of "no recorded children" at the turn (`7dbb421`);
+  the composer crashed on a pair with a wanted picture (`b1064af`).
+- Scorecard 14 of 18. Off target: one mark 32% of the frame; one borrowed picture without a name (the Rogier van der Weyden
+  Annunciation at 5:51); 2 lines name a thing not shown; 6 near-same neighbouring views. Review leftovers after two rounds, accepted by
+  the automatic run (the leftovers gate is allowed): m42 4:11 beads, m61 5:57 carved saint, m72 7:02 inside the mirror, m74 7:13 the
+  figure in blue: the camera drifts to the woman's face instead of arriving at the small thing (the same composer fault, given to
+  Codex as `facedrift`); m60 5:51 the Annunciation without its caption.
+- Re-renders the same evening, voice and narration kept, each after a Codex fix deployed on the owner's "yes deploy":
+  (1) `b09c299` (a push to a small region ends on it; head clearance only for the person the shot is about): the four drift
+  leftovers gone; 4 new leftovers (rug 3:20, caption over the rug in the Bellini 3:25, cherry tree a dot 3:59, Annunciation without
+  caption 5:51); kept as `eyck-the-arnolfini-portrait (04-12 drift fix).mp4` (the first one as `(04-12 afternoon)`).
+  (2) `58ae4e0` (borrowed pictures always named and fitted above their caption; small things framed close with their pointer):
+  **current file** `eyck-the-arnolfini-portrait.mp4` (9:46, 79 shots), scorecard 15 of 18, one leftover: m42 4:11 the beads, a HOLD
+  on a small region without a pointer still drifts to her face; and the spotlight on `RUG` at 3:21 is as tall as the frame. Both
+  given to Codex as `holdframe`.
+  (3) `17bf125` (one framing rule for every region view: small regions whole and centred, regions taller than the frame fill it;
+  no mark that fills the frame): **current file** `eyck-the-arnolfini-portrait.mp4` (9:46, 79 shots, exported 18:48), the one
+  before kept as `(04-12 captions fix)`. Scorecard 16 of 18; NO review leftovers. Off target: 4 lines name a thing not shown,
+  7 near-same neighbouring views.
+- **Owner after watching (12-04 evening):** "06:04 to 06:12 the title is overlapse and the intro is weird where it get the idea
+  I will reveal why it weird but give me the logic first, miss some search image (example the dog) check why have less search
+  image than usual no code". **NOT GOOD:** the name card and the caption strip overlap on the two saints (6:04 to 6:14); the intro;
+  fewer searched pictures, the tomb dog missing.
+- What the check found (no code changed): (a) 6:04: the name card "SAINT MARGARET / watched over women in childbirth" and the
+  caption "SAINT MARGARET OF ANTIOCH" are both drawn and the caption lies over the card's second line; same for Saint Martha. It
+  comes from today's fix `58ae4e0` (the caption of the visual script is always drawn); before it a picture with a name card had no
+  caption. (b) The intro: the outline's hooks were the dress, the signature, the muddy overshoes; the cold open took the dress (f33)
+  and the overshoes (f16), both marked `other` (signs of the wedding reading). The new rule lets the two strange things be only
+  `step` or `other` facts, so the death date (1433 against 1434, `ground`) and the signature (`ground`) could not be used, the hand
+  was kept for the answer, and nothing in the opening points to death before the question asks about it. The sentence "Everything
+  else in this bright room stands neatly in its place, except that one dirty pair" has no fact behind it: it was invented in the
+  outline's PURPOSE to make the shoes odd and was spoken. (c) Pictures: the automatic run turns the web search off for the visual
+  plan and for the review's repairs (`bti/visual/job.py` `if by_run`, `bti/visual/review.py` "Automatic runs never spend on web
+  search"), though the owner's switch is on; earlier videos ran `visual.plan` by hand with the web on. Today: 3 pictures asked, 1
+  found, the search took 13 seconds. The tomb effigy WAS in the plan (pool picture `tomb_effigy_lady`, the one of the 12-03 video);
+  the viewer review said no dog can be seen on it, the repair replaced it with a new request, that search (no web) found nothing,
+  and the shot fell back to the dog in the painting. The effigy does have two small dogs at her feet.
+- **Owner's decisions on these (12-04 evening):** "muc 1 yes fix it, muc 3 auto run use web cost credit and yes if not found keep
+  the original muc 2 the shoes is not needed there and where zoom too munch to that things , we need to do the intro right concise
+  make the audience want to stay , no critical zoom like that deep think give me option first". **WANTS:** a card and a caption never
+  overlap; the automatic run searches the web on the owner's switch; a repair keeps the earlier picture when its new one is not found
+  (all three to Codex, task `webkeep`); the intro: no minor object such as the shoes, no extreme close-up, concise, makes the viewer
+  stay; options first.
+- Owner chose the cold open "name / first sight / one turn / question" with a ladder for the turn (clash, hidden, consequence,
+  unknown, none), picked by the ending card ("okay fix prompt only and write plan", then "code it"). Prompts `c9d9bd0`, code
+  `95b5b8e`, with `webkeep` `45a78e2`; deployed `3cf591c` on "yes deploy auto run". Next: Arnolfini again end to end (new card,
+  outline, narration, voice, pictures with the web search on).
+
+### 2026-12-03 (late night): Arnolfini, the close on the meaning of the whole picture, meanings kept, budget window
+The December 6 decision supersedes the visual ending rule below. The closing chapter holds one view of the video's subject.
+
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (11:32, exported 23:40; all 12 parts rendered).
+  Code `07014c0` (prompts `291ca96`: the last sentence of the video is the view kept for the close and the last view
+  is the whole painting; a named thing keeps the meaning the fact table gives it, seen and meaning as two facts;
+  budgets are a window of 20% under or over; the code for them: `fact_untold`, `view_unused` as a warning that is
+  repaired, `closing_last_not_view` stops the run, `last_moment_not_whole`, ending card with `close_view` and
+  `close_look`). Owner: "a yes , b yes c yes before code make sure no overlap on prompt and rules check that first",
+  then "auto yes deploy and re render video".
+- New ending card (Sonnet 5.5 High): answer thing the dog at Costanza's feet (tomb dogs, PAY-07); close view "a love
+  that transcends even death itself" (PAY-26); last look the couple hand in hand. Outline by Opus: refused twice at
+  the gate on `ground_fact_late` (a cold-open fact that returns only in chapter 8 of 11), passed on the third try.
+  Narration 1,831 words (`arnolfini-narration-2026-12-03-v3.txt`), read by me before the voice: the answer tells the
+  dog with the tomb meaning; the close is "The two of them stand side by side in their room, hand in hand, with the
+  little dog at her feet. This painting can be seen to hold a love that reaches beyond death itself."; the overshoes
+  sit in chapter 6 with their meaning; every chapter inside its window (83% to 113%).
+- Seen in the narration and left for the owner: the chair carving is told as "probably Saint Martha" (Payne says
+  "possibly", Hodge says St Margaret, patron of childbirth: a dispute settled silently and said surer than the book);
+  the two readings of the shoes are merged into one sentence.
+- Scorecard 13 of 18 rows met, 93 shots. Off target: 2 marks over 30% of the frame; 2 wanted pictures not found
+  (merchants trading at 2:21, ladies holding up gowns at 3:30); 2 near-same neighbouring views (5:17, 8:35); 4
+  pointers off their word; pointers asked and not drawn. Review leftover (Opus, two rounds): s_m077 at 8:36, a cut to
+  a view 84% the same as the one before it, then a push.
+- Frames: the answer shows the dog, then a medieval tomb effigy of a lady (captioned), then the dog close; the close
+  pulls back from the couple's hands and the dog to the whole painting, and the video ends on the whole painting.
+- Version B of the evening (Hydrogen viewer) was opened for the owner by mistake as "the latest" while this one was
+  still rendering; the owner: "I asked for the latest. Why Hydrogen where is opus?"
+- Found on the way, fixed with the owner's yes, not yet deployed (`c2ceda8`, `2280e5d`): the outline prompt now says a
+  cold-open fact's other mention comes in the ground or the first half; the outline job shows the model the gate's
+  errors once and lets it fix its outline. Owner: "use codex to fix code next time".
+- **Owner after watching (12-04, night):** "Why did the narration say 'white hat'? do the model viewer catch this
+  error"; "the intro not perfect why circle the hand". **WANTS:** "we have been doing this: fixing and pointing out
+  the error. Quite some time now ... You already have the data of the error so I want to do once and for all. Try to
+  find all the errors and fix all of them. Not overlap the prompt or the pipeline, the rules." **GOOD (looking back at
+  the 12-03 night video):** "The last time we had a video that actually cut some of the detail away, that version is
+  actually pretty good. Because it's on point, It has straightforward narration. Logic". The owner's own reading: "we
+  are gathering data from other books with a different point of view from a different author, a different way of
+  explaining the meaning in the painting. That's why the model is, right now, hard to write a straight concise
+  narration. Think deep, optimize our project. no code".
+- Found (no code, 12-04):
+  - *White hat.* The script says "wide hat" four times and never "white hat". The aligner's recogniser, run again on
+    the finished voice in two passes, hears "under a white hat" at 0:12 and "under the white hat" at 0:55 (the other
+    two places are heard right). No step keeps what the recogniser hears: the voice step stores one number (98.15% of
+    the words matched). The viewer review reads the script's words and looks at stills, so it cannot catch it.
+  - *The ring on the hands (0:15 to 0:18).* The plan asked for it (m002, `point` FINGERS_REST, "chỉ vào đôi bàn tay
+    khi được nhắc"), following two sentences of the plan instruction: "a thing named inside a view gets a pointer, not
+    a view of its own" (the calm cold open of 12-02) and "Give it whenever a sentence names one particular thing".
+    The guard against marks on people is a pattern on region names (`_mark_is_person`: hand, hands, face ... together
+    with man, woman ...), which FINGERS_REST and RAISED_HAND pass. The review has no code for a mark nobody needs.
+  - *All fifteen pointing marks looked at.* Five sit on hands (0:15 ring; 5:56 label "joined hands"; 10:13 dim on the
+    raised hand; 10:21 dim on the joined hands; 10:24 label "hands"). Labels in everyday words on things anyone sees
+    ("hands", "mirror", "chandelier", "headdress", "reflection"). At 6:08 the card SAINT MARTHA lies under the
+    painter's signature, which fills the view, while the carving stands unmarked at the right. At 7:00 a ring on a
+    cherry tree too small to see. At 0:26 the inscription is too small to read. Right: the ring on the lit candle,
+    the reading of the inscription at 8:07, the number 10 with the mirror lit, the labels Descent and Resurrection.
+  - *The narration's line.* 84 facts from 40 of the 45 source paragraphs (PAY 26/28, HOD 10/13, MAD 4/4), sorted by
+    place (what they wear 16 facts, the room 11, the window 7, the mirror 13, the making 6); what bears on the
+    question is scattered as "also stood for" notes, and a chapter on oil paint stands between the mirror and the
+    hands. The 12-03 night narration used 25 paragraphs (PAY 19, HOD 4, MAD 2: one author's argument, because the
+    ending card's ban had removed the others), and its last three chapters before the answer were all on the
+    question (the scenes on her side, the dog, the hand). The cold open's question carries its key fact in a clause
+    ("dead a year before its date").
+  - *Why the same kinds of fault return.* Of about ten owner complaints on the last five videos, the review and the
+    scorecard had flagged one. The voice rules grew from 1,757 words (11-26) to 5,305; the instructions on the
+    narration side from 4,200 to 9,800 words for a script of 1,800; about ten decisions are written in three to six
+    places each (when to point, a named thing's meaning, each point twice, the ending, the cold open, the views,
+    disputes: the outline says tell both sides, the voice rules say choose one).
+- **Owner, decisions (12-04) on the proposal** (A the line of the narration; B three final gates: ears, a cold
+  reader, eyes; C pointers and labels by need; D one home per decision and trials on text first; 5 no name for a
+  disputed thing that is off the question): "Try not to overfit this painting only B dont need Tai C agree D yes 5
+  recommend, but before do anything tell me how you make the A now easy to understand short important ... how we
+  have the question ? the model still have to extract question from data of the book which can have more than once
+  right check other book 10 of them random". Read as: no ears gate; C, D and 5 agreed; A to be explained first.
+- Checked for that (12-04): ten library entries drawn at random (seed 20261204) and the whole library. Of 297
+  entries, 255 (86%) have one trusted book, 13 (4%, Arnolfini among them) two or more, 29 (10%) only the low-trust
+  book. In the ten: six books carry their own question and line (Hagen: St Nicholas of Bari, The Burial of Count
+  Orgaz, The Death of Procris; Brooke-Hitching: the kusozu, Typus Religionis, The Nightmare), three are lists of
+  annotated details with no question (Hodge: Guernica, Fêtes Vénitiennes, The King's Death), one has only the
+  low-trust book (The Large Bathers). One of the ten is an either-or like Arnolfini (Procris: a wedding panel or an
+  alchemist's picture); the others are a why or a what with one answer; every one allows more than one question.
+
+- **Owner (12-04, after the explanation of A):** "allow 2 question only , shorten the question will push the model to choose
+  the best ones increase the percentage of the more likely we want, Thử A trên chữ, chưa dựng video, spawn agent to test".
+- **Trial A on text (12-04 night, no video, nothing deployed).** Branch `trial-line` (prompts only): the ending card lists the
+  two best questions, the stronger puzzle first; the outline takes the first, marks every fact with what it does for the
+  question (ground, step, other, aside, background), plans the chapters as steps, and keeps asides and background to a fifth
+  of the words. Run with the app's own script jobs and models (Sonnet 5.5 High for the card, Opus 5.5 High for outline and
+  narration) on four paintings, current prompts against trial prompts; ten blind readings of the narration pairs.
+  - Words, current to trial: Arnolfini 1,807 to 1,073; Burial of Count Orgaz 2,048 to 1,503; Guernica 1,472 to 969; Typus
+    Religionis 1,016 to 783. Facts: 102 to 42, 63 to 42, 53 to 33, 36 to 30.
+  - Blind readers: the trial is "more on point" in 10 of 10, easier to follow in 9, the one they would rather watch in 8.
+    Words the answer does not need: Arnolfini about 60% to 24%, Orgaz 62% to 50%, Guernica 74% to 61%, Typus 36% to 30%.
+  - Found on the way: ranking the two questions by the amount of text put "why so many costly things" first for Arnolfini
+    (20 paragraphs against 12), so the rule became the stronger puzzle first. For a list book (Guernica) the first question
+    changes from run to run and the body stays mostly a tour of the figures. The current prompts make a tour by area for a
+    one-author essay too (Orgaz), so the fault is not special to Arnolfini.
+  - Left out by the trial for Arnolfini: the oranges, the shoes, the beads, the chandelier, the bench carvings.
+  - The run used up the Claude plan's session limit for about an hour (01:23 to 02:19).
+  - Outputs: Mac Desktop, folder "Claude Render/trial-A" (outlines, narrations, the readers' answers).
+
+- **Owner (12-04, after the trial's report):** "1 yes, 2 use 1/3, 3 spawn 1 agent to do that, fix prompt only then write plan for agent to do";
+  "and what about the fix above this A test"; "fix the prompt only then stop use codex and agy model to fix code".
+  Read as: build the line into the pipeline; asides and background up to a third of the words; one agent tries the question of
+  list books; the main agent changes the prompts only and writes the plans; Codex and agy write the code.
+- **Done for that (12-04, branch `trial-line`, prompts only, nothing deployed):** asides up to a third and never at the start or end
+  of a chapter; the turn of an either-or named; the card's question for a book that is a list of things; duplicated rules of the
+  narration merged to one home each; pointers and labels by the viewer's need; the review's `mark_unneeded`; a first-time reader
+  (`prompts/reader.md`). Two work plans for the code: script stage (Codex) and visual stage (agy). Code not started.
+
+- **Owner (12-04):** the details the line left out (oranges, chandelier) "were actually left by the painter to interpret some kind of
+  Meaning ... Yes I want it to come back." Prompt `13a7738`: a thing the books give a meaning is always told, on the line where the
+  meaning fits a reading, otherwise as an aside.
+- **Code of A, B (reader, eyes) and C (12-04, branch `trial-line`, not deployed):** Codex `gpt-6.2-sol` high (script stage: fact
+  marks, one third, outline and narration gates, two-question card with material, the first-time reader that rewrites up to three
+  chapters once) and agy Gemini 4 Hydrogen High (`mark_unneeded`, the person guard by geometry). Tests on the server snapshot:
+  script 495, visual 220, compose 111, auto 338, output 84 passed; page 498.
+- **Text trial with the real code (12-04):** Arnolfini 1,429 words, 66 facts, oranges, shoes, beads, chandelier, carvings back;
+  Guernica 1,152 words, question "why no warplanes". The reader rewrote three chapters in each. Blind comparison with the current
+  code: the new one is more on point, easier to follow and the one to watch in 4 of 4. Words beside the answer about 50% (Arnolfini)
+  and 45% (Guernica) against 61 to 75% now. Left: the reader also flags the close as "adds nothing" (noise); Guernica's soldier
+  chapter is still a tour stop after its rewrite. Files: Desktop "Claude Render/trial-A/ma-that".
+
+### 2026-12-03 (evening): Arnolfini, details back in the body, labels for named things, version A (Opus viewer)
+- **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 opus viewer).mp4` (10:46, exported 18:13); the
+  03:54 video kept as "(03-12 early)". Code `f9f07d2` (fixes5 merge `3664123`, plus `3fa1039` cold-open view measured
+  as the joined shot and `f9f07d2` KEY-01 `spoken_timing` registered). Narration of 14:33 (1,668 words, details back:
+  oranges, chandelier, carving, beads), ending card by Sonnet 5.5 High, every other step Opus 5.5 High.
+- **Owner before this render:** the 12-03 early video was easy to follow but missed details (orange, chandelier,
+  gargoyle, sculpture); two names in neighbouring sentences on one view get labels; no cap on length; do not open the
+  video on the Mac by itself.
+- **Owner asked for a second version:** same narration with the Orchestrator as the viewer (version B, see below).
+- Two stops on the way, both code faults fixed with the owner's yes: the visual plan could not pass
+  `opening_view_short` on a one-sentence cold-open line of 4.35 s that kept the view before it (the check measured the
+  moment, not the joined shot); the composer's joined KEY-01 carried `spoken_timing`, not in the technique registry,
+  so the storyboard was refused.
+- Frames: labels at the roundels drawn at their words (Flagellation, Crucifixion, Agony; Descent, Entombment,
+  Harrowing of Hell, Resurrection); one name card at a time in the opening; the map draws Bruges to Lucca. Review
+  leftovers (Opus): one, s_m060 at 5:51, "green dress" labelled but the red bed not, while the line names both;
+  picture not found: "Virgin Mary speculum sine macula" (m073). Seen: at about 6:00 the card SAINT MARTHA sits over a
+  view of Costanza's face while the label points at the carving. The close still rests on the overshoes and the dog.
+- **Owner after watching (12-03 evening):** "almost good", two critical problems. (1) The dog: "you just mentioned that
+  the dog is in her feet. That's it. What is the symbolic meaning of it? You forget it." (2) The ending: "at the end of
+  it you just add the shoes, dirty shoes, and the panel just zooms in on the shoes. It could have ended like when you
+  tell 'endless love' ... it doesn't emphasize the whole thing"; "I don't think it's the important part of the
+  painting. Why is it at the end?" **WANTS:** chapter budgets as a window ("20% less or extra is fine dont be too
+  strict").
+- Found (no code yet): the dog's meaning (f43, f44) was planned by the outline for c07 (160 words) and cut by the
+  writer under the budget ceiling (129 words on the roundels, 20 on the dog); `view_unused` is only info and the
+  repair pass never touched c07. The shoes: the close rule asks for a last sentence that is one image, not the
+  answer's thing; the ending card took Hodge's last paragraph (a list of symbols that ends on the shoes) as a book
+  ending "on a thing on the picture" and chose the overshoes as the close's thing; the outline then built chapter 9
+  to end on the mud; the plan pushed in on the shoes for the last sentence. Payne's own conclusion ends on "a love
+  that transcends even death itself".
+- Version B (Orchestrator Neon viewer on the same plan, `c40c3a8`, before the Opus repairs): stopped at the review,
+  Antigravity is signed out on the server ("Please sign in to view available models"); every Gemini agent unusable.
+  After the sign-in the account listed only Gemini 4 Hydrogen (the Orchestrators and 3.8 Flash were gone); the owner
+  chose "okay use Gemini 4 Hydrogen" (agent `hydrogen`, `127bec5`).
+- **Version B, Gemini 4 Hydrogen XHigh viewer:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (03-12 hydrogen
+  viewer).mp4` (10:46, exported 19:50; 5 parts rendered again, 6 reused). Same narration and the same plan `c40c3a8`;
+  review by Hydrogen (24 minutes, two rounds), then music and export by Opus; the review step set back to Opus after.
+  Scorecard 12 of 18 rows met, 94 shots; the six off target are the plan's, the same as version A (3 marks over 30% of
+  the frame, a borrowed-picture gap of 174 s at 6:30 to 9:24, the Virgin Mary picture not found at 7:09, 3 near-same
+  neighbouring views at 0:18, 1:18 and 5:38, 3 pointers off their word, 4 pointers not drawn).
+  The two viewers: Opus flagged 4 shots in round 1 (camera out and back at s_m014, the red bed at s_m060, the Anatolian
+  rug hidden at s_m088, the push and pull at the shoes at s_m102) and 2 in round 2; Hydrogen flagged 2 in round 1 (the
+  red bed, the ring of ten roundels dimmed but three at s_m075) and 2 in round 2 (the red bed, a near-same view at
+  s_m079). Both left the same one, s_m060 (the red bed not labelled while the line names it), which neither repair
+  fixed. Frames: the same ending on the overshoes and the dog (10:36 to 10:46), as the narration is the same.
 
 ### 2026-12-03 (night): Arnolfini, ending card, corrected book text, the calm camera
 - **File:** `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4` (10:27, exported 03:54); the 12-02 evening video
@@ -437,3 +677,177 @@ owner wants; it is updated whenever a comment adds to it or changes it. The owne
   places most of the time"; the title "A Prayer or a Shop Sign?" ("not intriguing"); after the second version: "01:19
   to 2:08 is still not image still unrelated".
 - **WANTS (owner):** "increase the speed to 20%"; search in three widening steps before falling back to the painting.
+
+## 2026-12-05 (00:35): Arnolfini, the new cold open, all Opus 5.5 High, automatic run end to end
+
+- Code `fc08c2e` (new cold open `3cf591c`, `webkeep`, pointer fix `b5cc212`). New ending card, outline, narration, title "Wedding
+  Day or a Wife Already Dead?", voice, visual plan, compose, review, music, export, all by `bti run`; one stop before the storyboard
+  gate on two pointer faults (fixed by Codex, deployed, recomposed). 9:28, 79 shots, scorecard 17 of 18 (off: 3 near-same
+  neighbouring views), no review leftovers. File `~/Desktop/Claude Render/eyck-the-arnolfini-portrait.mp4`.
+- Cold open (81 words): name and year; a rich merchant and a woman in green; "At first sight, it looks like a wedding"; turn
+  (clash): Costanza Trenta died in 1433, the year before the picture was finished; the either-or question. Views: whole painting,
+  the couple, back to the whole painting; no close view. The card's opening was `clash` (PAY-05, HOD-03, HOD-06).
+- Seen by me: the narration and the name card say "identified as his first wife" where the fact table says "most likely".
+- Web search was on: the visual plan asked for one new picture (Lucca, found on Commons, 0 web searches); the review used 2.
+- **NOT GOOD (owner, 2026-12-05):** "the titile card right in the first scene Jane van .... below 'who painted this ...' sound
+  stupid at least have basic info like dead born"; "the intro in 0:35 zoom in the dress rule for this one is that background show
+  the whole painting and the light is on main object".
+- **WANTS (owner):** a name card's second line gives basic information (born, died, ...), never what the voice has just said; the
+  channel-name card shows the whole painting behind it with the light on the main subject; "Take a deep look at the prom rules
+  pipeline. Point out all the stupid errors like this."
+
+## 2026-12-05 (10:29): Arnolfini, the same video with a new intro only
+
+- Owner: "The latest video render is so perfect so I only want to rerun the intro only. The rest of it, keep."
+- Code `116ac8f` (introfix `568893d`, editok, amfenc). `visual.edit` on m01 to m04 only, compose, the scoped review (only the
+  opening shots looked at; s_m61's old `camera_restless` carried over, the shot is unchanged), export. Only 4 shots differ from the
+  00:35 video: `s0000`, `s_m01`, `s_m03`, the channel card.
+- New: the title label stays readable to 4.8 s, then "JAN VAN EYCK / about 1390 to 1441, Burgundian court painter"; "COSTANZA
+  TRENTA / married 1426, died 1433, probably his first wife"; the channel card on the whole painting, the light resting on the couple.
+- First export with `h264_amf` (cqp 14/16): 751.8 s for 9 parts (the x264 export of 00:35 took 733.6 s): no gain in time, because
+  the parts render one at a time and drawing the frames is the slow part; 752 MB against 604 MB.
+- Files: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (05-12 new intro).mp4`; the 00:35 video kept as `(05-12 old intro)`.
+- Owner's comments: (to come)
+
+## 2026-12-06 (00:51): Arnolfini, full end-to-end run with the updated code (project `arnolfini-opus`)
+
+- Owner: "auto yes deploy make me 2 things first the last video with new intro and a full end to end video with the new updated
+  code". Code `00dfaed`: personpoint, amfenc, planrepair (repair turn + checkpoints), autotitle (M6), voiceown (G2), renderfast
+  (X1 + X2), gatecheck, editcheck, and the prompts of `3772770` (a disputed thing told as two possibilities, never as a second
+  name; examples no longer from the Arnolfini).
+- Narration: chapter c07 rewritten with the new prompt (owner chose it): "She is probably St Margaret, ... If she is St Martha
+  instead, the patron saint of housewives, ..." (before: "A second name for her is Saint Martha"). The first-time viewer step
+  also rewrote c03, c04, c05. Title written again by the run: "A Bride or a Wife Already Dead?".
+- Stops on the way, all code bugs fixed by Codex: (1) final check V9 m004 after the regions were tightened (twice, 38 min lost)
+  -> repair turn; in this run it repaired 1 issue in 52 s; (2) the pictures gate checked without the facts and sources (V7 on
+  the van Eyck years) -> one set of inputs for every check; (3) the review's edit added SAINT_BRUSH to two person casts, which made
+  m003's pointer at SIGNATURE count as pointing at a person, and the agent took it for an inherited error -> the message names the
+  change that caused it.
+- Voice of the changed chapters 25.6 min; visual plan 17.8 min; review 18 min; export 8.0 min for 11 parts (render 426 s, mux
+  42 s) of 11:00 of video (the 12-05 export: 751.8 s for 9:28).
+- One review leftover, accepted by the owner on the page: s_m078 `picture_mismatch`: at "She is probably St Margaret" the name
+  card ST MARGARET shows while the woman's face fills most of the frame and the carved saint is small, so a viewer can take the
+  woman for the saint. (CORRECTION 2026-12-06: I first reported s_m61 `camera_restless` at 6:42 to the owner; that item belongs
+  to arnolfini-v3, whose list sits in the shared `output/eyck-the-arnolfini-portrait/review_leftovers.md`. A project's own list
+  is in `GET /api/projects/<pid>/export`, `review_leftovers`.)
+- Seen by me: 11:00, 19,799 frames; chapter card "2. Signs of a Bride" off the faces; at about 9:50 the saint on the chair is
+  framed small with the woman's face cut at the right edge (the edit reported the zoom limit and the fixed strip place as
+  `cannot_fix`).
+- The shared output folder `output/eyck-the-arnolfini-portrait/` still holds the arnolfini-v3 video (it belongs to that project);
+  this video was taken from `projects/arnolfini-opus/export/arnolfini-opus.mp4`.
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (06-12 full run).mp4`.
+- **NOT GOOD (owner, 2026-12-06):** "the intro need fix it show the title of the painting then jump right to the painter name
+  when mention, kind of confusing"; "The single orange on the sill casts a shadow, and the window glass behind it holds its
+  reflection." "doesnt not tell anything or have any meaning it just show how detail patinging but not align with the rest of
+  entire narration check me why"; the close "Giovanni and Costanza stand together in the window light, his dark figure next to
+  her green one, their hands still joined." "sound dump just brief summerize where you get this ?"
+- Causes found (2026-12-06): the title label ("The Arnolfini Portrait / Jan van Eyck, 1434") is replaced at 4.5 s by the name
+  card "JAN VAN EYCK / about 1390 to 1441, court painter in Bruges" in the same place (`skills/visual_plan/PLAN.template.md`
+  point 3 asks for the painter's `intro` in the first sentence); the orange sentence is fact f30, an `aside` the outline took
+  from PAY-20's praise of the detailing and planned "in passing"; the close follows `prompts/rules_voice.md` "Before it, at most
+  one short sentence looks at the subject as a whole" and the outline's "One last look at Giovanni and Costanza together".
+
+## 2026-12-06 (12:01): Arnolfini, full run with the new intro (project arnolfini-opus)
+
+- What went in: the 00:51 render, with two scoped edits only: the opening (no painter name card under the title label; the painter is introduced at m005) and the saint moments m078 and m079 (the two saints' name cards removed). Code `82a4e74`. Export of the changed parts only; 11:00.
+- The first automatic run that did not stop at the leftovers gate. Review leftovers of this project: none.
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait (06-12 new intro).mp4`.
+- Not in this render (they need a new narration and visual plan): the three-move ending, the reading of the Latin inscription, labels on the mirror's roundels, the orange-shadow sentence.
+- Owner comments: (waiting)
+
+## 2026-12-06 (18:00): Chalk Cliffs on Rügen, full automatic run (project rugen)
+
+- What went in: code `82a4e74` to `d49ac4a` (three-move ending, mark_missing, region-name fix), all Opus 5.5 High, visual pipeline. 11:55. Title "Why Paint Seaside Walkers in Soon-Banned Clothes?".
+- The visual plan stopped twice on `picks_auto_limit` (region names in lower case looped the agent; fixed in `regname`), then ran through.
+- 4 of 28 outside lines have no picture of their own. Leftovers accepted by the run: 4:27 s_m30 picture_mismatch (modern fishing hut for an 1818 smoky cabin); 9:19 s_m70 mark_missing (the Arndt title page too small to read its translated title).
+- Thumbnails (text layouts split/headline/accent): headline "This hat was born in war".
+- File: `~/Desktop/Claude Render/friedrich-chalk-cliffs-on-rugen.mp4`.
+- Owner comments: "the intro raking light miss the title Rügen check why". Cause: a new visual project took the painting's title from the Commons file name (54 characters), which the channel beat then dropped silently. Fixed in `ede16f8` (title from the artwork record; long text is fitted, never dropped).
+- 19:41: exported again with code `ede16f8` (only the first minute rendered again, the review was not run again: the two leftovers above are still in the video). Opening label and channel beat now read "Chalk Cliffs on Rügen / Caspar David Friedrich, c. 1818". Thumbnails made again: five per video; the accent layout marks the key word by size only (owner's choice b).
+
+## 2026-12-07 (13:05): Belshazzar's Feast, full automatic run (project belshazzar)
+
+- What went in: code `1cdc1d3` (bridge, outro, B2 words, 8 s end-screen tail), `1edf549` (B2 word list), `8178252` (pointer framing); prompts `ad73cff` (Fable). Script Opus 5.5 High, review Gemini 4 Neon High (agy). 7:46.
+- Bridge: "Let's go back to Babylon, to the night of this feast." Outro (subscribe): "If you like looking at one painting this closely, and reading it the way its first viewers in Amsterdam did, please subscribe to the channel."
+- Narration approved by the coordinator at the owner's word ("a") with one warning: b0108 in c06 retells ground fact f07.
+- Storyboard stopped twice on pointers_asked_vs_drawn (TEKEL_COLUMN no_space, WRITING outside); fixed in code `8178252`, then exported.
+- Leftover accepted by the run: 7:10 s_m74 picture_mismatch (the camera starts too low as the narration speaks of the glowing writing; the writing is out of frame and the king's head is cut until mid-shot).
+- 13 pictures carry a size/licence flag. Thumbnails: split, headline, whole; detail (detail_crop_impossible) and accent (caption_no_quiet_slot) were not made.
+- File: `~/Desktop/Claude Render/rembrandt-belshazzar-s-feast/rembrandt-belshazzar-s-feast.mp4`.
+- Owner comments: (waiting)
+
+## 2026-12-07 (20:40): The Arnolfini Portrait, redo with the current pipeline (project arnolfini-opus)
+
+- What went in: code up to `fb25946` (calm music `11383cb`, repeat checks count tellings `fbbc196`, pointer start within tolerance `fb25946`); prompts `32b4d00` (B2 reader), `670e1f7` (music never rises), `59a56c1` (cold open's turn and the ground are one telling). Script Opus 5.5 Medium, review Gemini 4 Neon High. 11:22. Loudness -14.1 LUFS, LRA 3.3.
+- Bridge: "Come into their room, and stand close to the two of them." Outro (comment): "When you look at Giovanni's hand around hers, do you see a wedding or a goodbye? Tell me in the comments below."
+- Narration approved by the owner on the page with one warning: return_same_words b0606/b0645 ("died in 1433, and"). Reader: 10 hard words (frilled, bulges, dyers, clings, glimpses, disputed, dearest, prized, keeps watch over, mourning), 3 paragraphs not clear to the reader (13, 17, 37).
+- Storyboard stopped once on pointer_off_word (ring on WOMAN_SHOES 1.0 s before its word; composer allowed 1.0 s against the 0.8 s check); fixed in code `fb25946`, composed again, exported.
+- Music (all calm, every cue soft, no swell): Debussy "Des pas sur la neige" (ident and opening), Mozart Eine kleine Nachtmusik Romanze (strings), Grieg Holberg Suite Air (strings), Bach Cello Suite No. 1 Sarabande (ending).
+- Leftover accepted by the run: 8:28 s_m74 picture_mismatch (the narration names the small dog while the camera is still on the upper dress; the dog is out of frame).
+- 14 pictures carry a size/licence flag. All five thumbnails made. The painting's output folder belongs to arnolfini-v3; this record is the project's own.
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait.mp4`.
+- Owner comments: (waiting)
+
+## 2026-12-11 (night): The Garden of Earthly Delights, full automatic run (project garden)
+
+- Runner: Codex, Opus 5.5 Medium on every step. Exported, 9:09.
+- Leftover accepted by the run: 4:24 s_m43 (the man biting a berry).
+- File: `~/Desktop/Claude Render/bosch-the-garden-of-earthly-delights/bosch-the-garden-of-earthly-delights.mp4`.
+- Owner comments (2026-12-12):
+  - Good: "the content is good and the writing is good".
+  - Not good: the opening lists several things in the painting but only one gets a circle ("better if we can zoom in on that or maybe make a lot of circles"). Found: the whole triptych is held for 38 s; the visual script asked for one pointer only (EDEN_POOL_MONSTERS, 0:20).
+  - Not good: at 1:20 "only the paradise and the hell got the animation, the middle not, which is inconsistent". Found: the first visual script asked for a centre label ("The Garden"); the review flagged it `mark_unneeded` (it lay over the hell panel) and the edit removed it.
+  - Decision: no remake; "the type of content is too adult, not really YouTube-friendly"; the owner will reorganize the list of paintings to make.
+  - Wants (all videos): chapter titles "too vague, too raw", they should carry the chapter's meaning; the caption under a picture like the competitor's (their title card and its second line); short video clips as well as still pictures (the YouTube clip feature of `comic-book-pipeline`).
+
+## 2026-12-11 (23:04): The Arnolfini Portrait, v4 (project arnolfini-v4)
+
+- Runner: Codex gpt-6.1-terra following job 741ab01abe3342cb, Opus 5.5 Medium on every step. Exported (exit 0), 8:30, 38 lines. Title: "A Bride or a Wife Already Dead?"
+- Leftover accepted by the run: 7:56 m74/s_m73 (the ring on the dog is extra; the dog is already easy to see).
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait.mp4` (the earlier copy kept as `.old-20261211-2304`).
+- Owner comments (2026-12-12):
+  - Not good: "the part 2000 squirrel only show the picture of squirrel it seem out of context at least have the text 2000, 600 ... explain the fact or with animation". About 4:36-4:44 the screen shows a stock photo "RED SQUIRREL", no numbers; the narration's show field asked for the fur lining at the edge of the skirt.
+  - Not good: "arnolfini lost gargoyle and saint, check why". The saint lines (Saint Margaret / Saint Martha, c06) were in the 14:59 draft (41 lines) but not in the final 38; the gargoyle is in no draft found on the Mac. Cause still to find on the server.
+
+## 2026-12-12 (18:57 server time): The Arnolfini Portrait, v5 test run of fixes 1-8 (project arnolfini-v4, code f1b7ece)
+
+- Runner: Fable/Opus main agent, `bti run` (automatic, Opus 5.5 on every step), new outline, narration, voice, visual script, export. 8:35, 43 lines. Title unchanged: "A Bride or a Wife Already Dead?"
+- New in this render: chapter titles from the gain (WITNESSES IN THE MIRROR, HOLY GROUND, CHILDREN THAT NEVER CAME, DEATH ON HER SIDE, A DOG FROM A TOMB, A HUSBAND IN DARK); six LEFT OUT lines in the outline (bed, oranges, prayer beads, the lit candle, headdress, carpet); two-line italic captions under 8 borrowed pictures; no clip asked for.
+- The run stopped once before the storyboard gate (`pointers_asked_vs_drawn`: labels "Two visitors" m20 and "Van Eyck" m21 dropped, no space inside the mirror close-up; number on GREEN_DRESS m41 dropped); the owner chose "approve, then fix": approved by the agent, fix in worker `labelfill`.
+- Leftovers accepted (5): s_m02 picture_mismatch (Costanza named while only the signature is lit; a stray "1434" floats above her name card at 0:20); s_m20 picture_mismatch (the visitors dark, the reflected couple lit with label "Couple"); s_m23 context_missing (the signature is called a legal text but not read); s_m54 picture_mismatch (closing whole view, the reflection only 9% of the frame); s_m75 mark_unneeded (ring on the dog).
+- Not told: the gargoyles (not in the outline, not even in LEFT OUT, which was full at six).
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait.mp4`. Earlier renders: `D:\ClaudeRender\` on the server.
+- Re-export 2026-12-12 19:19 (code e1c0a37, storyboard recomposed only): the two mirror labels and the dress number are placed at the frame edge; "Two visitors" has no leader line (review leftover s_m20).
+- Owner comments (2026-12-13):
+  - Good: "Not bad".
+  - Not good: "the intro: we zoom right into the signature but then the title below shows Costanza". Found: moments m02 (intro Costanza) and m02b (read the signature, 1434) were joined into one shot and the reading starts at the shot's start, under her name card.
+  - Wants (pipeline): no generated thumbnail; after every run the agent suggests titles, the owner picks one, then the pipeline writes a prompt for ChatGPT to make the thumbnail. Brief: `~/Desktop/prompt/2.md`.
+
+## 2026-12-13 (17:30 server time): The Arnolfini Portrait, v5 (project arnolfini-v5, code 852686b)
+
+- Runner: main agent, outline and narration by hand-started actions (Opus 5.5 High on the script step), then `bti run` to export (run 20261213-160904-283a, 13 steps, exit done). 9:26 (565.7 s). Title: "Wedding Vows or a Last Goodbye?"
+- New in this render: the cold open of brief 6 (first sentence "For a long time, ... was taken for a picture of a wedding", a turning sentence "two small things here can be seen another way", the dog and the ten scenes round the mirror teased, a bridge with a promise); no verdict on the either-or (the answer ends on the light grip of the hands; the close leaves the wedding reading standing); outro asks the viewer which of the two they see; rhythm 11% short sentences, 8.9 softeners per 1,000 words. Narration text: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/narration-v5g.md`.
+- Outline warning approved by the agent: `closing_on_do_not_use` (the close uses f14, the green dress as hope for children, from paragraph HOD-08 whose do-not-use note is about the saint on the chair).
+- Tolerated by the run: picks asset_flag x6, visual_missing x2 (no picture found for a photograph of Erwin Panofsky, nor for a late medieval tomb effigy with a dog); storyboard small_painting_share, borrowed_pictures, subject_not_shown, unfilled_identity, camera_repeated_views (one each).
+- Seen on stills by the agent: the opening teaser circles (dog, mirror) and the channel card read well; the mirror close-up comes back many times (camera_repeated_views); the overshoes close view holds about 7 s unchanged.
+- File: `~/Desktop/Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v5.mp4` (1.6 GB). Contact sheet: `thumbnails/v5/contact.jpg`.
+- Owner comments: none yet.
+
+## The Arnolfini Portrait v6 (project arnolfini-v6, 2026-12-14)
+
+- What went in: prompts at `7d94f6e` (a thing the eye asks about, or one believed to act for the people of the question, is told; LEFT OUT only for a full chapter or a thing too small to find); script Opus 5.5 High; automatic run started by the owner; all gates `agent:auto`.
+- Narration: 1,728 words; the single lit candle, the saint (Margaret or Martha) and the oranges came back; the gargoyles stayed out ("too small to find").
+- Video: 10:56, `Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v6.mp4`.
+- Title candidates: "A Wedding Day or a Husband's Farewell?", "Signed One Year After His Wife's Death", "This Marriage Portrait Might Be a Memorial".
+- Review leftovers (3): camera_restless at 4:15 and 7:44, picture_mismatch at 10:23.
+- Owner comments: none yet.
+
+## The Arnolfini Portrait v7 (project arnolfini-v7, 2026-12-14)
+
+- What went in: code `420ba49` (brief 9: main painting by other names and the web, found clips kept unless the model takes one out with a reason; brief 10: voice rules against machine-sounding sentences; one clip rule for plan, repair and edits). Script Opus 5.5 High, everything else the main configuration; automatic run 20261214-164243-1d97, 17 steps, 1 h 55 min, all gates `agent:auto`.
+- Narration: 1,589 words (v6 1,728). Against v6: "So" openers 11 -> 4 (all questions), reasoning "Then" 3 -> 0, "Yet" 2 -> 0, "if that is right" / "made that way" 3 -> 0, "would" 2 -> 9, short sentences 20 -> 7. The Costanza turn reads "That would make this painting a memorial to Costanza"; the close is joined sentences under "would", no row of "The X is Y.". Left: two chapters in a row open with "And yet" (c08, c09), the outline's hinge spoken.
+- Clips: 3 asked, 2 found, 1 shown (oil painting materials). The repair took out a found clip of modern Indian sari weaving for "Giovanni grew rich trading silks" (`clip_taken_out`, reason logged).
+- Tolerated: 1 of 5 outside lines without its picture, asset_flag x4, storyboard small_painting_share, borrowed_pictures, subject_not_shown, unfilled_identity, camera_repeated_views. No review leftovers.
+- Video: 10:13, `Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v7.mp4`; narration `narration-v7.md`.
+- Title candidates: "A Bride or a Wife Already Gone?", "Signed a Year After His Wife Died?", "A Tomb Dog in a Wedding Portrait?".
+- Owner comments: none yet.

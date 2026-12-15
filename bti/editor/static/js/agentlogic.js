@@ -5,13 +5,15 @@
 import { AGENT_LABELS as L } from './labels.js';
 
 /** Error codes of a failed job or turn that mean "the agent's quota is used up". */
-export const QUOTA_CODES = new Set(['rate_limit', 'agy_rate_limit', 'claude_rate_limit']);
+export const QUOTA_CODES = new Set(['rate_limit', 'agy_rate_limit', 'claude_rate_limit', 'codex_rate_limit']);
 /** The steps that call a model, as the server names them (config/agent_choices.json). */
 export const STEP_SCRIPT = 'script';
 export const STEP_PICKS = 'picks';
 export const STEP_STORYBOARD = 'storyboard';
 export const STEP_REVIEW = 'review';
 export const STEP_ENDING_CARD = 'ending_card';           // worker endcard: the ending card of the painting (default agent: Sonnet 5.5 High)
+export const STEP_NARRATION_JUDGE = 'narration_judge';   // brief 7: the judge that picks one of two narrations (default agent: Opus 5.5 Low)
+export const STEP_SCRIPT_SECOND = 'script_second';
 
 /** `info` is the answer of GET /api/agents: {agents: [{id, label, model, available, reason}], default, machine_default}. */
 export const agentsOf = (info) => (Array.isArray(info?.agents) ? info.agents.filter((a) => a && typeof a.id === 'string') : []);
@@ -38,6 +40,7 @@ export function sourceView(effective) {
   if (effective.source === 'step') return { key: 'step', text: L.sourceStep, whole: true };
   if (effective.source === 'project') return { key: 'project', text: L.sourceProject, whole: false };
   if (effective.source === 'step_default') return { key: 'step_default', text: L.sourceStepDefault, whole: false };   // worker endcard: the step's own default agent
+  if (effective.source === 'machine_all_steps') return { key: 'machine_all_steps', text: L.sourceMachineAllSteps, whole: false };
   return { key: 'default', text: L.sourceDefault, whole: false };            // "default" and "role": no choice was made for this project
 }
 

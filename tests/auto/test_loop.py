@@ -303,6 +303,16 @@ def test_it_follows_the_job_to_its_end_before_it_reads_the_state_again(tmp_path)
     assert log.rec["steps"][0]["job_id"] == "j1" and log.rec["steps"][0]["job_state"] == "done" and log.rec["steps"][0]["seconds"] is not None
 
 
+@pytest.mark.parametrize('action,step,searches', [('visual.plan', 'picks', 3), ('storyboard.review', 'edit', 0)])
+def test_run_logs_website_search_count_from_child_job(tmp_path, action, step, searches):
+    a = act(action, step, cost={'kind': 'model', 'about': 'up to 7 web searches'}, long_job=True)
+    jobs = {job_path(): [{'state': 'done', 'result': {'web': {'searches': searches}}}]}
+    t = Scripted(PID, [made_state([a]), exported()], jobs=jobs, posts={a['path']: Reply(200, {'job_id': 'j1'})})
+    result, _, log = run_loop(tmp_path, t)
+    assert result['reason'] == 'exported'
+    assert log.rec['steps'][0]['web_searches'] == searches
+
+
 def test_a_script_job_is_followed_where_the_answer_says(tmp_path):
     a = act("outline.generate", "script", cost={"kind": "model", "about": "x"}, long_job=True)
     a["follow"] = "GET /api/jobs/{job_id}"
@@ -424,8 +434,9 @@ def test_the_codes_of_the_lists_are_codes_the_checks_really_make():
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parents[2] / "bti"
-    script = (root / "script" / "validate.py").read_text(encoding="utf-8") + (root / "script" / "endcard.py").read_text(encoding="utf-8")      # worker endcard: the close against the ending card
-    src = {"outline": script, "narration": script,
+    script = "".join((root / "script" / name).read_text(encoding="utf-8")
+                     for name in ("validate.py", "endcard.py", "reader.py"))
+    src = {"outline": script, "narration": script + (root / "script" / "versions.py").read_text(encoding="utf-8"),
            "picks": (root / "picks" / "doc.py").read_text(encoding="utf-8"),
            "storyboard": (root / "engine" / "storyboard.py").read_text(encoding="utf-8") + (root / "engine" / "registry.py").read_text(encoding="utf-8")
                          + (root / "engine" / "viewchecks.py").read_text(encoding="utf-8")
@@ -578,6 +589,18 @@ def test_visual_run_walks_the_complete_order_with_fake_jobs(tmp_path):
     assert [step["action"] for step in log.rec["steps"]] == ["visual.plan", "picks.approve", "storyboard.compose", "storyboard.review", "scorecard.make", "music.auto", "storyboard.approve", "export.start", "scorecard.make"]
 
 
+def test_visual_run_skips_a_ready_edit_requiring_an_instruction(tmp_path):
+    edit = act("visual.edit", "edit", advances=False, body=None, fill=["instruction", "scope"],
+               cost={"kind": "model", "about": "several minutes"})
+    state = made_state([edit], current="edit")
+    state["pipeline"] = {"value": "visual"}
+    runner, _ = make_run(tmp_path, Scripted(PID, [state]))
+
+    result, action = runner._decide(state)
+
+    assert action is None and result["reason"] == "nothing_to_do"
+
+
 def test_visual_until_edit_does_not_stop_at_old_stale_storyboard(tmp_path):
     compose = act('storyboard.compose', 'edit', body={'base_rev': 'old'})
     state = made_state([compose], done=('artwork', 'script', 'voice', 'picks', 'edit'))
@@ -605,26 +628,43 @@ def test_visual_until_edit_does_not_stop_before_visual_plan(tmp_path):
     assert result is None and action['id'] == 'visual.plan'
 
 
-def test_visual_export_leftovers_stop_for_owner_and_name_file(tmp_path):
+def test_visual_export_leftovers_stop_for_owner_and_name_page(tmp_path):
     a = act('export.start', 'export', ready=False, needs=['review_leftovers_accepted'])
     st = made_state([a], done=('artwork', 'script', 'voice', 'picks', 'edit'), current='export')
     st['pipeline'] = {'value': 'visual'}
     res, _, _ = run_loop(tmp_path, Scripted(PID, [st]))
     assert res['reason'] == 'review_leftovers_need_owner'
-    assert res['outcome'] == 'needs_owner' and 'review_leftovers.md' in res['detail']
+    assert res['outcome'] == 'needs_owner' and 'export page' in res['detail']
 
 
 def test_leftovers_gate_accepts_and_logs_the_items(tmp_path):
     action = act('export.accept_leftovers', 'export', gate=True, body={'base_rev': 'r'})
-    items = [{'moment': 'm1', 'finding': 'caption'}]
-    t = Scripted(PID, [made_state([action], auto=auto()), exported()],
-                 docs={'/api/projects/arn/export': {'review_leftovers': {'items': items}}},
-                 posts={action['path']: Reply(200, {})})
+    export = act('export.start', 'export', long_job=True)
+    items = [{'shot': 's1', 'moment': 'm1', 'time': '0:12', 'code': 'text_wrong', 'detail': 'caption'}]
+    accepted = {'leftovers': items, 'count': 1, 'output_folder_owner': 'another-project'}
+    t = Scripted(PID, [made_state([action], auto=auto()), made_state([export]), exported()],
+                 docs={'/api/projects/arn/export': {'review_leftovers': {'items': items, 'output_folder_owner': 'another-project',
+                                                                       'acceptance': {'stands': True}}}},
+                 posts={action['path']: Reply(200, accepted), export['path']: Reply(200, {'job_id': 'j1'})},
+                 jobs={job_path(): [{'state': 'done'}]})
     result, _, log = run_loop(tmp_path, t)
     assert result['reason'] == 'exported'
     assert posts(t)[0][1]['actor'] == 'agent:auto'
+    assert [path for path, _ in posts(t)] == [action['path'], export['path']]
     assert log.rec['steps'][0]['leftovers'] == items
     assert log.rec['steps'][0]['leftovers_count'] == 1
+    assert log.rec['result'] == result
+    assert result['leftovers'] == items and result['leftovers_count'] == 1
+    assert result['output_folder_owner'] == 'another-project'
+
+
+def test_refused_leftovers_acceptance_is_not_logged_as_accepted(tmp_path):
+    action = act('export.accept_leftovers', 'export', gate=True, body={'base_rev': 'r'})
+    t = Scripted(PID, [made_state([action], auto=auto())],
+                 posts={action['path']: Reply(403, {'code': 'gate_needs_human', 'reason': 'gate_not_allowed'})})
+    result, _, log = run_loop(tmp_path, t)
+    assert result['reason'] == 'review_leftovers_need_owner'
+    assert 'leftovers_count' not in result and 'leftovers_count' not in log.rec['steps'][0]
 
 
 def test_leftovers_gate_refuses_when_not_allowed(tmp_path):
@@ -633,3 +673,68 @@ def test_leftovers_gate_refuses_when_not_allowed(tmp_path):
     result, _, _ = run_loop(tmp_path, t)
     assert result['reason'] == 'review_leftovers_need_owner'
     assert posts(t) == []
+
+
+def test_title_job_still_pending_after_success_is_only_attempted_once(tmp_path):
+    title = act("title.generate", "script", long_job=True)
+    st = made_state([title])
+    st["title"] = {"state": "stale"}
+    transport = Scripted(PID, [st], jobs={job_path(): [{"state": "done"}]},
+                         posts={title["path"]: Reply(200, {"job_id": "j1"})})
+
+    result, _, _ = run_loop(tmp_path, transport)
+
+    assert [path for path, _ in posts(transport)] == [title["path"]]
+    assert result["reason"] == "no_progress"
+
+
+def test_run_stops_before_export_if_the_missing_title_cannot_be_generated(tmp_path):
+    title = act("title.generate", "script", needs=["agent_usable"])
+    export = act("export.start", "export")
+    st = made_state([export, title], done=("artwork", "script", "voice", "picks", "edit"), current="export")
+    st["title"] = {"state": "none"}
+    transport = Scripted(PID, [st, exported()], posts={export["path"]: Reply(200, {})})
+
+    result, _, _ = run_loop(tmp_path, transport)
+
+    assert posts(transport) == []
+    assert result["reason"] == "nothing_to_do"
+    assert result["action"] == "title.generate"
+    assert result["waiting_for"] == ["agent_usable"]
+
+
+def test_main_auto_runs_before_visual_plan(tmp_path):
+    main = act("picks.main_auto", "picks", body={"actor": "human"}, long_job=True)
+    plan = act("visual.plan", "picks")
+    blocked = {**plan, "ready": False, "advances": False, "needs": ["main_asset"]}
+    first = {**made_state([main, blocked], current="picks"), "pipeline": {"value": "visual"}}
+    second = {**made_state([plan], current="picks"), "pipeline": {"value": "visual"}}
+    t = Scripted(PID, [first, second, exported()], posts={main["path"]: Reply(200, {"job_id": "j1"}), plan["path"]: Reply(200, {})},
+                 jobs={"/api/longjobs/j1": [{"state": "done"}]})
+    run_loop(tmp_path, t)
+    assert posts(t) == [(main["path"], {"actor": "agent:auto"}), (plan["path"], {})]
+
+
+def test_main_auto_refusal_stops_with_manual_pick_instructions(tmp_path):
+    main = act("picks.main_auto", "picks", long_job=True)
+    t = Scripted(PID, [made_state([main], current="picks")], posts={main["path"]: Reply(200, {"job_id": "j1"})},
+                 jobs={"/api/longjobs/j1": [{"state": "error", "error_code": "main_asset_not_found", "retry": "after_fix"}]})
+    result, _, _ = run_loop(tmp_path, t)
+    assert result["outcome"] == "needs_owner" and result["reason"] == "main_asset_not_found"
+    assert "choose the main painting" in result["fix"].lower()
+
+
+def test_run_reports_suggestions_without_taking_publishing_actions(tmp_path):
+    suggestions = [{"title": "A Small Mirror", "why": "Câu hỏi của tranh.", "kind": "object"}]
+    ready = {
+        **exported(), "title": {"state": "done", "suggestions": suggestions},
+        "next_actions": [act("title.choose", step="export", advances=False),
+                         act("thumbnail.prompt", step="export", cost={"kind": "model"}, advances=False)],
+    }
+    transport = Scripted(PID, [ready])
+    result, _, log = run_loop(tmp_path, transport)
+
+    assert result["reason"] == "exported"
+    assert result["title_suggestions"] == suggestions
+    assert posts(transport) == []
+    assert log.rec["steps"] == []

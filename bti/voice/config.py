@@ -1,8 +1,8 @@
 """Configuration of the voice stage: `config/voice.json` (the stage's own numbers), per-project settings, and the machine
 paths read from `config/server.json` (written by CORE; one block per platform).
 
-Nothing here holds a path of another machine: the Python of the voice worker, the worker script, the reference voice and the
-aligner all come from `config/server.json`. The keys read (all optional; a missing one means "not installed here"):
+The voice worker's Python, reference WAV and aligner paths come from `config/server.json`. The script defaults to BTI's
+bundled worker. The voice block needs Python and a reference WAV; `worker` can override the bundled script:
 
     {"windows": {"voice":   {"python": "...", "worker": "...", "reference": "...",
                              "exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "device": "cpu"},
@@ -19,8 +19,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VOICE_CONFIG = REPO_ROOT / "config" / "voice.json"
 SERVER_CONFIG = REPO_ROOT / "config" / "server.json"
+DEFAULT_VOICE_WORKER = Path(__file__).resolve().parent / "providers" / "_bti_chatterbox_worker.py"
 
 TEMPO_KEYS = ("tempo",)
+DEFAULT_TEMPO = 1.12
 # The two silences a project may set for itself (`voice/settings.json`, keys `lead` and `title`), in seconds: the silence before the first
 # word and the silence that holds the channel-name beat. A project without its own value uses `silence.lead` / `silence.title`.
 LEAD_RANGE = (0.2, 15.0)
@@ -31,8 +33,8 @@ DEFAULT_SYNTH = {"exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "d
 _BUILTIN = {
     "silence": {"sentence": 0.20, "beat": 0.45, "chapter": 1.0, "card": 3.2, "card_length": 2.8, "title": 6.2, "lead": 0.35, "tail": 2.5},
     "intro": {"lead": 2.0, "title": 10.2},
-    "new_project_tempo": 1.1,
-    "tempo": 1.0, "tempo_range": [1.0, 1.2],
+    "new_project_tempo": DEFAULT_TEMPO,
+    "tempo": DEFAULT_TEMPO, "tempo_range": [1.0, 1.2],
     "pad": {"enabled": True, "level_db": -24, "duck": 0.37, "chord_seconds": 10},
     "chunk": {"min_chars": 40, "max_chars": 280},
     "target_minutes": 18, "max_part_minutes": 25,
@@ -92,15 +94,14 @@ def _first(d: dict, names: tuple[str, ...]):
 
 
 def voice_worker(server: dict) -> dict | None:
-    """The comic voice worker as `{python, worker, reference, exaggeration, cfg_weight, temperature, device}`, or None when the
-    machine has none configured."""
+    """Resolve the Chatterbox launch settings, or return None when Python or the reference WAV is unconfigured."""
     v = _first(server or {}, ("voice", "comic_voice", "voice_worker"))
     if not isinstance(v, dict):
         return None
     python = _first(v, ("python", "venv_python"))
-    worker = _first(v, ("worker", "worker_script"))
+    worker = _first(v, ("worker", "worker_script")) or DEFAULT_VOICE_WORKER
     ref = _first(v, ("reference", "reference_voice", "ref"))
-    if not (python and worker and ref):
+    if not (python and ref):
         return None
     out = {"python": str(python), "worker": str(worker), "reference": str(ref)}
     for k, dflt in DEFAULT_SYNTH.items():
@@ -126,9 +127,9 @@ def clamp_tempo(v, cfg: dict) -> float:
     try:
         x = float(v)
     except (TypeError, ValueError):
-        x = cfg.get("tempo", 1.0)
+        x = cfg.get("tempo", DEFAULT_TEMPO)
     if x != x:
-        x = cfg.get("tempo", 1.0)
+        x = cfg.get("tempo", DEFAULT_TEMPO)
     return round(min(max(x, lo), hi), 3)
 
 
@@ -167,5 +168,5 @@ def project_settings(saved: dict | None, cfg: dict) -> dict:
     """What the owner can change per project: `tempo` and `pad` (on/off). Everything else is in config files."""
     s = saved if isinstance(saved, dict) else {}
     pad = s.get("pad")
-    return {"tempo": clamp_tempo(s.get("tempo", cfg.get("tempo", 1.0)), cfg),
+    return {"tempo": clamp_tempo(s.get("tempo", cfg.get("tempo", DEFAULT_TEMPO)), cfg),
             "pad": bool(cfg["pad"].get("enabled", True)) if not isinstance(pad, bool) else pad}

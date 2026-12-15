@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from bti.engine.errors import AMF_FAILED_EXIT
 from bti.script.store import make_parent
 
 from . import check
@@ -24,9 +25,13 @@ from bti.fsio import atomic_replace
 
 
 def engine_command(project_dir: Path, spec: PartSpec, out: Path, settings: Settings) -> list[str]:
-    """`python -m bti.engine render <project> --t0 .. --t1 .. --quality final ...` (final = 1920 px, 30 fps, crf 15)."""
-    return [sys.executable, "-m", "bti.engine", "render", str(project_dir), "--t0", "%.6f" % spec.t0, "--t1", "%.6f" % spec.t1,
-            "--quality", "final", "--width", str(settings.width), "--fps", str(spec.fps), "--threads", str(settings.render_threads), "-o", str(out)]
+    """Build the engine command for a final-quality part."""
+    cmd = [sys.executable, "-m", "bti.engine", "render", str(project_dir), "--t0", "%.6f" % spec.t0, "--t1", "%.6f" % spec.t1,
+           "--quality", "final", "--width", str(settings.width), "--fps", str(spec.fps), "--threads", str(settings.render_threads),
+           "--ffmpeg", settings.ffmpeg, "-o", str(out)]
+    if settings.encoder is not None:
+        cmd += ["--encoder", settings.encoder]
+    return cmd
 
 
 @dataclass
@@ -51,12 +56,13 @@ def parse_progress(line: str) -> float | None:
     return min(1.0, float(m.group(1)) / 100.0) if m else None
 
 
-def render_part(ctx, tools: Tools, settings: Settings, project_dir: Path, spec: PartSpec, key: str, parts_dir: Path) -> dict:
+def render_part(ctx, tools: Tools, settings: Settings, project_dir: Path, spec: PartSpec, key: str, parts_dir: Path,
+                *, force: bool = False) -> dict:
     """Renders one part unless a file for this key exists. Returns `{"file": name, "skipped": bool, "frames": n}`; a cancelled
     part removes its partial file and returns `{"cancelled": True}`."""
     name = part_filename(spec, key)
     final = parts_dir / name
-    if final.is_file() and final.stat().st_size > 0:
+    if not force and final.is_file() and final.stat().st_size > 0:
         ctx.log("%s exists for this part key; reused" % name)
         ctx.progress(1.0, "Đã có sẵn, dùng lại")
         return {"file": name, "skipped": True, "frames": spec.frames}
@@ -80,7 +86,7 @@ def render_part(ctx, tools: Tools, settings: Settings, project_dir: Path, spec: 
     if rc != 0:
         tmp.unlink(missing_ok=True)
         raise ExportError("render_failed", "the render of part %d stopped (exit code %s): %s" % (spec.index + 1, rc, " | ".join(tail)[-300:]),
-                          status=500, part=spec.index + 1)
+                          status=500, part=spec.index + 1, amf_failed=rc == AMF_FAILED_EXIT)
     try:
         frames = check.probe(tools.ffprobe, tmp)["video"]["frames"]
     except (check.ToolError, TypeError):

@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bti.identity.artwork import project_artwork
 from bti.media import assets as media_assets
 
 SPEC_SCHEMA = "bti.draft/1"
@@ -258,6 +259,7 @@ class DraftInputs:
     edit_shots: set | None = None        # edit mode (7.4): ids of the shots the agent may change; None = a draft
     reserved_ids: list[str] = field(default_factory=list)   # shot ids that must never be handed out again
     timing_file: str = "timing.json"
+    artwork: dict = field(default_factory=dict)
 
     def chapter_ids(self) -> list[str]:
         return [c["id"] for c in self.timing["chapters"]]
@@ -348,8 +350,9 @@ def load_inputs(project_dir: Path, chapters: list[str] | None = None, *, for_edi
         # NOT reconciled: the storyboard's camera keys (cx, cy, zoom) and regions were written for the size it declares, so
         # rescaling the copy would move them; the validator warns (`asset_size_mismatch`) when it disagrees with the file.
         fill_sizes(current["assets"], project_dir)
+    artwork = project_artwork(project_dir)
     title = ""
-    for cand in (current or {}).get("title"), (narration or {}).get("title"):
+    for cand in artwork.get("title"), (current or {}).get("title"), (narration or {}).get("title"):
         if isinstance(cand, str) and cand.strip():
             title = cand.strip()
             break
@@ -371,7 +374,7 @@ def load_inputs(project_dir: Path, chapters: list[str] | None = None, *, for_edi
     return DraftInputs(timing=timing, picks=picks, narration=narration, current=current, title=title,
                        style=(current or {}).get("style") or "gae", audio=audio if isinstance(audio, str) else None,
                        project_dir=project_dir, scope=list(chapters) if chapters else None,
-                       reserved_ids=sorted(set(reserved)), timing_file=timing_file)
+                       reserved_ids=sorted(set(reserved)), timing_file=timing_file, artwork=artwork)
 
 
 def resolve_edit_scope(inp: DraftInputs, scope: dict | None) -> tuple[set[str], list[str], str]:

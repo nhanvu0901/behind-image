@@ -22,7 +22,7 @@ The channel's owner typed the request below. They are not a video editor: they s
  "reason": "when cannot or escalate: what is missing and what the owner can do, in {{LANG}}",
  "ops": [ operations, in the order they apply ]}
 ```
-`ops` is used with `applied` only. Each operation is `{"op": "<name>", ...fields}` from the list below and sees what the earlier ones did. Use the ids of the data below (shots `s0012`, overlays `o3`, pictures `A`, regions `MIRROR`), never made-up ones. A time is seconds from the start of the video or a word anchor `{"w": <word index>, "off": <seconds>}`.
+`ops` is used with `applied` only. Each operation is `{"op": "<name>", ...fields}` from the list below and sees what the earlier ones did. Use the ids of the data below (shots `s0012`, overlays `o3`, pictures `A`, regions `VASE`), never made-up ones. A time is seconds from the start of the video or a word anchor `{"w": <word index>, "off": <seconds>}`.
 
 ## The operations you may use (`*` = required; the examples use made-up ids)
 {{OPS}}
@@ -70,15 +70,15 @@ These are the techniques you are offered, each with when to use it and when neve
 
 ## How to write `summary` and `reason` (the owner reads these)
 Plain {{LANG}}, one sentence: what the **viewer will see or hear differently**, or what the owner can do. No shot ids, technique ids or setting names (zoom, ease, camera, cx), no numbers except seconds. The server checks it: a `reason` that is not plain {{LANG}} is sent back to you once; a `summary` that is not is replaced by the server's own sentence.
-- Good `summary`: "Máy quay ở cảnh này đi chậm hơn và dừng lại ở chiếc gương."  Bad: "Làm chậm zoom vào s0004 và thêm AN-01 quanh gương."
+- Good `summary`: "Máy quay ở cảnh này đi chậm hơn và dừng lại ở chiếc bình."  Bad: "Làm chậm zoom vào s0004 và thêm AN-01 quanh gương."
 - Good `reason`: "Chi tiết này chưa có vùng nào trên tranh, cần bước xem tranh kỹ hơn."  /  "Cần chọn thêm cảnh sau để kéo dài cảnh này."
 
 The server refuses what it must: a shot outside the scope or `locked`, an unknown operation, id, parameter or slot, more than {{MAXOPS}} operations, a shot shorter than 0.2 s. Nothing is written unless the whole batch passes.
 
-Example (request: "làm chậm cú zoom ở cảnh đầu và khoanh tròn chiếc gương"; one shot in scope; region MIRROR exists):
+Example (request: "làm chậm cú zoom ở cảnh đầu và khoanh tròn chiếc bình"; one shot in scope; region VASE exists):
 ```
-{"status": "applied", "summary": "Máy quay ở cảnh này đi chậm hơn, và có thêm vòng khoanh quanh chiếc gương.", "reason": "",
+{"status": "applied", "summary": "Máy quay ở cảnh này đi chậm hơn, và có thêm vòng khoanh quanh chiếc bình.", "reason": "",
  "ops": [{"op": "set_params", "shot": "s0004", "params": {"camera": [{"at": {"rel": 0}, "cx": 812, "cy": 520, "zoom": 0.62, "ease": "inout_cubic"}, {"at": {"rel": 1}, "cx": 790, "cy": 470, "zoom": 0.74, "ease": "inout_cubic"}]}},
-         {"op": "add_overlay", "shot": "s0004", "technique": "AN-01", "params": {"at": "MIRROR"}, "start": {"w": 218}, "dur": 3.0}]}
+         {"op": "add_overlay", "shot": "s0004", "technique": "AN-01", "params": {"at": "VASE"}, "start": {"w": 218}, "dur": 3.0}]}
 ```
 and a refusal: `{"status": "escalate", "reason": "Chi tiết này chưa có vùng nào trên tranh, cần bước xem tranh kỹ hơn.", "summary": "", "ops": []}`

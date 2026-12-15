@@ -212,7 +212,7 @@ class MapCircleArrow(OverlayRenderer):
             labels = p["labels"] or []
             if k < len(labels) and labels[k]:
                 L = text_at(self.ctx, str(labels[k]), int(p["label_px"]), int(p["label_tracking"]))
-                L.apply(g, ramp(t, tk, float(p["label_fade_s"])), int(x) - W // 2, int(y - float(p["label_offset_px"])) - H // 2)
+                L.apply(g, ramp(t, tk, float(p["label_fade_s"])), x - W // 2, (y - float(p["label_offset_px"])) - H // 2)
         return g if out >= 1 else base * (1 - out) + g * out
 
     @classmethod
@@ -266,7 +266,7 @@ class MapMarkers(OverlayRenderer):
             stamp_circle(g, x, y, r0 * s, col, al)
             if k < len(labels) and labels[k]:
                 L = text_at(self.ctx, str(labels[k]), int(p["label_px"]), int(p["label_tracking"]))
-                L.apply(g, ramp(t, tk + float(p["label_delay_s"]), float(p["label_fade_s"])), int(x) - W // 2, int(y - float(p["label_offset_px"])) - H // 2)
+                L.apply(g, ramp(t, tk + float(p["label_delay_s"]), float(p["label_fade_s"])), x - W // 2, (y - float(p["label_offset_px"])) - H // 2)
         return g if out >= 1 else base * (1 - out) + g * out
 
     @classmethod

@@ -33,6 +33,7 @@ person want the answer by naming, in words anyone can picture, the most surprisi
 | `title.generate` | script | Viết tựa video |  | model: about 1 minute | yes |
 | `title.set` | script | Đặt tựa video |  |  |  |
 | `title.cancel` | script | Dừng |  |  |  |
+| `title.choose` | export | Chọn tựa YouTube |  |  |  |
 <!-- END GENERATED: actions -->
 
 `title.generate` takes an optional `note` (`--set note="..."`, at most 600 characters): the owner's wish for this title in their own words ("make it about the mirror, not the ring"). The agent sees it at the top of its task. Do not put
@@ -40,6 +41,10 @@ rules there (they are in the task) and never put a remark meant for the owner: t
 
 `title.set` takes `--set text="..."`: one line of at most 60 characters. It checks the length and that it is one line, and nothing else: a person may write what they want. To take a candidate of the agent as it is, give its text
 (`GET /api/projects/{pid}/title` lists the candidates with their number, `candidates[n-1]`); the route also takes `{"base_rev", "option": n}` in a body of its own (`--body FILE`).
+
+## YouTube title
+
+The first three scored candidates also become the YouTube suggestions. Find them in `bti status <project>`, at the end of `bti run <project> --wait`, or on the export page. The owner can choose a suggestion or enter their own title. To record the owner's decision, use `bti do <project> title.choose --set option=2` or `--set text="..."`. The choice is optional and never changes the video's opening, approval or export.
 
 ## A worked session
 
@@ -95,7 +100,7 @@ Taken from the task the agent reads (`skills/title/TASK.template.md`, which is a
   accepted (two concrete things that contradict each other, true to the narration, the video's own answer in one line).
 - The reasons (`why`) are Vietnamese, one short sentence each: the owner reads them on the page.
 
-You do not write titles yourself unless the owner dictates one: you start the job, read the candidates, and tell the owner the first choice and the others. The owner picks on the page, or tells you which one to set with `title.set`.
+You do not write titles yourself unless the owner dictates one: you start the job, read the candidates, and tell the owner the first choice and the others. Use `title.set` when the owner wants to change the title inside the video.
 
 ## The refusals you will meet
 

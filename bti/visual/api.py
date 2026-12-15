@@ -3,17 +3,12 @@ from fastapi import APIRouter, Body, Request
 from bti.editor.common import ApiError
 from bti.editor.picks_api import _pdir
 from bti.ops.batch import _ACTOR
-from bti.script.store import load_outline, read_object, StaleRevision
+from bti.script.store import read_object, StaleRevision
 from . import store
 from .validate import validate
-from .helpers import timing_with_chapter_roles
+from .workspace import project_validation_inputs
 
 router = APIRouter(prefix="/api")
-
-
-def _load_facts(project):
-    outline = load_outline(project)
-    return {f.id: f.claim for f in outline.facts} if outline is not None else None
 
 
 @router.get("/projects/{pid}/visual")
@@ -22,7 +17,8 @@ def get_visual(pid: str, request: Request):
     document = store.load(project)
     timing = read_object(project / "timing.json", "timing")
     picks = read_object(project / "picks.json", "picks")
-    issues = validate(document, timing_with_chapter_roles(timing, project), picks, facts=_load_facts(project)) if document is not None and timing is not None else []
+    issues = (validate(document, picks=picks, **project_validation_inputs(project, timing))
+              if document is not None and timing is not None else [])
     return {"visual": document, "rev": store.revision(document) if document is not None else None, "issues": issues}
 
 
@@ -54,8 +50,9 @@ def put_visual(pid: str, request: Request, body: dict = Body(...)):
     if timing is None:
         raise ApiError(409, "timing is required", code="timing_missing")
     picks = read_object(project / "picks.json", "picks")
-    issues = validate(document, timing_with_chapter_roles(timing, project), picks, facts=_load_facts(project))
-    if any(issue.get("level") != "review" for issue in issues):
+    issues = validate(document, picks=picks, **project_validation_inputs(project, timing))
+    from .check import blocking_issues
+    if blocking_issues(issues):
         raise ApiError(422, "visual document has issues", code="validation_failed", issues=issues)
     try:
         rev = store.save(project, document, base_rev=body["base_rev"], actor=actor)
@@ -63,6 +60,45 @@ def put_visual(pid: str, request: Request, body: dict = Body(...)):
         current = store.load(project)
         raise ApiError(409, "base_rev is stale", code="stale_revision", current_rev=store.revision(current) if current else None)
     return {"visual": document, "rev": rev, "issues": issues}
+
+
+@router.post("/projects/{pid}/visual/wants/{wid}/refuse-clip")
+def refuse_clip(pid: str, wid: str, request: Request, body: dict = Body(...)):
+    """Take a claimed YouTube video out of its want and use the planned fallback."""
+    from bti.editor.auto_api import actor_of
+    from bti.longjob import Busy, manager
+    from bti.media.clips import video_id
+    from .helpers import resolve_want, show_matches
+
+    project = _pdir(request, pid)
+    try:
+        with manager.compose_slot(pid, project):
+            document = store.load(project)
+            if document is None or body.get("base_rev") != store.revision(document):
+                raise ApiError(409, "base_rev is stale", code="stale_revision")
+            want = next((w for w in document["wanted"] if w["id"] == wid and w["kind"] == "clip"), None)
+            picks = read_object(project / "picks.json", "picks") or {}
+            asset = (picks.get("assets") or {}).get(want.get("picture")) if want else None
+            vid = video_id((asset.get("credit") or {}).get("source_url")) if asset and asset.get("kind") == "video" else None
+            if not vid:
+                raise ApiError(422, "the want must have a selected YouTube clip", code="invalid_request")
+            want.update(status="none", picture=None, refused=list(dict.fromkeys([*want.get("refused", []), vid])))
+            wants = {w["id"]: w for w in document["wanted"]}
+            subject = next(c for c in document["cast"] if c["id"] == want["subject"])
+            for moment in document["moments"]:
+                show = moment["show"]
+                parts = show.get("pair", [show])
+                if not any(part.get("want") == wid for part in parts):
+                    continue
+                replacements = [resolve_want(part, wants) for part in parts]
+                if any(show_matches(view, subject) for view in replacements):
+                    continue
+                if moment.get("about") == want["subject"]:
+                    moment.setdefault("about_not_shown", "Đã loại clip nguồn và dùng hình dự phòng.")
+                moment["say"] = [intent for intent in moment["say"] if intent.get("intro") != want["subject"]]
+            return put_visual(pid, request, {"visual": document, "base_rev": body["base_rev"], "actor": actor_of(body)})
+    except Busy as exc:
+        raise ApiError(409, "Another agent is working on this project.", code="agent_job_running", job_id=exc.job_id) from exc
 
 
 @router.post('/projects/{pid}/visual/plan')
@@ -75,9 +111,13 @@ def plan_visual(pid: str, request: Request, body: dict = Body(default={})):
     from bti.auto import RUN_ACTOR
     try:
         actor = actor_of(body)
-        web = {'on': False, 'max': 0} if actor != 'human' else None
+        afresh = body.get('afresh', False)
+        if not isinstance(afresh, bool):
+            raise ApiError(422, 'afresh must be a boolean', code='invalid_request', field='afresh')
+        web = None if actor in ('human', RUN_ACTOR) else {'on': False, 'max': 0}
         result = job.start(pid, _pdir(request, pid), model=body.get('model'),
-                           manager=getattr(request.app.state, 'longjob_manager', None), by_run=actor == RUN_ACTOR, web=web)
+                           manager=getattr(request.app.state, 'longjob_manager', None), by_run=actor == RUN_ACTOR,
+                           afresh=afresh, web=web)
     except AutoError as e:
         raise ApiError(e.status, e.message, code=e.code, **e.extra)
     except DraftError as e:

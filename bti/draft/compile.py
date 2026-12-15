@@ -29,11 +29,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bti import identity as ID
+from bti.identity.artwork import write_artwork
 from bti.engine import registry as R
 from bti.engine import storyboard as SB
 from bti.engine import viewchecks as VC
 from bti.engine.timing import AnchorError, Timing, norm
-from bti.picks.doc import subject_places
+from bti.picks.doc import caption_parts, picture_caption_value, subject_places
 from bti.media import contentbox as CB          # panelbox: the painted area of the main painting
 
 from . import assetmerge as AM
@@ -651,9 +652,10 @@ class _Compiler:
             zone["card"] = None
         if zone["title"]:
             info = self.info(self.main)
+            text_context = {"asset": info, "title": self.inp.title, **self.inp.artwork}
             shot = {"technique": "X-CARD-02", "slots": {"background": {"asset": self.main}}, "intent": "structure", "transition_in": None,
                     "overlays": [], "locked": False, "source": "agent", "note": "title card",
-                    "params": self.defaults("X-CARD-02", {"asset": info, "title": self.inp.title} if info else {"title": self.inp.title})}
+                    "params": self.defaults("X-CARD-02", text_context)}
             out.append({"shot": shot, "chapter": zone["id"], "n": None, "beat": None, "kind": "title", "t0": zone["title"]["start"],
                         "anchor": {"t": round(zone["title"]["start"], 3)}, "ov_specs": [], "zone": zone})
         if zone["card"]:
@@ -1163,9 +1165,10 @@ class _Compiler:
                "approvals": {"storyboard": None}}
         if doc["audio"] is None:
             doc.pop("audio")
-        for k in ("approvals",):
+        for k in ("approvals", "meta"):
             if isinstance((self.inp.current or {}).get(k), dict):
                 doc[k] = copy.deepcopy(self.inp.current[k])
+        write_artwork(doc, self.inp.artwork)
         keep = (self.inp.current or {}).get("identity")
         if isinstance(keep, dict) and self.identity_cfg is not None:      # the choice belongs to the project: carried over
             placed = {}
@@ -1208,13 +1211,11 @@ class _Compiler:
                 timeline.append((asset, rec["t0"], t1))
         for asset, start, end in timeline:
             record = self.inp.picks["assets"].get(asset) or {}
-            title = record.get("caption") or record.get("title") or ""
-            if not VC.usable_picture_title({"title": title}, asset):
+            if not VC.usable_picture_title(record, asset):
                 continue
-            title = title.strip()
-            artist, year = "", ""
+            title, by = caption_parts(picture_caption_value(record) or record.get("title"))
             obj = self.build_overlay(rec["zone"], rec["n"], 0, {"technique": "X-ANN-02", "params": {
-                "title": title, "artist_year": ", ".join(x for x in (artist, year) if x)}}, shot)
+                "title": title, "artist_year": by}}, shot)
             if obj:
                 used = {o.get("id") for o in overlays}
                 num = 1

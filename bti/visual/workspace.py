@@ -2,35 +2,101 @@
 from __future__ import annotations
 
 import json
-import hashlib
 import re
+import shutil
 import stat
 import sys
 import tempfile
 from pathlib import Path
+from bti.identity.artwork import asset_title
 from bti.picks.auto import images
 
 REPO = Path(__file__).resolve().parents[2]
 
 
-def _json(path, obj):
-    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding='utf-8')
+def _json(path, obj, *, compact=False):
+    # Large machine-read inputs (timing, picks) are written compactly: indentation alone doubled their size in
+    # every agent session that reads them.
+    text = json.dumps(obj, ensure_ascii=False, separators=(',', ':')) if compact else json.dumps(obj, ensure_ascii=False, indent=2)
+    path.write_text(text, encoding='utf-8')
+
+
+CHECK_CONTEXT = '.check/plan_context.json'
+
+
+def check_context(root: Path, context_data: dict) -> dict:
+    """The checker-only plan inputs (old storyboard, legacy names and beats), kept out of the agent's inputs."""
+    path = Path(root) / CHECK_CONTEXT
+    if path.exists():
+        return {**context_data, **json.loads(path.read_text(encoding='utf-8'))}
+    return context_data
+
+
+def source_text(project: Path) -> str:
+    """Give visual agents the same source block and paragraph IDs as the outline agent."""
+    from bti.script.brief import build_brief, render_brief
+    brief = build_brief(project)
+    return render_brief(brief) + '\n' if brief['sources'] else 'No sources for this project.\n'
+
+
+def project_evidence(project: Path) -> dict:
+    from bti.script.store import load_outline
+    outline = load_outline(project)
+    return {'facts': {fact.id: fact.claim for fact in outline.facts} if outline is not None else None,
+            'sources': source_text(project)}
+
+
+def project_validation_inputs(project: Path, timing: dict, *, evidence: dict | None = None) -> dict:
+    """Prepare timing and evidence for validation, allowing a job's captured evidence."""
+    from .helpers import timing_with_chapter_roles
+    return {'timing': timing_with_chapter_roles(timing, project),
+            **(project_evidence(project) if evidence is None else evidence)}
 
 
 def render_plan(text: str, style: str = "gae") -> str:
     """Fill planner limits from the same style and quality targets used by checks."""
     from bti.engine.registry import load_bundle
     from bti.scorecard.targets import load_targets
-    from .helpers import OPENING_VIEW_MIN_S
+    from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S
     cfg = load_bundle(style).style["compose"]
     values = {"OPENING_VIEW_MIN_S": OPENING_VIEW_MIN_S, "SHOT_MIN_S": cfg["shot_min_s"], "BORROWED_MIN_S": cfg["borrowed_min_s"],
+              "OPENING_REGION_MIN_PCT": round(OPENING_REGION_MIN_AREA * 100),
+              "OPENING_REGION_MIN_SPAN_PCT": round(OPENING_REGION_MIN_SPAN * 100),
+              "CLOSING_REGION_MIN_PCT": round(float(cfg.get("closing_region_min_area", 0.10)) * 100),
               "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": load_targets(style)["region_repeat_max"]}
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", str(value))
     return text
 
 
-def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str | None = None) -> Path:
+def render_instruction(text: str, style: str) -> str:
+    windows = sys.platform == 'win32'
+    return (render_plan(text, style)
+            .replace('{{CHECK_CMD}}', '.\\check.cmd' if windows else './check')
+            .replace('{{CROP_CMD}}', './crop.cmd' if windows else './crop'))
+
+
+def write_catalogue(root: Path, pdir: Path, picks: dict) -> None:
+    catalogue = []
+    subject_names = {s.get('id'): s.get('name') for s in picks.get('subjects', []) if isinstance(s, dict) and s.get('id') and s.get('name')}
+    for index, (key, asset) in enumerate(picks['assets'].items()):
+        if key == picks.get('main_asset'):
+            continue
+        thumb = f'images/pool_{index}.jpg'
+        try:
+            images.save_scaled(pdir / asset['file'], root / thumb, 640, 85)
+        except (images.ImageError, KeyError, OSError):
+            thumb = None
+        catalogue.append({'key': key, 'thumbnail': thumb, 'caption': asset.get('caption', ''),
+                          'title': asset.get('title', ''), 'description': asset.get('description', ''),
+                          'source_url': asset.get('source_url') or asset.get('credit', {}).get('source_url', ''),
+                          'shows': [subject_names.get(i, i) for i in asset.get('shows', [])], 'period': asset.get('period')})
+        if 'caption_by' in asset:
+            catalogue[-1]['caption_by'] = asset['caption_by']
+    _json(root / 'inputs/catalogue.json', catalogue)
+
+
+def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str | None = None, sources: str | None = None) -> Path:
     root = Path(root) if root else Path(tempfile.mkdtemp(prefix='bti-visual-'))
     for part in ('inputs', 'images', 'out', 'look'):
         (root / part).mkdir(parents=True, exist_ok=True)
@@ -43,46 +109,43 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
         thumbnail = f'images/region_{index}.jpg'
         images.crop(p.file, region['box'], root / thumbnail, 640)
         regions[name] = {'box': region['box'], 'label': region['label'], 'thumbnail': thumbnail}
-    _json(root / 'inputs/painting.json', {'key': p.key, 'title': p.title, 'artist': p.artist, 'year': p.year,
+    ident = inp.identity
+    title = ident.get('title') or asset_title({'title': p.title, 'artist': p.artist, 'year': p.year})
+    _json(root / 'inputs/painting.json', {'key': p.key, 'title': title, 'artist': ident.get('artist') or p.artist, 'year': ident.get('year') or p.year,
           'source_size': [sw, sh], 'image': 'images/main.jpg', 'image_size': [cw, ch], 'large': 'inputs/main_large.jpg',
           'regions': regions})
-    catalogue = []
-    subject_names = {s.get('id'): s.get('name') for s in inp.picks.get('subjects', []) if isinstance(s, dict) and s.get('id') and s.get('name')}
-    for index, (key, asset) in enumerate(inp.picks['assets'].items()):
-        if key == inp.picks.get('main_asset'):
-            continue
-        thumb = f'images/pool_{index}.jpg'
-        try:
-            images.save_scaled(inp.pdir / asset['file'], root / thumb, 640, 85)
-        except (images.ImageError, KeyError, OSError):
-            thumb = None
-        catalogue.append({'key': key, 'thumbnail': thumb, 'caption': asset.get('caption', ''),
-                          'title': asset.get('title', ''), 'description': asset.get('description', ''),
-                          'source_url': asset.get('source_url') or asset.get('credit', {}).get('source_url', ''),
-                          'shows': [subject_names.get(i, i) for i in asset.get('shows', [])], 'period': asset.get('period')})
-    _json(root / 'inputs/catalogue.json', catalogue)
+    write_catalogue(root, inp.pdir, inp.picks)
+    validation = project_validation_inputs(
+        inp.pdir, timing, evidence={'facts': inp.facts, 'sources': source_text(inp.pdir) if sources is None else sources})
+    from .helpers import lines_in_role, opening_bridge_start, turn_lines
+    outro_lines = lines_in_role(validation['timing'], 'outro')
+    bridge_start = opening_bridge_start(validation['timing'])
+    turns = turn_lines(validation['timing'])
     words = timing['words']
     sentences = []
     for beat in timing['beats']:
         start = beat['w0']
         for i in range(beat['w0'], beat['w1']):
             if re.search(r'[.!?][\"\u2019\u201d)]*$', words[i]['w']) or i == beat['w1'] - 1:
-                sentences.append({'line': beat['id'], 'w0': start, 'w1': i + 1,
-                                  'text': ' '.join(w['w'] for w in words[start:i+1])})
+                sentence = {'line': beat['id'], 'w0': start, 'w1': i + 1,
+                            'text': ' '.join(w['w'] for w in words[start:i+1])}
+                if beat['id'] in outro_lines:
+                    sentence['role'] = 'outro'
+                elif start == bridge_start:
+                    sentence['role'] = 'bridge'
+                elif beat['id'] in turns:
+                    sentence['role'] = 'turn'
+                sentences.append(sentence)
                 start = i + 1
     timing_beats = {b['id']: b for b in timing['beats']}
     _json(root / 'inputs/narration.json', {'lines': [{'id': b['id'], 'text': b['text'], 'w0': timing_beats[b['id']]['w0'], 'w1': timing_beats[b['id']]['w1']} for b in inp.beats], 'sentences': sentences})
-    from .helpers import timing_with_chapter_roles
-    _json(root / 'inputs/timing.json', timing_with_chapter_roles(timing, inp.pdir))
-    _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']})
-    _json(root / 'inputs/facts.json', inp.facts)
+    _json(root / 'inputs/timing.json', validation['timing'], compact=True)
+    _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']}, compact=True)
+    _json(root / 'inputs/facts.json', validation['facts'])
+    (root / 'inputs/sources.md').write_text(validation['sources'], encoding='utf-8')
     _json(root / 'inputs/dossier.json', {'identity': inp.identity, 'details': inp.details})
-    narration_file = inp.pdir / 'script/narration.json'
-    if not narration_file.is_file():
-        narration_file = inp.pdir / 'narration.json'
-    timing_file = inp.pdir / 'timing.json'
-    narration_hash = hashlib.sha1(narration_file.read_bytes()).hexdigest() if narration_file.is_file() else inp.narration_rev
-    timing_hash = hashlib.sha1(timing_file.read_bytes()).hexdigest() if timing_file.is_file() else hashlib.sha1(json.dumps(timing, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+    from .checkpoint import hashes
+    made_from = hashes(inp.pdir, timing, inp.narration_rev)
     from bti.ops.log import ChangeLog
     from bti.script.store import read_object
     from bti.visual.regions import agent_regions
@@ -92,9 +155,9 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
     eligible = sorted(agent_regions(ChangeLog(inp.pdir), p.key, current_regions))
     legacy_names = [n for n in inp.picks.get('names', []) if isinstance(n, dict) and (not timing_lines or n.get('line') in timing_lines)]
     old_beats = {bid: beat for bid, beat in inp.picks.get('beats', {}).items() if not timing_lines or bid in timing_lines}
-    _json(root / 'inputs/context.json', {'mode': 'plan', 'made_from': {'narration': narration_hash, 'timing': timing_hash},
-          'agent_regions': eligible, 'storyboard': storyboard,
-          'legacy_names': legacy_names, 'old_beats': old_beats})
+    _json(root / 'inputs/context.json', {'mode': 'plan', 'made_from': made_from, 'agent_regions': eligible})
+    (root / CHECK_CONTEXT).parent.mkdir(parents=True, exist_ok=True)
+    _json(root / CHECK_CONTEXT, {'storyboard': storyboard, 'legacy_names': legacy_names, 'old_beats': old_beats}, compact=True)
     windows = sys.platform == 'win32'
     for command in ('check', 'crop'):
         module = 'bti.visual.check' if command == 'check' else 'bti.picks.auto.helper'
@@ -106,7 +169,7 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
             f.write_text(f'#!/bin/sh\nPYTHONPATH=\'{REPO}\' exec \'{sys.executable}\' -m {module}{arg} "$@"\n', encoding='utf-8')
             f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     text = instruction if instruction is not None else (REPO / 'skills/visual_plan/PLAN.template.md').read_text(encoding='utf-8')
-    (root / 'TASK.md').write_text(render_plan(text, storyboard.get('style', 'gae')).replace('{{CHECK_CMD}}', '.\\check.cmd' if windows else './check').replace('{{CROP_CMD}}', '.\\crop.cmd' if windows else './crop'), encoding='utf-8')
+    (root / 'TASK.md').write_text(render_instruction(text, storyboard.get('style', 'gae')), encoding='utf-8')
     return root
 
 
@@ -119,11 +182,17 @@ def build_choose(pdir: Path, visual: dict, search: dict, *, root: Path | None = 
         state = search.get('wants', {}).get(want['id'], {})
         candidates = state.get('candidates') or []
         sheet = None
-        if candidates:
+        cards = [{k: v for k, v in c.items() if k not in ('thumb', 'clip_info')} for c in candidates]
+        if want.get('kind') == 'clip':
+            for card, candidate in zip(cards, candidates):
+                original = Path(pdir) / (candidate.get('thumb') or '')
+                if candidate.get('clip_window') and original.is_file():
+                    card['sheet'] = f'images/want_{index}_clip_{card["n"]}.jpg'
+                    shutil.copyfile(original, root / card['sheet'])
+        elif candidates:
             sheet = f'images/want_{index}.jpg'
             images.contact_sheet([(str(c['n']), Path(pdir) / c['thumb'] if c.get('thumb') else None) for c in candidates], root / sheet)
-        rows.append({**want, 'sheet': sheet, 'tried': state.get('tried_queries', []),
-                     'candidates': [{k: v for k, v in c.items() if k not in ('thumb',)} for c in candidates]})
+        rows.append({**want, 'sheet': sheet, 'tried': state.get('tried_queries', []), 'candidates': cards})
     _json(root / 'inputs/wants.json', rows)
     _json(root / 'inputs/visual.json', visual)
     _json(root / 'inputs/search.json', search)

@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from bti.engine import registry as R
+from bti.engine.vfx import APPEAR_EASE, EASE
 from bti.engine import storyboard as SB
 from bti.engine.api import open_project
 from bti.engine.techniques import explain_over as X
@@ -115,10 +116,10 @@ def ink_boxes(img, dim, thr=30):
 IDS = ["KEY-01", "NUM-01", "DOC-01"]
 
 
-def test_the_three_entries_are_the_last_of_the_registry_in_this_order_after_the_map():
+def test_the_three_entries_are_in_order_between_the_map_and_the_teaser():
     ids = [t["id"] for t in R.load_bundle("gae").techniques]
-    assert ids[-4:] == ["MAP-01", "KEY-01", "NUM-01", "DOC-01"]
-    assert len(ids) == 87
+    assert ids[-5:] == ["MAP-01", "KEY-01", "NUM-01", "DOC-01", "AN-TEASE-01"]
+    assert len(ids) == 89
 
 
 @pytest.mark.parametrize("tid", IDS)
@@ -478,7 +479,7 @@ def test_the_picture_dims_from_before_the_first_label_until_the_end(tmp_path):
     p = key_project(tmp_path, [lab("Alpha", "A", "e", 2.0)], dur=8.0)
     far = lambda t: int(frame(p, t)[1060, 1900, 0])
     assert far(1.5) == GREY, "the dim starts 0.4 s before the first label (1.6 s)"
-    assert far(1.9) == pytest.approx(GREY * (1 - 0.22 * (0.3 / 0.6)), abs=2)
+    assert far(1.9) == pytest.approx(GREY * (1 - 0.22 * EASE[APPEAR_EASE](0.3 / 0.5)), abs=2), "the style's 0.5 s ramp, on the appear ease"
     assert far(2.5) == pytest.approx(GREY * 0.78, abs=1)
     assert far(5.0) == pytest.approx(GREY * 0.78, abs=1)
     assert far(7.75) == pytest.approx(GREY - (GREY - GREY * 0.78) * 0.5, abs=2.5), "it leaves over the last 0.5 s, ending with the overlay"
@@ -1170,6 +1171,24 @@ def test_key_late_saved_labels_are_planned_earlier_when_rendered(tmp_path):
     assert [lb['at'] for lb in r.labels] == pytest.approx([4.45, 4.7])
 
 
+def test_spoken_key_stays_to_the_end_of_the_shot_unless_another_key_follows(tmp_path):
+    labels = [lab("Alpha one", "A", "e", 0.5), lab("Beta two", "B", "e", 2.0)]
+    flat = np.full((H, W, 3), GREY, np.uint8)
+    stays = make_project(tmp_path, "KEY-01", {"labels": labels, "spoken_timing": True}, dur=4.0, name="stays")
+    leaves = make_project(tmp_path, "KEY-01", {"labels": labels, "spoken_timing": True, "spoken_leave": True}, dur=4.0, name="leaves")
+    assert errors(stays) == [] and errors(leaves) == []
+    assert not [issue for issue in stays.validate() if issue["code"] == "text_too_brief"]
+    assert [issue["args"]["text"] for issue in leaves.validate() if issue["code"] == "text_too_brief"] == ["Beta two"]
+    # both show the labels on a dimmed picture while they are spoken
+    assert not np.array_equal(frame(stays, 3.0), flat) and not np.array_equal(frame(leaves, 3.0), flat)
+    # after the overlay's end the spoken key stays (the default), the one followed by another key is gone
+    assert not np.array_equal(frame(stays, 6.0), flat)
+    assert np.array_equal(frame(leaves, 6.0), flat)
+    # it leaves by a fade over the last leave_s, not by a cut
+    mid = gray(frame(leaves, 4.0 - 0.25)).mean()
+    assert gray(frame(leaves, 3.0)).mean() < mid < GREY
+
+
 def test_key_outside_union_avoid_regions_and_highlight_parts(tmp_path):
     regions = dict(
         REGIONS,
@@ -1379,6 +1398,74 @@ def test_key_layout_avoids_other_parts_and_leader_crossings():
         segments.append(segment)
 
 
+@pytest.mark.parametrize(("count", "setting"), [(1, "inside_fallback"), (2, "inside_fallback"), (2, "mark_bands")])
+def test_key_places_frame_high_panels_inside_without_leaders(tmp_path, monkeypatch, count, setting):
+    regions = {
+        "LEFT": {"x": 1050, "y": 1100, "rx": 450, "ry": 520},
+        "RIGHT": {"x": 1950, "y": 1100, "rx": 450, "ry": 520},
+    }
+    if count == 1:
+        regions = {"PANEL": {"x": 1500, "y": 1100, "rx": 920, "ry": 520},
+                   "FRAMING": {"x": 1500, "y": 1100, "rx": 1000, "ry": 590}}
+    labels = [lab(ref.title(), ref, at=0.5 + i) for i, ref in enumerate(list(regions)[:count])]
+    p = make_project(tmp_path, "KEY-01", {"labels": labels, "leader": "hairline", setting: True,
+                                          "spoken_timing": True,
+                                          "avoid_regions": ["FRAMING"] if count == 1 else []}, regions=regions)
+    assert errors(p) == []
+    r = renderer(p)
+    view = view_at(p, r.t0)
+    assert set(r.layout(view, 1.0)) == {0}
+    inside = set()
+    positions = r.layout(view, 3.0, inside=inside)
+    assert len(positions) == count
+    for i, (left, base, _) in positions.items():
+        sx, sy, _, ry = X.anchor_of(r.ctx, view, labels[i]["ref"])
+        assert left + r.arts[i].width / 2 == pytest.approx(sx)
+        assert sy - ry < base - r.arts[i].cap < sy
+    assert inside == set(range(count))
+    assert [a.cap for a in r.arts] == [r.label_art(label).cap for label in r.labels]
+    leaders = []
+    monkeypatch.setattr(r, "leader", lambda *args: leaders.append(args))
+    r.apply(np.full((H, W, 3), GREY, np.float32), r.t0 + 3.0, view)
+    assert leaders == []
+
+
+def test_key_keeps_legacy_outer_placements_when_every_label_fits():
+    from types import SimpleNamespace
+
+    art = SimpleNamespace(width=100, cap=26, below=7)
+    labels = [{"side": "auto", "at": 0, "ref": name} for name in ("small", "large")]
+    anchors = {0: (650, 300, 40, 25), 1: (1050, 540, 280, 400)}
+    group = (610, 140, 1330, 940)
+    args = (labels, [art] * 2, [0, 1], {}, anchors, group, [], 2)
+    legacy = X.key_label_layout(*args)
+    assert set(legacy[0]) == {0, 1}
+    inside = set()
+    assert X.key_label_layout(*args, min_share=.90, inside=inside) == legacy
+    assert not inside
+
+
+def test_key_inside_fallback_respects_other_parts_strips_and_text_width():
+    from types import SimpleNamespace
+
+    labels = [{"side": "auto", "at": 0, "ref": name} for name in ("panel", "detail")]
+    anchors = {0: (400, 540, 380, 520), 1: (400, 100, 40, 25)}
+    obstacle = (0, 0, W, 60)
+    art = SimpleNamespace(width=100, cap=26, below=7)
+    too_wide = SimpleNamespace(width=800, cap=26, below=7)
+    group = (0, 0, W, H)
+    inside = set()
+    positions, _ = X.key_label_layout(labels, [art, art], [0, 1], {}, anchors, group, [], 2,
+                                       min_share=.90, obstacles=[obstacle], inside=inside)
+    assert 0 in inside
+    left, base, _ = positions[0]
+    assert left + art.width / 2 == 400
+    assert base - art.cap >= 125
+    positions, _ = X.key_label_layout(labels, [too_wide, art], [0, 1], {}, anchors, group, [], 2,
+                                       min_share=.90, obstacles=[obstacle])
+    assert 0 not in positions
+
+
 def test_key_far_side_is_last_and_reported_when_other_sides_are_blocked():
     from types import SimpleNamespace
     art = SimpleNamespace(width=100, cap=26, below=7)
@@ -1423,3 +1510,21 @@ def test_dim_is_drawn_below_a_simultaneous_strip():
     shot = {'_t0': 0, '_t1': 2, 'overlays': [{'technique': 'X-ANN-01'}, {'technique': 'X-HI-01'}]}
     scene = CompiledShot(shot, Base(), [(0, Overlay('X-ANN-01')), (1, Overlay('X-HI-01'))], None)
     assert scene.render(1)[0, 0, 0] == 200.0
+
+
+def test_number_frame_edge_clears_name_card(tmp_path):
+    params = {"rows": [{"value": "12", "label": "Rivets", "at": 0}, {"value": "24", "label": "Studs", "at": 1}],
+              "caption": "", "source": "", "frame_edge": True, "highlight_regions": ["CENTRE"]}
+    make_project(tmp_path, "NUM-01", params)
+    path = tmp_path / "lab" / "storyboard.json"
+    sb = json.loads(path.read_text())
+    strip = overlay("X-ANN-01", {"text": "Shield"}, oid="name")
+    sb["shots"][0]["overlays"].append(strip)
+    path.write_text(json.dumps(sb))
+    project = open_project(tmp_path / "lab")
+    number = renderer(project)
+    assert not errors(project)
+    bottom = X.frame_edge_bounds(number.ctx.bundle.style["frame_edge"], [X.key_strip_box(number.ctx.bundle, strip)])[3]
+    assert all(row["value_pos"][1] + row["ar"]["value"].below <= bottom + 1 for row in number.lay)
+    assert number.lay[-1]["value_pos"][1] > bottom - 0.05 * H
+    assert np.any(gray(frame(project, 3))[int(bottom - 0.12 * H):int(bottom)] > GREY + 35)

@@ -132,8 +132,11 @@ COUNT_NOUNS = {"people", "men", "women", "pieces", "copies", "words", "years", "
                "books", "images", "pixels", "lines", "days", "hours", "minutes", "seconds", "cases", "deaths", "victims",
                "kilometres", "kilometers", "metres", "meters", "inches", "feet", "tons", "tonnes", "grams", "kilograms",
                "square", "cubic", "per", "times", "km", "cm", "mm", "kg", "lb", "lbs", "ft", "mph", "percent"}
-YEAR_NOT_AFTER = {"about", "approximately", "over", "nearly", "some", "than", "only", "around", "roughly", "almost", "just",
-                  "estimated", "fewer", "less", "more", "exactly", "all"}
+YEAR_NOT_AFTER = {"over", "nearly", "some", "than", "only", "almost", "just", "fewer", "less", "more", "exactly", "all"}
+APPROXIMATION_WORDS = {"about", "around", "approximately", "roughly", "estimated", "circa"}
+DATE_CONTINUATIONS = {"and", "or", "to", "when", "while", "in", "at", "near", "from", "until", "before", "after",
+                      "during", "between"}
+CLAUSE_STARTERS = {"i", "we", "you", "he", "she", "it", "they", "the", "a", "an", "his", "her", "their", "this", "that"}
 QUANTITY_BEFORE_OF = {"total", "sum", "number", "crowd", "army", "fleet", "group", "population", "budget", "debt", "ransom", "out", "amount", "count", "quantity"}
 CURRENCY = {"$": ("dollar", "dollars", "cent", "cents"), "£": ("pound", "pounds", "penny", "pence"),
             "€": ("euro", "euros", "cent", "cents"), "¥": ("yen", "yen", "sen", "sen")}
@@ -256,6 +259,14 @@ def _next_core(toks: list[str], i: int) -> str:
     return _split(toks[i + 1])[1] if i + 1 < len(toks) else ""
 
 
+def _approximate_year(nxt: str, trail: str) -> bool:
+    """Check for quantity cues beyond the count nouns shared by all year candidates."""
+    nxt_low = nxt.lower()
+    if nxt_low in UNITS or nxt_low in SCALE_WORDS or nxt_low == "of":
+        return False
+    return not nxt or bool(trail) or nxt_low in DATE_CONTINUATIONS or nxt_low in CLAUSE_STARTERS or nxt[:1].isupper()
+
+
 def _convert(toks: list[str], i: int, prev_core: str) -> tuple[int, str]:
     """Convert the token at `i` (possibly with following tokens). Returns (tokens consumed, spoken core text WITHOUT the leading
     and trailing punctuation of the run). The caller re-attaches punctuation. Returns (1, core) unchanged when nothing applies."""
@@ -322,9 +333,13 @@ def _convert(toks: list[str], i: int, prev_core: str) -> tuple[int, str]:
         return 1, decimal_words(m.group(1), m.group(2))
     if _RE_NUM.match(core):
         n = core
+        prev_low = prev_core.lower()
         year_like = ("," not in n and len(n) == 4 and 1000 <= int(n) <= 2099 and nxt_low not in COUNT_NOUNS
-                     and prev_core.lower() not in YEAR_NOT_AFTER
-                     and not (prev_core.lower() == "of" and i >= 2 and _split(toks[i - 2])[1].lower() in QUANTITY_BEFORE_OF))
+                     and prev_low not in YEAR_NOT_AFTER
+                     and not (prev_low == "of" and i >= 2 and _split(toks[i - 2])[1].lower() in QUANTITY_BEFORE_OF))
+        abbreviated_circa = prev_low in ("c", "ca") and i > 0 and _split(toks[i - 1])[2].startswith(".")
+        if year_like and (prev_low in APPROXIMATION_WORDS or abbreviated_circa):
+            year_like = _approximate_year(nxt, trail)
         if nxt_low in YEAR_LABELS and "," not in n:
             year_like = True
         return 1, _num_spoken(n, year_ok=year_like)

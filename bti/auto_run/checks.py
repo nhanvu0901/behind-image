@@ -23,6 +23,10 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from ..script.limits import BUDGET_WINDOW
+
+_WINDOW_PCT = round(BUDGET_WINDOW * 100)
+
 ERROR_LEVELS = ("error",)
 WARN_LEVELS = ("warning", "warn")           # the script documents say `warning`, the storyboard engine says `warn`
 
@@ -39,6 +43,14 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         # to end); taking it out is a ten-second edit before the gate, finding it after the voice is an hour of machine time
         "fact_for_owner": ("a fact's text holds a remark for the owner or an instruction, and the narration is written from it: it would be spoken",
                            "có dữ kiện chứa lời nhắn cho bạn, lời dẫn viết từ đó có thể đọc to lời nhắn ấy"),
+        "off_line_share": ("the outline plans too many words for asides and background",
+                           "dàn ý dành quá nhiều từ cho phần bên lề và bối cảnh"),
+        "ground_mark_elsewhere": ("a fact marked as ground is outside the cold open and ground",
+                                  "có dữ kiện nền nằm ngoài phần mở đầu và phần Nền"),
+        "cold_open_side_fact": ("the cold open uses an aside or background fact", "phần mở đầu có dữ kiện bên lề hoặc bối cảnh"),
+        # fix 4-B (2026-12-12): the engine draws no title on a chapter card whose title does not fit even when shrunk; a shorter title is a ten-second edit now
+        "chapter_title_dropped": ("a chapter title is too long for the chapter card even when shrunk, so the card would show no title",
+                                  "có tên chương quá dài, thẻ chương sẽ không hiện tên"),
     },
     "narration": {
         # worker ground: a ground fact must not be retold before voice generation.
@@ -47,8 +59,10 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         "fact_said_too_often": ("a fact is cited more than twice", "có dữ kiện được nhắc quá hai lần"),
         "return_same_words": ("a return repeats the original wording", "có lần nhắc lại dùng cùng lời"),
         "sentence_repeated": ("words repeat across narration lines", "có câu chữ bị lặp giữa các dòng"),
-        "words_off_target": ("the narration is more than 15% away from the sum of the outline’s chapter budgets",
-                             "số từ lời dẫn lệch quá 15% so với dàn ý"),
+        "words_off_target": (f"the narration is more than {_WINDOW_PCT}% away from the sum of the outline’s chapter budgets",
+                             f"số từ lời dẫn lệch quá {_WINDOW_PCT}% so với dàn ý"),
+        # owner 2026-12-03: the video ends on the meaning of the whole picture; a close that ends elsewhere is cheap to fix now and an hour of voice later
+        "closing_last_not_view": ("the close does not end on its reserved view", "đoạn kết chưa khép lại bằng nhận định dành cho nó"),
         "unknown_fact": ("a line cites a fact that is not in the outline", "có dòng nhắc dữ kiện không có trong dàn ý"),
         # worker fixscript: the voice that follows is about an hour of machine time and says every word of the line, so a name or a remark that should not be
         # spoken is cheap to take out now and an hour to take out later; the viewer has never heard of the books, and these two read like a review of three books
@@ -59,7 +73,7 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         # worker introrules: cold-open hook and naming rules
         "cold_open_missing_name": ("the cold open does not speak both the painting's name and the painter's name in ordinary speech outside quotations",
                                    "mở đầu chưa đọc tên bức tranh hoặc tên họa sĩ ngoài ngoặc kép"),
-        "cold_open_no_closing_question": ("the cold open does not close on an open question",
+        "cold_open_no_closing_question": ("the cold open is missing the open question before the bridge",
                                           "mở đầu chưa kết bằng một câu hỏi mở"),
         "cold_open_roadmap": ("the cold open uses a plan-of-the-video phrase instead of opening inside the painting and puzzle",
                               "mở đầu nói câu giới thiệu kế hoạch video thay vì đi thẳng vào tranh"),
@@ -79,9 +93,11 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
     "storyboard": {
         # worker viewreview: the viewer model found a remaining substantive issue.
         "review_picture_mismatch": ("the picture does not show the spoken subject", "hình chưa cho thấy điều lời dẫn đang nói"),
-        "review_text_wrong": ("on-screen text is wrong or duplicated", "chữ trên hình chưa đúng hoặc bị lặp"),
+        "review_text_wrong": ("on-screen text is wrong, duplicated, or says nothing the voice and the picture do not", "chữ trên hình sai, lặp hoặc không thêm thông tin"),
         "review_context_missing": ("a name or detail lacks its introduction or meaning", "tên hoặc chi tiết chưa được giới thiệu rõ"),
         "review_picture_repeated": ("a picture repeats for unrelated lines", "hình bị lặp ở những câu không liên quan"),
+        "review_mark_unneeded": ("a ring, a dimmed frame or a label that the viewer does not need", "vòng tròn, vùng làm tối hoặc nhãn chữ mà người xem không cần"),
+        "review_mark_missing": ("a small named detail needs a mark or writing needs a reading", "thiếu dấu chỉ hoặc chữ đọc"),
         "review_camera_restless": ("the camera turns back on itself, repeats a view or moves too fast to follow", "máy quay đổi hướng, lặp lại một góc nhìn hoặc chuyển động quá nhanh"),
         "audio_missing": ("the audio file does not exist", "thiếu tệp âm thanh"),
         "asset_size_mismatch": ("a picture's recorded size differs from its file: regions and camera keys are in the wrong space",
@@ -152,10 +168,11 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
 TOLERATED: dict[str, frozenset[str]] = {
     # outline_note (worker fixscript): the model's own remark to the owner (a NOTE line, never part of a fact or of the narration). The page shows it among the checks and the
     # run log keeps it with its count; it does not stop the run, because the narration never sees it and the outline already handled the thing it talks about
-    "outline": frozenset({"fact_unused", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "answer_budget_high", "closing_budget_high"}),
+    "outline": frozenset({"fact_unused", "facts_overlap", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "closing_extra_facts", "answer_budget_high", "closing_budget_high",
+                          "cold_open_too_many_facts", "cold_open_budget"}),
     "narration": frozenset({
         "spoken_chars", "beat_too_long", "long_sentence", "no_show", "chapter_off_budget",
-        "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_no_early_turn", "cold_open_word_count",
+        "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_word_count",
     }),
     # a flagged picture (size, licence or the like) is not a reason to stop: the owner said copyright is not a blocker, and a picture from the owner's own books always carries
     # the flag "unknown". The run goes on and writes the count into its log.
@@ -174,7 +191,7 @@ SHARE_OF: dict[str, str] = {"outside_no_picture": "outside"}
 # worker narrcheck: measure on multiple paintings before considering a gate.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
     "softener_density", "softener_stack", "ledger_words", "instruction_echo",
-    "too_many_things", "beats_too_thin", "opener_repeated", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "view_unused",
+    "too_many_things", "beats_too_thin", "opener_repeated", "look_invites", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "view_unused", "fact_untold",
 })
 
 # worker echofix: observational narrator I measures remain warnings.
@@ -183,6 +200,8 @@ TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_c
 TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_incomplete"})
 # worker ground: legacy outlines and budget deviations remain warnings.
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"ground_missing", "ground_budget"})
+# fix 4-B: a title the engine shrinks still shows, only smaller than the others; the log keeps the count
+TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"chapter_title_shrunk"})
 # worker pointseq: measure named_not_seen first without blocking automatic runs.
 # worker echofix: observational narrator I measures remain warnings.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
@@ -192,6 +211,15 @@ TOLERATED["storyboard"] = TOLERATED["storyboard"] | frozenset({"review_named_not
 # in the run log with their counts and the page shows them (move them to STOPS once they are measured on a few paintings)
 TOLERATED["outline"] = TOLERATED["outline"] | frozenset({"closing_on_do_not_use"})
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"close_on_do_not_use"})
+TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
+    "off_line_over", "reader_chapter_adds_nothing", "reader_lost", "reader_answer_unprepared",
+})
+# New script measures are warnings. Older projects can still run with their original script structure.
+TOLERATED["outline"] |= frozenset({"outro_missing"})
+TOLERATED["narration"] |= frozenset({
+    "cold_open_bridge_missing", "cold_open_bridge_length", "bridge_generic", "bridge_repeats",
+    "outro_two_asks", "outro_banned", "outro_tells_fact", "outro_repeats", "hard_words",
+})
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")
 
 def document_path(approve_path: str, gate: str) -> str:
@@ -335,7 +363,6 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_in_ground", "i_concludes_nothing"})
 
 TOLERATED["storyboard"] = TOLERATED["storyboard"] - frozenset({"review_named_not_seen"})
-TOLERATED["narration"] = TOLERATED["narration"] - frozenset({"cold_open_no_early_turn"})
 
 # worker unifycode: combine the historical spelling in automatic-run counts.
 _unifycode_judge = judge
@@ -350,3 +377,6 @@ TOLERATED["leftovers"] = frozenset()
 
 # worker cardhold: conversational narration checks are observational warnings.
 TOLERATED["narration"] = TOLERATED["narration"] | frozenset({"i_bookish", "view_form_repeated"})
+# brief 7: what a two-version narration job says about itself (bti/script/versions.py). None of them is about the text of the narration that was kept:
+# The run goes on and its log keeps the count.
+TOLERATED["narration"] |= frozenset({"judge_failed", "second_version_failed", "judge_pick_not_stored", "second_writer_unavailable"})

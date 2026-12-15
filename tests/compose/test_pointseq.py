@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+
+import pytest
+
 from bti.compose import compose
 from bti.compose.schedule import schedule
 from bti.engine import registry, storyboard
@@ -149,6 +152,27 @@ def test_mixed_device_point_list_is_sequenced_and_passes_scorecard():
     assert all(pm[k]["ok"] for k in ("pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn"))
 
 
+@pytest.mark.parametrize("in_list", [False, True], ids=["single-ring", "list-ring"])
+def test_ring_start_respects_spoken_word_tolerance(in_list):
+    visual, timing, picks = _scene([6.0])
+    word = 8  # Spoken at 4 s, inside the shot, with only 2 s left for the hold.
+    timing["words"][word]["w"] = "shoe."
+    points = [{"region": "SHOE_R", "word": word}]
+    if in_list:
+        points.insert(0, {"region": "CANDLE", "word": 2})
+    visual["moments"][0]["say"] = [{"point": points}]
+
+    sb, _ = compose(visual, timing, picks, {"id": "gae"})
+
+    (ring,) = [o for o in sb["shots"][0]["overlays"]
+               if o["technique"] == "AN-01" and o["params"]["at"] == "SHOE_R"]
+    word_s = timing["words"][word]["s"]
+    tolerance = registry.load_bundle("gae").style["compose"]["pointer_word_tolerance_s"]
+    assert ring["start"]["t"] >= word_s - tolerance
+    metrics = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
+    assert metrics["pointer_off_word"]["value"] == 0
+
+
 def test_dim_ends_before_another_visible_named_thing_but_stays_for_inside_thing():
     regs = {
         "MIRROR": {"x": 2000, "y": 1500, "rx": 450, "ry": 450, "label": "mirror"},
@@ -267,7 +291,7 @@ def test_arnolfini_four_moments_keep_room_then_move_to_rug():
     room, rug = shots['m001'], shots['m003']
     heads = [region_point_box(ARNOLFINI_REGIONS[n]) for n in ('MAN_HEAD', 'WOMAN_HEAD')]
     for k in room['params']['camera']:
-        assert k['zoom'] >= cover_zoom(3840, 5253) - 1e-6                 # no black bars while the room is held
+        assert k['zoom'] >= cover_zoom(3840, 5253)
         for box in heads + [region_point_box(ARNOLFINI_REGIONS[n]) for n in ('MIRROR', 'BEADS')]:
             assert box_inside_frame(box, k['cx'], k['cy'], k['zoom'], tol=0)[0], (box, k)
     # Both moments keep their name cards and pointers on the one held view.
@@ -310,7 +334,7 @@ def test_a_thing_card_survives_on_a_kept_view(monkeypatch):
     assert {'Jan', 'mirror'} <= {o['params']['text'] for o in room['overlays'] if o['technique'] == 'X-ANN-01'}
 
 
-def test_heads_that_cannot_share_a_view_never_bring_black_bars():
+def test_large_region_with_two_unrelated_heads_still_fills_the_frame():
     from bti.draft.camera import head_cut
     from bti.engine.viewchecks import cover_zoom, region_point_box
     regions = {'LARGE': {'x': 1920, 'y': 2626, 'rx': 1900, 'ry': 2600},
@@ -323,7 +347,8 @@ def test_heads_that_cannot_share_a_view_never_bring_black_bars():
     sb, _ = compose(visual, timing, picks, {'id': 'gae'})
     cam = sb['shots'][0]['params']['camera']
     heads = [region_point_box(regions[n]) for n in ('FIRST_HEAD', 'SECOND_HEAD')]
-    assert all(k['zoom'] >= cover_zoom(3840, 5253) - 1e-6 for k in cam)
+    assert all(k['zoom'] >= cover_zoom(3840, 5253) for k in cam)
+    assert cam[-1]['cy'] == regions['LARGE']['y']
     assert not any(head_cut(h, (k['cx'], k['cy'], k['zoom'])) for h in heads for k in cam)
 
 
@@ -403,6 +428,9 @@ def test_one_key_overlay_joins_two_roundel_names_at_their_words_and_counts_them(
         round(timing["words"][m["say"][0]["labels"][0]["word"]]["s"], 3) for m in visual["moments"]]
     metric = pointer_metrics(sb, visual, timing, picks)[-1]
     assert metric["asked"] == metric["drawn"] == 2
+    # 12-03: the joined key passed here but the saved storyboard was refused (spoken_timing not in the registry).
+    assert overlay["params"].get("spoken_timing") is True
+    assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
 
 
 def test_ring_ends_at_a_second_name_even_if_the_parts_are_far_apart():

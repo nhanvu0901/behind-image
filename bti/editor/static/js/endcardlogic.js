@@ -1,7 +1,8 @@
 // worker endcard: the pure parts of the ending card on the script page (endcardpanel.js draws them): what the strip says, the rows of the read-only dialog,
 // the words of a finished job. No DOM, no network. Tested in tests/editor_frontend/endcard.test.mjs. The words are in labels.js (ENDCARD_LABELS).
 // The answer read here is GET /api/projects/{pid}/ending-card: {state: current | stale | failed | none | no_painting, made_at, model, agent, questions, card, ...}.
-import { ENDCARD_LABELS as L, ENDCARD_SCOPE_LABELS as SCOPES } from './labels.js';
+import { CODE, ENDCARD_LABELS as L, ENDCARD_SCOPE_LABELS as SCOPES } from './labels.js';
+import { issueText } from './errmsg.js';
 
 export const jobRunning = (j) => !!j && ['queued', 'running'].includes(j.state);
 
@@ -38,9 +39,14 @@ export function cardRows(card) {
     n: i + 1,
     head: L.question(i + 1) + (kindWord(q.kind) ? ` (${kindWord(q.kind)})` : ''),
     question: String(q.question || ''),
+    firstSight: String(q.first_sight || ''),
+    openingKind: Object.hasOwn(L.openingKind, q.opening?.kind) ? L.openingKind[q.opening.kind] : '',
+    openingFact: String(q.opening?.fact || ''), openingIds: ids(q.opening?.paragraphs).join(', '),
     answerThing: String(q.answer_thing || ''), answerIds: ids(q.answer_paragraphs).join(', '),
     view: q.view && typeof q.view === 'object' && q.view.text ? String(q.view.text) : '', viewIds: ids(q.view?.paragraphs).join(', '),
-    closeSubject: String(q.close_subject || ''), closeThing: String(q.close_thing || ''), closeIds: ids(q.close_paragraphs).join(', '),
+    closeSubject: String(q.close_subject || ''),
+    closeView: q.close_view && typeof q.close_view === 'object' && q.close_view.text ? String(q.close_view.text) : '', closeViewIds: ids(q.close_view?.paragraphs).join(', '),
+    closeLook: String(q.close_look || ''),
     needs: (Array.isArray(q.needs) ? q.needs : []).filter((x) => x && x.fact).map((x) => ({ fact: String(x.fact), ids: ids(x.paragraphs).join(', ') })),
     ending: String(q.ending || ''),
     sameSubject: String(q.same_subject || ''),
@@ -51,7 +57,7 @@ export function cardRows(card) {
 }
 
 /** The Vietnamese sentence of a warning kept with the card (never its English message). */
-export const warningText = (w) => L.warning[w?.code] || L.warningOther;
+export const warningText = (w) => L.warning[w?.code] || (Object.hasOwn(CODE, w?.code) ? issueText(w).text : L.warningOther);
 
 /** The toast of a finished card job: [text, kind]. */
 export function doneToast(job) {

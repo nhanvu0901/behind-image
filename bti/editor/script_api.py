@@ -13,6 +13,9 @@ from bti import agents as agents_mod
 from bti.script import brief as brief_mod
 from bti.script import endcard, endcard_job                # worker endcard: the ending card of the painting
 from bti.script import generate, models as models_mod, ops as ops_mod, store, validate
+from bti.script import oplog                          # brief 8: narration batches in the change log, and the voice check of a text change
+from bti.ops.batch import _ACTOR
+from bti.script import versions as versions_mod             # brief 7: two narrations per run and the judge that picks one
 from bti.script.parse import parse_outline, parse_script
 from bti.script.prompting import PromptError, build_prompt
 from bti.script.runner import BusyError, JobError, ScriptJobs
@@ -79,14 +82,19 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
           stale            True when the outline changed after this narration was written (`source.outline_sha1` differs from
                            the outline's revision). Information only: it never blocks saving.
           outline_rev      the outline's revision now; `approved_outline_rev` the one the approval was given against.
-          chapter_diff     {not_in_outline: [ids], missing_in_narration: [ids], empty_in_narration: [ids], order: bool}: the differences that refuse an approval."""
+          chapter_diff     {not_in_outline: [ids], missing_in_narration: [ids], empty_in_narration: [ids], order: bool}: the differences that refuse an approval.
+          versions         brief 7: null unless a two-version job made this narration; else {judged, picked: "first" | "second" (writing order), picked_by,
+                           pick_reasons, weak_points_of_pick, alt_rev, labels, judge_model, writers, at, current} (`bti.script.versions.summary`). The job's warnings
+                           are among `issues`. The alternative is at
+                           GET .../narration/alt."""
         o = store.load_outline(d)
         if n is None:
             return {"narration": None, "rev": None, "issues": [], "stats": None, "approved": False, "stale": False,
                     "approval_reason": None, "approved_outline_rev": None, "chapter_diff": store.chapter_diff(None, o),
-                    "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None}
+                    "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None, "versions": None}
         wps = wps_for(d)
-        issues = validate.validate_narration(n, o, wps=wps, brief=brief, card=card_for(d, brief) if brief is not None else None)
+        issues = validate.validate_narration(n, o, wps=wps, brief=brief, project_dir=d, card=card_for(d, brief) if brief is not None else None)
+        issues = issues + versions_mod.stored_issues(d)
         rev = n.rev()
         na = store.narration_approval(n, o)
         written_for = n.source.get("outline_sha1") if isinstance(n.source, dict) else None
@@ -96,7 +104,8 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                 "approved_outline_rev": n.approval.get("outline_sha1") if n.approval.get("approved") else None,
                 "chapter_diff": store.chapter_diff(n, o),
                 "sources_stale": sources_stale(d, o, n)["narration"],          # worker srcrefresh: written from the book text before the last sources.refresh
-                "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None}
+                "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None,
+                "versions": versions_mod.summary(d, rev)}
 
     def outline_payload(d: Path, o: store.Outline | None, brief: dict | None = None) -> dict:
         if o is None:
@@ -140,13 +149,13 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
             raise ApiError(409, pub["message"] or "this model is not available", missing_env=pub["missing_env"], code="model_unavailable", field="model")
         return spec
 
-    def job_model(d: Path, role: str, body) -> tuple[dict, agents_mod.Resolved]:
+    def job_model(d: Path, role: str, body, key: str = "model") -> tuple[dict, agents_mod.Resolved]:
         """The model of a job: the one the request names (kept for tests and outside tools), else the one the project's agent gives
         (`bti.agents.model_for_project`: the step's choice, the project's agent, the machine's default, the role's setting). A model a
         request names that is not a non-empty string is refused (400), as before; an agent whose model cannot run is 409 `agent_unavailable`."""
-        named = body.get("model") if isinstance(body, dict) else None
+        named = body.get(key) if isinstance(body, dict) else None
         if named is not None and (not isinstance(named, str) or not named.strip()):
-            raise ApiError(400, "model must be a model id: name the model to run, or leave it out to use the project's agent (see GET /api/agents)", code="model_invalid", field="model")
+            raise ApiError(400, "%s must be a model id: name the model to run, or leave it out to use the project's agent (see GET /api/agents)" % key, code="model_invalid", field=key)
         res = agents_mod.model_for_project(d, role, named)
         if res.source == "request":
             return model_for(res.model), res
@@ -160,6 +169,19 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
             why = e.detail if e.status == 409 and isinstance(e.detail, str) and e.detail != "this model is not available" else \
                 "Agent %s chưa dùng được trên máy này." % res.label
             raise ApiError(409, why, code="agent_unavailable", agent=res.public())
+
+    def judge_for(d: Path, body) -> dict:
+        """Brief 7: the judge's model for a two-version narration job, {"spec", "agent", "problem"}: the step `narration_judge` of the agent choice (default
+        Opus 5.5 Low), or the model the request names as `judge_model` (tests and outside tools). An agent that cannot run does NOT refuse the job: `spec` is
+        None, both versions are still written, the rules in code decide what they can and the narration gets the warning `judge_failed`."""
+        try:
+            spec, res = job_model(d, versions_mod.ROLE, body, "judge_model")
+        except ApiError as e:
+            if e.status == 400:
+                raise
+            res = agents_mod.model_for_project(d, versions_mod.ROLE, body.get("judge_model"))
+            return {"spec": None, "agent": res.public(), "problem": "the judge's agent (%s) cannot run on this machine" % res.label}
+        return {"spec": spec, "agent": res.public(), "problem": None}
 
     def alternatives() -> list[str]:
         return [m["id"] for m in models_mod.public_models(models_path) if m["enabled"]]
@@ -246,7 +268,8 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         # worker endcard: the outline job makes the painting's ending card first when it has none for these sources (more time for the two calls),
         # and it may start while the card is being made: it waits for it
         more = {"timeout": jobs.hard_timeout + endcard_job.JOB_TIMEOUT} if endcard_job.needs_making(d) else {}
-        return start_job("outline", pid, spec, lambda job: generate.run_outline(job, d, spec, notes, wps=wps, base_rev=base_rev, make_card=True), res,
+        return start_job("outline", pid, spec, lambda job: generate.run_outline(job, d, spec, notes, wps=wps, base_rev=base_rev,
+                                                                                make_card=True, library_root=library_root), res,
                          allow=(endcard.JOB_KIND,), **more)
 
     # ------------------------------------------------------------ the ending card (worker endcard)
@@ -356,8 +379,28 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         notes = str_field(body, "notes")
         wps = wps_for(d)
         base_locked = sorted(b.id for c in n.chapters for b in c.beats if b.locked) if n else []     # fixed here, not in the thread
+        if not chapters and agents_mod.narration_versions(d) == 2:
+            # brief 7: the project asks for two versions of a full narration: both are written in this one job, then the judge picks one (bti/script/versions.py).
+            # Allow time to restart the second draft with the primary writer if a separate writer loses access during the job.
+            judge = judge_for(d, body)
+            second_spec = None
+            second_writer_problem = None
+            if agents_mod.narration_second_writer(d):
+                writer = agents_mod.model_for_project(d, "script_second")
+                try:
+                    second_spec = model_for(writer.model)
+                except ApiError as e:
+                    if e.status not in (404, 409):
+                        raise
+                    second_writer_problem = f"{writer.label}: {e.detail}"
+            passes = 3 if second_spec and second_spec["id"] != spec["id"] else 2
+            started = start_job("narration", pid, spec, lambda job: versions_mod.run_two(job, d, spec, judge, notes, wps=wps, base_locked=base_locked,
+                                                                                         library_root=library_root, outline=o, second_spec=second_spec,
+                                                                                         second_writer_problem=second_writer_problem),
+                                res, timeout=jobs.hard_timeout * passes + float((judge["spec"] or {}).get("timeout") or generate.PER_CALL_TIMEOUT) + 60)
+            return {**started, "versions": 2, "judge": {**judge["agent"], "usable": judge["spec"] is not None}}
         return start_job("narration", pid, spec, lambda job: generate.run_narration(job, d, spec, chapters, notes, wps=wps,
-                                                                                     base_locked=base_locked), res)
+                                                                                     base_locked=base_locked, library_root=library_root), res)
 
     @r.post("/projects/{pid}/narration/import")
     def narration_import(pid: str, body: dict = Body(...)):
@@ -390,6 +433,8 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                 n.chapters.sort(key=lambda c: order.get(c.id, 10_000))
             n.source = {"kind": "paste", "model": "", "created_at": store.now_iso(), "outline_sha1": o.rev()}
             store.save_narration(d, n)
+            if not (body.get("merge") and old):
+                store.clear_versions(d)            # brief 7: a whole pasted narration is not the one a two-version job judged: its alt and judge files go
             store.clear_paste(d, "narration")
             return {"ok": True, "parse_issues": res.issues, **narr_payload(d, store.load_narration(d), brief_for(d))}
 
@@ -397,6 +442,21 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
     def get_narration(pid: str):
         d = pdir(pid)
         return narr_payload(d, store.load_narration(d), brief_for(d))
+
+    @r.get("/projects/{pid}/narration/alt")
+    def get_narration_alt(pid: str):
+        """Brief 7, read-only: the version of the narration that the last two-version job did NOT pick (script/narration_alt.json), with the same checks
+        and numbers the stored narration gets, and the job's record. 404 `no_alt_narration` when there is none. Nothing swaps the two."""
+        d = pdir(pid)
+        alt = versions_mod.load_alt(d)
+        if alt is None:
+            raise ApiError(404, "there is no alternative narration: the last narration.generate of this project wrote one version, or its second version failed",
+                           code="no_alt_narration")
+        o, brief, wps = store.load_outline(d), brief_for(d), wps_for(d)
+        rec = versions_mod.load_record(d) or {}
+        return {"narration": alt.to_dict(), "rev": alt.rev(), "stats": narration_stats(alt, o, wps),
+                "issues": validate.validate_narration(alt, o, wps=wps, brief=brief, project_dir=d, card=card_for(d, brief)),
+                "written": {"first": "second", "second": "first"}.get(rec.get("picked")), "versions": versions_mod.summary(d), "judge": rec or None}
 
     @r.put("/projects/{pid}/narration")
     def put_narration(pid: str, body: dict = Body(...)):
@@ -424,7 +484,21 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
 
     @r.post("/projects/{pid}/narration/ops")
     def narration_ops(pid: str, body: dict = Body(...)):
+        """Typed operations on the narration (bti/script/ops.py), all or nothing: one save per batch, a refused batch writes nothing.
+        Body: `base_rev` (required), `ops` (required), and optionally `dry_run` (check and describe, write nothing), `actor` and `note` (kept in
+        the change log, brief 8). The answer is the narration payload (with its new `issues`), plus `results`, `changes`, `applied`, `batch`
+        (the change log record, null for a dry run or a batch that changed nothing) and `dry_run`. A dry run answers the narration as the batch
+        would leave it, with `rev` still the current revision."""
         d = pdir(pid)
+        dry = body.get("dry_run", False)
+        if not isinstance(dry, bool):
+            raise ApiError(422, "dry_run must be true or false", code="invalid_field", field="dry_run")
+        actor = body.get("actor")
+        if actor is not None and (not isinstance(actor, str) or not _ACTOR.match(actor)):
+            raise ApiError(422, "actor must be human, agent:<model id> or cli:<name>", code="invalid_field", field="actor")
+        note = body.get("note") or ""
+        if not isinstance(note, str) or len(note) > 2000:
+            raise ApiError(422, "note must be a text of at most 2000 characters", code="invalid_field", field="note")
         with hold(d):
             n = store.load_narration(d)
             if n is None:
@@ -437,13 +511,27 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                 raise ApiError(422, "ops must be a non-empty list of operations", code="invalid_field", field="ops")
             results = []
             outline = store.load_outline(d)
+            before = store.Narration.from_dict(n.to_dict())
+            if oplog.changes_text(ops) and oplog.voiced(d, n, outline):
+                raise ApiError(409, oplog.VOICED_DETAIL, code="narration_voiced")      # brief 8, 1.4
+            changes = []
             try:
                 for op in ops:
-                    results.append(ops_mod.apply_op(n, op, outline))
+                    res = ops_mod.apply_op(n, op, outline)
+                    results.append(res)
+                    changes.append(oplog.change_of(op, res))
             except ops_mod.OpError as e:
-                raise ApiError(422, str(e), code="op_invalid", field="ops")
-            store.save_narration(d, n, cur)
-            return {"results": results, **narr_payload(d, store.load_narration(d), brief_for(d))}
+                raise ApiError(422, str(e), code="op_invalid", field="ops", op_index=len(results))
+            done = {"results": results, "changes": changes, "applied": len(results), "dry_run": dry, "batch": None}
+            if dry:
+                return {**narr_payload(d, n, brief_for(d)), **done, "rev": cur, "rev_after": n.rev()}
+            if n.rev() == cur:
+                return {**done, **narr_payload(d, store.load_narration(d), brief_for(d))}
+            new_rev = store.save_narration(d, n, cur)
+            written = store.load_narration(d)
+            done["batch"] = oplog.log_batch(d, actor=actor or "human", note=note, ops=ops, changes=changes, before=before, after=written,
+                                            rev_before=cur, rev_after=new_rev)
+            return {**done, **narr_payload(d, written, brief_for(d))}
 
     @r.post("/projects/{pid}/narration/approve")
     def narration_approve(pid: str, body: dict = Body(...)):
@@ -454,7 +542,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
             if n is None:
                 raise ApiError(404, "no narration to approve", code="no_narration")
             o = store.load_outline(d)
-            issues = validate.validate_narration(n, o, wps=wps_for(d), brief=brief_for(d))     # the same list as GET .../narration: a refusal shows the warnings too
+            issues = validate.validate_narration(n, o, wps=wps_for(d), brief=brief_for(d), project_dir=d)     # the same list as GET .../narration: a refusal shows the warnings too
             errs = validate.blocking(issues)
             if errs:
                 diff = store.chapter_diff(n, o)

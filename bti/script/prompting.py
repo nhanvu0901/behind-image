@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import earlier_lines
 from .brief import REPO_ROOT, build_brief, load_options, render_brief
-from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT
-from .limits import GROUND_TARGET, SOFTENERS_PER_1000, WORDS_PER_THING
+from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, sentences
+from .limits import ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_WORDS, GROUND_TARGET, LOOK_INVITES_MAX, OFF_LINE_MAX, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING
 from .store import NChapter, Narration, Outline
 
 PROMPTS = REPO_ROOT / "prompts"
@@ -48,14 +49,15 @@ def render_outline(o: Outline) -> str:
         L.append(f"HOOK CHOICE: {o.hook_choice}")
     L += ["", "FACTS"]
     for f in o.facts:
-        line = f"{f.id} | {f.certainty} | {', '.join(f.sources)} | {f.claim}"
+        mark = f" | {f.does}" if f.does else ""
+        line = f"{f.id}{mark} | {f.certainty} | {', '.join(f.sources)} | {f.claim}"
         if f.conflict:
             line += f" | conflict: {f.conflict}"
         L.append(line)
     L += ["", "CHAPTERS"]
     for c in o.chapters:
         L += [f"## {c.id} {c.title}", f"ROLE: {c.role}", f"CARD: {'yes' if c.card else 'no'}", f"BUDGET: {c.word_budget}",
-              f"PURPOSE: {c.purpose}", f"FACTS: {', '.join(c.facts)}", f"SHOW: {'; '.join(c.show)}", ""]
+              f"PURPOSE: {c.purpose}", f"FACTS: {', '.join(c.facts) or ('none' if c.role == 'outro' else '')}", f"SHOW: {'; '.join(c.show)}", ""]
     L.append(f"TARGET WORDS: {o.budget_total}")
     return "\n".join(L)
 
@@ -72,16 +74,51 @@ def render_chapter(c: NChapter) -> str:
     """One written chapter in the layout the model answers in (its own answer, given back to it to be cut)."""
     out = [f"## {c.id} {c.title}"]
     for b in c.beats:
-        out += [b.text, ">> facts: " + ", ".join(b.facts) + " | show: " + "; ".join(b.show), ""]
+        out += [b.text, ">> facts: " + (", ".join(b.facts) or ("none" if c.role == "outro" else "")) + " | show: " + "; ".join(b.show), ""]
     return "\n".join(out).strip()
 
 
-def cut_note(words: int, budget: int, written: NChapter) -> str:
-    """The note of the rewrite of a chapter that is over its budget: how many words to cut, what to cut first, and the text to cut."""
-    aim = max(1, round(budget * 0.95))
-    return (f"{CUT_MARK} It has {words} words and the budget of this chapter is {budget}, a ceiling. Write the chapter again with at most {budget} words "
-            f"(aim for {aim}): that is {words - aim} words fewer. Keep its order, its best lines and the facts it rests on; cut the least necessary detail first: "
-            "a second example, a repeated explanation, a side note on a minor point. Add nothing new. Here is your previous answer:\n\n" + render_chapter(written))
+def word_range(outline: Outline, chapter) -> tuple[int, int]:
+    """(lo, hi): the words a chapter of the outline may have. A body chapter may run BUDGET_WINDOW under or over its budget; the cold open
+    keeps that window clipped to its own limits; the answer (the chapter right before the closing) and the closing have only a top."""
+    budget = chapter.word_budget
+    lo, hi = round(budget * (1 - BUDGET_WINDOW)), round(budget * (1 + BUDGET_WINDOW))
+    if chapter.role == "outro":
+        return OUTRO_MIN_WORDS, OUTRO_MAX_WORDS
+    if chapter.role == "closing":
+        return 0, min(CLOSING_MAX_WORDS, hi)
+    if chapter.role == "cold_open":
+        from .cold_open import MAX_WORDS, MIN_WORDS
+        clip = lambda x: min(max(x, MIN_WORDS), MAX_WORDS)
+        return clip(lo), clip(hi)
+    if chapter.id == answer_id(outline):
+        return 0, min(ANSWER_MAX_WORDS, hi)
+    return lo, hi
+
+
+def answer_id(outline: Outline) -> str | None:
+    """The answer chapter: the chapter right before the closing (as `validate.validate_outline` finds it)."""
+    chs = list(outline.chapters)
+    idx = next((i for i, c in enumerate(chs) if c.role == "closing"), None)
+    return chs[idx - 1].id if idx else None
+
+
+def is_body(outline: Outline, chapter) -> bool:
+    """A chapter with the budget window: not the cold open, the answer or the closing (they keep their own limits)."""
+    return chapter.role not in ("cold_open", "closing", "outro") and chapter.id != answer_id(outline)
+
+
+def task_line(outline: Outline, chapter) -> str:
+    """The line of the script prompt's task that gives a chapter its length."""
+    lo, hi = word_range(outline, chapter)
+    if chapter.role in ("cold_open", "outro") or is_body(outline, chapter):
+        return f"- {chapter.id} {chapter.title}: about {chapter.word_budget} words ({lo} to {hi})"
+    return f"- {chapter.id} {chapter.title}: at most {hi} words"
+
+
+def cut_note(words: int, budget: int, top: int, written: NChapter) -> str:
+    """The note of the rewrite of a chapter that is over the top of its window (`word_range`): how many words to cut, what to cut first, and the text to cut."""
+    return (f"{CUT_MARK} It has {words} words. The budget of this chapter is {budget}, and it may run to {top} at most. Write the chapter again with about {budget} words: that is at least {words - top} words fewer. Keep its order, its best lines, every fact it cites and what each thing it names is or meant; cut the least necessary wording first: a second example, a repeated explanation, a side note on a minor point. Add nothing new. Here is your previous answer:\n\n" + render_chapter(written))
 
 
 def _fill(template: str, values: dict[str, str]) -> str:
@@ -99,22 +136,30 @@ _CARD_AUTO = object()
 def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str] | None = None,
                  narration: Narration | None = None, outline: Outline | None = None, brief: dict | None = None,
                  retry_message: str | None = None, cut_message: str | None = None, wps: float = WPS_DEFAULT, root: Path | None = None,
-                 ending_card=_CARD_AUTO) -> dict:
+                 ending_card=_CARD_AUTO, options: dict | None = None) -> dict:
     """-> {"system", "user", "text"}; `text` is `user` (what the owner pastes into another chat). `retry_message` is the validator's sentence for a second try
     of an answer that could not be used; `cut_message` (made by `cut_note()`) is the note of the rewrite of a chapter that is over its budget.
     `ending_card` (worker endcard): the ending card of the painting (bti/script/endcard.py), None for none; left out, the card current for the project is used,
     so the "copy prompt" text and the text sent to a model stay the same. The outline gets it after the sources (the ENDING CARD block); a script
     prompt gets it in its task only when it writes the answer chapter or the closing chapter."""
+    if phase == "reader":
+        from .reader import SYSTEM as READER_SYSTEM, render_for_reader
+        if narration is None:
+            raise PromptError("the reader prompt needs a narration")
+        text = _fill(_read("reader.md", root), {"NARRATION": render_for_reader(narration)}) + "\n"
+        return {"system": READER_SYSTEM, "user": text, "text": text}
     brief = brief or build_brief(pdir)
     if ending_card is _CARD_AUTO:
         from . import endcard
         ending_card = endcard.current(pdir, brief)
-    opts = load_options(pdir)
+    opts = load_options(pdir) if options is None else options
     if phase == "outline" and opts["target_words"] is not None:
         notes = f"The owner asks for about {opts['target_words']} words.\n{notes}"
-    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING)}           # the one sentence limit, said by the templates through these words
+    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),
+              "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100)), "OFF_LINE_PERCENT": str(round(OFF_LINE_MAX * 100)),
+              "LOOK_INVITES_MAX": str(LOOK_INVITES_MAX)}
     vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
-            "NOTES": _notes(notes, opts["notes"]), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
+            "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": earlier_lines.render(earlier_lines.load(pdir)), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
     if phase == "outline":
         vals["FORMAT_OUTLINE"] = _format_section("outline", root)
         if ending_card:                     # worker endcard: "When an ENDING CARD is given below the sources" (prompts/outline.md, point 6)
@@ -133,13 +178,24 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
         vals["OUTLINE"] = render_outline(outline)
         vals["FORMAT_SCRIPT"] = _format_section("script", root)
         vals["PREVIOUS"] = ("THE CHAPTERS ALREADY WRITTEN (context only; do not repeat them, do not rewrite them)\n" + prev + "\n") if prev else ""
-        budgets = "\n".join(f"- {c.id} {c.title}: at most {c.word_budget} words (aim for {max(1, round(c.word_budget * 0.9))} to {c.word_budget})"
-                            for c in outline.chapters if c.id in want)
+        budgets = "\n".join(task_line(outline, c) for c in outline.chapters if c.id in want)
         if len(want) == len(outline.chapters):
             task = "Write the whole narration, every chapter, in outline order.\n"
         else:
             task = "Write ONLY the chapters listed here. Do not write the others.\n"
         vals["TASK"] = f"{task}{budgets}\nChapters to write now: {', '.join(want)}"
+        cold = next((c for c in narration.chapters if c.role == "cold_open" and c.id in rest), None) if narration else None
+        if cold:
+            for c in outline.chapters:
+                if c.id not in want:
+                    continue
+                for beat in cold.beats:
+                    shared = [fid for fid in c.facts if fid in beat.facts]
+                    quoted = ' '.join(f'"{s}"' for s in sentences(beat.text)) if shared else ''
+                    if quoted:
+                        vals["TASK"] += (f"\n- {c.id}: The cold open cites {', '.join(shared)}: {quoted} "
+                                         "Tell the cited facts in full here in new words. Share no run of four words "
+                                         "with these sentences except names, numbers and dates.")
         if ending_card:                     # worker endcard: the answer and the closing chapters only (prompts/rules_voice.md, THE ENDING CARD)
             from . import endcard
             ans, clo = endcard.answer_and_closing(outline)

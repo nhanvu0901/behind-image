@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -74,7 +75,7 @@ def test_real_texts_current_arnolfini_warns_and_study_rewrite_warns():
     assert {
         "cold_open_missing_name",
         "cold_open_first_sentence_names",
-        "cold_open_no_closing_question",
+        "cold_open_bridge_length",
         "cold_open_word_count",
     } <= bad_codes
 
@@ -140,14 +141,14 @@ def test_first_line_length_boundary_25_vs_26_words():
     assert "cold_open_first_line_long" in _warn_codes(n_bad, o_bad)
 
 
-def test_no_early_turn_warning_and_closing_question_check():
+def test_closing_question_check_with_and_without_a_turn():
     no_turn = [
         ("b0001", "Look closely at the round mirror hanging behind them."),
         ("b0002", "In The Arnolfini Portrait of 1434, Jan van Eyck placed a chandelier above the centre of this quiet Netherlandish interior room."),
         ("b0003", "Every texture on the panel draws our eye back to the inscriptions above the silvered glass. Is this a wedding or a memory?"),
     ]
     n1, o1 = _cold_doc(no_turn)
-    assert "cold_open_no_early_turn" not in _warn_codes(n1, o1) and "cold_open_no_closing_question" not in _warn_codes(n1, o1)
+    assert "cold_open_no_closing_question" not in _warn_codes(n1, o1)
 
     no_q = [
         ("b0001", "Look closely at the mirror on the back wall."),
@@ -155,7 +156,7 @@ def test_no_early_turn_warning_and_closing_question_check():
         ("b0003", "Every object around them sharpens the tension between the ledger entry and the Latin writing above the convex mirror on the back wall."),
     ]
     n2, o2 = _cold_doc(no_q)
-    assert "cold_open_no_closing_question" in _warn_codes(n2, o2) and "cold_open_no_early_turn" not in _warn_codes(n2, o2)
+    assert "cold_open_no_closing_question" in _warn_codes(n2, o2)
 
 
 def test_roadmap_phrase_check():
@@ -169,21 +170,10 @@ def test_roadmap_phrase_check():
     assert len(iss) == 2 and iss[0]["beat"] == "b0001" and iss[1]["beat"] == "b0003"
 
 
-def test_word_count_bounds_60_to_145():
-    too_short = [
-        ("b0001", "Look at The Arnolfini Portrait."),
-        ("b0002", "Jan van Eyck signed 1434, yet Costanza died earlier. Why?"),
-    ]
-    n_short, o_short = _cold_doc(too_short)
-    assert "cold_open_word_count" in _warn_codes(n_short, o_short)
-
-    too_long = [
-        ("b0001", "Look closely at the mirror on the back wall."),
-        ("b0002", "In The Arnolfini Portrait, Jan van Eyck added writing above it, yet one date fails to match."),
-        ("b0003", " ".join(["Every carved detail matters in this painted room now."] * 16) + " Is this a wedding?"),
-    ]
-    n_long, o_long = _cold_doc(too_long)
-    assert "cold_open_word_count" in _warn_codes(n_long, o_long)
+def test_word_count_bounds_35_to_90():
+    for words, warns in ((34, True), (35, False), (90, False), (91, True)):
+        n, o = _cold_doc([("b0001", " ".join(["word"] * words) + "?")])
+        assert ("cold_open_word_count" in _warn_codes(n, o)) is warns
 
 
 def test_no_cold_open_chapter_in_outline_skips_cold_open_checks():
@@ -224,11 +214,9 @@ def test_narration_api_surfaces_cold_open_issues(tmp_path):
 
 def test_new_open_and_first_sentence_name_checks():
     text = ("This is the Arnolfini Portrait, painted by Jan van Eyck in 1434. "
-            "The man is thought to be Giovanni Arnolfini, an Italian merchant in Bruges. "
-            "The woman beside him is usually named as his wife, Costanza. But Costanza died in 1433. "
-            "And above the mirror, Van Eyck wrote the date he was here: 1434. "
-            "A mirror that shows two more people, a single candle burning, a pair of shoes left on the floor: every object here seems to carry a message. "
-            "So is this a wedding, or a memory of a woman already gone?")
+            "It seems to show Giovanni Arnolfini, an Italian merchant, standing beside his wife Costanza. "
+            "But Costanza died in 1433, the year before the date on the wall. "
+            "So is this a wedding, or a memory of a woman already gone? Start with these two people and see what they share.")
     n, o = _cold_doc([("b0001", text)])
     assert _warn_codes(n, o) == []
     n, o = _cold_doc([("b0001", '"The Arnolfini Portrait, by Jan van Eyck." It shows two people, but what is their story?')])
@@ -246,3 +234,74 @@ def test_first_sentence_can_span_beats():
     n, o = _cold_doc([("b0001", "This is the Arnolfini Portrait,"), ("b0002", "painted by Jan van Eyck in 1434. But what happened here?")])
     assert "cold_open_first_sentence_names" not in _warn_codes(n, o)
     assert "cold_open_first_line_long" not in _warn_codes(n, o)
+
+
+def test_possessive_titles_and_painter_names():
+    # Exact Belshazzar regression: curly possessive title vs straight or curly spoken title, and painter Rembrandt van Rijn.
+    assert cold_open.title_tokens("Belshazzar’s Feast") == ["belshazzar", "feast"]
+    assert cold_open.title_tokens("Belshazzar's Feast") == ["belshazzar", "feast"]
+    assert cold_open.title_spoken("This is Belshazzar's Feast, painted by Rembrandt van Rijn around 1635.", "Belshazzar’s Feast")
+    assert cold_open.title_spoken("This is Belshazzar’s Feast, painted by Rembrandt van Rijn around 1635.", "Belshazzar’s Feast")
+    assert not cold_open.title_spoken("Look at the glowing Hebrew letters painted on the dark banquet wall.", "Belshazzar’s Feast")
+
+    # Full validation check on the real Belshazzar opening sentence.
+    belshazzar_brief = {
+        "painting": {"title": "Belshazzar’s Feast", "artist": "Rembrandt van Rijn", "year": "c. 1635", "meta": {}},
+        "sources": [],
+    }
+    text = (
+        "This is Belshazzar's Feast, painted by Rembrandt van Rijn around 1635. "
+        "The king turns in shock toward glowing Hebrew letters floating on the dark banquet wall while wine spills from a vessel. "
+        "Why does the writing run downward instead of across? Look at the wall where the king sees those letters."
+    )
+    n, o = _cold_doc([("b0001", text)])
+    assert _warn_codes(n, o, brief=belshazzar_brief) == []
+
+    # Unspoken title still fails both cold_open_missing_name and cold_open_first_sentence_names.
+    missing_text = (
+        "Painted by Rembrandt van Rijn around 1635, this dark canvas shows a startled king at a crowded banquet table. "
+        "Wine pours from a tipped gold vessel as glowing letters appear on the wall behind him. "
+        "Why does the writing run downward instead of across?"
+    )
+    n_miss, o_miss = _cold_doc([("b0001", missing_text)])
+    miss_codes = set(_warn_codes(n_miss, o_miss, brief=belshazzar_brief))
+    assert {"cold_open_missing_name", "cold_open_first_sentence_names"} <= miss_codes
+
+    # No-possessive title ("The Ambassadors") and plural possessive ("The Ambassadors'").
+    assert cold_open.title_tokens("The Ambassadors") == ["ambassadors"]
+    assert cold_open.title_spoken("This is The Ambassadors, painted by Hans Holbein the Younger in 1533.", "The Ambassadors")
+    assert cold_open.title_spoken("In The Ambassadors' foreground stretches a strange grey shape.", "The Ambassadors")
+    assert not cold_open.title_spoken("Two men stand beside a double-tiered table in 1533.", "The Ambassadors")
+
+    # Parenthetical alternate title: "Venus at her Mirror (The Rokeby Venus)".
+    rokeby = "Venus at her Mirror (The Rokeby Venus)"
+    assert cold_open.title_spoken("This is Venus at her Mirror, painted by Diego Velázquez.", rokeby)
+    assert cold_open.title_spoken("This is The Rokeby Venus, painted by Diego Velázquez.", rokeby)
+    assert cold_open.title_spoken("This is Venus’s Mirror, painted by Diego Velázquez.", rokeby)
+    assert not cold_open.title_spoken("A reclining figure looks into a glass held by Cupid.", rokeby)
+    assert not cold_open.title_spoken("Venus reclines on a dark silk cloth in Velázquez's canvas.", rokeby)
+
+    # Painter "Rembrandt van Rijn" spoken as "Rembrandt's" (straight and curly) and trailing s' possessives.
+    assert "rembrandt" in cold_open.painter_surnames("Rembrandt van Rijn")
+    assert cold_open.painter_spoken("Rembrandt's light catches the tipped goblet in mid-air.", "Rembrandt van Rijn")
+    assert cold_open.painter_spoken("Rembrandt’s light catches the tipped goblet in mid-air.", "Rembrandt van Rijn")
+    assert not cold_open.painter_spoken("A Dutch master painted the banquet in Amsterdam.", "Rembrandt van Rijn")
+    assert cold_open.painter_spoken("Rubens' brushwork sweeps across the oak panel.", "Peter Paul Rubens")
+    assert cold_open.painter_spoken("Rubens’s brushwork sweeps across the oak panel.", "Peter Paul Rubens")
+    assert cold_open.painter_spoken("O'Keeffe's petals fill the frame.", "Georgia O’Keeffe")
+
+
+@pytest.mark.parametrize("title, spoken", [
+    ("St. Eligius", "Saint Eligius"),
+    ("St Eligius", "Saint Eligius"),
+    ("Ste. Catherine", "Sainte Catherine"),
+    ("Sainte Catherine", "Ste. Catherine"),
+])
+def test_saint_titles_with_or_without_the_library_abbreviation(title, spoken):
+    brief = {"painting": {"title": title, "artist": "Petrus Christus"}, "sources": []}
+    name_codes = {"cold_open_missing_name", "cold_open_first_sentence_names"}
+    n, o = _cold_doc([("b0001", f"This is {spoken}, painted by Petrus Christus in 1449.")])
+    assert name_codes.isdisjoint(_warn_codes(n, o, brief=brief))
+
+    n, o = _cold_doc([("b0001", "This is Saint Barbara, painted by Petrus Christus in 1449.")])
+    assert name_codes <= set(_warn_codes(n, o, brief=brief))

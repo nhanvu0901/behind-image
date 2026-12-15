@@ -1,4 +1,6 @@
-from bti.script.store import Outline, OChapter, NChapter, Narration, Beat
+import pytest
+
+from bti.script.store import Outline, OChapter, NChapter, Narration, Beat, Fact
 from bti.script.validate import validate_outline, validate_narration
 from bti.script.parse import parse_outline
 from bti.script.generate import repetition_repairs
@@ -35,6 +37,23 @@ def test_missing_budget_and_late_fact():
     assert any(i['code'] == 'ground_budget' for i in validate_outline(o))
 
 
+def test_cold_open_outline_limits_are_warnings():
+    o = outline()
+    o.facts = [Fact(f'f{i}', 'A fact.', [], 'established', does=mark)
+               for i, mark in enumerate(('ground', 'step', 'other', 'aside', 'background'), 1)]
+    cold = o.chapters[0]
+    cold.facts = ['f1', 'f2', 'f3']
+    cold.word_budget = 90
+    assert not [i for i in validate_outline(o) if i['code'].startswith('cold_open_')]
+
+    cold.facts += ['f4', 'f5']
+    cold.word_budget = 91
+    warnings = [i for i in validate_outline(o) if i['code'].startswith('cold_open_')]
+    assert all(i['level'] == 'warning' and i['chapter'] == cold.id for i in warnings)
+    assert {i['code'] for i in warnings} == {'cold_open_too_many_facts', 'cold_open_side_fact', 'cold_open_budget'}
+    assert [i['fact'] for i in warnings if i['code'] == 'cold_open_side_fact'] == ['f4', 'f5']
+
+
 def test_ground_return_and_repair():
     o = outline()
     n = Narration(chapters=[NChapter('c02', 'ground', 'Ground', True, [Beat('b1', 'Ground fact.', ['f1'], [])]),
@@ -42,6 +61,120 @@ def test_ground_return_and_repair():
     issues = [i for i in validate_narration(n, o) if i['code'] == 'ground_told_again']
     assert [i['beat'] for i in issues] == ['b2']
     assert 'c03' in repetition_repairs(n, None, o)
+
+
+@pytest.fixture
+def planned_ground_return():
+    o = outline()
+    o.chapters[1].facts = ['f07']
+    o.chapters[3].facts = ['f07']
+    n = Narration(chapters=[
+        NChapter('c02', 'ground', 'Ground', True, [
+            Beat('b1', 'Giovanni and Costanza had no recorded children.', ['f07'], []),
+        ]),
+        NChapter('c04', 'chapter', 'Later', True, [
+            Beat('b1424', 'Yet the records name no child ever born to Giovanni and Costanza. '
+                 'What came of all that hope for one?', ['f07'], []),
+        ]),
+    ])
+    return o, n
+
+
+def test_planned_short_ground_return_is_allowed(planned_ground_return):
+    o, n = planned_ground_return
+    assert not any(i['code'] == 'ground_told_again' for i in validate_narration(n, o))
+
+
+def test_unplanned_short_ground_return_warns(planned_ground_return):
+    o, n = planned_ground_return
+    o.chapters[3].facts = []
+    assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b1424']
+
+
+def test_planned_ground_return_over_thirty_words_warns(planned_ground_return):
+    o, n = planned_ground_return
+    n.chapters[1].beats[0].text = ' '.join(['word'] * 31)
+    assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b1424']
+
+
+@pytest.mark.parametrize("role", ['chapter', 'closing'])
+def test_second_planned_ground_return_in_a_later_chapter_warns(planned_ground_return, role):
+    o, n = planned_ground_return
+    o.chapters[4].role = role
+    o.chapters[4].facts = ['f07']
+    n.chapters.append(NChapter('c05', role, 'End', True, [
+        Beat('b1425', 'Their hope for an heir went unanswered.', ['f07'], []),
+    ]))
+    issues = validate_narration(n, o)
+    assert [i['beat'] for i in issues if i['code'] == 'fact_said_too_often'] == ['b1425']
+    assert [i['beat'] for i in issues if i['code'] == 'ground_told_again'] == ([] if role == 'closing' else ['b1425'])
+
+
+@pytest.fixture
+def arnolfini_ground_clause():
+    o = outline()
+    o.chapters[0].facts = o.chapters[1].facts = ['f06']
+    o.chapters[4].id = 'c09'
+    o.chapters[4].facts = ['f54', 'f61']
+    o.facts = [
+        Fact('f06', 'Costanza Trenta died in 1433.', does='ground'),
+        Fact('f54', 'Giovanni ordered the portrait.', does='step'),
+        Fact('f61', 'The portrait may have kept Costanza beside him.', does='other'),
+    ]
+    n = Narration(chapters=[
+        NChapter('c01', 'cold_open', 'Opening', False, [
+            Beat('b0489', 'Could she have been dead for a year by then?', ['f06'], []),
+        ]),
+        NChapter('c02', 'ground', 'Ground', True, [
+            Beat('b0510', 'Costanza Trenta died in 1433.', ['f06'], []),
+        ]),
+        NChapter('c09', 'closing', 'Closing', True, [
+            Beat('b0522', 'The portrait Giovanni ordered to fix their place in the world probably kept Costanza '
+                 'at his side, a year after her death. This can be seen as a love that goes on past death itself.',
+                 ['f54', 'f06', 'f61'], []),
+        ]),
+    ])
+    return o, n
+
+
+def test_closing_clause_can_use_ground_to_support_another_point(arnolfini_ground_clause):
+    o, n = arnolfini_ground_clause
+    codes = {i['code'] for i in validate_narration(n, o)}
+    assert codes.isdisjoint({'fact_said_too_often', 'ground_told_again', 'sentence_repeated', 'return_same_words'})
+
+
+def test_mixed_ground_clause_in_body_does_not_count_as_a_third_telling(arnolfini_ground_clause):
+    o, n = arnolfini_ground_clause
+    o.chapters[-1].role = n.chapters[-1].role = 'chapter'
+    codes = {i['code'] for i in validate_narration(n, o)}
+    assert 'fact_said_too_often' not in codes
+    assert 'ground_told_again' in codes
+
+
+def test_unplanned_ground_only_beat_still_warns_beside_a_mixed_closing_beat(arnolfini_ground_clause):
+    o, n = arnolfini_ground_clause
+    n.chapters[-1].beats.append(Beat('b0523', 'She lived until the year before the date on the wall.', ['f06'], []))
+    issues = validate_narration(n, o)
+    for code in ('fact_said_too_often', 'ground_told_again'):
+        assert [i['beat'] for i in issues if i['code'] == code] == ['b0523']
+
+
+@pytest.mark.parametrize('planned', [False, True])
+def test_closing_repeat_of_five_ground_words_still_warns(arnolfini_ground_clause, planned):
+    o, n = arnolfini_ground_clause
+    if planned:
+        o.chapters[0].facts = []
+        o.chapters[-1].facts.append('f06')
+    n.chapters[-1].beats[0].text = 'Because Costanza Trenta died in 1433, the portrait may have kept her at his side.'
+    issues = [i for i in validate_narration(n, o) if i['code'] == 'ground_told_again']
+    assert [(i['beat'], i['facts']) for i in issues] == [('b0522', ['f06'])]
+
+
+def test_closing_ground_overlap_requires_five_words_citing_the_same_fact(arnolfini_ground_clause):
+    o, n = arnolfini_ground_clause
+    n.chapters[1].beats.append(Beat('b0511', 'Costanza Trenta died in Bruges.', ['f62'], []))
+    n.chapters[-1].beats[0].text = 'Because Costanza Trenta died in Bruges, the portrait may have kept her at his side.'
+    assert not [i for i in validate_narration(n, o) if i['code'] == 'ground_told_again']
 
 
 def test_ground_return_boundaries_and_unrelated_facts():

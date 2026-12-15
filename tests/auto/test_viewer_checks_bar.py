@@ -135,3 +135,10 @@ def test_camera_restless_review_finding_is_a_known_stop_with_a_reason():
     result = checks.judge('storyboard', [{'level': 'warn', 'code': 'review_camera_restless'}])
     assert [row['code'] for row in result['stopping']] == ['review_camera_restless']
     assert result['stopping'][0]['why'] != checks.UNKNOWN_WHY[0]
+
+
+def test_mark_unneeded_review_finding_is_a_known_stop_with_a_reason():
+    result = checks.judge('storyboard', [{'level': 'warn', 'code': 'review_mark_unneeded'}])
+    assert [row['code'] for row in result['stopping']] == ['review_mark_unneeded']
+    assert result['stopping'][0]['why'] != checks.UNKNOWN_WHY[0]
+    assert VI.search(result['stopping'][0]['why_vi'])

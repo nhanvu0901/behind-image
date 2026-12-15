@@ -61,6 +61,10 @@ def _doc(beats: list[tuple[str, str]], title: str = "Hunters in the Snow", artis
     ("it has been suggested", "It has been suggested that the commission came from a banker."),
     ("is thought to", "The patron is thought to have owned six seasonal panels."),
     ("is believed", "The chapel wing is believed to have opened only on feast days."),
+    ("an art historian", "In 1934 an art historian claimed the painting was a legal record of a wedding."),
+    ("a scholar", "A scholar argued that the painter had copied another picture."),
+    ("one expert", "One expert read the red dress as a sign of wealth."),
+    ("the curator", "The curator called the scene a wedding."),
 ])
 def test_every_attribution_phrase_triggers_warning(phrase, sentence):
     found = sourcenames.find_attribution(sentence)
@@ -98,12 +102,13 @@ def test_multiple_phrases_count_each_line_once_and_narrator_voice_passes():
 def test_prompt_cold_open_examples_pass_all_cold_open_and_voice_checks():
     script_tpl = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
     blocks = re.findall(r"```\n## c01 COLD OPEN\n(.+?)\n```", script_tpl, re.S)
-    assert len(blocks) == 2
 
     specs = [
         ("Hunters in the Snow", "Pieter Bruegel the Elder", "1565"),
         ("The Feast in the House of Levi", "Paolo Veronese", "1573"),
+        ("The Milkmaid", "Johannes Vermeer", "1658"),
     ]
+    assert len(blocks) == len(specs)
     for text, (title, artist, year) in zip(blocks, specs):
         w = len(text.split())
         o = Outline(
@@ -111,11 +116,11 @@ def test_prompt_cold_open_examples_pass_all_cold_open_and_voice_checks():
             [],
             None,
             [
-                OChapter("c01", "cold_open", "COLD OPEN", False, "Open.", max(100, w), ["f01"]),
+                OChapter("c01", "cold_open", "COLD OPEN", False, "Open.", w, ["f01"]),
                 OChapter("c02", "chapter", "BODY", True, "Body.", 200, ["f01"]),
             ],
             [Fact("f01", "Supported fact.", ["PAY-01"], "established")],
-            max(100, w) + 200,
+            w + 200,
         )
         o.approval = {"approved": True, "sha1": o.rev(), "approved_at": "2026-11-22T00:00:00"}
         n = Narration("t", title, "en")
@@ -152,3 +157,49 @@ def test_no_arnolfini_text_in_prompts_title_template_or_techniques_text():
         eng_notes = (t.get("engine") or {}).get("notes")
         if isinstance(eng_notes, str):
             assert not forbidden.findall(eng_notes), (t["id"], "engine.notes", forbidden.findall(eng_notes))
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("His angry critics said that, if he was right, the universe was nothing but a machine.", []),
+    ("Munch probably wrote that line to answer critics who had seen The Scream and asked whether he was sane.", []),
+    ("Newton’s critics called his universe a machine.", []),
+    ("Critics of Newton called his universe a machine.", []),
+    ("A critic of his own day called him a fraud.", []),
+    ("A critic at the time wrote that the portrait was too dark.", []),
+    ("The painter's critic said the dress looked too bright.", []),
+    ("His rival said the portrait looked unfinished.", []),
+    ("A researcher examined the back of the panel.", []),
+    ("Critics see the lemon as a warning.", ["Critics"]),
+    ("Historians think she was his second wife.", ["Historians"]),
+    ("This is thought to be his wife.", ["is thought to"]),
+    ("According to tradition, they carried the bones out wrapped in pork.", ["According to"]),
+    ("One reading sees a warning here.", ["One reading"]),
+    ("Critics who see a warning here point to the lemon.", ["Critics"]),
+    ("His critics objected. Critics see the lemon as a warning.", ["Critics"]),
+])
+def test_attribution_distinguishes_people_in_the_story(sentence, expected):
+    n, o, brief = _doc([("b0002", sentence)])
+    issues = [i["found"] for i in validate.validate_narration(n, o, brief=brief)
+              if i["code"] == "attribution_phrase"]
+    assert issues == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("He's remembered as the Goethe Tischbein, and without this one painting, only a handful of art historians would know his name.", []),
+    ("Few historians know of him.", []),
+    ("Few historians have heard of Goethe Tischbein.", []),
+    ("Some scholars have heard of the painting.", []),
+    ("Few historians remember him.", []),
+    ("An art historian read it.", []),
+    ("Scholars still study it.", []),
+    ("Historians visit the museum.", []),
+    ("The painting was studied by art historians.", []),
+    ("His name is known only to art historians.", []),
+    ("Art historians know that the panel was cut.", ["historians"]),
+    ("Art historians know the panel was cut.", ["historians"]),
+    ("Art historians know his name and claim he painted the panel.", ["historians"]),
+    ("Few historians know of him. Historians believe he painted the panel.", ["Historians"]),
+    ("The panel is known by historians to have been cut.", ["historians"]),
+])
+def test_attribution_distinguishes_familiarity_from_claims(sentence, expected):
+    assert sourcenames.find_attribution(sentence) == expected

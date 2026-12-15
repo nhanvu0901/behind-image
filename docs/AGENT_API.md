@@ -17,6 +17,7 @@ never disagree. It reads files only: it never calls a model, never starts a job,
 {
   "project": "arn",
   "pipeline": {"value": "legacy", "rev": "example-revision"},
+  "narration_versions": {"value": 1, "judge": null, "narration_second_writer": false, "second_writer": null},
   "stage": "picked",
   "current": "edit",
   "steps": [
@@ -117,8 +118,8 @@ folder and the project is not a reference project.
 By default every gate is approved by the owner on the page. The owner may turn automatic running on for one project and say which gates an
 agent may approve; the rule is the server's, not the command's. The state answer carries the owner's settings and the record of every approval:
 
-* `auto`: `{enabled, gates: {outline, narration, picks, storyboard}, spend: {model, machine_time, paid}}`, the project's `auto.json` (a project that has
-  none has the defaults: nothing enabled, every gate allowed once enabled, `model` and `machine_time` spending allowed, `paid` never).
+* `auto`: `{enabled, gates: {outline, narration, picks, storyboard, leftovers}, spend: {model, machine_time, paid}}`. Automatic running is off by default.
+  Once enabled, the run may approve every gate by default and spend `model` and `machine_time`. The owner confirms paid actions.
 * `approvals`: for each gate `null` (never approved, or the approval was dropped by an edit) or `{by, at, stands}`: who approved (`human`,
   `agent:<model id>` or `cli:<name>`; `null` for an approval made before it was recorded), when, and whether it still stands (false: the document
   changed after it, or an earlier gate was undone).
@@ -129,8 +130,14 @@ PUT /api/projects/{pid}/auto   {"base_rev": "<rev>", "enabled": true, "gates": {
 ```
 
 `PUT` changes only the keys it names (`gates` and `spend` only the names they list); `409 stale` for an old `base_rev` (with `current_rev`),
-`422 invalid_field` (with `fields`) for an unknown name or a value that is not true or false, and for `spend.paid: true` (an agent never spends money:
-the value stays false, whatever a file says). Only the owner changes it: a `PUT` with an `actor` that is not `human` is `403 auto_needs_human`.
+`422 invalid_field` (with `fields`) for an unknown name or a value that is not true or false, and for `spend.paid: true` (actions of cost kind `paid` require the owner).
+The web-search switch grants permission for the searches described in section 7. Only the owner changes `auto`: a `PUT` with an `actor` that is not `human` is `403 auto_needs_human`.
+
+In the automatic-running settings, the owner can turn off **Xuất dù còn điểm chưa sửa** to require their approval before export. An unset
+`leftovers` gate and older saved false values inherit the automatic-run default. Older files did not distinguish a saved default from a choice.
+An agent approving leftovers outside a run needs the owner to explicitly allow the gate. For `export.accept_leftovers`, the state answer's
+`auto_ok` applies to the run and `manual_ok` applies to a separate approval request. Starting an export directly still requires a current acceptance
+when there are review leftovers.
 
 The four approval routes (`POST .../outline/approve`, `.../narration/approve`, `.../picks/approve` and `POST .../approve` for the storyboard) take an optional
 `actor` in the body: `human` (the default: the page sends none), `agent:<model id>` or `cli:<name>`; anything else is `422 invalid_field`. An actor that is not
@@ -163,9 +170,9 @@ loop:
 | `outline.generate` | script | `POST /api/projects/{pid}/outline/generate` |  | yes | script.outline | model: a few minutes | A project made from a book. Ready unless a model job of the project is running or the agent cannot run. Advances while there is no outline. |
 | `outline.import` | script | `POST /api/projects/{pid}/outline/import` |  |  |  |  | A project made from a book. Always ready; the caller supplies the outline text (`fill`). |
 | `outline.approve` | script | `POST /api/projects/{pid}/outline/approve` | yes |  |  |  | While the outline is not approved. Needs an outline. Advances. |
-| `narration.generate` | script | `POST /api/projects/{pid}/narration/generate` |  | yes | script.narration | model: a few minutes | A project made from a book. Needs the approved outline; refused while beats are locked unless forced; ready unless a model job is running or the agent cannot run. Advances while there is no narration. |
+| `narration.generate` | script | `POST /api/projects/{pid}/narration/generate` |  | yes | script.narration | model: a few minutes | A project made from a book. Needs the approved outline; refused while beats are locked unless forced; ready unless a model job is running or the agent cannot run. Advances while there is no narration. With the project's `narration_versions` at 2 (PUT /api/projects/{pid}/agent; `narration_versions` of this answer) the job writes two whole narrations from the same outline, one after the other, and the step `narration_judge` picks one: the job's result then carries `versions`, `picked` and `judge_reasons` and `writers`, and the other version is GET .../narration/alt. With `narration_second_writer` on, step `script_second` writes the second draft. The primary writer takes over if that agent is unavailable (`second_writer_unavailable`). Writing single chapters again (`chapters`) is always one version. A judge that fails or cannot run never fails the job (warning `judge_failed`). |
 | `narration.import` | script | `POST /api/projects/{pid}/narration/import` |  |  |  |  | A project made from a book. Needs an outline; the caller supplies the narration text (`fill`). |
-| `narration.ops` | script | `POST /api/projects/{pid}/narration/ops` |  |  |  |  | Needs a narration; the caller supplies the typed operations (`fill`). |
+| `narration.ops` | script | `POST /api/projects/{pid}/narration/ops` |  |  |  |  | Needs a narration; the caller supplies the typed operations (`fill`): split, merge, drop, insert, move, drop_chapter, add_chapter, order_like_outline, replace_text (change some words of one beat: `old` must occur once) and set_facts (the fact ids a beat cites); `bti schema ops narration` gives each schema and an example. Optional `dry_run`, `actor`, `note`. A batch that wrote the narration is in the change log (`bti changes`, `bti undo`). replace_text is refused (`narration_voiced`) while the narration is approved and its voice is made. |
 | `narration.approve` | script | `POST /api/projects/{pid}/narration/approve` | yes |  |  |  | While the narration is not approved. Needs a narration and the approved outline. Advances. |
 | `outline.cancel` | script | `POST /api/jobs/{job_id}/cancel` |  |  |  |  | While an outline job of the project runs. |
 | `narration.cancel` | script | `POST /api/jobs/{job_id}/cancel` |  |  |  |  | While a narration job of the project runs. |
@@ -178,6 +185,8 @@ loop:
 | `voice.generate` | voice | `POST /api/projects/{pid}/voice/generate` |  | yes |  | machine_time: about 1 hour | Once the narration is approved. Ready unless a voice job runs. Advances while the voice is not made or is out of date; when it is done the body re-reads everything. |
 | `voice.cancel` | voice | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a voice job of the project runs. |
 | `picks.search` | picks | `POST /api/projects/{pid}/picks/search` |  |  |  |  | Once the picks step is open. Always ready; the body searches the painting's title when the project knows it. |
+| `picks.main_auto` | picks | `POST /api/projects/{pid}/picks/main-auto` |  | yes |  |  | Once the picks step is open and no picks or agent job runs. Advances while the main painting is missing, before visual.plan. Searches Commons and Wikipedia's lead images for the whole painting, then the other names Wikidata and the books give the work and Commons with the artist and the holding museum; while the owner's web-search switch is on, at most 4 web searches (museum and reference sites first). Imports the best match in one logged batch. Without a model. If no suitable image is found, the error lists the names, the searches and why the nearest pictures failed: set the main painting with picks.main_set or on the page, and run again. |
+| `picks.main_set` | picks | `POST /api/projects/{pid}/picks/main-set` |  |  |  |  | Once the picks step is open and no picks or agent job runs. The caller supplies `file`: a Wikimedia Commons file name (File:….jpg), its page or its address on upload.wikimedia.org (`fill`). Imports it and makes it the main painting in one logged batch (an existing main painting is replaced; its picture stays in the picks). Use it when picks.main_auto found nothing and the right file is known. |
 | `picks.import` | picks | `POST /api/projects/{pid}/picks/import` |  |  |  |  | Once the picks step is open. The caller supplies a source and source_id from a search (`fill`). |
 | `picks.import_book_image` | picks | `POST /api/projects/{pid}/picks/import-book-image` |  |  |  |  | Once the picks step is open. The caller supplies a source_id from GET .../picks/book-images (`fill`). |
 | `picks.import_clip` | picks | `POST /api/projects/{pid}/picks/import-clip` |  | yes |  | machine_time: about 1 minute | Once the picks step is open. Ready unless a picks job runs. The caller supplies the link and the range (`fill`). |
@@ -185,7 +194,7 @@ loop:
 | `picks.put` | picks | `PUT /api/projects/{pid}/picks` |  |  |  |  | Once the picks step is open. The caller supplies the picks document (`fill`). |
 | `picks.auto` | picks | `POST /api/projects/{pid}/picks/auto` |  | yes | picks | model: about 20 minutes | Once the picks step is open. Needs the approved narration, a main painting and a usable agent; refused while the picks are approved unless `redo` is true, and while another long job of the project runs (the agent's choice, a prompt-box turn or a draft: one at a time; an automatic run goes on: only the run itself, as the `actor` `agent:auto`, takes it, any other caller is refused with `agent_job_running`). It never approves and never calls the paid suggestion service. Advances while no line has pictures yet. |
 | `visual.resolve_maps` | picks | `POST /api/projects/{pid}/visual/resolve-maps` |  |  |  |  | Resolve the places of maps without coordinates and recompose the storyboard. |
-| `visual.plan` | picks | `POST /api/projects/{pid}/visual/plan` |  | yes | picks | model: about 30 minutes | Needs approved narration, word timing, a main painting and an available agent. Replans from the narration and the full picture pool. |
+| `visual.plan` | picks | `POST /api/projects/{pid}/visual/plan` |  | yes | picks | model: about 30 minutes | Needs approved narration, word timing, a main painting and an available agent. Replans from the narration and the full picture pool. The owner and the automatic run can use the project's picture search with the owner's web-search switch and cap. |
 | `picks.retry_missing` | picks | `POST /api/projects/{pid}/picks/retry-missing` |  | yes |  |  | Listed only while a line of the picks says that a picture the agent chose could not be downloaded (`missing` with the code `import_limited`: the source limited the downloads; a `web_budget` is not retried here). No model and no search: for each such line it reads what the agent chose in the saved files of the last run of picks.auto (cache/picks_auto: plan, search, choice, and the second choice when there is one), imports that picture (at most one request a second to a host, and a refusal of "too many requests" is waited for), and writes the line again the way picks.auto would have written it: the plan's pictures in the plan's order, the agent's reason as the note of the new picture, `missing` without what it fixed, one batch of the change log for the line (undoable). A line that was changed after the agent wrote it is left alone. Ready while such lines exist and the saved files are there (`picks_saved_files` otherwise), the picks are open, and no agent job runs. It advances once for the lines it has not looked at since the last run of picks.auto: the automatic run takes it once, before the pictures gate; a line still limited after that stays listed (call it again later by hand). Optional body field `beats` (a list of line ids) limits it to those lines. Writing drops the approval of the picks, as every edit does. |
 | `picks.tighten` | picks | `POST /api/projects/{pid}/picks/tighten` |  | yes | picks | model: about 5 minutes | Listed only while the main painting has non-tight regions (`tight` not true). Runs a second-look session on 1,024-px gridded full-resolution cut-outs of those regions (confirmed on clean 6-per-sheet check images) and updates ONLY the main painting's regions in one undoable batch; never changes any beat's chosen pictures. Optional body field `regions` (a list of region names, or null for all non-tight regions) limits which regions are measured. Needs the picks step open, a usable agent and no agent job running; writing drops the approval of the picks, as every edit does. Never advances (`advances` is false: manual action, not part of automatic running). |
 | `picks.edit` | picks | `POST /api/projects/{pid}/picks/edit` |  | yes | picks | model: about 30 seconds | Once the picks step is open. Ready unless the agent cannot run, another long job of the project runs (a prompt-box turn, a draft or the agent's choice of pictures: one at a time) or an automatic run goes on. The caller supplies the instruction and the scope (`fill`): {"beats": [ids]}, {"chapter": id} or {"all": true}. One call, typed picks operations (never an import), one batch in the change log; a request that needs a new picture ends as `escalate`, and then POST .../picks/auto with those lines does the work. |
@@ -198,7 +207,7 @@ loop:
 | `storyboard.restore` | edit | `POST /api/projects/{pid}/storyboard/restore` |  |  |  |  | Only when storyboard.json is unreadable. Ready when history/ has a good copy. It is the repair: listed first. |
 | `storyboard.validate` | edit | `GET /api/projects/{pid}` |  |  |  |  | While the storyboard is readable. Always ready; the answer's `issues` are the validation of the saved storyboard. |
 | `storyboard.retime` | edit | `POST /api/projects/{pid}/storyboard/retime` |  |  |  |  | While the storyboard is readable, the voice is done and the storyboard does not fit it (a card, the channel-name beat or the end of the video sits where an earlier voice put it; the opening shot is missing or no longer needed): listed only then. No model and no cost. Moves them to where the voice puts them, puts the opening shot in or takes it out, and applies the identity style again with the project's title (`title.json`) on the channel-name beat; no shot of the model or the owner is changed except the start of the shot after the opening shot. One batch in the change log (undoable: `bti undo` gives back the whole document the batch changed, the shots, the end of the video and the identity). Advances when something can be moved; approving the storyboard and the export are refused (`storyboard_off_voice`) until it is done. |
-| `storyboard.review` | edit | `POST /api/projects/{pid}/draft/review` |  | yes | review | model: about 10 to 15 minutes plus any repairs | After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed. |
+| `storyboard.review` | edit | `POST /api/projects/{pid}/draft/review` |  | yes | review | model: about 10 to 15 minutes plus any repairs | After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed. On the visual pipeline, repairs share one web-search cap per review job when the owner's switch is on, including in an automatic run. |
 | `storyboard.approve` | edit | `POST /api/projects/{pid}/approve` | yes |  |  |  | While the storyboard is not approved (or was edited after). The route refuses while validation errors remain: call storyboard.validate first, and while the storyboard does not fit the voice (`storyboard_off_voice`: call storyboard.retime). Advances. |
 | `storyboard.preview` | edit | `POST /api/projects/{pid}/preview` |  | yes |  |  | While the storyboard is readable. Ready; renders a short clip (a job of a few seconds). |
 | `storyboard.put` | edit | `PUT /api/projects/{pid}/storyboard` |  |  |  |  | While the storyboard is readable. The caller supplies the document (`fill`); base_rev is the current rev. |
@@ -211,11 +220,14 @@ loop:
 | `export.accept_leftovers` | export | `POST /api/projects/{pid}/export/accept-leftovers` | yes |  |  |  | While the visual review is missing or has remaining findings for this storyboard revision. Advances once the export step is open. |
 | `export.start` | export | `POST /api/projects/{pid}/export/start` |  | yes |  | machine_time: about 25 minutes | Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts. |
 | `export.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an export job of the project runs. |
+| `title.choose` | export | `PUT /api/projects/{pid}/title/choose` |  |  |  |  | Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched. |
+| `thumbnail.prompt` | export | `POST /api/projects/{pid}/export/thumbnail-prompt` |  | yes | script.title | model: about one minute | After the owner chooses a YouTube title. Uses the approved narration and the main painting's named regions to write a text prompt. |
+| `thumbnail.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a thumbnail prompt job is running. |
 | `auto.run` | export | `POST /api/projects/{pid}/auto/run` |  | yes |  | machine_time: the sum of what it may start from where the project stands | Listed while automatic running is on for the project and no video is exported yet. Ready unless a job of the project runs (an automatic run included). Takes `until` (a step id) and `max_steps`; walks the project forward with the first allowed advancing action of this answer, until it is exported, or stops with a reason (see docs/AGENT_API.md, "Chạy tự động"). `cost` is the sum of what it may start: only the kinds the owner allowed. |
 | `auto.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an automatic run of the project goes on. |
 | `output.build` | export | `POST /api/projects/{pid}/output/build` |  |  |  |  | Listed when the app has an output folder (`output/<artwork key>/`) and the project is not a reference project. Always ready: fills (or refills) the folder from the project as it stands (the video, the readable documents, the log, the index); the body `{"clean": true}` also removes the working folder's caches when the export stands. A project of the same painting as the folder's last project takes it over. |
 | `scorecard.make` | export | `POST /api/projects/{pid}/scorecard/make` |  |  |  | machine_time: a few seconds | Once the project has a readable storyboard and timing.json. Computes the quality scorecard, contact sheets and render record into scorecard/ and output/<key>/7_quality/; never gates anything. |
-| `visual.edit` | edit | `POST /api/projects/{pid}/visual/edit` |  | yes | picks | model: several minutes and picture search (auto_ok false) | A visual script exists. Supply an instruction and moment, line or whole-script scope. |
+| `visual.edit` | edit | `POST /api/projects/{pid}/visual/edit` |  | yes | picks | model: several minutes and picture search | A visual script exists. Call explicitly with an instruction and moment, line or whole-script scope. An agent can run it with model spending allowed and `--yes-cost`. The edit uses the owner's web-search switch and one cap per job. |
 <!-- END GENERATED: actions -->
 
 ## 3. The words of `needs`
@@ -223,7 +235,7 @@ loop:
 <!-- BEGIN GENERATED: needs -->
 | need | meaning | how to meet it |
 |---|---|---|
-| `review_leftovers_accepted` | The visual review is missing or has remaining findings. | Inspect review_leftovers.md and allow export on the page, or call export.accept_leftovers (`bti approve <project> leftovers`) when the `leftovers` gate is allowed. |
+| `review_leftovers_accepted` | The visual review is missing or has remaining findings. | Review the findings on the project's export page. Allow export there, run automatically, or call export.accept_leftovers (`bti approve <project> leftovers`) with explicit permission. |
 | `visual_script` | The visual script is not written yet. | Run visual.plan first. |
 | `visual_composed` | The storyboard does not match the current visual script and timing. | Compose the storyboard again before approving or exporting. |
 | `visual_script_valid` | The visual script has validation errors. | Read GET /api/projects/{pid}/visual and correct its issues before approving pictures. |
@@ -237,6 +249,7 @@ loop:
 | `narration_approved` | The narration is not approved, or it changed after it was approved. | Call narration.approve. |
 | `voice_done` | The voice is not made (or is out of date). | Call voice.generate and wait for its job. |
 | `picks` | There are no picks yet. | Import the main painting: picks.import (as_main) or picks.import_book_image. |
+| `main_asset_missing` | A main painting is already chosen. | Use the existing main painting, or clear it on the page to choose another. |
 | `main_asset` | No main painting is chosen in the picks. | Import a picture with as_main true (picks.import), or send picks.put with main_asset. |
 | `picks_errors` | The picks have errors other than the main painting (a missing file, an unknown asset or region). | Read `issues` of GET /api/projects/{pid}/picks and fix them. |
 | `picks_approved` | The picks are not approved, or they changed after they were approved. | Call picks.approve. |
@@ -248,6 +261,9 @@ loop:
 | `history_copy` | There is no good copy of the storyboard in history/. | Make a new draft: draft.start. |
 | `audio_mix` | The audio mix the storyboard names is missing. | Call voice.generate. |
 | `timing` | timing.json is missing. | Call voice.generate. |
+| `thumbnail_prompt_template` | The thumbnail prompt template is missing. | Install skills/thumbnail/PROMPT.template.md. |
+| `youtube_title_needed` | The owner has not chosen a YouTube title. | Choose the title on the export page or use title.choose. |
+| `thumbnail_regions_needed` | The main painting has no named regions. | Add a named region on the picks page. |
 | `no_running_job` | A job of the same kind is already running for this project; for the agent's work (picks.auto, picks.edit, draft.start, draft.edit) any other agent job of the project counts: the agent's choice of pictures, a prompt-box turn or a draft run one at a time; the two prompt boxes (picks.edit, draft.edit) also wait while an automatic run goes on. | Wait for it (see `jobs`), or cancel it with the matching *.cancel action. |
 | `agent_usable` | The agent that would run cannot run on this machine (see `agent.reason`). | Choose another agent: PUT /api/projects/{pid}/agent, GET /api/agents lists them. |
 | `suggest_enabled` | Picture suggestions are switched off on this machine. | Use picks.search instead. |
@@ -301,7 +317,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `accept_invalid` | after_fix | Send accept as "all" or as a list of change ids. |
 | `agent_job_running` | later | Another agent job of this project is running (the agent's choice of pictures, a prompt-box turn or a draft): wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again. |
 | `agent_unavailable` | after_fix | The agent cannot run on this machine: choose another agent (PUT /api/projects/{pid}/agent, GET /api/agents lists them). |
-| `agentic_role_needs_agy` | after_fix | Choose an agy or Claude Code model for this role (it works with files and tools). |
+| `agentic_role_needs_agy` | after_fix | Choose an agy, Claude Code or Codex model for this role (it works with files and tools). |
 | `agy_auth` | after_fix | Ask the owner to sign agy in once on the server, then call again. |
 | `agy_busy` | later | Another agent run is in progress: call again when it is finished. |
 | `agy_config` | no | The agy on this machine cannot be used (too old or not running): choose the other agent or use provider auto. |
@@ -314,7 +330,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `agy_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
 | `already_undone` | no | This turn was already undone. |
 | `answer_budget_high` | after_fix | Keep the answer chapter budget at most 60 words. |
-| `answer_too_long` | after_fix | Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again. |
+| `answer_too_long` | after_fix | Answer directly in at most 60 words. Go straight to the thing kept for the answer. |
 | `approval_stale` | after_fix | The storyboard changed after it was approved: approve it again (POST /api/projects/{pid}/approve), then export (unchanged ~60 s parts are reused; a small edit only re-renders its changed parts). |
 | `artwork_not_found` | no | Use an artwork key listed by GET /api/library/artworks. |
 | `asset_not_found` | no | Use an asset key that exists in the storyboard (GET /api/projects/{pid}/assets lists them). |
@@ -341,6 +357,9 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `book_not_catalogued` | after_fix | Rebuild the library catalogue (python -m bti.library build), then call again. |
 | `book_not_found` | no | Use a book id listed by GET /api/library/books. |
 | `book_pdf_missing` | no | The PDF of this book is missing from the server. |
+| `bridge_generic` | after_fix | Name a detail of this painting in the bridge. |
+| `bridge_repeats` | after_fix | Give the bridge a fresh opening and wording. |
+| `bridge_view_changes` | after_fix | Hold the question's view through the bridge with no new marks or text. |
 | `busy` | later | A job of this kind is already running for the project: wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again. |
 | `cancelled` | later | The job was cancelled: start it again to continue; finished parts are kept. |
 | `cannot` | no | The project lacks what this request needs (for example a new painting, or a change of narration or voice): do that step first. |
@@ -356,9 +375,24 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `claude_outdated` | after_fix | Run `claude update` on the server (the owner does this once), then call again. |
 | `claude_rate_limit` | later | The Claude Code quota is used up: call again after `retry_after_seconds`, or choose the other agent. |
 | `claude_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
-| `closing_budget_high` | after_fix | Keep the closing chapter budget at most 40 words. |
+| `clip_taken_out` | no | Read the moment's reason for leaving this found clip out and review the edit if needed. |
+| `closing_budget_high` | after_fix | Keep the closing chapter budget at most 80 words. |
+| `closing_extra_facts` | after_fix | Keep at most one view and 3 returning facts in the closing's FACTS. Each returning fact needs a home in an earlier chapter. |
+| `closing_last_not_view` | after_fix | End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it. |
 | `closing_no_view` | after_fix | Keep a view of the whole picture for the closing. |
-| `closing_too_long` | after_fix | Keep the close to one or two sentences and at most 40 words, with the last sentence at most 25 words; say the view as I or plainly, without recap or new history. |
+| `closing_too_long` | after_fix | Keep the close to at most 80 words and the last sentence to at most 25 words. Leave out recaps and new history. |
+| `closing_view_outro_marks` | after_fix | Hold the closing view through the outro with no new marks or text. |
+| `codex_auth` | after_fix | Codex is not signed in on the server: the owner must run `codex login` there, then call again. |
+| `codex_config` | no | Codex on this machine cannot be used (too old or not running): choose another agent. |
+| `codex_error` | later | Codex reported an error: call again; if it repeats choose another agent. |
+| `codex_missing` | no | Codex (the codex command) is not installed on the server: choose another agent (PUT /api/projects/{pid}/agent). |
+| `codex_model` | after_fix | Use a Codex model id of the form codex:<model>@<effort> that the account may use, or choose an agent. |
+| `codex_no_result` | later | Codex stopped without an answer: call again. |
+| `codex_rate_limit` | later | The Codex quota of the ChatGPT plan is used up: call again after `retry_after_seconds`, or choose another agent. |
+| `codex_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
+| `cold_open_bridge_length` | after_fix | Keep the bridge between 6 and 14 words. |
+| `cold_open_bridge_missing` | after_fix | Add one short bridge after the cold-open question. |
+| `cold_open_no_closing_question` | after_fix | Put an open question immediately before the bridge. |
 | `compile_empty` | later | No shot could be built from the agent's result: run the draft again. |
 | `compile_error` | after_fix | The edit could not be assembled (parameter or syntax errors): send a simpler instruction or a narrower scope. |
 | `confirm_required` | after_fix | This call is paid: send confirm_paid: true only when the owner agreed to the cost. |
@@ -384,11 +418,12 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `edit_outside_scope` | after_fix | The agent changed something outside the scope or a locked shot: narrow the instruction to the scope and call again. |
 | `edit_running` | later | An edit is running: cancel it (POST /api/longjobs/{job_id}/cancel) or wait, then delete the thread. |
 | `ending_card_no_painting` | no | This project is not made from a painting of the library (project.json has no artwork_key), so it has no ending card: make the outline without one (outline.generate). |
-| `ending_length` | no | The answer and close are within the 70 to 100 word target. |
-| `ending_too_long` | after_fix | Keep the answer and close together to 70 to 100 words. |
+| `ending_length` | no | The answer and close are within the 90 to 140 word target. |
+| `ending_too_long` | after_fix | Keep the answer and close together to 90 to 140 words. |
 | `escalate` | after_fix | This request needs a closer look at the picture, more than the chosen scope or a picture the project does not have: on step 5 call again with mode deep, on step 4 search for the picture by hand. |
 | `export_file_not_found` | no | Use a file name listed by GET /api/projects/{pid}/export (`files`). |
 | `fact_on_do_not_use_all` | after_fix | Find a permitted source for the fact or remove the fact from the chapter. |
+| `fact_untold` | after_fix | Tell the listed fact in a beat of that chapter that cites it (the thing with what it is or meant), or remove it from the chapter's FACTS. |
 | `file_too_large` | after_fix | Send a file of a supported kind (jpg, jpeg, png, webp, mp4, webm, mov or m4v) of at most 80 MB. |
 | `forbidden` | no | This call is not allowed on this project; read `detail` for the rule. |
 | `frames_mismatch` | after_fix | The video has the wrong number of frames: call POST /api/projects/{pid}/export/start again; if it repeats, validate the storyboard. |
@@ -397,6 +432,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `ground_fact_late` | after_fix | Move the late fact into the ground chapter, then approve the outline again. |
 | `ground_missing` | after_fix | Make the second outline chapter the ground, then approve the outline again. |
 | `ground_told_again` | after_fix | Shorten the later return and use it for a new point, then check the narration again. |
+| `hard_words` | after_fix | Replace the uncommon word with one that is easy to understand by ear. |
 | `history_file_not_found` | after_fix | Name a file that exists in the project's history/ folder, or leave `file` out to use the newest good one. |
 | `history_file_unreadable` | after_fix | The named history file is not a storyboard: name another file, or leave `file` out. |
 | `i_concludes_nothing` | after_fix | Make the narrator’s I say something that reaches a conclusion. |
@@ -439,6 +475,9 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `longjob_missing` | no | The long-job runner is not installed on this server: the job cannot be started. |
 | `longjob_not_found` | no | Use the job id the start call answered with (GET /api/projects/{pid}/longjobs lists the jobs of a project). |
 | `longjob_running` | later | Cancel the long job (POST /api/longjobs/{job_id}/cancel) or wait until it is finished, then call again. |
+| `look_invites` | after_fix | Bring the thing in by where it is; keep the invitations to look for the far moves of the eye. |
+| `main_asset_already_set` | after_fix | Use the main painting already chosen for this project. |
+| `main_asset_not_found` | after_fix | Choose the main painting on the page, then run again. |
 | `main_asset_unreadable` | after_fix | The main painting has no readable file: import it again (POST /api/projects/{pid}/picks/import with as_main). |
 | `map_place_unknown` | after_fix | Search for the place again (POST /api/projects/{pid}/picks/search with source osm) and import the result it gives. |
 | `merge_refused` | after_fix | Read `detail`: choose two different artworks that can be merged. |
@@ -453,6 +492,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `narration_missing` | after_fix | There is no narration: write and approve it first (see GET /api/projects/{pid}/state). |
 | `narration_not_approved` | after_fix | Approve the narration first: POST /api/projects/{pid}/narration/approve. |
 | `narration_unreadable` | after_fix | The pasted narration could not be placed (see `issues`): correct the text and import it again; nothing was overwritten. |
+| `narration_voiced` | after_fix | Regenerate the voice after the change, or ask the owner: the words of an approved narration whose voice is made change only on the owner's word (on the page), then the narration is approved again and POST /api/projects/{pid}/voice/generate makes the voice again. A change of the cited facts alone (set_facts) is taken. |
+| `no_alt_narration` | after_fix | There is no alternative narration: set narration_versions to 2 via PUT /api/projects/{pid}/agent and run a full narration.generate. |
 | `no_audio` | after_fix | The audio mix is missing: make the voice again (POST /api/projects/{pid}/voice/generate). |
 | `no_audio_file` | after_fix | This project has no audio file yet: make the voice first (POST /api/projects/{pid}/voice/generate). |
 | `no_chunk` | after_fix | That sentence has no audio yet: make the voice with POST /api/projects/{pid}/voice/generate. |
@@ -470,7 +511,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `nothing_to_restore` | no | Leave the storyboard as it is: storyboard.json is readable, there is nothing to restore. |
 | `nothing_to_say` | after_fix | The narration has no sentence to speak: write it (POST /api/projects/{pid}/narration/generate). |
 | `op_invalid` | after_fix | Correct the operation named in `detail` (GET the narration for the current beat and chapter ids), then send the ops again. |
-| `opener_repeated` | after_fix | Vary sentence openings and avoid starting with Or. |
+| `opener_repeated` | after_fix | Vary the opening when three sentences in a row in a chapter start with the same word (And, But, So or Now). Avoid starting a sentence with Or. |
 | `opening_cut_in_sentence` | after_fix | Keep one view for the whole opening sentence, with people together and pointers on named things. |
 | `opening_view_short` | after_fix | Keep each opening view at least five seconds; join a shorter sentence with its neighbour, showing people together and pointing to named things. |
 | `options_error` | after_fix | Correct the option named in `detail` and send the options again. |
@@ -484,6 +525,19 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `output_disabled` | no | This app was started without an output folder: ask the owner to set BTI_OUTPUT_ROOT or to start the app the usual way, then call again. |
 | `output_failed` | later | The output folder could not be written (see `detail`): check that the disk has room and the folder is not open elsewhere, then call POST /api/projects/{pid}/output/build again. |
 | `output_not_applicable` | no | A reference or imported project has no output folder: use a project made from the library. |
+| `outro_banned` | after_fix | Replace the stock phrase with wording specific to the work. |
+| `outro_beats` | after_fix | Write the outro as one beat. |
+| `outro_budget` | after_fix | Give the outro a 12 to 28 word budget. |
+| `outro_card` | after_fix | Set CARD: no for the outro. |
+| `outro_facts` | after_fix | Set FACTS: none for the outro. |
+| `outro_missing` | after_fix | Add an outro with one ask after the closing chapter. |
+| `outro_order` | after_fix | End with one closing chapter followed by one outro. |
+| `outro_repeats` | after_fix | Give the outro a fresh opening and wording. |
+| `outro_role` | after_fix | Keep the outro role from the outline. |
+| `outro_sentences` | after_fix | Keep the outro to one or two sentences. |
+| `outro_tells_fact` | after_fix | Leave out numbers and facts, and write facts: none. |
+| `outro_two_asks` | after_fix | Make only one ask in the outro. |
+| `outro_word_count` | after_fix | Keep the outro between 12 and 28 words. |
 | `page_not_found` | no | Ask for a page that exists in the book. |
 | `page_not_in_work` | no | Ask for a page inside the page range of this work. |
 | `part_missing` | later | A rendered part is missing: call POST /api/projects/{pid}/export/start again; unchanged ~60 s parts are kept. |
@@ -528,13 +582,14 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `retry_no_files` | after_fix | The saved files of the last run (cache/picks_auto: plan, search, choice) are not in the project: call POST /api/projects/{pid}/picks/auto with these lines and redo true; it chooses again. |
 | `retry_nothing_to_do` | no | No line of the picks says that a chosen picture could not be downloaded (`missing` with the code import_limited): there is nothing to retry. |
 | `review_failed` | after_fix | Read the job detail, fix the reported review or edit problem, then call storyboard.review again. |
-| `review_leftovers_need_owner` | after_fix | Ask the owner to inspect review_leftovers.md and allow export on the page. |
+| `review_leftovers_need_owner` | after_fix | Ask the owner to review the findings and allow export on the project's export page. |
 | `route_not_found` | no | There is no such route: check the path and the method against docs/AGENT_API.md or GET /openapi.json. |
 | `save_refused` | after_fix | The engine refused the document: read `issues`, fix the values they name, then send it again. |
 | `scope_needs_storyboard` | after_fix | This needs an existing storyboard: apply the first draft proposal first (POST /api/projects/{pid}/proposals/{id}/apply). |
 | `scorecard_failed` | later | The scorecard could not be built (see `detail`): check the storyboard and timing, then call POST /api/projects/{pid}/scorecard/make again. |
 | `scorecard_not_ready` | after_fix | Make the voice timing and storyboard first (GET /api/projects/{pid}/state shows what is missing), then call scorecard.make again. |
 | `script_job_running` | later | Cancel the model job (POST /api/jobs/{job_id}/cancel) or wait until it is finished, then call again. |
+| `setting_needs_owner` | no | Ask the owner to change automatic running for new projects on the settings page. |
 | `sheet_not_found` | no | Use a sheet name listed by GET /api/projects/{pid}/scorecard (`sheets`). |
 | `shot_not_found` | no | Use a shot id that exists in the storyboard (GET /api/projects/{pid}). |
 | `shot_too_short` | after_fix | Choose a time that leaves every piece at least 0.2 seconds long. |
@@ -553,7 +608,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `sources_work_missing` | after_fix | A work of the project is not in the library any more (`missing`): rebuild the library (python -m bti.library build) or make a new project from the painting. |
 | `span_mismatch` | after_fix | Make the first new shot start where the replaced run starts and keep every other start inside the run. |
 | `spec_invalid` | later | The model answered in the wrong shape, or with operations the server refused, even after one repair: call again with the request said more plainly. |
-| `spend_needs_human` | no | Ask the owner to start this paid call on the page: an agent never spends money, whatever the settings of automatic running. |
+| `spend_needs_human` | no | Ask the owner to start this call on the page. Actions of cost kind paid require the owner. |
 | `split_refused` | after_fix | Read `detail`: choose a work that can be split off. |
 | `stale` | after_fix | Read the document again, apply your change to the revision in `current_rev`, then send the call again with base_rev set to it. |
 | `stale_revision` | after_fix | Read the document again, apply your change to the revision in `current_rev`, then send the call again with base_rev set to it. |
@@ -578,6 +633,10 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `technique_unavailable` | after_fix | Use a technique the engine can draw (engine.available is true in the registry). |
 | `template_missing` | no | The draft task template is missing from this installation: restore skills/storyboard_draft/TASK.template.md. |
 | `thumbnail_failed` | no | No thumbnail can be made of this file: use the file itself. |
+| `thumbnail_prompt_invalid` | after_fix | Follow the thumbnail prompt response format and run the workspace check. |
+| `thumbnail_prompt_no_output` | later | Call thumbnail.prompt again. |
+| `thumbnail_prompt_template_missing` | after_fix | Install skills/thumbnail/PROMPT.template.md. |
+| `thumbnail_regions_needed` | after_fix | Add a named region to the main painting on the picks page. |
 | `tighten_nothing_to_do` | no | Every region on the main painting is already tight (or there are no regions to tighten). |
 | `timing_corrupt` | after_fix | Make the voice again (POST /api/projects/{pid}/voice/generate): timing.json cannot be read. |
 | `timing_missing` | after_fix | Make the voice first (POST /api/projects/{pid}/voice/generate): timing.json is missing. |
@@ -636,7 +695,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `video_title_too_long` | after_fix | Shorten `video_title` to one line of at most 90 characters. |
 | `video_unreadable` | after_fix | The video cannot be read: send another file (mp4, webm, mov or m4v). |
 | `view_in_ground` | after_fix | Move the view out of the cold open or ground. |
-| `view_unused` | after_fix | Say the listed view as I in a beat citing it, or remove it from the chapter. |
+| `view_unused` | after_fix | Say the listed view once in a beat of that chapter that cites it, or remove it from the chapter's FACTS. |
 | `views_none` | after_fix | Add an author's view from the sources if one exists; otherwise use no narrator I. |
 | `voice_align_failed` | later | The word timing could not be made: call POST /api/projects/{pid}/voice/generate again. |
 | `voice_assemble_failed` | later | The mix could not be made: call POST /api/projects/{pid}/voice/generate again. |
@@ -645,10 +704,12 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `voice_chunks_missing` | later | A sentence has no audio: call POST /api/projects/{pid}/voice/generate again to read the missing ones. |
 | `voice_not_configured` | no | This machine has no voice worker (or aligner) configured: the voice cannot be made here. |
 | `voice_worker_failed` | later | The voice worker failed: call POST /api/projects/{pid}/voice/generate again, finished sentences are kept. |
+| `wanted_unused` | after_fix | Show the wanted picture on the moment of its line, {"want": id, "else": a region or the whole painting}, or remove it from wanted. |
 | `work_not_found` | no | Use a work id (book/n) listed by GET /api/library/books/{book}/works. |
 | `workspace_invalid` | after_fix | The draft workspace is damaged: run the draft again. |
 | `wrong_technique_kind` | after_fix | Use a technique of the kind that fits: base or card for a shot, overlay for an overlay. |
 | `youcom_key_missing` | no | The You.com key is not set on this machine: use the free sources, or paste a YouTube link. |
+| `youtube_title_needed` | after_fix | Choose the YouTube title on the export page or with title.choose. |
 <!-- END GENERATED: codes -->
 
 ## 6. The operations routes
@@ -698,7 +759,7 @@ settled with `skip` are not counted). The storyboard draft's `inputs/beats.json`
 ### The web search of the pictures agent (the owner's switch `auto_web_search`)
 
 The `search` part asks **Wikipedia first** for every context picture (free, no key: the thing is looked up by its `entity`, else by its `search` words, and the pictures of the best three articles are offered as
-Wikimedia Commons files), then the free sources as before, and never the paid suggestion. **One paid thing exists, and it is the owner's to allow:** the web search (You.com). The switch is `GET/PUT /api/settings/web-search`
+Wikimedia Commons files), then the free sources as before. The owner allows web searches (You.com) with `GET/PUT /api/settings/web-search`
 (`{"auto_web_search": "on" | "off", "auto_web_search_max": 80, "source": "default" | "config" | "owner"}`; the code's default is off; `config/picks.json` sets a machine default and the owner's choice on the settings page,
 `run/settings.json` block `picks`, wins). **A PUT whose `actor` is not `human` is 403 `spend_needs_human`: an agent never switches it on.** With it OFF nothing paid is ever called and the job has the four parts above. With it ON
 the permission is the owner's standing one: `picks.auto` is started by an agent and by the automatic run exactly as without it, its cost line (`next_actions[].cost.about` of the state answer) says
@@ -712,8 +773,10 @@ the permission is the owner's standing one: `picks.auto` is started by an agent 
 - Every web search counts against `auto_web_search_max` for the run. A wanted picture that could not be searched because the count was used up has the code `web_budget` (in `lines_without`, `missing`, `search.json`); with the
   key missing or real requests off the web is left alone for the run and nothing is counted (`web.stopped`). The count is in `result.web` = `{"on", "max", "searches", "stopped"}`, in `cache/picks_auto/search.json` and `last.json`,
   and in the closing sentence (`Agent đã chọn hình cho 25/28 đoạn. 3 đoạn chưa có hình phù hợp. Đã tìm trên web 12/80 lần.`). `GET .../picks/auto` also answers `web`: what the next run would use.
-- The search is refused for any other caller: `POST .../picks/search` with `sources: ["web"]` finds nothing and costs nothing (the source `web` is searched only inside this job); `import` accepts a `web` candidate
+- Direct search requests to `POST .../picks/search` with `sources: ["web"]` find nothing and cost nothing. `import` accepts a `web` candidate
   (`source_id` = the picture's address and, after a space, the page's), refusing an address that names a private or local machine (`unsafe_url`) or that is not a picture (`not_an_image`).
+
+On the visual pipeline, `visual.plan` and the repairs in `storyboard.review` use the same switch when started by the owner or the automatic run. Each job gets one `auto_web_search_max` cap. Both search rounds share it in the plan, and all repair rounds share it in the review. The action's `cost.about` includes `up to N web searches (You.com)` when the switch is on. The job reports `result.web.searches`.
 
 ### Polite downloads, and finishing a run whose chosen pictures were refused (`picks.retry_missing`)
 
@@ -750,6 +813,21 @@ same kind is the long-job runner's `busy`. Both actions are model calls: they ca
 
 ## 9. Automatic run ("Chạy tự động")
 
+### Owner defaults
+
+- `GET /api/settings/auto-new` returns `{enabled, actor}`. `PUT /api/settings/auto-new` takes
+  `{"enabled": true | false, "actor"?: "human"}`. An omitted actor is treated as `human`, as on the settings page.
+  A declared `agent:*` or `cli:*` receives 403 `setting_needs_owner`. The actor is supplied by the caller.
+  The default is off. When enabled, project creation writes `auto.json` with the default gate and spend permissions,
+  `paid: false`, and the setting's actor in `initialized_by`. Existing projects retain their settings. A run starts through
+  the separate route below.
+- `GET /api/agents` includes `agent_all_steps` (false by default). `PUT /api/settings/agent` accepts `agent` (an id or null)
+  and/or `agent_all_steps` (a boolean). With the switch on, a configured machine agent takes priority over per-step defaults.
+  Project and per-step choices take priority over the machine agent, which is reported as `source: "machine_all_steps"`
+  in `effective` when used in this mode.
+
+### Starting and following a run
+
 One long job that walks a project from wherever it stands to a finished video by the loop of section 1 ("Walking a project"), and writes down every step. It is what the
 button "Chạy tự động" of the page starts, and what `bti run` starts. Code: `bti/auto_run/`; design: `docs/design/2026-11-18-agent-first-design.html`, "Cổng duyệt và chạy tự động".
 
@@ -782,11 +860,18 @@ that is not the run's (a prompt-box turn, the pictures agent, a voice...) makes 
 4. Before a gate read its document and apply the quality bar (below); then call the action exactly as the answer describes it, as the actor `agent:auto` (it is put in every body that has an `actor`).
 5. If the call answers a job, follow it to its end (a failed job ends the run with the job's code and sentence), then read the state again.
 
+When a child job reports `result.web.searches`, the run records that count on its step as `web_searches`. The web credits authorized by the owner's switch are included in `cost.about` for the corresponding model actions. Actions of kind `paid` still require the owner.
+
 ### How a run ends
 
 The result is in the job's `meta.result` (always) and `result`, in the run log and in `GET .../auto/runs`: `{outcome, reason, sentence (Vietnamese), detail, fix (English), step, link,
 action, gate, kind, issues, waiting_for, error, tolerated, lines_without_pick, steps_taken, ...}`. A run that fails ends its job as `error` with the failed action's `error_code` and the sentence as `error`; every
 other end is `done` (a cancel is the runner's own: `cancelled`). The outcomes are `done`, `needs_owner`, `failed`, `nothing_to_do`, `cancelled` and `limit`.
+
+**Review leftovers.** The run accepts them as `agent:auto` when the gate is allowed. The acceptance step and result record `leftovers_count` and
+`leftovers`, with the shot, moment, time, code and detail when the review recorded them. `bti run --wait` prints the count and the first eight
+findings. The shared artwork output folder has a single owner in `state.json`. When it belongs to another project, the export API and run report
+`output_folder_owner` and use the current project's own review. The CLI names the owner and points to the run log for the full list.
 
 **The quality bar at the pictures gate.** `asset_flag` (a flagged picture: size or licence) never stops the run: the owner said copyright is not a blocker and a picture from the owner's own books always carries the flag
 "unknown"; it goes into the run log with its count (`tolerated` of the step: `[{code, count}]`). `beat_no_pick` (a line of the narration with no picture) stops the run only when MORE than a quarter of the lines
@@ -811,8 +896,9 @@ neither stops the run.
 | `quality_warning` | needs_owner | The {gate} gate has {count} warning(s) that stop an automatic run: {first_en} | Ask the owner to look at the {gate} document (step {step}) and approve it, or fix it and run again. |
 | `quality_error` | needs_owner | The {gate} document has {count} error(s): {first_en} | Ask the owner to fix the errors listed in `issues` (step {step}), then run again. |
 | `gate_refused` | needs_owner | The server refused to approve the {gate} gate: {error_code} ({error_detail}). | Ask the owner to fix what the refusal names (step {step}), then run again. |
+| `main_asset_not_found` | needs_owner | No Wikimedia image matches the whole painting. | Choose the main painting on the page, then run again. |
 | `repair_needed` | needs_owner | storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it. | Ask the owner to restore the storyboard on the page (step {step}), then run again. |
-| `review_leftovers_need_owner` | needs_owner | The owner must review output/<artwork key>/review_leftovers.md before export. | Ask the owner to inspect review_leftovers.md and allow export on the page. |
+| `review_leftovers_need_owner` | needs_owner | The owner must review the findings on this project's export page before export. | Ask the owner to review the findings and allow export on the project's export page. |
 | `nothing_to_do` | nothing_to_do | No action moves the project forward now: it waits for {waiting_en}. | Meet what `waiting_for` names (step {step}), then run again. |
 | `busy_elsewhere` | nothing_to_do | Another job of the project is running ({jobs_en}); an automatic run never starts a second one. | Wait for the job (GET /api/projects/{pid}/longjobs) or cancel it, then run again. |
 | `needs_content` | nothing_to_do | {action} needs content that only the owner or the caller can supply (its `fill` fields). | Supply the content (step {step}), then run again. |
@@ -828,10 +914,10 @@ neither stops the run.
 
 | gate | warning that stops the run | why | warnings it lets through |
 |---|---|---|---|
-| `outline` | `fact_no_source`, `unknown_source_id`, `source_excluded`, `unknown_fact`, `disputed_no_conflict`, `fact_for_owner` | fact_no_source: a fact cites no source paragraph, so nothing in the books backs it; unknown_source_id: a fact cites a paragraph that is not in the brief; source_excluded: a fact leans on a source the owner excluded; unknown_fact: a chapter uses a fact that is not in the fact table; disputed_no_conflict: a disputed fact has no conflict described, so the narration would state it as certain; fact_for_owner: a fact's text holds a remark for the owner or an instruction, and the narration is written from it: it would be spoken | `answer_budget_high`, `closing_budget_high`, `closing_no_view`, `closing_on_do_not_use`, `fact_unused`, `ground_budget`, `ground_missing`, `no_hook_choice`, `outline_note`, `outline_short`, `view_in_ground`, `views_none` |
-| `narration` | `ground_told_again`, `fact_said_too_often`, `return_same_words`, `sentence_repeated`, `words_off_target`, `unknown_fact`, `source_author_named`, `source_talk`, `cold_open_missing_name`, `cold_open_no_closing_question`, `cold_open_roadmap`, `attribution_phrase` | ground_told_again: a later line retells a ground fact; fact_said_too_often: a fact is cited more than twice; return_same_words: a return repeats the original wording; sentence_repeated: words repeat across narration lines; words_off_target: the narration is more than 15% away from the sum of the outline’s chapter budgets; unknown_fact: a line cites a fact that is not in the outline; source_author_named: a line names the author of a source book, and the voice would say it (the viewer has never heard of the books); source_talk: a line speaks about the sources themselves (the books, a passage, a doubt about a source) or carries a remark meant for the owner, and the voice would read it aloud; cold_open_missing_name: the cold open does not speak both the painting's name and the painter's name in ordinary speech outside quotations; cold_open_no_closing_question: the cold open does not close on an open question; cold_open_roadmap: the cold open uses a plan-of-the-video phrase instead of opening inside the painting and puzzle; attribution_phrase: a line attributes a claim to historians, scholars, critics or another reading instead of speaking in the channel's own voice, and the voice would read it aloud | `answer_too_long`, `beat_too_long`, `beats_too_thin`, `chapter_off_budget`, `close_on_do_not_use`, `closing_too_long`, `cold_open_first_line_long`, `cold_open_first_sentence_names`, `cold_open_late_name`, `cold_open_word_count`, `ending_too_long`, `i_bookish`, `i_concludes_nothing`, `i_in_ground`, `i_too_few`, `i_without_view`, `instruction_echo`, `ledger_words`, `long_sentence`, `no_show`, `opener_repeated`, `softener_density`, `softener_stack`, `spoken_chars`, `too_many_things`, `view_form_repeated`, `view_unused` |
+| `outline` | `fact_no_source`, `unknown_source_id`, `source_excluded`, `unknown_fact`, `disputed_no_conflict`, `fact_for_owner`, `off_line_share`, `ground_mark_elsewhere`, `cold_open_side_fact`, `chapter_title_dropped` | fact_no_source: a fact cites no source paragraph, so nothing in the books backs it; unknown_source_id: a fact cites a paragraph that is not in the brief; source_excluded: a fact leans on a source the owner excluded; unknown_fact: a chapter uses a fact that is not in the fact table; disputed_no_conflict: a disputed fact has no conflict described, so the narration would state it as certain; fact_for_owner: a fact's text holds a remark for the owner or an instruction, and the narration is written from it: it would be spoken; off_line_share: the outline plans too many words for asides and background; ground_mark_elsewhere: a fact marked as ground is outside the cold open and ground; cold_open_side_fact: the cold open uses an aside or background fact; chapter_title_dropped: a chapter title is too long for the chapter card even when shrunk, so the card would show no title | `answer_budget_high`, `chapter_title_shrunk`, `closing_budget_high`, `closing_extra_facts`, `closing_no_view`, `closing_on_do_not_use`, `cold_open_budget`, `cold_open_too_many_facts`, `fact_unused`, `facts_overlap`, `ground_budget`, `ground_missing`, `no_hook_choice`, `outline_note`, `outline_short`, `outro_missing`, `view_in_ground`, `views_none` |
+| `narration` | `ground_told_again`, `fact_said_too_often`, `return_same_words`, `sentence_repeated`, `words_off_target`, `closing_last_not_view`, `unknown_fact`, `source_author_named`, `source_talk`, `cold_open_missing_name`, `cold_open_no_closing_question`, `cold_open_roadmap`, `attribution_phrase` | ground_told_again: a later line retells a ground fact; fact_said_too_often: a fact is cited more than twice; return_same_words: a return repeats the original wording; sentence_repeated: words repeat across narration lines; words_off_target: the narration is more than 20% away from the sum of the outline’s chapter budgets; closing_last_not_view: the close does not end on its reserved view; unknown_fact: a line cites a fact that is not in the outline; source_author_named: a line names the author of a source book, and the voice would say it (the viewer has never heard of the books); source_talk: a line speaks about the sources themselves (the books, a passage, a doubt about a source) or carries a remark meant for the owner, and the voice would read it aloud; cold_open_missing_name: the cold open does not speak both the painting's name and the painter's name in ordinary speech outside quotations; cold_open_no_closing_question: the cold open is missing the open question before the bridge; cold_open_roadmap: the cold open uses a plan-of-the-video phrase instead of opening inside the painting and puzzle; attribution_phrase: a line attributes a claim to historians, scholars, critics or another reading instead of speaking in the channel's own voice, and the voice would read it aloud | `answer_too_long`, `beat_too_long`, `beats_too_thin`, `bridge_generic`, `bridge_repeats`, `chapter_off_budget`, `close_on_do_not_use`, `closing_too_long`, `cold_open_bridge_length`, `cold_open_bridge_missing`, `cold_open_first_line_long`, `cold_open_first_sentence_names`, `cold_open_late_name`, `cold_open_word_count`, `ending_too_long`, `fact_untold`, `hard_words`, `i_bookish`, `i_concludes_nothing`, `i_in_ground`, `i_too_few`, `i_without_view`, `instruction_echo`, `judge_failed`, `judge_pick_not_stored`, `ledger_words`, `long_sentence`, `look_invites`, `no_show`, `off_line_over`, `opener_repeated`, `outro_banned`, `outro_repeats`, `outro_tells_fact`, `outro_two_asks`, `reader_answer_unprepared`, `reader_chapter_adds_nothing`, `reader_lost`, `second_version_failed`, `second_writer_unavailable`, `softener_density`, `softener_stack`, `spoken_chars`, `too_many_things`, `view_form_repeated`, `view_unused` |
 | `picks` | `beat_no_pick` (only when more than 25% of the lines have it), `beat_unknown`, `outside_no_picture` (only when more than 34% of the lines about something outside the painting have it) | beat_no_pick: more than a quarter of the lines of the narration have no picture (up to a quarter the run goes on: the draft shows the main painting there); beat_unknown: a picture is attached to a line that is not in the narration any more; outside_no_picture: more than 34% of the lines about something outside the painting show only the main painting, because no picture of the thing itself was found (up to 34% the run goes on: the draft shows the main painting there) | `asset_flag`, `content_box_unsure` |
-| `storyboard` | `review_picture_mismatch`, `review_text_wrong`, `review_context_missing`, `review_picture_repeated`, `review_camera_restless`, `audio_missing`, `asset_size_mismatch`, `first_shot_late`, `label_without_position`, `end_after_audio`, `canvas_not_1080p`, `map_view_coarse`, `identity_technique_mismatch`, `incomplete`, `upright_whole_share`, `highlight_off_frame`, `highlight_too_dark`, `caption_placeholder`, `caption_repeats`, `text_not_in_narration`, `asset_not_in_lines`, `explainer_early`, `device_wrong_kind`, `device_too_little`, `figure_on_wrong_picture`, `borrowed_without_caption`, `subject_not_on_screen`, `name_not_shown`, `year_already_on_screen`, `small_detail_not_lit`, `highlight_nothing_to_dim`, `text_too_brief`, `outside_on_painting`, `outside_picture_small`, `frame_off_painting`, `camera_off_region`, `thing_arrives_late`, `strip_without_light`, `outside_picture_brief`, `outside_picture_dropped` | review_picture_mismatch: the picture does not show the spoken subject; review_text_wrong: on-screen text is wrong or duplicated; review_context_missing: a name or detail lacks its introduction or meaning; review_picture_repeated: a picture repeats for unrelated lines; review_camera_restless: the camera turns back on itself, repeats a view or moves too fast to follow; audio_missing: the audio file does not exist; asset_size_mismatch: a picture's recorded size differs from its file: regions and camera keys are in the wrong space; first_shot_late: the first shot does not start at 0 s: the beginning is not covered; label_without_position: a label has no position and is not drawn; end_after_audio: the video would end after the voice; canvas_not_1080p: the canvas is not 1920x1080; map_view_coarse: a map is zoomed in too close: it has no detail there; identity_technique_mismatch: a title or chapter shot does not follow the chosen identity style; incomplete: an item is not filled in yet; upright_whole_share: the main painting is shown small between two black bars for more than 6% of the video (41 of 109 shots in the first real draft): the video looks dark and the same; highlight_off_frame: a spotlight points outside the frame or at its edge: everything else is dimmed and nothing is lit; highlight_too_dark: a spotlight leaves the frame almost black (mean luma under 32 on the 16 to 235 scale): the first export had three such stretches of five seconds; caption_placeholder: a caption on the screen is a placeholder, a note to the reader or only the picture file's artist and year ("UNKNOWN AUTHOR UNKNOWN AUTHOR, 1950"); caption_repeats: a caption on the screen says the same words twice; text_not_in_narration: a place, label, figure or name on the screen is not in the narration: it may be a guess, and the owner's rule is that facts come only from the narration; asset_not_in_lines: a shot shows a picture that no line of the narration has: the owner took it out of every line; explainer_early: a diagram on its own background (map, time axis, tree, two-state picture) fills part of the first half minute: the painting leaves the screen as the viewer arrives; device_wrong_kind: a device (map, time axis, large figure, lit line, perspective lines, tree, two panels) is used on a line whose kind does not call for it: the owner's first video put maps on towns that were only mentioned and a figure over the wrong picture; device_too_little: a device has too little to show (a map with one place, a time axis with one or two dates, a key with fewer than two labels, or a tree with fewer than three entries); figure_on_wrong_picture: a large figure is laid over another picture although the picks of its line hold the picture of the thing counted (the first video laid 42 ships over the saint); borrowed_without_caption: a borrowed picture has no usable record for a caption; subject_not_on_screen: the named subject is not visible when spoken; name_not_shown: a first-presented person has no on-screen name; year_already_on_screen: a large year is already visible in a simultaneous label or caption; small_detail_not_lit: a small named detail in the painting has no visual pointer; highlight_nothing_to_dim: a spotlight covers so much of the frame that little can be darkened; text_too_brief: on-screen text is not fully visible for long enough to read; outside_on_painting: a line about something outside the painting has its picture but shows the painting for most of the line (the picture is on screen for less than 45% of it, 25% when the line has two kinds, or for less than 3.5 seconds): the viewer never sees what the narrator speaks of; outside_picture_small: a picture that is not the painting is drawn smaller than 80% of its default fit: it sits small between black bars; frame_off_painting: a camera key of a shot on the main painting shows more than 1% of the frame outside the painted area of the picture: a band of the museum photograph's black ground, or of the matte past the picture's edge, stands at a side of the frame (the first test video had about a dozen such shots, the close-ups of the mirror); camera_off_region: at the end of a main-painting shot pointing at a region, that region's box extends outside the frame so the viewer cannot see all of it; thing_arrives_late: a named region stays wholly inside the frame for less than 2 seconds and less than 55% of the shot, so the camera arrives too late; strip_without_light: an X-ANN-01 strip naming a non-cast thing on the main painting has no HI-01, X-HI-01, or AN-01 on screen during the strip; outside_picture_brief: a borrowed picture or map stays on screen for less than 3.0 seconds, so the viewer barely sees it; outside_picture_dropped: a narration line with several outside pictures could not hold all of them at 3.0 seconds each, so one picture had to be dropped | `first_shot_transition`, `project_name_differs`, `review_incomplete`, `shot_short`, `unknown_intent`, `unknown_source` |
+| `storyboard` | `review_picture_mismatch`, `review_text_wrong`, `review_context_missing`, `review_picture_repeated`, `review_mark_unneeded`, `review_mark_missing`, `review_camera_restless`, `audio_missing`, `asset_size_mismatch`, `first_shot_late`, `label_without_position`, `end_after_audio`, `canvas_not_1080p`, `map_view_coarse`, `identity_technique_mismatch`, `incomplete`, `upright_whole_share`, `highlight_off_frame`, `highlight_too_dark`, `caption_placeholder`, `caption_repeats`, `text_not_in_narration`, `asset_not_in_lines`, `explainer_early`, `device_wrong_kind`, `device_too_little`, `figure_on_wrong_picture`, `borrowed_without_caption`, `subject_not_on_screen`, `name_not_shown`, `year_already_on_screen`, `small_detail_not_lit`, `highlight_nothing_to_dim`, `text_too_brief`, `outside_on_painting`, `outside_picture_small`, `frame_off_painting`, `camera_off_region`, `thing_arrives_late`, `strip_without_light`, `outside_picture_brief`, `outside_picture_dropped` | review_picture_mismatch: the picture does not show the spoken subject; review_text_wrong: on-screen text is wrong, duplicated, or says nothing the voice and the picture do not; review_context_missing: a name or detail lacks its introduction or meaning; review_picture_repeated: a picture repeats for unrelated lines; review_mark_unneeded: a ring, a dimmed frame or a label that the viewer does not need; review_mark_missing: a small named detail needs a mark or writing needs a reading; review_camera_restless: the camera turns back on itself, repeats a view or moves too fast to follow; audio_missing: the audio file does not exist; asset_size_mismatch: a picture's recorded size differs from its file: regions and camera keys are in the wrong space; first_shot_late: the first shot does not start at 0 s: the beginning is not covered; label_without_position: a label has no position and is not drawn; end_after_audio: the video would end after the voice; canvas_not_1080p: the canvas is not 1920x1080; map_view_coarse: a map is zoomed in too close: it has no detail there; identity_technique_mismatch: a title or chapter shot does not follow the chosen identity style; incomplete: an item is not filled in yet; upright_whole_share: the main painting is shown small between two black bars for more than 6% of the video (41 of 109 shots in the first real draft): the video looks dark and the same; highlight_off_frame: a spotlight points outside the frame or at its edge: everything else is dimmed and nothing is lit; highlight_too_dark: a spotlight leaves the frame almost black (mean luma under 32 on the 16 to 235 scale): the first export had three such stretches of five seconds; caption_placeholder: a caption on the screen is a placeholder, a note to the reader or only the picture file's artist and year ("UNKNOWN AUTHOR UNKNOWN AUTHOR, 1950"); caption_repeats: a caption on the screen says the same words twice; text_not_in_narration: a place, label, figure or name on the screen is not in the narration: it may be a guess, and the owner's rule is that facts come only from the narration; asset_not_in_lines: a shot shows a picture that no line of the narration has: the owner took it out of every line; explainer_early: a diagram on its own background (map, time axis, tree, two-state picture) fills part of the first half minute: the painting leaves the screen as the viewer arrives; device_wrong_kind: a device (map, time axis, large figure, lit line, perspective lines, tree, two panels) is used on a line whose kind does not call for it: the owner's first video put maps on towns that were only mentioned and a figure over the wrong picture; device_too_little: a device has too little to show (a map with one place, a time axis with one or two dates, a key with fewer than two labels, or a tree with fewer than three entries); figure_on_wrong_picture: a large figure is laid over another picture although the picks of its line hold the picture of the thing counted (the first video laid 42 ships over the saint); borrowed_without_caption: a borrowed picture has no usable record for a caption; subject_not_on_screen: the named subject is not visible when spoken; name_not_shown: a first-presented person has no on-screen name; year_already_on_screen: a large year is already visible in a simultaneous label or caption; small_detail_not_lit: a small named detail in the painting has no visual pointer; highlight_nothing_to_dim: a spotlight covers so much of the frame that little can be darkened; text_too_brief: on-screen text is not fully visible for long enough to read; outside_on_painting: a line about something outside the painting has its picture but shows the painting for most of the line (the picture is on screen for less than 45% of it, 25% when the line has two kinds, or for less than 3.5 seconds): the viewer never sees what the narrator speaks of; outside_picture_small: a picture that is not the painting is drawn smaller than 80% of its default fit: it sits small between black bars; frame_off_painting: a camera key of a shot on the main painting shows more than 1% of the frame outside the painted area of the picture: a band of the museum photograph's black ground, or of the matte past the picture's edge, stands at a side of the frame (the first test video had about a dozen such shots, the close-ups of the mirror); camera_off_region: at the end of a main-painting shot pointing at a region, that region's box extends outside the frame so the viewer cannot see all of it; thing_arrives_late: a named region stays wholly inside the frame for less than 2 seconds and less than 55% of the shot, so the camera arrives too late; strip_without_light: an X-ANN-01 strip naming a non-cast thing on the main painting has no HI-01, X-HI-01, or AN-01 on screen during the strip; outside_picture_brief: a borrowed picture or map stays on screen for less than 3.0 seconds, so the viewer barely sees it; outside_picture_dropped: a narration line with several outside pictures could not hold all of them at 3.0 seconds each, so one picture had to be dropped | `first_shot_transition`, `project_name_differs`, `review_incomplete`, `shot_short`, `unknown_intent`, `unknown_source` |
 | `leftovers` |  |  | none |
 
 For `visual` projects the storyboard gate uses the scorecard's hard lines: marks on people, oversized marks, short shots, borrowed pictures under three seconds and repeated names in strip subtitles. Other scorecard results are logged. Missing wanted pictures do not stop the picks gate and are counted in the log. The table above describes the legacy path.
@@ -845,7 +931,7 @@ all) that take the loop over from each other: the `progress` of the job is not t
 ## 10. The output folder (`output/<artwork key>/`)
 
 One clean folder per painting, made by `bti/output/` and filled as the project moves: `final.mp4` at its root, `README.md`, `state.json` (`bti.output/1`), `INDEX.md` and `index.json` one level up, and the
-parts `1_sources/` to `6_export/` and `log/`. The working folder `projects/<pid>/` stays what the app works in; nothing in the app reads a document back from the output folder. The root is `output/` beside
+parts `1_sources/` to `6_export/` and `log/`. The working folder `projects/<pid>/` holds the source documents. The export page can show stills and timestamps from the matching published review when the output folder belongs to the same project. The root is `output/` beside
 `projects/` (`BTI_OUTPUT_ROOT` moves it); an app made with an explicit projects folder and no `output_root` has none (then the routes below answer `409 output_disabled`).
 
 ```
@@ -883,7 +969,20 @@ POST /api/projects/{pid}/storyboard/retime   {"base_rev": "...", "actor": "cli:n
 - **The guard.** `POST /api/projects/{pid}/approve` and `POST /api/projects/{pid}/export/start` refuse with `409 storyboard_off_voice` (`problems` lists them; retry after the fix: call `storyboard.retime`) while the storyboard does not fit the voice. In the state answer `storyboard.approve` and `export.start` then carry the need `storyboard_fits_voice`. The automatic run takes `storyboard.retime` itself before the storyboard gate.
 - **To get the new opening on a video made before this change** (what the coordinator does): `PUT .../voice/settings {"lead": 2.0, "title": 10.2}`; `voice.generate` (scope `changed`: no sentence is spoken again) and wait; `storyboard.retime` (`bti do <project> storyboard.retime`; it also writes the project's title onto the beat); then, if the title is not the one in `title.json` yet, `title.set` (or `PUT .../identity {"video_title": "..."}`, which is refused with `storyboard_off_voice` until the retime is done); approve the storyboard again; export.
 
-Cold-open script validation (`bti/script/validate.py`, `bti/script/cold_open.py`) emits warnings on the `cold_open` chapter: `cold_open_missing_name`, `cold_open_no_closing_question`, and `cold_open_roadmap` stop `auto.run`, while `cold_open_late_name`, `cold_open_first_line_long`, `cold_open_no_early_turn`, and `cold_open_word_count` are tolerated.
+Cold-open narration is 35 to 90 words. The question leads to a 6 to 14 word bridge that names a detail of the work.
+`cold_open_missing_name`, `cold_open_no_closing_question`, and `cold_open_roadmap` stop automatic approval. Bridge length, wording and repetition are warnings.
+The outline and narration can end with `closing` followed by `outro`. An outro has no card or facts and gives one ask in a single beat of 12 to 28 words.
+Outlines without an outro receive `outro_missing`. Exports with an outro hold the closing view about eight seconds after the last spoken word.
+The outro and end-screen hold are included in the final chapter of the export.
+The run logs and tolerates `cold_open_late_name`, `cold_open_first_sentence_names`, `cold_open_first_line_long`, and `cold_open_word_count`.
+
+The outline warns when the cold open lists more than three facts (`cold_open_too_many_facts`), uses an `aside` or `background` fact (`cold_open_side_fact`),
+or budgets more than 90 words (`cold_open_budget`). A side fact stops automatic approval at the outline gate. The run logs and tolerates the other two warnings.
+
+The visual plan's V9 check reports `opening_close_view` when a cold-open view uses a main-painting region that covers less than one quarter of the image area and runs less than 90% of its height and of its width (a whole panel of a triptych passes). The cold-open line that tells the outline's turn is exempt: `timing_with_chapter_roles` marks its timing beat `turn: true` (the narration beats that carry the fact id the cold open's PURPOSE names as the turn), and the plan's `inputs/narration.json` gives its sentences `role: "turn"`. V13 `explainer_misplaced` refuses a `dates` or `relations` show, or a `number` that compares two or more rows, in the first 30 seconds, the closing chapter or the outro.
+The planner receives the error in its repair round and can use the whole painting, the group, or a whole figure, with `point` for a small detail in that wider view.
+
+The closing chapter uses one view of the subject throughout. V9 reports `closing_view_changes` when the view changes or the camera moves after the first closing moment. The first closing moment can hold or arrive from the previous view with a pull or push. V9 reports `closing_view_detail` for views outside the main painting and for a region below the style's `compose.closing_region_min_area` (10% in GAE). Use the whole painting when no narrower view holds the subject. The closing view also covers the outro, without a new move, mark or text. The validator uses the closing role and falls back to the last story chapter when there is no explicit closing role.
 
 ## 12. The video's title (`title.generate`, `title.set`)
 
@@ -916,14 +1015,22 @@ the measured overshoot plus 0.3 dB.
 
 For `X-ANN-01` overlays, `params.sub` is an optional smaller second line; leaving it empty retains the original strip. Names and any uncertainty must follow the narration, and picture metadata must follow the record.
 
+### YouTube title and thumbnail prompt
+
+The title generation job stores its first three candidates as YouTube suggestions. The `title` object in the state answer contains `suggestions` (`title`, `why`, `kind`) and the optional `youtube_title` choice (`text`, `by`, `at`, `source`, `option`). `bti status <project>` and `bti run <project> --wait` print the suggestions when available. `title.choose` takes `base_rev` and either `option` (1–3) or `text` (up to 60 characters). This choice has no effect on the saved storyboard or export.
+
+`thumbnail.prompt` runs manually once the owner has chosen a YouTube title and the approved narration and named painting regions are available. It uses the `script.title` model and the prompt template. The job writes the validated text to the project, publishes it as `output/<key>/thumbnail_prompt.md` under the usual output ownership rules, and exposes the full text as `thumbnail_prompt` in the state answer. The words on the image are a headline of 3 to 6 words (at most 44 characters) and, when it adds a second fact, a kicker of 2 to 6 words (at most 40 characters); both are quoted exactly in the prompt, so the published file holds them, and the project's `thumbnail_prompt.json` keeps them as `headline` and `kicker` (empty when there is none). The export page can copy this text. A changed publishing title or narration invalidates the associated prompt. The automatic run does not start this job or wait for a publishing choice.
+
+
 ## 13. The ending card of a painting (`ending_card.generate`; worker endcard, 2026-12-03)
 
 Before the outline, a model (the agent of the step `ending_card`: by default **Sonnet 5.5 High**, `claude:claude-sonnet-5-5@high`, fixed by `step_defaults` of
 `config/agent_choices.json`; a project's own choice for the step wins over it, the project's agent does not) reads the project's sources and writes the painting's
-**ending card** (`prompts/ending_card.md`, `{{BRIEF}}` filled with the same source block, so with the same paragraph ids, as the outline's): for each of one to
-three questions a video can ask, the thing kept for the answer, the view, the subject and the thing of the close, the facts the ending needs, a model ending of
-70 to 100 words, and the paragraphs an ending must not rest on (`do_not_use`). Only a project made from a painting of the library has one (`project.json`
-`artwork_key`).
+**ending card** (`prompts/ending_card.md`, `{{BRIEF}}` filled with the same source block as the outline). The card gives one or two questions.
+Each entry includes `first_sight` (what a viewer sees first) and `opening` with `kind`, `fact`, and `paragraphs`. The kinds are
+`clash`, `hidden`, `consequence`, `unknown`, and `none`. Use an empty fact and paragraph list when the sources give no turn (`none`).
+The entry also gives the thing kept for the answer, the view of the answer, the subject and view of the close, the facts the ending needs, and a
+model ending of 90 to 140 words. `do_not_use` lists paragraphs to exclude. The card belongs to a library painting (`project.json` `artwork_key`).
 
 ```
 GET  /api/projects/{pid}/ending-card            -> {state, key, brief_sha, made_at, model, agent, questions, do_not_use, warnings, failure, problem, card}
@@ -932,9 +1039,11 @@ POST /api/projects/{pid}/ending-card/generate   {"model": "..."} (optional)  -> 
 ```
 
 - **Kept per painting**, in `library/cache/ending_cards/<artwork key>.json` of the library beside the projects folder (git-ignored: a card cites copyrighted
-  books), with the sha1 of the source block it was made from; every project of that painting with the same sources uses it. A change of the sources makes it
-  `stale`. The file keeps the last four cards (by sources) and the last four refusals.
-- **Checks.** The answer is one JSON object; every paragraph id must be in the sources; one to three questions; each model ending 70 to 100 words. A refused
+  books). The sha1 covers the source block and the card format. A change to either makes the card `stale`. The file keeps the last four cards and the last four refusals.
+- **Checks.** The answer is one JSON object with one or two questions and model endings of 90 to 140 words. Ending citations must be in the sources.
+  Opening problems raise warnings and the card is kept. It warns about missing first sight, an invalid kind, a fact supplied with `none`,
+  a missing fact or citation for a turn, an unknown opening paragraph id, or a fact that repeats the thing kept for the answer.
+  Unknown opening paragraph ids are dropped from the card. A refused
   answer is asked for once more with the problems listed; refused twice, the job fails (`error_kind` `validation`), the refusal is recorded (`state` `failed`)
   and nothing automatic asks again for these sources (the action by hand does).
 - **Made by itself**: when a project is made from the library (in the background, when the agent can run), and by the outline job, which waits for a card of
@@ -944,13 +1053,19 @@ POST /api/projects/{pid}/ending-card/generate   {"model": "..."} (optional)  -> 
 - **In the state answer** the key `ending_card` ({state, key, made_at, model, questions, do_not_use, failure}) and the action `ending_card.generate`, which advances
   while the card is `none` or `stale` and the project has no outline. The automatic run takes it once, before the outline; if it fails the run goes on and its
   result carries the warning `ending_card_none`.
-- **What the prompts get.** The outline: an `ENDING CARD` block after the sources. The narration: only the answer chapter (the one before the closing) and the
-  closing chapter, in their task: the card's entry whose question is the outline's thesis, or the whole card with the thesis when the match is unsure.
+- **What the prompts get.** The outline receives an `ENDING CARD` block after the sources, including the first sight and opening for each question.
+  Those lines also appear in the card entry given to the answer and closing chapters of narration. When the thesis cannot be matched to a question, both
+  chapters receive the whole card with the thesis.
 - **Checks of the close** (warnings, let through by the automatic run): `closing_on_do_not_use` (outline: a fact of the closing's FACTS cites a paragraph of
   `do_not_use`) and `close_on_do_not_use` (narration: a fact cited by the closing rests only on such paragraphs; the narration job's repair round asks for the
   close again).
 - **Paragraph scope.** The card's `do_not_use` entries have `scope` `all` or `ending` (the default at parsing). The answer and closing receive both lists. An outline chapter relying only on globally excluded paragraphs raises `fact_on_do_not_use_all`. Cards created before scopes were introduced are stale.
 - **Length.** `GET .../outline` returns the sum of chapter budgets as `outline.target_words` and its estimated duration as `budget_minutes`. Narration checks compare to that sum. `PUT .../brief/options` accepts an optional requested length (`target_words`; send `null` to clear it), which is included as a note in the outline prompt.
+
+- **Narration ending.** The answer and close together target 90 to 140 words. The answer holds at most 60 words, the close at most 80, and the final
+  sentence at most 25. The closing budget is at most 80 words. Its FACTS line can list one view and up to three facts with a home in an earlier chapter.
+  Each such citation uses the fact's one allowed return. A planned turn back can share words naming the same thing, and a whole copied sentence still raises
+  a repetition warning. The final beat cites the view kept for the close when the outline supplies one.
 
 ## 14. Taking a project's book text from the library again (`sources.refresh`; worker srcrefresh, 2026-12-03)
 
@@ -975,3 +1090,57 @@ POST /api/projects/{pid}/sources/refresh   {"actor": "..."} (optional)
 - **Refusals.** `409 sources_job_running` (a job of the project runs, `jobs` lists them; retry later), `409 sources_no_library` (not made from a
   painting of the library), `409 sources_work_missing` (a work is not in the library any more, `missing`). No model, no cost, no gate; the action never
   advances (the automatic run does not take it).
+
+## 15. Writing and choosing between two narrations
+
+Set the number of drafts in the project's agent document. Read `GET /api/projects/{pid}/agent` for its current `rev`, then
+`PUT /api/projects/{pid}/agent` with `{"base_rev": "...", "narration_versions": 2}`. The field accepts the integers `1` and `2`.
+The default is `1`. The editor exposes the option on the script page. When a project supports script generation, the state response
+includes `narration_versions` with `value`, `judge`, `narration_second_writer` and `second_writer`. `bti status` prints the draft count
+and the second writer setting. `judge` reports the judge agent's identity and availability for two drafts. `second_writer` reports the
+configured second writer's identity and availability when the switch is active for two drafts.
+
+The judge uses the same per-step agent setting as the writer. For example, the agent update can include
+`"steps": {"narration_judge": "opuslow"}`. The step defaults to Opus 5.5 Low (`claude:claude-opus-5-5@low`) and follows the usual
+agent resolution when the all-steps setting is on. Clients can specify `judge_model` in the generate request, as they can specify
+`model` for the writer.
+
+A full `narration.generate` writes both drafts in one job from the same approved outline, project brief and notes.
+Progress allocates 0–45% to the first draft, 45–90% to the second and 90–100% to selection. Each draft goes through the normal repairs
+and first-time viewer check. A request with selected `chapters` writes them once. With two drafts the action estimates about twice
+the writer's time (about 30 minutes on Opus 5.5 High) plus one short judge call when both drafts use that writer. The usual cost confirmation
+and spending settings apply.
+
+Set `narration_second_writer` to `true` in `PUT /api/projects/{pid}/agent` to give the second draft its own writer. The field is boolean
+and defaults to `false`. The setting applies to full two-draft jobs. The primary `script` agent writes the first draft and the
+`script_second` step writes the second. Set a per-project choice with `"steps": {"script_second": "solmed"}`. The step defaults to
+GPT-6.2-Sol Medium (`codex:gpt-6.2-sol@medium`) and follows the usual agent resolution. The cost line names both writers and estimates
+the sum of their writing times plus one short judge call. When the second writer is unavailable, the primary writer takes over the second
+draft and the job adds the warning `second_writer_unavailable` with the reason.
+
+The judge gets the outline, both complete drafts and their writing statistics and validation issues. It sees randomly assigned A/B labels without writer identities
+and returns a JSON object with `pick`, `reasons` and `weak_points_of_pick`. A draft with zero validation errors wins against one with
+errors without a judge call. If both have errors and their totals differ, the draft with fewer errors wins and the job records the judge's
+answer. The judge decides when the totals match. If the judge is unavailable, times out or gives no valid pick, selection falls back to the
+first draft when the totals match and records a `judge_failed` warning. If the second draft fails to write, the first stays with a
+`second_version_failed` warning and the job skips the judge. If the owner edits or approves the first draft while the job is selecting
+the second, the owner's revision stays and the job records `judge_pick_not_stored`.
+
+The selected draft is the project's `script/narration.json`. The job records `versions: 2`, `picked` in writing order
+(`"first"` or `"second"`) and `judge_reasons` alongside the usual result fields. `judge_reasons` contains the judge's answer when
+available. `pick_reasons` explains the job's selection, including a decision by the validation rules. The result also records the A/B
+mapping when both drafts exist. The job result and judge record include `writers` with `first` and `second` model IDs in writing order.
+If the primary writer took over, both fields name the primary model.
+
+- `GET /api/projects/{pid}/narration` adds `versions`, null for a narration without a two-draft record. For a recorded run it contains
+  `judged`, `picked`, `picked_by`, `pick_reasons`, `weak_points_of_pick`, `alt_rev`, `labels`, `judge_model`, `writers`, `at` and `current`.
+  `judged` indicates that both drafts were available for selection and `current` matches the stored narration revision. The
+  narration's `issues` include any warnings from that selection.
+- `GET /api/projects/{pid}/narration/alt` returns `narration`, `rev`, `stats`, `issues`, `written`, `versions` and the full `judge`
+  record. It returns `404 no_alt_narration` when the alternative is absent. The route is read-only.
+- `script/narration_alt.json` stores the alternative in the narration schema. Its viewer check lives in `script/narration_alt.reader.json`.
+  `script/narration_judge.json` stores the pick, label mapping, reasons, weak points, validation counts, model and time. A later full
+  generate or full paste replaces the version record. A chapter regeneration preserves it.
+
+Automatic running uses the same setting and calls the same generate route. Before the narration gate it checks the issues of the
+stored narration. It records `judge_failed`, `second_version_failed`, `judge_pick_not_stored` and `second_writer_unavailable` as tolerated warnings.

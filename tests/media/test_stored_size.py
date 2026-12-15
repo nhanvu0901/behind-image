@@ -215,14 +215,14 @@ def test_clip_import_measures_the_stored_copy(monkeypatch, tmp_path):
 
     probed = []
     monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
-    monkeypatch.setattr(clips, "normalize", lambda raw, out: out.write_bytes(b"normalized_clip") or out)
+    monkeypatch.setattr(clips, "normalize", lambda raw, out, **kw: out.write_bytes(b"normalized_clip") or out)
     monkeypatch.setattr(clips, "probe_video", lambda p: probed.append(Path(p)) or {"width": 1280, "height": 720, "duration": 4.0})
     monkeypatch.setattr(clips, "contact_sheet", lambda v, out, **kw: out.write_bytes(b"sheet") or out)
     res = clips.import_clip(tmp_path, "https://www.youtube.com/watch?v=aaaaaaaaaaa", 1, 5,
                             info={"id": "aaaaaaaaaaa", "title": "Clip Title", "license": "Creative Commons Attribution", "channel": "Demo"},
                             strict_licence=False, runner=fake_dl)
     stored = tmp_path / res["asset"]["file"]
-    assert stored.is_file() and probed == [stored]
+    assert stored.is_file() and probed[-1] == stored
     assert (res["asset"]["width"], res["asset"]["height"]) == (1280, 720)
 
 

@@ -11,6 +11,49 @@ from __future__ import annotations
 from ..base import OverlayRenderer
 from ..registry import technique
 from ..vfx import label_layer, text_layer, window
+from .identity import _measure_glyph_line, ink_layer
+
+
+def _plain_caption_lines(title, by, p):
+    title, by = title.strip(), (by or "").strip()
+    bottom, second = p["bottom_pct"], p["second_cap_pct"]
+    if title and by:
+        return [(title, "eb_italic", p["title_cap_pct"], bottom - 2 * second),
+                (by, "eb_regular", second, bottom)]
+    return [(title, "eb_italic", p["title_cap_pct"], bottom)] if title else []
+
+
+class PlainCaption:
+    """The opening label's typography with a glyph shadow and no background."""
+
+    def __init__(self, ctx, title, by, p, *, right_pct=96):
+        x = p["x_pct"]
+        self.layers = []
+        for text, face, cap, base in _plain_caption_lines(title, by, p):
+            layer = ink_layer(ctx, text, face, cap, baseline_pct=base, x_pct=x, align="left",
+                              max_w_pct=max(1, right_pct - x), shadow=p["shadow"], strong_shadow=True)
+            if layer is not None:
+                self.layers.append(layer)
+
+    def apply(self, frame, envelope):
+        for layer in self.layers:
+            layer.apply(frame, envelope)
+        return frame
+
+
+def plain_caption_box(title, by, p, w, h):
+    """Measure visible text in canvas pixels, using the same fonts and width limit as the renderer."""
+    x = p["x_pct"]
+    boxes = []
+    for text, face, cap, base in _plain_caption_lines(title, by, p):
+        font, *_ = _measure_glyph_line(text, face, cap, 0, max(1, 96 - x), w, h, kern=False)
+        left, top, right, bottom = font.getbbox(text, anchor="ls")
+        boxes.append((x * w / 100 + left, base * h / 100 + top,
+                      x * w / 100 + right, base * h / 100 + bottom))
+    if not boxes:
+        return (0, 0, 0, 0)
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
 def _strip_geometry(p, H):
@@ -28,6 +71,9 @@ class LabelStrip(OverlayRenderer):
         p = self.p
         title = p["text"] if tid == "X-ANN-01" else p["title"]
         sub = p["artist_year"] if tid == "X-ANN-02" else (p.get("sub") or None)
+        if tid == "X-ANN-02" and p["look"] == "plain":
+            self.layer = PlainCaption(ctx, title, sub, p)
+            return
         if p["case"] == "upper":
             title, sub = title.upper(), (sub.upper() if sub else None)
         y0, h = _strip_geometry(p, ctx.h)
@@ -38,8 +84,11 @@ class LabelStrip(OverlayRenderer):
                                                         opacity=float(p["strip_opacity"]), fade_frac=float(p["right_fade_pct"]) / 100.0,
                                                         size=size, sub_size=sub_size))
 
+    def frame_state(self, t):
+        return window(t, self.t0, self.t1, float(self.p["pop_in_s"]), float(self.p["fade_out_s"]))
+
     def apply(self, f, t, view):
-        return self.layer.apply(f, window(t, self.t0, self.t1, float(self.p["pop_in_s"]), float(self.p["fade_out_s"])))
+        return self.layer.apply(f, self.frame_state(t))
 
     @classmethod
     def default_params(cls, tid, spec, context, bundle):
@@ -141,8 +190,11 @@ class SourceLabel(OverlayRenderer):
             return Layer(np.array(im), x, y)
         self.layer = ctx.layer(("srclabel", text, size, x, y), build)       # key = every input; size and font are added by Ctx.layer
 
+    def frame_state(self, t):
+        return window(t, self.t0, self.t1, float(self.p["fade_in_s"]), float(self.p["fade_out_s"]))
+
     def apply(self, f, t, view):
-        return self.layer.apply(f, window(t, self.t0, self.t1, float(self.p["fade_in_s"]), float(self.p["fade_out_s"])))
+        return self.layer.apply(f, self.frame_state(t))
 
     @classmethod
     def default_params(cls, tid, spec, context, bundle):

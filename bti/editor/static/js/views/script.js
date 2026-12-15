@@ -11,7 +11,7 @@
 import { api } from '../api.js';
 import { chapterDiffItems, headerRole } from '../chapdiff.js';
 import { h, kids, toast, errorToast, errorInto, detailFold, fillSelect, modal as uiModal, confirmDialog, modalOpen, setStatus } from '../util.js';
-import { LEVEL, NO_NORMAL_SOURCE, RESTORED_TEXT, trustOf, trustLabel, trustNote } from '../labels.js';
+import { FACT_MARK, LEVEL, NO_NORMAL_SOURCE, RESTORED_TEXT, trustOf, trustLabel, trustNote } from '../labels.js';
 import { restoredTag } from '../trust.js';
 import { nextOpenable } from '../stepper.js';
 import { projectHash } from '../router.js';
@@ -26,6 +26,7 @@ import { mountTitlePanel } from '../titlepanel.js';      // titlestep: the video
 import { mountEndcardPanel } from '../endcardpanel.js';  // worker endcard: the painting's ending card (one line under the toolbar, a read-only dialog)
 import { ENDCARD_LABELS } from '../labels.js';
 import { outlineWithoutCard } from '../endcardlogic.js';
+import { mountVersionsPanel } from '../versionspanel.js';  // brief 7: one or two narrations per run (one line under the toolbar)
 
 let root = null, scope = null, shell = null;     // the view root, its lifecycle scope and the shell (set by mount)
 const $ = (s) => root?.querySelector(s);
@@ -40,7 +41,7 @@ const hist = { outline: { past: [], future: [], key: '', at: 0 }, narr: { past: 
 const PASTE = { outline: '', narration: '' };                  // text typed in the paste dialog survives closing the dialog
 let jobPoll = null, currentJob = null, lastRun = null, Q = createQueue();
 function resetState() {
-  Object.assign(S, { pid: null, brief: null, pick: null, tab: null, search: '', hl: [], focus: 'narr', title: null, endcard: null });
+  Object.assign(S, { pid: null, brief: null, pick: null, tab: null, search: '', hl: [], focus: 'narr', title: null, endcard: null, versions: null });
   D.outline = D.narr = null; R.outline = R.narr = null; B.outline = B.narr = null; ST.outline = {}; ST.narr = {};
   dirty.outline = dirty.narr = false;
   for (const k of ['outline', 'narr']) hist[k] = { past: [], future: [], key: '', at: 0 };
@@ -268,6 +269,7 @@ function approvalNote() {
 
 function refreshChrome() {
   if (!root) return;
+  S.versions?.repaint();                                  // brief 7: how the narration on the page was chosen follows the narration
   $('#dirty-dot').hidden = !(dirty.outline || dirty.narr);
   const iss = [...(ST.outline.issues || []), ...(ST.narr.issues || [])].filter((i) => i.level !== 'info');
   const c = $('#issue-count'); c.textContent = iss.length; c.className = 'count' + (iss.some((i) => i.level === 'error') ? ' err' : iss.length ? ' warnc' : '');
@@ -316,7 +318,7 @@ function srcBody() {
   $('#src-note').textContent = `${b.totals.paragraphs} đoạn, ${b.totals.words} từ`;
   const kids = [];
   const p = b.painting;
-  if (b.totals.included === 0) kids.push(h('div', { class: 'conf', role: 'alert', text: 'Chưa có nguồn nào được dùng. Dự án này chỉ có bản dịch máy: tick "Dùng sách này làm nguồn" ở sách bên dưới (nếu chấp nhận rủi ro) rồi mới lập dàn ý.' }));
+  if (!b.sources.some((s) => s.included && s.kind !== 'painter_bio')) kids.push(h('div', { class: 'conf', role: 'alert', text: 'Chưa có nguồn nào được dùng. Dự án này chỉ có bản dịch máy: tick "Dùng sách này làm nguồn" ở sách bên dưới (nếu chấp nhận rủi ro) rồi mới lập dàn ý.' }));
   if (b.no_normal_source) kids.push(h('div', { class: 'conf', text: NO_NORMAL_SOURCE }));       // every source given to the model is restored and/or low
   kids.push(h('h3', { class: 'sh', text: 'Tác phẩm' }), h('div', null, h('b', { text: p.title }), h('div', { class: 'muted', text: [p.artist, p.year].filter(Boolean).join(', ') })));
   kids.push(h('div', { class: 'fieldrow', style: { marginTop: '8px' } },
@@ -328,17 +330,18 @@ function srcBody() {
   }
   kids.push(h('h3', { class: 'sh', text: 'Chi tiết có tên' }),
     h('div', null, b.details.length ? b.details.map((d) => h('span', { class: 'det', title: d.where.map((w) => `${w.src}: ${w.paras.join(', ')}`).join('; '), onclick: () => focusParas(d.where.flatMap((w) => w.paras)) }, h('b', { text: d.id }), d.name)) : h('span', { class: 'muted', text: 'Không có' })));
-  kids.push(h('h3', { class: 'sh', text: 'Sách' }),
-    h('div', { class: 'tabs' }, b.sources.map((s) => h('button', { class: (s.code === S.tab ? 'active ' : '') + (s.low_trust ? 'low' : ''), title: trustLabel(s.trust), onclick: () => { S.tab = s.code; renderSources(); }, text: `${s.code} ${s.book_id.split('_')[0]}` }))));
+  kids.push(h('h3', { class: 'sh', text: 'Nguồn' }),
+    h('div', { class: 'tabs' }, b.sources.map((s) => h('button', { class: (s.code === S.tab ? 'active ' : '') + (s.low_trust ? 'low' : ''), title: s.kind === 'painter_bio' ? 'Tra cứu tiểu sử họa sĩ trên web' : trustLabel(s.trust), onclick: () => { S.tab = s.code; renderSources(); }, text: s.kind === 'painter_bio' ? 'BIO' : `${s.code} ${s.book_id.split('_')[0]}` }))));
   if (src) {
+    const bio = src.kind === 'painter_bio';
     const chkLabel = src.low_trust
       ? 'Dùng sách này làm nguồn (đã đọc và chấp nhận rủi ro)'
       : 'Dùng sách này làm nguồn';
-    kids.push(h('div', { class: 'src-head' }, h('b', { text: src.book_title }), h('span', { class: 'muted', text: `${src.paragraphs.length} đoạn, ${src.words} từ` }),
+    kids.push(h('div', { class: 'src-head' }, h('b', { text: bio ? 'Tiểu sử họa sĩ' : src.book_title }), h('span', { class: 'muted', text: `${src.paragraphs.length} đoạn, ${src.words} từ` }),
       src.low_trust ? h('span', { class: 'tag lowtrust', title: src.trust_note, text: 'bản dịch máy, không dùng làm nguồn sự kiện' }) : trustOf(src.trust) === 'restored' ? restoredTag(src.trust_note) : null),
       trustOf(src.trust) === 'restored' ? h('div', { class: 'muted', style: { margin: '4px 0' }, text: trustNote('restored', src.trust_note) + ' ' + RESTORED_TEXT }) : null,
-      h('label', { class: 'chk', style: { display: 'flex', gap: '6px', marginBottom: '6px' } }, h('input', { type: 'checkbox', checked: src.included, 'data-src': src.book_id, onchange: (e) => toggleSource(src, e.target) }), chkLabel),
-      h('input', { type: 'search', placeholder: 'Tìm trong sách này (không cần gõ dấu)', value: S.search, style: { width: '100%', marginBottom: '8px' }, oninput: (e) => { S.search = e.target.value; renderParas(); } }),
+      bio ? null : h('label', { class: 'chk', style: { display: 'flex', gap: '6px', marginBottom: '6px' } }, h('input', { type: 'checkbox', checked: src.included, 'data-src': src.book_id, onchange: (e) => toggleSource(src, e.target) }), chkLabel),
+      h('input', { type: 'search', placeholder: bio ? 'Tìm trong tiểu sử' : 'Tìm trong sách này (không cần gõ dấu)', value: S.search, style: { width: '100%', marginBottom: '8px' }, oninput: (e) => { S.search = e.target.value; renderParas(); } }),
       h('div', { id: 'paras' }));
   }
   body.replaceChildren(...kids.filter(Boolean));
@@ -354,7 +357,8 @@ function renderParas() {
     if (p.section !== cur) { cur = p.section; if (cur) out.push(h('div', { class: 'para-sec', text: cur })); }
     const tx = h('span', { class: 'tx' });
     if (hit) tx.append(p.text.slice(0, hit[0]), h('mark', { text: p.text.slice(hit[0], hit[1]) }), p.text.slice(hit[1])); else tx.textContent = p.text;
-    out.push(h('div', { class: 'para' + (p.kind === 'quote' ? ' quote' : '') + (S.hl.includes(p.id) ? ' hl' : ''), id: 'para-' + p.id }, h('span', { class: 'pid mono', text: p.id, title: 'Bấm để chép mã vào bộ nhớ tạm', onclick: () => navigator.clipboard?.writeText(p.id).catch(() => {}) }), tx));
+    out.push(h('div', { class: 'para' + (p.kind === 'quote' ? ' quote' : '') + (S.hl.includes(p.id) ? ' hl' : ''), id: 'para-' + p.id }, h('span', { class: 'pid mono', text: p.id, title: 'Bấm để chép mã vào bộ nhớ tạm', onclick: () => navigator.clipboard?.writeText(p.id).catch(() => {}) }), tx,
+      p.url ? h('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer', text: 'Nguồn' }) : null));
   }
   box.replaceChildren(...(out.length ? out : [h('div', { class: 'muted', text: 'Không có đoạn nào khớp.' })]));
 }
@@ -446,7 +450,7 @@ function outBody() {
         h('button', { class: 'small', text: '↓', disabled: i === o.chapters.length - 1, onclick: () => { mutate('outline', () => { [o.chapters[i + 1], o.chapters[i]] = [o.chapters[i], o.chapters[i + 1]]; }); outBody(); } }),
         h('button', { class: 'small danger', text: 'Xóa', onclick: async () => { if (await confirmDialog(`Xóa chương ${c.id} khỏi dàn ý?`, { title: 'Xóa chương', ok: 'Xóa', danger: true })) { mutate('outline', () => { o.chapters = o.chapters.filter((x) => x !== c); }); outBody(); } } })),
       h('div', { class: 'r' }, h('label', { text: 'Vai trò' }),
-        fillSelect(h('select', { onchange: (e) => mutate('outline', () => { c.role = e.target.value; }) }), ['cold_open', 'ground', 'chapter', 'closing'], c.role, (r) => ({ cold_open: 'mở đầu', ground: 'Nền', chapter: 'chương', closing: 'kết' }[r] || r)),
+        fillSelect(h('select', { onchange: (e) => mutate('outline', () => { c.role = e.target.value; }) }), ['cold_open', 'ground', 'chapter', 'closing', 'outro'], c.role, (r) => ({ cold_open: 'mở đầu', ground: 'Nền', chapter: 'chương', closing: 'kết', outro: 'lời mời cuối' }[r] || r)),
         h('label', { class: 'chk', style: { display: 'inline-flex', gap: '4px', width: 'auto', whiteSpace: 'nowrap' }, title: 'Hiện thẻ tiêu đề chương trong video' }, h('input', { type: 'checkbox', checked: c.card, onchange: (e) => mutate('outline', () => { c.card = e.target.checked; }) }), 'thẻ chương')),
       h('div', { class: 'r' }, h('label', { text: 'Số từ' }), intField({ value: c.word_budget, min: 0, label: `Số từ của chương ${c.id}`, style: { width: '110px', flex: 'none' }, onValid: (v) => { mutate('outline', () => { c.word_budget = v; }); outBody(); } }), h('span', { class: 'muted', 'data-wb': c.word_budget, text: `khoảng ${(c.word_budget / (S.brief.options.wps || 2.41) / 60).toFixed(1)} phút` })),
       h('div', { class: 'r' }, h('label', { text: 'Mục đích' }), h('textarea', { value: c.purpose, rows: 2, oninput: (e) => mutate('outline', () => { c.purpose = e.target.value; }, 'cp' + c.id) })),
@@ -462,6 +466,7 @@ function outBody() {
     kids.push(h('div', { class: 'card' + (f.certainty === 'disputed' ? ' warnc' : ''), 'data-fact': f.id },
       h('div', { class: 'r' }, h('span', { class: 'small-id mono', text: f.id }),
         fillSelect(h('select', { style: { width: '150px', flex: 'none' }, onchange: (e) => { mutate('outline', () => { f.certainty = e.target.value; }); outBody(); } }), ['established', 'likely', 'disputed', 'view'], f.certainty, (c) => ({ established: 'chắc chắn', likely: 'nhiều khả năng', disputed: 'tranh cãi', view: 'nhận định của tác giả' }[c] || c)),
+        f.does ? h('span', { text: FACT_MARK[f.does] }) : null,
         h('input', { type: 'text', value: f.sources.join(', '), placeholder: 'mã đoạn nguồn, ví dụ PAY-07, HOD-02', onchange: (e) => { mutate('outline', () => { f.sources = ids(e.target.value).map((x) => x.toUpperCase()); }); outBody(); } }),
         h('button', { class: 'small danger', text: 'Xóa', onclick: () => { mutate('outline', () => { o.facts = o.facts.filter((x) => x !== f); }); outBody(); } })),
       srcChips(f.sources),
@@ -644,6 +649,10 @@ async function jobEnded(j) {
       const a = await reconcile('outline', o, B.outline, 'Tác vụ mô hình vừa ghi vào dàn ý.');
       const b = await reconcile('narr', n, B.narr, 'Tác vụ mô hình vừa ghi vào lời dẫn.');
       changed = a || b;
+      if (j.kind === 'outline') {
+        S.brief = await J(`${P()}/brief`);
+        changed = true;
+      }
     });
   } catch (e) { errorToast(e, 'Không tải lại được kết quả của tác vụ: '); }
   currentJob = null;
@@ -678,7 +687,7 @@ function retryLast(kind = null) { if (!lastRun && kind) lastRun = { kind, body: 
 
 function runDialog(kind, chapters) {
   const agent = S.pick?.effective();
-  if (S.brief && S.brief.totals.included === 0) return toast('Chưa có nguồn nào được dùng, mô hình sẽ không có gì để viết. Ở cột Nguồn, tick "Dùng sách này làm nguồn" cho một sách dịch máy (nếu chấp nhận rủi ro).', 'err', 10000);
+  if (S.brief && !S.brief.sources.some((s) => s.included && s.kind !== 'painter_bio')) return toast('Chưa có nguồn nào được dùng, mô hình sẽ không có gì để viết. Ở cột Nguồn, tick "Dùng sách này làm nguồn" cho một sách dịch máy (nếu chấp nhận rủi ro).', 'err', 10000);
   const chs = chapters ? [].concat(chapters) : null;
   const exists = kind === 'outline' ? !!D.outline : !!D.narr && !chs;
   const notes = h('textarea', { rows: 4, placeholder: kind === 'outline' ? 'Ví dụ: tập trung vào chiếc gương, bỏ phần giả kim thuật' : 'Ví dụ: ngắn hơn, bớt tiểu sử, thêm một cách đọc khác' });
@@ -888,6 +897,7 @@ const BAR = `
     <button id="btn-next" class="primary" hidden></button>
     <div id="title-host" class="title-host"></div>
     <div id="endcard-host" class="endcard-host"></div>
+    <div id="versions-host" class="versions-host"></div>
   </div>
   <main id="smain">
     <section class="col" id="col-src"><div class="col-h"><h2>Nguồn</h2><span class="muted" id="src-note"></span></div><div class="col-b" id="src-body"></div></section>
@@ -913,6 +923,7 @@ export async function mount(host, ctx) {
   S.pick.ready.then(() => { if (root) { outBody(); narBody(); } });
   S.title = mountTitlePanel($('#title-host'), { pid: S.pid, scope, narrationApproved: () => approvedFlag('narr') });      // titlestep
   S.endcard = mountEndcardPanel($('#endcard-host'), { pid: S.pid, scope });      // worker endcard
+  S.versions = mountVersionsPanel($('#versions-host'), { pid: S.pid, scope, versions: () => ST.narr.versions });      // brief 7
   $('#btn-outline').onclick = () => runDialog('outline');
   $('#btn-write').onclick = () => { if (!approvedFlag('outline')) return toast('Cần duyệt dàn ý trước khi viết lời dẫn.', 'warn'); runDialog('narration'); };
   $('#btn-copy').onclick = () => copyDialog(approvedFlag('outline') && D.outline ? 'script' : 'outline');

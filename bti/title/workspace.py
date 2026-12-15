@@ -64,14 +64,14 @@ def _json(path: Path, obj) -> None:
     _write(path, json.dumps(obj, indent=1, ensure_ascii=False) + "\n")
 
 
-def wrapper(root: Path, python: str, repo: Path) -> str:
-    """`check`: a one-line wrapper, so that the agent runs `./check` and nothing else. -> the command to type."""
+def wrapper(root: Path, python: str, repo: Path, *, module: str = HELPER_MODULE) -> str:
+    """Write the one-line check command for a confined agent workspace."""
     if IS_WINDOWS:
         f = Path(root) / "check.cmd"
-        _write(f, '@echo off\r\nset "PYTHONPATH=%s"\r\nset PYTHONUTF8=1\r\n"%s" -m %s check %%*\r\n' % (repo, python, HELPER_MODULE))
+        _write(f, '@echo off\r\nset "PYTHONPATH=%s"\r\nset PYTHONUTF8=1\r\n"%s" -m %s check %%*\r\n' % (repo, python, module))
         return ".\\check.cmd"
     f = Path(root) / "check"
-    _write(f, "#!/bin/sh\nPYTHONPATH='%s' PYTHONUTF8=1 exec '%s' -m %s check \"$@\"\n" % (str(repo).replace("'", "'\\''"), python.replace("'", "'\\''"), HELPER_MODULE))
+    _write(f, "#!/bin/sh\nPYTHONPATH='%s' PYTHONUTF8=1 exec '%s' -m %s check \"$@\"\n" % (str(repo).replace("'", "'\\''"), python.replace("'", "'\\''"), module))
     f.chmod(f.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
     return "./check"
 

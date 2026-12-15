@@ -134,7 +134,7 @@ class SlidingText(OverlayRenderer):
             x = x0 - (tt - float(p["row_delay_s"]) * i) * speed - float(p["row_offset_px"]) * i     # right_to_left centre of row i
             if ltr != (bool(p["alternate"]) and i % 2 == 1):
                 x = W - x
-            f = L.apply(f, 1.0, int(x) - W // 2, 0)
+            f = L.apply(f, 1.0, x - W // 2, 0)
         return f
 
     @classmethod

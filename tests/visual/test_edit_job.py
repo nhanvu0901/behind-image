@@ -1,21 +1,34 @@
 import json
 import sys
-import pytest
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'picks'))
 from auto_helpers import make_auto_project
 
 
-@pytest.mark.parametrize("missing", [False, True, "found"])
-def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, missing):
+@pytest.mark.parametrize('missing,earlier,web_on', [
+    (False, False, False), (True, False, False), (True, False, True),
+    (True, True, False), ('found', True, False),
+])
+def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, missing, earlier, web_on):
     from bti.visual import edit, store
-    from bti.picks import context
-    from bti.picks.auto import session
+    from bti.picks import context, service, websettings
+    from bti.picks.auto import search, session
     from bti.longjob import LongJobManager
     from bti.draft.guard import Guard
     from bti.compose import api
+    monkeypatch.setattr(websettings, 'settings', lambda: {
+        'auto_web_search': 'on' if web_on else 'off', 'auto_web_search_max': 1, 'source': 'owner',
+    })
+    empty = {'items': [], 'errors': []}
+    web_queries = []
+    monkeypatch.setattr(service, 'search', lambda *args, **kwargs: empty)
+    monkeypatch.setattr(search, 'default_web_search', lambda p, q, n: web_queries.append(q) or empty)
     root = tmp_path / 'projects'; root.mkdir()
     pdir = make_auto_project(root)
     words, beats = [], []
@@ -30,7 +43,18 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
     moments = [{'id': f'm{i}', 'line': b['id'], 'w0': b['w0'], 'w1': b['w1'], 'about': None,
                 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'}
                for i, b in enumerate(beats)]
-    visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'}, 'cast': [], 'wanted': [], 'moments': moments}
+    cast = []
+    if earlier:
+        from bti.picks import doc
+        picks = doc.load(pdir)
+        asset = dict(picks['assets'][picks['main_asset']], caption='An earlier portrait')
+        picks['assets']['earlier'] = asset
+        with doc.Held(pdir):
+            doc.save(pdir, picks)
+        cast.append({'id': 'earlier', 'kind': 'person', 'name': 'Earlier subject', 'also': [], 'strip': False,
+                     'sub': '', 'shown_by': [{'picture': 'earlier'}]})
+        moments[1].update(show={'picture': 'earlier'}, about='earlier', why='First view.')
+    visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'}, 'cast': cast, 'wanted': [], 'moments': moments}
     store.save(pdir, visual, base_rev=None)
     class FakeAgent:
         def run(self, ws, *, check, **kwargs):
@@ -45,16 +69,20 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
             doc['moments'][0]['about'] = None
             doc['moments'][0]['why'] = 'Đã sửa.'
             if missing:
+                if earlier:
+                    doc['cast'][0]['shown_by'] = []
                 doc['cast'].append({'id': 'city', 'kind': 'idea', 'name': 'City', 'also': [], 'strip': False, 'sub': '', 'shown_by': []})
-                doc['wanted'].append({'id': 'w1', 'subject': 'city', 'kind': 'place', 'search': 'old city', 'alt': [], 'period': 'then', 'status': 'open', 'picture': None, 'tried': []})
+                doc['wanted'].append({'id': 'w1', 'subject': 'city', 'kind': 'place', 'search': 'old city', 'alt': ['historic city'], 'period': 'then', 'status': 'open', 'picture': None, 'tried': []})
                 doc['moments'][1]['show'] = {'want': 'w1', 'else': {'whole': True}}
+                doc['moments'][1].update(about='city', move='push', why='New view.')
+                if not earlier:
+                    doc['moments'][1]['id'] = 'new_moment'
             (ws / 'out/visual.json').write_text(json.dumps(doc), encoding='utf-8')
             assert check(2) is None
             return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
     monkeypatch.setattr(session, 'agent_module', lambda _: FakeAgent())
     monkeypatch.setattr(session, 'check_installed', lambda _: None)
-    from bti.picks.auto import search
-    if missing:
+    if earlier:
         from auto_helpers import install_sources, meta
         install_sources(monkeypatch)
         def fake_search(pdir, old, state, requests, **kwargs):
@@ -67,18 +95,44 @@ def test_edit_job_rechecks_repairs_saves_and_composes(tmp_path, monkeypatch, mis
     monkeypatch.setattr(api, 'compose_if_approved', lambda *a, **k: composed.append('automatic'))
     monkeypatch.setattr(api, 'compose_project', lambda *a, **k: composed.append('explicit') or {})
     manager = LongJobManager(); manager.configure(projects_root=root)
-    rec = edit.start(pdir.name, pdir, instruction='Sửa cảnh', scope={'moments': ['m0', 'm1']}, manager=manager,
-                     guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent), python=sys.executable)
-    result = manager.wait(rec['id'], 60)
+    app = FastAPI()
+    app.state.projects_root = root
+    app.state.longjob_manager = manager
+    app.include_router(edit.router)
+    start = edit.start
+    def start_with_guard(*args, **kwargs):
+        return start(*args, **kwargs, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
+                     python=sys.executable)
+    monkeypatch.setattr(edit, 'start', start_with_guard)
+    response = TestClient(app).post(f'/api/projects/{pdir.name}/visual/edit', json={
+        'actor': 'cli:tester', 'instruction': 'Sửa cảnh', 'scope': {'moments': ['m0', 'm1']},
+    })
+    assert response.status_code == 200, response.text
+    result = manager.wait(response.json()['job_id'], 60)
     assert result['state'] == 'done', json.dumps(result, ensure_ascii=False, indent=2)
+    assert web_queries == (['old city'] if web_on else [])
+    assert result['result']['web'] == {'on': web_on, 'max': 1, 'searches': len(web_queries), 'stopped': None}
     assert store.load(pdir)['moments'][0]['why'] == 'Đã sửa.'
     assert composed == ['explicit']
     if missing:
-        assert store.load(pdir)['wanted'][0]['status'] == ('found' if missing == 'found' else 'none')
-        if missing == 'found':
-            assert store.load(pdir)['wanted'][0]['picture']
+        saved = store.load(pdir)
+        final = saved['moments'][1]
+        if earlier and missing != 'found':
+            assert final == moments[1]
+            assert saved['cast'][0]['shown_by'] == [{'picture': 'earlier'}]
+            assert saved['wanted'] == []
+            assert 'm1' not in result['result']['missing_moments']
+            assert 'old city' in result['result']['kept_pictures'][0]['note']
+            assert 'giữ hình trước đó' in result['result']['kept_pictures'][0]['note']
         else:
+            assert final['show'] == {'want': 'w1', 'else': {'whole': True}}
+            assert saved['wanted'][0]['status'] == ('found' if missing == 'found' else 'none')
+        if missing == 'found':
+            assert saved['wanted'][0]['picture'] != 'earlier'
+        elif not earlier:
             assert 'old city' in result['result']['missing'][0]
+            from bti.visual.helpers import resolve_want
+            assert resolve_want(final['show'], {'w1': saved['wanted'][0]}) == {'whole': True}
     assert list((pdir / 'history').glob('visual_*.json'))
 
 
@@ -139,12 +193,15 @@ def test_edit_rejects_visual_script_from_old_narration_and_cleans_stale_picks_on
     assert 'b0130' not in doc.load(pdir)['beats']
 
 
-def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize('outside_issue', [None, 'inherited', 'introduced'])
+def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch, outside_issue):
     from bti.compose import api
     from bti.draft.guard import Guard
     from bti.picks import context, doc
     from bti.picks.auto import session
+    from bti.scorecard import build
     from bti.visual import edit, store
+    from bti.editor.state_api import visual_errors
 
     root = tmp_path / 'projects'
     root.mkdir()
@@ -159,30 +216,65 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
             beats.append({'id': line['id'], 'w0': start, 'w1': len(words)})
             moments.append({'id': f'm{len(moments)}', 'line': line['id'], 'w0': start, 'w1': len(words),
                             'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'})
-    (pdir / 'timing.json').write_text(json.dumps({'words': words, 'beats': beats}), encoding='utf-8')
     visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'},
               'cast': [], 'wanted': [], 'moments': moments}
+    if outside_issue:
+        picks = doc.load(pdir)
+        picks['assets']['A']['regions']['HEAD'] = {'x': 550, 'y': 280, 'rx': 30, 'ry': 35, 'label': 'Head'}
+        with doc.Held(pdir):
+            doc.save(pdir, picks)
+        words[0]['w'] = 'Head'
+        if outside_issue == 'inherited':
+            visual['cast'] = [{'id': 'sitter', 'kind': 'person', 'name': 'Sitter', 'also': [],
+                               'strip': False, 'sub': '', 'shown_by': [{'region': 'HEAD'}]}]
+        moments[0]['say'] = [{'point': [{'region': 'HEAD', 'word': 0}]}]
+    timing = {'words': words, 'beats': beats, 'duration': words[-1]['e']}
+    (pdir / 'timing.json').write_text(json.dumps(timing), encoding='utf-8')
     store.save(pdir, visual, base_rev=None, compose=False)
 
     class Agent:
         def run(self, ws, *, check, **kwargs):
             edited = json.loads((ws / 'inputs/visual.json').read_text(encoding='utf-8'))
-            edited['moments'][1]['show'] = {'region': 'HARROWING'}
+            edited['moments'][1]['show'] = {'region': 'harrowing'}
             (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
             assert check(1)
             region_file = ws / 'out/regions.json'
-            region_file.write_text(json.dumps({'HARROWING': {'box': [0.5, 0.3, 0.6, 0.4], 'what': 'Harrowing roundel'}}), encoding='utf-8')
-            assert check(2) is None
-            return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
+            main = doc.load(pdir)['assets']['A']
+            width, height = main['width'], main['height']
+            box = [520 / width, 245 / height, 580 / width, 315 / height]
+            region_file.write_text(json.dumps({'Harrowing': {'box': box, 'description': 'Harrowing roundel'}}), encoding='utf-8')
+            (ws / 'out/cannot_fix.json').write_text('{"items": []}', encoding='utf-8')
+            if outside_issue == 'introduced':
+                edited['cast'].append({'id': 'sitter', 'kind': 'person', 'name': 'Sitter', 'also': [],
+                                       'strip': False, 'sub': '', 'shown_by': [{'region': 'Harrowing'}]})
+                (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
+                follow_up = check(2)
+                assert follow_up and 'm0 is outside the edit scope' in follow_up
+                assert 'HARROWING added to shown_by of sitter makes HEAD count as part of a person' in follow_up
+                assert 'Revise the edit' in follow_up
+                edited['cast'].clear()
+                (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
+            assert check(3) is None
+            return SimpleNamespace(status='ok', steps=3, turns=3, repairs=2, elapsed=0)
 
     monkeypatch.setattr(session, 'agent_module', lambda _: Agent())
-    composed = []
-    monkeypatch.setattr(api, 'compose_project', lambda folder: composed.append(folder) or {})
+    monkeypatch.setattr(build, 'make_for_project', lambda *_: None)
     ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *_: None, run_process=None)
-    edit.run_edit(pdir.name, pdir, 'Show the Harrowing roundel', {'moments': ['m1']}, model='fake', ctx=ctx,
-                  repair_regions=True, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
-                  python=sys.executable)
+    result = edit.run_edit(pdir.name, pdir, 'Show the Harrowing roundel', {'moments': ['m1']}, model='fake', ctx=ctx,
+                           repair_regions=True, guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
+                           python=sys.executable)
     picks = doc.load(pdir)
     assert picks['assets'][picks['main_asset']]['regions']['HARROWING']['label'] == 'Harrowing roundel'
-    assert store.load(pdir)['moments'][1]['show'] == {'region': 'HARROWING'}
-    assert composed == [pdir]
+    saved = store.load(pdir)
+    assert saved['moments'][1]['show'] == {'region': 'HARROWING'}
+    assert saved['moments'][0] == moments[0]
+    assert (pdir / 'storyboard.json').is_file()
+    if outside_issue == 'inherited':
+        assert [(i['rule'], i['moment']) for i in result['issues']] == [('V8', 'm0')]
+        with pytest.raises(api.ApiError) as exc:
+            api.compose_project(pdir)
+        assert exc.value.extra['code'] == 'validation_failed'
+        assert [(i['rule'], i['moment']) for i in exc.value.extra['issues']] == [('V8', 'm0')]
+    else:
+        assert not result['issues']
+        assert not visual_errors(pdir)

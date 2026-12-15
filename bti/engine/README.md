@@ -112,7 +112,7 @@ STATIC-01 and X-LAY-01); the renderer learns which id it was built for from `sel
    to the key for you, so a size or font change never returns a stale layer. Cache bytes are bounded (`BTI_LAYER_CACHE_MB`).
 4. Static procedural backgrounds go through `ctx.cached`, never recomputed per frame (the map background took 120 ms per frame before).
 5. All randomness is seeded (`np.random.RandomState(seed)` with a `seed` param); two renders of the same storyboard must be bit-identical (`tests/engine/test_render.py` checks).
-6. Text placed at a position that changes per frame: render the layer once at the canvas centre and `layer.apply(f, env, dx, dy)` with integer offsets (see `DimensionAnnotation`).
+6. Text placed at a position that changes per frame: render the layer once at the canvas centre and `layer.apply(f, env, dx, dy)` with float offsets; a fractional offset is drawn at a quarter-pixel position, so the text glides with the camera (see `DimensionAnnotation`).
 
 ## Registering default parameters
 

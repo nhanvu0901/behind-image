@@ -22,8 +22,10 @@ from bti.fsio import atomic_replace
 
 SCHEMA_OUTLINE = "bti.outline/1"
 SCHEMA_NARRATION = "bti.narration/1"
+NARRATION_READER_FILE = "narration.reader.json"
 CERTAINTY = ("established", "likely", "disputed", "view")
-ROLES = ("cold_open", "ground", "chapter", "closing")
+FACT_MARKS = ("ground", "step", "other", "aside", "background")
+ROLES = ("cold_open", "ground", "chapter", "closing", "outro")
 # The ids the rest of the code can read back. A chapter id is what the narration parser finds in a heading (`parse.CH_ID_RE`
 # is built from this source); a beat id is what `Narration.new_beat_id` makes. Anything else is refused, never coerced.
 CHAPTER_ID_SRC = r"c\d{1,6}"
@@ -33,6 +35,8 @@ FACT_ID_RE = re.compile(r"f\d{1,8}")
 HOOK_ID_RE = re.compile(r"h\d{1,6}")
 MAX_NOTES = 5                       # remarks to the owner an outline keeps (the prompt asks for at most three)
 MAX_NOTE_CHARS = 600
+MAX_LEFT_OUT = 8                    # LEFT OUT lines an outline keeps (fix 7-A; the prompt asks for at most six)
+MAX_LEFT_OUT_CHARS = 300            # each part of a LEFT OUT line
 
 
 # ---------------------------------------------------------------- locks
@@ -276,6 +280,7 @@ class Fact:
     sources: list[str] = field(default_factory=list)
     certainty: str = "likely"
     conflict: str | None = None
+    does: str = ""
 
 
 @dataclass
@@ -304,6 +309,9 @@ class Outline:
     # remarks of the model to the OWNER (the `NOTE:` lines of the outline layout): something that is not a fact or a conflict, such as a source that looks
     # wrong. They are shown in the checks of the page, and the narration never sees them. Absent from the file (and from the revision) when there are none.
     notes: list[str] = field(default_factory=list)
+    # things a viewer can see on the picture that the sources explain and no chapter tells (the `LEFT OUT:` lines of the outline layout, fix 7-A):
+    # {"thing", "sources", "reason"}. For the owner only, shown beside the notes; never given to the narration. Absent from the file when there are none.
+    left_out: list[dict] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Outline":
@@ -324,11 +332,13 @@ class Outline:
                 continue
             cert = f.get("certainty") if f.get("certainty") in CERTAINTY else "likely"
             conflict = f.get("conflict")
+            mark = f.get("does")
             facts.append(Fact(_str(f.get("id")), _str(f.get("claim")), _strs(f.get("sources")), cert,
-                              _str(conflict) if conflict else None))
+                              _str(conflict) if conflict else None, mark if mark in FACT_MARKS else ""))
         o = cls(_str(d.get("thesis")), hooks, d.get("hook_choice") or None, chapters, facts,
                 _int(d.get("target_words"), sum(c.word_budget for c in chapters)), _source(d.get("source")), _approval(d.get("approval")))
         o.notes = _strs(d.get("notes"))[:MAX_NOTES]
+        o.left_out = left_out_items(d.get("left_out"))
         c = d.get("counters") if isinstance(d.get("counters"), dict) else {}
         o.counters = {"chapter": max(_int(c.get("chapter")), max([_numeric_tail(x.id) for x in chapters], default=0)),
                       "fact": max(_int(c.get("fact")), max([_numeric_tail(x.id) for x in facts], default=0))}
@@ -338,6 +348,8 @@ class Outline:
         d = self._to_dict()
         if self.notes:                      # only when there are some: an outline without notes keeps the revision (and the approval) it always had
             d["notes"] = self.notes
+        if self.left_out:                   # the same for the LEFT OUT lines (fix 7-A)
+            d["left_out"] = self.left_out
         return d
 
     def _to_dict(self) -> dict:
@@ -348,7 +360,7 @@ class Outline:
             "chapters": [{"id": c.id, "role": c.role, "title": c.title, "card": c.card, "purpose": c.purpose,
                           "word_budget": c.word_budget, "facts": c.facts, "show": c.show} for c in self.chapters],
             "facts": [{"id": f.id, "claim": f.claim, "sources": f.sources, "certainty": f.certainty,
-                       "conflict": f.conflict} for f in self.facts],
+                       "conflict": f.conflict, **({"does": f.does} if f.does else {})} for f in self.facts],
             "target_words": self.target_words, "counters": self._counters(), "approval": self.approval,
         }
 
@@ -402,6 +414,7 @@ class Narration:
     chapters: list[NChapter] = field(default_factory=list)
     approval: dict = field(default_factory=lambda: _approval({}))
     counters: dict = field(default_factory=lambda: {"beat": 0})
+    reader_review: dict | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Narration":
@@ -506,6 +519,19 @@ def chapter_diff(n: "Narration | None", o: "Outline | None") -> dict:
 
 
 # ---------------------------------------------------------------- shape check of a document sent by a client
+def left_out_items(v: Any) -> list[dict]:
+    """The LEFT OUT items of a stored outline, cleaned: each {"thing", "sources", "reason"} with a non-empty thing, at most MAX_LEFT_OUT."""
+    out = []
+    for x in v if isinstance(v, list) else []:
+        if not isinstance(x, dict):
+            continue
+        thing = _str(x.get("thing")).strip()[:MAX_LEFT_OUT_CHARS]
+        if thing:
+            out.append({"thing": thing, "sources": [s.strip() for s in _strs(x.get("sources")) if s.strip()],
+                        "reason": _str(x.get("reason")).strip()[:MAX_LEFT_OUT_CHARS]})
+    return out[:MAX_LEFT_OUT]
+
+
 def _is_str_list(v) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
@@ -601,6 +627,8 @@ def doc_problem(kind: str, d) -> str | None:
                 return f"{fp}.sources must be a list of strings"
             if "certainty" in f and f["certainty"] not in CERTAINTY:
                 return f"{fp}.certainty must be one of {', '.join(CERTAINTY)}"
+            if "does" in f and f["does"] not in ("", *FACT_MARKS):
+                return f"{fp}.does must be empty or one of {', '.join(FACT_MARKS)}"
             if "conflict" in f and f["conflict"] is not None and not isinstance(f["conflict"], str):
                 return f"{fp}.conflict must be a string or null"
         for i, h in enumerate(d.get("hook_options") or []):
@@ -611,6 +639,17 @@ def doc_problem(kind: str, d) -> str | None:
             return f"{name}.hook_choice must be a string or null"
         if "notes" in d and not (_is_str_list(d["notes"]) and len(d["notes"]) <= MAX_NOTES):
             return f"{name}.notes must be a list of at most {MAX_NOTES} strings"
+        if "left_out" in d:
+            lo = d["left_out"]
+            if not (isinstance(lo, list) and len(lo) <= MAX_LEFT_OUT and all(isinstance(x, dict) for x in lo)):
+                return f"{name}.left_out must be a list of at most {MAX_LEFT_OUT} objects"
+            for i, x in enumerate(lo):
+                if not isinstance(x.get("thing"), str) or not x["thing"].strip():
+                    return f"{name}.left_out[{i}].thing must be a non-empty string"
+                if "reason" in x and not isinstance(x["reason"], str):
+                    return f"{name}.left_out[{i}].reason must be a string"
+                if "sources" in x and not _is_str_list(x["sources"]):
+                    return f"{name}.left_out[{i}].sources must be a list of strings"
     else:
         for k in ("project", "title", "language"):
             if k in d and d[k] is not None and not isinstance(d[k], str):
@@ -634,7 +673,14 @@ def load_outline(pdir: Path) -> Outline | None:
 
 def load_narration(pdir: Path) -> Narration | None:
     d = _load(script_dir(pdir) / "narration.json")
-    return None if d is None else Narration.from_dict(d)
+    if d is None:
+        return None
+    n = Narration.from_dict(d)
+    try:
+        n.reader_review = _load(script_dir(pdir) / NARRATION_READER_FILE)
+    except DocumentCorrupt:
+        pass  # Optional feedback must not prevent reading the narration.
+    return n
 
 
 def _save(path: Path, obj, base_rev: str | None, *, backup: bool = True) -> str:
@@ -663,7 +709,30 @@ def save_outline(pdir: Path, o: Outline, base_rev: str | None = None, *, backup:
 
 
 def save_narration(pdir: Path, n: Narration, base_rev: str | None = None, *, backup: bool = True) -> str:
-    return _save(script_dir(pdir) / "narration.json", n, base_rev, backup=backup)
+    from bti.visual.checkpoint import invalidate_narration
+
+    with script_lock(pdir):
+        rev = _save(script_dir(pdir) / "narration.json", n, base_rev, backup=backup)
+        invalidate_narration(pdir)
+        return rev
+
+
+# brief 7: a narration.generate that wrote two versions keeps the one that was not picked and the judge's record beside narration.json
+NARRATION_ALT_FILE = "narration_alt.json"                    # the version that was not picked (same schema as narration.json)
+NARRATION_ALT_READER_FILE = "narration_alt.reader.json"      # its first-time viewer read (same shape as narration.reader.json)
+NARRATION_JUDGE_FILE = "narration_judge.json"                # the pick, the A/B mapping, the reasons, both versions' numbers, the judge model, the time
+VERSION_FILES = (NARRATION_ALT_FILE, NARRATION_ALT_READER_FILE, NARRATION_JUDGE_FILE)
+
+
+def clear_versions(pdir: Path) -> None:
+    """Remove what an earlier two-version job left beside the narration (bti/script/versions.py): they describe a narration that is being
+    replaced as a whole (a new full narration.generate, a full paste). Best effort: a file that cannot be removed never fails the caller."""
+    with script_lock(pdir):
+        for name in VERSION_FILES:
+            try:
+                (script_dir(pdir) / name).unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def disk_rev(path: Path, kind: str = "narration") -> str | None:

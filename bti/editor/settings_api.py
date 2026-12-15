@@ -4,8 +4,17 @@ from typing import Any
 from fastapi import APIRouter, Body, Query
 
 from bti import agents as AG
+from bti.editor.auto_api import actor_of
 from bti.editor.common import ApiError
-from bti.settings import SettingsError, get_model_settings, get_output_settings, save_model_settings, set_output_clean   # outfolder: + the output switch
+from bti.settings import (
+    SettingsError,
+    get_auto_new,
+    get_model_settings,
+    get_output_settings,
+    save_model_settings,
+    set_auto_new,
+    set_output_clean,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -25,14 +34,34 @@ def update_settings_models(body: dict[str, Any] = Body(...)):
 
 @router.put("/agent")
 def update_settings_agent(body: dict[str, Any] = Body(...)):
-    """The machine's default agent, for projects that have no choice of their own (`{agent: id}`; `{agent: null}` clears it).
-    Answers like GET /api/agents. 422 `unknown_agent`."""
-    if "agent" not in body:
-        raise ApiError(422, "agent (id or null) is required", code="invalid_payload")
+    """Update the machine's default agent and/or its all-steps switch. Answers like GET /api/agents."""
+    if "agent" not in body and "agent_all_steps" not in body:
+        raise ApiError(422, "agent or agent_all_steps is required", code="invalid_payload")
+    all_steps = body.get("agent_all_steps")
+    if "agent_all_steps" in body and not isinstance(all_steps, bool):
+        raise ApiError(422, "agent_all_steps must be true or false", code="invalid_payload")
     try:
-        return AG.set_machine_default(body["agent"])
+        return AG.set_machine_default(body.get("agent"), agent_all_steps=all_steps, keep_agent="agent" not in body)
     except AG.AgentError as e:
         raise ApiError(e.status, e.message, code=e.code, **e.extra)
+
+
+@router.get("/auto-new")
+def get_settings_auto_new():
+    return get_auto_new()
+
+
+@router.put("/auto-new")
+def put_settings_auto_new(body: dict[str, Any] = Body(...)):
+    actor = actor_of(body)
+    if actor != "human":
+        raise ApiError(403, "Only the owner sets automatic running for new projects.", code="setting_needs_owner", actor=actor)
+    if body.keys() - {"enabled", "actor"}:
+        raise ApiError(422, "Only enabled and actor are accepted", code="invalid_payload")
+    try:
+        return set_auto_new(body.get("enabled"), actor)
+    except SettingsError as e:
+        raise ApiError(e.status_code, e.message, code=e.code)
 
 
 # ---- outfolder: the switch of the output folder (bti/output/): clean the working folder's caches after a successful export
@@ -65,7 +94,6 @@ def get_settings_web_search():
 def put_settings_web_search(body: dict[str, Any] = Body(...)):
     """`{auto_web_search?: "on" | "off", auto_web_search_max?: 1..500, actor?}`. Answers like GET. Only the owner changes it: a PUT whose `actor` is not
     `human` is 403 `spend_needs_human` (the page sends no actor; an agent never switches on a paid thing). 422 `invalid_payload`."""
-    from bti.editor.auto_api import actor_of
     from bti.picks import websettings
     if not isinstance(body, dict):
         raise ApiError(422, "the body must be an object", code="invalid_payload")

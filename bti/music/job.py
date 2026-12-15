@@ -36,6 +36,9 @@ def _workspace(data):
     (root / "out").mkdir()
     (root / "inputs" / "context.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     task = (REPO_ROOT / "skills" / "music" / "TASK.template.md").read_text(encoding="utf-8")
+    if {"closing", "outro"} <= data["landmarks"].keys():
+        task += ("\nUse the closing and outro times in landmarks. Place any ending cue during the closing, and finish "
+                 "the final swell before the outro. Keep the outro quiet and fade the ending under the last view.\n")
     (root / "TASK.md").write_text(task, encoding="utf-8")
     if os.name == "nt":
         (root / "check.cmd").write_text('@echo off\r\nset "PYTHONPATH=%s"\r\n"%s" -m bti.music.helper check\r\n' % (REPO_ROOT, sys.executable), encoding="utf-8")
@@ -80,6 +83,9 @@ def start(pid, pdir, *, actor=None, model=None, by_run=False, manager=None, **se
             raise PartError(exc.code, session.refuse_text(exc)) from exc
         if result.status == "cancelled" or ctx.cancelled():
             return None
+        wait = getattr(result, "retry_after_seconds", None)
+        if result.status in ("error", "timeout") and wait and hasattr(ctx, "meta"):
+            ctx.meta.update(draft_run.rate_limit_fields(wait))      # the job records when the quota resets, as the other steps do
         report = helper.run_check(root)
         if result.status != "ok" or not report.ok:
             raise PartError(getattr(result, "code", None) or "music_no_output", getattr(result, "message", "") or report.text())
@@ -91,7 +97,7 @@ def start(pid, pdir, *, actor=None, model=None, by_run=False, manager=None, **se
             raise PartError("stale_revision", "Dữ liệu dựng nhạc đã thay đổi. Hãy chọn nhạc lại.")
         try:
             doc = store.set_document(pdir, report.value, current["library"], Timing(current["timing"]), current["duration"],
-                                     landmarks=current["landmarks"], base_rev=base_rev)
+                                     landmarks=current["landmarks"], base_rev=base_rev, earlier_videos=current["earlier_videos"])
         except MusicError as exc:
             raise PartError(exc.code, exc.detail) from exc
         ctx.progress(1.0, "Đã chọn nhạc.")

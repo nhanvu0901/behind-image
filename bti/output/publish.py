@@ -20,6 +20,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from bti.thumbnail import store as thumbnail
+from bti.title import store as titles
+
 from . import facts as F
 from . import fsutil, index, parts as P, readme, render, words
 from .paths import FINAL_VIDEO, LOG_DIR, PARTS, README_FILE, STATE_FILE, folder_of
@@ -27,7 +30,7 @@ from .paths import FINAL_VIDEO, LOG_DIR, PARTS, README_FILE, STATE_FILE, folder_
 log = logging.getLogger("bti.output")
 SCHEMA = "bti.output/1"
 CLEAN_MOMENTS = ("export", "export done")           # the moments at which a successful export is followed by the cleaning (unless the switch is off)
-PART_IDS = ("sources", "outline", "narration", "title", "voice", "pictures", "storyboard", "export", "quality")      # titlestep: `title`, 2_script/title.md
+PART_IDS = ("sources", "outline", "narration", "title", "voice", "pictures", "storyboard", "export", "quality", "thumbnail_prompt")      # titlestep: `title`, 2_script/title.md
 PART_FOLDER = {"sources": "sources", "outline": "script", "narration": "script", "title": "script", "voice": "voice", "pictures": "pictures", "storyboard": "storyboard", "export": "export", "quality": "quality"}
 
 _LOCKS: dict[str, threading.RLock] = {}
@@ -42,7 +45,7 @@ class NotApplicable(Exception):
         self.reason = reason
 
 
-def _lock(folder: Path) -> threading.RLock:
+def folder_lock(folder: Path) -> threading.RLock:
     with _GUARD:
         return _LOCKS.setdefault(str(Path(folder).resolve()), threading.RLock())
 
@@ -54,19 +57,19 @@ def now_iso() -> str:
 # ------------------------------------------------------------------------------------------------ what each part needs
 def _settled(f, part: str) -> bool:
     return {"sources": True, "outline": f.outline_ok, "narration": f.narration_ok, "title": f.title_doc is not None, "voice": f.voice_ok, "pictures": f.picks_ok, "storyboard": f.sb_approval == "fresh",
-            "export": f.export_ok, "quality": f.scorecard_doc is not None}[part]
+            "export": f.export_ok, "quality": f.scorecard_doc is not None, "thumbnail_prompt": f.thumbnail_prompt is not None}[part]
 
 
 def _rev_now(f, part: str) -> str | None:
     if part == "sources":
         return None            # decided by the writer (the files of source/ are read there)
-    return {"outline": f.outline_rev, "narration": f.narration_rev, "title": f.title_rev, "voice": P.voice_rev(f), "pictures": f.picks_rev, "storyboard": f.sb_rev, "export": P.export_rev(f),
-            "quality": f.scorecard_rev}[part]
+    return {"outline": f.outline_rev, "narration": f.narration_rev, "title": f.title_rev, "voice": P.voice_rev(f), "pictures": f.picks_rev, "storyboard": f.sb_rev, "export": P.export_video_rev(f),
+            "quality": f.scorecard_rev, "thumbnail_prompt": P.thumbnail_prompt_rev(f)}[part]
 
 
 def _writer(part: str) -> Callable:
     return {"sources": P.write_sources, "outline": P.write_outline, "narration": P.write_narration, "title": P.write_title, "voice": P.write_voice, "storyboard": P.write_storyboard,
-            "export": P.write_export, "quality": P.write_quality}.get(part)
+            "export": P.write_export, "quality": P.write_quality, "thumbnail_prompt": P.write_thumbnail_prompt}.get(part)
 
 
 def _files_exist(folder: Path, pub: dict) -> bool:
@@ -88,7 +91,7 @@ def fingerprint(f) -> str:
     """A short text that changes when anything the folder is made from changes."""
     return P.sha(json.dumps({
         "k": f.key, "pid": f.pid, "meta": [f.title, f.artist, f.year, f.created], "src": _sources_rev(f),
-        "rev": [f.outline_rev, f.narration_rev, f.title_rev, f.picks_rev, f.sb_rev, f.timing_sha, P.voice_rev(f), P.export_rev(f), f.scorecard_rev],
+        "rev": [f.outline_rev, f.narration_rev, f.title_rev, f.picks_rev, f.sb_rev, f.timing_sha, P.voice_rev(f), P.export_video_rev(f), f.scorecard_rev, P.thumbnail_prompt_rev(f)],
         "ok": [f.outline_ok, f.narration_ok, f.picks_ok, f.sb_approval, f.voice_ok, f.export_ok], "appr": f.approvals,
         "jobs": [(j["id"], j["state"], j["finished"]) for j in f.jobs], "changes": [(c.get("batch"), c.get("undone_by")) for c in f.changes],
         "auto": [(r.get("id"), r.get("ended")) for r in f.auto_runs], "agents": f.agents, "problems": f.problems}, sort_keys=True, default=str))
@@ -117,6 +120,7 @@ def purge_content(folder: Path) -> None:
         p = folder / name
         if p.is_dir() and not p.is_symlink():
             shutil.rmtree(p, ignore_errors=True)
+    fsutil.remove(folder / thumbnail.OUTPUT_FILE)
     fsutil.remove(folder / FINAL_VIDEO)
     fsutil.remove(folder / README_FILE)
 
@@ -143,10 +147,12 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
                 j["state"], j["finished"] = "done", time.time()
     out_root = Path(output_root)
     folder = folder_of(out_root, f.key)
-    with _lock(folder):
+    with folder_lock(folder):
         prev = read_state(folder)
         if not _owner_gives_way(prev, f, explicit, pdir.parent):
             return {"key": f.key, "skipped": "older_project", "written": [], "warnings": []}
+        # Read the prompt under the artwork folder lock so a queued sync cannot republish a superseded title.
+        f.thumbnail_prompt = thumbnail.for_title(pdir, titles.read(pdir)[0].get("youtube_title"))
         fsutil.ensure_dir(folder)
         fsutil.sweep_parts(folder)
         for stale in folder.glob(".frames-*"):          # the scratch folder of a contact-sheet run that was cut short
@@ -188,7 +194,7 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
         plan = _plan(f, folder, st_parts, rewrite)
         blocking = [w for w in (prev or {}).get("warnings") or [] if w.get("code") != "output_sheets_failed"]       # a video that cannot be cut into frames is not tried again at every change
         if (not leftovers_written and not leftovers_warning and not force and not explicit and not want_clean and prev and not takeover and prev.get("fingerprint") == fp and not blocking
-                and all(action == "keep" or (action == "mark" and _marked(st_parts[part], why)) or (part in ("title", "quality") and action == "none") for part, (action, why, _rev) in plan.items())):      # titlestep/scorecard: optional parts when absent
+                and all(action == "keep" or (action == "mark" and _marked(st_parts[part], why)) or (part in ("title", "quality", "thumbnail_prompt") and action == "none") for part, (action, why, _rev) in plan.items())):      # titlestep/scorecard: optional parts when absent
             return {"key": f.key, "folder": str(folder), "skipped": "unchanged", "written": [], "warnings": []}
         written: list[str] = list(leftovers_written)
         warnings: list[dict] = [leftovers_warning] if leftovers_warning else []
@@ -213,6 +219,13 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
                 written += res.get("files") or []
                 if part == "storyboard":
                     pictures_dirty = True
+            elif action == "remove":
+                try:
+                    (folder / thumbnail.OUTPUT_FILE).unlink(missing_ok=True)
+                except OSError as e:
+                    warnings.append(_warning(part, e))
+                else:
+                    st_parts.pop(part, None)
             elif action == "mark":
                 st_parts[part] = {**pub, "out_of_date": True, "reason": why}
         # the pictures part narrows to what the approved storyboard shows, and follows it when it is rewritten
@@ -227,20 +240,21 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
                 warnings.append(_warning("pictures", e))
         # the contact sheets of the video (they need the video and the storyboard it was made from)
         ex = st_parts.get("export")
+        video_rev = P.export_video_rev(f)
         retry = rewrite or moment in CLEAN_MOMENTS
-        if sheets and ex and not ex.get("out_of_date") and f.export_ok and (rewrite or not ex.get("sheets") or ex.get("sheets_for") != ex.get("rev") or not all((folder / x).exists() for x in ex["sheets"])):
-            if ex.get("sheets_error_for") == ex.get("rev") and not retry:
+        if sheets and ex and not ex.get("out_of_date") and f.export_ok and (rewrite or not ex.get("sheets") or ex.get("sheets_for") != video_rev or not all((folder / x).exists() for x in ex["sheets"])):
+            if ex.get("sheets_error_for") == video_rev and not retry:
                 warnings += [w for w in (prev or {}).get("warnings") or [] if w.get("code") == "output_sheets_failed"]
             else:
                 try:
                     ff = _ffmpeg(tools)
                     names = P.write_contact_sheets(f, folder, ff[0], ff[1])
-                    ex["sheets"], ex["sheets_for"] = names, ex.get("rev")
+                    ex["sheets"], ex["sheets_for"] = names, video_rev
                     ex.pop("sheets_error_for", None)
                     written += names
                 except Exception as e:      # noqa: BLE001 - the video is there; the sheets are a convenience
                     log.warning("output: the contact sheets of %s could not be made", f.pid, exc_info=True)
-                    ex["sheets_error_for"] = ex.get("rev")
+                    ex["sheets_error_for"] = video_rev
                     warnings.append({"code": "output_sheets_failed", "part": "export", "detail": "%s: %s" % (type(e).__name__, str(e)[:200]),
                                      "sentence": "Chưa làm được các tờ ảnh tổng hợp của video (%s). Video vẫn được lưu; thử lại bằng `bti output <dự án>`." % (str(e)[:120] or type(e).__name__)})
         # --- the log
@@ -263,7 +277,8 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
 
 def _plan(f, folder: Path, st_parts: dict, rewrite: bool = False) -> dict:
     """For each part: ("write" | "keep" | "mark" | "none", why, the revision now). `write`: it is settled and not yet written (or written from another revision, or its files are gone);
-    `mark`: it was written, it is not settled now, and its document changed or its approval was withdrawn (`why`); `keep`: nothing to do."""
+    `mark`: it was written, it is not settled now, and its document changed or its approval was withdrawn (`why`);
+    `remove`: the published prompt no longer matches the title or narration; `keep`: nothing to do."""
     out = {}
     for part in PART_IDS:
         pub = st_parts.get(part)
@@ -273,6 +288,8 @@ def _plan(f, folder: Path, st_parts: dict, rewrite: bool = False) -> dict:
         if settled and exists:
             current = bool(pub and pub.get("rev") == now_rev and not pub.get("out_of_date") and _files_exist(folder, pub)) and not rewrite
             out[part] = ("keep" if current else "write", None, now_rev)
+        elif pub and part == "thumbnail_prompt":
+            out[part] = ("remove", None, None)
         elif pub:
             out[part] = ("mark", "changed" if (exists and now_rev != pub.get("rev")) or not exists else "approval_withdrawn", now_rev)
         else:
@@ -336,7 +353,7 @@ def _default_busy(pid: str, own_job: str | None) -> Callable[[], dict | None]:
     def busy():
         try:
             from bti.longjob import manager
-            for kind in ("voice", "draft", "picks", "export", "title"):
+            for kind in ("voice", "draft", "picks", "export", "title", "thumbnail_prompt"):
                 j = manager.active(pid, kind)
                 if j and j.get("id") != own_job:
                     return j

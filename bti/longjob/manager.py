@@ -27,6 +27,7 @@ from .heavy import Cancelled, HeavyError, HeavySlot
 from bti.fsio import atomic_replace
 
 PART_LIMIT_SECONDS = 35 * 60.0
+PART_TOTAL_LIMIT_MULTIPLIER = 5
 CANCEL_GRACE_SECONDS = 10.0
 KEEP_IN_MEMORY = 200
 KEEP_PER_PROJECT = 30
@@ -55,9 +56,13 @@ class Busy(Exception):
 class PartError(Exception):
     """Raised by a part to fail the job with its own code and a sentence for the owner (Vietnamese)."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, detail: str | None = None, fix: str | None = None,
+                 retry: str | None = None, result: dict | None = None):
         super().__init__(message)
         self.code, self.message = code, message
+        diagnostics = {key: value for key, value in (("detail", detail), ("fix", fix), ("retry", retry)) if value is not None}
+        self.diagnostics = {"code": code, **diagnostics} if diagnostics else {}
+        self.result = result or {}
 
 
 class ProjectGone(OSError):
@@ -122,10 +127,28 @@ def jobs_dir(project_dir: Path) -> Path:
 class _Run:
     """Per-part runtime flags shared by the supervisor, the part thread and the context."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float], part_limit: float) -> None:
+        self.clock = clock
+        self.part_limit = part_limit
+        self.started = self.window_start = 0.0
+        self.timeout_limit = part_limit
         self.timed_out = False
         self.children: set[subprocess.Popen] = set()
         self.lock = threading.Lock()
+
+    def check_timeout(self, *, renew: bool = False) -> bool:
+        with self.lock:
+            if not self.timed_out:
+                now = self.clock()
+                cap = PART_TOTAL_LIMIT_MULTIPLIER * self.part_limit
+                if now - self.window_start > self.part_limit:
+                    self.timed_out = True
+                elif now - self.started > cap:
+                    self.timed_out = True
+                    self.timeout_limit = cap
+                elif renew:
+                    self.window_start = now
+            return self.timed_out
 
     def kill_children(self) -> None:
         with self.lock:
@@ -157,6 +180,11 @@ class Context:
 
     def cancelled(self) -> bool:
         return self._job.cancel.is_set() or self._run.timed_out
+
+    def new_window(self) -> None:
+        """Start a fresh part time window, within the overall part limit."""
+        if self._job.cancel.is_set() or self._run.check_timeout(renew=True):
+            raise Cancelled()
 
     def run_process(self, cmd: list[str], cwd: str | Path | None = None, env: dict | None = None,
                     on_line: Callable[[str], None] | None = None, *, stdin: str | bytes | None = None,
@@ -270,6 +298,7 @@ class _Job:
         self.state = "queued"
         self.error: str | None = None
         self.error_code: str | None = None
+        self.diagnostics: dict = {}
         self.result: dict = {}
         self.created = time.time()
         self.finished: float | None = None
@@ -295,7 +324,7 @@ class _Job:
             return {"id": self.id, "kind": self.kind, "pid": self.pid, "state": self.state, "progress": self.progress(),
                     "parts": [dict(r) for r in self.rows], "error": self.error, "error_code": self.error_code,
                     "result": self.result, "created": self.created, "finished": self.finished,
-                    "meta": self.meta, "log_tail": list(self.tail)}
+                    "meta": self.meta, "log_tail": list(self.tail), **self.diagnostics}
 
     # -- changes
     def _row(self, i: int, force: bool = True, **kw) -> None:
@@ -329,10 +358,14 @@ class _Job:
         except OSError:
             pass
 
-    def set_state(self, state: str, error: str | None = None, code: str | None = None) -> None:
+    def set_state(self, state: str, error: str | None = None, code: str | None = None, *, failure: PartError | None = None) -> None:
         with self.lock:
             self.state = state
-            if error is not None:
+            if failure is not None:
+                self.error, self.error_code = failure.message, failure.code
+                self.diagnostics = failure.diagnostics
+                self.result.update(failure.result)
+            elif error is not None:
                 self.error, self.error_code = error, code
             if state in FINAL:
                 self.finished = time.time()
@@ -412,8 +445,8 @@ class LongJobManager:
         job = _Job("compose", pid, project_dir, [], {}, self._persist)
         with self._lock:
             busy = next((j for j in self._jobs.values() if j.pid == pid and j.state in ACTIVE and
-                         (j.kind in ("draft", "title", "compose") or (j.kind == "auto" and not run_ok) or
-                          (j.kind == "picks" and (j.meta.get("action") in ("auto", "tighten") or
+                         (j.kind in ("draft", "title", "compose", "thumbnail_prompt") or (j.kind == "auto" and not run_ok) or
+                          (j.kind == "picks" and (j.meta.get("action") in ("auto", "tighten", "main_auto") or
                                                    j.meta.get("visual_action") == "edit")))), None)
             if busy:
                 raise Busy(busy.public())
@@ -448,8 +481,8 @@ class LongJobManager:
                 raise Busy(busy.public())
             # wireup: reserve the shared agent slot atomically across job kinds.
             def agent_job(kind, meta):
-                return kind in ("draft", "title", "compose") or (kind == "picks" and
-                    (meta.get("action") in ("auto", "tighten") or meta.get("visual_action") == "edit"))
+                return kind in ("draft", "title", "compose", "thumbnail_prompt") or (kind == "picks" and
+                    (meta.get("action") in ("auto", "tighten", "main_auto") or meta.get("visual_action") == "edit"))
             if agent_job(kind, job.meta):
                 busy = next((j for j in self._jobs.values() if j.pid == pid and j.state in ACTIVE
                                 and agent_job(j.kind, j.meta)), None)
@@ -571,7 +604,7 @@ class LongJobManager:
             job.set_state("cancelled")
         except PartError as e:
             job.close_rows("cancelled")
-            job.set_state("error", e.message, e.code)
+            job.set_state("error", failure=e)
         except BaseException as e:      # noqa: BLE001
             job.close_rows("cancelled")
             job.set_state("error", f"Việc bị lỗi không mong đợi: {type(e).__name__}: {str(e)[:200]}", "longjob_internal")
@@ -581,7 +614,7 @@ class LongJobManager:
         return PartError(code, message)
 
     def _run_part(self, job: _Job, i: int, part: Part) -> None:
-        run = _Run()
+        run = _Run(self.clock, self.part_limit)
         workdir = jobs_dir(job.project_dir) / "work" / job.kind
         if not job.project_dir.is_dir():
             raise PartError("project_gone", "Dự án đã bị xóa khi việc này đang chạy.")
@@ -637,20 +670,18 @@ class LongJobManager:
                 box["error"] = e
 
         t = threading.Thread(target=target, daemon=True, name=f"longjob-{job.id}-{part.key}")
-        t0 = self.clock()
+        run.started = run.window_start = self.clock()
         t.start()
         while t.is_alive():
             t.join(0.05)
             if not t.is_alive():
                 break
-            if self.clock() - t0 > self.part_limit and not run.timed_out:
-                run.timed_out = True
-            if run.timed_out or job.cancel.is_set():
+            if run.check_timeout() or job.cancel.is_set():
                 run.kill_children()
                 t.join(self.cancel_grace)
                 break      # a part that ignores the flag is abandoned (its thread is a daemon; its children are dead)
         if run.timed_out and not job.cancel.is_set():
-            mins = int(self.part_limit // 60)
+            mins = int(run.timeout_limit // 60)
             raise self._fail_row(job, i, "part_timeout",
                                  f"Bước \"{part.title}\" chạy quá {mins} phút nên đã bị dừng. Bấm chạy lại để làm tiếp.")
         if job.cancel.is_set():
@@ -661,7 +692,8 @@ class LongJobManager:
         if isinstance(err, Cancelled):
             raise err
         if isinstance(err, PartError):
-            raise self._fail_row(job, i, err.code, err.message) from err
+            job._row(i, state="error", error=err.message, ended=time.time())
+            raise err
         if err is not None:
             raise self._fail_row(job, i, "part_failed",
                                  f"Bước \"{part.title}\" bị lỗi: {type(err).__name__}: {str(err)[:200]}") from err

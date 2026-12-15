@@ -3,7 +3,7 @@
 // the entries below that errmsg.js and labels.js do not have yet are kept in the local tables EXPORT_ERRORS / EXPORT_LABELS
 // until CORE merges them (docs/qa/BUILD_export.md, "Needs another agent").
 import { api } from '../api.js';
-import { describeError, isVietnamese, STAGE_CODES } from '../errmsg.js';
+import { describeError, isVietnamese, stageJobErrorText, STAGE_CODES } from '../errmsg.js';
 import { EXPORT_LABELS, MUSIC_LABELS, SCORECARD_LABELS, LEFTOVERS_LABELS } from '../labels.js';
 import { musicRows } from '../musiclogic.js';
 import { scorecardRows, scorecardSummaryText, formatClock } from '../scorecardlogic.js';
@@ -172,12 +172,18 @@ async function cancel() {
   try { await api.post(`/api/longjobs/${encodeURIComponent(S.job.id)}/cancel`, {}); toast('Đang dừng...', 'warn'); poll(); } catch (e) { toast(errText(e).text, 'err', 9000); }
 }
 
-async function copyText(text, btn) {
+async function copyText(text, btn, label) {
+  const viewScope = scope;
   try {
     if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
-    else { const ta = h('textarea', { value: text, style: { position: 'fixed', opacity: 0 } }); document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    else {
+      const ta = h('textarea', { value: text, style: { position: 'fixed', opacity: 0 } });
+      document.body.append(ta);
+      try { ta.select(); if (!document.execCommand('copy')) throw new Error('Copy failed'); }
+      finally { ta.remove(); }
+    }
     btn.textContent = 'Đã chép';
-    scope.timeout(() => { btn.textContent = 'Chép mô tả'; }, 2000);
+    viewScope.timeout(() => { btn.textContent = label; }, 2000);
   } catch { toast('Không chép được. Hãy bôi đen và chép tay.', 'warn'); }
 }
 
@@ -198,8 +204,9 @@ function paint() {
   root.replaceChildren(...kids(
     h('h1', { text: '6. Xuất video' }),
     h('div', { class: 'ex-sub muted', text: 'Dựng bản cuối từ storyboard đã duyệt và giọng đọc: video MP4, mô tả và mục lục.' }),
-    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), scorecardBox()));
+    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), h('div', { id: 'ex-publishing' }), scorecardBox()));
   paintJob();
+  paintPublishing();
 }
 
 async function acceptLeftovers() {
@@ -321,7 +328,7 @@ function resultBox(d) {
   });
   const desc = d.description ?? '';
   const copyBtn = h('button', { text: 'Chép mô tả' });
-  copyBtn.onclick = () => copyText(desc, copyBtn);
+  copyBtn.onclick = () => copyText(desc, copyBtn, 'Chép mô tả');
   return h('div', { class: 'ex-result' },
     h('div', { class: 'box' }, h('h4', { text: 'Video đã xuất' }),
       video ? h('video', { class: 'ex-video', controls: true, preload: 'metadata', src: api.url(video.url) }) : h('div', { class: 'muted', text: 'Không còn tệp video.' }),
@@ -335,6 +342,106 @@ function resultBox(d) {
         h('span', { text: EXPORT_LABELS.files[f.key] || f.name }), h('code', { text: `projects/${S.pid}/export/${f.name}` }), h('span', { class: 'muted', text: fmtSize(f.size) }),
         h('a', { class: 'lnk', href: api.url(f.url), target: '_blank', rel: 'noopener', text: 'Mở' }),
         h('a', { class: 'lnk', href: api.url(f.url) + '?download=1', text: 'Tải về' }))))));
+}
+
+function paintPublishing() {
+  const panel = $('#ex-publishing');
+  if (panel) panel.replaceChildren(...kids(youtubeTitleBox(S.data.publishing_title), thumbnailPromptBox(S.data)));
+}
+
+async function chooseYouTubeTitle(data, choice) {
+  const view = S;
+  if (view.titleBusy) return;
+  view.titleBusy = true;
+  paintPublishing();
+  try {
+    const title = await api.put(`${P()}/title/choose`, { base_rev: data.rev, ...choice });
+    if (view === S) {
+      if (data.youtube_title?.text !== title.youtube_title.text) view.data.thumbnail_prompt = null;
+      view.data.publishing_title = title;
+      view.titleDraft = null;
+      toast('Đã lưu tựa YouTube.', 'ok');
+    }
+  } catch (e) {
+    if (view === S) {
+      errorToast(e);
+      if (e?.status === 409) await load().catch(() => {});
+    }
+  } finally {
+    if (view === S) { view.titleBusy = false; paintPublishing(); }
+  }
+}
+
+function youtubeTitleBox(data) {
+  if (!data) return null;
+  const chosen = data.youtube_title?.text;
+  const input = h('input', { type: 'text', maxLength: 60, placeholder: 'Nhập tựa YouTube',
+    'aria-label': 'Tựa YouTube', value: S.titleDraft ?? chosen ?? '', disabled: S.titleBusy });
+  const save = h('button', { type: 'submit', text: 'Lưu tựa', disabled: S.titleBusy || !input.value.trim() });
+  input.oninput = () => { S.titleDraft = input.value; save.disabled = !input.value.trim(); };
+  const form = h('form', { class: 'ex-acts' }, input, save);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (input.value.trim()) chooseYouTubeTitle(data, { text: input.value.trim() });
+  };
+  return h('div', { class: 'box' }, h('h4', { text: 'Tựa YouTube' }),
+    chosen ? h('p', { text: `Đã chọn: ${chosen}` }) : null,
+    h('div', { class: 'ex-acts' }, (data.suggestions || []).map((item, i) => {
+      const button = h('button', { type: 'button', text: item.title, title: item.why, disabled: S.titleBusy });
+      button.onclick = () => chooseYouTubeTitle(data, { option: i + 1 });
+      return button;
+    })),
+    form);
+}
+
+async function startThumbnailPrompt() {
+  const view = S;
+  if (view.promptBusy || isActive(view.data.thumbnail_prompt_job)) return;
+  view.promptBusy = true;
+  paintPublishing();
+  try {
+    const { job_id } = await api.post(`${P()}/export/thumbnail-prompt`, {});
+    if (view === S) view.data.thumbnail_prompt_job = { id: job_id, state: 'queued' };
+  } catch (e) {
+    if (view === S) errorToast(e);
+  } finally {
+    if (view === S) { view.promptBusy = false; paintPublishing(); }
+  }
+}
+
+async function refreshPublishing(view) {
+  const path = P();
+  const current = await api.get(`${path}/export/thumbnail-prompt`);
+  if (view !== S || view.titleBusy || view.promptBusy) return;
+  const previousJob = view.data.thumbnail_prompt_job;
+  if (previousJob && !current.thumbnail_prompt_job) {
+    const job = await api.get(`/api/longjobs/${encodeURIComponent(previousJob.id)}`).catch(() => null);
+    if (view !== S || view.titleBusy || view.promptBusy) return;
+    if (job?.state === 'error') {
+      const error = stageJobErrorText('export', job);
+      toast(error.text, 'err', 8000, error.detail);
+    }
+  }
+  if (current.thumbnail_prompt !== view.data.thumbnail_prompt ||
+      current.publishing_title.rev !== view.data.publishing_title?.rev ||
+      current.thumbnail_prompt_job?.id !== previousJob?.id) {
+    Object.assign(view.data, current);
+    paintPublishing();
+  }
+}
+
+function thumbnailPromptBox(data) {
+  const prompt = data.thumbnail_prompt;
+  const working = S.promptBusy || isActive(data.thumbnail_prompt_job);
+  const start = h('button', { type: 'button', disabled: working || !data.publishing_title?.youtube_title,
+    text: working ? 'Đang viết prompt…' : prompt ? 'Viết lại prompt' : 'Viết prompt' });
+  start.onclick = startThumbnailPrompt;
+  const copy = h('button', { type: 'button', text: 'Chép prompt' });
+  copy.onclick = () => copyText(prompt, copy, 'Chép prompt');
+  return h('div', { class: 'box' }, h('h4', { text: 'Prompt ảnh bìa' }),
+    data.publishing_title?.youtube_title ? null : h('p', { class: 'muted', text: 'Chọn tựa YouTube trước khi viết prompt.' }),
+    prompt ? h('textarea', { class: 'ex-desc', readOnly: true, rows: 9, value: prompt, 'aria-label': 'Prompt ảnh bìa' }) : null,
+    h('div', { class: 'ex-acts' }, start, prompt ? copy : null));
 }
 
 function scorecardBox() {
@@ -391,7 +498,11 @@ export async function mount(host, ctx) {
     check: async () => {
       const list = await api.get(`${P()}/longjobs?kind=export`);
       const what = seen(list);
-      if (!what || !S || isActive(S.job)) return;
+      if (!S || isActive(S.job)) return;
+      if (!what) {
+        await refreshPublishing(S);
+        return;
+      }
       const act = (Array.isArray(list) ? list : list?.items || list?.jobs || []).find(isActive);
       if (act) { S.job = act; S.last = null; }
       await load(); shell?.refreshPipeline?.();                                                 // a job runs, or ran and ended, elsewhere

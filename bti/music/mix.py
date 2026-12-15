@@ -9,6 +9,11 @@ import tempfile
 from pathlib import Path
 
 
+# Owner: "Nhạc không dâng".
+ROLE_DB = dict.fromkeys(("bed", "swell", "ident", "ending"), -20)
+LEVEL_DB = {"soft": -3, "normal": 0, "strong": 0}
+
+
 def mix_command(ffmpeg, voice, cues, out, duration):
     """Return a cancellable worker command; its plan is stored alongside the output."""
     if not cues:
@@ -60,7 +65,10 @@ def _envelope(cue):
     """A one-second raised plateau in a 1.2s pause; smooth both edges."""
     windows = [(max(cue["start"], x["start"]), min(cue["end"], x["end"]))
                for x in cue.get("pauses", []) if cue["role"] == "bed" and x["end"] - x["start"] >= 1.2]
-    if cue["role"] == "ending" and cue.get("voice_end") is not None:
+    outro_start = cue.get("outro_start")
+    if outro_start is not None:
+        windows = [(start, min(end, outro_start)) for start, end in windows]
+    if cue["role"] == "ending" and cue.get("voice_end") is not None and outro_start is None:
         windows.append((max(cue["start"], cue["voice_end"]), cue["end"]))
     terms = []
     for start, end in windows:
@@ -80,6 +88,9 @@ def _build_filters(cues, levels, duration):
         expr = "%.6f" % gain
         if cue["role"] in ("bed", "ending"):
             expr += "+6*(%s)" % _envelope(cue)
+        if cue["role"] == "ending" and cue.get("outro_start") is not None:
+            quiet_at = cue["outro_start"] - cue["start"]
+            expr += "-6*clip((t-%.4f)/0.5,0,1)" % (quiet_at - 0.5)
         track = ("[%d:a]atrim=start=%.6f:duration=%.6f,asetpts=PTS-STARTPTS,"
                  "volume='pow(10,(%s)/20)':eval=frame" % (i, cue["offset"], length, expr))
         if cue["fade_in"]:
@@ -116,9 +127,7 @@ def render(plan):
                 _level_bed(ffmpeg, path, cue, bed_path)
                 path, cue = str(bed_path), {**cue, "offset": 0}
             recording, _ = _measure(ffmpeg, path, cue["offset"], cue["end"]-cue["start"])
-            role = {"bed": -20, "swell": -8, "ident": -8, "ending": -12}[cue["role"]]
-            step = {"soft": -3, "normal": 0, "strong": 3}[cue["level"]]
-            levels.append(voice_loudness + role + step - recording)
+            levels.append(voice_loudness + ROLE_DB[cue["role"]] + LEVEL_DB[cue["level"]] - recording)
             prepared.append((path, cue))
         cues = prepared
         for suffix in (".wav", ".filter"):

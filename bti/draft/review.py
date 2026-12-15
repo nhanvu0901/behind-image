@@ -82,7 +82,7 @@ def _build_repair_batches(ids, repair_map, prefix: str) -> list[tuple[list[str],
     return batches
 
 
-def _validate(ids, answer, *, allow_missing=False, codes=CODES):
+def _validate(ids, answer, *, allow_missing=False, codes=CODES, on_unknown=None):
     if not isinstance(answer, dict) or not isinstance(answer.get("shots"), list):
         raise ReviewError("review must contain a shots list")
     expected = set(ids)
@@ -96,14 +96,19 @@ def _validate(ids, answer, *, allow_missing=False, codes=CODES):
         if not isinstance(problems, list):
             raise ReviewError("shot needs a problems list")
         seen = set()
+        accepted = []
         for problem in problems:
             if not isinstance(problem, dict):
                 raise ReviewError("invalid review problem")
             code, detail = problem.get("code"), problem.get("detail")
+            if isinstance(code, str) and code not in codes and on_unknown is not None:
+                on_unknown(shot["id"], code)
+                continue
             if not isinstance(code, str) or code not in codes or code in seen or not isinstance(detail, str) or not detail.strip() or len(detail) > 350:
                 raise ReviewError("invalid review problem")
             seen.add(code)
-        found[shot["id"]] = problems
+            accepted.append(problem)
+        found[shot["id"]] = accepted
     if not allow_missing and set(found) != expected:
         raise ReviewError("review omitted shots")
     return found
@@ -301,7 +306,7 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
             code = getattr(result, "error_code", None)
             if not code:
                 code = "draft_tampered" if result.status == "tampered" else (
-                    "claude_timeout" if draft_run._is_claude(model) else "agy_timeout") if result.status == "timeout" else "agy_error"
+                    draft_run.timeout_code(model) if result.status == "timeout" else "agy_error")
             raise DraftError(code, getattr(result, "error_message", "") or "viewer review agent failed",
                              retry_after_seconds=getattr(result, "retry_after_seconds", None))
         if output.parent.is_symlink() or output.is_symlink():
@@ -386,6 +391,7 @@ def _input_signature(project_dir):
 
 
 def load_report(project_dir, revision):
+    """Load the saved report for this revision. The visual worker reads checkpoints separately."""
     import json
     path = _report_path(project_dir, revision)
     if path is None:
@@ -394,7 +400,8 @@ def load_report(project_dir, revision):
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
         return None
-    if not (isinstance(doc, dict) and doc.get("revision") == revision and doc.get("inputs") == _input_signature(project_dir)
+    if not (isinstance(doc, dict) and not doc.get("checkpoint")
+            and doc.get("revision") == revision and doc.get("inputs") == _input_signature(project_dir)
             and isinstance(doc.get("warnings"), list)):
         return None
     if doc.get("review_kind") == "visual":

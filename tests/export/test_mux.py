@@ -73,3 +73,15 @@ def test_merge_short_chapters():
     assert n == 2 and [(m["title"], m["start"], m["end"]) for m in out] == [("B", 0, 104), ("D", 104, 300)]
     assert mux.merge_short([{"title": "A", "start": 0, "end": 3}]) == ([{"title": "A", "start": 0, "end": 3}], 0)
     assert mux.merge_short([])[1] == 0
+
+
+def test_outro_is_part_of_the_closing_export_chapter():
+    chapters = [
+        {"name": "Opening", "start": 0},
+        {"name": "Close", "role": "closing", "start": 20},
+        {"name": "At the door", "role": "outro", "start": 32},
+    ]
+    assert mux.chapter_marks(chapters, 46) == [
+        {"title": "Opening", "start": 0, "end": 20},
+        {"title": "Close", "start": 20, "end": 46},
+    ]

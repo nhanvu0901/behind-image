@@ -276,9 +276,19 @@ def write_storyboard(f, folder: Path) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ the video, 6_export and the contact sheets
-def export_rev(f) -> str | None:
+def export_video_rev(f) -> str | None:
     m = f.export_manifest
     return sha(m.get("storyboard_rev"), m.get("audio_sig"), m.get("created")) if m else None
+
+
+def thumbnail_prompt_rev(f) -> str | None:
+    return sha(f.thumbnail_prompt) if f.thumbnail_prompt else None
+
+
+def write_thumbnail_prompt(f, folder: Path) -> dict:
+    from bti.thumbnail.store import OUTPUT_FILE
+    fsutil.write_text(folder / OUTPUT_FILE, f.thumbnail_prompt)
+    return {"rev": thumbnail_prompt_rev(f), "files": [OUTPUT_FILE]}
 
 
 def _part_counts(m: dict) -> dict | None:
@@ -331,7 +341,7 @@ def write_export(f, folder: Path) -> dict:
         size = (folder / FINAL_VIDEO).stat().st_size
     except OSError:
         size = None
-    return {"rev": export_rev(f), "files": files, "video": video_facts(m, size)}
+    return {"rev": export_video_rev(f), "files": files, "video": video_facts(m, size)}
 
 
 def write_contact_sheets(f, folder: Path, ffmpeg: list[str], env: dict | None = None, progress=None) -> list[str]:

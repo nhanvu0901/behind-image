@@ -5,8 +5,29 @@ import json
 from pathlib import Path
 from typing import Any
 
+from bti.visual.helpers import visible_pair_parts
+
 SCHEMA = "bti.visual/1"
 SHOWN_KINDS = frozenset({"person", "place", "work", "thing"})
+
+
+def clips_per_chapter(shots, assets, spans, timing):
+    """Count video shots that appear in each chapter, including clips held across a boundary."""
+    from bti.draft.inputs import DraftError, normalize_timing
+
+    try:
+        chapters = normalize_timing(timing or {})["chapters"]
+    except DraftError:
+        return []
+    clips = []
+    for shot, span in zip(shots, spans):
+        if shot.get("technique") == "FOOT-01" and span:
+            slot = (shot.get("slots") or {}).get("footage") or {}
+            if (assets.get(slot.get("asset")) or {}).get("kind") == "video":
+                clips.append(span)
+    return [{"chapter": c["id"], "name": c["name"],
+             "count": sum(start < c["end"] and end > c["start"] for start, end in clips)}
+            for c in chapters]
 
 
 def load_visual(project_dir: Path) -> dict | None:
@@ -61,17 +82,12 @@ def cast_strip_entries(visual: dict) -> list[dict]:
     return out
 
 
-def _show_matches_place(show: Any, place: dict, wanted_by_id: dict[str, dict]) -> bool:
+def _show_matches_place(show: Any, place: dict) -> bool:
     if not isinstance(show, dict) or not isinstance(place, dict):
         return False
     if "region" in place and show.get("region") == place["region"]:
         return True
-    if "picture" in place:
-        if show.get("picture") == place["picture"]:
-            return True
-        if isinstance(show.get("pair"), list) and any(isinstance(p, dict) and p.get("picture") == place["picture"] for p in show["pair"]):
-            return True
-    return False
+    return "picture" in place and show.get("picture") == place["picture"]
 
 
 def _moment_shows_member(moment: dict, member: dict, wanted_by_id: dict[str, dict]) -> bool:
@@ -79,6 +95,16 @@ def _moment_shows_member(moment: dict, member: dict, wanted_by_id: dict[str, dic
     if not isinstance(show, dict):
         return False
     mid = member.get("id")
+    places = member.get("shown_by") or []
+    pair = show.get("pair")
+    if isinstance(pair, list) and all(isinstance(part, dict) for part in pair):
+        for original, resolved in visible_pair_parts(pair, wanted_by_id):
+            want = wanted_by_id.get(original.get("want"), {})
+            if "picture" in resolved and want.get("subject") == mid:
+                return True
+            if any(_show_matches_place(resolved, place) for place in places):
+                return True
+        return False
     if "want" in show:
         w = wanted_by_id.get(show.get("want"))
         if w and w.get("subject") == mid:
@@ -87,8 +113,11 @@ def _moment_shows_member(moment: dict, member: dict, wanted_by_id: dict[str, dic
             show = show.get("else") or {}
     if "map" in show and member.get("kind") == "place":
         return True
-    places = member.get("shown_by") or []
-    return any(_show_matches_place(show, pl, wanted_by_id) for pl in places)
+    if "relations" in show and member.get("kind") == "person":
+        from bti.textfold import fold
+        names = {fold(person.get("name", "")) for person in show["relations"].get("people") or [] if isinstance(person, dict)}
+        return any(fold(name) in names for name in [member.get("name", ""), *(member.get("also") or [])])
+    return any(_show_matches_place(show, place) for place in places)
 
 
 def moments_subject_not_shown(visual: dict, timing: dict | None = None, *, shot_by_moment: dict[str, tuple[str, float]] | None = None) -> list[dict]:

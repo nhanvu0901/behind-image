@@ -157,6 +157,20 @@
  },
  {
   "outcome": "needs_owner",
+  "reason": "main_asset_not_found",
+  "sentence": "Hãy chọn ảnh tranh chính ở bước Chọn hình rồi bấm \"Chạy tự động\" lại vì hệ thống chưa tìm được ảnh toàn bộ tác phẩm.",
+  "detail": "No Wikimedia image matches the whole painting.",
+  "fix": "Choose the main painting on the page, then run again.",
+  "step": "picks",
+  "step_label": "Chọn hình",
+  "link": "#/project/arn/picks",
+  "action": "picks.main_auto",
+  "action_label": null,
+  "gate": null,
+  "kind": null
+ },
+ {
+  "outcome": "needs_owner",
   "reason": "repair_needed",
   "sentence": "Dừng vì storyboard bị hỏng. Hãy xem ở bước \"Dựng hình\" và khôi phục bản gần nhất rồi bấm \"Chạy tự động\" lại.",
   "detail": "storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it.",
@@ -172,9 +186,9 @@
  {
   "outcome": "needs_owner",
   "reason": "review_leftovers_need_owner",
-  "sentence": "Dừng trước khi xuất: hãy xem các điểm còn lại trong thư mục tranh và cho phép xuất ở bước Xuất video.",
-  "detail": "The owner must review output/<artwork key>/review_leftovers.md before export.",
-  "fix": "Ask the owner to inspect review_leftovers.md and allow export on the page.",
+  "sentence": "Dừng trước khi xuất: hãy xem các điểm còn lại của dự án và cho phép xuất ở bước Xuất video.",
+  "detail": "The owner must review the findings on this project's export page before export.",
+  "fix": "Ask the owner to review the findings and allow export on the project's export page.",
   "step": "export",
   "step_label": "Xuất video",
   "link": "#/project/arn/export",

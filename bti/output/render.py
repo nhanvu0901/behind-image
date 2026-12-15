@@ -12,8 +12,9 @@ from typing import Any, Callable
 from . import words
 from bti.script.stats import minutes, WPS_DEFAULT
 
-ROLE_WORD = {"cold_open": "mở đầu", "ground": "Nền", "chapter": "chương", "closing": "kết"}
+ROLE_WORD = {"cold_open": "mở đầu", "ground": "Nền", "chapter": "chương", "closing": "kết", "outro": "lời mời cuối"}
 CERTAINTY_WORD = {"established": "chắc chắn", "likely": "có thể đúng", "disputed": "còn tranh cãi", "view": "nhận định của tác giả"}
+FACT_MARK_WORD = {"ground": "nền", "step": "bước", "other": "phía kia", "aside": "bên lề", "background": "bối cảnh"}
 
 
 def show_words(show: list, details: dict[str, str]) -> str:
@@ -75,7 +76,10 @@ def outline_md(f, details: dict[str, str], wps: float = WPS_DEFAULT) -> str:
         claim = words.md_cell(x.claim)
         if x.conflict:
             claim += " (mâu thuẫn: %s)" % words.md_cell(x.conflict)
-        L.append("| `%s` | %s | %s | %s |" % (x.id, claim, words.md_cell(", ".join(x.sources)), CERTAINTY_WORD.get(x.certainty, x.certainty)))
+        certainty = CERTAINTY_WORD.get(x.certainty, x.certainty)
+        if x.does in FACT_MARK_WORD:
+            certainty += " · " + FACT_MARK_WORD[x.does]
+        L.append("| `%s` | %s | %s | %s |" % (x.id, claim, words.md_cell(", ".join(x.sources)), certainty))
     used = {fid for c in o.chapters for fid in c.facts}
     unused = [x.id for x in o.facts if x.id not in used]
     if unused:
@@ -264,7 +268,20 @@ def sources_md(f, books: dict[str, dict], files: list[dict]) -> str:
 
 
 def credits_txt(assets: dict, keys: list[str], credit_line: Callable[[dict], str], flag_note: Callable[[dict], str | None]) -> str:
-    lines = [credit_line(assets[k]) for k in keys if k in assets]
+    lines = []
+    for k in keys:
+        if k not in assets:
+            continue
+        asset = assets[k]
+        if asset.get("kind") != "video":
+            lines.append(credit_line(asset))
+            continue
+        credit = asset.get("credit") or {}
+        line = credit_line({**asset, "title": credit.get("title") or asset.get("title")})
+        start, end = credit.get("source_start"), credit.get("source_end")
+        if type(start) in (int, float) and type(end) in (int, float) and 0 <= start < end:
+            line += f" [source {start:.3f}–{end:.3f} s]"
+        lines.append(line)
     notes = [n for n in (flag_note(assets[k]) for k in keys if k in assets) if n]
     out = ["Credits of the pictures on screen (one line each):", ""] + lines
     if notes:

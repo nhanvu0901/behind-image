@@ -1,0 +1,101 @@
+"""Read and compare bridges and outros from earlier projects."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import cold_open, store
+from .. import textfold
+
+HISTORY_LIMIT = 8
+STOP_WORDS = cold_open._STOP_WORDS | frozenset("""
+    again all along also am any back be been being below both but can come could did do does down each find
+    get go had has have here how if just let lets let's look make may me might more must no not now of off
+    one only other out over said say see shall she should so some take tell than then there they through
+    today too up us very want was watch way we well went what when where which while who why will would you
+""".split())
+
+
+@dataclass(frozen=True)
+class EarlierLines:
+    project: str
+    bridge: str = ""
+    outro: str = ""
+    ask: str = ""
+
+
+def load(project_dir: Path) -> list[EarlierLines]:
+    """Read newest narration files first, opening outlines only to identify an outro's ask."""
+    project_dir = Path(project_dir).resolve()
+    candidates = []
+    for file in project_dir.parent.glob("*/script/narration.json"):
+        if file.parent.parent == project_dir:
+            continue
+        try:
+            candidates.append((file.stat().st_mtime_ns, file))
+        except OSError:
+            continue
+    result = []
+    for _, file in sorted(candidates, reverse=True):
+        previous = file.parent.parent
+        try:
+            n = store.read_object(file, "script")
+            if n is None:
+                continue
+            narration = store.Narration.from_dict(n)
+        except store.DocumentCorrupt:
+            continue
+        cold = cold_open.find_cold_open(narration, None)
+        bridge = cold_open.bridge_sentence(cold) if cold else ""
+        chapter = next((c for c in narration.chapters if c.role == "outro"), None)
+        outro = " ".join(b.text.strip() for b in chapter.beats).strip() if chapter else ""
+        if not (bridge or outro):
+            continue
+        ask = ""
+        if outro:
+            try:
+                outline = store.load_outline(previous)
+            except store.DocumentCorrupt:
+                outline = None
+            planned = outline.chapter(chapter.id) if outline else None
+            match = re.search(r"\b(comment|subscribe)\b", planned.purpose, re.I) if planned else None
+            ask = match[1].lower() if match else ""
+        result.append(EarlierLines(previous.name, bridge, outro, ask))
+        if len(result) == HISTORY_LIMIT:
+            break
+    return result
+
+
+def render(lines: list[EarlierLines]) -> str:
+    if not lines:
+        return ""
+    rows = ["THE BRIDGES AND OUTROS OF EARLIER VIDEOS (never reuse their words or their openings)"]
+    for line in lines:
+        rows.append(line.project)
+        if line.bridge:
+            rows.append(f"  Bridge: {line.bridge}")
+        if line.outro:
+            label = f"Outro ({line.ask})" if line.ask else "Outro"
+            rows.append(f"  {label}: {line.outro}")
+    return "\n".join(rows) + "\n"
+
+
+def words(text: str) -> list[str]:
+    return textfold.tokens(textfold.fold(text).replace("'", ""))
+
+
+def repeated_from(text: str, role: str, history: list[EarlierLines]) -> str | None:
+    tokens = words(text)
+    if not tokens:
+        return None
+
+    def runs(seq):
+        return {triple for triple in zip(seq, seq[1:], seq[2:]) if any(w not in STOP_WORDS for w in triple)}
+
+    current_runs = runs(tokens)
+    latest = next((line for line in history if getattr(line, role)), None)
+    if latest and len(tokens) >= 2 and tokens[:2] == words(getattr(latest, role))[:2]:
+        return latest.project
+    return next((line.project for line in history
+                 if current_runs & (runs(words(line.bridge)) | runs(words(line.outro)))), None)

@@ -5,6 +5,8 @@ import copy
 import json
 from pathlib import Path
 
+import pytest
+
 from bti import identity as ID
 from bti.engine import registry as R
 from bti.engine import storyboard as SB
@@ -108,7 +110,8 @@ def test_choose_rest_region_handles_subject_where_list():
     assert ID.choose_rest_region(tm, picks, "main_pic") == "MIRROR_TIGHT"
 
 
-def test_ident_and_marks_never_sit_on_halfway_pose_and_always_fill_screen(sb, timing):
+@pytest.mark.parametrize("absolute_tail", [False, True])
+def test_ident_fits_whole_painting_and_marks_still_fill_screen(sb, timing, absolute_tail):
     b = R.load_bundle("gae")
     picks = _make_picks(last_item={"asset": "main_pic", "region": "MIRROR_TIGHT", "role": "detail"})
     tm_data = copy.deepcopy(timing)
@@ -137,6 +140,8 @@ def test_ident_and_marks_never_sit_on_halfway_pose_and_always_fill_screen(sb, ti
         {"at": {"rel": 0.0}, "cx": 1920.0, "cy": 1741.94, "zoom": 0.31, "ease": "linear"},
         {"at": {"rel": 1.0}, "cx": 1920.0, "cy": 1741.94, "zoom": 0.31, "ease": "linear"},
     ]
+    if absolute_tail:
+        sb["shots"][brand_idx - 1]["params"]["camera"][-1]["at"] = {"t": tm.resolve(sb["shots"][brand_idx]["start"])}
     for s in sb["shots"]:
         if s["intent"] != "structure" and (s.get("slots") or {}).get("image", {}).get("asset") == "arnolfini_portrait":
             s["slots"]["image"]["asset"] = "main_pic"
@@ -155,6 +160,16 @@ def test_ident_and_marks_never_sit_on_halfway_pose_and_always_fill_screen(sb, ti
         if s["intent"] != "structure":
             continue
         cam = s["params"]["camera"]
+        if s["technique"] == "ID-BRAND-04":
+            opening = out["shots"][0]["params"]["camera"][0]
+            previous = out["shots"][brand_idx - 1]["params"]["camera"][-1]
+            pose = lambda key: (key["cx"], key["cy"], key["zoom"])
+            assert len(out["shots"][brand_idx - 1]["params"]["camera"]) == 2
+            assert pose(cam[0]) == pose(opening) == pose(previous)
+            assert cam[0]["zoom"] <= cam[-1]["zoom"] <= cam[0]["zoom"] * 1.03
+            assert main_w * cam[-1]["zoom"] <= 1920
+            assert main_h * cam[-1]["zoom"] <= 1080
+            continue
         for key in cam:
             vw, vh = 1920.0 / key["zoom"], 1080.0 / key["zoom"]
             cov_w = max(0.0, min(main_w, key["cx"] + vw / 2.0) - max(0.0, key["cx"] - vw / 2.0)) / vw
@@ -214,3 +229,44 @@ def test_default_raking_applies_brand04_variant_b_with_texts_and_preserves_dim(s
     bad = copy.deepcopy(out)
     next(s for s in bad["shots"] if s["id"] == beat["id"])["params"]["title"] = "TBD"
     assert any(i["code"] == "caption_placeholder" for i in SB.validate(bad, tm, b))
+
+
+def test_first_cold_open_region_lights_the_subject_not_the_final_pick(sb):
+    b = R.load_bundle("gae")
+    picks = _make_picks(last_item={"asset": "main_pic", "region": "DOORWAY", "role": "detail"})
+    asset = picks["assets"]["main_pic"]
+    asset["regions"]["COUPLE_DRESS"] = {"x": 920, "y": 700, "rx": 700, "ry": 510}
+    asset["regions"]["WOMAN_FACE"] = {"x": 1120, "y": 300, "rx": 70, "ry": 85}
+    sb["assets"]["main_pic"] = asset
+    visual = {"moments": [
+        {"line": "b0001", "show": {"whole": True}},
+        {"line": "b0002", "show": {"region": "COUPLE_DRESS"}},
+        {"line": "b0003", "show": {"region": "DOORWAY"}},
+    ], "cast": [{"kind": "person", "shown_by": [{"region": "COUPLE_DRESS"}]}]}
+    out, _ = ID.apply_identity(sb, "raking", b.style, _cold_timing(),
+                               {"main_asset": "main_pic", "picks": picks, "visual": visual}, defaults=b.param_defaults)
+    brand = next(s for s in out["shots"] if s["technique"] == "ID-BRAND-04")
+    assert brand["params"]["region"] == "COUPLE_DRESS"
+    assert brand["params"]["face_regions"] == ["WOMAN_FACE"]
+
+
+def test_channel_text_block_keeps_designed_spacing_and_clears_the_heads():
+    from bti.engine.techniques.identity import _brand_text_offset
+
+    lines = [(630, 175, 1290, 275), (460, 615, 1460, 675), (680, 718, 1240, 765)]
+    heads = [(640, 135, 800, 242), (1120, 170, 1240, 257)]
+    lit_top_third = (525, 180, 1395, 360)
+    assert _brand_text_offset(lines, [], 1080) == 0
+    shift = _brand_text_offset(lines, [*heads, lit_top_third], 1080)
+    assert shift == 185
+
+
+def test_rest_spot_reaches_the_projected_subject_corners():
+    from bti.engine.techniques.identity import _brand_region_radii, _tilted_pool
+    import numpy as np
+
+    rx, ry, feather = 365, 410, .52  # Arnolfini's broad, upright subject on the screen.
+    beam_x, beam_y = _brand_region_radii(rx, ry, 1.0, feather)
+    light = _tilted_pool(np.array([-rx, rx]), np.array([-ry, ry]), 0, 0,
+                         beam_x, beam_y, 0, feather)
+    assert np.allclose(light, .5)

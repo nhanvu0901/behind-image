@@ -76,8 +76,9 @@ def test_status_lists_the_agent_and_the_box_as_costly_long_jobs_in_the_order_of_
     assert "Để agent chọn hình" in row(r.out, "picks.auto") and "Nhờ agent sửa chọn hình" in edit
     ids = [a["id"] for a in bti("status", PID, "--json").json["next_actions"] if a["id"].startswith("picks.")]
     assert ids[0] == "picks.auto" and [i for i in ids if i not in ("picks.suggest", "picks.approve")] == [
-        "picks.auto", "picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.edit", "picks.ops"]
+        "picks.auto", "picks.search", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put", "picks.edit", "picks.ops", "picks.main_auto"]
     acts = {a["id"]: a for a in bti("status", PID, "--json").json["next_actions"]}
+    assert acts["picks.main_auto"]["needs"] == ["main_asset_missing"]
     assert acts["picks.auto"]["uses_model"] is True and acts["picks.edit"]["uses_model"] is True and acts["picks.ops"]["uses_model"] is False
 
 

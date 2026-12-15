@@ -1,9 +1,8 @@
 """Which neighbouring moments keep one view (worker camcalm).
 
-One rule for the composer and the visual-script validation: a moment on the main painting whose settled view shows mostly
-what the view before it shows (`bti.engine.camera_motion.same_view`) keeps that view, as long as everything the moment
-needs on screen (its pointers, labels, reading box, the person or thing it introduces, the heads in its region) lies
-inside it. Its words then ride on the first view and the run counts as one view for the region-repeat rule.
+The composer and visual-script validation share the same view runs. A moment can keep an identical region view,
+or an overlapping view at covering zoom, when everything it needs on screen lies inside. Its words then ride
+on the earlier view and the run counts as one view for the region-repeat rule.
 """
 from __future__ import annotations
 
@@ -103,18 +102,21 @@ def needed_boxes(item, cast, asset, heads) -> list:
     return need
 
 
-def keep_view_runs(items, asset, box, cast) -> list:
+def keep_view_runs(items, asset, box, cast, *, closing_line_ids=()) -> list:
     """For each item (a moment with a resolved `show`, in order, all within one stretch between program marks), the id of
     the earlier moment whose view it keeps, or None when it starts a view of its own."""
-    from bti.draft.camera import settled_view
+    from bti.draft.camera import region_view_pose
     from bti.engine.camera_motion import same_view
-    from bti.engine.viewchecks import box_inside_frame
+    from bti.engine.viewchecks import box_inside_frame, cover_zoom, sharp_limit
     regions = asset.get("regions") or {}
     w, h = asset.get("width"), asset.get("height")
-    heads = cast_heads(cast, asset, box) if w and h else []
-    out, first = [], None            # first: (id, show, pose)
+    pbox = box or (0, 0, w, h)
+    cover = cover_zoom(w, h, pbox) if w and h else 0.0
+    members = cast if isinstance(cast, dict) else {m.get("id"): m for m in cast or [] if isinstance(m, dict)}
+    out, first = [], None            # first: (id, show, pose, in_closing)
     for item in items:
         show = item.get("show") or {}
+        in_closing = item.get("line") in closing_line_ids
         on_main = show.get("region") in regions or show.get("whole") is True
         if not on_main:
             first = None
@@ -123,17 +125,25 @@ def keep_view_runs(items, asset, box, cast) -> list:
         if first is not None and show == first[1]:
             out.append(first[0])
             continue
+        if first is not None and in_closing and not first[3]:
+            first = None  # A distinct closing view belongs to the subject of the video.
         pose = None
-        if w and h:
-            region = show.get("region") if show.get("region") in regions else None
-            pose = settled_view(region, asset, box, heads=heads,
-                                person=person_figure(region, cast, asset, heads) if region else None)
-        if first is not None and pose is not None and first[2] is not None and same_view(first[2], pose, w, h)[0]:
-            needs = needed_boxes(item, cast, asset, heads)
-            if all(any(box_inside_frame(b, *first[2], tol=1.0)[0] for b in options) for options in needs):
-                out.append(first[0])
-                continue
-        first = (item.get("id"), show, pose)
+        target = _box(regions, show.get("region"))
+        if target and w and h:
+            heads = cast_heads([members.get(item.get("about"))], asset, box)
+            pose = region_view_pose(target, pbox, sharp_limit(w, h), cover, heads)
+        if first is not None and pose is not None and first[2] is not None:
+            # A distinct close view should reach its own region. Wide views can
+            # share a shot when the earlier framing also serves the later words.
+            wide = pose[2] == first[2][2] == cover
+            contains_region = box_inside_frame(target, *first[2], tol=0.02)[0]
+            needs_crop = not box_inside_frame(target, *pose, tol=0.02)[0]
+            if pose == first[2] or (wide and (contains_region or (needs_crop and same_view(first[2], pose, w, h)[0]))):
+                needs = needed_boxes(item, cast, asset, heads)
+                if all(any(box_inside_frame(b, *first[2], tol=1.0)[0] for b in options) for options in needs):
+                    out.append(first[0])
+                    continue
+        first = (item.get("id"), show, pose, in_closing)
         out.append(None)
     return out
 

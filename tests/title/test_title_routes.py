@@ -192,3 +192,38 @@ def test_a_generation_after_a_persons_title_replaces_it_when_asked_by_hand(tc):
     generate(tc)
     g = tc.get(P + "/title").json()
     assert g["title"]["source"] == "agent" and [h["text"] for h in g["history"]] == ["My Own Title"]
+
+
+def test_youtube_title_choice_is_independent_of_video_title(tc):
+    from bti.cli.render import status_text
+    from cli_helpers import run_bti
+
+    assert generate(tc)["state"] == "done"
+    before = tc.get(P + "/title").json()
+    assert before["suggestions"] == [
+        {"title": row["text"], "why": row["why"], "kind": row["form"]} for row in before["candidates"][:3]
+    ]
+    project = tc.root / PID
+    assert len(sstore.read_object(project / "title.json", "title")["suggestions"]) == 3
+    (project / "storyboard.json").write_text('{"identity":{"video_title":"Opening title"}}', encoding="utf-8")
+    old_storyboard = (project / "storyboard.json").read_bytes()
+
+    state = tc.get(P + "/state").json()
+    choose = next(a for a in state["next_actions"] if a["id"] == "title.choose")
+    assert choose["ready"] and not choose["gate"] and not choose["advances"]
+    assert before["suggestions"][1]["title"] in "\n".join(status_text(state))
+    refused = tc.put(P + "/title/choose", json={"base_rev": before["rev"], "option": 4})
+    assert refused.status_code == 422
+
+    response = run_bti(tc.transport, "do", PID, "title.choose", "--set", "option=2", "--json")
+    assert response.code == 0, response.err
+    picked = response.json
+    assert picked["youtube_title"]["text"] == before["suggestions"][1]["title"]
+    assert picked["youtube_title"]["by"] == "cli:bti"
+    assert tc.put(P + "/title/choose", json={"base_rev": before["rev"], "text": "Too Late"}).status_code == 409
+    custom = tc.put(P + "/title/choose", json={"base_rev": picked["rev"], "text": "Owner's Own Title"}).json()
+    assert custom["youtube_title"]["text"] == "Owner's Own Title"
+    assert tc.get(P + "/export").json()["publishing_title"] == custom
+    after = tc.get(P + "/title").json()
+    assert after["title"] == before["title"] and after["history"] == before["history"]
+    assert (project / "storyboard.json").read_bytes() == old_storyboard

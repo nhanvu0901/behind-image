@@ -79,6 +79,21 @@ def test_apply_subset(client, root):
     assert not any(o["id"] == "o3" for o in next(s for s in after["shots"] if s["id"] == "s0002")["overlays"])
 
 
+def test_accepting_a_redraft_saves_the_project_artwork_record(client, root):
+    d = root / PID
+    artwork = {"title": "The Arnolfini Portrait", "artist": "Jan van Eyck", "year": "1434"}
+    (d / "project.json").write_text(json.dumps(artwork), encoding="utf-8")
+    proposal = json.loads((d / "proposals" / "p_demo_001.json").read_text())["storyboard"]
+    write_proposal(root, "draft_artwork", proposal)
+
+    result = client.post(f"{P}/proposals/draft_artwork/apply", json={"accept": ["shot.s0002"]})
+    assert result.status_code == 200, result.text
+    assert result.json()["applied"] == ["shot.s0002"]
+    doc = saved(root)
+    assert doc["title"] == artwork["title"]
+    assert doc["meta"] == artwork
+
+
 def test_apply_bad_accept(client):
     assert client.post(f"{P}/proposals/p_demo_001/apply", json={"accept": ["nope"]}).status_code == 422
     assert client.post(f"{P}/proposals/p_demo_001/apply", json={"accept": 3}).status_code == 422

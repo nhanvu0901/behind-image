@@ -18,12 +18,15 @@ export async function mount(host, { shell, scope, pipeline }) {
     const box = h('pre', { class: 'text', hidden: true });
     const tog = h('button', { class: 'small', text: 'Xem văn bản', onclick: () => { box.hidden = !box.hidden; tog.textContent = box.hidden ? 'Xem văn bản' : 'Ẩn văn bản'; if (!box.textContent) box.textContent = paraText(s); } });
     const [bid, n] = s.work_id.split('/');
+    const bio = s.kind === 'painter_bio';
     return h('div', { class: 'srcrow', 'data-code': s.code },
-      h('div', null, h('b', { text: s.book_title }), ' ', h('span', { class: 'sub', text: `${s.code} · ${s.author || ''} · ${s.words} từ · ${s.paragraphs.length} đoạn` }),
+      h('div', null, h('b', { text: bio ? 'Tiểu sử họa sĩ' : s.book_title }), ' ', h('span', { class: 'sub', text: [s.code, s.author, `${s.words} từ`, `${s.paragraphs.length} đoạn`].filter(Boolean).join(' · ') }),
         h('div', null, s.low_trust ? h('span', { class: 'tag lowtrust', title: s.trust_note, text: LOW_TRUST }) : trustOf(s.trust) === 'restored' ? restoredTag(s.trust_note) : null,
           h('span', { class: 'tag', style: { marginLeft: s.low_trust || trustOf(s.trust) === 'restored' ? '6px' : '0' }, text: s.included ? 'đang dùng làm nguồn' : 'không dùng làm nguồn' })),
         s.sections?.length ? h('div', { class: 'sub', text: 'Các mục: ' + s.sections.slice(0, 8).join(' · ') + (s.sections.length > 8 ? ' ...' : '') }) : null, box),
-      h('div', { style: { display: 'flex', gap: '8px' } }, tog, h('a', { class: 'lnk', href: `#/library/work/${bid}/${Number(n)}`, text: 'Mở mục trong thư viện' })));
+      h('div', { style: { display: 'flex', gap: '8px' } }, tog,
+        bio ? h('a', { class: 'lnk', href: projectHash(pid, 'script'), text: 'Xem nguồn tra cứu ở bước Kịch bản' })
+          : h('a', { class: 'lnk', href: `#/library/work/${bid}/${Number(n)}`, text: 'Mở mục trong thư viện' })));
   };
   root.replaceChildren(...[
     h('h1', { text: p.title }),

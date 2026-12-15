@@ -22,7 +22,10 @@ def test_person_and_fills_are_accepted_omissions():
     camera = [{"at": {"rel": 0}, "cx": 500, "cy": 500, "zoom": 1}, {"at": {"rel": 1}, "cx": 500, "cy": 500, "zoom": 1}]
     sb = {"shots": [{"id": "s", "start": {"t": 0}, "slots": {"image": {"asset": "main"}}, "params": {"camera": camera}}], "compose_notes": [{"moment": "m1", "region": "A", "reason": "fills"}]}
     metrics = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
-    assert metrics["pointers_asked_vs_drawn"]["ok"]
+    metric = metrics["pointers_asked_vs_drawn"]
+    assert metric["ok"] and metric["value"] == 0
+    assert metric["asked"] == metric["shown_by_camera"] == 1
+    assert metric["drawn"] == 0
 
 
 def test_ring_with_manual_center_must_enclose_requested_box():
@@ -60,6 +63,21 @@ def test_stale_fills_note_does_not_hide_a_small_unpointed_region():
     sb = {"shots": [{"id": "s", "moment": "m", "start": {"t": 0}, "slots": {"image": {"asset": "main"}}, "params": {"camera": camera}, "overlays": []}], "compose_notes": [{"moment": "m", "region": "A", "reason": "fills"}]}
     metric = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}["pointers_asked_vs_drawn"]
     assert metric["ok"] and metric["items"][0]["reason"] == "unknown"
+
+
+def test_frame_filling_label_is_counted_from_its_c7_note():
+    visual = {"moments": [{"id": "m", "say": [
+        {"labels": [{"region": "A", "word": 0}]}, {"point": [{"region": "A", "word": 1}]},
+    ]}]}
+    timing = {"duration": 5, "words": [{"s": 1}, {"s": 2}]}
+    sb = {"shots": [], "compose_notes": [
+        {"rule": "C6", "moment": "m", "region": "A", "reason": "outside"},
+        {"rule": "C7", "moment": "m", "region": "A", "reason": "fills"},
+    ]}
+    metric = pointer_metrics(sb, visual, timing, {})[-1]
+    assert metric["shown_by_camera"] == 1
+    assert metric["value"] == 1
+    assert [(item["reason"], item["acceptable"]) for item in metric["items"]] == [("fills", True), ("outside", False)]
 
 
 def test_only_actionable_omission_reasons_are_counted_and_split():

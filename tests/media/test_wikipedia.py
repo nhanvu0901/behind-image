@@ -206,3 +206,31 @@ def test_the_real_transport_is_never_used_by_a_test(monkeypatch):
     from bti.media.errors import RealModelsOff
     with pytest.raises(RealModelsOff):
         WikipediaSource().search("Noyon Cathedral", "image", 5)
+
+
+def test_search_leads_uses_only_commons_leads_and_keeps_the_wikidata_item():
+    entry = page("Noyon Cathedral", 1, lead="Noyon_cathedral.jpg", files=["File:Noyon nave.jpg"])
+    entry["pageprops"] = {"wikibase_item": "Q42"}
+    src, net, _ = source({"query": {"pages": [entry]}}, COMMONS)
+    lead, = src.search_leads("Noyon Cathedral")
+    assert lead["source_id"] == "File:Noyon cathedral.jpg" and lead["wikidata_id"] == "Q42"
+    assert parse_qs(urlparse(net.urls[1]).query)["titles"] == ["File:Noyon cathedral.jpg"]
+
+
+def test_work_aspect_uses_physical_width_and_height(monkeypatch):
+    src = WikipediaSource()
+
+    def claim(amount, unit, rank="normal"):
+        return {"rank": rank, "mainsnak": {"datavalue": {"value": {
+            "amount": amount, "unit": f"http://www.wikidata.org/entity/{unit}",
+        }}}}
+
+    def get(url, params):
+        assert url == "https://www.wikidata.org/w/api.php" and params["ids"] == "Q42"
+        return {"entities": {"Q42": {"claims": {
+            "P2049": [claim(8, "Q174728", "deprecated"), claim(80, "Q174728")],
+            "P2048": [claim(1, "Q11573")],
+        }}}}
+
+    monkeypatch.setattr(src, "_get", get)
+    assert src.work_aspect("Q42") == 0.8

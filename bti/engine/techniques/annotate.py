@@ -5,7 +5,7 @@ pixels too (they scale with the camera zoom).  Lifted from build_v2.py Spot, Rin
 
 Timing semantics (overlay start .. end):
   HI-01  ramp_in starts at start; ramp_out STARTS at end and runs ramp_out seconds past it (the shot clips it).
-  AN-01  draws on over draw_s from start, holds hold_s, fades over fade_s; nothing is drawn at or after end.
+  AN-01  draws on over draw_s from start (out_quad), holds hold_s, fades over fade_s (the appear ease); nothing is drawn at or after end.
   AN-05  pops in over pop_s from start; pop-out starts at end (lingers pop_s past it).
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import numpy as np
 
 from ..base import OverlayRenderer, hex_to_bgr
 from ..registry import technique
-from ..vfx import ramp, ring, spotlight, text_layer
+from ..vfx import appear, put, ramp, ring, spotlight, text_layer
 
 
 def _ctx_zoom(context, asset, bundle=None):
@@ -49,9 +49,13 @@ def _region_xy(context, asset):
 class Spotlight(OverlayRenderer):
     """Darken everything outside a feathered ellipse around `at` to `floor` brightness."""
 
+    def frame_state(self, t):
+        p = self.p
+        return appear(t, self.t0, float(p["ramp_in"])) * (1 - appear(t, self.t1, float(p["ramp_out"])))
+
     def apply(self, f, t, view):
         p = self.p
-        a = ramp(t, self.t0, float(p["ramp_in"]), "inout_sine") * (1 - ramp(t, self.t1, float(p["ramp_out"]), "inout_sine"))
+        a = self.frame_state(t)
         if a <= 0 or view is None:
             return f
         sx, sy = view.to_screen(*self.ctx.point(p["at"], view.asset_key))
@@ -78,15 +82,22 @@ class Spotlight(OverlayRenderer):
 class Ring(OverlayRenderer):
     """A light ring drawn on clockwise from the top around `at`, held, then faded."""
 
-    def apply(self, f, t, view):
+    def frame_state(self, t):
+        if t < self.t0 or t >= self.t1:
+            return (0.0, 0.0)
         p = self.p
-        if t < self.t0 or t >= self.t1 or view is None:
-            return f
         draw, hold, fade = float(p["draw_s"]), float(p["hold_s"]), float(p["fade_s"])
         prog = ramp(t, self.t0, draw, "out_quad")
-        al = float(p["opacity"]) * (1 - ramp(t, self.t0 + draw + hold, fade))
+        al = float(p["opacity"]) * (1 - appear(t, self.t0 + draw + hold, fade))
+        return (0.0, 0.0) if al <= 0 else (prog, al)
+
+    def apply(self, f, t, view):
+        if view is None:
+            return f
+        prog, al = self.frame_state(t)
         if al <= 0:
             return f
+        p = self.p
         x, y = view.to_screen(*self.ctx.point(p["at"], view.asset_key))
         thick = max(6, float(p["stroke_pct_width"]) / 100.0 * self.ctx.w)
         return ring(f, x, y, float(p["radius"]) * view.z, prog, al, thick, hex_to_bgr(p["color"]))
@@ -106,6 +117,50 @@ class Ring(OverlayRenderer):
         diam = bundle.sv("ring", "diameter_pct_width", 23.4)
         d["radius"] = max(1.15 * max(float(reg.get("rx") or 0), float(reg.get("ry") or 0)), 0.012 * 1920.0 / z) if reg else float(round(diam / 100.0 * _visible_w(context, asset) / 2))      # relative to the visible frame
         return d
+
+
+@technique("AN-TEASE-01", "overlay")
+class TeaserCutout(OverlayRenderer):
+    """Pop in an undimmed sample of the painting on the surrounding matte."""
+
+    POP_S = 0.22
+    RIM = (236, 245, 255)  # warm white in BGR
+
+    @classmethod
+    def default_params(cls, tid, spec, context, bundle):
+        params = super().default_params(tid, spec, context, bundle)
+        asset = context.get("asset") or {}
+        point, _ = _region_xy(context, asset)
+        if point is not None:
+            params["at"] = point
+        elif asset.get("w") and asset.get("h"):
+            params["at"] = [asset["w"] / 2, asset["h"] / 2]
+        return params
+
+    def frame_state(self, t):
+        if not self.t0 <= t < self.t1:
+            return 0.0
+        return ramp(t, self.t0, self.POP_S, "out_quad")
+
+    def apply(self, f, t, view):
+        progress = self.frame_state(t)
+        if not progress or view is None:
+            return f
+        at = self.p["at"]
+        x, y = self.ctx.point(at, view.asset_key)
+        region = self.ctx.asset(view.asset_key).get("regions", {}).get(at, {}) if isinstance(at, str) else {}
+        radius = max(8, np.hypot(region.get("rx", 0) or 0, region.get("ry", 0) or 0))
+        x0, y0, x1, y1 = self.p["box"]
+        size = int(round(min(x1 - x0, y1 - y0) * (0.72 + 0.28 * progress)))
+        disc_r = size / 2
+        image, source_alpha, _ = view.img.view(x, y, 0.80 * disc_r / radius, size, size)
+        axis = np.arange(size, dtype=np.float32) + 0.5 - disc_r
+        distance = np.hypot(axis[:, None], axis[None, :])
+        edge = np.clip((disc_r - distance) / 3, 0, 1)[..., None]
+        rim = np.clip((distance - disc_r + 6) / 2, 0, 1)[..., None]
+        image = image * (1 - rim) + np.asarray(self.RIM, dtype=np.float32) * rim
+        alpha = progress * edge * np.maximum(rim, source_alpha)
+        return put(f, round((x0 + x1 - size) / 2), round((y0 + y1 - size) / 2), image, alpha)
 
 
 @technique("AN-05", "overlay")
@@ -147,17 +202,18 @@ class DimensionAnnotation(OverlayRenderer):
         x0, y0, x1, y1 = self._rect(view)
         ov = np.zeros((H, W), np.uint8)
         c, th = 255, int(p["line_px"])
-        cv2.line(ov, (int(x0), int(y0 - 24)), (int(x1), int(y0 - 24)), c, th, cv2.LINE_AA)
-        cv2.line(ov, (int(x0 - 40), int(y0)), (int(x0 - 40), int(y1)), c, th, cv2.LINE_AA)
-        for a, b in (((x0, y0 - 38), (x0, y0 - 10)), ((x1, y0 - 38), (x1, y0 - 10)),
+        def fp(x, y):                              # 1/16 px fixed point (cv2 shift=4): the lines glide with the camera
+            return int(round(x * 16)), int(round(y * 16))
+        for a, b in (((x0, y0 - 24), (x1, y0 - 24)), ((x0 - 40, y0), (x0 - 40, y1)),
+                     ((x0, y0 - 38), (x0, y0 - 10)), ((x1, y0 - 38), (x1, y0 - 10)),
                      ((x0 - 54, y0), (x0 - 26, y0)), ((x0 - 54, y1), (x0 - 26, y1))):
-            cv2.line(ov, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), c, th, cv2.LINE_AA)
+            cv2.line(ov, fp(*a), fp(*b), c, th, cv2.LINE_AA, 4)
         a = (ov.astype(np.float32) / 255 * e)[:, :, None]
         f = f * (1 - a) + 255 * a
         cx, cy = W // 2, H // 2
-        self.L_w.apply(f, e, 0, int(y0 - 62) - cy)
-        self.L_h.apply(f, e, int(x0 - 150) - cx, 0)
-        self.L_c.apply(f, e, int(x1 + 330) - cx, int(y0 + 60) - cy)
+        self.L_w.apply(f, e, 0, (y0 - 62) - cy)
+        self.L_h.apply(f, e, (x0 - 150) - cx, 0)
+        self.L_c.apply(f, e, (x1 + 330) - cx, (y0 + 60) - cy)
         return f
 
     @classmethod

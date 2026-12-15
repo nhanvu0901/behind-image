@@ -21,6 +21,7 @@ from .errors import OpError
 from .log import ChangeLog, number, valid_batch_id
 
 UNDO_KEYS = ("base_rev", "actor", "note")
+LOG_DOCS = ("picks", "storyboard", "narration")        # brief 8: narration batches are logged too (bti/script/oplog.py)
 
 
 def _stale(rev: str, doc: str) -> OpError:
@@ -31,14 +32,16 @@ def _answer(rev: str, applied: int, batch: str | None, dry: bool, changes: list,
     return {"rev": rev, "applied": applied, "batch": batch, "dry_run": dry, "changes": changes, "issues": issues, "created": created, **more}
 
 
-def run_batch(adapter, body: Any, log: ChangeLog) -> dict:
+def run_batch(adapter, body: Any, log: ChangeLog, *, prefetched: dict | None = None) -> dict:
     """Apply a batch of operations to the document of `adapter`. Returns the answer of the route; raises `OpError`."""
     req: Request = parse_request(body)
     registry.check_ops(adapter.kind, req.ops)
     _, rev = adapter.read()
     if rev != req.base_rev:
         raise _stale(rev, adapter.kind)
-    fetched = {} if req.dry_run else adapter.prefetch(req.ops)
+    fetched = {}
+    if not req.dry_run:
+        fetched = adapter.prefetch(req.ops) if prefetched is None else prefetched
     with adapter.lock():
         cur, rev = adapter.read()
         if rev != req.base_rev:
@@ -62,7 +65,7 @@ def _log(log: ChangeLog, record: dict, before: dict, after: dict) -> str | None:
         return None
 
 
-def _undo_request(body: Any) -> dict:
+def undo_request(body: Any) -> dict:
     fields = []
     if not isinstance(body, dict):
         raise OpError("invalid_request", "The request body must be a JSON object.", fields=[{"path": "", "problem": "must be a JSON object"}])
@@ -88,7 +91,7 @@ def _undo_request(body: Any) -> dict:
 
 def run_undo(adapters: dict, batch: str, body: Any, log: ChangeLog) -> dict:
     """Undo one batch of the log (see `bti.ops.undo`). `adapters` maps a document name to its adapter."""
-    req = _undo_request(body)
+    req = undo_request(body)
     rec = log.get(batch) if valid_batch_id(batch) else None
     if rec is None or rec.get("doc") not in adapters:
         raise OpError("batch_not_found", "There is no batch %s in the change log of this project." % str(batch)[:40])
@@ -138,8 +141,8 @@ def run_undo(adapters: dict, batch: str, body: Any, log: ChangeLog) -> dict:
 def list_changes(log: ChangeLog, doc: Any, limit: Any) -> dict:
     """The answer of `GET /api/projects/{pid}/changes`: the newest records first, without the copies."""
     fields = []
-    if doc is not None and doc not in ("picks", "storyboard"):
-        fields.append({"path": "doc", "problem": "must be picks or storyboard (leave it out for both)", "allowed": ["picks", "storyboard"]})
+    if doc is not None and doc not in LOG_DOCS:
+        fields.append({"path": "doc", "problem": "must be picks, storyboard or narration (leave it out for all)", "allowed": list(LOG_DOCS)})
     n = 50
     if limit is not None:
         try:

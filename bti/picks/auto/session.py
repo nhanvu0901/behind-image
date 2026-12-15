@@ -1,8 +1,10 @@
-"""One session of the agent in a work folder (both runners: Antigravity's `agy` and Claude Code's `claude`).
+"""One session of the agent in a work folder (the runners: Antigravity's `agy`, Claude Code's `claude`, and Codex's `codex`).
 
 The runners are those of the storyboard draft (`bti/draft/providers/`): the same command lines, the same confinement (the folder holds
-copies only; `claude` may write only under out/ and run only the helper commands this job names; the project is listed before and after
-by the draft's guard), the same repair message sent into the SAME conversation, the same result object. What is added here:
+copies only; `claude` may write only under out/ and run only the helper commands this job names; `codex` runs in its `workspace-write`
+sandbox, which has no such per-command rules (see bti/draft/providers/codex.py); the project is listed before and after by the draft's
+guard), the same repair message sent into the SAME conversation (for `codex`: into the resumed session, one program per turn), the same
+result object. What is added here:
 
   * limits against a run that never ends: a time limit and a limit of steps (tool calls) per session, and one repair round. The time limit
     is the runner's own watchdog; the step limit is ours (the progress events count the steps, and the process tree is ended when the count
@@ -56,7 +58,7 @@ class Outcome:
 
 # ---------------------------------------------------------------------------------------------------------------- seams (tests replace them)
 def agent_module(model_id: str | None):
-    """The runner of a model id: Claude Code for `claude:<model>@<effort>`, else Antigravity (the draft's own rule)."""
+    """The runner of a model id: Claude Code for `claude:<model>@<effort>`, Codex for `codex:<model>@<effort>`, else Antigravity (the draft's own rule)."""
     return draft_run._agent_module(model_id)
 
 
@@ -157,11 +159,11 @@ def run_session(ws_root: Path, *, model: str, project_dir: Path, ctx=None, label
         out.status = "cancelled"
     elif status == "timeout":
         out.status = "timeout"
-        out.code = getattr(a, "error_code", None) or "agy_timeout"
+        out.code = getattr(a, "error_code", None) or draft_run.timeout_code(model)
         out.message = draft_run.vi(out.code, getattr(a, "error_message", ""))
     elif status == "error":
         out.status = "error"
-        out.code = getattr(a, "error_code", None) or "agy_error"
+        out.code = getattr(a, "error_code", None) or draft_run.error_code(model)
         wait = getattr(a, "retry_after_seconds", None) if out.code in draft_run.RATE_LIMIT_CODES else None
         out.retry_after_seconds = wait
         out.message = (draft_run.rate_limit_sentence(out.code, wait) if out.code in draft_run.RATE_LIMIT_CODES

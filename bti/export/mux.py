@@ -31,7 +31,7 @@ def chapter_marks(chapters, duration: float) -> list[dict]:
     every mark ends where the next starts, the last at `duration`. Chapters are sorted and cut to the video."""
     rows = []
     for c in chapters or []:
-        if isinstance(c, dict) and isinstance(c.get("start"), (int, float)):
+        if isinstance(c, dict) and c.get("role") != "outro" and isinstance(c.get("start"), (int, float)):
             rows.append((float(c["start"]), pretty_chapter(c.get("name") or c.get("title") or "")))
     rows = sorted((s, t) for s, t in rows if 0 <= s < duration)
     if not rows:

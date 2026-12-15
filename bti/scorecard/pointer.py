@@ -9,7 +9,7 @@ from bti.compose.pointer import classify
 from bti.compose.composer import _mark_is_person
 
 REASONS = {
-    "outside": "Vùng nằm ngoài khung hình.", "person": "Vùng là người hoặc một phần cơ thể.",
+    "outside": "Vùng nằm ngoài khung hình.", "person": "Vùng là người.",
     "fills": "Vùng chiếm khung hình; camera đã chỉ vào vùng này.",
     "read": "Hộp đọc đã chỉ vào vùng này.", "repeat": "Vùng đã được chỉ hai lần.",
     "outside_frame": "Nhãn nằm ngoài khung hình.", "no_space": "Không có chỗ đặt nhãn.",
@@ -26,10 +26,12 @@ def pointer_metrics(sb, visual, timing, picks):
     requests = []
     for moment in visual.get("moments") or []:
         for intent in moment.get("say") or []:
-            for point in (*intent.get("point", []), *intent.get("labels", [])):
-                wi = point.get("word")
-                if isinstance(wi, int) and 0 <= wi < len(words):
-                    requests.append({"moment": moment.get("id"), "region": point.get("region"), "word": wi, "time": float(words[wi]["s"])})
+            for kind, points in (("C6", intent.get("point", [])), ("C7", intent.get("labels", []))):
+                for point in points:
+                    wi = point.get("word")
+                    if isinstance(wi, int) and 0 <= wi < len(words):
+                        requests.append({"moment": moment.get("id"), "region": point.get("region"), "word": wi,
+                                         "time": float(words[wi]["s"]), "rule": kind})
     requested_regions = {req["region"] for req in requests}
     tm = Timing(timing)
     config = load_bundle(sb.get("style", "gae")).style["compose"]
@@ -119,8 +121,11 @@ def pointer_metrics(sb, visual, timing, picks):
             bad_ring.append({"shot": mark["shot"], "region": mark["region"], "time": mark["time"], "message": "Vòng tròn chưa bao hết vùng được chỉ."})
     off, omitted = [], []
     drawn = 0
+    shown_by_camera = 0
     notes = sb.get("compose_notes") or []
     for req in requests:
+        rule = req["rule"]
+        req = {key: value for key, value in req.items() if key != "rule"}
         options = [m for m in marks if not m["used"] and m["region"] == req["region"]]
         if options:
             m = min(options, key=lambda x: abs(x["time"] - req["time"]))
@@ -132,15 +137,19 @@ def pointer_metrics(sb, visual, timing, picks):
         if any(m["region"] == req["region"] and m["time"] <= req["time"] < m.get("end", m["time"]) for m in marks):
             drawn += 1
             continue
-        candidates = [n for n in notes if n.get("moment") == req["moment"] and n.get("region") == req["region"] and n.get("reason")]
+        # An edge placement is counted through the KEY-01 row, like other drawn labels.
+        candidates = [n for n in notes if n.get("moment") == req["moment"] and n.get("region") == req["region"]
+                      and n.get("rule", rule) == rule and n.get("reason") and n["reason"] != "edge"]
         reason = candidates[0]["reason"] if candidates else "unknown"
         if reason == "read" and any(region == req["region"] and left <= req["time"] < right for region, left, right in readings):
             drawn += 1
             continue
         if reason == "read":
             reason = "unknown"
-        if reason in ("person", "fills") and current_ladder(req) != reason:
+        if rule == "C6" and reason in ("person", "fills") and current_ladder(req) != reason:
             reason = "unknown"
+        if reason == "fills":
+            shown_by_camera += 1
         omitted.append({**req, "reason": reason, "message": REASONS.get(reason, REASONS["unknown"]), "acceptable": reason in ("person", "fills")})
     for m in marks:
         if not m["used"]:
@@ -151,5 +160,6 @@ def pointer_metrics(sb, visual, timing, picks):
     return [
         {"key": "pointer_not_enclosing", "value": len(bad_ring), "target": 0, "ok": not bad_ring, "items": bad_ring},
         {"key": "pointer_off_word", "value": len(off), "target": 0, "ok": not off, "items": off},
-        {"key": "pointers_asked_vs_drawn", "value": failures, "target": 0, "asked": len(requests), "drawn": drawn, "split": split, "ok": failures == 0, "items": omitted},
+        {"key": "pointers_asked_vs_drawn", "value": failures, "target": 0, "asked": len(requests),
+         "drawn": drawn, "shown_by_camera": shown_by_camera, "split": split, "ok": failures == 0, "items": omitted},
     ]

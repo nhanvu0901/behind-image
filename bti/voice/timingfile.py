@@ -33,6 +33,7 @@ def build_timing(plan, spans: list[dict], words: list[dict], ranges: list[tuple[
     for i, c in enumerate(chunks):
         first_chunk.setdefault(c.chapter, i)
     ordered = [ch for ch in plan.narration.chapters if ch.id in first_chunk]
+    has_outro = any(ch.role == "outro" for ch in ordered)
     for k, ch in enumerate(ordered):
         i = first_chunk[ch.id]
         sp = spans[i]
@@ -43,6 +44,8 @@ def build_timing(plan, spans: list[dict], words: list[dict], ranges: list[tuple[
         first_w = words[ranges[i][0]]["s"] if ranges[i][0] < len(words) else sp["start"]
         lead = {"kind": kind, "start": round(sp["start"] - gap, 4), "end": round(max(first_w, sp["start"]), 4)}
         item = {"id": ch.id, "name": ch.title or ch.id, "start": start, "end": round(end, 4), "card": bool(ch.card), "lead": lead}
+        if has_outro:
+            item["role"] = ch.role
         if ch.card:      # the chapter card sits at the end of the silence, 2.8 s (0.2 s of air before it, none after)
             item["card_start"] = round(sp["start"] - float(sil["card_length"]), 4)
             item["card_end"] = round(sp["start"], 4)

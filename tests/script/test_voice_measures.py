@@ -1,5 +1,7 @@
+import pytest
+
 from script_helpers import make_narration
-from bti.script.stats import count_words, narration_stats
+from bti.script.stats import count_words, narration_stats, voice_counts
 from bti.script.validate import voice_issues
 
 
@@ -16,6 +18,104 @@ def test_voice_measures_find_places_and_leave_warnings():
     assert codes <= TOLERATED["narration"]
     st = narration_stats(n)
     assert st['softeners_per_1000'] > 9 and st['ledger_words'] >= 2
+
+
+def test_five_scattered_so_openers_do_not_warn():
+    n = make_narration()
+    for beat in [b for c in n.chapters for b in c.beats][:5]:
+        beat.text = 'So the light falls on the floor. The room is still.'
+    assert not any(i['code'] == 'opener_repeated' for i in voice_issues(n))
+
+
+@pytest.mark.parametrize('opener', ['And', 'But', 'So', 'Now'])
+def test_repeated_opener_warns_once_on_the_third_sentence(opener):
+    n = make_narration()
+    c = n.chapters[0]
+    c.beats[0].text = f'{opener} the door opens. {opener.upper()} the light comes in.'
+    third = f'{opener} the room grows brighter.'
+    c.beats[1].text = f'{third} {opener} the shadows recede.'
+
+    warnings = [i for i in voice_issues(n) if i['code'] == 'opener_repeated']
+    assert [(i['chapter'], i['beat'], i['sentence']) for i in warnings] == [
+        (c.id, c.beats[1].id, third),
+    ]
+
+
+def test_repeated_opener_resets_at_a_chapter_boundary():
+    n = make_narration()
+    n.chapters[0].beats[-1].text = 'So the door opens. So the light comes in.'
+    n.chapters[1].beats[0].text = 'So the room grows brighter. So the shadows recede.'
+    assert not any(i['code'] == 'opener_repeated' for i in voice_issues(n))
+
+
+def test_or_opener_warns_on_its_sentence():
+    n = make_narration()
+    beat = n.chapters[0].beats[0]
+    sentence = 'Or the room is darker than it looks.'
+    beat.text = f'Ordinary light fills the room. {sentence}'
+    warnings = [i for i in voice_issues(n) if i['code'] == 'opener_repeated']
+    assert [(i['beat'], i['sentence']) for i in warnings] == [(beat.id, sentence)]
+
+
+def test_look_invites_warn_only_past_the_script_limit():
+    from bti.auto_run.checks import TOLERATED
+
+    n = make_narration()
+    opening, body, outro = n.chapters
+    outro.role = 'outro'
+    opening.beats[0].text = 'Now look up. The painter asked us to notice the gold.'
+    opening.beats[-1].text = 'Why does it shine? Look across to the window.'
+    body.beats[0].text = ('And turn to the door. But come back to the figure. '
+                          'So go back to the frame. Then follow the line of light.')
+    outro.beats[0].text = 'Watch the window.'
+
+    def warnings():
+        return [i for i in voice_issues(n) if i['code'] == 'look_invites']
+
+    assert warnings() == []
+    excess = ['Notice the candle.', 'See where the floor ends.', 'Watch the shadow disappear.']
+    body.beats[1].text = ' '.join(excess)
+    assert [(i['chapter'], i['beat'], i['sentence'], i['level']) for i in warnings()] == [
+        (body.id, body.beats[1].id, sentence, 'warning') for sentence in excess
+    ]
+    assert 'look_invites' in TOLERATED['narration']
+
+
+@pytest.mark.parametrize('sentence', [
+    'Numbered, weighed, divided.',
+    "He had weighed the king and found he wasn't good enough.",
+    'God counts the days of the kingdom.',
+    'A merchant weighs coins on brass scales.',
+    'A weight hangs from the scale beside her.',
+    'The scales are empty.',
+    'The scale tips under the sack.',
+])
+def test_ledger_words_allow_literal_details_and_story_actions(sentence):
+    n = make_narration()
+    n.chapters[0].beats[0].text = sentence
+    assert voice_counts(sentence)[1] == narration_stats(n)['ledger_words'] == 0
+    assert not any(i['code'] == 'ledger_words' for i in voice_issues(n))
+
+
+@pytest.mark.parametrize('sentence', [
+    'This tips the scale toward a wedding.',
+    'The evidence leans the other way.',
+    'The mirror weighs against that reading.',
+    'The inscription leans in favour of a wedding.',
+    'The missing seal tips the balance against a contract.',
+    'The painter sides with the first reading.',
+    'The detail weighs both ways.',
+    'The verdict is still open.',
+    'On balance, it looks like a wedding.',
+    'The scales tip.',
+])
+def test_ledger_words_flag_the_narrators_weighing_of_readings(sentence):
+    n = make_narration()
+    beat = n.chapters[0].beats[0]
+    beat.text = sentence
+    warnings = [i for i in voice_issues(n) if i['code'] == 'ledger_words']
+    assert [(i['beat'], i['sentence']) for i in warnings] == [(beat.id, sentence)]
+    assert voice_counts(sentence)[1] == narration_stats(n)['ledger_words'] >= 1
 
 
 def test_echo_identifies_original_sentence_and_beliefs_are_allowed():
@@ -126,20 +226,24 @@ def test_ending_length_boundaries_and_year():
     def codes():
         return {i['code']: i for i in voice_issues(n)}
     answer.beats[0].text = ' '.join(['word'] * 60)
-    close.beats[0].text = ' '.join(['Word'] * 20) + '. ' + ' '.join(['Word'] * 20) + '.'
+    close.beats[0].text = (' '.join(['Word'] * 20) + '. ') * 4
     assert not {'closing_too_long', 'answer_too_long', 'ending_too_long'} & codes().keys()
     assert codes()['ending_length']['level'] == 'info'
     answer.beats[0].text += ' extra'
     assert codes()['answer_too_long']['level'] == 'warning'
     assert codes()['ending_too_long']['level'] == 'warning'
-    close.beats[0].text = 'One. Two. Three.'
+    answer.beats[0].text = ' '.join(['word'] * 60)
+    close.beats[0].text = 'Extra ' + close.beats[0].text
     assert 'closing_too_long' in codes()
+    close.beats[0].text = 'One. Two. Three.'
+    assert 'closing_too_long' not in codes()
     close.beats[0].text = ' '.join(['word'] * 26) + '.'
     assert 'closing_too_long' in codes()
     close.beats[0].text = 'The year was 1434.'
     assert 'closing_too_long' in codes()
-    answer.beats[0].text = 'Short.'
-    close.beats[0].text = 'Short.'
+    close.beats[0].text = ' '.join(['Word'] * 15) + '. ' + ' '.join(['Word'] * 15) + '.'
+    assert codes()['ending_length']['words'] == 90
+    answer.beats[0].text = ' '.join(['word'] * 59)
     assert 'ending_length' not in codes() and 'ending_too_long' not in codes()
 
 

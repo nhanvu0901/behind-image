@@ -165,7 +165,7 @@ def test_narration_issues_chapters_budgets_show_facts():
     o = O.narration_outputs()
     o["narration"]["chapters"][1]["beats"] += o["narration"]["chapters"][1]["beats"]
     assert "c02" in bad("narration.chapter_budgets", o)["value"]
-    # the budget is a ceiling: `max_over` fails a chapter that is over by more than that share even inside the symmetric tolerance
+    # `max_over` fails a chapter that is over by more than that share even inside the symmetric tolerance
     over = O.narration_outputs()
     extra = over["narration"]["chapters"][2]["beats"][0]
     over["narration"]["chapters"][2]["beats"].append({**extra, "id": "bx", "text": O.narration_text(50)})            # 333 words of budget, 4 x 83 + 50 = 382: 14.7% over
@@ -174,7 +174,7 @@ def test_narration_issues_chapters_budgets_show_facts():
     assert bad("narration.chapter_budgets", over, tolerance=0.3, max_over=0.1)["value"] == {"c03": [382, 333]}
     under = O.narration_outputs()
     under["narration"] = O.narration(per_chapter=260)
-    good("narration.chapter_budgets", under, tolerance=0.3, max_over=0.1)                                              # under the ceiling is fine for max_over
+    good("narration.chapter_budgets", under, tolerance=0.3, max_over=0.1)                                              # under the budget is fine for max_over
     good("narration.every_beat_has_show", O.narration_outputs())
     o = O.narration_outputs()
     o["narration"]["chapters"][0]["beats"][0]["show"] = []

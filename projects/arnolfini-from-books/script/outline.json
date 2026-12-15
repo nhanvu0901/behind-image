@@ -43,13 +43,15 @@
   },
   {
    "id": "c02",
-   "role": "chapter",
-   "title": "THE MERCHANT'S WARDROBE",
+   "role": "ground",
+   "title": "VAN EYCK AND THE COUPLE IN BRUGES",
    "card": true,
-   "purpose": "Ground the painting in 15th-century Bruges by analyzing the couple's extravagant clothes as a deliberate promotional showcase for Giovanni Arnolfini's luxury fabric trade.",
+   "purpose": "Introduce Van Eyck and the merchant household in fifteenth-century Bruges, explain what is known about the sitters, and set out the question of a ceremony or a memorial.",
    "word_budget": 270,
    "facts": [
     "f02",
+    "f03",
+    "f04",
     "f07",
     "f08",
     "f09",
@@ -181,8 +183,7 @@
    "word_budget": 120,
    "facts": [
     "f01",
-    "f05",
-    "f27"
+    "f05"
    ],
    "show": [
     "D1",

@@ -21,7 +21,7 @@ TILE_H = 270
 HEAD_H = 44
 MARK_OFFSET_S = 1.3
 POINTING_TECHNIQUES = frozenset({"HI-01", "X-HI-01", "AN-01"})
-MARK_TECHNIQUES = frozenset({"HI-01", "X-HI-01", "AN-01", "X-ANN-01", "X-ANN-02", "DOC-01", "KEY-01", "NUM-01"})
+MARK_TECHNIQUES = frozenset({"HI-01", "X-HI-01", "AN-01", "AN-TEASE-01", "X-ANN-01", "X-ANN-02", "DOC-01", "KEY-01", "NUM-01"})
 
 
 def shot_sample_time(shot: dict, t0: float, t1: float) -> float:

@@ -8,53 +8,68 @@ THE APPROVED OUTLINE
 {{OUTLINE}}
 
 {{PREVIOUS}}
+{{EARLIER_LINES}}
 YOUR TASK
 {{TASK}}
 
 HOW TO FOLLOW THE OUTLINE
-- Follow the six voice principles in HOW THIS CHANNEL NARRATES (orient before intrigue; one narrator, the channel's own voice; the first time you point at a gesture, object or sign, say in the same sentence what it is or means; plain, complete sentences understood at first hearing, one thing per sentence; say each point once and return to it at most once, in new words, for a new reason; feeling comes from things, and the reasoning stays silent).
-- EACH POINT AT MOST TWICE IN THE WHOLE SCRIPT. The outline lists a fact in the chapter that tells it and, at most, in one later chapter that returns to it. Tell a fact in full only in the first of them. In the second, return to it in one short clause of new words, from another side, and only to answer that chapter's question. A fact the outline does not list for the chapter you are writing is not spoken there at all, not even in passing. When THE CHAPTERS ALREADY WRITTEN are shown, read them first and note which points are told and which have used their return: you may not say those again, and you never reuse a sentence or an image from them.
-- THE GROUND (the chapter with ROLE: ground) tells in full, once, who is shown, how we know and what the question stands on. In every later chapter those things are known: use them in a clause, never tell them again, and never ask a question an earlier chapter has answered. When you tell an object, give the human fact that makes it matter to the video's question, and stop there: the PURPOSE lines of the outline are your plan, never words to speak.
-- Keep the chapters, their order and their ids. Each chapter's budget is a CEILING: do not go over it. Aim for 90 to 100 percent of it. A chapter over its budget is cut and written again, so cut it yourself while you write. The whole narration comes to {{TARGET_WORDS}} words or fewer (the sum of the outline's budgets).
-- Use only the facts in the fact table, and only as certain as their certainty word says. Do not add a fact that is not in the table. A fact marked view is an opinion: it is the only kind you say as an opinion ("I think", "to me", or a plain "this shows", "it looks like"), and you give no opinion that is not in the table.
+- Follow the six voice principles and THE SHAPE OF THE WHOLE in HOW THIS CHANNEL NARRATES (below): how the narrator speaks and what each part holds is written there, once. This list only says how the outline binds you.
+- The PURPOSE lines of the outline are your plan, never words to speak. A step's PURPOSE names the thing it starts from and what the viewer gains: begin the chapter at that thing, and make sure the gain is told.
+- Keep the chapters, their order and their ids. A fact is spoken only in the chapters whose FACTS line lists it: in full in the first of them, and as a short return in the second (principle 5). A fact the outline does not list for the chapter you are writing is not spoken there at all, not even in passing. The facts the cold open lists have used their first mention there. When THE CHAPTERS ALREADY WRITTEN are shown, read them first and note which points are told and which have used their return.
+- Every fact a chapter's FACTS line lists is said in that chapter: a thing together with what it is or meant, a view as a view, a detail in its one sentence. When words run short, tighten the wording, never drop the meaning of a thing you name.
+- Each chapter's budget is a guide, not a wall: a chapter may run up to {{BUDGET_WINDOW}} percent under or over it, and inside that window its length follows its facts. The cold open, the answer, the close and the outro keep their own word limits, whatever their budget. The whole narration comes to about {{TARGET_WORDS}} words (the sum of the outline's budgets).
+- Use only the facts in the fact table, and only as certain as their certainty word says: follow HOW SURE YOU SOUND, also where a fact has a conflict note. Do not add a fact that is not in the table, and give no opinion that is not a fact marked view.
 - Cite the fact ids a paragraph rests on, in its >> line. Never put source ids (such as PAY-07) or fact ids in the spoken text.
-- You are the narrator, not a reviewer of books. The fact table and its conflict notes say who said what, for the owner; the viewer has never heard of the books. NEVER speak the name of an author of a source, and never say "the books", "both books", "the sources", "this source", "that passage" or "the book says".
-- Where a fact has a conflict note, follow HOW SURE YOU SOUND: both readings are set out only where they are the video's question or could change its answer; otherwise tell the better supported reading with one softener. Never attribute a reading to "a reading", "historians", "scholars", "critics", or "some/others". A dispute that does not serve the video's question is dropped.
-- Name a person only when that person belongs to the story itself (the artist, a sitter, a patron), never as an authority for an interpretation.
-- Never speak a remark meant for the owner or about the quality of a source ("check this before it is used", "that passage may describe a different painting"). Leave the fact out of the narration instead.
 - Sources marked LOW TRUST are not a basis for any statement.
 - Sources marked RESTORED give uncertain possibilities, never established facts: state them cautiously in your own voice ("probably", "could be", "maybe"), never as established fact and never in an author's name. Take no number, date or quotation from them unless the fact table also cites another source for it, and never guess what a […] mark hides.
-- Target sentence lengths for the ear: most sentences 8 to 18 words, none over {{MAX_SENTENCE_WORDS}}, one idea per sentence. Split longer ideas into clean, separate sentences.
 
 THE COLD OPEN (chapter with ROLE: cold_open)
-Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting and the people, move to the two strange things, then pull back to the whole painting on the question.
+Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting, go to the people, or to the part of the work the scene is in, for the first look and the turn, then pull back to the whole painting on the question; no close view of a small thing except the things of the tease and the turn, when the turn is a thing on the picture.
 
-Two worked cold-open examples (different kinds of paintings):
+Three worked cold opens (different kinds of paintings and of turns):
 
-Example 1 (landscape, a why question — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
+Example 1 (landscape, a why question; the turn is a thing on the picture that does not fit, and the first sentence points at it — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
 ```
 ## c01 COLD OPEN
-This is Hunters in the Snow, painted by Pieter Bruegel the Elder in 1565. Three tired hunters and their dogs trudge downhill on the left, above skaters on frozen ponds. Behind the flat village rise jagged snowy peaks, though no mountain stands anywhere in Flanders. And after a whole day out, the three men carry home a single fox. Why did a painter from the flat Low Countries set a wall of Alps behind his own village?
+In 1565, Pieter Bruegel the Elder painted Hunters in the Snow, and he put one thing in it that his country never had. It could be any winter evening at home. Three hunters and their dogs come back over a hill, above a village with skaters on its frozen ponds.
+But behind that village rise jagged, snowy peaks, and no mountain stands anywhere in Flanders. So why did he set a wall of Alps behind his own village? Walk down that hill with me, and keep watching those peaks.
 ```
 
-Example 2 (crowded religious scene, an either-or question — *The Feast in the House of Levi*, Paolo Veronese, 1573):
+Example 2 (crowded religious scene, two answers; no turn in the cold open, a tease of two things, and the first sentence stands on what the picture is taken for — *The Feast in the House of Levi*, Paolo Veronese, 1573):
 ```
 ## c01 COLD OPEN
-This is The Feast in the House of Levi, painted by Paolo Veronese in 1573. Under a bright stone arcade, Christ sits at the centre of a long table crowded with guests and servants. Veronese began this canvas as a Last Supper, the most solemn meal in the Christian story. Yet on the stairs a servant holds a cloth to his bleeding nose. And near the front a jester plays with a parrot on his wrist. Was Veronese turning a sacred supper into theatre, or painting the Venice he knew into a Bible story?
+The Feast in the House of Levi by Paolo Veronese looks like a feast from the Bible, until you meet the guests. Under a bright stone arcade, Christ sits at the centre of a long, crowded table.
+But two of his guests are hard to place there. By the stairs, a jester holds a parrot on his wrist. And across from him, two soldiers eat and drink. So is this really the feast its title names? Come along this table with me, and meet them one by one.
 ```
 
-Both examples name the painting and painter in the first sentence, orient the viewer before raising the puzzle, give each strange detail a sentence of its own, and end cleanly on the question in plain words: one why, or two possibilities side by side.
+Example 3 (a quiet scene, a why question; the sources give no turn, and the first sentence stands on the painter's choice — *The Milkmaid*, Johannes Vermeer, about 1658):
+```
+## c01 COLD OPEN
+In The Milkmaid, painted around 1658, Johannes Vermeer gave a whole picture to a kitchen maid pouring milk. Nothing else happens. She stands alone by a window, and a thin stream of milk runs from her jug into a bowl.
+So why did Vermeer give so plain a moment so much care? Stay in her kitchen with me, and see what he does with it.
+```
+
+In each example the first sentence names the painting and the painter and already gives a reason to stay: what the picture looks like and where that stops holding, a thing in it that should not be there, or the plain choice the question asks about. None opens on a bare label. Each then shows the scene in a sentence or two, gives the turn in one sentence when there is one (or, with two answers, turns the viewer back and sets two things against the first look, explaining neither), and asks the question in plain words: one why, or, where the sources hold two answers, only whether the first reading holds. Each ends on a bridge that belongs to that painting alone and promises the viewer something to see for themselves; the three are built differently, and yours copies none of them. None of them tours the picture, and none makes a small thing strange.
+
+THE OUTRO (chapter with ROLE: outro)
+Follow THE OUTRO in HOW THIS CHANNEL NARRATES. Its PURPOSE in the outline says which ask it makes. It is one beat, and its >> line reads `facts: none | show: the view of the close, held`.
 
 BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
-- For every fact id, count the beats whose >> line cites it. More than two: cut or regroup until it is two or fewer.
-- For every fact cited twice, read the two beats side by side. The second must be shorter, must not explain the point again, and must share no run of four words with the first.
-- Count the softeners (probably, could, may, might, seems, perhaps). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
-- Search for lean, tip, weigh, scale, evidence, verdict and "in our view". None may remain.
-- Every sentence that names a thing in the painting names one thing, unless a single view holds them side by side; and no beat is a single short sentence that only says a thing is there.
-- The question is answered once, in the answer chapter: at most sixty words, straight to the thing kept for it and then the answer, with the two possibilities not set out again. The close is one or two sentences, at most forty words, the view kept for it said as "I" or as a plain statement: no recap, no new history, nothing said twice, and a last image on the picture of at most twenty-five words. Count the words of the two together: 70 to 100. Read the question, then the last sentence: both are about the same subject, and the close is not about how the picture was painted unless the question is.
-- Every "I" sentence says a fact marked view, cited in its >> line. No opinion of your own making, none in the cold open or the ground, each view once, and none that only says you could not tell or cannot decide.
-- Read the opinions in a row. About half are "I", the rest plain statements about the thing; no opening ("I think", "this shows") more than three times; no "I read", "my reading", "I interpret", "I would argue" or "arguably"; and none is surer than its fact in the table (a fact that says may or might keeps that distance).
-- No sentence, image or closing phrase of yours appears twice anywhere in the script, and no phrase of these instructions is spoken.
+Each line names the rule to check against; the rule and its numbers are written there.
+- The line: read the first and last sentence of every step. Each step begins at a thing on the picture and ends knowing one thing more about the question (THE CHAPTERS).
+- Each point once: for every fact id, count the chapters whose beats cite it. More than two: cut or regroup. Where there are two, the second is a short return that says something new, and calls the thing by its name of two or three words (principle 5).
+- Each fact told: for every chapter, each fact of its FACTS line is cited by a beat of that chapter, each view is said, and each thing named has what it is or meant (principle 3).
+- Each detail short: no detail runs past two sentences, interrupts another thing or ends a chapter (principle 3).
+- How it sounds: say each beat as you would to a friend. A sentence that sounds like a label on a wall is said again as talk, with the same facts (TALK, DO NOT READ ALOUD).
+- The rhythm: read every short sentence together with the one before it. One that only repeats, sums up or announces is cut. Then find any three sentences in a row of nearly one length (LONG, THEN SHORT).
+- The joins: count the sentences that open with "So", and read the first sentence of every step. It moves on to its thing and tells nothing again (principle 4, THE CHAPTERS).
+- The unsure reading: where a second reading or a likely name opens, the possibility is named once in the words of the story, what follows keeps "would", and no sentence reads as a step of a proof (ONE DOUBT, SAID ONCE).
+- How sure: count the softeners (HOW SURE YOU SOUND). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
+- The "I": every "I" sentence says a fact marked view, cited in its >> line, and is no surer than that fact; none rules on an either-or question (THE NARRATOR'S "I", THE ANSWER).
+- Silent reasoning and own voice: no word of weighing, and no statement handed to unnamed people (principles 2 and 6).
+- The ending: count the words of the answer and the close against their limits, and run the test of THE CLOSE.
+- The bridge and the outro: each could belong to no other video, and neither tells a fact.
+- No sentence, image or phrase of yours appears twice anywhere in the script.
 
 {{NOTES}}
 

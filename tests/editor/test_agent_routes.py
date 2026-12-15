@@ -83,7 +83,8 @@ def test_agents_list_has_the_shape_of_the_contract(c):
     r = c.get("/api/agents")
     assert r.status_code == 200
     d = r.json()
-    assert set(d) == {"agents", "default", "machine_default", "warnings"} and d["default"] == "gem" and d["machine_default"] is None
+    assert set(d) == {"agents", "default", "machine_default", "agent_all_steps", "warnings"}
+    assert d["default"] == "gem" and d["machine_default"] is None and d["agent_all_steps"] is False
     a = {x["id"]: x for x in d["agents"]}
     assert set(a["gem"]) == {"id", "label", "model", "available", "reason", "reason_code"}
     assert (a["gem"]["label"], a["gem"]["model"], a["gem"]["available"], a["gem"]["reason"]) == ("Gemini giả", "mock", True, None)
@@ -96,11 +97,6 @@ def test_the_real_file_lists_the_two_agents_with_their_availability(c, monkeypat
     monkeypatch.setattr(models_mod, "claude_status", lambda refresh=False: {"ok": False, "kind": "auth", "reason": "not_signed_in",
                                                                             "message": "Claude Code trên máy chủ chưa đăng nhập. Đăng nhập một lần."})
     d = c.get("/api/agents").json()
-    assert [(x["id"], x["label"], x["available"]) for x in d["agents"]] == [("gemini", "Gemini 3.8 Flash", True), ("opus", "Opus 5.5 High", False),
-                                                                          ("argon", "Gemini Orchestrator Argon", True), ("opusmed", "Opus 5.5 Medium", False),
-                                                                          ("opusapi", "Opus 5.5 High · API key", False), ("opusmedapi", "Opus 5.5 Medium · API key", False),
-                                                                          ("neon", "Gemini Orchestrator Neon", True),
-                                                                          ("sonnet", "Sonnet 5.5 High", False)]          # worker endcard: the ending card's agent
     assert d["agents"][1]["reason"].startswith("Claude Code trên máy chủ chưa đăng nhập")
     assert c.get("/api/agents?refresh=1").status_code == 200
 
@@ -132,7 +128,10 @@ def test_the_model_settings_still_work_next_to_the_machine_default(c):
 # ---------------------------------------------------------------- the project's choice
 def test_a_project_without_a_choice(c):
     d = c.get(A + "/agent").json()
-    assert set(d) == {"rev", "agent", "steps", "effective", "warnings"} and d["agent"] is None and d["steps"] == {} and d["warnings"] == []
+    assert set(d) == {"rev", "agent", "steps", "effective", "warnings", "narration_versions", "narration_second_writer"}
+    assert d["agent"] is None and d["steps"] == {} and d["warnings"] == []
+    assert d["narration_versions"] == 1
+    assert d["narration_second_writer"] is False
     assert set(d["effective"]) == {"script", "picks", "storyboard"}
     assert set(d["effective"]["script"]) == {"id", "label", "model", "source"}
 

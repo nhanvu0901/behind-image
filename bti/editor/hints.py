@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from bti.ops.errors import ERRORS as OPS_ERRORS        # the operations' table: the one source of the codes they share with the rest of the API
+from bti.script.limits import ANSWER_MAX_WORDS, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS, ENDING_MAX_WORDS, ENDING_MIN_WORDS, MAX_SENTENCE_WORDS
 
 RETRY = ("no", "after_fix", "later")
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -44,7 +45,12 @@ def _t(retry: str, fix: str) -> dict:
 # ----------------------------------------------------------------------------------------------------------------- the table
 HINTS: dict[str, dict] = {
     # leftovers
-    "review_leftovers_need_owner": _t("after_fix", "Ask the owner to inspect review_leftovers.md and allow export on the page."),
+    "review_leftovers_need_owner": _t("after_fix", "Ask the owner to review the findings and allow export on the project's export page."),
+    "youtube_title_needed": _t("after_fix", "Choose the YouTube title on the export page or with title.choose."),
+    "thumbnail_regions_needed": _t("after_fix", "Add a named region to the main painting on the picks page."),
+    "thumbnail_prompt_template_missing": _t("after_fix", "Install skills/thumbnail/PROMPT.template.md."),
+    "thumbnail_prompt_invalid": _t("after_fix", "Follow the thumbnail prompt response format and run the workspace check."),
+    "thumbnail_prompt_no_output": _t("later", "Call thumbnail.prompt again."),
     # --- generic: the codes an error gets when nothing more specific is known (by status), and the shared ones
     "bad_request": _t("after_fix", "Read `detail`, correct the request and send it again."),
     "forbidden": _t("no", "This call is not allowed on this project; read `detail` for the rule."),
@@ -116,6 +122,7 @@ HINTS: dict[str, dict] = {
     "outline_not_approved": _t("after_fix", "Approve the outline: POST /api/projects/{pid}/outline/approve with {\"rev\": <outline rev>}."),
     "outline_stale": _t("after_fix", "The outline changed after it was approved: approve it again (POST /api/projects/{pid}/outline/approve)."),
     "no_outline": _t("after_fix", "There is no outline: make it with POST /api/projects/{pid}/outline/generate or /outline/import."),
+    "no_alt_narration": _t("after_fix", "There is no alternative narration: set narration_versions to 2 via PUT /api/projects/{pid}/agent and run a full narration.generate."),
     "no_narration": _t("after_fix", "There is no narration: write it with POST /api/projects/{pid}/narration/generate or /narration/import."),
     "outline_has_errors": _t("after_fix", "Fix the errors listed in `issues` (PUT /api/projects/{pid}/outline), then approve again."),
     "narration_has_errors": _t("after_fix", "Fix the errors listed in `issues` and `chapter_diff` (PUT /api/projects/{pid}/narration or POST .../narration/ops), then approve again."),
@@ -127,6 +134,7 @@ HINTS: dict[str, dict] = {
     # worker stalechap: narration validation error when a chapter id is not in the approved outline.
     "chapter_not_in_outline": _t("after_fix", "Drop the chapter that is not in the outline (POST /api/projects/{pid}/narration/ops with drop_chapter) or regenerate the narration for the approved outline."),
     "op_invalid": _t("after_fix", "Correct the operation named in `detail` (GET the narration for the current beat and chapter ids), then send the ops again."),
+    "narration_voiced": _t("after_fix", "Regenerate the voice after the change, or ask the owner: the words of an approved narration whose voice is made change only on the owner's word (on the page), then the narration is approved again and POST /api/projects/{pid}/voice/generate makes the voice again. A change of the cited facts alone (set_facts) is taken."),
     "prompt_error": _t("after_fix", "The prompt cannot be built from the current documents: read `detail`."),
     "model_required": _t("after_fix", "Name a model in `model` (GET /api/models lists them), or leave `model` out to use the project's agent."),
     "model_invalid": _t("after_fix", "Send `model` as a model id string, or leave it out to use the project's agent."),
@@ -199,6 +207,10 @@ HINTS: dict[str, dict] = {
     # --- tightbox (2026-11-21): picks.tighten (POST /api/projects/{pid}/picks/tighten, bti/picks/auto/tighten_job.py)
     "tighten_nothing_to_do": _t("no", "Every region on the main painting is already tight (or there are no regions to tighten)."),
     # --- join2: the one agent run of a project (the pictures agent, a prompt-box turn and a draft run one at a time)
+    "main_asset_not_found": _t("after_fix", "Choose the main painting on the page, then run again."),
+    "clip_taken_out": _t("no", "Read the moment's reason for leaving this found clip out and review the edit if needed."),
+    "wanted_unused": _t("after_fix", "Show the wanted picture on the moment of its line, {\"want\": id, \"else\": a region or the whole painting}, or remove it from wanted."),
+    "main_asset_already_set": _t("after_fix", "Use the main painting already chosen for this project."),
     "agent_job_running": _t("later", "Another agent job of this project is running (the agent's choice of pictures, a prompt-box turn or a draft): wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again."),
     "turn_not_escalated": _t("after_fix", "That turn did not end as `escalate` (or an agent run of it that failed): only such a turn can be handed to the pictures agent; send POST /api/projects/{pid}/picks/auto with the lines instead."),
 
@@ -243,6 +255,15 @@ HINTS: dict[str, dict] = {
     "claude_error": _t("later", "Claude Code reported an error: call again; if it repeats choose the other agent."),
     "claude_no_result": _t("later", "Claude Code stopped without an answer: call again."),
     "claude_timeout": _t("later", "The agent ran past its time limit and was stopped: call again, or work on fewer chapters."),
+    # brief 4.5, part A: the Codex runner (`codex:<model>@<effort>`)
+    "codex_missing": _t("no", "Codex (the codex command) is not installed on the server: choose another agent (PUT /api/projects/{pid}/agent)."),
+    "codex_auth": _t("after_fix", "Codex is not signed in on the server: the owner must run `codex login` there, then call again."),
+    "codex_config": _t("no", "Codex on this machine cannot be used (too old or not running): choose another agent."),
+    "codex_model": _t("after_fix", "Use a Codex model id of the form codex:<model>@<effort> that the account may use, or choose an agent."),
+    "codex_rate_limit": _t("later", "The Codex quota of the ChatGPT plan is used up: call again after `retry_after_seconds`, or choose another agent."),
+    "codex_error": _t("later", "Codex reported an error: call again; if it repeats choose another agent."),
+    "codex_no_result": _t("later", "Codex stopped without an answer: call again."),
+    "codex_timeout": _t("later", "The agent ran past its time limit and was stopped: call again, or work on fewer chapters."),
     "draft_tampered": _t("after_fix", "The agent changed files outside its workspace and its result was dropped: check the project, then run the draft again."),
     "draft_no_output": _t("later", "The agent wrote no result file: run the draft again (POST /api/projects/{pid}/draft/start)."),
     "compile_empty": _t("later", "No shot could be built from the agent's result: run the draft again."),
@@ -314,7 +335,7 @@ HINTS: dict[str, dict] = {
     "unknown_agent": _t("after_fix", "Use one of the agent ids in `allowed` (GET /api/agents lists them)."),
     "unknown_step": _t("after_fix", "Use a step id that GET /api/projects/{pid}/agent lists under `effective`."),
     "invalid_payload": _t("after_fix", "Send the body in the shape of the route: read `detail`, correct it and send again."),
-    "agentic_role_needs_agy": _t("after_fix", "Choose an agy or Claude Code model for this role (it works with files and tools)."),
+    "agentic_role_needs_agy": _t("after_fix", "Choose an agy, Claude Code or Codex model for this role (it works with files and tools)."),
     "invalid_model": _t("after_fix", "Send each role's model as a non-empty model id string."),
     "unknown_role": _t("after_fix", "Use only role names listed by GET /api/settings/models."),
 
@@ -353,7 +374,8 @@ HINTS: dict[str, dict] = {
     # --- c5cli: who may approve a gate and spend (bti/auto.py, bti/editor/auto_api.py)
     "gate_needs_human": _t("after_fix", "Ask the owner to approve this gate on the page, or to turn automatic running on for this project and allow the gate (the switch on the page, PUT /api/projects/{pid}/auto), then call again."),
     "auto_needs_human": _t("no", "Ask the owner to change automatic running on the page: an agent may only read it (GET /api/projects/{pid}/auto)."),
-    "spend_needs_human": _t("no", "Ask the owner to start this paid call on the page: an agent never spends money, whatever the settings of automatic running."),
+    "setting_needs_owner": _t("no", "Ask the owner to change automatic running for new projects on the settings page."),
+    "spend_needs_human": _t("no", "Ask the owner to start this call on the page. Actions of cost kind paid require the owner."),
     # c6auto: the automatic run (bti/auto_run/)
     "auto_not_enabled": _t("after_fix", "Ask the owner to turn automatic running on for this project (the switch on the page, PUT /api/projects/{pid}/auto), then call again."),
     "auto_running": _t("later", "An automatic run of this project is going: follow it (GET /api/longjobs/{job_id}) or stop it (POST /api/longjobs/{job_id}/cancel), then call again."),
@@ -385,9 +407,10 @@ HINTS.update({
     "instruction_echo": _t("after_fix", "Rewrite the borrowed instruction in fresh words."),
     "too_many_things": _t("after_fix", "Name fewer things in this beat, or give each a sentence that says something about it."),
     "beats_too_thin": _t("after_fix", "Combine or develop short beats to give the narration room to flow."),
-    "opener_repeated": _t("after_fix", "Vary sentence openings and avoid starting with Or."),
+    "opener_repeated": _t("after_fix", "Vary the opening when three sentences in a row in a chapter start with the same word (And, But, So or Now). Avoid starting a sentence with Or."),
+    "look_invites": _t("after_fix", "Bring the thing in by where it is; keep the invitations to look for the far moves of the eye."),
     "i_too_few": _t("after_fix", "Use the narrator’s I for the available views, at most ten times."),
-    "closing_too_long": _t("after_fix", "Keep the close to one or two sentences and at most 40 words, with the last sentence at most 25 words; say the view as I or plainly, without recap or new history."),
+    "closing_too_long": _t("after_fix", f"Keep the close to at most {CLOSING_MAX_WORDS} words and the last sentence to at most {MAX_SENTENCE_WORDS} words. Leave out recaps and new history."),
     "ground_told_again": _t("after_fix", "Shorten the later return and use it for a new point, then check the narration again."),
 })
 
@@ -401,14 +424,18 @@ HINTS.update({
 HINTS.update({
     "views_none": _t("after_fix", "Add an author's view from the sources if one exists; otherwise use no narrator I."),
     "view_in_ground": _t("after_fix", "Move the view out of the cold open or ground."),
-    "answer_budget_high": _t("after_fix", "Keep the answer chapter budget at most 60 words."),
-    "closing_budget_high": _t("after_fix", "Keep the closing chapter budget at most 40 words."),
-    "answer_too_long": _t("after_fix", "Go straight to the thing kept for the answer and then the answer; do not set the two possibilities out again."),
-    "ending_too_long": _t("after_fix", "Keep the answer and close together to 70 to 100 words."),
-    "ending_length": _t("no", "The answer and close are within the 70 to 100 word target."),
+    "answer_budget_high": _t("after_fix", f"Keep the answer chapter budget at most {ANSWER_MAX_WORDS} words."),
+    "closing_budget_high": _t("after_fix", f"Keep the closing chapter budget at most {CLOSING_MAX_WORDS} words."),
+    "answer_too_long": _t("after_fix", f"Answer directly in at most {ANSWER_MAX_WORDS} words. Go straight to the thing kept for the answer."),
+    "ending_too_long": _t("after_fix", f"Keep the answer and close together to {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS} words."),
+    "ending_length": _t("no", f"The answer and close are within the {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS} word target."),
     "closing_no_view": _t("after_fix", "Keep a view of the whole picture for the closing."),
     "i_without_view": _t("after_fix", "This I gives an opinion that is not in the fact table: say a view of the table there, or tell the thing plainly without I."),
-    "view_unused": _t("after_fix", "Say the listed view as I in a beat citing it, or remove it from the chapter."),
+    "view_unused": _t("after_fix", "Say the listed view once in a beat of that chapter that cites it, or remove it from the chapter's FACTS."),
+    # owner 2026-12-03: a listed fact is told; the video ends on the view kept for the close
+    "fact_untold": _t("after_fix", "Tell the listed fact in a beat of that chapter that cites it (the thing with what it is or meant), or remove it from the chapter's FACTS."),
+    "closing_extra_facts": _t("after_fix", f"Keep at most one view and {CLOSING_MAX_TURN_BACK_FACTS} returning facts in the closing's FACTS. Each returning fact needs a home in an earlier chapter."),
+    "closing_last_not_view": _t("after_fix", "End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it."),
 })
 
 # worker pointseq: pointer word check.
@@ -464,7 +491,7 @@ def default_hint(status: int) -> dict:
 
 
 # codes of the job records and of the stage packages that reach an agent through a job (`error_code`), not through an HTTP error
-EXTRA_CODES = ("agy_busy", "agy_config", "claude_config", "voice_chunks_failed", "voice_chunks_missing", "frames_mismatch", "join_failed",
+EXTRA_CODES = ("agy_busy", "agy_config", "claude_config", "codex_config", "voice_chunks_failed", "voice_chunks_missing", "frames_mismatch", "join_failed",
                "mux_failed", "part_missing", "render_failed", "project_gone", "interrupted")
 
 _PID_PATH = re.compile(r"^/api/projects/([a-z0-9][a-z0-9_-]{0,63})(?:/|$)")
@@ -651,3 +678,28 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# Bridge and outro checks.
+HINTS.update({
+    "cold_open_no_closing_question": _t("after_fix", "Put an open question immediately before the bridge."),
+    "cold_open_bridge_missing": _t("after_fix", "Add one short bridge after the cold-open question."),
+    "cold_open_bridge_length": _t("after_fix", "Keep the bridge between 6 and 14 words."),
+    "bridge_generic": _t("after_fix", "Name a detail of this painting in the bridge."),
+    "bridge_repeats": _t("after_fix", "Give the bridge a fresh opening and wording."),
+    "bridge_view_changes": _t("after_fix", "Hold the question's view through the bridge with no new marks or text."),
+    "outro_missing": _t("after_fix", "Add an outro with one ask after the closing chapter."),
+    "outro_order": _t("after_fix", "End with one closing chapter followed by one outro."),
+    "outro_role": _t("after_fix", "Keep the outro role from the outline."),
+    "outro_card": _t("after_fix", "Set CARD: no for the outro."),
+    "outro_facts": _t("after_fix", "Set FACTS: none for the outro."),
+    "outro_budget": _t("after_fix", "Give the outro a 12 to 28 word budget."),
+    "outro_beats": _t("after_fix", "Write the outro as one beat."),
+    "outro_word_count": _t("after_fix", "Keep the outro between 12 and 28 words."),
+    "outro_sentences": _t("after_fix", "Keep the outro to one or two sentences."),
+    "outro_two_asks": _t("after_fix", "Make only one ask in the outro."),
+    "outro_banned": _t("after_fix", "Replace the stock phrase with wording specific to the work."),
+    "outro_tells_fact": _t("after_fix", "Leave out numbers and facts, and write facts: none."),
+    "outro_repeats": _t("after_fix", "Give the outro a fresh opening and wording."),
+    "closing_view_outro_marks": _t("after_fix", "Hold the closing view through the outro with no new marks or text."),
+    "hard_words": _t("after_fix", "Replace the uncommon word with one that is easy to understand by ear."),
+})

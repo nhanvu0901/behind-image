@@ -1,7 +1,9 @@
 """The two agents and the choice of one: the choices file, the project's `agent.json`, the machine default, availability, and the ONE
 function that says which model a call uses (contract docs/design/2026-11-18-agent-choice.md, sections 2 to 4). No model is called."""
 import json
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -10,8 +12,12 @@ from bti import settings as S
 from bti.script import models as models_mod
 from bti.script.store import ProjectGone
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+from codex_testkit import install_fake  # noqa: E402  (the fake `codex` on a temporary path; no real program, no model call)
+
 DEFAULT_MODEL = "agy:gemini-3.8-flash-high"
 OPUS_MODEL = "claude:claude-opus-5-5@high"
+CODEX_MODEL = "codex:gpt-6.2-sol@medium"
 MOCK_FILE = {"default": "gem", "agents": [{"id": "gem", "label": "Gemini giả", "model": "mock"}, {"id": "ops", "label": "Opus giả", "model": "mock-b"}],
              "steps": {"script": ["script.outline", "script.narration"], "picks": ["picks"], "storyboard": ["draft", "edit.fast", "edit.deep"]}}
 
@@ -62,11 +68,18 @@ def test_the_tracked_file_is_the_contract():
                                                            ("opusapi", "Opus 5.5 High · API key", "claudeapi:claude-opus-5-5@high"),
                                                            ("opusmedapi", "Opus 5.5 Medium · API key", "claudeapi:claude-opus-5-5@medium"),
                                                            ("neon", "Gemini Orchestrator Neon", "agy:gemini-pro-orchestrator-neon"),
-                                                           ("sonnet", "Sonnet 5.5 High", "claude:claude-sonnet-5-5@high")]      # worker endcard
+                                                           ("hydrogen", "Gemini 4 Hydrogen XHigh", "agy:gemini-4-hydrogen-xhigh"),   # owner 12-03: the Orchestrators left Antigravity
+                                                           ("sonnet", "Sonnet 5.5 High", "claude:claude-sonnet-5-5@high"),      # worker endcard
+                                                           ("neonhigh", "Gemini 4 Neon High", "agy:gemini-4-neon-high"),       # owner 12-06: the video viewer
+                                                           ("solmed", "GPT-6.2-Sol Medium", CODEX_MODEL),
+                                                           ("opuslow", "Opus 5.5 Low", "claude:claude-opus-5-5@low")]
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
                                                         "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
-                                                        "ending_card": ["ending_card"]}                                                    # worker endcard
-    assert c.step_defaults == (("ending_card", "sonnet"),) and c.step_default("ending_card") == "sonnet" and c.step_default("script") is None
+                                                        "ending_card": ["ending_card"], "narration_judge": ["narration_judge"],
+                                                        "script_second": ["script_second"]}
+    assert dict(c.step_defaults) == {"ending_card": "sonnet", "review": "neonhigh", "narration_judge": "opuslow", "script_second": "solmed"}
+    assert c.step_default("ending_card") == "sonnet" and c.step_default("script") is None
+    assert c.step_default("review") == "neonhigh"
     assert c.step_of("edit.deep") == "storyboard" and c.step_of("review") == "review" and c.step_of("library.restore") is None
 
 
@@ -350,6 +363,56 @@ def test_availability_when_agy_does_not_answer_or_lacks_the_model(monkeypatch):
     assert g["available"] is False and g["reason_code"] == "model_not_listed"
 
 
+def test_the_codex_choice_is_listed_as_unavailable_with_a_reason_until_codex_is_there(tmp_path, monkeypatch):
+    """Brief 4.5 part A: `solmed` is in GET /api/agents on every machine; where `codex` is not installed or not signed in, it says so in words."""
+    def solmed():
+        return {x["id"]: x for x in AG.public_agents(refresh=True)["agents"]}["solmed"]
+    off = solmed()                                                                              # the tests' safety switch: nothing is started
+    assert off["available"] is False and off["reason_code"] == "real_models_off" and off["model"] == CODEX_MODEL and off["label"] == "GPT-6.2-Sol Medium"
+    fake = install_fake(tmp_path / "bin", monkeypatch)
+    assert solmed() == {"id": "solmed", "label": "GPT-6.2-Sol Medium", "model": CODEX_MODEL, "available": True, "reason": None, "reason_code": None}
+    assert [c["argv"] for c in fake.calls()] == [["login", "status"]]                           # the check is the program's own; no model is called
+    fake.mode("signed_out")
+    out = solmed()
+    assert out["available"] is False and out["reason_code"] == "not_signed_in" and "codex login" in out["reason"]
+    monkeypatch.setenv("BTI_CODEX_BIN", "")
+    out = solmed()
+    assert out["available"] is False and out["reason_code"] == "not_installed"
+    assert "npm install -g @openai/codex" in out["reason"] and "codex login" in out["reason"]
+    assert fake.calls("run") == []
+
+
+def test_the_codex_check_is_cached_and_does_not_touch_the_other_agents(tmp_path, monkeypatch):
+    fake = install_fake(tmp_path / "bin", monkeypatch)
+    monkeypatch.setattr(models_mod, "agy_models", lambda refresh=False: ([{"slug": "gemini-3.8-flash-high", "label": "G"}], None))
+    monkeypatch.setattr(models_mod, "claude_status", lambda refresh=False: {"ok": True, "kind": None, "reason": None, "message": None})
+    for _ in range(3):
+        a = {x["id"]: x for x in AG.public_agents()["agents"]}
+        assert a["solmed"]["available"] is True and a["gemini"]["available"] is True and a["opus"]["available"] is True
+    assert len(fake.calls()) == 1                                                               # one `codex login status` for three lists
+    out = AG.public_agents()
+    assert out["default"] == "gemini" and out["machine_default"] is None                       # adding the choice changed no default
+    assert AG.model_availability("codex:broken")["reason_code"] == "unknown_model"              # a malformed id is not the family's
+
+
+def test_only_the_optional_second_writer_defaults_to_the_codex_choice(proj):
+    c = AG.load_choices()
+    assert c.default != "solmed"
+    assert {step for step, choice in c.step_defaults if choice == "solmed"} == {"script_second"}
+    assert all(not str(S.model_for(r)).startswith("codex:") for r in S.ROLES)
+    assert {r for r in S.ROLES if AG.model_for_project(proj, r).model == CODEX_MODEL} == {"script_second"}
+
+
+def test_choosing_the_codex_agent_for_a_project_gives_every_step_its_model(proj, tmp_path, monkeypatch):
+    install_fake(tmp_path / "bin", monkeypatch)
+    choose(proj, agent="solmed")
+    for role in ("script.outline", "script.narration", "script.title", "picks", "draft", "edit.fast", "edit.deep", "music"):
+        r = AG.model_for_project(proj, role)
+        assert (r.agent_id, r.model) == ("solmed", CODEX_MODEL), role
+    spec = models_mod.resolve(CODEX_MODEL)
+    assert (spec["provider"], spec["model"], spec["effort"], spec["label"]) == ("codex", "gpt-6.2-sol", "medium", "Codex: gpt-6.2-sol (medium)")
+
+
 def test_a_mock_agent_is_available(mock_agents):
     out = AG.public_agents()
     assert {x["id"]: x["available"] for x in out["agents"]} == {"gem": True, "ops": False}      # `mock-b` is no configured model: its reason says so
@@ -370,16 +433,14 @@ def test_review_step_falls_back_to_picks_when_unset(proj, settings_file):
     r_neon = AG.model_for_project(proj, "review")
     assert (r_neon.agent_id, r_neon.model, r_neon.source) == ("neon", "agy:gemini-pro-orchestrator-neon", "step")
     assert AG.model_for_project(proj, "picks").agent_id == "opus"
+    # owner 12-06: without a choice for picks or review, the viewer is the review step's own default, Gemini 4 Neon High
     choose(proj, agent="argon")
-    assert AG.model_for_project(proj, "review").agent_id == "argon"
+    r = AG.model_for_project(proj, "review")
+    assert (r.agent_id, r.model, r.source) == ("neonhigh", "agy:gemini-4-neon-high", "step_default")
     choose(proj)
     S.set_machine_agent("opusmed")
-    assert AG.model_for_project(proj, "review").agent_id == "opusmed"
+    assert AG.model_for_project(proj, "review").agent_id == "neonhigh"
     S.set_machine_agent(None)
-    S.save_model_settings({"picks": "agy:gemini-pro-orchestrator-g1-pro"})
-    assert AG.model_for_project(proj, "review").model == "agy:gemini-pro-orchestrator-g1-pro"
-    S.save_model_settings({"review": "agy:gemini-pro-orchestrator-neon"})
-    assert AG.model_for_project(proj, "review").model == "agy:gemini-pro-orchestrator-neon"
 
 
 # ---------------------------------------------------------------- worker endcard: a step's own default agent (`step_defaults`)
@@ -433,3 +494,71 @@ def test_the_tracked_files_give_the_ending_card_to_sonnet(proj):
     assert AG.model_for_project(proj, "script.outline").agent_id == "opus"
     assert "ending_card" in S.ROLES and S.ROLE_LABELS["ending_card"] and "ending_card" not in S.AGENTIC_ROLES
 
+
+
+@pytest.mark.parametrize("enabled, expected", [
+    (False, [("neonhigh", "step_default"), ("sonnet", "step_default"), ("opus", "default")]),
+    (True, [("opus", "machine_all_steps")] * 3),
+])
+def test_agent_all_steps_resolution(proj, settings_file, enabled, expected):
+    settings_file.write_text(json.dumps({"agent": "opus", "agent_all_steps": enabled}), encoding="utf-8")
+    effective = AG.project_view(proj)["effective"]
+    for (role, step), (agent, source) in zip(
+        [("review", "review"), ("ending_card", "ending_card"), ("draft", "storyboard")], expected
+    ):
+        resolved = AG.model_for_project(proj, role)
+        assert (resolved.agent_id, resolved.source) == (agent, source)
+        assert effective[step] == resolved.public()
+
+
+def test_project_choices_win_with_agent_all_steps_enabled(proj, settings_file):
+    settings_file.write_text(json.dumps({"agent": "opus", "agent_all_steps": True}), encoding="utf-8")
+    choose(proj, agent="gemini", steps={"review": "neonhigh"})
+    resolved = AG.model_for_project(proj, "review")
+    assert (resolved.agent_id, resolved.source) == ("neonhigh", "step")
+    resolved = AG.model_for_project(proj, "ending_card")
+    assert (resolved.agent_id, resolved.source) == ("gemini", "project")
+    assert AG.model_for_project(proj, "ending_card", OPUS_MODEL).source == "request"
+
+
+def test_narration_versions_and_judge_use_the_project_agent_document(proj):
+    initial = AG.project_view(proj)
+    assert initial["narration_versions"] == 1
+    assert initial["effective"]["narration_judge"]["model"] == "claude:claude-opus-5-5@low"
+
+    for invalid in (None, True, False, 0, 3, 1.0, 2.0, "2", [], {}):
+        with pytest.raises(AG.AgentError) as exc:
+            AG.update_project(proj, {"narration_versions": invalid}, initial["rev"])
+        assert exc.value.code == "invalid_payload"
+    assert not (proj / "agent.json").exists()
+
+    two = AG.update_project(proj, {"narration_versions": 2, "steps": {"narration_judge": "opuslow"}}, initial["rev"])
+    assert two["narration_versions"] == AG.narration_versions(proj) == 2
+    assert two["effective"]["narration_judge"]["source"] == "step"
+    changed = AG.update_project(proj, {"steps": {"narration_judge": "opus"}}, two["rev"])
+    assert changed["narration_versions"] == 2
+    assert changed["effective"]["narration_judge"]["model"] == OPUS_MODEL
+    one = AG.update_project(proj, {"narration_versions": 1}, changed["rev"])
+    assert one["narration_versions"] == AG.narration_versions(proj) == 1
+    assert "narration_versions" not in json.loads((proj / "agent.json").read_text())
+
+
+def test_second_narration_writer_is_an_opt_in_project_setting(proj):
+    initial = AG.project_view(proj)
+    assert initial["narration_second_writer"] is False
+    assert initial["effective"]["script_second"]["model"] == CODEX_MODEL
+    for invalid in (None, 1, 0, "true", [], {}):
+        with pytest.raises(AG.AgentError) as exc:
+            AG.update_project(proj, {"narration_second_writer": invalid}, initial["rev"])
+        assert exc.value.code == "invalid_payload"
+    assert not (proj / "agent.json").exists()
+
+    enabled = AG.update_project(proj, {"narration_second_writer": True, "steps": {"script_second": "opus"}}, initial["rev"])
+    assert AG.narration_second_writer(proj) is True
+    assert enabled["effective"]["script_second"]["model"] == OPUS_MODEL
+    assert enabled["effective"]["script_second"]["source"] == "step"
+    two = AG.update_project(proj, {"narration_versions": 2}, enabled["rev"])
+    assert two["narration_second_writer"] is True
+    disabled = AG.update_project(proj, {"narration_second_writer": False}, two["rev"])
+    assert disabled["narration_second_writer"] is False and AG.narration_second_writer(proj) is False
+    assert "narration_second_writer" not in json.loads((proj / "agent.json").read_text())

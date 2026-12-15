@@ -25,7 +25,7 @@ def revision(doc):
     return sstore.revision(doc if doc is not None else {})
 
 
-def set_document(pdir, doc, library, timing, duration, *, base_rev, landmarks=None):
+def set_document(pdir, doc, library, timing, duration, *, base_rev, landmarks=None, earlier_videos=None):
     with _lock(pdir):
         current = read(pdir)
         if not isinstance(base_rev, str) or base_rev != revision(current):
@@ -33,7 +33,7 @@ def set_document(pdir, doc, library, timing, duration, *, base_rev, landmarks=No
             error.code, error.retry = "stale_revision", "later"
             error.fix = "Reload the music document and retry."
             raise error
-        validate(doc, library, timing, duration, landmarks)
+        validate(doc, library, timing, duration, landmarks, earlier_videos=earlier_videos)
         saved = copy.deepcopy(doc)
         saved["schema"] = "bti.music/1"
         sstore.write_json_atomic(Path(pdir) / "music.json", saved, levels=0)

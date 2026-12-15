@@ -247,8 +247,10 @@ def outline_facts_all_used(o, min_share):
 
 @criterion("outline.roles", needs=("outline",), params={"first": P("str", "cold_open"), "last": P("str", "closing")})
 def outline_roles(o, first, last):
-    """The first chapter has the role `first` (a cold open) and the last one `last` (a closing)."""
+    """The first chapter has role `first`, and the final story chapter has role `last`."""
     ch = _outline(o).get("chapters") or []
+    if last == "closing" and ch and ch[-1].get("role") == "outro":
+        ch = ch[:-1]
     got = [ch[0].get("role"), ch[-1].get("role")] if ch else [None, None]
     return _ok(got == [first, last], got, "opens with %s, closes with %s" % (first, last), "roles are %s, wanted %s and %s" % (got, first, last))
 
@@ -319,7 +321,7 @@ def narration_chapters_match_outline(o):
 
 @criterion("narration.chapter_budgets", needs=("narration", "outline"), params={"tolerance": P("number", 0.3), "max_over": P("number")})
 def narration_chapter_budgets(o, tolerance, max_over=None):
-    """Every chapter is as long as its budget, within `tolerance`; with `max_over`, none is more than that share over it (the budget is a ceiling)."""
+    """Every chapter is as long as its budget, within `tolerance` (the budget window, limits.BUDGET_WINDOW); with `max_over`, none is more than that share over it."""
     budget = {c["id"]: int(c.get("word_budget") or 0) for c in _outline(o).get("chapters") or []}
     bad = {}
     for c in o["narration"].get("chapters") or []:

@@ -222,6 +222,46 @@ def test_part_overrun_is_stopped_and_the_child_is_gone(root):
     assert "b" not in pids
 
 
+def test_new_window_renews_the_part_limit(root):
+    clock = FakeClock()
+    m = LongJobManager(projects_root=root, clock=clock, part_limit=100)
+    renewed, done = threading.Event(), threading.Event()
+
+    def run(ctx):
+        clock.advance(75)
+        ctx.new_window()
+        clock.advance(75)
+        renewed.set()
+        done.wait(2)
+
+    job = m.start("draft", "p1", root / "p1", [Part("review", "Review", run)])
+    try:
+        assert renewed.wait(2)
+        assert m.wait(job, 0.2)["state"] == "running"
+    finally:
+        done.set()
+    assert m.wait(job)["state"] == "done"
+
+
+def test_new_windows_cannot_outlast_the_overall_limit(root):
+    clock = FakeClock()
+    m = LongJobManager(projects_root=root, clock=clock, part_limit=100, cancel_grace=0.2)
+    reached_cap = threading.Event()
+
+    def run(ctx):
+        for _ in range(6):
+            clock.advance(80)
+            ctx.new_window()
+        clock.advance(21)  # 501 overall, only 21 in this window.
+        reached_cap.set()
+        until(ctx.cancelled)
+
+    job = m.start("draft", "p1", root / "p1", [Part("review", "Review", run)])
+    assert reached_cap.wait(2)
+    result = m.wait(job, 2)
+    assert result["state"] == "error" and result["error_code"] == "part_timeout"
+
+
 def test_part_within_the_limit_is_not_stopped(root):
     clock = FakeClock()
     m = LongJobManager(HeavySlot(ServerConfig(), probes=FakeProbes()), projects_root=root, clock=clock)

@@ -50,7 +50,8 @@ def test_before_the_narration_is_approved_the_action_is_listed_and_waits(client,
     s = A(st, "title.set")
     assert s["ready"] is True and s["method"] == "PUT" and s["path"] == P + "/title" and s["fill"] == ["text"] and s["gate"] is False
     assert s["body_template"] == {"base_rev": T.EMPTY_REV, "text": None, "actor": "cli:title"} and s["body"] is None
-    assert st["title"] == {"state": "none", "text": None, "by": None, "at": None, "source": None, "candidates": 0, "stale": False}
+    assert st["title"] == {"state": "none", "text": None, "by": None, "at": None, "source": None, "candidates": 0, "stale": False,
+                           "suggestions": [], "youtube_title": None}
     assert "title.cancel" not in [a["id"] for a in st["next_actions"]]
 
 

@@ -59,12 +59,12 @@ def plan_parts(shot_starts, end: float, fps: int = 30, target: float = 60.0) -> 
     return [PartSpec(i, a, b, fps) for i, (a, b) in enumerate(zip(edges, edges[1:]))]
 
 
-def part_key(source, spec: PartSpec, width: int = 1920, quality: str = "final", **kw) -> str:
-    """Identifies the file of one part. A storyboard dict hashes only what decides frames inside `spec`; a plain revision string hashes that string with range, size and quality."""
+def part_key(source, spec: PartSpec, width: int = 1920, quality: str = "final", *, encoder: str = "x264", **kw) -> str:
+    """Identifies one part by its source, range, size, quality and encoder."""
     if isinstance(source, dict):
         from . import partkey
-        return partkey.part_key(source, spec, width=width, quality=quality, **kw)
-    raw = json.dumps([source, spec.f0, spec.f1, spec.fps, width, quality], separators=(",", ":"))
+        return partkey.part_key(source, spec, width=width, quality=quality, encoder=encoder, **kw)
+    raw = json.dumps([source, spec.f0, spec.f1, spec.fps, width, quality, encoder], separators=(",", ":"))
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
 
 

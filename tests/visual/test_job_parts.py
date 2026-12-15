@@ -134,3 +134,14 @@ def test_state_offers_map_resolution_only_for_unresolved_records(tmp_path):
     view['moments'][0]['show']['map']['picture'] = 'map'
     store.save(project, view, base_rev=revision, compose=False)
     assert b_visual_resolve_maps(context) is None
+
+
+def test_repair_can_set_clear_and_preserve_picture_credit():
+    from bti.visual.repair import captioned_picks
+
+    picks = {'assets': {'B': {'caption': 'Silk damask', 'caption_by': 'Italy, about 1500'}}}
+    assert captioned_picks({'captions': {'B': 'Silk damask'}}, picks) == (picks, [])
+    updated, ops = captioned_picks({'captions': {'B': {'title': 'Silk damask', 'by': ''}}}, picks)
+    assert updated['assets']['B']['caption_by'] == ''
+    assert ops == [{'op': 'set_caption', 'asset': 'B', 'caption': 'Silk damask', 'caption_by': ''}]
+    assert picks['assets']['B']['caption_by'] == 'Italy, about 1500'

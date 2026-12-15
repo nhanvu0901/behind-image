@@ -11,7 +11,7 @@ import pytest
 
 from bti.engine import base, registry as R
 from bti.engine.techniques import identity as ID
-from test_identity import CAM_FULL, H, W, make_lab, renderer, shot
+from test_identity import CAM_FULL, H, W, make_lab, ov, renderer, shot
 
 TID = "ID-BRAND-04"
 VARIANTS = ("A", "B", "C")
@@ -62,6 +62,42 @@ def test_variants_render_start_middle_rest_and_end(tmp_path, variant):
     # End state returns cleanly to the plain CAM-01 painting (same shot timing so camera matches).
     plain = make_lab(tmp_path, [shot(1, 0.0, "CAM-01", camera=cam), shot(2, 8.0, "CAM-01", camera=cam)], image=img, name=f"plain_{variant}", end=12.0)
     assert np.array_equal(p.frame_at(7.999, 640), plain.frame_at(7.999, 640))
+
+
+def test_channel_title_and_subtitle_move_independently_of_the_channel_name(tmp_path):
+    params = {"variant": "B", "face_regions": [],
+              "title": "Caspar David Friedrich - Kreidefelsen auf Rügen (1818)",
+              "subtitle": "Caspar David Friedrich, 1818"}
+    p = _make_lab_regions(
+        tmp_path, [shot(1, 0.0, TID, params)],
+        {"FACE": {"x": 960, "y": 728, "rx": 600, "ry": 207}},
+        image=np.zeros((H, W, 3), np.uint8), name="blocked", end=9.1,
+    )
+    doc = p.storyboard()
+    doc["shots"][0]["params"]["face_regions"] = ["FACE"]
+    p.use_draft(doc)
+    brand = renderer(p, 6.8)
+    frame = p.frame_at(6.8, W)
+    for layer in (brand.title_layer, brand.sub_layer):
+        assert layer is not None
+        assert layer.y0 < 521
+        assert frame[layer.y0:521, :, :].max() > 160
+
+
+@pytest.mark.parametrize("tid", ["ID-LABEL-01", "ID-MARK-01", "ID-MARK-02"])
+def test_wide_identity_text_fits_inside_the_frame(tmp_path, tid):
+    short, long = {"title": "Wide"}, {"title": "W" * 40 + " Wide"}
+    if tid == "ID-LABEL-01":
+        shots = [shot(1, 0, "CAM-01", overlays=[ov(1, tid, 0, 4.5, short)]),
+                 shot(2, 5, "CAM-01", overlays=[ov(2, tid, 5, 4.5, long)])]
+        layer_at = lambda p, t: renderer(p, t, 0).layers[0]
+    else:
+        shots = [shot(1, 0, tid, short), shot(2, 5, tid, long)]
+        layer_at = lambda p, t: renderer(p, t).layer
+    p = make_lab(tmp_path, shots, end=10)
+    normal, fitted = (ID._brand_ink_bounds(layer_at(p, t)) for t in (1, 6))
+    assert 0 < fitted[0] < fitted[2] < W
+    assert fitted[3] - fitted[1] < normal[3] - normal[1]
 
 
 @pytest.mark.parametrize("variant", VARIANTS)

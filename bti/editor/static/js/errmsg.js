@@ -5,6 +5,7 @@
 // jobErrorText(job) does it for a failed model job. Pure; tested in tests/editor_frontend/errmsg.test.mjs.
 
 import { storyboardIssueText } from './sbissues.js';
+import { FACT_MARK } from './labels.js';
 
 const VI = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
 export const isVietnamese = (s) => VI.test(String(s || ''));
@@ -213,6 +214,11 @@ export const STAGE_CODES = {
     turn_not_escalated: TURN_NOT_ESCALATED,
   },
   export: {
+    youtube_title_needed: 'Hãy chọn tựa YouTube trước.',
+    thumbnail_regions_needed: 'Hãy đặt tên cho một vùng chi tiết trên tranh chính.',
+    thumbnail_prompt_template_missing: 'Chưa có mẫu hướng dẫn viết prompt ảnh bìa.',
+    thumbnail_prompt_invalid: 'Prompt ảnh bìa không đúng yêu cầu.',
+    thumbnail_prompt_no_output: 'Agent chưa viết được prompt ảnh bìa.',
     no_storyboard: 'Chưa có storyboard. Hãy dựng hình ở bước "Dựng hình" trước.',
     not_approved: 'Storyboard chưa được duyệt. Mở bước "Dựng hình" và bấm Duyệt.',
     approval_stale: 'Storyboard đã đổi sau khi duyệt. Mở bước "Dựng hình" và duyệt lại.',
@@ -259,6 +265,15 @@ export const STAGE_CODES = {
     claude_error: 'Claude Code báo lỗi khi chạy. Thử lại, hoặc dùng "Dựng tự động".',
     claude_no_result: 'Claude Code dừng mà không trả kết quả. Xem bản ghi của lần chạy rồi thử lại.',
     claude_timeout: 'Agent chạy quá thời gian cho phép nên bị dừng. Thử dựng từng chương.',
+    // brief 4.5, part A: the Codex runner (the sentences of bti/draft/run.py)
+    codex_missing: 'Chưa cài Codex (lệnh `codex`) trên máy chủ. Cài bằng lệnh `npm install -g @openai/codex`, đăng nhập một lần bằng lệnh `codex login`, rồi thử lại.',
+    codex_auth: 'Codex trên máy chủ chưa đăng nhập. Hãy đăng nhập một lần trên máy chủ bằng lệnh `codex login`, rồi thử lại.',
+    codex_rate_limit: 'Hạn mức Codex của tài khoản ChatGPT đã dùng hết hoặc bị giới hạn. Đợi hết chu kỳ hoặc chọn agent khác.',
+    codex_model: 'Codex không nhận ra tên mô hình này (hoặc tài khoản chưa được dùng nó). Chọn mô hình khác.',
+    codex_config: 'Codex trên máy chủ không dùng được cho việc này (quá cũ hoặc không chạy được). Cập nhật bằng lệnh `npm install -g @openai/codex` trên máy chủ rồi thử lại.',
+    codex_error: 'Codex báo lỗi khi chạy. Thử lại, hoặc chọn agent khác.',
+    codex_no_result: 'Codex dừng mà không trả kết quả. Xem bản ghi của lần chạy rồi thử lại.',
+    codex_timeout: 'Agent chạy quá thời gian cho phép nên bị dừng. Thử dựng từng chương.',
     edit_outside_scope: 'Agent đã thay đổi phần ngoài phạm vi được chỉ định hoặc cảnh đang khóa.',
     edit_no_storyboard: 'Chỉ sửa bằng prompt khi dự án đã có storyboard.',
     edit_bad_scope: 'Phạm vi sửa không hợp lệ (cần chọn cảnh, chương hoặc cả video).',
@@ -295,9 +310,10 @@ export const STAGE_CODES = {
   // --- draft and edit (page): the model settings
   settings: {
     invalid_payload: 'Cài đặt gửi lên không hợp lệ.',
+    setting_needs_owner: 'Chỉ chủ dự án mới được đổi cài đặt tự chạy cho dự án mới.',
     unknown_role: 'Có việc không có trong danh sách việc.',
     invalid_model: 'Có việc chưa chọn mô hình.',
-    agentic_role_needs_agy: 'Việc dựng và sửa sâu cần mô hình chạy qua agy hoặc qua Claude Code.',      // worker claudeprov: Claude Code now counts
+    agentic_role_needs_agy: 'Việc dựng và sửa sâu cần mô hình chạy qua agy, qua Claude Code hoặc qua Codex.',      // worker claudeprov: Claude Code now counts
     unknown_model: 'Có mô hình không có trong danh sách.',
     /* worker agentpick: the agent select and the default agent */
     unknown_agent: 'Agent này không có trong danh sách agent.',
@@ -513,8 +529,8 @@ export function jobErrorText(job) {
   let text;
   switch (kind) {
     case 'timeout': text = 'Mô hình không trả lời kịp.'; break;
-    case 'rate_limit': text = /Claude Code/.test(raw) && isVietnamese(raw) ? raw : 'Mô hình bị giới hạn lượt gọi hoặc đã hết hạn mức.'; break;       // worker claudeprov: Claude Code's own sentence carries the time it opens again
-    case 'auth': text = /Claude Code/.test(raw) && isVietnamese(raw) ? raw : 'Nhà cung cấp mô hình từ chối khóa truy cập. Kiểm tra khóa và quyền của nó.'; break;
+    case 'rate_limit': text = /Claude Code|Codex/.test(raw) && isVietnamese(raw) ? raw : 'Mô hình bị giới hạn lượt gọi hoặc đã hết hạn mức.'; break;       // worker claudeprov: Claude Code's own sentence carries the time it opens again
+    case 'auth': text = /Claude Code|Codex/.test(raw) && isVietnamese(raw) ? raw : 'Nhà cung cấp mô hình từ chối khóa truy cập. Kiểm tra khóa và quyền của nó.'; break;
     case 'config': text = isVietnamese(raw) ? raw : 'Mô hình này chưa được cấu hình (thiếu khóa hoặc chưa cài công cụ).'; break;
     case 'http': text = isVietnamese(raw) ? raw : 'Lỗi khi gọi mô hình (mạng hoặc dữ liệu trả về không đúng).'; break;
     case 'empty': text = 'Mô hình không trả về chữ nào.'; break;
@@ -536,6 +552,8 @@ const BUILD = {
   no_chapters: () => 'Dàn ý chưa có chương nào.',
   duplicate_chapter: (i) => `Mã chương ${w(i.chapter) || '(trống)'} bị trống hoặc dùng hai lần.`,
   chapter_no_title: (i) => `Chương ${w(i.chapter)} chưa có tên.`,
+  chapter_title_shrunk: (i) => `Tên chương ${w(i.chapter)} không vừa một dòng ở cỡ chữ của thẻ chương, nên thẻ sẽ hiện tên nhỏ hơn các chương khác. Hãy viết ngắn lại.`,
+  chapter_title_dropped: (i) => `Tên chương ${w(i.chapter)} quá dài, thu nhỏ hết mức vẫn không vừa thẻ chương, nên thẻ sẽ không có tên. Hãy viết ngắn lại.`,
   chapter_no_budget: (i) => `Chương ${w(i.chapter)} chưa có ngân sách số từ.`,
   duplicate_fact: () => 'Hai dữ kiện đang dùng chung một mã.',
   fact_no_source: (i) => `Dữ kiện ${w(i.fact)} chưa dẫn đoạn nguồn nào.`,
@@ -562,8 +580,8 @@ const BUILD = {
   long_sentence: (i, r) => { const m = /with (\d+) words/i.exec(r), lim = /more than (\d+)/i.exec(r); return `Dòng ${w(i.beat)} có câu dài ${m ? m[1] + ' từ' : 'quá'} (trên ${lim ? lim[1] : 25} từ); nên tách ra.`; },
   no_show: (i) => `Dòng ${w(i.beat)} chưa có gợi ý hình sẽ hiện.`,
   words_under: (i, r) => { const m = /Only (\d+) words, under 70% of the target (\d+)/i.exec(r); return m ? `Mới có ${m[1]} từ, dưới 70% mục tiêu ${m[2]} từ.` : 'Lời dẫn quá ngắn so với mục tiêu.'; },
-  words_off_target: (i, r) => { const m = /(\d+) words; the target is (\d+)/i.exec(r); return m ? `Có ${m[1]} từ, mục tiêu ${m[2]} từ (lệch hơn 15%).` : 'Số từ lệch mục tiêu quá 15%.'; },
-  chapter_off_budget: (i, r) => { const m = /has (\d+) words; its budget is (\d+)/i.exec(r); return m ? `Chương ${w(i.chapter)} có ${m[1]} từ, ngân sách ${m[2]} từ (lệch hơn 30%).` : `Chương ${w(i.chapter)} lệch ngân sách quá 30%.`; },
+  words_off_target: (i, r) => { const m = /(\d+) words; the target is (\d+)/i.exec(r); return m ? `Có ${m[1]} từ, mục tiêu ${m[2]} từ (lệch hơn 20%).` : 'Số từ lệch mục tiêu quá 20%.'; },
+  chapter_off_budget: (i, r) => { const m = /has (\d+) words; its budget is (\d+)/i.exec(r), k = /outside (\d+) to (\d+)/i.exec(r); return m ? `Chương ${w(i.chapter)} có ${m[1]} từ, ngân sách ${m[2]} từ (${k ? `ngoài khoảng ${k[1]} đến ${k[2]} từ` : 'lệch hơn 20%'}).` : `Chương ${w(i.chapter)} lệch ngân sách quá 20%.`; },
   length: (i, r) => { const m = /(\d+) words, about ([\d.]+) minutes at ([\d.]+)/i.exec(r); return m ? `${m[1]} từ, khoảng ${m[2]} phút ở ${m[3]} từ/giây.` : 'Độ dài lời dẫn.'; },
   /* worker dscript */
   sentence_median: (i, r) => { const m = /Median sentence length: ([\d.]+) words/i.exec(r); return `Độ dài câu trung vị của kịch bản: ${m ? m[1] + ' từ' : 'đạt yêu cầu'}.`; },
@@ -675,6 +693,7 @@ export const FIXSCRIPT_ISSUES = {
   source_talk: (i) => `Dòng ${w(i.beat)} nói về chính các sách hoặc đoạn nguồn${Array.isArray(i.found) && i.found.length ? ' ("' + i.found.join('", "') + '")' : ''}, hoặc có lời nhắn dành cho chủ kênh. Lời dẫn không nói về nguồn: hãy kể thành hai cách đọc cùng một vật.`,
   fact_for_owner: (i) => `Dữ kiện ${w(i.fact)} có lời nhắn hoặc lời dặn dành cho người duyệt${Array.isArray(i.found) && i.found.length ? ' ("' + i.found.join('", "') + '")' : ''}. Lời dẫn được viết từ dữ kiện nên có thể đọc to nó: hãy xóa câu ấy khỏi dữ kiện.`,
   outline_note: (i, r) => `Ghi chú của mô hình cho bạn: ${String(r || '').replace(/^Note for the owner:\s*/i, '')}`,
+  outline_left_out: (i) => `Dàn ý bỏ qua: ${w(i.thing)}${Array.isArray(i.sources) && i.sources.length ? ' (' + i.sources.join(', ') + ')' : ''}${i.reason ? '. Lý do: ' + String(i.reason).replace(/[.\s]+$/, '') : ''}. Nếu muốn giữ, hãy ghi vào ghi chú cho mô hình rồi tạo lại dàn ý.`,
 };
 Object.assign(BUILD, FIXSCRIPT_ISSUES);
 
@@ -723,7 +742,7 @@ Object.assign(STAGE_CODES.export, { storyboard_off_voice: INTROFLOW_SENTENCES.st
 for (const [k, v] of Object.entries(INTROFLOW_SENTENCES)) BY_CODE_HTTP[k] = () => v;
 // ---- websearch: the refusals of the web search of the automatic choice of pictures and of importing a picture found on a web page
 Object.assign(STAGE_CODES.picks, {
-  web_off: 'Tìm trên web chỉ chạy khi agent chọn hình tự động và khi bạn đã bật "Tìm hình trên web khi chọn hình tự động" ở Cài đặt.',
+  web_off: 'Bật "Cho phép tìm trên web bằng You.com" ở Cài đặt để agent tìm thêm hình trên web.',
   web_no_key: 'Chưa có khóa You.com trên máy chủ nên chưa tìm được trên web.',
   not_an_image: 'Địa chỉ này không trả về ảnh dùng được (không phải ảnh, hoặc là ảnh vector).',
   unsafe_url: 'Địa chỉ ảnh này không được tải về (không phải địa chỉ công khai trên mạng).',
@@ -750,7 +769,8 @@ export const TITLESTEP_SENTENCES = {
 STAGE_CODES.title = { ...TITLESTEP_SENTENCES, agent_job_running: AGENT_JOB_RUNNING, longjob_running: 'Agent đang viết tựa cho dự án này rồi. Chờ nó xong hoặc bấm "Dừng".' };
 for (const k of Object.keys(TITLESTEP_SENTENCES)) if (k !== 'narration_not_approved' && k !== 'stale_revision') BY_CODE_HTTP[k] = () => TITLESTEP_SENTENCES[k];
 for (const k of ['agy_missing', 'agy_config', 'agy_auth', 'agy_rate_limit', 'agy_model', 'agy_error', 'agy_no_result', 'agy_timeout', 'claude_missing', 'claude_auth', 'claude_rate_limit', 'claude_model',
-  'claude_config', 'claude_outdated', 'claude_error', 'claude_no_result', 'claude_timeout', 'real_models_off']) if (STAGE_CODES.draft[k]) STAGE_CODES.title[k] = STAGE_CODES.draft[k];      // the agent's own failures: the draft's sentences
+  'claude_config', 'claude_outdated', 'claude_error', 'claude_no_result', 'claude_timeout',
+  'codex_missing', 'codex_auth', 'codex_rate_limit', 'codex_model', 'codex_config', 'codex_error', 'codex_no_result', 'codex_timeout', 'real_models_off']) if (STAGE_CODES.draft[k]) STAGE_CODES.title[k] = STAGE_CODES.draft[k];      // the agent's own failures: the draft's sentences
 
 // ---- worker catalogue (2026-11-20): the sentences of the four checks of what the `kinds` of a line call for (bti/engine/viewchecks.py `CATALOGUE_ISSUES`). A check is silent on a
 // line that has no `kinds`. The sentences use the plain names of the devices, never a technique id. They are added to BUILD like the fixdraft ones; `CATALOGUE_CODES` lists them.
@@ -867,10 +887,6 @@ export const INTRORULES_ISSUES = {
     const a = i.args || {};
     return `Câu mở đầu (${w(a.beat ?? i.beat)}) dài ${a.words ?? '?'} từ (nên tối đa ${a.max ?? 25} từ) và cần nêu tên tranh cùng họa sĩ.`;
   },
-  cold_open_no_early_turn: (i) => {
-    const a = i.args || {};
-    return `Phần mở đầu (${a.chapter ?? i.chapter ?? 'c01'}) chưa có bước ngoặt mâu thuẫn ("but" hoặc "yet") trong ${a.max_words ?? 72} từ đầu tiên.`;
-  },
   cold_open_no_closing_question: (i) => {
     const a = i.args || {};
     return `Phần mở đầu chưa kết thúc bằng một câu hỏi mở (thiếu dấu ? ở ${w(a.beat ?? i.beat)}).`;
@@ -882,7 +898,9 @@ export const INTRORULES_ISSUES = {
   },
   cold_open_word_count: (i) => {
     const a = i.args || {};
-    return `Phần mở đầu dài ${a.words ?? '?'} từ (nên giữ trong khoảng ${a.min ?? 60} đến ${a.max ?? 145} từ).`;
+    return a.min != null && a.max != null
+      ? `Phần mở đầu dài ${a.words ?? '?'} từ (nên giữ trong khoảng ${a.min} đến ${a.max} từ).`
+      : 'Độ dài phần mở đầu chưa phù hợp.';
   },
 };
 Object.assign(BUILD, INTRORULES_ISSUES);
@@ -915,13 +933,17 @@ Object.assign(BUILD, VOICEPLAIN_ISSUES);
 // worker viewreview: remaining findings after the viewer review.
 Object.assign(BUILD, {
   review_picture_mismatch: (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy điều lời dẫn đang nói.`,
-  review_text_wrong: (i) => `${fdShot(i.args || {})}: Chữ trên hình chưa đúng hoặc bị lặp.`,
   review_context_missing: (i) => `${fdShot(i.args || {})}: Tên hoặc chi tiết chưa được giới thiệu rõ.`,
   review_picture_repeated: (i) => `${fdShot(i.args || {})}: Hình bị lặp ở những câu không liên quan.`,
   // camcalm
   review_camera_restless: (i) => `${fdShot(i.args || {})}: Máy quay chuyển động không hợp lý.`,
+  review_mark_unneeded: (i) => `${fdShot(i.args || {})}: Vòng tròn, vùng làm tối hoặc nhãn chữ mà người xem không cần.`,
   // end camcalm
 
+});
+// worker introfix: redundant on-screen text is a viewer review finding.
+Object.assign(BUILD, {
+  review_text_wrong: (i) => `${fdShot(i.args || {})}: Chữ trên hình sai, lặp hoặc không bổ sung gì cho lời dẫn và hình ảnh.`,
 });
 Object.assign(STAGE_CODES.draft, {
   review_failed: 'Không xem lại được storyboard. Hãy thử lại sau khi kiểm tra cảnh và kết nối agent.',
@@ -1038,6 +1060,17 @@ export const POINTSEQ_SENTENCES = {
 };
 export const POINTSEQ_CODES = Object.keys(POINTSEQ_SENTENCES);
 Object.assign(BUILD, POINTSEQ_SENTENCES);
+// worker endturn: ending limits and the planned return to earlier facts.
+const ENDTURN_SENTENCES = {
+  closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} tối đa 80 từ và câu cuối tối đa 25 từ. Bỏ phần kể lại và lịch sử mới.`,
+  ending_too_long: (i) => `Phần trả lời và đoạn kết ${w(i.chapter)} dài hơn 140 từ. Hãy giữ cả hai trong khoảng 90–140 từ.`,
+  closing_extra_facts: (i) => i.facts?.length
+    ? `Hãy kể dữ kiện ${i.facts.join(', ')} ở chương trước khi nhắc lại trong đoạn kết.`
+    : 'Đoạn kết ghi tối đa một nhận định và ba dữ kiện đã kể ở các chương trước.',
+  closing_budget_high: () => 'Giữ ngân sách đoạn kết tối đa 80 từ.',
+  ending_length: () => 'Phần trả lời và đoạn kết dài trong khoảng 90–140 từ.',
+};
+
 // worker narrcheck: observational narration measures.
 export const NARRCHECK_SENTENCES = {
   softener_density: (i) => `Dòng ${w(i.beat)} có nhiều từ rào đón: “${i.sentence || ''}”. Hãy bỏ từ không cần thiết.`,
@@ -1045,12 +1078,13 @@ export const NARRCHECK_SENTENCES = {
   ledger_words: (i) => `Dòng ${w(i.beat)} dùng từ cân đo: “${i.sentence || ''}”. Hãy nói bằng hình ảnh cụ thể.`,
   instruction_echo: (i) => `Dòng ${w(i.beat)} lặp lời hướng dẫn “${i.found || ''}”. Hãy viết lại bằng lời mới.`,
   too_many_things: (i) => `Dòng ${w(i.beat)} có thể nhắc quá nhiều thứ quá nhanh: “${i.sentence || ''}”. Hãy tách câu hoặc giảm số hình.`,
-  opener_repeated: (i) => `Dòng ${w(i.beat)} mở câu bằng So hoặc Or quá nhiều: “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
+  opener_repeated: (i) => `Dòng ${w(i.beat)} có câu mở bằng Or hoặc là câu thứ ba liên tiếp trong chương mở bằng cùng một từ (And, But, So hoặc Now): “${i.sentence || ''}”. Hãy đổi cách mở câu.`,
+  look_invites: (i) => `Dòng ${w(i.beat)} có lời mời nhìn vượt giới hạn: “${i.sentence || ''}”. Hãy dẫn vào chi tiết bằng vị trí của nó, và chỉ mời người xem nhìn khi cần chuyển mắt sang một chỗ xa.`,
 };
 // worker ivoice: narration voice and closing measures.
 Object.assign(NARRCHECK_SENTENCES, {
   i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi sáu đến mười lần trong toàn bài.`,
-  closing_too_long: (i) => `Đoạn kết ${w(i.chapter)} cần tối đa 40 từ, một hoặc hai câu; câu cuối tối đa 25 từ. Nêu nhận định bằng ngôi tôi hoặc câu kể, không kể lại hay thêm lịch sử hoặc năm.`,
+  closing_too_long: ENDTURN_SENTENCES.closing_too_long,
 });
 
 // ---- worker nochop: narration pace warnings.
@@ -1074,7 +1108,7 @@ Object.assign(NARRCHECK_SENTENCES, {
 // worker endcheck: short ending checks.
 Object.assign(NARRCHECK_SENTENCES, {
   answer_too_long: (i) => `Phần trả lời ${w(i.chapter)} quá 60 từ. Đi thẳng vào chi tiết đã dành cho câu trả lời rồi trả lời; đừng kể lại hai khả năng.`,
-  ending_too_long: (i) => `Phần trả lời và đoạn kết ${w(i.chapter)} dài hơn 100 từ. Hãy giữ cả hai trong khoảng 70–100 từ.`,
+  ending_too_long: ENDTURN_SENTENCES.ending_too_long,
 });
 export const NARRCHECK_CODES = Object.keys(NARRCHECK_SENTENCES);
 Object.assign(BUILD, NARRCHECK_SENTENCES);
@@ -1105,8 +1139,16 @@ BY_CODE_HTTP.review_leftovers_need_owner = LEFTOVERS_SENTENCES.review_leftovers_
 const unifycodeReviewSentence = (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy rõ điều lời dẫn đang nói.`;
 Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_named_not_seen: unifycodeReviewSentence });
 
+// worker markmiss: missing viewer marks.
+Object.assign(BUILD, { review_mark_missing: (i) => `${fdShot(i.args || {})}: Thiếu dấu chỉ hoặc chữ đọc.` });
+
 // worker holdfix: opening painting validation.
 Object.assign(BUILD, { first_moment_not_whole: () => 'Đoạn đầu cần hiện cả bức tranh. Hãy đổi hình của đoạn đầu thành cả bức tranh.' });
+// worker closeview: closing view validation.
+Object.assign(BUILD, {
+  closing_view_changes: () => 'Giữ một góc nhìn bao quát chủ thể của video suốt đoạn kết. Đánh dấu những gì lời dẫn gọi tên ngay trên góc nhìn đó.',
+  closing_view_detail: () => 'Chọn vùng đủ rộng trong tranh để thấy chủ thể của video. Dùng toàn tranh nếu vùng hẹp hơn không bao quát được chủ thể.',
+});
 
 // worker viewfact: source authors' views.
 const VIEWFACT_SENTENCES = {
@@ -1115,6 +1157,9 @@ const VIEWFACT_SENTENCES = {
   closing_no_view: () => 'Đoạn kết chưa có nhận định trong danh sách dữ kiện. Hãy dành một nhận định cho đoạn kết.',
   i_without_view: (i) => `Dòng ${w(i.beat)} dùng ngôi tôi cho một ý không có nhận định tương ứng trong bảng dữ kiện. Hãy kể một nhận định trong bảng hoặc kể rõ sự việc mà không dùng ngôi tôi.`,
   view_unused: (i) => `Nhận định ${w(i.fact)} đã được đưa vào dàn ý nhưng chưa có dòng nào dẫn đến.`,
+  fact_untold: (i) => `Dữ kiện ${w(i.fact)} được ghi cho chương ${w(i.chapter)} nhưng chưa có dòng nào của chương đó kể.`,
+  closing_extra_facts: ENDTURN_SENTENCES.closing_extra_facts,
+  closing_last_not_view: (i) => `Video chưa kết bằng nhận định dành cho đoạn kết (${w(i.fact)}). Hãy để nhận định ấy là câu cuối, không thêm gì sau nó.`,
   i_too_few: (i) => `Chỉ có ${i.count ?? 0} câu dùng ngôi tôi. Hãy dùng ngôi tôi cho ${i.minimum ?? 0} nhận định có trong dàn ý.`,
 };
 export const VIEWFACT_CODES = Object.keys(VIEWFACT_SENTENCES);
@@ -1134,7 +1179,11 @@ for (const [k, v] of Object.entries(REVIEWMODEL_CODES)) BY_CODE_HTTP[k] = () => 
 Object.assign(BUILD, { picture_no_caption: () => 'Hình mượn chưa có chú thích. Hãy viết chú thích từ thông tin của hình.', picture_unnameable: () => 'Hình mượn thiếu thông tin để đặt tên. Hãy chọn hoặc tìm hình khác.' });
 
 // worker endcheck: outline budget and ending information.
-Object.assign(BUILD, { answer_budget_high: () => 'Giữ ngân sách phần trả lời tối đa 60 từ.', closing_budget_high: () => 'Giữ ngân sách đoạn kết tối đa 40 từ.', ending_length: () => 'Phần trả lời và đoạn kết dài trong khoảng 70–100 từ.' });
+Object.assign(BUILD, {
+  answer_budget_high: () => 'Giữ ngân sách phần trả lời tối đa 60 từ.',
+  closing_budget_high: ENDTURN_SENTENCES.closing_budget_high,
+  ending_length: ENDTURN_SENTENCES.ending_length,
+});
 
 // worker calmopen: calm opening plan checks.
 Object.assign(BUILD, {
@@ -1180,7 +1229,85 @@ Object.assign(BUILD, {
   },
   words_off_target: (_, raw) => {
     const match = /(\d+) words; (?:the target is|the outline budgets) (\d+)/i.exec(raw);
-    return match ? `Lời dẫn có ${match[1]} từ, lệch hơn 15% so với dàn ý (${match[2]} từ).` : 'Số từ lời dẫn lệch dàn ý hơn 15%.';
+    return match ? `Lời dẫn có ${match[1]} từ, lệch hơn 20% so với dàn ý (${match[2]} từ).` : 'Số từ lời dẫn lệch dàn ý hơn 20%.';
   },
   ground_budget: (i) => `Độ dài phần Nền ${w(i.chapter)} ngoài khoảng 8–18% tổng số từ của dàn ý.`,
+});
+
+// worker coldopen
+Object.assign(BUILD, {
+  cold_open_too_many_facts: (i) => `Phần mở đầu (${w(i.chapter ?? i.args?.chapter)}) có quá nhiều dữ kiện. Chỉ giữ tối đa ${i.args?.max ?? 3} dữ kiện.`,
+  cold_open_side_fact: (i) => `Dữ kiện ${w(i.fact ?? i.args?.fact)} thuộc phần bên lề hoặc bối cảnh. Hãy bỏ khỏi phần mở đầu.`,
+  cold_open_budget: (i) => `Phần mở đầu dự kiến ${i.args?.words ?? '?'} từ. Hãy giảm xuống tối đa ${i.args?.max ?? 90} từ.`,
+  opening_close_view: () => 'Phần mở đầu chỉ dùng toàn tranh, cả nhóm người, trọn một nhân vật hoặc trọn một phần của tác phẩm (một tấm của bộ tranh, chạy gần hết chiều cao hoặc chiều ngang); chỉ vật nhỏ bằng dấu chỉ trong khung rộng. Riêng câu kể điểm ngoặt được tiến gần đến vật nhỏ.',
+  explainer_marks: (i) => `Cảnh ${w(i.args?.moment ?? i.moment)} vừa hiện trục thời gian hoặc sơ đồ quan hệ vừa đánh dấu chi tiết trên tranh, nhưng lúc đó tranh không có trên màn hình. Hãy bỏ các dấu, hoặc cho hiện bức tranh ở cảnh này.`,
+  explainer_misplaced: (i) => `Cảnh ${w(i.args?.moment ?? i.moment)} đặt ${i.args?.kind === 'time axis' ? 'trục thời gian' : i.args?.kind === 'family tree' ? 'cây quan hệ' : 'bảng so sánh số'} ở chỗ không được phép (30 giây đầu, chương kết hoặc phần cuối). Hãy chuyển sang một chương giữa.`,
+  card_first_sight_missing: (i) => `Câu hỏi ${i.question} chưa nói người xem thấy gì đầu tiên.`,
+  card_opening_kind_unknown: (i) => `Câu hỏi ${i.question} có loại dữ kiện mở đầu không rõ.`,
+  card_opening_none_has_fact: (i) => `Câu hỏi ${i.question} chọn “không có” nhưng vẫn ghi dữ kiện mở đầu.`,
+  card_opening_missing_evidence: (i) => `Câu hỏi ${i.question} thiếu dữ kiện mở đầu hoặc đoạn sách làm nguồn.`,
+  card_opening_unknown_paragraph: (i) => `Dữ kiện mở đầu của câu hỏi ${i.question} dẫn đoạn sách ngoài nguồn: ${(i.paragraphs || []).join(', ')}.`,
+  card_opening_is_answer: (i) => `Dữ kiện mở đầu của câu hỏi ${i.question} tiết lộ điều dành cho phần trả lời.`,
+});
+
+// worker linescript
+Object.assign(BUILD, {
+  fact_no_mark: (i) => `Dữ kiện ${i.fact} chưa có vai trò. Hãy thêm một dấu vào phần thứ hai của dòng dữ kiện.`,
+  chapter_no_step: (i) => `Chương ${i.chapter} chưa dùng dữ kiện đánh dấu “bước” hoặc “phía kia”. Hãy chuyển phần bên lề và bối cảnh vào chương có bước phù hợp, hoặc bỏ đi.`,
+  off_line_share: (i) => `Dàn ý dự kiến dành khoảng ${i.args?.pct}% số từ cho phần bên lề và bối cảnh, vượt mức ${i.args?.limit}%. Phần lớn nằm ở ${(i.chapters || []).join(', ')}.`,
+  ground_mark_elsewhere: (i) => `Dữ kiện ${i.fact} đánh dấu “nền” nhưng vắng ở cả phần mở đầu và phần Nền.`,
+  line_share: (i) => Object.entries(i.args?.shares || {}).map(([mark, pct]) => `${FACT_MARK[mark]} ${pct}%`).join(', '),
+  off_line_over: (i) => `Lời dẫn dành khoảng ${i.args?.pct}% số từ cho phần bên lề và bối cảnh. Mức của dàn ý là ${i.args?.limit}%.`,
+  reader_chapter_adds_nothing: (i) => `Người xem lần đầu thấy chương ${i.chapter} chưa cho họ biết điều gì cần để trả lời câu hỏi.`,
+  reader_lost: (i) => `Người xem lần đầu chưa hiểu vì sao họ được nghe đoạn ${i.args?.paragraph} (${i.beat}).`,
+  reader_answer_unprepared: (i) => i.args?.missing ? `Để hiểu câu trả lời, người xem lần đầu cần biết thêm “${i.args.missing}”.` : 'Người xem lần đầu chưa thấy câu trả lời bắt nguồn từ những gì họ đã nghe.',
+  reader_unexplained: (i) => 'Người xem lần đầu muốn biết thêm về ' + (i.args?.unexplained || []).join(', ') + '.',
+  reader_question: (i) => `Người xem lần đầu hiểu câu hỏi là “${i.args?.question || 'chưa rõ'}” và câu trả lời là “${i.args?.answer || 'chưa rõ'}”.`,
+  reader_skipped: () => 'Chưa có nhận xét của người xem lần đầu.',
+});
+
+// worker bridge
+Object.assign(BUILD, {
+  cold_open_no_closing_question: () => 'Đặt một câu hỏi mở ngay trước câu dẫn vào video.',
+  cold_open_bridge_missing: () => 'Thêm một câu dẫn sau câu hỏi mở đầu.',
+  cold_open_bridge_length: () => 'Giữ câu dẫn trong 6–14 từ.',
+  bridge_generic: () => 'Gọi tên một chi tiết của tác phẩm trong câu dẫn.',
+  bridge_repeats: (i) => `Viết câu dẫn bằng lời mới. Câu này trùng cách nói trong video ${w(i.previous)}.`,
+  bridge_view_changes: () => 'Giữ góc nhìn của câu hỏi đến hết câu dẫn. Bỏ dấu chỉ và chữ mới.',
+  outro_missing: () => 'Thêm một lời mời sau đoạn kết.',
+  outro_order: () => 'Đặt đúng một đoạn kết, rồi đến đúng một lời mời cuối.',
+  outro_role: () => 'Giữ vai trò lời mời cuối như trong dàn ý.',
+  outro_card: () => 'Tắt thẻ chương cho lời mời cuối.',
+  outro_facts: () => 'Bỏ mọi dữ kiện khỏi lời mời cuối.',
+  outro_budget: () => 'Đặt ngân sách lời mời cuối là 12–28 từ.',
+  outro_beats: () => 'Viết lời mời cuối trong một đoạn.',
+  outro_word_count: () => 'Giữ lời mời cuối trong 12–28 từ.',
+  outro_sentences: () => 'Viết lời mời cuối bằng một hoặc hai câu.',
+  outro_two_asks: () => 'Chỉ mời người xem bình luận hoặc đăng ký kênh.',
+  outro_banned: () => 'Thay câu sáo trong lời mời cuối bằng lời của video này.',
+  outro_tells_fact: () => 'Bỏ con số và dữ kiện khỏi lời mời cuối.',
+  outro_repeats: (i) => `Viết lời mời cuối bằng lời mới. Đoạn này trùng cách nói trong video ${w(i.previous)}.`,
+  closing_view_outro_marks: () => 'Giữ nguyên góc nhìn của đoạn kết. Bỏ dấu chỉ và chữ mới trong lời mời cuối.',
+  closing_last_not_view: (i) => `Đặt nhận định ${w(i.fact)} ở câu cuối của đoạn kết, trong một đoạn có dẫn nhận định đó.`,
+  hard_words: (i) => `Thay “${w(i.word)}” bằng một từ tiếng Anh thông dụng hơn.`,
+});
+
+// worker plain
+Object.assign(BUILD, {
+  facts_overlap: (i) => `Hai dữ kiện ${w(i.facts?.[0])} và ${w(i.facts?.[1])} cùng nói “${w(i.words)}”.`,
+  fact_left_out_for_viewer: (i) => `Chương ${w(i.chapter)} lược dữ kiện ${w(i.fact)} sau lượt đọc thử.`,
+  hard_words: (i) => `Người xem lần đầu chưa hiểu “${w(i.word)}”.`,
+});
+Object.assign(STAGE_CODES.export, {
+  ident_repeats: 'Nhạc nhận diện đã dùng gần đây. Hãy chọn bản thu khác.',
+  main_repeats: 'Nhạc nền chính đã dùng gần đây. Hãy chọn bản thu khác.',
+  recording_over_half: 'Một bản thu chiếm quá nửa video. Hãy rút ngắn hoặc đổi bớt nhạc.',
+});
+
+// brief 7: two narrations per run (bti/script/versions.py): the three warnings a two-version job can leave on the narration
+Object.assign(BUILD, {
+  judge_failed: () => 'Đã viết hai bản lời dẫn. Bước chấm chọn không cho kết quả. Bản còn lại vẫn được lưu bên cạnh.',
+  second_version_failed: () => 'Bản lời dẫn thứ hai không viết được, nên bản thứ nhất được giữ và không có bước chấm chọn.',
+  second_writer_unavailable: () => 'Agent riêng cho bản thứ hai chưa dùng được. Agent chính đảm nhận bản thứ hai.',
+  judge_pick_not_stored: () => 'Bản thứ hai được chọn, nhưng lời dẫn đã được sửa hoặc duyệt trong lúc đó, nên bản của bạn được giữ. Bản được chọn vẫn được lưu bên cạnh.',
 });

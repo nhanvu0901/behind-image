@@ -90,8 +90,15 @@ test('every code the server can raise has a Vietnamese sentence', () => {
     /* worker fixscript */ 'source_author_named', 'source_talk', 'fact_for_owner', 'outline_note',
     /* worker saytwice */ 'fact_in_too_many_chapters', 'fact_said_too_often', 'return_same_words', 'sentence_repeated',
     /* worker voiceplain */ 'attribution_phrase',
-    /* worker stalechap */ 'chapter_not_in_outline'];
+    /* worker stalechap */ 'chapter_not_in_outline',
+    /* fix 4-B */ 'chapter_title_shrunk', 'chapter_title_dropped',
+    /* fix 7-A */ 'outline_left_out'];
   for (const code of codes) { const t = issueText({ code, message: 'x', chapter: 'c01', fact: 'f01', beat: 'b1' }); assert.ok(!t.generic, code); assert.ok(isVietnamese(t.text) || /\d|c01|f01|b1/.test(t.text), code); }
+});
+test('a LEFT OUT line of the outline reads in Vietnamese with the thing, its sources and the reason (fix 7-A)', () => {
+  const t = issueText({ level: 'info', code: 'outline_left_out', left_out: 1, thing: 'the carved figures on the bench', sources: ['HOD-11'], reason: 'a third detail.', message: 'Left out: x' }).text;
+  assert.match(t, /^Dàn ý bỏ qua: the carved figures on the bench \(HOD-11\)\. Lý do: a third detail\. Nếu muốn giữ/);
+  assert.match(issueText({ level: 'info', code: 'outline_left_out', thing: 'the brush', message: 'Left out: the brush' }).text, /^Dàn ý bỏ qua: the brush\. Nếu muốn giữ/);
 });
 test('failed model jobs', () => {
   assert.match(jobErrorText({ error_kind: 'timeout', error: 'no answer within 300 seconds' }).text, /không trả lời kịp/);
@@ -141,7 +148,7 @@ test('a script job that Claude Code failed shows its own sentence, with the time
 });
 test('the settings sentence no longer says only agy can run the deep work', () => {
   const t = describeHttp(422, { detail: "Role 'draft' requires an agent model", code: 'agentic_role_needs_agy' });
-  assert.match(t.text, /agy hoặc qua Claude Code/);
+  assert.match(t.text, /qua agy, qua Claude Code hoặc qua Codex/);
 });
 
 // followups item 2: "Claude Code is too old for this model" has its own code, claude_outdated: it says to update, never to pick another model, never "hết hạn mức"
@@ -187,10 +194,13 @@ test('cold-open check issues format clean Vietnamese sentences', () => {
     ['cold_open_missing_name', { chapter: 'c01', missing: ['title', 'artist'] }],
     ['cold_open_late_name', { chapter: 'c01', late: ['artist'], max_words: 72 }],
     ['cold_open_first_line_long', { chapter: 'c01', beat: 'b0001', words: 36, max: 25 }],
-    ['cold_open_no_early_turn', { chapter: 'c01', max_words: 72 }],
     ['cold_open_no_closing_question', { chapter: 'c01', beat: 'b0005' }],
     ['cold_open_roadmap', { chapter: 'c01', beat: 'b0001', found: ['in this video'] }],
-    ['cold_open_word_count', { chapter: 'c01', words: 149, min: 60, max: 145 }],
+    ['cold_open_word_count', { chapter: 'c01', words: 91, min: 35, max: 90 }],
+    ['cold_open_too_many_facts', { chapter: 'c01', count: 4, max: 3 }],
+    ['cold_open_side_fact', { chapter: 'c01', fact: 'f04' }],
+    ['cold_open_budget', { chapter: 'c01', words: 91, max: 90 }],
+    ['opening_close_view', { moment: 'm02', region: 'BEADS' }],
   ];
   for (const [code, args] of cases) {
     const res = issueText({ level: 'warning', code, chapter: args.chapter, beat: args.beat, args });

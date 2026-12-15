@@ -70,13 +70,29 @@ def test_wait_follows_the_run_and_a_finished_project_is_exit_0(client, world):
     assert "job " in r.out                                                          # the progress lines of the job it followed
 
 
-def test_a_run_that_waits_for_the_owner_is_exit_3_and_says_what_for(client, world, saytwice_fake_writer):
-    world.build("new")
+def test_run_summary_prints_accepted_findings_and_foreign_folder_owner(capsys):
+    from types import SimpleNamespace
+
+    items = [{"shot": "s1", "moment": "m1", "time": "0:12", "code": "text_wrong", "detail": "Wrong caption"}] * 9
+    result = {"outcome": "done", "reason": "exported", "leftovers": items, "leftovers_count": 9,
+              "output_folder_owner": "another-project"}
+    ctx = SimpleNamespace(success=lambda data, lines: print("\n".join(lines)))
+    cli_main.finish_run(ctx, "job", {"pid": PID, "meta": {"result": result}})
+    out = capsys.readouterr().out
+    assert "9 review leftover(s) accepted" in out
+    assert "s1 / m1 / 0:12 / text_wrong: Wrong caption" in out
+    assert "belongs to another-project" in out
+    assert "1 more" in out
+
+
+def test_a_run_that_waits_for_the_owner_is_exit_3_and_says_what_for(client, world):
+    world.build("voiced")
     set_auto(client, enabled=True)
     r = bti(client, "run", PID, "--yes-cost", "--wait", "--interval", "0")
     assert r.code == X.PERSON, r
-    assert "nothing_to_do" in r.err and "waiting for: main_asset" in r.err and "where: step picks" in r.err and "#/project/arn/picks" in r.err      # the picks step waits first for what the pictures agent needs: a main painting
-    assert "action: picks.auto" in r.err and "5 step(s)" in r.err
+    assert "main_asset_not_found" in r.err and "choose the main painting" in r.err.lower()
+    assert "where: step picks" in r.err and "#/project/arn/picks" in r.err
+    assert "action: picks.main_auto" in r.err and "1 step(s)" in r.err
 
 
 def test_a_gate_the_owner_did_not_allow_is_exit_3_with_the_gate(client, world):

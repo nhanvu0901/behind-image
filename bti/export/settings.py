@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
+import threading
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = REPO_ROOT / "config" / "server.json"
+AMF_VIDEO_ARGS = (
+    "-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "14", "-qp_p", "16",
+    "-pix_fmt", "yuv420p", "-g", "60",
+)
+_PROBE_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -21,6 +30,7 @@ class Settings:
     ffmpeg: str = "ffmpeg"
     ffprobe: str = "ffprobe"
     language: str = "eng"            # language tag of the audio track (the narration is English)
+    encoder: str | None = None       # None = select based on FFmpeg and the GPU
 
 
 def load_settings(path: Path | None = None, platform: str | None = None) -> Settings:
@@ -52,4 +62,42 @@ def load_settings(path: Path | None = None, platform: str | None = None) -> Sett
         v = block.get(k)
         if isinstance(v, str) and v.strip():
             kw[k] = v.strip()
+    if block.get("encoder") in ("amf", "x264"):
+        kw["encoder"] = block["encoder"]
     return Settings(**{**d.__dict__, **kw})
+
+
+@cache
+def _amf_unavailable(ffmpeg: str) -> str | None:
+    """The failure reason, or None after a successful one-frame encode."""
+    def run(*args):
+        return subprocess.run(
+            [ffmpeg, "-hide_banner", "-nostdin", *args],
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=10, encoding="utf-8", errors="replace",
+        )
+
+    try:
+        encoders = run("-encoders")
+        if encoders.returncode:
+            return f"ffmpeg -encoders exited with code {encoders.returncode}"
+        if not re.search(r"^\s*V\S*\s+h264_amf(?:\s|$)", encoders.stdout, re.MULTILINE):
+            return "ffmpeg does not list h264_amf"
+        trial = run("-v", "error", "-f", "lavfi", "-i", "color=size=1920x1080:rate=30",
+                    "-frames:v", "1", *AMF_VIDEO_ARGS, "-abort_on", "empty_output", "-f", "null", "-")
+        if trial.returncode:
+            detail = next((line.strip() for line in trial.stderr.splitlines() if line.strip()), "")
+            return f"h264_amf test encode failed (exit {trial.returncode}): {detail[:200]}".rstrip(": ")
+    except OSError as exc:
+        return f"ffmpeg could not start ({type(exc).__name__})"
+    except subprocess.TimeoutExpired:
+        return "ffmpeg timed out while checking h264_amf"
+    return None
+
+
+def select_encoder(settings: Settings) -> tuple[str, str | None]:
+    """Resolve the export encoder and explain any fallback."""
+    if settings.encoder == "x264":
+        return "x264", None
+    with _PROBE_LOCK:
+        reason = _amf_unavailable(settings.ffmpeg)
+    return ("x264", reason) if reason else ("amf", None)

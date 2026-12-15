@@ -30,7 +30,7 @@ DEFAULT_ACTOR = "cli:bti"
 GATES = R.GATES
 DOC_STEPS = ("script", "title", "voice", "picks", "storyboard", "music", "export")      # titlestep: `bti doc title`
 DOC_ALIAS = {"edit": "storyboard"}
-OPS_DOCS = ("picks", "storyboard")
+OPS_DOCS = ("picks", "storyboard", "narration")          # brief 8: the narration's own operations (replace_text, set_facts, ...)
 FINAL_STATES = ("done", "error", "cancelled", "interrupted")
 
 # (name, usage, one line): the sub-commands, in the order the help and the documents list them
@@ -39,7 +39,7 @@ COMMANDS: list[tuple[str, str, str]] = [
     ("do", "bti do <project> <action id> [--body FILE | --set key=value ...] [--wait] [--yes-cost]",
      "Call one action of the state answer. An action that is not ready is refused with its needs; one that costs runs only with --yes-cost."),
     ("approve", "bti approve <project> <gate>", "Approve outline, narration, picks, storyboard or leftovers; refused (exit 3) when the owner did not allow an agent to approve it."),
-    ("ops", "bti ops <project> picks|storyboard --file ops.json [--dry-run] [--note TEXT]",
+    ("ops", "bti ops <project> picks|storyboard|narration --file ops.json [--dry-run] [--note TEXT]",
      "Send a batch of typed operations (the command reads the current revision itself) and print the changes."),
     ("run", "bti run <project> [--until STEP] [--max-steps N] [--wait] [--yes-cost]",
      "Run the project by itself (automatic running, a long job): take the first allowed action that moves it forward, over and over, until it is exported or "
@@ -48,8 +48,8 @@ COMMANDS: list[tuple[str, str, str]] = [
      "Fill (or refill) the project's folder output/<artwork key>/ (the video, the readable documents, the log) from the project as it stands; --clean also removes the working folder's caches when the export stands."),
     ("job", "bti job <id> [--wait] [--cancel]", "Look at a long job, follow it to its end, or stop it."),
     ("undo", "bti undo <project> <batch>", "Undo one batch of operations."),
-    ("changes", "bti changes <project> [picks|storyboard]", "The change log of the project, newest batch first."),
-    ("schema", "bti schema ops picks|storyboard", "The operations of a document with their schemas and examples."),
+    ("changes", "bti changes <project> [picks|storyboard|narration]", "The change log of the project, newest batch first."),
+    ("schema", "bti schema ops picks|storyboard|narration", "The operations of a document with their schemas and examples."),
     ("doc", "bti doc [step]", "Print the skill document of a step (script, title, voice, picks, storyboard, music, export); without a step, AGENTS.md."),
 ]
 COMMON_OPTIONS = [("--json", "Print the server's JSON (or one JSON object of the command's own on an error) instead of text; the progress lines of `--wait` then go to stderr."),
@@ -257,6 +257,8 @@ def build_body(act: dict, body_file: str | None, sets: list[str], actor: str) ->
             body[k] = v
     if isinstance(body, dict) and not explicit:
         missing = [f for f in act.get("fill") or [] if body.get(f) is None]
+        if act["id"] == "title.choose" and body.get("option") is not None:
+            missing = [f for f in missing if f != "text"]
         if missing:
             raise UsageError("%s needs content: give %s (for example %s)" % (act["id"], ", ".join(missing), " ".join("--set %s=..." % m for m in missing)))
         body = {k: v for k, v in body.items() if v is not None}
@@ -270,7 +272,7 @@ def refuse_not_ready(ctx: Ctx, act: dict) -> int:
     needs = list(act.get("needs") or [])
     if act.get('id') == 'export.start' and 'review_leftovers_accepted' in needs:
         return ctx.fail(X.PERSON, 'review_leftovers_need_owner',
-                        'Export waits for the owner to inspect output/<artwork key>/review_leftovers.md.',
+                        "Export waits for acceptance of the findings on this project's export page.",
                         fix='Ask the owner to review the list and allow export on the page.', needs=needs)
     if act.get("gate") and not act.get("auto_ok"):
         return ctx.fail(X.PERSON, "gate_needs_human",
@@ -352,11 +354,14 @@ def finish_job(ctx: Ctx, jid: str, job: dict) -> int:
     if code == X.DONE:
         return ctx.success(job, R.job_end_lines(job))
     err_code = str(job.get("error_code") or job.get("error_kind") or job.get("state"))
-    return ctx.fail(code, err_code, R.detail_text(job.get("error")) or "The job ended as %s." % job.get("state"),
-                    fix=_job_fix(job), retry="later" if code == X.BUSY else None, job=job)
+    detail = R.detail_text(job.get("detail") or job.get("error")) or "The job ended as %s." % job.get("state")
+    return ctx.fail(code, err_code, detail, fix=_job_fix(job),
+                    retry=job.get("retry") or ("later" if code == X.BUSY else None), job=job)
 
 
 def _job_fix(job: dict) -> str:
+    if job.get("fix"):
+        return job["fix"]
     if job.get("error_code") == "voice_assemble_failed":
         detail = str(job.get("error") or "")
         if "true peak" in detail:
@@ -507,6 +512,20 @@ def finish_run(ctx: Ctx, jid: str, job: dict) -> int:
         lines.append("  waiting for: " + ", ".join(str(x) for x in res["waiting_for"]))
     if err:
         lines.append("  error %s%s: %s" % (err.get("code"), " (HTTP %s)" % err["status"] if err.get("status") else "", err.get("detail")))
+    if "leftovers_count" in res:
+        lines.append("  %s review leftover(s) accepted" % res["leftovers_count"])
+        items = res.get("leftovers") or []
+        for item in items[:8]:
+            where = " / ".join(str(item[key]) if item.get(key) is not None else "-" for key in ("shot", "moment", "time"))
+            code_or_kind = item.get("code") or item.get("kind") or "-"
+            detail = " ".join(str(item.get("detail") or item.get("finding") or "").split())
+            lines.append("    %s / %s: %s" % (where, code_or_kind, detail))
+        if len(items) > 8:
+            lines.append("    %d more in the run log" % (len(items) - 8))
+    if owner := res.get("output_folder_owner"):
+        lines.append("  The artwork output folder belongs to %s. The run reports this project's own findings." % owner)
+    if res.get("title_suggestions"):
+        lines.extend(R.youtube_title_lines({"suggestions": res["title_suggestions"], "youtube_title": res.get("youtube_title")}))
     lines.append("  log: GET /api/projects/%s/auto/runs/%s" % (job.get("pid") or "{pid}", res.get("run_id") or "{run_id}"))
     if code == X.DONE:
         return ctx.success({"ok": True, "result": res, "job": job}, lines)

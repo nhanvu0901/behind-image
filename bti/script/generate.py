@@ -6,27 +6,36 @@ complete, so a failure, a cancel or a timeout keeps what was written.
 from __future__ import annotations
 
 import copy
+import logging
 import threading
 import time
 from pathlib import Path
 
+from bti import textfold
+from bti.media.errors import RealModelsOff
+from bti.media.sources.web import WebSource
+
+from . import painter_bio, reader
 from .brief import build_brief
 from .parse import parse_outline, parse_script
-from .prompting import build_prompt, cut_note
+from .prompting import build_prompt, cut_note, render_chapter, word_range
 from .providers import ProviderError, get_provider
 from .runner import Job, JobError
-from .stats import WPS_DEFAULT, count_words
-from .store import (NChapter, Narration, Outline, disk_rev, keep_paste, clear_paste, load_narration, load_outline, now_iso,
-                    save_narration, save_outline, script_dir, script_lock)
-from .validate import markup_in, outline_gate, repetition_issues, ground_repetition_issues, voice_issues
+from .stats import WPS_DEFAULT, count_words, sentences
+from .store import (NARRATION_READER_FILE, DocumentCorrupt, NChapter, Narration, Outline, clear_versions, disk_rev, keep_paste, clear_paste, load_narration, load_outline,
+                    now_iso, save_narration, save_outline, script_dir, script_lock, write_json_atomic)
+from .validate import (blocking, markup_in, outline_gate, outro_issues, repetition_issues, ground_repetition_issues, validate_outline,
+                       voice_issues)
 
 PER_CALL_TIMEOUT = 300.0
+PAINTER_BIO_TIMEOUT = painter_bio.TIMEOUT
+log = logging.getLogger("bti.script")
 
-# THE length rule of the narration job: the budget of a chapter is a ceiling. A chapter that comes out more than CUT_OVER_SHARE over its budget is written
-# again ONCE, with a note that says how many words to cut (`prompting.cut_note`); at most MAX_CUTS chapters of one job get that second call (each one is a model
-# call more); the rewrite is kept only when it can be used and is nearer to the budget, otherwise the first text stays and the checks warn as before
+# THE length rule of the narration job: the budget of a chapter is a guide with a window (`prompting.word_range`: limits.BUDGET_WINDOW under or over it;
+# the cold open, the answer and the closing keep their own limits). A chapter that comes out over the top of its window is written again ONCE, with a
+# note that says how many words to cut (`prompting.cut_note`); at most MAX_CUTS chapters of one job get that second call (each one is a model call more);
+# the rewrite is kept only when it can be used and is nearer to the budget, otherwise the first text stays and the checks warn as before
 # (`chapter_off_budget`, `words_off_target`). The job says what happened in the chapter's message and in `result["shortened"]`.
-CUT_OVER_SHARE = 0.10
 MAX_CUTS = 4
 
 
@@ -67,16 +76,56 @@ def _retry_text(msg: str, limit: int = 1500) -> str:
 _UNSET = object()
 
 
-def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float = WPS_DEFAULT, base_rev=_UNSET, make_card: bool = False) -> None:
+def _prepare_painter_bio(job: Job, pdir: Path, library_root: Path | None) -> list[dict]:
+    """Bound the outline's wait even when an upstream socket fails to return."""
+    deadline = time.monotonic() + PAINTER_BIO_TIMEOUT
+    source = WebSource(search_timeout=painter_bio.REQUEST_TIMEOUT)
+    warnings: list[dict] = []
+
+    def warn(reason: str) -> None:
+        warnings.append({"code": "painter_bio_failed",
+                         "message": f"The painter biography could not be looked up ({reason})."})
+
+    def lookup() -> None:
+        try:
+            painter_bio.lookup(pdir, library_root=library_root, deadline=deadline,
+                               web_source=source, warnings=warnings, cancel=job.cancel)
+        except RealModelsOff:
+            pass                       # offline mode can still use the cache
+        except Exception as error:     # an optional reference never blocks the outline
+            warn(type(error).__name__)
+
+    worker = threading.Thread(target=lookup, daemon=True, name="painter-bio")
+    worker.start()
+    while worker.is_alive():
+        if job.stopped:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            warn("timeout")
+            break
+        worker.join(min(0.1, remaining))
+    if source.searches:
+        job.result["web"] = {"on": True, "max": 1, "searches": source.searches, "stopped": None}
+    if job.stopped:
+        raise JobError("cancelled", "cancelled")
+    return list(warnings)
+
+
+def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float = WPS_DEFAULT, base_rev=_UNSET,
+                make_card: bool = False, library_root: Path | None = None) -> None:
     """`base_rev`: the revision of outline.json (None = no file) the owner's request started from. The route fixes it BEFORE it
     returns the job id; this thread never decides what the base was (R3B-014). Left out, it is read here (direct callers).
     `make_card` (worker endcard): for a project made from a library painting, make the painting's ending card first when it has none for these
     sources (the route sets it; `endcard_job.for_outline`); a card being made for the painting is waited for in any case, a current card is used.
     A card that cannot be made never stops the outline: it is made without one, and `result.warnings` says so."""
     from . import endcard, endcard_job
-    brief = build_brief(pdir)
     start_rev = disk_rev(script_dir(pdir) / "outline.json", "outline") if base_rev is _UNSET else base_rev
     job.chapters = [{"id": "outline", "title": "Dàn ý", "state": "running", "attempts": 0, "words": 0, "message": ""}]
+    warnings = _prepare_painter_bio(job, pdir, library_root)
+    if warnings:
+        job.result["warnings"] = warnings
+    brief = build_brief(pdir, library_root=library_root)
     try:
         card_entry, card_warning = endcard_job.for_outline(job, pdir, brief, make_card=make_card)
     except JobError:
@@ -85,11 +134,24 @@ def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float
         card_entry, card_warning = None, {"code": "ending_card_failed", "message": "The ending card could not be read or made (%s): the outline was made without one." % type(e).__name__}
     card = card_entry["card"] if card_entry else None
     retry = None
+    first = None        # attempt 1 when it was read but the approve gate's check refused it: (parse result, text)
     for attempt in (1, 2):
         job.set_chapter("outline", attempts=attempt, state="running" if attempt == 1 else "retrying")
         p = build_prompt("outline", pdir, notes=notes, brief=brief, retry_message=retry, wps=wps, ending_card=card)
         text = call_model(spec, p["system"], p["user"], job)
         res = parse_outline(text, set(brief["paragraph_ids"]))
+        if res.ok and attempt == 1:
+            # the same check as the approve route (`outline_has_errors`): the model sees its errors once and fixes them
+            errs = blocking(validate_outline(res.outline, brief, card))
+            if errs:
+                first = (res, text)
+                errors = " ".join(e["message"] for e in errs)
+                retry = (f"The check refused this outline: {errors} Fix exactly that and keep the rest of your plan: the same question, "
+                         f"the same facts and ids, the same chapters wherever the fix allows. Here is your previous answer:\n\n{text}")
+                job.set_chapter("outline", state="retrying", message="retry: " + errs[0]["message"][:160])
+                continue
+        if not res.ok and first is not None:
+            res, text = first           # the second answer cannot be read: keep the first outline; its errors stay for the gate
         if res.ok:
             o = res.outline
             o.source = {"kind": "model", "model": spec["id"], "created_at": now_iso()}
@@ -109,9 +171,11 @@ def run_outline(job: Job, pdir: Path, spec: dict, notes: str = "", *, wps: float
                 clear_paste(pdir, "outline")
             job.set_chapter("outline", state="done", message=f"{len(o.chapters)} chương, {len(o.facts)} dữ kiện"
                             + ("; có thẻ kết" if card else "; không có thẻ kết" if card_warning else ""))
-            job.result = {"rev": rev, "issues": res.issues + endcard.outline_issues(o, card)}
+            job.result.update(rev=rev, issues=res.issues + endcard.outline_issues(o, card) + blocking(validate_outline(o, brief, card)))
+            if first is not None and res is not first[0]:
+                job.result["repaired"] = True        # a second attempt made because of the gate's errors
             if card_warning:
-                job.result["warnings"] = [card_warning]
+                job.result.setdefault("warnings", []).append(card_warning)
             return
         retry = _retry_text(res.error or "the outline could not be read")
         job.set_chapter("outline", message="retry: " + retry.splitlines()[0][:160])
@@ -142,9 +206,9 @@ def chapter_words(ch: NChapter) -> int:
     return sum(count_words(b.text) for b in ch.beats)
 
 
-def over_budget(words: int, budget: int) -> bool:
-    """True when `words` is more than CUT_OVER_SHARE over a (known) budget."""
-    return budget > 0 and words > budget * (1 + CUT_OVER_SHARE)
+def over_budget(words: int, outline, oc) -> bool:
+    """True when `words` is over the top of the window of the chapter `oc` (`prompting.word_range`), for a (known) budget."""
+    return oc.word_budget > 0 and words > word_range(outline, oc)[1]
 
 
 def _read_chapter(text: str, outline, oc, pdir: Path, counter_start: int):
@@ -160,18 +224,24 @@ def _read_chapter(text: str, outline, oc, pdir: Path, counter_start: int):
     if res.ok:
         ch = res.narration.chapter(oc.id)
         problem = chapter_problems(ch, oc.id)
+        if problem is None and oc.role == "outro":
+            problems = blocking(outro_issues(ch))
+            if problems:
+                problem = problems[0]["message"]
     return res, ch, problem
 
 
-def _cut_once(job: Job, pdir: Path, spec: dict, outline, oc, narr, brief: dict, notes: str, wps: float, res, ch, calls: int, card=None):
+def _cut_once(job: Job, pdir: Path, spec: dict, outline, oc, narr, brief: dict, notes: str, wps: float, res, ch, calls: int, card=None, *,
+              options: dict | None = None):
     """The one rewrite of a chapter that is over its budget. -> (parse result, chapter, record of what happened); the first text is returned
     (with a record that says why) whenever the rewrite cannot be used or is not nearer to the budget."""
     words, budget = chapter_words(ch), oc.word_budget
+    top = word_range(outline, oc)[1]
     rec = {"chapter": oc.id, "words": words, "budget": budget}
     job.set_chapter(oc.id, state="retrying", attempts=calls + 1, message=f"viết lại ngắn hơn: {words} từ, ngân sách {budget}")
     try:
         p = build_prompt("script", pdir, notes=notes, chapters=[oc.id], narration=narr, outline=outline, brief=brief, wps=wps,
-                         cut_message=cut_note(words, budget, ch), ending_card=card)
+                         cut_message=cut_note(words, budget, top, ch), ending_card=card, options=options)
         text = call_model(spec, p["system"], p["user"], job)
     except JobError as e:
         if e.kind == "cancelled":
@@ -195,28 +265,95 @@ def _cut_message(rec: dict) -> str:
 
 def repetition_repairs(narr: Narration, brief: dict | None, outline: Outline | None = None) -> dict[str, str]:
     """One repair request per later chapter, with the original evidence in each request."""
+    beats = {b.id: b for c in narr.chapters for b in c.beats}
+    cold_opens = {c.id for c in narr.chapters if c.role == "cold_open"}
     plan: dict[str, list[str]] = {}
-    for problem in repetition_issues(narr, brief) + ground_repetition_issues(narr, outline):
+    for problem in repetition_issues(narr, brief, outline) + ground_repetition_issues(narr, outline):
         chapters = problem["chapters"]
+        message = problem["message"]
+        if problem["code"] in ("return_same_words", "sentence_repeated"):
+            if chapters[-1] in cold_opens:
+                continue
+            first, later = problem["beats"]
+            phrase = problem["words"]
+            earlier = beats[first].text
+            # A run can span sentences. Quote the whole beat in that case.
+            quoted = next((s for s in sentences(earlier) if f" {phrase} " in
+                           f" {' '.join(textfold.words_no_possessive(s))} "), earlier)
+            facts = problem["facts"]
+            cited = f" cite {', '.join(facts)} and" if facts else ""
+            message = (f'Beats {first} and {later}{cited} repeat "{phrase}". '
+                       f'Earlier wording: "{quoted}" Rewrite the wording of {later} in new words.')
         targets = chapters[2:] if problem["code"] == "fact_said_too_often" else chapters[-1:]
         for cid in dict.fromkeys(targets):
-            plan.setdefault(cid, []).append(problem["message"])
-    return {cid: "Each point may be said at most twice. A return must use new words for a new reason; never repeat a sentence. Rewrite this chapter to fix these exact places: " + " ".join(items)
+            plan.setdefault(cid, []).append(message)
+    return {cid: "Each point may be said at most twice. A return must use new words for a new reason; never repeat a sentence. Rewrite this chapter to fix these exact places: " + " ".join(dict.fromkeys(items))
             for cid, items in plan.items()}
 
 
+def _read_as_viewer(job: Job, pdir: Path, spec: dict, narr: Narration) -> dict:
+    """Review this revision, or record that the optional check could not be completed."""
+    rev = narr.rev()
+    try:
+        p = build_prompt("reader", pdir, narration=narr)
+        text = call_model(spec, p["system"], p["user"], job)
+        answer = reader.parse_reader(text, narr)
+    except Exception as e:      # The optional reader must never fail the narration.
+        if job.cancel.is_set():
+            raise JobError("cancelled", "cancelled") from e
+        log.warning("first-time viewer check skipped for %s (%s)", pdir.name, getattr(e, "kind", type(e).__name__))
+        return {"rev": rev, "skipped": True}
+    return {"rev": rev, "answer": answer}
+
+
+class ProjectTarget:
+    """Where `run_narration` reads and writes the narration: the project's own files, as always. Brief 7: the second version of a
+    two-version job goes through the same code with another target (`bti/script/versions.py`), so that it never touches the project's
+    narration while it is written."""
+
+    project = True
+
+    def __init__(self, pdir: Path):
+        self.pdir = pdir
+
+    def load(self) -> Narration | None:
+        return load_narration(self.pdir)
+
+    def save(self, n: Narration, *, backup: bool) -> str:
+        return save_narration(self.pdir, n, backup=backup)
+
+    def disk_rev(self) -> str | None:
+        return disk_rev(script_dir(self.pdir) / "narration.json")
+
+    def write_review(self, review: dict) -> None:
+        write_json_atomic(script_dir(self.pdir) / NARRATION_READER_FILE, review)
+
+    def keep_paste(self, text: str) -> None:
+        keep_paste(self.pdir, "narration", text)
+
+    def clear_paste(self) -> None:
+        clear_paste(self.pdir, "narration")
+
+
 def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None = None, notes: str = "", *,
-                  wps: float = WPS_DEFAULT, base_locked=_UNSET) -> None:
+                  wps: float = WPS_DEFAULT, base_locked=_UNSET, library_root: Path | None = None, target=None,
+                  outline: Outline | None = None, brief: dict | None = None) -> Narration | None:
     """`base_locked`: the ids of the beats that were locked when the owner's request started (fixed by the route before the
-    job id was returned); a beat locked after that, while the model ran, makes its chapter be skipped (R3B-014)."""
+    job id was returned); a beat locked after that, while the model ran, makes its chapter be skipped (R3B-014).
+    `target` defaults to the project's own files. Both versions can share the approved `outline` and a `brief` with the same project notes.
+    Returns the completed narration if its revision still stands when the viewer check finishes."""
     from . import endcard
-    outline = load_outline(pdir)
+    target = target or ProjectTarget(pdir)
+    if outline is None:
+        outline = load_outline(pdir)
     gate = outline_gate(outline)
     if gate:
         raise JobError("conflict", gate["message"])
-    brief = build_brief(pdir)
+    options = brief["options"] if brief is not None else None
+    if brief is None:
+        brief = build_brief(pdir, library_root=library_root)
     card = endcard.current(pdir, brief)       # worker endcard: the painting's card for these sources (the answer and the closing chapters get it)
-    narr = load_narration(pdir) or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
+    narr = target.load() or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
     want = [c.id for c in outline.chapters if (not chapters or c.id in chapters)]
     job.chapters = [{"id": c.id, "title": c.title, "state": "pending", "attempts": 0, "words": 0, "message": ""}
                     for c in outline.chapters if c.id in want]
@@ -226,7 +363,9 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
     written: list[str] = []
     skipped: list[dict] = []
     removed: list[str] = []
-    shortened: list[dict] = []          # the chapters that came out over their budget and were written again (see CUT_OVER_SHARE)
+    shortened: list[dict] = []          # the chapters that came out over their budget and were written again (see MAX_CUTS)
+    repaired: list[str] = []
+    reader_repaired: list[str] = []
 
     def result_of(rev: str | None = None) -> dict:
         out = {"written": written, "skipped": skipped}
@@ -234,6 +373,10 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
             out["removed"] = removed
         if shortened:
             out["shortened"] = shortened
+        if repaired:
+            out["repetition_repaired"] = repaired
+        if reader_repaired:
+            out["reader_repaired"] = reader_repaired
         if rev is not None:
             out["rev"] = rev
         return out
@@ -248,7 +391,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         for attempt in (1, 2):
             job.set_chapter(cid, state="running" if attempt == 1 else "retrying", attempts=attempt)
             p = build_prompt("script", pdir, notes=notes, chapters=[cid], narration=narr, outline=outline,
-                             brief=brief, retry_message=retry, wps=wps, ending_card=card)
+                             brief=brief, retry_message=retry, wps=wps, ending_card=card, options=options)
             text = call_model(spec, p["system"], p["user"], job)
             res, ch, problem = _read_chapter(text, outline, oc, pdir, narr.counters["beat"])
             if problem is None:
@@ -257,13 +400,13 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
             retry = _retry_text(problem)
             job.set_chapter(cid, message="retry: " + retry.splitlines()[0][:160])
         if not ok:
-            keep_paste(pdir, "narration", text)
+            target.keep_paste(text)
             job.set_chapter(cid, state="failed", message=retry.splitlines()[0][:200])
             raise JobError("validation", f"Chapter {cid} failed validation twice ({retry.splitlines()[0][:200]}). "
                                          "The chapters written so far were kept, and the last answer is in the paste box.")
         done_message = ""
-        if over_budget(chapter_words(ch), oc.word_budget) and len(shortened) < MAX_CUTS and not job.cancel.is_set():
-            res, ch, rec = _cut_once(job, pdir, spec, outline, oc, narr, brief, notes, wps, res, ch, attempt, card)
+        if over_budget(chapter_words(ch), outline, oc) and len(shortened) < MAX_CUTS and not job.cancel.is_set():
+            res, ch, rec = _cut_once(job, pdir, spec, outline, oc, narr, brief, notes, wps, res, ch, attempt, card, options=options)
             shortened.append(rec)
             done_message = _cut_message(rec)
             job.result = result_of()
@@ -272,7 +415,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         with script_lock(pdir):
             if job.stopped:
                 return
-            cur = load_narration(pdir) or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
+            cur = target.load() or Narration(project=pdir.name, title=brief["painting"]["title"], language="en")
             old = cur.chapter(cid)
             new_locks = [b.id for b in (old.beats if old else []) if b.locked and b.id not in start_locked]
             if new_locks:
@@ -299,9 +442,11 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
                     removed.append(scid)
             cur.source = {"kind": "model", "model": spec["id"], "created_at": now_iso(), "outline_sha1": outline.rev()}
             cur.title = cur.title or brief["painting"]["title"]
-            rev = save_narration(pdir, cur, backup=first_save)
+            rev = target.save(cur, backup=first_save)
+            if first_save and not chapters and getattr(target, "project", False):
+                clear_versions(pdir)            # brief 7: a new full narration replaces the one an earlier two-version job judged; its alt and judge files go
             first_save = False
-            clear_paste(pdir, "narration")
+            target.clear_paste()
             narr = cur                          # the next chapter's prompt sees the owner's edits too
             written.append(cid)
         job.result = result_of(rev)
@@ -317,41 +462,53 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
     for problem in endcard.narration_issues(narr, outline, card):         # worker endcard: a close that rests on a paragraph the card rules out
         cid = problem["chapter"]
         repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
-    repaired = []
-    for cid in [c.id for c in outline.chapters if c.id in repairs and c.id in want]:
+    def repair_chapter(cid: str, retry_message: str, *, viewer: bool = False) -> str | None:
+        nonlocal narr
         if job.cancel.is_set():
             raise JobError("cancelled", "cancelled")
         old = narr.chapter(cid)
         if old is None or any(b.locked for b in old.beats):
-            continue
+            return None
         before = narr.rev()
         oc = outline.chapter(cid)
-        prior_message = next((c.get("message", "") for c in job.chapters if c["id"] == cid), "")
-        job.set_chapter(cid, state="retrying", message="viết lại để tránh lặp")
+        row = next((c for c in job.chapters if c["id"] == cid), None)
+        if row is None:
+            row = {"id": cid, "title": oc.title, "attempts": 0, "words": chapter_words(old), "message": ""}
+            job.chapters.append(row)
+        prior_message = row["message"]
+        reason = "theo nhận xét của người xem lần đầu" if viewer else "để tránh lặp"
+        job.set_chapter(cid, state="retrying", message="viết lại " + reason,
+                        attempts=row["attempts"] + int(viewer))
+        if not viewer:
+            retry_message += "\n\nHere is the chapter to revise:\n\n" + render_chapter(old)
         try:
             prompt = build_prompt("script", pdir, notes=notes, chapters=[cid], narration=narr, outline=outline,
-                                  brief=brief, retry_message=repairs[cid], wps=wps, ending_card=card)
+                                  brief=brief, retry_message=retry_message, wps=wps, ending_card=card, options=options)
             text = call_model(spec, prompt["system"], prompt["user"], job)
             res, ch, problem = _read_chapter(text, outline, oc, pdir, narr.counters["beat"])
-        except JobError as e:
-            if e.kind == "cancelled":
+        except Exception as e:
+            if job.cancel.is_set() or (isinstance(e, JobError) and e.kind == "cancelled"):
                 raise
+            if not viewer and not isinstance(e, JobError):
+                raise
+            if viewer:
+                log.warning("first-time viewer rewrite skipped for %s/%s (%s)", pdir.name, cid, getattr(e, "kind", type(e).__name__))
             job.set_chapter(cid, state="done", message="giữ bản trước: không viết lại được")
-            continue
+            return None
         if problem:
             job.set_chapter(cid, state="done", message="giữ bản trước: bản viết lại không hợp lệ")
-            continue
-        if over_budget(chapter_words(ch), oc.word_budget) and chapter_words(ch) > chapter_words(old):
+            return None
+        if over_budget(chapter_words(ch), outline, oc) and chapter_words(ch) > chapter_words(old):
             job.set_chapter(cid, state="done", message=(prior_message + "; " if prior_message else "") + "giữ bản trước: bản viết lại quá dài")
-            continue
+            return None
         with script_lock(pdir):
             if job.stopped:
-                return
-            cur = load_narration(pdir)
+                return None
+            cur = target.load()
             if cur is None or cur.rev() != before:
                 narr = cur or narr
                 job.set_chapter(cid, state="done", message="giữ bản đã thay đổi trong lúc viết lại")
-                continue
+                return None
             taken = {b.id for c in cur.chapters if c.id != cid for b in c.beats}
             for b in ch.beats:
                 if not b.id or b.id in taken:
@@ -359,8 +516,60 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
                 taken.add(b.id)
             cur.counters["beat"] = max(cur.counters["beat"], res.narration.counters["beat"])
             cur.chapters = [NChapter(cid, oc.role, oc.title, oc.card, ch.beats) if c.id == cid else c for c in cur.chapters]
-            rev = save_narration(pdir, cur, backup=False)
+            rev = target.save(cur, backup=False)
             narr = cur
-        repaired.append(cid)
-        job.result = {**result_of(rev), "repetition_repaired": repaired}
-        job.set_chapter(cid, state="done", words=chapter_words(ch), message=(prior_message + "; " if prior_message else "") + "đã viết lại để tránh lặp")
+        job.set_chapter(cid, state="done", words=chapter_words(ch),
+                        message=(prior_message + "; " if prior_message else "") + "đã viết lại " + reason)
+        return rev
+
+    for cid in [c.id for c in outline.chapters if c.id in repairs and c.id in want]:
+        if (rev := repair_chapter(cid, repairs[cid])) is not None:
+            repaired.append(cid)
+            job.result = result_of(rev)
+
+    def complete(n: Narration) -> bool:
+        return bool(outline.chapters) and all(
+            (c := n.chapter(oc.id)) is not None and any(b.text.strip() for b in c.beats) for oc in outline.chapters
+        )
+
+    if job.stopped or not complete(narr):
+        return
+    review = _read_as_viewer(job, pdir, spec, narr)
+    if "answer" in review:
+        targets = reader.rewrite_notes(review["answer"], narr, outline)
+        reviewed_rev = review["rev"]
+        # The limit is one request per chapter: rewrite_notes already merges its findings.
+        for cid, message in targets.items():
+            if job.stopped or narr.rev() != reviewed_rev:
+                break
+            try:
+                rev = repair_chapter(cid, message, viewer=True)
+            except (DocumentCorrupt, OSError, JobError) as e:
+                if job.stopped:
+                    raise
+                log.warning("first-time viewer rewrite skipped for %s/%s (%s)", pdir.name, cid, getattr(e, "kind", type(e).__name__))
+                job.set_chapter(cid, state="done", message="giữ bản trước: không lưu được bản viết lại")
+                break
+            if rev is not None:
+                reviewed_rev = rev
+                reader_repaired.append(cid)
+                job.result = result_of(rev)
+        if reader_repaired and not job.stopped and narr.rev() == reviewed_rev and complete(narr):
+            review = _read_as_viewer(job, pdir, spec, narr)
+            review["rewritten"] = reader_repaired
+
+    with script_lock(pdir):
+        if job.stopped:
+            return
+        try:
+            if target.disk_rev() != review["rev"]:
+                return
+            target.write_review(review)
+        except (DocumentCorrupt, OSError) as e:
+            log.warning("could not save first-time viewer check for %s (%s)", pdir.name, type(e).__name__)
+            review = {"rev": review["rev"], "skipped": True}
+        narr.reader_review = review
+    job.result = {**result_of(review["rev"]), "issues": reader.review_issues(narr)}
+    if "answer" in narr.reader_review:
+        job.result["reader"] = narr.reader_review["answer"]
+    return narr

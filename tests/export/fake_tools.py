@@ -4,6 +4,7 @@ Media files are small JSON documents (`{"kind": "video", "frames": 150, ...}`), 
 codec, no GPU and no model. Behaviour switches (environment variables, set through `Tools.env`):
   FAKE_LOG        file that gets one JSON line per call (program, argv)
   FAKE_FAIL_T0    the engine call whose --t0 is this number exits with code 1
+  FAKE_AMF_FAIL_T0    the AMF engine call at this --t0 exits with the AMF failure code
   FAKE_SHORT      the engine renders one frame fewer than asked
   FAKE_NO_LOUD    the loudness measurement prints no summary
 """
@@ -41,6 +42,10 @@ def engine(argv):
     if f is not None and abs(float(f) - t0) < 1e-6:
         print("error: a technique cannot draw", file=sys.stderr)
         return 1
+    amf_fail = os.environ.get("FAKE_AMF_FAIL_T0")
+    if arg(argv, "--encoder") == "amf" and amf_fail is not None and abs(float(amf_fail) - t0) < 1e-6:
+        print("error: ffmpeg failed during AMF encode", file=sys.stderr)
+        return 3
     frames = round(t1 * fps) - round(t0 * fps) - (1 if os.environ.get("FAKE_SHORT") else 0)
     for p in range(5, 101, 5):
         print("progress %d%%" % p, flush=True)

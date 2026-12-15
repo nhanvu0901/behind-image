@@ -61,6 +61,8 @@ def get_provider(name: str) -> Complete:
         from .antigravity import complete
     elif name == "claudecode":
         from .claudecode import complete
+    elif name == "codex":
+        from .codex import complete
     elif name == "mock":
         from .mock import complete
     else:

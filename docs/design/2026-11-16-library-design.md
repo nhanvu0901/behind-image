@@ -5,7 +5,7 @@ Front door of the pipeline: pick a BOOK, see every artwork it covers, open one, 
 Code: `bti/library/` (config, parse, extract, catalogue, projects), `bti/editor/library_api.py`, page `bti/editor/static/library.html` + `js/library.js` + `css/library.css`. Build: `python -m bti.library build [book_id ...]`. Dependency added to `requirements.txt`: `pymupdf`.
 
 ## Books and ids
-`payne_gae`, `hodge_aid`, `hagen_wgps`, `grovier_nws`, `brookehitching_mad`, `dasal_artcurious`. PDFs are found in `books/` by a file-name fragment (`bti/library/config.py`). Page numbers are 1-based PDF pages everywhere.
+`payne_gae`, `hodge_aid`, `hagen_wgps`, `grovier_nws`, `brookehitching_mad`, `dasal_artcurious`, `wilson_artunpacked`. PDFs are found in `books/` by a file-name fragment (`bti/library/config.py`). Page numbers are 1-based PDF pages everywhere.
 
 ## Data shapes (all written under `library/`)
 - `books/<id>/book.json`: `{id, title, author, file, pages, pdf_type: digital|scan, unit: chapter_per_artwork|fixed_spread|short_entries|themed_chapter, n_works, notes}`.
@@ -23,6 +23,7 @@ Code: `bti/library/` (config, parse, extract, catalogue, projects), `bti/editor/
 - Grovier (57): TOC `NN  Artist, Title`; no artist when the text before the first comma is absent or starts with "The ". No year in the TOC (a trailing `, 1950` in a title becomes the year). Ends before "Sources and Further Reading".
 - Madman's Gallery (61 entries from "Introduction" to "Select Bibliography"): `Title (year)[, Artist][ and ...]`; year may be `c.1600 bc`, `38,000-33,000 bc` or "eighteenth century"; text after the year in brackets becomes `headline`; `Name's Title` gives an artist; a few artists are set by an explicit table `MADMAN_EXC` in `parse.py`.
 - ArtCurious (12): chapters from the TOC, title = the 25 pt spans on the chapter's first page; `headline` holds the part name; no artist/year, rights `unknown`, excluded from cross-book matching.
+- Art Unpacked (11 selected entries): `python -m tools.clean_text.digital.wilson EPUB --verbatim DIR --chrome CHROME` stages the cover and four pages per selected entry. Bookmarks retain the original entry numbers. The stage maps the numbered transcriptions to PDF pages and changes only their markup. Each selected entry includes a separate plate crop for the library image route.
 
 ## Cross-book matching (conservative)
 Normalise (accents, case, punctuation, leading articles). Two entries of different books merge when artists match (surname token of one occurs in the other, particles ignored) AND titles match (equal, ratio >= 0.88, or one is a whole-word prefix of the other with >= 3 words) AND years, when both known, are within 25 years. With an unknown artist only an identical title (>= 2 words) merges. A group never holds two entries of the same book. Merging is transitive through union-find. The Kiss (Rodin) and The Kiss (Klimt) differ by artist; The Kiss and The Thinker (Rodin) by title.

@@ -1,5 +1,5 @@
 // The one switch of the web search of the automatic choice of pictures in the settings dialog (GET/PUT /api/settings/web-search, saved at once):
-// "Tìm hình trên web khi chọn hình tự động". Off unless the owner switched it on; it is the owner's standing permission for a paid search (You.com).
+// The owner's standing permission for a paid You.com search. Off unless the owner switched it on.
 // The words are WEBSEARCH_LABELS of labels.js; a failure is told in a sentence (stageErrorText), never as the server's own text.
 import { api } from './api.js';
 import { h, toast } from './util.js';
