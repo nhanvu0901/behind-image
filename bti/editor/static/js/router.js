@@ -3,6 +3,7 @@
 //   #/library                           library: artworks      #/library/books   shelf
 //   #/library/book/<id>                 works of a book        #/library/work/<book>/<n>   a work
 //   #/library/artwork/<key>             dossier of an artwork
+//   #/library/research                  web research of paintings     #/library/research/<run id>   one run
 //   #/project/<id>                      opens the step the stage calls for
 //   #/project/<id>/<step>               step: artwork | script | voice | picks | edit | export
 export const STEP_IDS = ['artwork', 'script', 'voice', 'picks', 'edit', 'export'];
@@ -21,6 +22,8 @@ export function parseHash(hash) {
     if (a === 'book' && b) return { name: 'library', sub: 'book', bid: b };
     if (a === 'work' && b && /^\d+$/.test(c || '')) return { name: 'library', sub: 'work', bid: b, n: Number(c) };
     if (a === 'artwork' && b) return { name: 'library', sub: 'artwork', key: parts.slice(2).join('/') };
+    if (a === 'research' && !b) return { name: 'library', sub: 'research' };
+    if (a === 'research' && /^[a-z0-9][a-z0-9-]{0,79}--run-\d{8}-\d{1,3}$/.test(b) && !c) return { name: 'library', sub: 'research', rid: b };
     return { name: 'notfound', hash: clean(hash) };
   }
   if (parts[0] === 'project') {
@@ -42,6 +45,7 @@ export function formatHash(r) {
       if (r.sub === 'book') return `#/library/book/${e(r.bid)}`;
       if (r.sub === 'work') return `#/library/work/${e(r.bid)}/${r.n}`;
       if (r.sub === 'artwork') return `#/library/artwork/${r.key.split('/').map(e).join('/')}`;
+      if (r.sub === 'research') return r.rid ? `#/library/research/${e(r.rid)}` : '#/library/research';
       return '#/library';
     case 'project': return `#/project/${e(r.pid)}${r.step ? '/' + r.step : ''}`;
     default: return '#/';

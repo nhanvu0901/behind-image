@@ -371,12 +371,14 @@ export async function mount(host, ctx) {
   root = h('div', { class: 'lib-root v-lib' },
     h('div', { class: 'lib-main' },
       h('nav', { class: 'lib-nav' }, h('a', { href: '#/library', 'data-nav': 'artworks', text: 'Tác phẩm' }), h('a', { href: '#/library/books', 'data-nav': 'shelf', text: 'Kệ sách' }),
+        h('a', { href: '#/library/research', 'data-nav': 'research', text: 'Nghiên cứu web' }),
         h('span', { class: 'muted', style: { marginLeft: 'auto', alignSelf: 'center' }, text: 'Công cụ nội bộ, chỉ chạy trên máy này. Sách có bản quyền, không xuất bản.' })),
       (mainEl = h('div', { class: 'lib-view' }))));
   host.append(root);
   const r = ctx.route;
   try {
     if (r.sub === 'shelf') await shelf();
+    else if (r.sub === 'research') { nav('research'); const R = await import('./research.js'); await (r.rid ? R.researchDetail(setMain, r.rid, scope) : R.researchList(setMain, scope)); }
     else if (r.sub === 'artwork') await artworkDetail(r.key);
     else if (r.sub === 'book') await worksList(r.bid);
     else if (r.sub === 'work') await workDetail(r.bid, r.n);
