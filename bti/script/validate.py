@@ -68,7 +68,9 @@ def markup_in(text: str) -> str | None:
     return None
 
 
-def _outline_line_issues(o: Outline) -> list[dict]:
+def _outline_line_issues(o: Outline, *, case: bool) -> list[dict]:
+    off_line_marks = {"aside"} if case else OFF_LINE_MARKS
+    off_line_label = "aside" if case else "aside or background"
     marks = {f.id: f.does for f in o.facts}
     ground = {fid for c in o.chapters if c.role in ("cold_open", "ground") for fid in c.facts}
     out = []
@@ -84,12 +86,12 @@ def _outline_line_issues(o: Outline) -> list[dict]:
     off_line_words = []
     for c in o.chapters:
         chapter_marks = [marks.get(fid, "") for fid in set(c.facts)]
-        if c.role == "chapter" and not {"step", "other"}.intersection(chapter_marks):
+        if not case and c.role == "chapter" and not {"step", "other"}.intersection(chapter_marks):
             out.append(issue("error", "chapter_no_step",
                              f"Chapter {c.id} has no fact marked step or other, so it is not a step toward the answer. An aside or background fact has no chapter of its own: "
                              "move these facts into the step whose things stand beside them, or leave them out.", chapter=c.id))
         if c.word_budget > 0 and chapter_marks:
-            count = sum(mark in OFF_LINE_MARKS for mark in chapter_marks)
+            count = sum(mark in off_line_marks for mark in chapter_marks)
             if count:
                 off_line_words.append((c.id, c.word_budget * count / len(chapter_marks)))
     budget = sum(max(c.word_budget, 0) for c in o.chapters if c.role != "outro")
@@ -99,13 +101,13 @@ def _outline_line_issues(o: Outline) -> list[dict]:
         chapters = [cid for cid, _ in sorted(off_line_words, key=lambda item: -item[1])[:2]]
         pct, limit = round(share * 100), round(OFF_LINE_MAX * 100)
         out.append(issue(level, "off_line_share",
-                         f"About {pct} percent of the planned words go to facts marked aside or background; the limit is {limit} percent. "
+                         f"About {pct} percent of the planned words go to facts marked {off_line_label}; the limit is {limit} percent. "
                          "Leave out the asides a viewer will least wonder about, or give their words to the steps. "
                          f"Most of it is in {', '.join(chapters)}.", chapters=chapters, args={"pct": pct, "limit": limit}))
     return out
 
 
-def _narration_line_issues(n: Narration, outline: Outline) -> list[dict]:
+def _narration_line_issues(n: Narration, outline: Outline, *, case: bool) -> list[dict]:
     marks = {f.id: f.does or "unmarked" for f in outline.facts}
     counts = dict.fromkeys((*FACT_MARKS, "unmarked"), 0.0)
     total = 0
@@ -121,11 +123,13 @@ def _narration_line_issues(n: Narration, outline: Outline) -> list[dict]:
     shares = {mark: round(words * 100 / total, 2) if total else 0 for mark, words in counts.items()}
     summary = ", ".join(f"{mark} {pct:g}%" for mark, pct in shares.items())
     out = [issue("info", "line_share", f"Share of narration words by fact mark: {summary}.", args={"shares": shares})]
-    off_line = sum(counts[mark] for mark in OFF_LINE_MARKS) / total if total else 0
+    off_line_marks = {"aside"} if case else OFF_LINE_MARKS
+    off_line = sum(counts[mark] for mark in off_line_marks) / total if total else 0
+    off_line_label = "asides" if case else "asides and background"
     if off_line > OFF_LINE_MAX + OFF_LINE_TOLERANCE:
         pct, limit = round(off_line * 100), round(OFF_LINE_MAX * 100)
         out.append(issue("warning", "off_line_over",
-                         f"About {pct} percent of the words are spent on asides and background; the outline's limit is {limit} percent.",
+                         f"About {pct} percent of the words are spent on {off_line_label}; the outline's limit is {limit} percent.",
                          args={"pct": pct, "limit": limit}))
     return out
 
@@ -242,6 +246,7 @@ def _early_turn(chapter, fact, turn, **where):
 def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = None) -> list[dict]:
     """`card` (worker endcard): the painting's ending card current for these sources (bti/script/endcard.py), for the warning `closing_on_do_not_use`."""
     out: list[dict] = []
+    case = (brief or {}).get("kind") == "case"
     if not o.thesis.strip():
         out.append(issue("error", "no_thesis", "The thesis is empty: write the one question this video answers."))
     if not o.chapters:
@@ -271,7 +276,7 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
                              f"Cold open {cold.id} lists {len(cold.facts)} facts; keep at most three.",
                              chapter=cold.id, args={"count": len(cold.facts), "max": 3}))
         for f in o.facts:
-            if f.id in cold.facts and f.does in OFF_LINE_MARKS:
+            if f.id in cold.facts and f.does in ({"aside"} if case else OFF_LINE_MARKS):
                 out.append(issue("warning", "cold_open_side_fact",
                                  f"Cold open {cold.id} lists fact {f.id}, marked {f.does}; leave it out of the opening.",
                                  chapter=cold.id, fact=f.id))
@@ -280,7 +285,7 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
                              f"Cold open {cold.id} budgets {cold.word_budget} words; use at most {cold_open.MAX_WORDS}.",
                              chapter=cold.id, args={"words": cold.word_budget, "max": cold_open.MAX_WORDS}))
     turn, turn_fact = _steps_turn(o)
-    if turn:
+    if turn and not case:
         out.extend(_turn_position(turn, ((c.id, c.word_budget) for c in o.chapters)))
         for c in o.chapters:
             if c.role in ("cold_open", "ground") and turn_fact in c.facts:
@@ -405,7 +410,7 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
         from .endcard import outline_issues
         out.extend(outline_issues(o, card))
     if any(f.does for f in o.facts):
-        out.extend(_outline_line_issues(o))
+        out.extend(_outline_line_issues(o, case=case))
     return out
 
 
@@ -689,7 +694,8 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
         out.append(gate)
     settings = brief or {}
     st = narration_stats(n, outline, wps, painter=(settings.get("painting") or {}).get("artist", ""))
-    if settings.get("kind") == "case":
+    case = settings.get("kind") == "case"
+    if case:
         excess = {key: {"count": st["ear"][key], "limit": limit} for key, limit in CASE_LIMITS.items() if st["ear"][key] > limit}
         if excess:
             counts = ", ".join(f"{key.replace('_', ' ')}: {item['count']} (limit {item['limit']})" for key, item in excess.items())
@@ -697,7 +703,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     have = {c.id for c in n.chapters}
     if outline:
         turn, turn_fact = _steps_turn(outline)
-        if turn:
+        if turn and not case:
             out.extend(_turn_position(turn, ((ch["id"], ch["words"]) for ch in st["chapters"])))
             for planned in outline.chapters:
                 if planned.role in ("cold_open", "ground") and (early := n.chapter(planned.id)):
@@ -725,6 +731,8 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
                                  chapter=c.id, args={"chapter": c.id}))
     known = outline.fact_ids() if outline else None
     authors = sourcenames.author_names(brief)           # without the brief (an approval, a test) the names of the books are not known: only the phrases are checked
+    if case and outline:
+        authors = sourcenames.without_story_people(authors, [row["name"] for row in outline.people])
     for c in n.chapters:
         if c.role == "outro":
             out.extend(outro_issues(c, history))
@@ -773,7 +781,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     out.extend(repetition_issues(n, brief, outline))
     out.extend(ground_repetition_issues(n, outline))
     if outline and any(f.does for f in outline.facts):
-        out.extend(_narration_line_issues(n, outline))
+        out.extend(_narration_line_issues(n, outline, case=case))
     out.extend(reader.review_issues(n))
     if card:                                    # worker endcard
         from .endcard import narration_issues
