@@ -72,7 +72,9 @@ def test_the_tracked_file_is_the_contract():
                                                            ("sonnet", "Sonnet 5.5 High", "claude:claude-sonnet-5-5@high"),      # worker endcard
                                                            ("neonhigh", "Gemini 4 Neon High", "agy:gemini-4-neon-high"),       # owner 12-06: the video viewer
                                                            ("solmed", "GPT-6.2-Sol Medium", CODEX_MODEL),
-                                                           ("opuslow", "Opus 5.5 Low", "claude:claude-opus-5-5@low")]
+                                                           ("opuslow", "Opus 5.5 Low", "claude:claude-opus-5-5@low"),
+                                                           ("sollow", "GPT-6.2-Sol Low", "codex:gpt-6.2-sol@low"),      # owner 12-15: Sol at the effort of each Opus step
+                                                           ("solhigh", "GPT-6.2-Sol High", "codex:gpt-6.2-sol@high")]
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
                                                         "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
                                                         "ending_card": ["ending_card"], "narration_judge": ["narration_judge"],
@@ -371,7 +373,8 @@ def test_the_codex_choice_is_listed_as_unavailable_with_a_reason_until_codex_is_
     assert off["available"] is False and off["reason_code"] == "real_models_off" and off["model"] == CODEX_MODEL and off["label"] == "GPT-6.2-Sol Medium"
     fake = install_fake(tmp_path / "bin", monkeypatch)
     assert solmed() == {"id": "solmed", "label": "GPT-6.2-Sol Medium", "model": CODEX_MODEL, "available": True, "reason": None, "reason_code": None}
-    assert [c["argv"] for c in fake.calls()] == [["login", "status"]]                           # the check is the program's own; no model is called
+    # The check is the program's own and no model is called; a refresh asks once for each of the three Codex choices (Medium, Low, High).
+    assert [c["argv"] for c in fake.calls()] == [["login", "status"]] * 3
     fake.mode("signed_out")
     out = solmed()
     assert out["available"] is False and out["reason_code"] == "not_signed_in" and "codex login" in out["reason"]

@@ -60,6 +60,16 @@
       "id": "opuslow",
       "label": "Opus 5.5 Low",
       "model": "claude:claude-opus-5-5@low"
+    },
+    {
+      "id": "sollow",
+      "label": "GPT-6.2-Sol Low",
+      "model": "codex:gpt-6.2-sol@low"
+    },
+    {
+      "id": "solhigh",
+      "label": "GPT-6.2-Sol High",
+      "model": "codex:gpt-6.2-sol@high"
     }
   ],
   "steps": {
