@@ -241,3 +241,160 @@ def group_of(start: float, spans) -> int:
         if left <= start < right:
             start = right
     return bisect_right([left for left, _ in spans], start)
+
+
+SETTLED_FRAME_IOU = 0.80
+
+
+def frame_iou(first, second):
+    """Intersection over union of two visible painting rectangles."""
+    def area(box):
+        return max(0, box[2] - box[0]) * max(0, box[3] - box[1])
+
+    overlap = area((max(first[0], second[0]), max(first[1], second[1]),
+                    min(first[2], second[2]), min(first[3], second[3])))
+    union = area(first) + area(second) - overlap
+    return overlap / union if union else 0.0
+
+
+def _path_stays_in_view(keys, start, end, pose, painting):
+    """Movement within the same visible crop doesn't interrupt a visit."""
+    from bti.engine.viewchecks import camera_at
+
+    frame = painted_frame(pose, painting)
+    poses = [camera_at(keys, start), *(key[1:4] for key in keys if start < key[0] < end),
+             camera_at(keys, end)]
+    return all(frame_iou(frame, painted_frame(other, painting)) >= SETTLED_FRAME_IOU for other in poses)
+
+
+def settled_poses(keys, start, end, painting):
+    """Sample each hold, or a gentle move that remains inside one view."""
+    from bti.engine.viewchecks import camera_at
+
+    if not keys:
+        return
+    segments = list(settled_segments(keys, start, end))
+    if segments:
+        # Adjacent slow segments represent one hold if their endpoints still
+        # show the same area. Small easing keys should not pick another pose.
+        runs = []
+        for at, stop, first, last in segments:
+            if (runs and at == runs[-1][1]
+                    and frame_iou(painted_frame(runs[-1][2], painting), painted_frame(last, painting)) >= SETTLED_FRAME_IOU):
+                runs[-1] = runs[-1][0], stop, runs[-1][2]
+            else:
+                runs.append((at, stop, first))
+    else:
+        if not _path_stays_in_view(keys, start, end, keys[0][1:4], painting):
+            return
+        runs = [(start, end, keys[0][1:4])]
+    for at, stop, _ in runs:
+        when = (at + stop) / 2
+        yield at, stop, when, camera_at(keys, when)
+
+
+def painting_frames(ctx, main, painting, timing, visual, trace=None):
+    """Observe each settled view in order. None breaks consecutive visits."""
+    from bti.compose.detail import PAINTING_CAMERAS
+    from bti.engine.viewchecks import is_program_shot
+    from bti.visual.helpers import closing_lines, lines_in_role, resolve_want, visible_pair_parts
+
+    moments = {m["id"]: m for m in visual.get("moments", [])}
+    wants = {w["id"]: w for w in visual.get("wanted", [])}
+    opening = lines_in_role(timing, "cold_open")
+    closing = closing_lines(timing)
+    first = next(iter(moments), None)
+    words = timing.get("words", [])
+    beats = [b for b in timing.get("beats", []) if 0 <= b.get("w0", -1) < b.get("w1", -1) <= len(words)]
+    opening_end = max((words[b["w1"] - 1]["e"] for b in beats if b["id"] in opening), default=0)
+    closing_start = min((words[b["w0"]]["s"] for b in beats if b["id"] in closing), default=float("inf"))
+    for i, shot in enumerate(ctx.shots):
+        span = ctx.spans[i]
+        image = (shot.get("slots") or {}).get("image") or {}
+        if (not span or image.get("asset") != main or shot.get("technique") not in PAINTING_CAMERAS
+                or is_program_shot(shot, ctx.specs[i], ctx.bundle.style)
+                or any(o["technique"] == "AN-TEASE-01" for o in shot.get("overlays") or [])):
+            yield None
+            continue
+        keys = ctx.keys_of(i, span)
+        samples = list(settled_poses(keys, *span, painting))
+        if not samples:
+            yield None
+            continue
+        ids = (trace or {}).get(ctx.sid(i), [shot.get("moment")])
+        regions = {image["region"]} if image.get("region") else set()
+        for mid in ids:
+            show = moments.get(mid, {}).get("show", {})
+            parts = [visible for _, visible in visible_pair_parts(show["pair"], wants)] if "pair" in show else [resolve_want(show, wants)]
+            regions.update(part["region"] for part in parts if "region" in part)
+        lines = {moments[mid]["line"] for mid in ids if mid in moments}
+        prior_end = span[0]
+        for at, stop, when, pose in samples:
+            if at > prior_end + 1e-6 and not _path_stays_in_view(keys, prior_end, at, pose, painting):
+                yield None
+            frame = painted_frame(pose, painting)
+            yield {"shot": ctx.sid(i), "time": round(when, 2), "start": round(span[0], 2), "moments": ids,
+                   "regions": sorted(regions), "frame": frame, "pose": pose, "whole": near_whole(frame, painting),
+                   "boundary": (bool(lines and (lines <= opening or lines <= closing)) or first in ids
+                                or at < opening_end or at >= closing_start)}
+            prior_end = stop
+        if prior_end < span[1] - 1e-6 and not _path_stays_in_view(keys, prior_end, span[1], pose, painting):
+            yield None
+
+
+def painting_visits(frames):
+    """Group by visible pixels and join uninterrupted visits to the same view."""
+    whole = {"whole": True, "visits": [], "regions": set()}
+    details = []
+    previous = None
+    for row in frames:
+        if row is None or (row["whole"] and row["boundary"]):
+            previous = None
+            continue
+        if row["whole"]:
+            group = whole
+        else:
+            overlaps = [(frame_iou(row["frame"], group["frame"]), i) for i, group in enumerate(details)]
+            share, index = max(overlaps, default=(0, -1))
+            if share >= SETTLED_FRAME_IOU:
+                group = details[index]
+            else:
+                group = {"whole": False, "frame": row["frame"], "visits": [], "regions": set()}
+                details.append(group)
+        if previous is not group:
+            group["visits"].append([])
+        group["visits"][-1].append(row)
+        group["regions"].update(row["regions"])
+        previous = group
+    return [whole, *details]
+
+
+def predict_painting_visits(doc, timing, picks, style, facts):
+    """Run the composer's own framing in memory before writing a storyboard."""
+    from pathlib import Path
+
+    from bti.compose import compose
+    from bti.engine.registry import load_bundle
+    from bti.media.contentbox import box_of
+    from bti.scorecard.metrics import _ctx_for
+
+    main = picks["main_asset"]
+    assets = dict(picks["assets"])
+    asset = assets[main]
+    paint = box_of(asset) or (0, 0, asset["width"], asset["height"])
+    # Pending wants reserve a cutaway during planning. After search, the same
+    # path sees the real pictures or the recorded fallback for each missing one.
+    wants = []
+    for index, want in enumerate(doc["wanted"]):
+        if want["status"] == "open":
+            key = f"planned_picture_{index}"
+            while key in assets:
+                key += "_"
+            assets[key] = {"kind": "image", "width": 1920, "height": 1080, "caption": "Planned picture"}
+            want = dict(want, status="found", picture=key)
+        wants.append(want)
+    trace = {}
+    preview = dict(doc, wanted=wants)
+    board, _ = compose(preview, timing, dict(picks, assets=assets), style, facts=facts, view_trace=trace)
+    ctx = _ctx_for(Path("."), board, timing, load_bundle(board["style"]))
+    return painting_visits(painting_frames(ctx, main, paint, timing, preview, trace))

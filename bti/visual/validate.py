@@ -684,15 +684,50 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V6", None, f"{member['id']}: disable the strip for ideas and text.", subject=member["id"])
         if sub and forbidden_text(sub):
             issue("V12", None, f"{member['id']}: replace file or source text in the subtitle.", subject=member["id"])
-    for (kind, name), runs in visits.items():
-        count = len(runs)
-        limit = limits[f"{kind}_repeat_max"]
-        if count > limit:
-            for run in runs:
-                ids = [item["id"] for item in run]
-                issue("V10", ids[0], f"{', '.join(ids)}: {name} appears in {count} separate views (maximum {limit}); choose another view that serves the narration.",
-                      code=f"{kind}_repeat", level="error" if block_repeats else "review",
-                      moments=ids, args={"view": name, "count": count, "limit": limit})
+    geometric = None
+    if main_picture.get("width") and main_picture.get("height") and words and timing.get("duration"):
+        from bti.visual.views import predict_painting_visits
+
+        try:
+            geometric = predict_painting_visits(doc, timing, picks, style or style_id, facts)
+        except (IndexError, KeyError, TypeError, ValueError):
+            # Incomplete scripts may not compose. Their structural or reference
+            # errors are already reported by the checks above.
+            pass
+    level = "error" if block_repeats else "review"
+    if geometric is not None:
+        from bti.visual.views import SETTLED_FRAME_IOU, frame_iou
+
+        for group in geometric:
+            kind = "whole" if group["whole"] else "region"
+            limit = limits[f"{kind}_repeat_max"]
+            count = len(group["visits"])
+            if count <= limit:
+                continue
+            regions = sorted(group["regions"])
+            name = "whole painting" if group["whole"] else " / ".join(regions) or "the same painting crop"
+            alternatives = sorted({region for other in geometric if not other["whole"] and other is not group
+                                   and len(other["visits"]) < limits["region_repeat_max"]
+                                   and (group["whole"] or frame_iou(group["frame"], other["frame"]) < SETTLED_FRAME_IOU)
+                                   for region in other["regions"] if region not in regions})
+            same_regions = f" These region names produce this view: {', '.join(regions)}." if regions else ""
+            distinct = f" Smaller distinct views with visits available: {', '.join(alternatives)}." if alternatives else ""
+            for visit in group["visits"]:
+                ids = list(dict.fromkeys(mid for frame in visit for mid in frame["moments"] if mid))
+                if ids:
+                    issue("V10", ids[0], f"{', '.join(ids)}: {name} appears in {count} separate visits (maximum {limit})."
+                          f"{same_regions}{distinct} Choose another view that serves the narration.",
+                          code=f"{kind}_repeat", level=level, moments=ids,
+                          args={"view": name, "count": count, "limit": limit, "regions": regions, "alternatives": alternatives})
+    else:
+        for (kind, name), runs in visits.items():
+            count = len(runs)
+            limit = limits[f"{kind}_repeat_max"]
+            if count > limit:
+                for run in runs:
+                    ids = [item["id"] for item in run]
+                    issue("V10", ids[0], f"{', '.join(ids)}: {name} appears in {count} separate views (maximum {limit}); choose another view that serves the narration.",
+                          code=f"{kind}_repeat", level=level, moments=ids, args={"view": name, "count": count, "limit": limit})
     def shown_pictures(show):
         parts = [part for _, part in visible_pair_parts(show["pair"], wanted)] if "pair" in show else [resolve_want(show, wanted)]
         return [part["picture"] for part in parts if part.get("picture") and part["picture"] != main

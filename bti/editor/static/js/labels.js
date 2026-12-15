@@ -1165,7 +1165,7 @@ export const SCORECARD_LABELS = {
     borrowed_pictures: 'Hình mượn ngoài tranh',
     borrowed_picture_returns: 'Hình mượn xuất hiện từ ba lượt',
     short_shots: 'Cảnh thường ngắn dưới 2,5 giây',
-    repeated_regions: 'Vùng tranh lặp lại nhiều nhất',
+    repeated_regions: 'Góc nhìn tranh lặp lại',
     subject_not_shown: 'Đoạn nhắc chủ thể nhưng không chiếu',
     unfilled_identity: 'Mốc chương hoặc tên kênh chưa phủ kín khung',
     loudness: 'Độ lớn tiếng tổng thể',

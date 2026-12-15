@@ -567,19 +567,30 @@ def _camera_motion_metrics(c: VC._Ctx, main: str | None) -> list[dict]:
             for key, items in (("camera_turn_backs", reversals), ("camera_repeated_views", repeated))]
 
 
-def _metric_repeated_regions(c: VC._Ctx, main: str | None, vis: dict | None, tgt: dict, timing_beats: set[str] | None = None) -> dict:
+def _metric_repeated_regions(c: VC._Ctx, main: str | None, vis: dict | None, tgt: dict, timing: dict) -> dict:
     max_rep = int(tgt["region_repeat_max"])
-    regs = (c.assets.get(main) or {}).get("regions") if main and isinstance(c.assets.get(main), dict) else {}
+    asset = c.assets.get(main) or {}
+    size = c.size(main)
+    if vis is not None and size:
+        from bti.visual.views import painting_frames, painting_visits
+
+        paint = CB.box_of(asset, c.project_dir) or (0, 0, *size)
+        whole, *details = painting_visits(painting_frames(c, main, paint, timing, vis))
+        items = []
+        for group in [whole, *sorted(details, key=lambda g: -len(g["visits"]))[:5]]:
+            is_whole = group["whole"]
+            regions = sorted(group["regions"])
+            items.append({"region": "whole" if is_whole else " / ".join(regions),
+                          "label": "Toàn tranh" if is_whole else " / ".join(regions) or "Góc cắt tranh",
+                          "regions": regions, "count": len(group["visits"]), "whole": is_whole,
+                          "target": tgt["whole_repeat_max"] if is_whole else max_rep,
+                          "shots": [{k: row[k] for k in ("shot", "time")} for visit in group["visits"] for row in visit[:1]]})
+        detail_count = max((item["count"] for item in items if not item["whole"]), default=0)
+        return {"key": "repeated_regions", "value": detail_count, "target": max_rep,
+                "ok": all(item["count"] <= item["target"] for item in items), "items": items}
+
+    regs = asset.get("regions")
     regs = regs if isinstance(regs, dict) else {}
-    moment_region: dict[str, str] = {}
-    if vis is not None:
-        for m in vis.get("moments") or []:
-            if not isinstance(m, dict):
-                continue
-            if timing_beats and isinstance(m.get("line"), str) and m["line"] not in timing_beats:
-                continue
-            if isinstance(m.get("id"), str) and isinstance(m.get("show"), dict) and isinstance(m["show"].get("region"), str):
-                moment_region[m["id"]] = m["show"]["region"]
     counts: dict[str, list[dict]] = {}
     for i, sp in enumerate(c.spans):
         if sp is None or (main and c.primary(i) != main):
@@ -588,8 +599,6 @@ def _metric_repeated_regions(c: VC._Ctx, main: str | None, vis: dict | None, tgt
             continue
         slots = c.shots[i].get("slots") if isinstance(c.shots[i].get("slots"), dict) else {}
         rname = (slots.get("image") or {}).get("region") if isinstance(slots.get("image"), dict) else None
-        if not isinstance(rname, str) and isinstance(c.shots[i].get("moment"), str):
-            rname = moment_region.get(c.shots[i]["moment"])
         if isinstance(rname, str) and rname:
             counts.setdefault(rname, []).append({"shot": c.sid(i), "time": round(sp[0], 2)})
     ranked = sorted(counts.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:5]
@@ -816,7 +825,7 @@ def compute_metrics(
         _metric_borrowed_picture_returns(ctx, main),
         _metric_short_shots(ctx, tgt),
         _metric_head_cut_views(ctx, main),
-        _metric_repeated_regions(ctx, main, visual, tgt, timing_beats=timing_beats or None),
+        _metric_repeated_regions(ctx, main, visual, tgt, timing or {}),
         _metric_subject_not_shown(ctx, picks, visual, timing, tgt),
         _metric_unfilled_identity(ctx, tgt),
         _metric_identity_text(pdir, sb),

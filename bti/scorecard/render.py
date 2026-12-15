@@ -15,7 +15,7 @@ METRIC_LABEL: dict[str, str] = {
     "borrowed_pictures": "Hình mượn ngoài tranh",
     "borrowed_picture_returns": "Hình mượn xuất hiện từ ba lượt",
     "short_shots": "Cảnh thường ngắn dưới 2,5 giây",
-    "repeated_regions": "Vùng tranh lặp lại nhiều nhất",
+    "repeated_regions": "Góc nhìn tranh lặp lại",
     "camera_turn_backs": "Cảnh máy quay đổi hướng",
     "head_cut_views": "Góc nhìn cắt đầu người",
     "camera_repeated_views": "Góc nhìn liên tiếp gần giống nhau",
@@ -102,6 +102,8 @@ def _fmt_value(m: dict) -> str:
         if not items:
             return "0"
         top = items[0]
+        if top.get("whole"):
+            return "Toàn tranh %d lượt, góc chi tiết nhiều nhất %d lượt" % (top["count"], v)
         return "nhiều nhất %d lần (%s)" % (top.get("count") or 0, top.get("label") or top.get("region") or "")
     if k == "loudness":
         return "%s LUFS (đỉnh %s dB)" % (words.num(v.get("lufs"), 1), words.num(v.get("true_peak"), 1))
@@ -129,6 +131,9 @@ def _fmt_target(m: dict) -> str:
     if k == "borrowed_pictures":
         return "Mỗi hình >= %s giây, không trống quá %s giây, 0 hình chưa có tên" % (words.num((t or {}).get("min_s"), 1), words.num((t or {}).get("max_gap_s"), 0))
     if k == "repeated_regions":
+        whole = next((item for item in m.get("items", []) if item.get("whole")), None)
+        if whole:
+            return "Tối đa %s lượt toàn tranh và %s lượt/góc chi tiết" % (whole["target"], t)
         return "Tối đa %s lần/vùng" % t
     if k == "loudness":
         return "%s ± %s LUFS" % (words.num((t or {}).get("lufs"), 1), words.num((t or {}).get("tolerance"), 1))
@@ -193,7 +198,7 @@ def scorecard_md(sc: dict, title: str = "") -> str:
             continue
         if key == "repeated_regions" and items:
             has_details = True
-            L.append("### Năm vùng tranh lặp lại nhiều nhất")
+            L.append("### Lượt toàn tranh và các góc chi tiết xuất hiện nhiều nhất")
             L.append("")
             for it in items:
                 locs = ", ".join("%s (%s)" % (s["shot"], words.clock(s.get("time"))) for s in (it.get("shots") or []))

@@ -478,7 +478,7 @@ def plain_caption_params(style, picture_left_pct):
             "look": "plain", "x_pct": round(max(x, picture_left_pct), 4)}
 
 
-def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None, facts=None):
+def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None, facts=None, view_trace=None):
     """Compose a storyboard and its notes from in-memory documents."""
     style_id = style.get("id", "gae") if isinstance(style, dict) else style
     bundle = registry.load_bundle(style_id)
@@ -2468,6 +2468,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 strips[-1]["params"].update(plain_caption_params(caption_style, left))
         # Composed strips are painted last, above any dimming overlay.
         shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
+        if view_trace is not None:
+            view_trace[shot["id"]] = [item["id"] for item in all_shot_members]
         shots.append(shot)
     for _, mid, _, data in pending_readings:
         notes.append({"moment": mid, "rule": "C7", "region": data["region"], "reason": "reading_minimum",
