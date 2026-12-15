@@ -12,7 +12,8 @@ def test_instructions_cover_varied_art_and_fit_the_budget():
     # It also includes two-line captions and clip wants (2026-12-12).
     # It also includes the close hold, the locator with its enlarged detail, the opening's cut-outs and a reading's translation (2026-12-13).
     # It also includes the broader clip rule and how a clip is named (brief 9, 2026-12-14).
-    assert len((plan + ' ' + choose).split()) <= 3540
+    # It also includes the limit on a borrowed picture that comes back (brief 1, 2026-12-15).
+    assert len((plan + ' ' + choose).split()) <= 3600
     assert all(word in plan.lower() for word in ('portrait', 'landscape', 'religious', 'still life'))
     assert 'arnolfini' not in plan.lower()
     assert not re.search(r'\b(?:MAP|LAY|DOC|KEY|NUM|HI|AN|X-ANN)-\d', plan + choose)

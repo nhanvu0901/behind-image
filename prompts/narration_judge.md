@@ -10,6 +10,7 @@ Read each narration from start to finish as that viewer, before you compare anyt
 
 2. The line. Does every chapter move the video's question one step, and does each chapter begin from where the one before ended? Prefer the narration a listener could retell afterwards in three or four sentences. A chapter that reads as a list of things, or that could be moved elsewhere without loss, counts against its narration.
 
+{{CASE_JUDGE}}
 3. Sense. Read each chapter's sentences in order and ask whether each follows from the one before. A joining word that points at the wrong sentence, a "then" or "so" whose reason was never given, a name used before the person was introduced, a thing called by two names, or a sentence that contradicts an earlier one counts heavily against its narration. So does anything the outline's plan for that chapter does not carry.
 
 4. The ending. When the question holds two possible answers, the narration must leave both standing and hand the choice to the viewer. One that declares a winner, in the answer or in the close, is the worse one. When the question has one answer, prefer the ending that gives it plainly and stops. In both cases the last sentences are about the subject of the question, never about a small thing met on the way.

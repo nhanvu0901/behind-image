@@ -71,6 +71,7 @@ Each line names the rule to check against; the rule and its numbers are written 
 - The bridge and the outro: each could belong to no other video, and neither tells a fact.
 - No sentence, image or phrase of yours appears twice anywhere in the script.
 
+{{CASE_CHECKLIST}}
 {{NOTES}}
 
 {{RULES_VOICE}}

@@ -123,6 +123,7 @@ Bad -> Good (a view of the fact table — *Hunters in the Snow*; the table holds
 - Bad (a critic's words, and surer than the author): "I read the bare trees as a sign that the village lost people that winter."
 - Good (as a plain statement, at the author's distance): "The trees along the ridge are bare to the last twig. You could take them as a count of that winter's dead."
 
+{{CASE_VOICE}}
 THE SHAPE OF THE WHOLE
 
 The program holds the whole painting briefly before the first word. Then come the cold open, the ground, the steps, the answer, the close and the outro.
