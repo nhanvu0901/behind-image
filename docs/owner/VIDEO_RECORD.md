@@ -841,3 +841,13 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - Title candidates: "A Wedding Day or a Husband's Farewell?", "Signed One Year After His Wife's Death", "This Marriage Portrait Might Be a Memorial".
 - Review leftovers (3): camera_restless at 4:15 and 7:44, picture_mismatch at 10:23.
 - Owner comments: none yet.
+
+## The Arnolfini Portrait v7 (project arnolfini-v7, 2026-12-14)
+
+- What went in: code `420ba49` (brief 9: main painting by other names and the web, found clips kept unless the model takes one out with a reason; brief 10: voice rules against machine-sounding sentences; one clip rule for plan, repair and edits). Script Opus 5.5 High, everything else the main configuration; automatic run 20261214-164243-1d97, 17 steps, 1 h 55 min, all gates `agent:auto`.
+- Narration: 1,589 words (v6 1,728). Against v6: "So" openers 11 -> 4 (all questions), reasoning "Then" 3 -> 0, "Yet" 2 -> 0, "if that is right" / "made that way" 3 -> 0, "would" 2 -> 9, short sentences 20 -> 7. The Costanza turn reads "That would make this painting a memorial to Costanza"; the close is joined sentences under "would", no row of "The X is Y.". Left: two chapters in a row open with "And yet" (c08, c09), the outline's hinge spoken.
+- Clips: 3 asked, 2 found, 1 shown (oil painting materials). The repair took out a found clip of modern Indian sari weaving for "Giovanni grew rich trading silks" (`clip_taken_out`, reason logged).
+- Tolerated: 1 of 5 outside lines without its picture, asset_flag x4, storyboard small_painting_share, borrowed_pictures, subject_not_shown, unfilled_identity, camera_repeated_views. No review leftovers.
+- Video: 10:13, `Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v7.mp4`; narration `narration-v7.md`.
+- Title candidates: "A Bride or a Wife Already Gone?", "Signed a Year After His Wife Died?", "A Tomb Dog in a Wedding Portrait?".
+- Owner comments: none yet.
