@@ -219,6 +219,9 @@ def status_text(st: dict) -> list[str]:
     out.append(approvals_line(st))
     if st.get("pipeline"):
         out.append("pipeline: %s" % st["pipeline"]["value"])
+    if st.get("kind"):
+        kind = st["kind"]
+        out.append(f"kiểu kể: {kind['label']} ({kind['value']})")
     tl = title_line(st)
     if tl:
         out.append(tl)

@@ -16,18 +16,18 @@ EDIT_OPEN_NO_DRAFT = EDIT_OPEN[1:]       # titlestep: with no title written and 
 # The exact list of action ids at each stage, in the order the answer gives them: the repair of a damaged project, then what
 # moves the project forward, then the other calls that are ready, then the ones gated ahead (each group in the order of the steps).
 EXPECTED = {
-    "new": ["outline.generate", "pipeline.set", "outline.import", "title.set", "outline.approve", "narration.generate", "narration.import", "narration.ops",
+    "new": ["outline.generate", "pipeline.set", "kind.set", "outline.import", "title.set", "outline.approve", "narration.generate", "narration.import", "narration.ops",
             "narration.approve", "title.generate"],
-    "outline_waiting": ["outline.approve", "pipeline.set", "outline.generate", "outline.import", "narration.import", "title.set", "narration.generate",
+    "outline_waiting": ["outline.approve", "pipeline.set", "kind.set", "outline.generate", "outline.import", "narration.import", "title.set", "narration.generate",
                         "narration.ops", "narration.approve", "title.generate"],
     # titlestep: once the narration is approved the title is the first thing that advances (the step `script` comes before the voice); with a storyboard it is ready but does not advance
-    "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", *SCRIPT_REDO, "title.set", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],       # no main painting yet: picks.auto is gated (needs main_asset)
-    "voiced": ["title.generate", "picks.main_auto", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],
-    "picks_approved": ["title.generate", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
-    "proposal_waiting": ["title.generate", "proposal.apply", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
-    "drafted": ["storyboard.review", "storyboard.approve", "pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
-    "storyboard_approved": ["export.start", "pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
-    "exported": ["pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "export.start", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
+    "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],       # no main painting yet: picks.auto is gated (needs main_asset)
+    "voiced": ["title.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],
+    "picks_approved": ["title.generate", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
+    "proposal_waiting": ["title.generate", "proposal.apply", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
+    "drafted": ["storyboard.review", "storyboard.approve", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
+    "storyboard_approved": ["export.start", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
+    "exported": ["pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "export.start", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
 }
 STAGE_OF = {"new": "selected", "outline_waiting": "selected", "narration_approved": "script", "voiced": "voiced",
             "picks_approved": "picked", "proposal_waiting": "picked", "drafted": "storyboard", "storyboard_approved": "approved",
@@ -518,14 +518,14 @@ def test_the_exact_visual_action_ids_at_each_stage(at, stage, monkeypatch):
     rows = ids(c.get(f"/api/projects/{pid}/state").json())
     picks = ["picks.search", "picks.main_set", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put"]
     edit = ["storyboard.validate", "storyboard.preview", "storyboard.put", "storyboard.ops", "identity.set"]
-    late = ["pipeline.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *picks, "visual.plan", "picks.ops", *edit, "music.set"]
+    late = ["pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *picks, "visual.plan", "picks.ops", *edit, "music.set"]
     expected = {
         "new": EXPECTED["new"],
         "outline_waiting": EXPECTED["outline_waiting"],
-        "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", *SCRIPT_REDO, "title.set", *picks, "picks.ops", "visual.plan", "picks.approve"],
-        "voiced": ["title.generate", "picks.main_auto", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "visual.plan", "picks.approve"],
-        "picks_approved": ["title.generate", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "picks.main_auto", "visual.plan", "storyboard.compose"],
-        "proposal_waiting": ["title.generate", "storyboard.compose", "pipeline.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "visual.plan", "picks.ops"],
+        "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", *picks, "picks.ops", "visual.plan", "picks.approve"],
+        "voiced": ["title.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "visual.plan", "picks.approve"],
+        "picks_approved": ["title.generate", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "picks.main_auto", "visual.plan", "storyboard.compose"],
+        "proposal_waiting": ["title.generate", "storyboard.compose", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "visual.plan", "picks.ops"],
         "drafted": ["storyboard.compose", *late, "scorecard.make", "storyboard.review", "picks.main_auto", "storyboard.approve", "music.auto"],
         "storyboard_approved": ["storyboard.compose", "export.start", "scorecard.make", *late, "picks.main_auto", "music.auto"],
         "exported": ["storyboard.compose", "scorecard.make", *late, "export.start", "picks.main_auto", "music.auto"],
@@ -801,3 +801,24 @@ def test_visual_export_waits_for_review_owner_decision(at, monkeypatch):
     assert c.post(accept['path'], json={'base_rev': accept['body']['base_rev']}).status_code == 200
     st = c.get(f'/api/projects/{pid}/state').json()
     assert 'review_leftovers_accepted' not in action(st, 'export.start')['needs']
+
+
+def test_project_kind_uses_library_and_accepts_a_revision_checked_override(at):
+    c, pid, st = at("new")
+    assert st["kind"]["value"] == "reading" and st["kind"]["source"] == "default"
+    base = f"/api/projects/{pid}"
+    meta = c.root / pid / "project.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "artwork_key": "tour-the-fortune-teller"}))
+    before = meta.read_bytes()
+    st = c.get(f"{base}/state").json()
+    assert st["kind"]["value"] == "case" and st["kind"]["second"] == "reading"
+    assert st["kind"]["shares"]["case"] == 45 and meta.read_bytes() == before
+    assert c.get(f"{base}/brief").json()["kind"] == "case"
+    kind_action = action(st, "kind.set")
+    body = {**kind_action["body_template"], "kind": "reading"}
+    response = c.put(kind_action["path"], json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["source"] == "owner"
+    assert c.get(f"{base}/brief").json()["kind"] == "reading"
+    assert c.put(kind_action["path"], json=body).status_code == 409
+    assert c.put(kind_action["path"], json={"kind": [], "base_rev": response.json()["rev"]}).status_code == 422

@@ -12,6 +12,13 @@ from .limits import ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_WORDS, GROUND_T
 from .store import NChapter, Narration, Outline
 
 PROMPTS = REPO_ROOT / "prompts"
+KIND_BLOCK_FILES = {
+    "CASE_OUTLINE": "kinds/case_outline.md",
+    "CASE_VOICE": "kinds/case_voice.md",
+    "CASE_CHECKLIST": "kinds/case_checklist.md",
+    "CASE_ENDING": "kinds/case_ending.md",
+    "CASE_JUDGE": "kinds/case_judge.md",
+}
 SYSTEM = ("You are a careful researcher and narrator for a video channel about paintings. "
           "Follow the instructions in the user message exactly, including the output layout.")
 RETRY_MARK = "YOUR PREVIOUS ANSWER WAS REJECTED."
@@ -41,9 +48,23 @@ def _format_section(which: str, root: Path | None) -> str:
     return secs[which]
 
 
-def render_outline(o: Outline) -> str:
+def outline_kind_lines(o: Outline) -> list[str]:
+    lines = []
+    if o.kind:
+        lines.append(f"KIND: {o.kind}" + (f" | second: {o.second}" if o.second else ""))
+    if o.timeline:
+        lines += ["TIMELINE", *(" | ".join(row[key] for key in ("date", "who", "what")) for row in o.timeline)]
+    if o.people:
+        lines += ["PEOPLE", *(" | ".join(row[key] for key in ("name", "job")) for row in o.people)]
+    return lines
+
+
+def render_outline(o: Outline, *, include_kind: bool = True) -> str:
     """The outline in the same text layout `parse_outline` reads."""
-    L = ["OUTLINE", "", f"THESIS: {o.thesis}", "", "HOOKS"]
+    L = ["OUTLINE", "", f"THESIS: {o.thesis}"]
+    if include_kind and (metadata := outline_kind_lines(o)):
+        L += ["", *metadata]
+    L += ["", "HOOKS"]
     L += [f"{h.id}: {h.text}" for h in o.hook_options]
     if o.hook_choice:
         L.append(f"HOOK CHOICE: {o.hook_choice}")
@@ -125,6 +146,26 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), template)
 
 
+def fill_kind_blocks(template: str, brief: dict, root: Path | None = None) -> str:
+    """Expand only the optional blocks the template actually references."""
+    names = set(re.findall(r"\{\{(CASE_\w+)\}\}", template))
+    for name, filename in KIND_BLOCK_FILES.items():
+        if name not in names:
+            continue
+        token = "{{" + name + "}}"
+        block = ""
+        if brief.get("kind") == "case" and ((root or PROMPTS) / filename).is_file():
+            block = _read(filename, root)
+            classification = "KIND: case"
+            if second := brief.get("second_kind"):
+                classification += f" | second: {second}"
+            block = _fill(block, {"CASE_CLASSIFICATION": classification})
+        if not block:
+            template = re.sub(r"(?m)^[ \t]*" + re.escape(token) + r"[ \t]*(?:\n|$)", "", template)
+        template = template.replace(token, block)
+    return template.strip()
+
+
 def _notes(notes: str, opt_notes: str = "") -> str:
     n = "\n".join(x for x in (opt_notes.strip(), (notes or "").strip()) if x)
     return f"OWNER NOTES FOR THIS RUN (follow them; they override your taste)\n{n}" if n else ""
@@ -159,13 +200,13 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
               "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100)), "OFF_LINE_PERCENT": str(round(OFF_LINE_MAX * 100)),
               "LOOK_INVITES_MAX": str(LOOK_INVITES_MAX)}
     vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
-            "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": earlier_lines.render(earlier_lines.load(pdir)), "RULES_VOICE": _fill(_read("rules_voice.md", root), limits)}
+            "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": earlier_lines.render(earlier_lines.load(pdir)), "RULES_VOICE": _fill(fill_kind_blocks(_read("rules_voice.md", root), brief, root), limits)}
     if phase == "outline":
         vals["FORMAT_OUTLINE"] = _format_section("outline", root)
         if ending_card:                     # worker endcard: "When an ENDING CARD is given below the sources" (prompts/outline.md, point 6)
             from . import endcard
             vals["BRIEF"] += "\n\n" + endcard.render_for_outline(ending_card)
-        text = _fill(_read("outline.md", root), vals)
+        text = _fill(fill_kind_blocks(_read("outline.md", root), brief, root), vals)
     elif phase == "script":
         if outline is None:
             raise PromptError("the script prompt needs an outline")
@@ -175,7 +216,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
             raise PromptError(f"unknown chapter(s): {', '.join(bad)}")
         rest = [c.id for c in outline.chapters if c.id not in want]
         prev = render_written(narration, rest) if narration else ""
-        vals["OUTLINE"] = render_outline(outline)
+        vals["OUTLINE"] = render_outline(outline, include_kind=brief.get("kind") == "case")
         vals["FORMAT_SCRIPT"] = _format_section("script", root)
         vals["PREVIOUS"] = ("THE CHAPTERS ALREADY WRITTEN (context only; do not repeat them, do not rewrite them)\n" + prev + "\n") if prev else ""
         budgets = "\n".join(task_line(outline, c) for c in outline.chapters if c.id in want)
@@ -201,7 +242,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
             ans, clo = endcard.answer_and_closing(outline)
             if (ans and ans in want) or (clo and clo in want):
                 vals["TASK"] += "\n\n" + endcard.render_for_narration(ending_card, outline.thesis, ans if ans in want else None, clo if clo in want else None)
-        text = _fill(_read("script.md", root), vals)
+        text = _fill(fill_kind_blocks(_read("script.md", root), brief, root), vals)
     else:
         raise PromptError(f"unknown phase {phase!r}")
     text = re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"

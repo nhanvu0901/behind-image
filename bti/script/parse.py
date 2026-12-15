@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 from .stats import count_words
 from .. import textfold
+from .kinds import LABELS
+from .store import OUTLINE_LIST_FIELDS
 from .store import (CERTAINTY, CHAPTER_ID_SRC, FACT_MARKS, MAX_LEFT_OUT, MAX_LEFT_OUT_CHARS, MAX_NOTE_CHARS, MAX_NOTES, ROLES, Beat, Fact, Hook, NChapter, Narration, OChapter, Outline, doc_problem,
                     now_iso)
 
@@ -430,6 +432,8 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
     thesis, hooks, hook_choice, facts, chapters = "", [], None, [], []
     notes: list[str] = []
     left_out: list[dict] = []
+    kind, second = "", ""
+    extra = {key: [] for key in OUTLINE_LIST_FIELDS}
     section, cur, last_key = None, None, None
     fact_n = 0
 
@@ -440,6 +444,10 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
         line = _clean_inline(raw)
         low = line.lower()
         hm = HEAD_RE.match(raw)
+        extra_name = _clean_inline(hm.group(1)).lower() if hm else low
+        if cur is None and (extra_name := extra_name.rstrip(":").strip()) in extra:
+            section, last_key = extra_name, None
+            continue
         if hm and not raw.lstrip().startswith("####"):
             cm = CH_ID_RE.match(_clean_inline(hm.group(1)))
             ttl = _clean_inline(hm.group(1))
@@ -452,6 +460,12 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
         m = re.match(r"^(thesis|question)\s*:\s*(.*)$", low)
         if m:
             thesis, section, last_key = line.split(":", 1)[1].strip(), "thesis", "thesis"
+            continue
+        if m := re.fullmatch(r"kind\s*:\s*(\w+)(?:\s*[|,]\s*(?:second\s*:\s*)?(\w+))?", low):
+            if m[1] in LABELS:
+                kind = m[1]
+                second = m[2] if m[2] in LABELS and m[2] != kind else ""
+            last_key = None
             continue
         if re.match(r"^(hooks?|hook options?)\s*(?::\s*)?$", low):
             section, cur = "hooks", None
@@ -480,6 +494,12 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
             if item:
                 left_out.append(item)
             last_key = None
+            continue
+        if section in extra:
+            fields = OUTLINE_LIST_FIELDS[section]
+            parts = [part.strip() for part in re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line).strip("|").split("|", len(fields) - 1)]
+            if len(parts) == len(fields) and all(part.strip("-: ") for part in parts) and [p.lower() for p in parts] != list(fields):
+                extra[section].append(dict(zip(fields, parts)))
             continue
         if section == "hooks":
             hm2 = re.match(r"^\s*(?:[-*•]\s*)?(?:(h\d+)|(\d+)[.)])?\s*[:.)-]?\s*(.+)$", line, re.I)
@@ -569,6 +589,8 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
     o = Outline(thesis, hooks, hook_choice, chapters, facts, sum(c.word_budget for c in chapters), {"kind": "paste", "model": "", "created_at": now_iso()})
     o.notes = notes[:MAX_NOTES]
     o.left_out = left_out[:MAX_LEFT_OUT]
+    o.kind, o.second = kind, second
+    o.timeline, o.people = extra["timeline"], extra["people"]
     bad = doc_problem("outline", o.to_dict())            # ids, roles and flags the page would refuse are refused here too
     if bad:
         return _fail(res, f"The outline produced a document that cannot be stored ({bad}).", body, "The outline could not be read.")

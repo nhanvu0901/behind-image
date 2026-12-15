@@ -63,6 +63,8 @@ Read the last line, `next: ...`, and run it. It is the first action that is read
 
 A new project uses `visual`; existing projects without a setting use `legacy`. `bti status <project>` shows the path. Set it with `bti do <project> pipeline.set --set pipeline=visual` or `--set pipeline=legacy`; the action supplies the current revision. The visual path plans `visual.json`, approves picks, composes and reviews the storyboard, makes a scorecard, chooses music and exports. The legacy path uses `picks.auto`, `draft.start` and `storyboard.review` before music and export.
 
+`bti status <project>` also shows the video kind. Set an override with `bti do <project> kind.set --set kind=case`. Without an override the library's artwork classification supplies the kind, with `reading` as the fallback.
+
 Options of every command (before or after the sub-command):
 
 | option | meaning |

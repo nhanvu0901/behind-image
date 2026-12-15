@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 from bti.fsio import atomic_replace
 
+from .kinds import LABELS
+
 SCHEMA_OUTLINE = "bti.outline/1"
 SCHEMA_NARRATION = "bti.narration/1"
 NARRATION_READER_FILE = "narration.reader.json"
@@ -295,6 +297,17 @@ class OChapter:
     show: list[str] = field(default_factory=list)
 
 
+OUTLINE_LIST_FIELDS = {"timeline": ("date", "who", "what"), "people": ("name", "job")}
+
+
+def outline_rows(value, keys: tuple[str, ...]) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    rows = [{k: entry[k].strip() for k in keys} for entry in value
+            if isinstance(entry, dict) and all(isinstance(entry.get(k), str) for k in keys)]
+    return [row for row in rows if all(row.values())]
+
+
 @dataclass
 class Outline:
     thesis: str = ""
@@ -312,6 +325,10 @@ class Outline:
     # things a viewer can see on the picture that the sources explain and no chapter tells (the `LEFT OUT:` lines of the outline layout, fix 7-A):
     # {"thing", "sources", "reason"}. For the owner only, shown beside the notes; never given to the narration. Absent from the file when there are none.
     left_out: list[dict] = field(default_factory=list)
+    kind: str = ""
+    second: str = ""
+    timeline: list[dict] = field(default_factory=list)
+    people: list[dict] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Outline":
@@ -339,6 +356,12 @@ class Outline:
                 _int(d.get("target_words"), sum(c.word_budget for c in chapters)), _source(d.get("source")), _approval(d.get("approval")))
         o.notes = _strs(d.get("notes"))[:MAX_NOTES]
         o.left_out = left_out_items(d.get("left_out"))
+        for key in ("kind", "second"):
+            value = _str(d.get(key)).strip().lower()
+            if value in LABELS:
+                setattr(o, key, value)
+        for key, fields in OUTLINE_LIST_FIELDS.items():
+            setattr(o, key, outline_rows(d.get(key), fields))
         c = d.get("counters") if isinstance(d.get("counters"), dict) else {}
         o.counters = {"chapter": max(_int(c.get("chapter")), max([_numeric_tail(x.id) for x in chapters], default=0)),
                       "fact": max(_int(c.get("fact")), max([_numeric_tail(x.id) for x in facts], default=0))}
@@ -350,6 +373,9 @@ class Outline:
             d["notes"] = self.notes
         if self.left_out:                   # the same for the LEFT OUT lines (fix 7-A)
             d["left_out"] = self.left_out
+        for key in ("kind", "second", *OUTLINE_LIST_FIELDS):
+            if value := getattr(self, key):
+                d[key] = value
         return d
 
     def _to_dict(self) -> dict:

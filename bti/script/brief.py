@@ -11,6 +11,7 @@ import math
 import re
 from pathlib import Path
 
+from .kinds import setting as kind_setting
 from .store import DocumentCorrupt, now_iso, read_object, read_text_strict, script_dir, write_json_atomic
 from .. import textfold
 
@@ -345,7 +346,8 @@ def _build_brief(pdir: Path, *, library_root: Path | None = None, include_low: l
                         "low_trust": False, "restored": False, "included": True, "excluded": False, "file": "",
                         "title": "Painter biography", "sections": [], "detail_headings": [],
                         "words": sum(len(p["text"].split()) for p in paras), "paragraphs": paras})
-    return {"project": proj.get("id") or pdir.name, "built_at": now_iso(),
+    kind = kind_setting(proj)
+    return {"project": proj.get("id") or pdir.name, "built_at": now_iso(), "kind": kind["value"], "second_kind": kind["second"],
             "cast": cast,
             "shape": "dossier" if dossier else ("project" if proj.get("sources") else "files"),
             "painting": painting, "sources": sources, "code_map": code_map, "details": det_list,

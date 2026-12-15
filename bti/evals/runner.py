@@ -18,6 +18,7 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from bti.cli.transport import Transport, Unreachable
+from bti.script.prompting import KIND_BLOCK_FILES
 
 from . import cases as cases_mod, criteria, driver, report, samples
 
@@ -44,13 +45,27 @@ class RunError(Exception):
 def briefing(step: str, root: Path | None = None) -> dict:
     root = Path(root) if root else REPO
     h, files, missing = hashlib.sha1(), [], []
-    for rel in BRIEFINGS.get(step, []):
+    templates = BRIEFINGS.get(step, [])
+    optional = {"outline": ["prompts/ending_card.md"], "narration": ["prompts/narration_judge.md"]}.get(step, [])
+    for rel in templates:
         f = root / rel
         if f.is_file():
             h.update(rel.encode("utf-8") + b"\0" + f.read_bytes() + b"\1")
             files.append(rel)
         else:
             missing.append(rel)
+    for rel in [*files, *optional]:
+        template = root / rel
+        if not template.is_file():
+            continue
+        content = template.read_text(encoding="utf-8")
+        for name, path in KIND_BLOCK_FILES.items():
+            block = "prompts/" + path
+            if "{{" + name + "}}" not in content or block in files:
+                continue
+            if (root / block).is_file():
+                h.update(block.encode("utf-8") + b"\0" + (root / block).read_bytes() + b"\1")
+                files.append(block)
     return {"hash": ("sha1:" + h.hexdigest()[:12]) if files else "sha1:none", "files": files, "missing": missing}
 
 

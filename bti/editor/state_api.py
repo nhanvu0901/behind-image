@@ -25,6 +25,7 @@ from fastapi import APIRouter, Body, Request
 
 from bti import agents as AG
 from bti import auto as auto_mod                      # c5cli: which gates and which kinds of spending an agent may use
+from bti.script import kinds
 from bti.script import store as sstore
 
 from . import hints as hints_mod
@@ -107,6 +108,8 @@ LONGJOBS = "GET /api/longjobs/{job_id}"
 SPECS: list[Spec] = [
     Spec("pipeline.set", "artwork", "Chọn cách dựng", "PUT", P + "/pipeline-setting",
          when="Choose visual or legacy with the current project revision."),
+    Spec("kind.set", "artwork", "Chọn kiểu kể", "PUT", P + "/kind-setting",
+         when="Override the project's library classification with the current project revision."),
     # worker srcrefresh: the project's book text taken from the library again (bti/library/refresh.py)
     Spec("sources.refresh", "artwork", "Cập nhật nguồn sách", "POST", P + "/sources/refresh",
          when="Listed for a project made from a painting of the library (an `artwork_key` and the work ids of its dossier). Rebuilds the project's `source/` from the library's "
@@ -347,6 +350,7 @@ class Ctx:
     def __init__(self, root: Path, pid: str, pipe: dict, jobs: list[dict], picks_provider: Any = None):
         self.root, self.pid, self.d = root, pid, root / pid
         self.pipeline = pipeline_setting(self.d)
+        self.kind = kind_setting(self.d)
         self.pipe, self.jobs, self.picks_provider = pipe, jobs, picks_provider
         self.steps = {s["id"]: s for s in pipe.get("steps", [])}
         self.imported = bool(pipe.get("imported"))
@@ -1448,6 +1452,11 @@ def pipeline_setting(d: Path) -> dict:
     return {"value": project.get("pipeline", "legacy"), "rev": sstore.revision(project)}
 
 
+def kind_setting(d: Path) -> dict:
+    project = pipeline_api.project_meta(d, strict=True)
+    return {**kinds.setting(project), "rev": sstore.revision(project), "options": kinds.LABELS}
+
+
 def visual_errors(d: Path) -> list[dict]:
     from bti.visual import check, store
     from bti.visual.workspace import project_validation_inputs
@@ -1492,7 +1501,12 @@ def b_visual_edit(c: Ctx):
              "base_rev": store.revision(visual), "actor": c.actor("picks")})
 
 
+def b_kind_set(c: Ctx):
+    return E(fill=["kind"], template={"kind": None, "base_rev": c.kind["rev"]})
+
+
 BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
+    "kind.set": b_kind_set,
     "pipeline.set": b_pipeline_set,
     # review2 supplies the public action specs; storyboard.review is the single review action shown by this state machine.
     "visual.edit": b_visual_edit,
@@ -1640,7 +1654,7 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
             if p.get("vi") and p["vi"] not in s["detail"]:
                 s["detail"] = (s["detail"] + " " + p["vi"]).strip()
     problems = [{k: v for k, v in p.items() if k != "vi"} for p in c.problems]
-    answer = {"project": pid, "pipeline": c.pipeline, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
+    answer = {"project": pid, "pipeline": c.pipeline, "kind": c.kind, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
               "next_actions": build_actions(c), "jobs": jobs, "problems": problems,
               "auto": auto_mod.public(c.auto), "approvals": _try(lambda: approvals_of(c), {g: None for g in auto_mod.GATES})}      # c5cli
     if not c.imported:                                               # brief 7: how many narrations narration.generate writes, and who judges when it is two
@@ -1718,6 +1732,25 @@ def make_router(projects_root: Path, *, pdir: Callable[[str], Path], script_jobs
             project["pipeline"] = body["pipeline"]
             write_json_atomic(d / "project.json", project)
             return pipeline_setting(d)
+
+    @r.get("/projects/{pid}/kind-setting")
+    def get_kind_setting(pid: str):
+        return kind_setting(pdir(pid))
+
+    @r.put("/projects/{pid}/kind-setting")
+    def put_kind_setting(pid: str, body: dict = Body(...)):
+        d = pdir(pid)
+        with auto_mod._lock(d):
+            project = pipeline_api.project_meta(d, strict=True)
+            rev = sstore.revision(project)
+            if body.get("base_rev") != rev:
+                raise ApiError(409, "project revision changed", code="stale_revision", rev=rev)
+            kind = body.get("kind")
+            if not isinstance(kind, str) or kind not in kinds.LABELS:
+                raise ApiError(422, "kind must be a known video kind", code="invalid_field", field="kind")
+            project["kind"] = kind
+            write_json_atomic(d / "project.json", project)
+            return kind_setting(d)
 
     @r.get("/projects/{pid}/state")
     def get_state(pid: str, request: Request):

@@ -73,10 +73,12 @@ def card_path(key: str, pdir: Path) -> Path:
     return cards_dir(pdir) / f"{key}.json"
 
 
-def brief_sha(brief: dict) -> str:
+def brief_sha(brief: dict, root: Path | None = None) -> str:
     """Hash the source text and card format. Cards from older formats stay readable but stale."""
-    return hashlib.sha1(("ending card: two questions with material and an opening\n"
-                         + render_brief(brief, include_bio=False)).encode("utf-8")).hexdigest()
+    material = "ending card: two questions with material and an opening\n" + render_brief(brief, include_bio=False)
+    if brief.get("kind") == "case":
+        material += "\ncase\n" + build_prompt(brief, root)
+    return hashlib.sha1(material.encode("utf-8")).hexdigest()
 
 
 _LOCKS: dict[str, threading.Lock] = {}
@@ -194,8 +196,9 @@ def state_of(pdir: Path, brief: dict | None = None) -> dict | None:
 # ----------------------------------------------------------------------------------------------------------------------- the prompt
 def build_prompt(brief: dict, root: Path | None = None) -> str:
     """Fill the ending card prompt with the brief's book sources."""
-    from .prompting import _fill, _read
-    text = _fill(_read("ending_card.md", root), {"BRIEF": render_brief(brief, include_bio=False)})
+    from .prompting import _fill, _read, fill_kind_blocks
+    template = fill_kind_blocks(_read("ending_card.md", root), brief, root)
+    text = _fill(template, {"BRIEF": render_brief(brief, include_bio=False)})
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
