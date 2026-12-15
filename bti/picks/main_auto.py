@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
-from bti.library.catalogue import norm, title_norm
+from bti.library.catalogue import ARTICLES, NAME_PARTICLES, norm, title_norm
 from bti.media import api, http
 from bti.media.errors import RealModelsOff
 from bti.media.sources.commons import expected_size
@@ -35,6 +35,17 @@ MIN_WEB_SHORT_SIDE = api.MIN_SHORT_SIDE   # px: a picture found on the web must 
 PAGE_TEXT_CHARS = 20000
 _MUSEUM = re.compile(r"\b(?:museum|museo|mus[eé]e|museu|gallery|galleria|galerie|galer[ií]a|kunsthalle|collection|rijksmuseum|louvre|prado|"
                      r"hermitage|uffizi|pinacoteca|gem[aä]ldegalerie)\b", re.I)
+
+# Fold articles, prepositions, conjunctions and saints' honorifics across the
+# languages requested from Wikidata. The remaining words must match as tokens.
+_TITLE_STOP_WORDS = ARTICLES | set("""
+    am an auf aus bei das dem den der des die ein eine im in mit und vom von zu zum zur
+    al alla alle aux avec dans d de dei del dell della delle di do dos du en et
+    gli i la las lo los na no o os par per pour sur un una uno y
+    and at by for from of on or to with
+    s san sancta sanctus sankta sankt santa sainte saint sainct sant santo sint st ste
+""".split())
+_NUMBERED_PART = re.compile(r"\b(?:part|panel|episode) (?:\d+|[ivx]+|one|two|three|four|five)\b")
 
 _PARTIAL = wholework.PARTIAL      # kept under its old name
 
@@ -64,7 +75,7 @@ def _names(identity: dict) -> list[str]:
     return out
 
 
-def _judge(card: dict, identity: dict) -> tuple[int, str]:
+def _judge(card: dict, identity: dict, *, linked_reference: bool = False) -> tuple[int, str]:
     """The strength of the title match (0 when none) after excluding parts and derivative works, and why a card fails."""
     artist = norm(identity["artist"])
     displayed = title_norm(card.get("title"))
@@ -73,9 +84,9 @@ def _judge(card: dict, identity: dict) -> tuple[int, str]:
     titles = (displayed, filename, article)
     names = _names(identity)
     named = [name for name in names if any(_contains(text, name) for text in titles)]
-    if not named:
+    if not named and not linked_reference:
         return 0, "no known name of the work in its title"
-    title = named[0]
+    title = named[0] if named else ""
     # A work may itself have one of these words in its title. Check what the
     # source adds to the known title, including suffixes hidden by ObjectName.
     hit = next((w for text in titles if (w := wholework.partial_word(text, title))), None)
@@ -84,13 +95,14 @@ def _judge(card: dict, identity: dict) -> tuple[int, str]:
 
     author = norm(card.get("author"))
     snippet = norm(card.get("snippet")) if article in names else ""
-    if artist:
+    # The linked source supplies attribution when the file has none.
+    if artist and (author or not linked_reference):
         surname = artist.split()[-1]
         full_match = any(_contains(text, artist) for text in (author, filename, displayed, snippet))
         short_match = author in (surname, "") and _contains(filename, surname)
         if not (full_match or short_match):
             return 0, "the artist is not named"
-    elif not any(text in names for text in titles):
+    elif not artist and not linked_reference and not any(text in names for text in titles):
         return 0, "no artist known and the title is not exactly a name of the work"
 
     return (2 if any(text in names for text in titles) else 1), ""
@@ -105,7 +117,14 @@ def _shape_ok(w: int, h: int, ratio: float | None, tolerance=RATIO_TOLERANCE) ->
     return wholework.shape(w, h, ratio, tolerance) != wholework.OFF
 
 
-def _best(cards: list[dict], identity: dict, ratio: float | None, misses: list | None = None, check=None, tolerance=None) -> dict | None:
+def _candidate_size(card: dict) -> tuple[int, int]:
+    if card.get("source") in ("met", "web"):
+        return int(card.get("width") or 0), int(card.get("height") or 0)
+    return expected_size(card)
+
+
+def _best(cards: list[dict], identity: dict, ratio: float | None, misses: list | None = None, check=None, tolerance=None,
+          *, verified: bool = False, references=()) -> dict | None:
     """The best card of the work. Without `check` (the free search has no project and no reference pictures) every card stands as it
     is and the shape is judged by the default tolerance."""
     misses = [] if misses is None else misses
@@ -113,11 +132,11 @@ def _best(cards: list[dict], identity: dict, ratio: float | None, misses: list |
     tolerance = tolerance or (lambda: RATIO_TOLERANCE)
     ranked = []
     years = set(re.findall(r"\b\d{4}\b", identity["year"]))
-    for card in cards:
+    for card, reference in [(card, True) for card in references] + [(card, False) for card in cards]:
         if card.get("kind") != "image" or not card.get("source_id"):
             continue
-        match, why = _judge(card, identity)
-        w, h = expected_size(card)
+        match, why = _judge(card, identity, linked_reference=reference)
+        w, h = _candidate_size(card) if reference else expected_size(card)
         if match and not min(w, h):
             why = "its size is not known"
         if why:
@@ -127,34 +146,39 @@ def _best(cards: list[dict], identity: dict, ratio: float | None, misses: list |
         long_side = max(w, h)
         ranked.append(((match, long_side >= 3000, long_side, w * h,
                         max(card["width"], card["height"]), bool(years & dates)), card, (w, h)))
-    chosen, _ = _choose_ranked(ranked, check, ratio, misses, tolerance)
+    chosen, _ = _choose_ranked(ranked, check, ratio, misses, tolerance, verified=verified)
     return chosen
 
 
-def _choose_ranked(ranked, check, ratio, misses, tolerance):
-    """Keep the size-based order among equal matches within two points of best coverage."""
+def _choose_ranked(ranked, check, ratio, misses, tolerance, *, verified=False):
+    """Use resolution among verified whole images within two points of the best coverage."""
+    def order(row):
+        if not verified:
+            return row[0]
+        w, h = row[2]
+        long_side = max(w, h)
+        return long_side >= 3000, long_side, w * h
+
     fallback = None, None
     accepted = []
-    for rank, card, (w, h) in sorted(ranked, key=lambda row: row[0], reverse=True):
-        if accepted and rank[0] < accepted[0][0]:
-            break
+    for _, card, (w, h) in sorted(ranked, key=order, reverse=True):
         chosen, coverage = check(card)
         if chosen is None:
             continue
         if chosen is not card:
             if fallback[0] is None:
-                fallback = chosen, expected_size(chosen)
+                fallback = chosen, _candidate_size(chosen)
             continue
         if not _shape_ok(w, h, ratio, tolerance()):
             misses.append({"card": _label(card), "why": f"its shape ({w} × {h} px) differs from the work's", "near": True})
             continue
         if coverage is None or (not accepted and coverage >= 1 - COVERAGE_PREFERENCE):
             return card, (w, h)
-        accepted.append((rank[0], card, (w, h), coverage))
+        accepted.append((card, (w, h), coverage))
     if not accepted:
         return fallback
-    best_coverage = max(row[3] for row in accepted)
-    _, card, size, _ = next(row for row in accepted if row[3] + COVERAGE_PREFERENCE + 1e-9 >= best_coverage)
+    best_coverage = max(row[2] for row in accepted)
+    card, size, _ = next(row for row in accepted if row[2] + COVERAGE_PREFERENCE + 1e-9 >= best_coverage)
     return card, size
 
 
@@ -192,11 +216,17 @@ def dossier_museums(dossier: dict) -> list[str]:
     return out[:3]
 
 
+def _creator_tokens(name: str) -> list[str]:
+    return [token for token in norm(name).split() if token not in NAME_PARTICLES]
+
+
 def _lead_facts(wikipedia, candidates: list[dict], identity: dict, trail: dict, cancelled) -> list[dict]:
     """Wikidata facts of the works behind the articles the search found, when their creator is the project's artist."""
     out = []
-    artist = norm(identity["artist"])
-    surname = artist.split()[-1] if artist else ""
+    artist = _creator_tokens(identity["artist"])
+    if not artist:
+        trail["searches"].append("The project's artist is unknown")
+        return out
     items = list(dict.fromkeys(card["wikidata_id"] for card in candidates if card.get("wikidata_id")))[:MAX_LEADS]
     work_facts = getattr(wikipedia, "work_facts", None)
     for item in items:
@@ -208,9 +238,10 @@ def _lead_facts(wikipedia, candidates: list[dict], identity: dict, trail: dict, 
             trail["searches"].append(f"Wikidata {item}: failed ({exc})")
             continue
         if not facts:
+            trail["searches"].append(f"Wikidata {item}: no work with a known creator")
             continue
-        creators = [norm(c) for c in facts.get("creators") or []]
-        if surname and not any(_contains(c, surname) for c in creators):
+        creators = [_creator_tokens(c) for c in facts.get("creators") or []]
+        if artist not in creators:
             trail["searches"].append(f"Wikidata {item}: another artist ({', '.join(facts.get('creators') or [])})")
             continue
         trail["searches"].append(f"Wikidata {item}: {len(facts.get('names') or [])} names")
@@ -218,24 +249,90 @@ def _lead_facts(wikipedia, candidates: list[dict], identity: dict, trail: dict, 
     return out
 
 
+def _title_words(name: str) -> set[str]:
+    return set(name.split()) - _TITLE_STOP_WORDS
+
+
+def _work_item(facts: list[dict], identity: dict, names: list[str], trail: dict) -> dict | None:
+    """A unique strongest match among the works with a verified creator."""
+    years = [int(year) for year in re.findall(r"(?<!\d)\d{3,4}(?!\d)", identity["year"])]
+    words = [_title_words(name) for name in names]
+    ranked = []
+    for record in facts:
+        if record.get("painting_series"):
+            trail["searches"].append(f"Wikidata {record['item']}: a series does not identify a single reference painting")
+            continue
+        item_names = [title_norm(name) for name in record.get("names") or []]
+        ranges = record.get("year_ranges") or []
+        year_match = bool(years) and any(start <= max(years) and min(years) <= end for start, end in ranges)
+        contradicts = bool(years and ranges and not year_match)
+        exact = any(name in names for name in item_names)
+        item_words = [_title_words(name) for name in item_names]
+        matching = [wanted for wanted in words if wanted and any(wanted <= found for found in item_words)]
+        if not exact and not matching:
+            continue
+        part = _NUMBERED_PART.search(item_names[0])
+        if part and not any(_contains(name, part[0]) for name in names):
+            trail["searches"].append(f"Wikidata {record['item']}: the item names a part the book title does not identify")
+            continue
+        if exact:
+            ranked.append(((2, int(year_match) - int(contradicts)), record, "equal name"))
+            continue
+        if contradicts:
+            trail["searches"].append(f"Wikidata {record['item']}: title words match but the years contradict")
+            continue
+        if not year_match and not any(len(wanted) >= 2 for wanted in matching):
+            trail["searches"].append(f"Wikidata {record['item']}: one title word needs a matching year")
+            continue
+        ranked.append(((1, year_match), record, "same artist and title words"))
+
+    if not ranked:
+        trail["link"] = "No Wikidata item had enough matching creator, title and date evidence"
+        return None
+    rank = max(row[0] for row in ranked)
+    best = [(record, reason) for strength, record, reason in ranked if strength == rank]
+    if len(best) != 1:
+        choices = ", ".join(record["item"] for record, _ in best)
+        trail["link"] = f"Wikidata link ambiguous: {choices} match equally well"
+        return None
+    record, reason = best[0]
+    trail["link"] = f"Wikidata {record['item']}: linked by {reason}"
+    return record
+
+
 def _work_references(commons, wikipedia, leads, identity, dossier, trail, cancelled, load_preview=None):
     identity["names"] = dossier_names(dossier)
     names = _names(identity)
     facts = _lead_facts(wikipedia, leads, identity, trail, cancelled)
-    work = [record for record in facts if names and any(title_norm(n) in names for n in record.get("names") or [])]
-    items = {record["item"] for record in work}
-    lead_images = [card for card in leads if title_norm(card.get("page_title")) in names and _match(card, identity)]
-    work_names = [n for record in work for n in record.get("names") or []]
-    named_work = {**identity, "names": [*identity["names"], *work_names]}
-    lead_images += [card for card in leads if card.get("wikidata_id") in items and _match(card, named_work)
-                    and title_norm(card.get("page_title")) in _names(named_work)]
-    item = next((card["wikidata_id"] for card in lead_images if card.get("wikidata_id")), None)
-    if item not in items and work:
-        item = work[0]["item"]
-    viable_leads = [card for card in lead_images if item is None or card.get("wikidata_id") == item]
+    work = _work_item(facts, identity, names, trail)
+    item = work["item"] if work else None
+    if work:
+        named_work = {**identity, "names": [*identity["names"], *(work.get("names") or [])]}
+        viable_leads = [card for card in leads if card.get("wikidata_id") == item
+                        and _judge(card, named_work, linked_reference=True)[0]]
+    else:
+        # An exact, attributed article can supply an image without Wikidata.
+        # Skip articles tied to an item whose evidence did not identify the work.
+        has_facts = hasattr(wikipedia, "work_facts")
+        viable_leads = [card for card in leads if (not card.get("wikidata_id") or not has_facts)
+                        and title_norm(card.get("page_title")) in names and _match(card, identity)]
+        if viable_leads and not has_facts:
+            item = viable_leads[0].get("wikidata_id")
+            if item:
+                trail["link"] = f"Wikidata {item}: linked by equal name of the attributed Wikipedia article"
     refs = References(load_preview)
-    refs.load(commons, viable_leads, [record for record in facts if record["item"] == item], cancelled)
-    return refs, facts, item
+    refs.load(commons, viable_leads, [work] if work else [], cancelled)
+    trail["searches"].append(trail["link"])
+    if not refs.entries:
+        if work or viable_leads:
+            reason = "the matched sources had no image or its preview could not be compared"
+        elif not leads:
+            reason = "Wikipedia supplied no lead images"
+        else:
+            reason = "no Wikipedia lead independently matched the work"
+        trail["reference_missing"] = f"No reference image: {reason}"
+        trail["searches"].append(trail["reference_missing"])
+    return refs, [work] if work else [], item
 
 
 def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=None) -> dict | None:
@@ -283,6 +380,20 @@ def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=No
         except http.MediaHTTPError:
             pass
     ratio = wiki_ratio or ratio
+    reference_cards = []
+    if facts and refs.entries:
+        identity["names"].extend(facts[0].get("names") or [])
+        for _, card, _ in refs.entries:
+            if cancelled():
+                return None
+            source = card.get("source")
+            if source == "met" and not card.get("isPublicDomain"):
+                continue
+            if source == "met":
+                w, h = (probe or default_probe)(pdir, card)
+                card = {**card, "width": w, "height": h}
+            if min(_candidate_size(card)) >= api.MIN_SHORT_SIDE:
+                reference_cards.append({"kind": "image", **card})
 
     def tolerance():
         return WIKIDATA_TOLERANCE if wiki_ratio and not refs.entries else RATIO_TOLERANCE
@@ -292,16 +403,17 @@ def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=No
             return None, None
         if not refs.entries:
             return card, None
-        status, reason, fallback, coverage = refs.assess(refs.picture(card))
+        status, reason, fallback, coverage = refs.assess(refs.picture(card), rank_coverage=True)
         if status == "whole":
             return card, coverage
         trail["misses"].append({"card": _label(card), "near": True, "coverage": coverage,
                                 "source": card.get("source") or "commons",
                                 "why": reason or "its picture could not be read for comparison with the reference"})
-        return fallback, None
+        return (None if facts else fallback), None
 
     def best(cards):
-        return _best(cards, identity, ratio, trail["misses"], check, tolerance)
+        return _best(cards, identity, ratio, trail["misses"], check, tolerance,
+                     verified=bool(refs.entries), references=reference_cards)
 
     chosen = best(candidates)
     if chosen is None and dated != subject and not cancelled():
@@ -327,7 +439,7 @@ def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=No
         if len(errors) == len(searches) and not trail.get("web_searches"):
             raise service._translate(errors[0])
         trail["reference_large_enough"] = any(
-            min(expected_size(card)) >= api.MIN_SHORT_SIDE for _, card, _ in refs.preferred()
+            min(_candidate_size(card)) >= api.MIN_SHORT_SIDE for _, card, _ in refs.preferred()
         )
         raise _not_found(trail)
     source_id = chosen["source_id"]
@@ -340,8 +452,9 @@ def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=No
         note = f"{source_id} — {match}, ảnh toàn cảnh {chosen['width']} × {chosen['height']} px"
     if ratio:
         note += ", tỷ lệ phù hợp với kích thước tác phẩm"
+    note += f". {trail['link']}."
     if not refs.entries:
-        note += ", chưa xác minh bằng ảnh tham chiếu"
+        note += f" Chưa xác minh bằng ảnh tham chiếu. {trail['reference_missing']}."
     return service.import_asset(pdir, chosen.get("source") or "commons", source_id, as_main=True, actor=actor,
                                 note=note[:2000], base_rev=doc.revision(picks),
                                 whole_check=lambda _: "whole" if refs.entries else whole.UNVERIFIED)
@@ -531,7 +644,7 @@ def _web(pdir, web, probe, identity: dict, ratio, trail: dict, cancelled, refs, 
                 size = probe(pdir, card) if match else (0, 0)
             else:
                 match, why = _judge(card, identity)
-                size = expected_size(card)
+                size = _candidate_size(card) if refs.entries else expected_size(card)
             w, h = size
             if match and not min(w, h):
                 why = "its size could not be read"
@@ -541,7 +654,7 @@ def _web(pdir, web, probe, identity: dict, ratio, trail: dict, cancelled, refs, 
                 trail["misses"].append({"card": _label(card), "why": why, "near": bool(match)})
                 continue
             ranked.append(((match, card.get("source") != "web", min(w, h)), card, (w, h)))
-        chosen, size = _choose_ranked(ranked, check, ratio, trail["misses"], tolerance)
+        chosen, size = _choose_ranked(ranked, check, ratio, trail["misses"], tolerance, verified=bool(refs.entries))
         if chosen:
             return {"card": chosen, "size": size}
     return None
@@ -551,8 +664,10 @@ def _not_found(trail: dict | None = None) -> PicksError:
     detail = "No Wikimedia image matches the whole painting."
     if trail:
         misses = sorted((trail.get("misses") or []), key=lambda m: not m["near"])
-        parts = [f"Names tried: {', '.join(trail.get('names') or [])}.",
-                 f"Searched: {'; '.join(trail.get('searches') or [])}."]
+        summary = [trail[key] for key in ("link", "reference_missing") if trail.get(key)]
+        searches = [entry for entry in trail.get("searches") or [] if entry not in summary]
+        parts = [f"Names tried: {', '.join(trail.get('names') or [])}.", *(f"{entry}." for entry in summary),
+                 f"Searched: {'; '.join(searches)}."]
         if trail.get("museums"):
             parts.append(f"Museum: {', '.join(trail['museums'])}.")
         if not websettings.enabled():
@@ -617,15 +732,20 @@ def set_main(pdir, text: str, actor: str = "human") -> dict:
     def verify(asset):
         identity = context.identity(pdir)
         if not _names(identity):
+            log.warning("No reference image for the manually chosen main painting: the work has no usable name.")
             return whole.UNVERIFIED
         commons, wikipedia = api.get_source("commons"), api.get_source("wikipedia")
         subject = " ".join(identity[key] for key in ("title", "artist") if identity[key])
         try:
             leads = wikipedia.search_leads(subject)
-            refs, _, _ = _work_references(commons, wikipedia, leads, identity, context.dossier(pdir),
-                                          {"searches": []}, lambda: False)
-            if refs.entries:
-                return refs.assess(whole.features(Path(pdir) / asset["file"]))[0]
+            trail = {"searches": []}
+            refs, _, _ = _work_references(commons, wikipedia, leads, identity, context.dossier(pdir), trail, lambda: False)
+            if not refs.entries:
+                log.warning("Could not verify the manually chosen main painting. %s. %s.", trail["link"], trail["reference_missing"])
+                return whole.UNVERIFIED
+            status = refs.assess(whole.features(Path(pdir) / asset["file"]))[0]
+            log.info("Main painting reference: %s.", trail["link"])
+            return status
         except Exception as exc:  # The owner can still save the image when its comparison fails.
             log.warning("Could not verify the manually chosen main painting (%s).", type(exc).__name__)
         return whole.UNVERIFIED
