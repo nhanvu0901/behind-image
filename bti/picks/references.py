@@ -103,14 +103,19 @@ class References:
         self._preferred = max(groups, key=lambda g: (len(g), max(priority[e[0]] for e in g)), default=[])
         return self._preferred
 
-    def assess(self, picture) -> tuple[str, str, dict | None, float | None]:
+    def assess(self, picture, *, rank_coverage: bool = False) -> tuple[str, str, dict | None, float | None]:
         refs = self.preferred()
         if not refs or picture is None:
             return whole.UNVERIFIED, "", None, None
         compared = [(whole.compare_features(picture, ref), card) for _, card, ref in refs]
-        best_whole = max((result.reference_coverage for result, _ in compared if result.status == "whole"), default=None)
-        if best_whole is not None:
-            return "whole", "", None, best_whole
+        whole_matches = [result for result, _ in compared if result.status == "whole"]
+        if whole_matches:
+            coverage = max(result.reference_coverage for result in whole_matches)
+            if rank_coverage:
+                # An agreeing reference can reveal a frame outside the painted area,
+                # even when the candidate also matches a framed reference edge to edge.
+                coverage = min(coverage, min(result.candidate_coverage for result in whole_matches))
+            return "whole", "", None, coverage
         partials = [(result, card) for result, card in compared if result.status == "partial"]
         if partials:
             from bti.media.sources.commons import expected_size

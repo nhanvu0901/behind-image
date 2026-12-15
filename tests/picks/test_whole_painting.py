@@ -4,7 +4,7 @@ import pytest
 from PIL import Image, ImageEnhance, ImageOps
 
 from bti.media import api
-from bti.picks import main_auto, service, websettings, whole
+from bti.picks import context, main_auto, service, websettings, whole
 from bti.picks.errors import PicksError
 from bti.picks.references import References
 
@@ -56,14 +56,117 @@ def test_small_edge_trim_passes_but_six_percent_each_side_is_partial(pictures):
     (.94, 2, "small"),
     (.98, 2, "large"),
     (.99, 2, "large"),
-    (.94, 1, "large"),
+    (.94, 1, "small"),
+    (.98, 1, "large"),
 ])
-def test_coverage_precedes_size_only_for_a_meaningful_gain_at_equal_match(large_coverage, small_match, chosen):
+def test_verified_images_use_size_and_coverage_across_title_matches(large_coverage, small_match, chosen):
     large, small = {"source_id": "large"}, {"source_id": "small"}
-    ranked = [((2, 4000), large, (4000, 4000)), ((small_match, 2000), small, (2000, 2000))]
+    ranked = [((1, 4000), large, (4000, 4000)), ((small_match, 2000), small, (2000, 2000))]
     coverage = {"large": large_coverage, "small": 1.0}
-    result, _ = main_auto._choose_ranked(ranked, lambda card: (card, coverage[card["source_id"]]), None, [], lambda: 1.2)
+    result, _ = main_auto._choose_ranked(ranked, lambda card: (card, coverage[card["source_id"]]), None, [], lambda: 1.2,
+                                         verified=True)
     assert result["source_id"] == chosen
+
+
+def test_without_a_reference_the_exact_title_still_beats_a_larger_image():
+    large, small = {"source_id": "large"}, {"source_id": "small"}
+    ranked = [((1, 4000), large, (4000, 4000)), ((2, 2000), small, (2000, 2000))]
+    result, _ = main_auto._choose_ranked(ranked, lambda card: (card, None), None, [], lambda: 1.2)
+    assert result is small
+
+
+def test_museum_reference_keeps_its_full_size_in_the_ranking():
+    identity = {"title": "The Test Painting", "artist": "A. Painter", "year": "1434"}
+    commons = {"source": "commons", "source_id": "File:The Test Painting.jpg", "kind": "image",
+               "title": identity["title"], "author": identity["artist"], "width": 3840, "height": 5100}
+    museum = {**commons, "source": "met", "source_id": "123", "width": 6000, "height": 6500}
+    result = main_auto._best([commons], identity, None, check=lambda card: (card, 1.0),
+                             verified=True, references=[museum])
+    assert result is museum
+
+
+def test_primavera_frame_does_not_add_usable_coverage(monkeypatch):
+    bare = {"source_id": "File:Botticelli-primavera.jpg"}
+    framed = {"source_id": "File:Sandro Botticelli - La Primavera - Google Art Project.jpg"}
+    refs = References(lambda card: (None, [None] * 12, card["source_id"]))
+    refs.add("wikidata", framed)
+    refs.add("wikipedia", bare)
+
+    def compare(candidate, reference):
+        # Recorded overlap of the two Commons files. Each also matches itself.
+        if candidate[2] == reference[2]:
+            return whole.Comparison("whole", 1, 1)
+        if candidate[2] == framed["source_id"]:
+            return whole.Comparison("whole", 1, .9282)
+        return whole.Comparison("whole", .9282, 1)
+
+    def check(card):
+        return card, refs.assess(refs.picture(card), rank_coverage=True)[3]
+
+    monkeypatch.setattr(whole, "compare_features", compare)
+    ranked = [((1, 3840), framed, (3840, 2551)), ((2, 3840), bare, (3840, 2523))]
+    result, _ = main_auto._choose_ranked(ranked, check, None, [], lambda: 1.2, verified=True)
+    assert result is bare
+
+
+@pytest.mark.parametrize("in_search", [False, True])
+def test_eligius_prefers_the_larger_whole_reproduction(proj, monkeypatch, in_search):
+    # File identities and dimensions from Commons; creator, names and year from Q2408910.
+    artist = "Petrus Christus"
+    book_title = "St. Eligius"
+    item_title = "A Goldsmith in His Shop"
+    small = {"source": "commons", "kind": "image", "title": book_title, "author": artist,
+             "source_id": "File:Petrus christus, sant'eligio nella bottega di un orafo 01FXD.jpg",
+             "width": 1304, "height": 1500}
+    full = {**small, "title": item_title, "source_id": "File:A Goldsmith in his Shop MET DT711.jpg",
+            "width": 3219, "height": 3699}
+    crop = {**small, "source_id": "File:Petrus christus, sant'eligio nella bottega di un orafo 02.jpg",
+            "width": 1686, "height": 1813}
+    copy = {**full, "source_id": "File:A Goldsmith in His Shop - copy.jpg", "height": 4100}
+    other = {**full, "source_id": "File:A Goldsmith in His Shop - other.jpg", "author": "Another Painter", "height": 4200}
+    # With P18, the full picture need not surface in either search. Without P18 the
+    # alternate name still qualifies the Commons result on the first search.
+    lead = {**small, "page_title": item_title, "wikidata_id": "Q2408910"}
+    cards = [small, crop, copy, other, *([full] if in_search else [])]
+
+    class Commons:
+        def search(self, query, limit):
+            assert query == "St. Eligius Petrus Christus 1449"
+            return cards
+
+        def fetch_meta(self, file, *, thumb_width):
+            assert file == "A Goldsmith in his Shop MET DT711.jpg"
+            return full
+
+    class Wikipedia:
+        def search_leads(self, query):
+            return [lead]
+
+        def work_facts(self, item):
+            assert item == "Q2408910"
+            return {"names": [item_title, "A Goldsmith in His Shop, Possibly Saint Eligius"],
+                    "creators": [artist], "year_ranges": [(1449, 1449)],
+                    "image": None if in_search else full["source_id"].removeprefix("File:")}
+
+    def compare(candidate, reference):
+        candidate_id, reference_id = candidate[2], reference[2]
+        if candidate_id == crop["source_id"]:
+            return whole.Comparison("partial", .2566, 1.0)
+        if candidate_id == small["source_id"] and reference_id == full["source_id"]:
+            return whole.Comparison("whole", .9523, 1.0)
+        return whole.Comparison("whole", 1.0, 1.0)
+
+    def load(card):
+        assert card["source_id"] not in {copy["source_id"], other["source_id"]}
+        return None, [None] * 12, card["source_id"]
+
+    monkeypatch.setattr(context, "identity", lambda pdir: {"title": book_title, "artist": artist, "year": "1449"})
+    monkeypatch.setattr(context, "dossier", lambda pdir: {})
+    monkeypatch.setattr(whole, "compare_features", compare)
+    monkeypatch.setitem(api._SOURCES, "commons", Commons())
+    monkeypatch.setitem(api._SOURCES, "wikipedia", Wikipedia())
+    monkeypatch.setattr(service, "import_asset", lambda pdir, source, source_id, **kw: (source_id, kw["whole_check"](None)))
+    assert main_auto.select(proj, "cli:test", lambda: False, load_preview=load) == (full["source_id"], "whole")
 
 
 def test_two_independent_references_outweigh_the_other_one(pictures):
