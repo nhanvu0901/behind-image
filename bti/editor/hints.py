@@ -209,6 +209,8 @@ HINTS: dict[str, dict] = {
     # --- join2: the one agent run of a project (the pictures agent, a prompt-box turn and a draft run one at a time)
     "main_asset_not_found": _t("after_fix", "Choose the main painting on the page, then run again."),
     "clip_taken_out": _t("no", "Read the moment's reason for leaving this found clip out and review the edit if needed."),
+    "borrowed_picture_returns": _t("no", "Use a different picture of the subject or show the detail the narration is about."),
+    "wanted_same_source_picture": _t("after_fix", "Choose a different source picture for the second wanted entry, or leave it unresolved."),
     "wanted_unused": _t("after_fix", "Show the wanted picture on the moment of its line, {\"want\": id, \"else\": a region or the whole painting}, or remove it from wanted."),
     "main_asset_already_set": _t("after_fix", "Use the main painting already chosen for this project."),
     "agent_job_running": _t("later", "Another agent job of this project is running (the agent's choice of pictures, a prompt-box turn or a draft): wait for it (GET /api/projects/{pid}/longjobs) or cancel it, then call again."),

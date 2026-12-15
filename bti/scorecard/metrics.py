@@ -474,6 +474,24 @@ def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
     }
 
 
+def _metric_borrowed_picture_returns(c: VC._Ctx, main: str | None) -> dict:
+    from bti.visual.helpers import MAX_BORROWED_SHOWINGS, borrowed_showing_starts
+
+    def pictures(i, shot):
+        if not main or c.spans[i] is None or VC.is_program_shot(shot, c.specs[i], c.bundle.style):
+            return []
+        return [slot["asset"] for slot in (shot.get("slots") or {}).values()
+                if isinstance(slot, dict) and isinstance(slot.get("asset"), str)
+                and slot["asset"] != main and (c.assets.get(slot["asset"]) or {}).get("kind", "image") == "image"]
+
+    starts = borrowed_showing_starts((i, pictures(i, shot)) for i, shot in enumerate(c.shots))
+    items = [{"asset": asset, "count": len(showings), "shots": [c.sid(i) for i in showings],
+              "times": [round(c.spans[i][0], 2) for i in showings],
+              "message": "Dùng hình khác hoặc chiếu chi tiết mà lời dẫn đang nói tới."}
+             for asset, showings in starts.items() if len(showings) > MAX_BORROWED_SHOWINGS]
+    return {"key": "borrowed_picture_returns", "value": len(items), "target": 0, "ok": not items, "items": items}
+
+
 def _metric_short_shots(c: VC._Ctx, tgt: dict) -> dict:
     floor_s = float(tgt["short_shot_min_s"])
     max_n = int(tgt["short_shots_max"])
@@ -774,6 +792,7 @@ def compute_metrics(
         _metric_marks_on_person(marks, person_regs, tgt),
         _metric_name_strips(ctx, picks, visual, tgt, timing_beats=timing_beats or None, timing=timing),
         _metric_borrowed_pictures(ctx, main, tgt),
+        _metric_borrowed_picture_returns(ctx, main),
         _metric_short_shots(ctx, tgt),
         _metric_repeated_regions(ctx, main, visual, tgt, timing_beats=timing_beats or None),
         _metric_subject_not_shown(ctx, picks, visual, timing, tgt),

@@ -319,6 +319,10 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
         key = metric.get("key")
         value = metric.get("value")
         items = metric.get("items") or []
+        if key == "borrowed_picture_returns":
+            other.extend({"code": key, "level": "warning", "message": str(item),
+                          "why_vi": "Có hình mượn xuất hiện từ ba lượt."} for item in items)
+            continue
         count = 0
         if key == "marks_on_person" or key == "short_shots":
             selected = items if value else []

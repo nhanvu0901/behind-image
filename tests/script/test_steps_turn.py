@@ -159,7 +159,7 @@ def test_case_allows_both_answers_and_background_in_history_chapters():
 def test_case_source_author_exception_is_for_named_people_in_the_outline():
     outline, narration = _story()
     narration.chapter("c04").beats[0].text = "Ada Reed inspected the canvas. The dealer spoke to Iris Wyatt."
-    brief = {"kind": "case", "sources": [{"author": "Ada Reed", "paragraphs": []}, {"author": "Iris Wyatt", "paragraphs": []}]}
+    brief = {"kind": "case", "sources": [{"author": "Ada Reed", "paragraphs": [], "included": False}, {"author": "Iris Wyatt", "paragraphs": [], "included": False}]}
     def names(settings):
         return [name for issue in validate_narration(narration, outline, brief=settings)
                 if issue["code"] == "source_author_named" for name in issue["names"]]

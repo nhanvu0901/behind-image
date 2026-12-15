@@ -577,6 +577,8 @@ const BUILD = {
   spoken_chars: (i) => `Dòng ${w(i.beat)} có dấu câu mà giọng đọc không ngắt được (; : ( ) hoặc gạch ngang). Dùng dấu phẩy và dấu chấm.`,
   beat_too_long: (i, r) => { const m = /has (\d+) words/i.exec(r); return `Dòng ${w(i.beat)} dài ${m ? m[1] + ' từ' : 'quá'} (trên 90), nên tách ra.`; },
   /* worker dscript */
+  borrowed_picture_returns: (i) => `Hình mượn ${i.args?.picture} hiện ${i.args?.count} lượt. Chọn hình khác hoặc chiếu chi tiết mà lời dẫn đang nói tới.`,
+  wanted_same_source_picture: (i) => `Hai yêu cầu ${i.args?.previous} và ${i.args?.want} cùng chọn một hình cho cùng chủ thể. Hãy chọn hình khác.`,
   case_ear_limits: (i) => {
     const labels = { years_said: 'lượt đọc năm', people_named: 'người được nêu tên', steps_back: 'lần lùi về trước' };
     const counts = Object.entries(i.args || {}).map(([key, { count, limit }]) => `${count} ${labels[key]} (mục tiêu tối đa ${limit})`);

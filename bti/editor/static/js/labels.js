@@ -1163,6 +1163,7 @@ export const SCORECARD_LABELS = {
     marks_on_person: 'Dấu chỉ đặt lên người',
     name_strips: 'Nhãn tên trên màn hình',
     borrowed_pictures: 'Hình mượn ngoài tranh',
+    borrowed_picture_returns: 'Hình mượn xuất hiện từ ba lượt',
     short_shots: 'Cảnh thường ngắn dưới 2,5 giây',
     repeated_regions: 'Vùng tranh lặp lại nhiều nhất',
     subject_not_shown: 'Đoạn nhắc chủ thể nhưng không chiếu',

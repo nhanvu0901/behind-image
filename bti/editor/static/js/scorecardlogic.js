@@ -54,6 +54,9 @@ export function formatMetricTarget(m) {
 export function formatMetricDetail(m) {
   const k = m?.key, items = m?.items || [];
   if (!items.length) return '';
+  if (k === 'borrowed_picture_returns') {
+    return items.map((it) => `${it.asset} (${it.count} lượt, ${it.times.map(formatClock).join(', ')})`).join(' · ');
+  }
   if (k === 'pointers_asked_vs_drawn') return items.map((it) => `${formatClock(it.time)} ${it.region || ''}: ${SCORECARD_LABELS.pointerReason[it.reason] || SCORECARD_LABELS.pointerReason.unknown}`).join(' · ');
   if (k === 'repeated_regions') {
     return items.slice(0, 3).map((it) => `${it.label || it.region} (${it.count})`).join(' · ');

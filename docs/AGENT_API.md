@@ -358,6 +358,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `book_not_catalogued` | after_fix | Rebuild the library catalogue (python -m bti.library build), then call again. |
 | `book_not_found` | no | Use a book id listed by GET /api/library/books. |
 | `book_pdf_missing` | no | The PDF of this book is missing from the server. |
+| `borrowed_picture_returns` | no | Use a different picture of the subject or show the detail the narration is about. |
 | `bridge_generic` | after_fix | Name a detail of this painting in the bridge. |
 | `bridge_repeats` | after_fix | Give the bridge a fresh opening and wording. |
 | `bridge_view_changes` | after_fix | Hold the question's view through the bridge with no new marks or text. |
@@ -705,6 +706,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `voice_chunks_missing` | later | A sentence has no audio: call POST /api/projects/{pid}/voice/generate again to read the missing ones. |
 | `voice_not_configured` | no | This machine has no voice worker (or aligner) configured: the voice cannot be made here. |
 | `voice_worker_failed` | later | The voice worker failed: call POST /api/projects/{pid}/voice/generate again, finished sentences are kept. |
+| `wanted_same_source_picture` | after_fix | Choose a different source picture for the second wanted entry, or leave it unresolved. |
 | `wanted_unused` | after_fix | Show the wanted picture on the moment of its line, {"want": id, "else": a region or the whole painting}, or remove it from wanted. |
 | `work_not_found` | no | Use a work id (book/n) listed by GET /api/library/books/{book}/works. |
 | `workspace_invalid` | after_fix | The draft workspace is damaged: run the draft again. |

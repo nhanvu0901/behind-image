@@ -70,6 +70,27 @@ def _clip_choice_errors(wid: str, row: dict, candidates: list[dict]) -> list[str
     return errors
 
 
+def duplicate_choices(visual: dict, choices: dict, search: dict) -> dict[str, str]:
+    """Map each later want to the earlier want selecting the same source picture for its subject."""
+    used = {}
+    duplicates = {}
+    for want in visual["wanted"]:
+        wid = want["id"]
+        choice = choices.get(wid)
+        pick = choice.get("pick") if isinstance(choice, dict) else None
+        if pick is None:
+            continue
+        candidates = search.get("wants", {}).get(wid, {}).get("candidates", [])
+        candidate = next((row for row in candidates if row["n"] == pick), {})
+        if not candidate.get("source_id"):
+            continue
+        key = (want.get("subject"), candidate.get("source"), candidate["source_id"])
+        previous = used.setdefault(key, wid)
+        if previous != wid:
+            duplicates[wid] = previous
+    return duplicates
+
+
 def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
     if not isinstance(choice, dict):
         return ['choice must be an object keyed by wanted id']
@@ -95,6 +116,8 @@ def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
             errors.append(f'{wid}: shows must list known cast ids')
         if row.get('period') not in ('then', 'later', 'today', None) or 'period' not in row:
             errors.append(f'{wid}: period must be then, later, today or null')
+    for wid, previous in duplicate_choices(visual, choice, search).items():
+        errors.append(f"{wid}: choose a different source picture from {previous} for the same subject, or choose null.")
     if set(choice) - {w['id'] for w in visual['wanted']}:
         errors.append('remove unrecognized wanted ids')
     return errors
@@ -377,7 +400,11 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         clock = seams.get('clock') or time.time
         limited = state['search']['limited']
         clip_ids = {want['id'] for want in visual['wanted'] if want['kind'] == 'clip'}
+        duplicates = duplicate_choices(visual, state['choice'], state['search'])
         for wid, choice in state['choice'].items():
+            if wid in duplicates:
+                ctx.log(f'{wid}: Hình đã được chọn cho {duplicates[wid]}, cần hình khác cho cùng chủ thể.')
+                continue
             if ctx.cancelled():
                 return
             if choice['pick'] is None:

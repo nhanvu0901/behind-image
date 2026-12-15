@@ -11,6 +11,7 @@ from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
 from .helpers import found_clip, unused_wants
+from .helpers import BORROWED_RETURNS_HINT, MAX_BORROWED_SHOWINGS, borrowed_showing_starts, resolve_want, visible_pair_parts
 from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
 from .schema import VALIDATOR
 
@@ -244,11 +245,20 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         for ident, n in counts.items():
             if n > 1:
                 issue("shape", ident if kind == "moments" else None, f"{kind}: id {ident} occurs {n} times; give each entry a unique id.")
+    picked_sources = {}
     for w in doc["wanted"]:
         if w["subject"] not in members:
             issue("V4", None, f"{w['id']}: choose one existing cast subject.")
         if w["status"] == "found" and (not w["picture"] or (picks is not None and w["picture"] not in assets)):
             issue("V4", None, f"{w['id']}: provide a found picture in the pool or change status.")
+        if w["status"] == "found" and w["picture"]:
+            picture = w["picture"]
+            source = (assets.get(picture) or {}).get("file") or picture
+            previous = picked_sources.setdefault((w["subject"], source), w["id"])
+            if previous != w["id"]:
+                issue("V4", None, f"{w['id']}: choose a different source picture from {previous} for the same subject.",
+                      path="wanted", subject=w["subject"], code="wanted_same_source_picture",
+                      args={"want": w["id"], "previous": previous})
     # A want no moment shows is searched (and paid for) for nothing, and a found clip of it never reaches the video (brief 9).
     for w in unused_wants(doc):
         if found_clip(w):
@@ -659,4 +669,16 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             for m in doc["moments"]:
                 if m["show"] == {"region": region}:
                     issue("V10", m["id"], f"{m['id']}: {region} appears in {count} moments; choose another view or subject.", level="review")
+    def shown_pictures(show):
+        parts = [part for _, part in visible_pair_parts(show["pair"], wanted)] if "pair" in show else [resolve_want(show, wanted)]
+        return [part["picture"] for part in parts if part.get("picture") and part["picture"] != main
+                and (assets.get(part["picture"]) or {}).get("kind", "image") == "image"]
+
+    starts = borrowed_showing_starts((m["id"], shown_pictures(m["show"])) for m in doc["moments"])
+    for picture, showings in starts.items():
+        if len(showings) > MAX_BORROWED_SHOWINGS:
+            issue("V10", showings[MAX_BORROWED_SHOWINGS],
+                  f"Borrowed picture {picture} appears in {len(showings)} separate showings. {BORROWED_RETURNS_HINT}",
+                  level="review", code="borrowed_picture_returns", hint=BORROWED_RETURNS_HINT,
+                  args={"picture": picture, "count": len(showings), "moments": showings})
     return issues

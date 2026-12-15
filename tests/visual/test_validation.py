@@ -788,3 +788,26 @@ def test_visual_picture_caption_validates_both_lines():
                         ('hình mượn', False), ('picture.jpg', False)):
         doc['captions'] = {'pic': {'title': 'A woven tapestry', 'by': by}}
         assert any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks)) != allowed
+
+
+def test_borrowed_picture_returns_counts_views_instead_of_moments_and_rejects_duplicate_wants():
+    doc = valid()
+    template = doc["moments"][0]
+    wanted = {"id": "w1", "subject": "river", "kind": "work", "search": "River study",
+              "alt": [], "period": None, "status": "found", "picture": "study", "tried": []}
+    doc["wanted"] = [wanted, {**wanted, "id": "w2", "picture": "study_alias"}]
+    borrowed = {"want": "w1", "else": {"whole": True}}
+    alias = {"want": "w2", "else": {"whole": True}}
+    shows = [borrowed, {"picture": "study"}, {"whole": True},
+             {"pair": [{"picture": "sketch"}, borrowed]}, alias, borrowed]
+    doc["moments"] = [{**template, "id": f"m{i}", "w0": i, "w1": i + 1, "show": show} for i, show in enumerate(shows)]
+    tm = {"words": [{"w": "river", "s": i * 3, "e": (i + 1) * 3} for i in range(len(shows))],
+          "beats": [{"id": "b1", "w0": 0, "w1": len(shows)}]}
+    picks = {"main_asset": "main", "assets": {"main": {"regions": {"RIVER": {}}}, "sketch": {}, "study": {"file": "study.jpg"},
+                                             "study_alias": {"file": "study.jpg"}}}
+    issues = validate(doc, tm, picks)
+    duplicate, = [i for i in issues if i.get("code") == "wanted_same_source_picture"]
+    assert duplicate["args"] == {"want": "w2", "previous": "w1"}
+    finding, = [i for i in issues if i.get("code") == "borrowed_picture_returns"]
+    assert finding["level"] == "review" and finding["hint"]
+    assert finding["args"] == {"picture": "study", "count": 3, "moments": ["m0", "m3", "m5"]}
