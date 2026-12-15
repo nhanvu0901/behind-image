@@ -1184,13 +1184,13 @@ class BrandRakingSweep(_IdBase):
         sry = min(max(rry * view.z * 1.55 * scale, min_ry), 0.185 * H)
         return sx, sy, srx, sry
 
-    def _text_exclusions(self, start, end):
+    def _text_exclusions(self, start, end, *, heads_only):
         from bti.engine.viewchecks import head_boxes, region_point_box
 
         asset = self.ctx.asset(self.key) or {}
         regions = asset.get("regions") or {}
-        # Stored storyboards may still list whole figures as faces: keep heads only (BRIEF-1 C.3).
-        boxes = list(head_boxes({name: region_point_box(regions.get(name)) for name in self.p["face_regions"]}).values())
+        named = {name: region_point_box(regions.get(name)) for name in self.p["face_regions"]}
+        boxes = list((head_boxes(named) if heads_only else named).values())
         x, y, rx, ry = self._resolve_region(start.img)
         boxes.append((x - rx, y - ry, x + rx, y - ry / 3.0))
         exclusions = []
@@ -1268,39 +1268,50 @@ class BrandRakingSweep(_IdBase):
         name_offset = detail_offset = 0.0
         detail_scale = 1.0
         if self.whole_painting:
-            boxes = self._text_exclusions(self.view(self.t0), self.view(self.t1))
+            start, end = self.view(self.t0), self.view(self.t1)
             name_bounds = _brand_ink_bounds(name_cut)
             bounds = [r for r in (name_bounds, *map(_brand_ink_bounds, detail_layers)) if r is not None]
-            shift = _brand_text_offset(bounds, boxes, ctx.h)
-            if shift is not None:
-                if shift:
-                    name_offset = detail_offset = 100.0 * shift / ctx.h
-                    name_cut, detail_layers = name_layer(name_offset), details(detail_offset)
-            else:
-                # The channel name and the artwork lines can occupy different clear parts of the painting.
+
+            def place(boxes, *, allow_overlap):
+                shift = _brand_text_offset(bounds, boxes, ctx.h)
+                if shift is not None:
+                    offset = 100.0 * shift / ctx.h
+                    return (name_layer(offset), details(offset), offset, offset, 1.0) if shift else (name_cut, detail_layers, 0.0, 0.0, 1.0)
+
+                # The channel name and the artwork lines can occupy separate parts of the painting.
+                placed_name, name_shift = name_cut, 0.0
                 if name_bounds is not None:
                     shift = _brand_text_offset([name_bounds], boxes, ctx.h)
                     if shift is None:
-                        # No clear place: the channel name still shows where it covers the least of the faces (BRIEF-1 C.3).
+                        if not allow_overlap:
+                            return None
                         shift = _brand_least_cover_offset([name_bounds], boxes, ctx.h)
                     if shift:
-                        name_offset = 100.0 * shift / ctx.h
-                        name_cut = name_layer(name_offset)
-                if (name_bounds := _brand_ink_bounds(name_cut)) is not None:
-                    x0, _, x1, y1 = name_bounds
-                    boxes.append((x0, 0, x1, y1 + 0.02 * ctx.h))
+                        name_shift = 100.0 * shift / ctx.h
+                        placed_name = name_layer(name_shift)
+                if (placed_bounds := _brand_ink_bounds(placed_name)) is not None:
+                    x0, _, x1, y1 = placed_bounds
+                    boxes = [*boxes, (x0, 0, x1, y1 + 0.02 * ctx.h)]
 
-                for detail_scale in (1.0, 0.85, 0.7, 0.0):
-                    candidates = detail_layers if detail_scale == 1.0 else details(0, detail_scale)
-                    bounds = list(map(_brand_ink_bounds, candidates))
-                    shift = _brand_text_offset([r for r in bounds if r is not None], boxes, ctx.h)
+                for scale in (1.0, 0.85, 0.7, 0.0):
+                    candidates = detail_layers if scale == 1.0 else details(0, scale)
+                    detail_bounds = list(map(_brand_ink_bounds, candidates))
+                    shift = _brand_text_offset([r for r in detail_bounds if r is not None], boxes, ctx.h)
                     if shift is not None:
-                        detail_offset = 100.0 * shift / ctx.h
-                        detail_layers = details(detail_offset, detail_scale) if shift else candidates
-                        break
-                else:
-                    detail_layers = tuple(layer if rect is not None and _brand_text_clear(rect, boxes, 0) else None
-                                          for layer, rect in zip(candidates, bounds))
+                        offset = 100.0 * shift / ctx.h
+                        placed_details = details(offset, scale) if shift else candidates
+                        return placed_name, placed_details, name_shift, offset, scale
+                if allow_overlap:
+                    placed_details = tuple(layer if rect is not None and _brand_text_clear(rect, boxes, 0) else None
+                                           for layer, rect in zip(candidates, detail_bounds))
+                    return placed_name, placed_details, name_shift, 0.0, scale
+                return None
+
+            # Keep a complete placement from the storyboard's original face list.
+            placement = place(self._text_exclusions(start, end, heads_only=False), allow_overlap=False)
+            if placement is None:
+                placement = place(self._text_exclusions(start, end, heads_only=True), allow_overlap=True)
+            name_cut, detail_layers, name_offset, detail_offset, detail_scale = placement
 
         self.name_y_pct = name_y + name_offset
         self.title_y_pct, self.sub_y_pct = detail_positions(detail_offset, detail_scale)

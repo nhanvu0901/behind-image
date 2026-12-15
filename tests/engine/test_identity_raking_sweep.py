@@ -335,3 +335,23 @@ def test_least_cover_offset_prefers_the_place_with_least_face_and_then_the_neare
     assert _brand_least_cover_offset(line, [(0, 0, 1920, 1080)], 1080) == 0
     # a face over the middle: the nearest move that clears it wins
     assert _brand_least_cover_offset(line, [(700, 400, 1200, 700)], 1080) == -180
+
+
+def test_complete_channel_card_placement_survives_a_nested_head_box(tmp_path):
+    regions = {"FIGURE": {"x": 960, "y": 190, "rx": 500, "ry": 100},
+               "HEAD": {"x": 600, "y": 160, "rx": 23, "ry": 20}}
+    p = _make_lab_regions(
+        tmp_path, [shot(1, 0.0, TID, {"variant": "B", "title": "A Title", "subtitle": "Painter, 1600"})],
+        regions, image=np.full((H, W, 3), 90, np.uint8), name="placed_card", end=9.1,
+    )
+
+    def placement(faces):
+        doc = p.storyboard()
+        doc["shots"][0]["params"]["face_regions"] = faces
+        p.use_draft(doc)
+        brand = renderer(p, 5.0)
+        assert not brand.unfitted_text
+        return brand.name_y_pct, brand.title_y_pct, brand.sub_y_pct
+
+    assert placement(["FIGURE", "HEAD"]) == placement(["FIGURE"])
+    assert placement(["FIGURE", "HEAD"]) != placement(["HEAD"])
