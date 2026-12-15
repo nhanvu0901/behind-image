@@ -175,10 +175,26 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
     return root
 
 
-def build_choose(pdir: Path, visual: dict, search: dict, *, root: Path | None = None, main: dict | None = None, regions: dict | None = None, limits=None, region_context: dict | None = None) -> Path:
+def build_choose(pdir: Path, visual: dict, search: dict, *, timing: dict | None = None, root: Path | None = None, main: dict | None = None, regions: dict | None = None, limits=None, region_context: dict | None = None) -> Path:
+    from .helpers import sentence_for_word
+
     root = Path(root) if root else Path(tempfile.mkdtemp(prefix='bti-visual-choose-'))
     for part in ('inputs', 'images', 'out'):
         (root / part).mkdir(parents=True, exist_ok=True)
+    words = (timing or {}).get('words', [])
+    sentences = {}
+    for moment in visual.get('moments', []):
+        show = moment['show']
+        ids = {part.get('want') for part in show.get('pair', [show])} - {None}
+        if not ids or not 0 <= moment['w0'] < moment['w1'] <= len(words):
+            continue
+        word = moment['w0']
+        while word < moment['w1']:
+            w0, w1 = sentence_for_word(timing, word)
+            sentence = {'line': moment['line'], 'w0': w0, 'w1': w1, 'text': ' '.join(w['w'] for w in words[w0:w1])}
+            for wid in ids:
+                sentences.setdefault(wid, {}).setdefault((w0, w1), sentence)
+            word = w1
     rows = []
     for index, want in enumerate(visual['wanted']):
         state = search.get('wants', {}).get(want['id'], {})
@@ -194,7 +210,8 @@ def build_choose(pdir: Path, visual: dict, search: dict, *, root: Path | None = 
         elif candidates:
             sheet = f'images/want_{index}.jpg'
             images.contact_sheet([(str(c['n']), Path(pdir) / c['thumb'] if c.get('thumb') else None) for c in candidates], root / sheet)
-        rows.append({**want, 'sheet': sheet, 'tried': state.get('tried_queries', []), 'candidates': cards})
+        rows.append({**want, 'sentences': list(sentences.get(want['id'], {}).values()),
+                     'sheet': sheet, 'tried': state.get('tried_queries', []), 'candidates': cards})
     _json(root / 'inputs/wants.json', rows)
     _json(root / 'inputs/visual.json', visual)
     _json(root / 'inputs/search.json', search)
