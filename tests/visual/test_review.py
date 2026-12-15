@@ -246,6 +246,19 @@ def test_review_keeps_findings_from_outside_the_edit_scope_as_notes():
     assert not result['standing']
 
 
+def test_review_records_the_reason_for_taking_out_a_found_clip():
+    rows = [row('s1', 'm1', 'words')]
+    answers = iter([{'shots': [{'id': 's1', 'problems': [{'code': 'text_wrong', 'detail': 'bad'}]}]},
+                    {'shots': [{'id': 's1', 'problems': []}]}])
+    why = 'The clip depicts the wrong process.'
+    issue = {'rule': 'V4', 'moment': 'm1', 'level': 'review', 'code': 'clip_taken_out',
+             'message': f'm1: the model took out the found clip w1. {why}', 'args': {'want': 'w1', 'why': why}}
+    result = review_and_repair(lambda: rows, lambda _: next(answers),
+                               lambda *_: {'changed': ['s1'], 'issues': [issue]})
+    assert result['edit_notes'] == [{**issue, 'round': 1, 'note': issue['message']}]
+    assert not result['standing']
+
+
 def test_first_round_follows_moment_when_composition_replaces_shot_id():
     rows = [row('s1', 'm1', 'words')]
     def review(ids):

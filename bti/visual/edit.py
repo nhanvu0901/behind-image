@@ -462,7 +462,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     if allow_wanted:
         issues = checked(visual)
     else:
-        # The review pass may not drop a found clip with the view it rewrites (brief 9); the owner's own edit may.
+        # Preserve links for clip views kept by the review and report the clips it took out.
         visual, issues = repair.keep_found_clips(before, visual, checked)
     if check.blocking_issues(issues):
         check.reject_issues(issues)
@@ -485,7 +485,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
             'missing': job.missing_sentences({'wanted': remaining_wants}) + map_notes + [record['note'] for record in kept_pictures],
             'kept_pictures': kept_pictures, 'web': web_budget.public(),
             'missing_moments': missing_moments, 'compose': composed, 'cannot_fix': cannot_fix, 'cannot_fix_note': cannot_fix_note,
-            'issues': [issue for issue in issues if issue.get('outside_scope')]}
+            'issues': [issue for issue in issues if issue.get('outside_scope') or issue.get('code') == 'clip_taken_out']}
 
 
 def start(pid, pdir, *, instruction, scope, model=None, manager=None, by_run=False, **seams):

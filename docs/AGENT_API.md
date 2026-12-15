@@ -375,6 +375,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `claude_outdated` | after_fix | Run `claude update` on the server (the owner does this once), then call again. |
 | `claude_rate_limit` | later | The Claude Code quota is used up: call again after `retry_after_seconds`, or choose the other agent. |
 | `claude_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
+| `clip_taken_out` | no | Read the moment's reason for leaving this found clip out and review the edit if needed. |
 | `closing_budget_high` | after_fix | Keep the closing chapter budget at most 80 words. |
 | `closing_extra_facts` | after_fix | Keep at most one view and 3 returning facts in the closing's FACTS. Each returning fact needs a home in an earlier chapter. |
 | `closing_last_not_view` | after_fix | End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it. |
