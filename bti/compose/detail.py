@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import re
 
+from bti.draft.camera import head_cut, strict_inside_or_matte
 from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER
-from bti.engine.viewchecks import region_point_box
+from bti.engine.viewchecks import box_inside_frame, region_point_box, sharp_limit
 from bti.engine.vfx import H, W
+from bti.visual.views import near_whole, painted_frame
 
 CLOSE_REGION_AREA_SHARE = 0.15
 CLOSE_HOLD_S = 4.0
@@ -13,6 +15,8 @@ PAINTING_DISSOLVE_S = 0.5
 MAGNIFY_REGION_AREA_SHARE = 0.02  # 0 leaves tiny details to the pointer and DOC-01 rules.
 MAGNIFY_MAX_FRAME_SPAN = 0.16  # The detail spans at most this fraction of either frame axis.
 PAINTING_CAMERAS = ("STATIC-01", "CAM-01", "CAM-03", "CAM-05")
+DETAIL_WIDTH_SHARE = 0.80
+LARGE_HEAD_FRAME_SHARE = 0.20
 
 
 def _area(box):
@@ -21,6 +25,33 @@ def _area(box):
 
 def small_region(box, painting, fraction):
     return bool(box and 0 < _area(box) < _area(painting) * fraction)
+
+
+def close_without_cutting_heads(focus, required, heads, pose, painting, width, height):
+    """Look for a closer crop centred on the thing, with room for its marks."""
+    if not focus or not 0 < _area(focus) < _area(painting):
+        return None
+    left, top, right, bottom = focus
+    middle = ((left + right) / 2, (top + bottom) / 2)
+    max_zoom = min(sharp_limit(width, height), W / ((right - left) * DETAIL_WIDTH_SHARE))
+    for scale in (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55):
+        z = max_zoom * scale
+        if z <= 1.05 * pose[2]:
+            break
+        candidate = strict_inside_or_matte(*middle, z, painting)
+        frame = painted_frame(candidate, painting)
+        visible_width = min(right, frame[2]) - max(left, frame[0])
+        if (not frame[0] <= middle[0] <= frame[2] or not frame[1] <= middle[1] <= frame[3]
+                or visible_width < DETAIL_WIDTH_SHARE * (right - left) - 0.1
+                or near_whole(frame, painting)):
+            continue
+        if any(not box_inside_frame(box, *candidate, tol=0)[0] for box in required):
+            continue
+        if any(max(box[2] - box[0], box[3] - box[1]) * candidate[2] >= LARGE_HEAD_FRAME_SHARE * H
+               and head_cut(box, candidate, sliver=0) for box in heads):
+            continue
+        return candidate
+    return None
 
 
 def locator_target(moment, regions, painting):

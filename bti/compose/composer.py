@@ -45,7 +45,7 @@ from bti.visual.helpers import (
     thing_shown, timing_with_chapter_roles, visible_pair_parts,
 )
 from bti.visual.views import (
-    annotated_heads, cast_heads, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
+    annotated_heads, cast_heads, full_width_head_cuts, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
     settled_head_cuts, view_heads,
 )
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
@@ -1573,26 +1573,45 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             else:
                 head_regions = [chosen_region, *show_regions]
                 poses = resolve_camera(params["camera"])
-                cuts = settled_head_cuts(poses, start, end, asset, head_regions, pbox_edge)
+                cuts = settled_head_cuts(poses, start, end, asset, head_regions, pbox_edge, include_bands=False)
+                heads = annotated_heads(asset)
+                band_cuts = full_width_head_cuts(poses, start, end, heads, pbox_edge) if not cuts else {}
+                cuts = cuts or band_cuts
                 if cuts:
                     chapter_mark_cameras["s_" + moment["id"]] = deepcopy(params["camera"])
                     desired = poses[-1][1:4]
-                    protected = view_heads(asset, head_regions, pbox_edge, desired)
-                    heads = annotated_heads(asset)
-                    protected.update((name, heads[name]) for name in cuts)
-                    boxes = [*protected.values(), *(
-                        box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
-                        if (box := region_point_box(regions.get(name)))
-                    )]
-                    whole = whole_painting_frame(w, h, pbox_edge)
-                    pose = next((pose for pose in _mark_view_candidates(boxes, desired, pbox_edge, whole[2])
-                                 if all(box_inside_frame(b, *pose, tol=0)[0] for b in boxes)
-                                 and not settled_head_cuts([(start, *pose, "linear")], start, end,
-                                                           asset, head_regions, pbox_edge)), whole)
+                    required = [region_point_box(regions.get(name))
+                                for name in dict.fromkeys(label_names + point_names + number_names)]
+                    required = [box for box in required if box]
+                    pose = None
+                    if band_cuts and show_regions == [chosen_region]:
+                        focus = region_point_box(regions.get(chosen_region))
+                        readings = [box for item in all_members for intent in item["say"] if "read" in intent
+                                    and (box := region_point_box(regions.get(intent["read"]["region"])))]
+                        pose = detail.close_without_cutting_heads(focus, [*required, *readings], heads.values(),
+                                                                 desired, pbox_edge, w, h)
+                        if pose and any(_number_has_room_outside(box, desired) and not _number_has_room_outside(box, pose)
+                                        for name in number_names if (box := region_point_box(regions.get(name)))):
+                            pose = None
+                        if pose and settled_head_cuts([(start, *pose, "linear")], start, end, asset, head_regions, pbox_edge):
+                            pose = None
+                    if pose:
+                        note = "framed a closer view of the region without cutting heads"
+                    else:
+                        protected = view_heads(asset, head_regions, pbox_edge, desired)
+                        protected.update((name, heads[name]) for name in cuts)
+                        boxes = [*protected.values(), *required, *(
+                            box for name in head_regions if (box := region_point_box(regions.get(name)))
+                        )]
+                        whole = whole_painting_frame(w, h, pbox_edge)
+                        pose = next((pose for pose in _mark_view_candidates(boxes, desired, pbox_edge, whole[2])
+                                     if all(box_inside_frame(b, *pose, tol=0)[0] for b in boxes)
+                                     and not settled_head_cuts([(start, *pose, "linear")], start, end,
+                                                               asset, head_regions, pbox_edge)), whole)
+                        note = "fitted the view on the matte to keep the heads whole"
                     params["camera"] = [{"cx": pose[0], "cy": pose[1], "zoom": pose[2],
                                          "at": {"rel": 0.0}, "ease": "linear"}]
-                    notes.append({"moment": moment["id"], "rule": "C3",
-                                  "what": "fitted the view on the matte to keep the heads whole"})
+                    notes.append({"moment": moment["id"], "rule": "C3", "what": note})
                 held_seconds = end - start
                 camera = params["camera"]
                 poses = resolve_camera(camera)

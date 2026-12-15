@@ -14,6 +14,23 @@ def test_wide_frame_protects_neighbours_but_a_detail_can_crop_them():
     assert not settled_head_cuts(close, 0, 5, asset, ["FIGURE_HEAD"], painting)
 
 
+def test_full_width_band_checks_two_heads_even_in_a_shallow_push():
+    painting = (0, 0, 1920, 1588)
+    regions = {
+        "COAT": {"x": 1400, "y": 980, "rx": 250, "ry": 480},
+        "LEFT_HEAD": {"x": 400, "y": 390, "rx": 85, "ry": 160},
+        "RIGHT_HEAD": {"x": 1390, "y": 420, "rx": 95, "ry": 160},
+    }
+    # The first key is already 0.8% into the covering push, as when
+    # the previous shot hands off to a crop that continues drifting.
+    keys = [(0, 960, 1040, 1.008, "linear"), (3, 970, 1058, 1.035, "linear")]
+    assert settled_head_cuts(keys, 0, 3, {"regions": regions}, ["COAT"], painting) == {
+        "LEFT_HEAD": 0, "RIGHT_HEAD": 0,
+    }
+    del regions["LEFT_HEAD"]
+    assert not settled_head_cuts(keys, 0, 3, {"regions": regions}, ["COAT"], painting)
+
+
 def test_geometric_visits_join_similar_neighbours_and_keep_smaller_details_distinct():
     def view(region, frame, whole=False, boundary=False):
         return {"regions": [region], "frame": frame, "whole": whole, "boundary": boundary}

@@ -100,33 +100,69 @@ def view_heads(asset, region_names, painting, pose, *, heads=None):
     return {name: box for name, box in heads.items() if any(heads_in_region([box], target) for target in targets)}
 
 
-def settled_segments(keys, start, end):
-    """Holds and slow drift, including the implicit holds before and after explicit keys."""
-    from bti.draft.camera import DRIFT_MIN_PX_S, edge_speed
-
+def _camera_segments(keys, start, end):
     if not keys:
         return
     stamps = [(start, keys[0][1:4]), *((key[0], key[1:4]) for key in keys), (end, keys[-1][1:4])]
     for (at, first), (stop, last) in zip(stamps, stamps[1:]):
-        if stop - at >= 0.25 and edge_speed(first, last, stop - at) <= 2 * DRIFT_MIN_PX_S:
+        if stop - at >= 0.25:
             yield at, stop, first, last
 
 
-def settled_head_cuts(keys, start, end, asset, region_names, painting):
-    """Report cut heads in holds or slow drift, using the actual pose's scope."""
+def settled_segments(keys, start, end):
+    """Holds and slow drift, including the implicit holds before and after explicit keys."""
+    from bti.draft.camera import DRIFT_MIN_PX_S, edge_speed
+
+    for at, stop, first, last in _camera_segments(keys, start, end):
+        if edge_speed(first, last, stop - at) <= 2 * DRIFT_MIN_PX_S:
+            yield at, stop, first, last
+
+
+def settled_head_cuts(keys, start, end, asset, region_names, painting, *, include_bands=True):
+    """Protect heads in settled views and shallow moves across a full-width band."""
     from bti.draft.camera import CUT_SLIVER, head_cut
     from bti.engine.viewchecks import camera_at
 
     heads = annotated_heads(asset)
+    if not heads or not keys:
+        return {}
     cuts = {}
-    if heads:
-        for at, stop, first, last in settled_segments(keys, start, end):
-            mid = (at + stop) / 2
-            for when, pose in ((at, first), (mid, camera_at(keys, mid)), (stop, last)):
-                sliver = 0 if near_whole(painted_frame(pose, painting), painting) else CUT_SLIVER
-                for name, head in view_heads(asset, region_names, painting, pose, heads=heads).items():
-                    if head_cut(head, pose, sliver=sliver):
-                        cuts.setdefault(name, when)
+    for at, stop, first, last in settled_segments(keys, start, end):
+        mid = (at + stop) / 2
+        for when, pose in ((at, first), (mid, camera_at(keys, mid)), (stop, last)):
+            sliver = 0 if near_whole(painted_frame(pose, painting), painting) else CUT_SLIVER
+            for name, head in view_heads(asset, region_names, painting, pose, heads=heads).items():
+                if head_cut(head, pose, sliver=sliver):
+                    cuts.setdefault(name, when)
+    if include_bands:
+        for name, when in full_width_head_cuts(keys, start, end, heads, painting).items():
+            cuts[name] = min(when, cuts.get(name, when))
+    return cuts
+
+
+def full_width_head_cuts(keys, start, end, heads, painting):
+    """Find two or more edge cuts in a full-width band, even if it drifts."""
+    from bti.draft.camera import HOLD_DRIFT_PCT, head_cut
+    from bti.engine.viewchecks import camera_at
+
+    cuts = {}
+    if len(heads) < 2:
+        return cuts
+    width = painting[2] - painting[0]
+    for at, stop, first, last in _camera_segments(keys, start, end):
+        if frame_iou(painted_frame(first, painting), painted_frame(last, painting)) < SETTLED_FRAME_IOU:
+            continue
+        mid = (at + stop) / 2
+        # Count an already-started covering push within the standard 2% drift allowance.
+        minimum = FULL_WIDTH_SHARE / (1 + HOLD_DRIFT_PCT) if first != last else FULL_WIDTH_SHARE
+        for when, pose in ((at, first), (mid, camera_at(keys, mid)), (stop, last)):
+            left, _, right, _ = painted_frame(pose, painting)
+            if right - left < minimum * width:
+                continue
+            cut_here = [name for name, box in heads.items() if head_cut(box, pose, sliver=0)]
+            if len(cut_here) >= 2:
+                for name in cut_here:
+                    cuts.setdefault(name, when)
     return cuts
 
 
