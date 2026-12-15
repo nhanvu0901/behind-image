@@ -81,6 +81,7 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
     script_jobs = ScriptJobs(projects_root=root)          # one registry, shared by the script router and by delete-project
     longjob_manager.configure(projects_root=root)         # the long-job runner (voice, draft, export, picks suggestions): one per process
     rev_cache: dict[str, tuple[tuple, str]] = {}
+    identity_layout_cache: dict[str, tuple[str, list[dict]]] = {}
     readable: dict[str, tuple] = {}                        # pid -> (mtime_ns, size) of a storyboard.json known to load
 
     @asynccontextmanager
@@ -258,11 +259,11 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
         rev_cache[pid] = (sig, rev)
         return rev
 
-    def render_key(pid: str) -> str:
+    def render_key(pid: str, *, storyboard: dict | None = None, rev: str | None = None) -> str:
         """Key of everything a still depends on: the storyboard, the timing file, the style files and the media files it uses.
         The cached JPEGs and the ETag use it, so none of them can outlive a change of any of those."""
         d = pdir(pid)
-        sb = saved_storyboard(pid)
+        sb = saved_storyboard(pid) if storyboard is None else storyboard
 
         def sig(path: Path | None) -> str:
             try:
@@ -270,7 +271,7 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
             except OSError:
                 st = None
             return f"{st.st_mtime_ns}:{st.st_size}" if st else "-"
-        parts = [current_rev(pid)]
+        parts = [current_rev(pid) if rev is None else rev]
         rel = sb.get("timing") or "timing.json"
         tf = None
         if isinstance(rel, str):
@@ -301,13 +302,20 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
             resolved = p.resolve()
             issues = p.validate()
             timing = p.timing()
+            rev = compute_rev(sb)
+            key = render_key(pid, storyboard=sb, rev=rev)
             if not any(i.get("level") == "error" for i in issues):
-                issues += p.identity_text_issues(sb)    # BRIEF-1 C.3: a dropped card line is seen at the storyboard gate
+                cached = identity_layout_cache.get(pid)
+                if cached is not None and cached[0] == key:
+                    layout = cached[1]
+                else:
+                    layout = p.identity_text_issues(sb, resolved=resolved)
+                    if not any(i.get("level") == "error" for i in layout):
+                        identity_layout_cache[pid] = (key, layout)
+                issues += layout
         from bti.draft.review import issues_for
-        rev = compute_rev(sb)
         issues += issues_for(pdir(pid), rev)
-        return {"storyboard": resolved, "timing": timing, "issues": issues, "rev": rev,
-                "render_key": render_key(pid)}
+        return {"storyboard": resolved, "timing": timing, "issues": issues, "rev": rev, "render_key": key}
 
     def save_result(pid: str, p) -> dict:
         with ENGINE_LOCK:
@@ -980,6 +988,7 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
 
     def forget_project(pid: str) -> None:
         engine.forget(pid)
+        identity_layout_cache.pop(pid, None)
         rev_cache.pop(pid, None)
         readable.pop(pid, None)
 

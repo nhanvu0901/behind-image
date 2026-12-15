@@ -177,6 +177,10 @@ class StubProject:
         return sb
 
     # ----- validate -----
+    def identity_text_issues(self, storyboard: dict | None = None, *, resolved: dict | None = None) -> list[dict]:
+        """Placeholder cards have no identity text layout to check."""
+        return []
+
     def draw_check(self, storyboard: dict | None = None, width: int = 320) -> list[dict]:
         """The stub draws placeholders, so nothing is ever undrawable (the real engine's `Project.draw_check` does the work)."""
         return []
