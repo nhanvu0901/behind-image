@@ -2,7 +2,7 @@
 
 The engine sets that line in the bundled EB Garamond Regular at a cap height of `cap_pct` % of the frame height (4.5 by default) and
 never wraps it. A line wider than MAX_W_PCT % of the frame width is made smaller, down to a cap height of CAP_FLOOR_PCT %; a line
-still too wide at that floor is not drawn at all (the engine lists it as `identity_text_does_not_fit`, and the export only logs it).
+still too wide at that floor is not drawn at all (the engine lists it as `identity_text_does_not_fit`; since BRIEF-1 the storyboard gate stops on it).
 This module measures the same thing with Pillow alone, so the script step can warn about a title before any frame is rendered.
 
 Measured on a 1920 x 1080 frame (2026-12-12): at the full size a title of about 45 to 50 characters in title case fits after "N. "

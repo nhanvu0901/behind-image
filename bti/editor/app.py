@@ -301,6 +301,8 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
             resolved = p.resolve()
             issues = p.validate()
             timing = p.timing()
+            if not any(i.get("level") == "error" for i in issues):
+                issues += p.identity_text_issues(sb)    # BRIEF-1 C.3: a dropped card line is seen at the storyboard gate
         from bti.draft.review import issues_for
         rev = compute_rev(sb)
         issues += issues_for(pdir(pid), rev)

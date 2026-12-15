@@ -270,3 +270,68 @@ def test_tiny_rest_region_enforces_phone_readable_spot_floor(tmp_path, variant):
     above = np.where(col_profile[cy_px - 120:cy_px + 120] >= half_lvl)[0]
     radius_px = (above[-1] - above[0]) / 2.0
     assert radius_px / 540.0 >= 0.09, (variant, radius_px, radius_px / 540.0)
+
+
+# --------------------------------------------------------------------------------------------- BRIEF-1 C.3: the channel name is never lost
+def _fortune_teller_card(tmp_path, face_regions=None):
+    import json
+    from pathlib import Path
+
+    card = json.loads((Path(__file__).parent / "fixtures/brief1/fortune_teller_card.json").read_text(encoding="utf-8"))
+    params = dict(card["params"])
+    region = params.pop("region")
+    faces = params.pop("face_regions") if face_regions is None else face_regions
+    params.pop("face_regions", None)
+    first = dict(shot(1, 0.0, TID, params, camera=params.pop("camera")))
+    p = _make_lab_regions(tmp_path, [first], card["regions"], image=np.full((card["height"], card["width"], 3), 90, np.uint8),
+                          name="fortune_teller", end=9.1)
+    doc = p.storyboard()
+    doc["shots"][0]["params"].update({"region": region, "face_regions": faces})
+    p.use_draft(doc)
+    return p
+
+
+def test_fortune_teller_card_keeps_its_three_lines_with_whole_figures_in_the_face_list(tmp_path):
+    p = _fortune_teller_card(tmp_path)
+    brand = renderer(p, 5.0)
+    assert brand.unfitted_text == []
+    assert brand.name_cut is not None and brand.title_layer is not None and brand.sub_layer is not None
+    assert p.identity_text_warnings(p.storyboard()) == []
+
+
+def test_head_boxes_leave_out_figures_and_groups_that_hold_a_head():
+    import json
+    from pathlib import Path
+    from bti.engine.viewchecks import head_boxes, region_point_box
+
+    card = json.loads((Path(__file__).parent / "fixtures/brief1/fortune_teller_card.json").read_text(encoding="utf-8"))
+    boxes = {name: region_point_box(card["regions"][name]) for name in card["params"]["face_regions"]}
+    # BEAUTY_FIGURE misses BEAUTY_HEAD by 2 px at the top: still held. BEAUTY_HEAD and BEAUTY_CHIN overlap but are of one size: both stay.
+    assert list(head_boxes(boxes)) == ["YOUTH_HEAD", "BEAUTY_HEAD", "BEAUTY_CHIN", "OLDWOMAN_HEAD", "GIRLS_LEFT_HEADS"]
+    # a tall face-named box with no head inside keeps only its top third when other heads give a measure
+    tall = head_boxes({"A": (0, 0, 100, 100), "B": (300, 0, 400, 110), "FIGURE": (600, 0, 800, 900)})
+    assert tall["FIGURE"] == (600, 0, 800, 300) and tall["A"] == (0, 0, 100, 100)
+    assert head_boxes({"ONLY": (0, 0, 10, 900)}) == {"ONLY": (0, 0, 10, 900)}
+
+
+def test_channel_name_is_drawn_even_when_faces_cover_the_whole_picture(tmp_path):
+    params = {"variant": "B", "face_regions": [], "title": "A Title", "subtitle": "Sub, 1600"}
+    p = _make_lab_regions(tmp_path, [shot(1, 0.0, TID, params)], {"FACE": {"x": 960, "y": 540, "rx": 960, "ry": 540}},
+                          image=np.zeros((H, W, 3), np.uint8), name="all_face", end=9.1)
+    doc = p.storyboard()
+    doc["shots"][0]["params"]["face_regions"] = ["FACE"]
+    p.use_draft(doc)
+    brand = renderer(p, 6.8)
+    assert brand.name_cut is not None and "text" not in brand.unfitted_text
+    issues = p.identity_text_issues(doc)
+    assert {i["args"]["field"] for i in issues} == {"title", "subtitle"}
+    assert all(i["level"] == "warn" and i["code"] == "identity_text_does_not_fit" and i["shot"] == "s1" for i in issues)
+
+
+def test_least_cover_offset_prefers_the_place_with_least_face_and_then_the_nearest():
+    from bti.engine.techniques.identity import _brand_least_cover_offset
+
+    line = [(800, 500, 1100, 580)]
+    assert _brand_least_cover_offset(line, [(0, 0, 1920, 1080)], 1080) == 0
+    # a face over the middle: the nearest move that clears it wins
+    assert _brand_least_cover_offset(line, [(700, 400, 1200, 700)], 1080) == -180

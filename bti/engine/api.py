@@ -157,6 +157,28 @@ class Project:
                                      "technique": renderer.tid, "field": field, **location})
         return warnings
 
+    def identity_text_issues(self, storyboard: dict | None = None) -> list[dict]:
+        """`identity_text_warnings` as storyboard issues (level `warn`), so a gate reads them before the export (BRIEF-1 C.3).
+
+        A line that could not be placed is a defect the owner would see: the channel card of The Fortune Teller dropped its
+        channel name and both title lines, and only the export log said so. Never raises: an issue list must always come back.
+        """
+        sb = storyboard if storyboard is not None else self.storyboard()
+        try:
+            warnings = self.identity_text_warnings(sb)
+        except Exception:                   # noqa: BLE001 (a layout that cannot be computed is the export's to report)
+            return []
+        index = {shot.get("id"): i for i, shot in enumerate(sb.get("shots") or []) if isinstance(shot, dict)}
+        issues = []
+        for w in warnings:
+            where = w.get("overlay") or w["shot"]
+            issues.append({"level": "warn", "code": "identity_text_does_not_fit",
+                           "path": "shots[%d].params.%s" % (index.get(w["shot"], -1), w["field"]),
+                           "shot": w["shot"], "args": dict(w),
+                           "message": "%s: the %s line of %s finds no place on the picture and would not be drawn"
+                                      % (where, "channel name" if w["field"] == "text" else w["field"], w["technique"])})
+        return issues
+
     def _bundle_for(self, sb) -> R.StyleBundle:
         style = sb.get("style", "gae") if isinstance(sb, dict) else "gae"
         return R.load_bundle(style)

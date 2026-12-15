@@ -2012,6 +2012,46 @@ def region_point_box(reg: dict | None) -> tuple[float, float, float, float] | No
     return None
 
 
+FACE_HELD_SHARE = 0.85   # a face box counts as held by a bigger one when this much of its area lies inside it
+FACE_HOLDER_RATIO = 2.0  # ... and the bigger one is at least this many times its area (a head beside its own face is not a holder)
+FACE_TALL_RATIO = 2.0    # a lone face box this many times taller than the median of the others is a figure: keep its top third
+
+
+def head_boxes(boxes: dict) -> dict:
+    """The boxes of face-named regions that are heads, for keeping text clear of faces (BRIEF-1 C.3).
+
+    A region named for a face can also be a whole figure ("the whole figure of the pale beauty, her face and her hands")
+    or a group of heads, and such a box covers half the screen. The measure is containment, not size: a box that holds
+    another face box (FACE_HELD_SHARE of the inner area inside it, and at least FACE_HOLDER_RATIO times its area) is a
+    figure or a group, so it is left out; the heads it holds stay. Containment does not depend on the camera zoom, where
+    a size limit on screen would. A box with no head inside it that is FACE_TALL_RATIO times taller than the median of the
+    other kept boxes keeps only its top third, the stand-in for a head the sweep already uses for its subject region.
+    Boxes are `(x0, y0, x1, y1)` in picture pixels; the answer keeps the given keys and order.
+    """
+    def area(b):
+        return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+    def holds(outer, inner):
+        ix = max(0.0, min(outer[2], inner[2]) - max(outer[0], inner[0]))
+        iy = max(0.0, min(outer[3], inner[3]) - max(outer[1], inner[1]))
+        a = area(inner)
+        return a > 0 and ix * iy >= FACE_HELD_SHARE * a and area(outer) >= FACE_HOLDER_RATIO * a
+
+    valid = {k: b for k, b in boxes.items() if b is not None}
+    kept = {k: b for k, b in valid.items()
+            if not any(other != k and holds(b, ob) for other, ob in valid.items())}
+    out = {}
+    for k, b in kept.items():
+        others = sorted(ob[3] - ob[1] for other, ob in kept.items() if other != k)
+        if len(others) >= 2:
+            mid = len(others) // 2
+            median = others[mid] if len(others) % 2 else (others[mid - 1] + others[mid]) / 2.0
+            if median > 0 and b[3] - b[1] > FACE_TALL_RATIO * median:
+                b = (b[0], b[1], b[2], b[1] + (b[3] - b[1]) / 3.0)
+        out[k] = b
+    return out
+
+
 def sharp_limit(w: float, h: float, sharp_zoom: float | None = None) -> float:
     """Maximum zoom allowed for a w x h stored picture (`SHARP_ZOOM`, or `SMALL_PICTURE_MAX_ZOOM` when < 1000 px long side)."""
     sharp = SHARP_ZOOM if sharp_zoom is None else float(sharp_zoom)

@@ -631,7 +631,7 @@ def autorun_tables() -> str:
                                                                                    if checks.SHARE_OF.get(c) == "outside" else "lines ")) if c in share else "") for c in stops]
         rows.append("| `%s` | %s | %s | %s |" % (gate, ", ".join(names), "; ".join("%s: %s" % (c, w[0]) for c, w in stops.items()).replace("|", "\\|"),
                                               ", ".join("`%s`" % c for c in sorted(checks.TOLERATED[gate])) or "none"))
-    rows += ["", "For `visual` projects the storyboard gate uses the scorecard's hard lines: marks on people, oversized marks, short shots, borrowed pictures under three seconds and repeated names in strip subtitles. Other scorecard results are logged. Missing wanted pictures do not stop the picks gate and are counted in the log. The table above describes the legacy path."]
+    rows += ["", "For `visual` projects the storyboard gate uses the scorecard's hard lines: marks on people, oversized marks, short shots, borrowed pictures under three seconds, repeated names in strip subtitles and a line of a title card that finds no place (`identity_text_does_not_fit`). Other scorecard results are logged. Missing wanted pictures do not stop the picks gate and are counted in the log. The table above describes the legacy path."]
     return "\n".join(rows)
 
 

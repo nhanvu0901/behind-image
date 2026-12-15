@@ -667,6 +667,16 @@ def _metric_unfilled_identity(c: VC._Ctx, tgt: dict) -> dict:
     }
 
 
+def _metric_identity_text(project_dir: Path, sb: dict) -> dict:
+    """Lines of a channel or title card that find no place on the picture and are not drawn (BRIEF-1 C.3). Target 0."""
+    try:
+        from bti.engine.api import open_project
+        items = open_project(project_dir).identity_text_warnings(sb)
+    except Exception:                       # noqa: BLE001 (no engine project here: the measure is not available)
+        return {"key": "identity_text_dropped", "value": None, "target": 0, "ok": None, "items": []}
+    return {"key": "identity_text_dropped", "value": len(items), "target": 0, "ok": not items, "items": items}
+
+
 def _metric_loudness(audio: dict | None, tgt: dict) -> dict:
     target = float(tgt["loudness_target_lufs"])
     tol = float(tgt["loudness_tolerance_lu"])
@@ -768,6 +778,7 @@ def compute_metrics(
         _metric_repeated_regions(ctx, main, visual, tgt, timing_beats=timing_beats or None),
         _metric_subject_not_shown(ctx, picks, visual, timing, tgt),
         _metric_unfilled_identity(ctx, tgt),
+        _metric_identity_text(pdir, sb),
         _metric_loudness(audio, tgt),
         _metric_pause_vs_speech(audio, tgt),
     ]

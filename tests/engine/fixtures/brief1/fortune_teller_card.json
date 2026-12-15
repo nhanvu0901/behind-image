@@ -1,0 +1,211 @@
+{
+ "note": "BRIEF-1 C.3: the channel card shot of The Fortune Teller (georges_tour_016) and the regions of its face list; with them the card dropped all three lines.",
+ "params": {
+  "camera": [
+   {
+    "at": {
+     "rel": 0.0
+    },
+    "cx": 960.0,
+    "cy": 794.0,
+    "zoom": 0.6495,
+    "ease": "inout_sine"
+   },
+   {
+    "at": {
+     "rel": 1.0
+    },
+    "cx": 960.0,
+    "cy": 794.0,
+    "zoom": 0.66898,
+    "ease": "linear"
+   }
+  ],
+  "shadow": true,
+  "variant": "B",
+  "region": "YOUTH_BEAUTY",
+  "face_regions": [
+   "YOUTH_HEAD",
+   "YOUTH_BUST",
+   "YOUTH_OLDWOMAN_HEADS",
+   "BEAUTY_HEAD",
+   "BEAUTY_CHIN",
+   "BEAUTY_FIGURE",
+   "OLDWOMAN_UPPER",
+   "OLDWOMAN_HEAD",
+   "GIRLS_LEFT_HEADS"
+  ],
+  "text": "RAKING LIGHT",
+  "title": "The Fortune Teller",
+  "subtitle": "Georges de La Tour, 1630",
+  "nominal_s": 9.1,
+  "floor": 0.1,
+  "wake": 0.19,
+  "relief": 1.0,
+  "direction": "left_to_right",
+  "band_width_pct": 18,
+  "feather": 0.45,
+  "angle_deg": 12,
+  "warm": 0.16,
+  "spot_scale": 1.0,
+  "cap_pct": 7.5,
+  "tracking_pct": 25,
+  "title_cap_pct": 4.4,
+  "sub_cap_pct": 2.1,
+  "sub_tracking_pct": 14
+ },
+ "width": 1920,
+ "height": 1588,
+ "regions": {
+  "YOUTH_HEAD": {
+   "x": 746,
+   "y": 290,
+   "rx": 189,
+   "ry": 178,
+   "label": "head of the young man with brown curls and black cap",
+   "tight": true,
+   "thing": "the young man's head in black cap",
+   "rough": [
+    538,
+    96,
+    902,
+    508
+   ]
+  },
+  "YOUTH_BUST": {
+   "x": 683,
+   "y": 506,
+   "rx": 387,
+   "ry": 396,
+   "label": "the young man from head to sash: face, collar and leather jacket",
+   "tight": true,
+   "thing": "the young man from head to sash",
+   "rough": [
+    384,
+    80,
+    1036,
+    794
+   ]
+  },
+  "YOUTH_OLDWOMAN_HEADS": {
+   "x": 1152,
+   "y": 373,
+   "rx": 599,
+   "ry": 264,
+   "label": "the heads of the young man, the pale beauty and the old woman: his gaze turned\u2026",
+   "tight": true,
+   "thing": "three heads turned toward the old woman",
+   "rough": [
+    518,
+    79,
+    1786,
+    715
+   ]
+  },
+  "BEAUTY_HEAD": {
+   "x": 1166,
+   "y": 368,
+   "rx": 148,
+   "ry": 168,
+   "label": "head of the pale beauty in a white scarf",
+   "tight": true,
+   "thing": "the pale beauty's scarfed head",
+   "rough": [
+    979,
+    206,
+    1325,
+    588
+   ]
+  },
+  "BEAUTY_CHIN": {
+   "x": 1164,
+   "y": 407,
+   "rx": 147,
+   "ry": 137,
+   "label": "the pale beauty's face and the scarf knotted under her chin",
+   "tight": true,
+   "thing": "the pale beauty's face with knotted scarf",
+   "rough": [
+    1018,
+    317,
+    1306,
+    635
+   ]
+  },
+  "BEAUTY_FIGURE": {
+   "x": 1198,
+   "y": 888,
+   "rx": 240,
+   "ry": 686,
+   "label": "the whole figure of the pale beauty, her face and her hands cutting the medal",
+   "tight": true,
+   "thing": "the whole figure of the pale beauty",
+   "rough": [
+    921,
+    190,
+    1459,
+    1588
+   ]
+  },
+  "OLDWOMAN_UPPER": {
+   "x": 1485,
+   "y": 672,
+   "rx": 393,
+   "ry": 432,
+   "label": "the old woman from head to waist, with her hand holding the coin",
+   "tight": true,
+   "thing": "the old woman's upper body",
+   "rough": [
+    1037,
+    191,
+    1881,
+    985
+   ]
+  },
+  "OLDWOMAN_HEAD": {
+   "x": 1566,
+   "y": 427,
+   "rx": 184,
+   "ry": 186,
+   "label": "head of the old woman in a white turban",
+   "tight": true,
+   "thing": "the old woman's turbaned head",
+   "rough": [
+    1344,
+    223,
+    1766,
+    667
+   ]
+  },
+  "GIRLS_LEFT_HEADS": {
+   "x": 218,
+   "y": 332,
+   "rx": 218,
+   "ry": 206,
+   "label": "heads of the two girls on the left: one in an orange cap, one with loose black\u2026",
+   "tight": true,
+   "thing": "heads of the two girls on the left",
+   "rough": [
+    0,
+    95,
+    500,
+    667
+   ]
+  },
+  "YOUTH_BEAUTY": {
+   "x": 818,
+   "y": 845,
+   "rx": 616,
+   "ry": 732,
+   "label": "the young man and the pale beauty side by side, their rich costumes",
+   "tight": true,
+   "thing": "the young man beside the pale beauty",
+   "rough": [
+    192,
+    80,
+    1460,
+    1588
+   ]
+  }
+ }
+}

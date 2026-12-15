@@ -732,17 +732,20 @@ class _Applier:
         return None
 
     def brand_faces(self, main_key, visual):
-        from bti.engine.viewchecks import region_point_box
+        from bti.engine.viewchecks import head_boxes, region_point_box
 
         regions = self.image_asset(main_key).get("regions") or {}
         boxes = {name: region_point_box(region) for name, region in regions.items()}
         people = [boxes.get(depiction.get("region")) for member in visual.get("cast", [])
                   if member.get("kind") == "person" for depiction in member.get("shown_by", [])]
         faces = {"head", "face", "heads", "faces"}
-        return [name for name, box in boxes.items() if box
-                and faces.intersection(re.split(r"[\W_]+", (name + " " + str(regions[name].get("label", ""))).casefold()))
-                and any(person and person[0] <= box[0] <= box[2] <= person[2]
-                        and person[1] <= box[1] <= box[3] <= person[3] for person in people)]
+        named = {name: box for name, box in boxes.items() if box
+                 and faces.intersection(re.split(r"[\W_]+", (name + " " + str(regions[name].get("label", ""))).casefold()))
+                 and any(person and person[0] <= box[0] <= box[2] <= person[2]
+                         and person[1] <= box[1] <= box[3] <= person[3] for person in people)}
+        # A face-named region that holds another one is a figure or a group of heads, not a face (BRIEF-1 C.3).
+        heads = head_boxes(named)
+        return [name for name in named if name in heads]
 
     def picks_data(self) -> dict | None:
         """Load picks once from `meta["picks"]` or `project_dir/picks.json`, if present."""

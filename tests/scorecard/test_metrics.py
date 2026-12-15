@@ -159,7 +159,7 @@ def test_compute_metrics_legacy_storyboard_all_twelve_metrics(tmp_path: Path):
     )
     assert sc["schema"] == "bti.scorecard/1"
     m = _metric_map(sc)
-    assert len(m) == 15
+    assert len(m) == 16   # BRIEF-1 C.3 adds identity_text_dropped
     assert {"camera_turn_backs", "camera_repeated_views"} <= set(m)
 
     # s02 full tall painting (12 s, cov ~0.21 < 0.6) -> 12/60 = 0.2 > 0.06
@@ -203,6 +203,10 @@ def test_compute_metrics_legacy_storyboard_all_twelve_metrics(tmp_path: Path):
     # unfilled_identity: s01 covs=[0.6, 0.6] < 0.95
     assert m["unfilled_identity"]["ok"] is False
     assert m["unfilled_identity"]["value"] == 1
+
+    # identity_text_dropped (BRIEF-1 C.3): measured from the engine's layout, every card line placed here
+    assert m["identity_text_dropped"]["key"] == "identity_text_dropped" and m["identity_text_dropped"]["target"] == 0
+    assert m["identity_text_dropped"]["ok"] is True and m["identity_text_dropped"]["value"] == 0
 
     # audio metrics evaluated
     assert m["loudness"]["ok"] is True

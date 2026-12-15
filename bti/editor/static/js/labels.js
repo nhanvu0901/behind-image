@@ -1093,6 +1093,8 @@ export const CODE_PICTIME = {
   outside_picture_dropped: 'Dòng phải bỏ bớt hình ngoài tranh vì không đủ thời lượng',
 };
 Object.assign(CODE, CODE_PICTIME);
+// BRIEF-1 C.3: a line of a title card that finds no place on the picture
+CODE.identity_text_does_not_fit = 'Có dòng chữ trên thẻ tên kênh hoặc thẻ tiêu đề không có chỗ nên sẽ không hiện';
 // worker musicstep: optional music in the export step.
 export const MUSIC_LABELS = {
   title: 'Nhạc', empty: 'Chưa chọn nhạc.', choose: 'Chọn nhạc lại', clear: 'Bỏ nhạc',

@@ -1081,6 +1081,25 @@ def _brand_text_offset(lines, boxes, height):
     return None
 
 
+def _brand_least_cover_offset(lines, boxes, height):
+    """The move that leaves the least face area under the lines, the nearest one on a tie (the channel name is never dropped)."""
+    if not lines:
+        return 0
+    lo = math.ceil(0.05 * height - min(r[1] for r in lines))
+    hi = math.floor(0.95 * height - max(r[3] for r in lines))
+    if hi < lo:
+        return 0
+
+    def covered(shift):
+        total = 0.0
+        for x0, y0, x1, y1 in lines:
+            for bx0, by0, bx1, by1 in boxes:
+                total += max(0.0, min(x1, bx1) - max(x0, bx0)) * max(0.0, min(y1 + shift, by1) - max(y0 + shift, by0))
+        return total
+
+    return min(range(lo, hi + 1), key=lambda shift: (covered(shift), abs(shift)))
+
+
 def _brand_ink_bounds(layer):
     if layer is None:
         return None
@@ -1166,11 +1185,12 @@ class BrandRakingSweep(_IdBase):
         return sx, sy, srx, sry
 
     def _text_exclusions(self, start, end):
-        from bti.engine.viewchecks import region_point_box
+        from bti.engine.viewchecks import head_boxes, region_point_box
 
         asset = self.ctx.asset(self.key) or {}
         regions = asset.get("regions") or {}
-        boxes = [region_point_box(regions.get(name)) for name in self.p["face_regions"]]
+        # Stored storyboards may still list whole figures as faces: keep heads only (BRIEF-1 C.3).
+        boxes = list(head_boxes({name: region_point_box(regions.get(name)) for name in self.p["face_regions"]}).values())
         x, y, rx, ry = self._resolve_region(start.img)
         boxes.append((x - rx, y - ry, x + rx, y - ry / 3.0))
         exclusions = []
@@ -1261,8 +1281,9 @@ class BrandRakingSweep(_IdBase):
                 if name_bounds is not None:
                     shift = _brand_text_offset([name_bounds], boxes, ctx.h)
                     if shift is None:
-                        name_cut = None
-                    elif shift:
+                        # No clear place: the channel name still shows where it covers the least of the faces (BRIEF-1 C.3).
+                        shift = _brand_least_cover_offset([name_bounds], boxes, ctx.h)
+                    if shift:
                         name_offset = 100.0 * shift / ctx.h
                         name_cut = name_layer(name_offset)
                 if (name_bounds := _brand_ink_bounds(name_cut)) is not None:
