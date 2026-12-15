@@ -859,3 +859,12 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - Not good: the same picture of Christopher Wright is used three times (6:37, 7:19, 8:31). Wants: a different image of him.
 - Not good: "I don't understand the narration of the fortune teller."
 - Causes: `~/Desktop/prompt/errors-2026-12-14.md` (gathered, no fix yet).
+
+## The Fortune Teller v2 (project fortune-teller-v2, 2026-12-15)
+
+- What went in: code `23fc79c` (brief 1: the case layout, channel card, returning pictures; the caption fix). Script Opus 5.5 Medium, automatic run, all gates `agent:auto` except the outline (approved by the watching agent: a disputed fact without its conflict). One sentence fixed by hand at the narration gate ("French critics" to "the French press").
+- Narration against v1: years as numbers 18 to 7, steps back in time 6 to 1, named people 9 to 4; both answers in the ground; no swear word; "Roma".
+- Video: 9:06, `Claude Render/tour-the-fortune-teller/tour-the-fortune-teller-v2.mp4`; the channel card shows its lines; no picture of Christopher Wright at all, his 1974 book once.
+- Faults seen on stills by the agent: the Virgin and Child (about 7:25) has no carpet and contradicts the line; about 3:55 to 5:20 and 6:20 to 7:05 only the painting, mostly one view that cuts the heads; the close stands dimmed with the labels Coin, Scarf, Shawl for about 40 s; the clip caption "Paint making".
+- Title candidates: "Did These Painted Thieves Fool a Museum?", "An Old Woman's Trick, or a Forger's?", "He Called It Real, Then a Fake".
+- Owner comments: none yet.
