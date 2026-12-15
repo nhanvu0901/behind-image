@@ -13,6 +13,7 @@ METRIC_LABEL: dict[str, str] = {
     "marks_on_person": "Dấu chỉ đặt lên người",
     "name_strips": "Nhãn tên trên màn hình",
     "borrowed_pictures": "Hình mượn ngoài tranh",
+    "borrowed_picture_returns": "Hình mượn xuất hiện từ ba lượt",
     "short_shots": "Cảnh thường ngắn dưới 2,5 giây",
     "repeated_regions": "Vùng tranh lặp lại nhiều nhất",
     "camera_turn_backs": "Cảnh máy quay đổi hướng",
@@ -223,6 +224,14 @@ def scorecard_md(sc: dict, title: str = "") -> str:
                 for it in under:
                     L.append("- Cảnh `%s` (%s): chỉ dài %s giây (dưới 3 giây)" % (it.get("shot"), words.clock(it.get("time")), words.num(it.get("duration"), 2)))
                 L.append("")
+            continue
+        if key == "borrowed_picture_returns" and items:
+            has_details = True
+            L.extend(["### " + METRIC_LABEL[key], ""])
+            for it in items:
+                times = ", ".join(words.clock(t) for t in it["times"])
+                L.append(f"- `{it['asset']}` hiện {it['count']} lượt ({times}). {it['message']}")
+            L.append("")
             continue
         if key == "pointers_asked_vs_drawn" and items:
             has_details = True

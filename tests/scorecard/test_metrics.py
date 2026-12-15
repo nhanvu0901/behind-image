@@ -159,7 +159,7 @@ def test_compute_metrics_legacy_storyboard_all_twelve_metrics(tmp_path: Path):
     )
     assert sc["schema"] == "bti.scorecard/1"
     m = _metric_map(sc)
-    assert len(m) == 15
+    assert len(m) == 17   # Includes identity text and borrowed picture returns.
     assert {"camera_turn_backs", "camera_repeated_views"} <= set(m)
 
     # s02 full tall painting (12 s, cov ~0.21 < 0.6) -> 12/60 = 0.2 > 0.06
@@ -203,6 +203,10 @@ def test_compute_metrics_legacy_storyboard_all_twelve_metrics(tmp_path: Path):
     # unfilled_identity: s01 covs=[0.6, 0.6] < 0.95
     assert m["unfilled_identity"]["ok"] is False
     assert m["unfilled_identity"]["value"] == 1
+
+    # identity_text_dropped (BRIEF-1 C.3): measured from the engine's layout, every card line placed here
+    assert m["identity_text_dropped"]["key"] == "identity_text_dropped" and m["identity_text_dropped"]["target"] == 0
+    assert m["identity_text_dropped"]["ok"] is True and m["identity_text_dropped"]["value"] == 0
 
     # audio metrics evaluated
     assert m["loudness"]["ok"] is True
@@ -394,3 +398,20 @@ def test_thing_card_requires_a_later_chapter_mention(tmp_path):
     assert metric()['value']['on_thing'] == 0
     timing['words'][1]['w'] = 'bench'
     assert metric()['value']['on_thing'] == 1
+
+
+def test_borrowed_picture_returns_counts_consecutive_shots_once(tmp_path):
+    photo = {"asset": "photo"}
+    main = {"asset": "main"}
+    slots = [{"image": photo}, {"image": photo}, {"image": main},
+             {"left": {"asset": "sketch"}, "right": photo}, {"image": main}, {"image": photo}]
+    shots = [{"id": f"s{i}", "start": {"t": i * 4}, "slots": slot, "params": {},
+              "technique": "LAY-01" if "left" in slot else "CAM-01"} for i, slot in enumerate(slots)]
+    duration = 4 * len(shots)
+    sb = {"assets": {"main": {}, "photo": {}, "sketch": {}}, "shots": shots, "end": {"t": duration}}
+    sc = compute_metrics(tmp_path, sb=sb, timing={"duration": duration}, picks={"main_asset": "main"})
+    metric = _metric_map(sc)["borrowed_picture_returns"]
+    assert metric["value"] == 1 and metric["ok"] is False
+    item, = metric["items"]
+    assert item["asset"] == "photo" and item["count"] == 3
+    assert item["shots"] == ["s0", "s3", "s5"] and item["times"] == [0, 12, 20]

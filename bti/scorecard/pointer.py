@@ -65,10 +65,11 @@ def pointer_metrics(sb, visual, timing, picks):
                 starts = plan_label_times(labels, at, stop - at, params.get("fade_s", 0.3),
                                           params.get("leave_s", 0.5), spoken_timing=params.get("spoken_timing", False))
                 marks.extend({"shot": shot.get("id"), "region": label["ref"], "time": at + rel,
-                              "end": stop, "overlay": ov, "used": False}
+                              "end": stop, "overlay": ov, "used": False, "span": (left, right), "moment": shot.get("moment")}
                              for label, rel in zip(labels, starts) if isinstance(label.get("ref"), str) and label["ref"] in requested_regions)
                 continue
-            marks.append({"shot": shot.get("id"), "region": (ov.get("params") or {}).get("at"), "time": at, "overlay": ov, "used": False})
+            marks.append({"shot": shot.get("id"), "region": (ov.get("params") or {}).get("at"), "time": at, "overlay": ov, "used": False,
+                          "span": (left, right), "moment": shot.get("moment")})
     # A manually positioned ring can still be audited against the script's
     # nearest request at that word, including an offset circle centre.
     for mark in marks:
@@ -123,13 +124,31 @@ def pointer_metrics(sb, visual, timing, picks):
     drawn = 0
     shown_by_camera = 0
     notes = sb.get("compose_notes") or []
-    for req in requests:
+    # BRIEF-1 C.5: a request pairs only with a mark of its own moment, or of the shot whose time span holds the spoken word. Pairing a
+    # request with a mark of the same region anywhere in the video called a mark drawn five minutes later "off the word" (Eligius v2,
+    # m39 COIN_STACK at 256.4 s took the mark of s_m74 at 545.7 s). The nearest pairs are taken first, so two requests on one region
+    # in one moment cannot swap their marks.
+    def mark_belongs(mark, req):
+        if mark["region"] != req["region"]:
+            return False
+        if mark.get("moment") is not None and mark.get("moment") == req["moment"]:
+            return True
+        span = mark.get("span")
+        return span is not None and span[0] - 1e-6 <= req["time"] < span[1]
+
+    pairs = sorted(((abs(m["time"] - req["time"]), ri, mi) for ri, req in enumerate(requests) for mi, m in enumerate(marks)
+                    if mark_belongs(m, req)), key=lambda x: x[0])
+    paired: dict[int, dict] = {}
+    for _, ri, mi in pairs:
+        if ri in paired or marks[mi]["used"]:
+            continue
+        marks[mi]["used"] = True
+        paired[ri] = marks[mi]
+    for ri, req in enumerate(requests):
         rule = req["rule"]
         req = {key: value for key, value in req.items() if key != "rule"}
-        options = [m for m in marks if not m["used"] and m["region"] == req["region"]]
-        if options:
-            m = min(options, key=lambda x: abs(x["time"] - req["time"]))
-            m["used"] = True
+        m = paired.get(ri)
+        if m is not None:
             drawn += 1
             if abs(m["time"] - req["time"]) > tolerance + 1e-6:
                 off.append({**req, "shot": m["shot"], "drawn_time": m["time"], "message": "Dấu chỉ lệch quá 0,8 giây so với từ được đọc."})

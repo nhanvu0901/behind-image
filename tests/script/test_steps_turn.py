@@ -128,3 +128,44 @@ def test_named_research_is_a_report_and_source_author_guard_still_applies():
     assert any(row["code"] == "source_author_named" for row in validate_narration(narration, outline, brief=brief))
     beat.facts = []
     assert any(row["code"] == "softener_stack" for row in validate_narration(narration, outline))
+
+
+def test_case_allows_both_answers_and_background_in_history_chapters():
+    outline, narration = _story()
+    ground = outline.chapter("c02")
+    ground.facts.append("f03")
+    narration.chapter(ground.id).beats[0].facts.append("f03")
+    background = [outline.facts[i] for i in (1, 3)]
+    for fact in background:
+        fact.does = "background"
+    outline.chapter("c03").word_budget = 180
+    narration.chapter("c03").beats[0].text = words(250)
+    narration.chapter("c05").beats[0].text = words(80)
+    case = {"kind": "case"}
+    reading = {"kind": "reading"}
+    outline.kind = "case"  # The model's optional label cannot change the project's behavior.
+    checks = TURN_CODES | {"off_line_share", "chapter_no_step"}
+    assert checks <= {i["code"] for i in validate_outline(outline, reading)}
+    assert not checks & {i["code"] for i in validate_outline(outline, case)}
+    assert TURN_CODES | {"off_line_over"} <= {i["code"] for i in validate_narration(narration, outline, brief=reading)}
+    assert not (TURN_CODES | {"off_line_over"}) & {i["code"] for i in validate_narration(narration, outline, brief=case)}
+    outline.chapters[0].word_budget = 91
+    assert all("cold_open_budget" in {i["code"] for i in validate_outline(outline, b)} for b in (case, reading))
+    for fact in background:
+        fact.does = "aside"
+    assert "off_line_share" in {i["code"] for i in validate_outline(outline, case)}
+
+
+def test_case_source_author_exception_is_for_named_people_in_the_outline():
+    outline, narration = _story()
+    narration.chapter("c04").beats[0].text = "Ada Reed inspected the canvas. The dealer spoke to Iris Wyatt."
+    brief = {"kind": "case", "sources": [{"author": "Ada Reed", "paragraphs": [], "included": False}, {"author": "Iris Wyatt", "paragraphs": [], "included": False}]}
+    def names(settings):
+        return [name for issue in validate_narration(narration, outline, brief=settings)
+                if issue["code"] == "source_author_named" for name in issue["names"]]
+
+    outline.people = [{"name": "Bert Reed", "job": "dealer"}]
+    assert names(brief) == ["Reed", "Wyatt"]
+    outline.people = [{"name": "Ada Reed", "job": "restorer"}]
+    assert names(brief) == ["Wyatt"]
+    assert names({**brief, "kind": "reading"}) == ["Reed", "Wyatt"]

@@ -160,6 +160,9 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         # --- pictime (2026-11-26): borrowed pictures and MAP-01 must stay on screen at least 3.0 s
         "outside_picture_brief": ("a borrowed picture or map stays on screen for less than 3.0 seconds, so the viewer barely sees it",
                                   "có hình ngoài tranh hoặc bản đồ hiện quá ngắn (dưới 3 giây), người xem chưa kịp nhìn"),
+        # BRIEF-1 C.3 (2026-12-15): The Fortune Teller's channel card dropped the channel name and both title lines and the run exported it; only the export log said so
+        "identity_text_does_not_fit": ("a line of the channel card or of another title card finds no place on the picture and would not be drawn (the channel name, the title or the label line)",
+                                       "có dòng chữ trên thẻ tên kênh hoặc thẻ tiêu đề không có chỗ nên sẽ không hiện"),
         "outside_picture_dropped": ("a narration line with several outside pictures could not hold all of them at 3.0 seconds each, so one picture had to be dropped",
                                     "có dòng nhiều hình ngoài tranh nhưng không đủ thời lượng nên phải bỏ bớt một hình"),
     },
@@ -171,7 +174,7 @@ TOLERATED: dict[str, frozenset[str]] = {
     "outline": frozenset({"fact_unused", "facts_overlap", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "closing_extra_facts", "answer_budget_high", "closing_budget_high",
                           "cold_open_too_many_facts", "cold_open_budget"}),
     "narration": frozenset({
-        "spoken_chars", "beat_too_long", "long_sentence", "no_show", "chapter_off_budget",
+        "spoken_chars", "beat_too_long", "long_sentence", "case_ear_limits", "no_show", "chapter_off_budget",
         "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_word_count",
     }),
     # a flagged picture (size, licence or the like) is not a reason to stop: the owner said copyright is not a blocker, and a picture from the owner's own books always carries
@@ -316,6 +319,10 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
         key = metric.get("key")
         value = metric.get("value")
         items = metric.get("items") or []
+        if key == "borrowed_picture_returns":
+            other.extend({"code": key, "level": "warning", "message": str(item),
+                          "why_vi": "Có hình mượn xuất hiện từ ba lượt."} for item in items)
+            continue
         count = 0
         if key == "marks_on_person" or key == "short_shots":
             selected = items if value else []
@@ -337,6 +344,13 @@ def visual_scorecard(scorecard: dict) -> tuple[list[dict], list[dict]]:
                      "why": labels[key][0], "why_vi": labels[key][1]} for item in selected)
         if not selected and metric.get("ok") is False:
             other.append({"code": key, "level": "warning", "message": str(value)})
+    # BRIEF-1 C.3: a line of a title card that finds no place is never drawn. An older scorecard without the metric says nothing.
+    card = next((m for m in metrics if m.get("key") == "identity_text_dropped"), None)
+    if card is not None:
+        for item in card.get("items") or []:
+            hard.append({"code": "identity_text_does_not_fit", "metric": "identity_text_dropped", "level": "warning",
+                         "message": str(item), "why": STOPS["storyboard"]["identity_text_does_not_fit"][0],
+                         "why_vi": STOPS["storyboard"]["identity_text_does_not_fit"][1]})
     # mapnames: every visual scorecard must prove there is no Vietnamese text.
     text_metric = next((m for m in metrics if m.get("key") == "vietnamese_on_screen"), None)
     if text_metric is None or text_metric.get("ok") is not True or text_metric.get("value") != 0:

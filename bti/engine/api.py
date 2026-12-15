@@ -134,28 +134,53 @@ class Project:
 
     def identity_text_warnings(self, storyboard: dict) -> list[dict]:
         """Run the renderer's identity text layout without drawing any frames."""
+        warnings, _ = self._identity_text_findings(storyboard)
+        return warnings
+
+    def _identity_text_findings(self, storyboard: dict, resolved: dict | None = None) -> tuple[list[dict], list[dict]]:
         base_ids = {"ID-BRAND-04", "ID-MARK-01", "ID-MARK-02"}
         overlay_ids = {"ID-LABEL-01", "ID-OPEN-02"}
         indices = [i for i, shot in enumerate(storyboard["shots"])
                    if shot["technique"] in base_ids or any(o["technique"] in overlay_ids for o in shot.get("overlays") or [])]
         if not indices:
-            return []
+            return [], []
         timing, bundle = self._timing_for(storyboard), self._bundle_for(storyboard)
-        resolved = SB.resolve(storyboard, timing, bundle)
+        if resolved is None:
+            resolved = SB.resolve(storyboard, timing, bundle)
         shots = []
         for i in indices:
             shot = resolved["shots"][i]
             shots.append({**shot, "transition_in": None, "overlays": [
                 o for o in shot.get("overlays") or [] if o["technique"] in overlay_ids]})
         scene = Scene(self.dir, {**resolved, "shots": shots}, timing, bundle)
-        warnings = []
-        for compiled in scene.shots:
+        warnings, failures = [], []
+        for index, compiled in zip(indices, scene.shots):
+            if error := compiled.error:
+                failures.append({"level": "error", "code": "undrawable", "path": f"shots[{index}]",
+                                 "shot": error.shot, "message": error.message,
+                                 "args": {"shot": error.shot, "technique": error.technique,
+                                          "overlay": error.overlay, "asset": error.asset}})
+                continue
             items = [(compiled.base, {})] + [(r, {"overlay": r.ov["id"]}) for _, r in compiled.overlays]
             for renderer, location in items:
                 for field in getattr(renderer, "unfitted_text", ()):
                     warnings.append({"code": "identity_text_does_not_fit", "shot": compiled.shot["id"],
                                      "technique": renderer.tid, "field": field, **location})
-        return warnings
+        return warnings, failures
+
+    def identity_text_issues(self, storyboard: dict | None = None, *, resolved: dict | None = None) -> list[dict]:
+        """Report unfitted card lines and any failed card compilation in the storyboard issue format."""
+        sb = storyboard if storyboard is not None else self.storyboard()
+        warnings, issues = self._identity_text_findings(sb, resolved)
+        index = {shot.get("id"): i for i, shot in enumerate(sb.get("shots") or []) if isinstance(shot, dict)}
+        for w in warnings:
+            where = w.get("overlay") or w["shot"]
+            issues.append({"level": "warn", "code": "identity_text_does_not_fit",
+                           "path": "shots[%d].params.%s" % (index.get(w["shot"], -1), w["field"]),
+                           "shot": w["shot"], "args": dict(w),
+                           "message": "%s: the %s line of %s finds no place on the picture and would not be drawn"
+                                      % (where, "channel name" if w["field"] == "text" else w["field"], w["technique"])})
+        return issues
 
     def _bundle_for(self, sb) -> R.StyleBundle:
         style = sb.get("style", "gae") if isinstance(sb, dict) else "gae"

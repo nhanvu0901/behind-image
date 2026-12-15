@@ -98,6 +98,11 @@ class RunLog:
             s.update(kw)
             self._write()
 
+    def record_narration_measures(self, rev: str | None, counts: dict) -> None:
+        with self.lock:
+            self.rec["narration_measures"] = {"rev": rev, **counts}
+            self._write()
+
     def finish(self, result: dict) -> None:
         with self.lock:
             self.rec.update(ended=now_iso(), outcome=result.get("outcome"), reason=result.get("reason"), sentence=result.get("sentence"), result=result)

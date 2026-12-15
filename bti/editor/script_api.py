@@ -98,7 +98,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         rev = n.rev()
         na = store.narration_approval(n, o)
         written_for = n.source.get("outline_sha1") if isinstance(n.source, dict) else None
-        return {"narration": n.to_dict(), "rev": rev, "issues": issues, "stats": narration_stats(n, o, wps),
+        return {"narration": n.to_dict(), "rev": rev, "issues": issues, "stats": narration_stats(n, o, wps, painter=((brief or {}).get("painting") or {}).get("artist", "")),
                 "approved": na["approved"], "approval_reason": na["reason"],
                 "stale": bool(o is not None and written_for and written_for != o.rev()),
                 "approved_outline_rev": n.approval.get("outline_sha1") if n.approval.get("approved") else None,
@@ -454,7 +454,7 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                            code="no_alt_narration")
         o, brief, wps = store.load_outline(d), brief_for(d), wps_for(d)
         rec = versions_mod.load_record(d) or {}
-        return {"narration": alt.to_dict(), "rev": alt.rev(), "stats": narration_stats(alt, o, wps),
+        return {"narration": alt.to_dict(), "rev": alt.rev(), "stats": narration_stats(alt, o, wps, painter=((brief or {}).get("painting") or {}).get("artist", "")),
                 "issues": validate.validate_narration(alt, o, wps=wps, brief=brief, project_dir=d, card=card_for(d, brief)),
                 "written": {"first": "second", "second": "first"}.get(rec.get("picked")), "versions": versions_mod.summary(d), "judge": rec or None}
 

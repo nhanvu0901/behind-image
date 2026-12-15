@@ -404,7 +404,11 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     capture_review_baseline(pdir, visual=before)
     writer = write.Writer(pdir, 'agent:' + model, redo=True)
     resolved = {}
+    duplicates = job.duplicate_choices(view, choices, found)
     for wid, choice in choices.items():
+        if wid in duplicates:
+            ctx.log(f'{wid}: Hình đã được chọn cho {duplicates[wid]}, cần hình khác cho cùng chủ thể.')
+            continue
         if choice['pick'] is None:
             continue
         cand = next(c for c in found['wants'][wid]['candidates'] if c['n'] == choice['pick'])

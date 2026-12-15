@@ -1,6 +1,6 @@
 // Step 1 of an existing project: the dossier of the chosen painting and the sources included (the brief the script step uses).
 import { api } from '../api.js';
-import { h } from '../util.js';
+import { errorToast, h } from '../util.js';
 import { LOW_TRUST, NO_NORMAL_SOURCE, trustOf } from '../labels.js';
 import { restoredTag } from '../trust.js';
 import { nextOpenable } from '../stepper.js';
@@ -11,7 +11,34 @@ export async function mount(host, { shell, scope, pipeline }) {
   const root = h('div', { class: 'artv' });
   host.append(root);
   root.append(h('div', { class: 'muted', text: 'Đang tải hồ sơ...' }));
-  const b = await api.get(`/api/projects/${encodeURIComponent(pid)}/brief`);
+  const base = `/api/projects/${encodeURIComponent(pid)}`;
+  const kindPath = `${base}/kind-setting`;
+  const [b, savedKind] = await Promise.all([api.get(`${base}/brief`), api.mode === 'real' ? api.get(kindPath) : null]);
+  let kind = savedKind;
+  const kindSelect = h('select', null, Object.entries(kind?.options || {}).map(([value, text]) => h('option', { value, text })));
+  const kindSource = h('span', { class: 'sub' });
+  const sourceLabels = { library: 'Theo phân loại thư viện', owner: 'Do bạn chọn', default: 'Kiểu kể mặc định' };
+  const syncKind = () => {
+    kindSelect.value = kind.value;
+    kindSource.textContent = sourceLabels[kind.source];
+  };
+  if (kind) {
+    syncKind();
+    kindSelect.addEventListener('change', async () => {
+      kindSelect.disabled = true;
+      try {
+        kind = await api.put(kindPath, { kind: kindSelect.value, base_rev: kind.rev });
+      } catch (e) {
+        errorToast(e);
+        if (e.status === 409) {
+          try { kind = await api.get(kindPath); } catch (refreshError) { errorToast(refreshError); }
+        }
+      } finally {
+        syncKind();
+        kindSelect.disabled = false;
+      }
+    });
+  }
   const p = b.painting, next = nextOpenable(pipeline.steps, 'artwork');
   const paraText = (s) => s.paragraphs.map((x) => (x.section && x.n === 1 ? x.section + '\n' : '') + x.text).join('\n\n');
   const src = (s) => {
@@ -39,6 +66,7 @@ export async function mount(host, { shell, scope, pipeline }) {
     b.conflicts.length ? h('div', { class: 'panel' }, h('h4', { text: 'Các nguồn không thống nhất' }),
       b.conflicts.map((c) => h('div', { class: 'conflict', text: `${c.field}: ` + c.values.map((v) => `${v.src || v.work_id} ghi "${v.value}"`).join(' / ') }))) : null,
     b.details.length ? h('div', { class: 'panel' }, h('h4', { text: `Chi tiết có tên (${b.details.length})` }), h('div', { class: 'sub', text: b.details.map((d) => `${d.id} ${d.name}`).join(' · ') })) : null,
+    kind ? h('div', { class: 'panel' }, h('label', null, 'Kiểu kể ', kindSelect), ' ', kindSource) : null,
     h('div', { class: 'panel' }, h('h4', { text: `Nguồn (${b.sources.length})` }), b.sources.map(src)),
     h('div', { class: 'muted', text: 'Hồ sơ này là bản sao đã chép vào dự án lúc tạo. Chọn sách nào làm nguồn: ở bước Kịch bản, cột Nguồn.' })].filter(Boolean));
   return {};

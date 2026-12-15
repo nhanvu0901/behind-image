@@ -40,8 +40,9 @@ from pathlib import Path
 
 from . import endcard, generate, reader, validate
 from .brief import build_brief
-from .prompting import PromptError, _fill, _read, render_written
+from .prompting import PromptError, _fill, _read, render_written, fill_kind_blocks, outline_kind_lines
 from .runner import Job, JobError
+from .measures import EAR_COUNTS
 from .stats import WPS_DEFAULT, narration_stats
 from .store import (NARRATION_ALT_FILE, NARRATION_ALT_READER_FILE, NARRATION_JUDGE_FILE, NARRATION_READER_FILE, DocumentCorrupt, Narration, Outline,
                     load_narration, load_outline, now_iso, read_object, save_narration, script_dir, script_lock, write_json_atomic)
@@ -133,17 +134,22 @@ def numbers(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, 
             pdir: Path | None = None) -> dict:
     """The numbers the code already computes for one version: words, softeners per 1,000 words, the sentence-length shares (stats.py) and
     the validation issues with level and code (validate.py)."""
-    st = narration_stats(n, outline, wps)
+    settings = brief or {}
+    st = narration_stats(n, outline, wps, painter=(settings.get("painting") or {}).get("artist", ""))
     issues = validate.validate_narration(n, outline, wps=wps, brief=brief, card=card, project_dir=pdir)
     slim = [{k: i[k] for k in ("level", "code", "chapter", "beat") if i.get(k)} for i in issues]
     return {"words": st["words"], "target_words": st["target_words"], "minutes": st["minutes"], "softeners_per_1000": st["softeners_per_1000"],
-            "sentence_profile": st["sentence_profile"], "issues": slim,
+            "sentence_profile": st["sentence_profile"], "ear": {key: st["ear"][key] for key in EAR_COUNTS},
+            "show_ear": settings.get("kind") == "case", "issues": slim,
             "errors": sum(1 for i in issues if i.get("level") == "error"), "warnings": sum(1 for i in issues if i.get("level") == "warning")}
 
 
-def render_outline_for_judge(o: Outline) -> str:
+def render_outline_for_judge(o: Outline, *, case: bool = False) -> str:
     """The outline as the judge gets it: the video's question and the chapters with their purposes."""
-    lines = [f"QUESTION: {o.thesis}", "", "CHAPTERS"]
+    lines = [f"QUESTION: {o.thesis}"]
+    if case and (metadata := outline_kind_lines(o)):
+        lines += ["", *metadata]
+    lines += ["", "CHAPTERS"]
     lines += [f"{c.id} {c.title} ({c.role}, {c.word_budget} words): {c.purpose}" for c in o.chapters]
     return "\n".join(lines)
 
@@ -157,6 +163,8 @@ def render_numbers(num: dict) -> str:
     profile = num.get("sentence_profile") or {}
     lines = [f"words: {num['words']}" + (f" (the outline budgets {num['target_words']})" if num.get("target_words") else ""),
              f"softeners per 1,000 words: {num['softeners_per_1000']}"]
+    if num.get("show_ear"):
+        lines.append("listening counts: " + ", ".join(f"{key.replace('_', ' ')} {num['ear'][key]}" for key in EAR_COUNTS))
     if profile:
         lines.append("sentence lengths: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in profile.items()))
     issues = num.get("issues") or []
@@ -172,7 +180,7 @@ def render_numbers(num: dict) -> str:
     return "\n".join(lines)
 
 
-def judge_prompt(outline: Outline, plain: dict, nums: dict, *, root: Path | None = None) -> dict:
+def judge_prompt(outline: Outline, plain: dict, nums: dict, *, root: Path | None = None, brief: dict | None = None) -> dict:
     """-> {"system", "user"}. `plain` and `nums` are keyed by the judge's labels "A" and "B". The instructions are prompts/narration_judge.md;
     a template may place the material itself ({{OUTLINE}}, {{NARRATION_A}}, {{NARRATION_B}}, {{NUMBERS_A}}, {{NUMBERS_B}}); when it names
     none of them the material follows the instructions. JudgeFailed while the file is missing, empty or still its placeholder."""
@@ -182,7 +190,8 @@ def judge_prompt(outline: Outline, plain: dict, nums: dict, *, root: Path | None
         raise JudgeFailed("the judge's instructions cannot be read (prompts/%s): %s" % (PROMPT_FILE, e)) from e
     if not template or template.lstrip().startswith(PLACEHOLDER):
         raise JudgeFailed("the judge's instructions are not written yet (prompts/%s is still its placeholder)" % PROMPT_FILE)
-    values = {"OUTLINE": render_outline_for_judge(outline), "NARRATION_A": plain["A"], "NARRATION_B": plain["B"],
+    template = fill_kind_blocks(template, brief or {}, root)
+    values = {"OUTLINE": render_outline_for_judge(outline, case=(brief or {}).get("kind") == "case"), "NARRATION_A": plain["A"], "NARRATION_B": plain["B"],
               "NUMBERS_A": render_numbers(nums["A"]), "NUMBERS_B": render_numbers(nums["B"])}
     if any("{{%s}}" % k in template for k in MATERIAL_KEYS):
         user = _fill(template, values)
@@ -210,14 +219,14 @@ def parse_pick(text: str) -> dict:
     return {"pick": pick, "reasons": _strings(data.get("reasons")), "weak_points_of_pick": _strings(data.get("weak_points_of_pick"))}
 
 
-def ask_judge(job: Job, judge: dict | None, outline: Outline, docs: dict, nums: dict, labels: dict, *, root: Path | None = None) -> dict:
+def ask_judge(job: Job, judge: dict | None, outline: Outline, docs: dict, nums: dict, labels: dict, *, root: Path | None = None, brief: dict | None = None) -> dict:
     """One judge call -> `parse_pick`'s answer. `judge` is {"spec": the model's spec or None, "problem": why it cannot run}.
     JudgeFailed for anything that gives no valid pick (a cancelled job stays cancelled)."""
     spec = (judge or {}).get("spec")
     if spec is None:
         raise JudgeFailed((judge or {}).get("problem") or "the judge's agent cannot run on this machine")
     prompt = judge_prompt(outline, {label: render_plain(docs[which]) for label, which in labels.items()},
-                          {label: nums[which] for label, which in labels.items()}, root=root)
+                          {label: nums[which] for label, which in labels.items()}, root=root, brief=brief)
     try:
         text = generate.call_model(spec, prompt["system"], prompt["user"], job)
     except JobError as e:
@@ -247,7 +256,7 @@ def _error_codes(num: dict) -> str:
     return ", ".join(sorted({i["code"] for i in num["issues"] if i["level"] == "error"}))
 
 
-def decide(job: Job, judge: dict | None, outline: Outline, docs: dict, nums: dict, labels: dict, *, root: Path | None = None) -> dict:
+def decide(job: Job, judge: dict | None, outline: Outline, docs: dict, nums: dict, labels: dict, *, root: Path | None = None, brief: dict | None = None) -> dict:
     """Which version wins, by the rules at the top of this module -> {"picked", "picked_by", "reasons", "weak_points_of_pick", "judge", "warnings"}.
     `picked` is in writing order ("first" | "second"); `judge` is the judge's own answer when it was asked ({"pick", "picked", "reasons",
     "weak_points_of_pick"}), {"failed": why} when it gave nothing usable, None when it was not asked."""
@@ -261,7 +270,7 @@ def decide(job: Job, judge: dict | None, outline: Outline, docs: dict, nums: dic
     back = {which: label for label, which in labels.items()}
     warnings: list[dict] = []
     try:
-        answer = ask_judge(job, judge, outline, docs, nums, labels, root=root)
+        answer = ask_judge(job, judge, outline, docs, nums, labels, root=root, brief=brief)
         said = {**answer, "picked": labels[answer["pick"]]}
     except JudgeFailed as e:
         log.warning("narration judge gave no pick for %s (%s)", job.pid, e.why)
@@ -373,7 +382,7 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
     docs = {"first": first, "second": second}
     nums = {which: numbers(doc, outline, wps=wps, brief=brief, card=card, pdir=pdir) for which, doc in docs.items()}
     labels = assign_labels()
-    verdict = decide(job, judge, outline, docs, nums, labels, root=prompt_root)
+    verdict = decide(job, judge, outline, docs, nums, labels, root=prompt_root, brief=brief)
     if job.stopped:
         return
     picked, warnings = verdict["picked"], [*writer_warnings, *verdict["warnings"]]

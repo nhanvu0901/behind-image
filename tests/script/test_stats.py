@@ -60,3 +60,30 @@ def test_legacy_length_is_ignored_in_favor_of_chapter_budgets():
     assert {i["code"] for i in validate.validate_outline(o)} & {"outline_short", "budget_sum"} == {"outline_short"}
     o.chapters[1].word_budget = 25000
     assert not {"outline_short", "budget_sum"} & {i["code"] for i in validate.validate_outline(o)}
+
+
+def test_ear_measures_match_reference_counts_and_only_warn_on_cases():
+    from bti.auto_run.checks import vet
+    from bti.script import validate, versions
+
+    n, o = make_narration((10,), per_chapter=1), make_outline()
+    years = (1593, 1652, 1900, 1942, 1949, 1960, 1630, 1639, 1621, 1613, 1972, 1974, 1984, 1982, 1984, 1954, 1972, 1879)
+    names = "Ada Flint. Bram Stone. Clara Reed. Dalia Brook. Emil Vale. Flora Pike. Greta Holt. Hugh Grey. A keeper named Iona."
+    dates = " ".join(f"The first record says {year}." for year in years)
+    n.chapters[0].beats[0].text = f"The painter was Jules Fox. {names} {dates} The records mention the 1940s and 1,600 visitors."
+    brief = {"kind": "case", "painting": {"artist": "Jules Fox"}}
+    ear = stats.narration_stats(n, o, painter="Jules Fox")["ear"]
+    assert tuple(ear[k] for k in ("years_said", "years_distinct", "steps_back", "people_named")) == (18, 16, 6, 9)
+    num = versions.numbers(n, o, brief=brief)
+    assert num["ear"] == {key: ear[key] for key in versions.EAR_COUNTS}
+    assert "steps back 6" in versions.render_numbers(num)
+    warnings = [i for i in validate.validate_narration(n, o, brief=brief) if i["code"] == "case_ear_limits"]
+    assert len(warnings) == 1
+    assert set(warnings[0]["args"]) == {"years_said", "steps_back", "people_named"}
+    assert vet("narration", warnings)[0] == "ok"
+    assert "case_ear_limits" not in {i["code"] for i in validate.validate_narration(n, o, brief={**brief, "kind": "reading"})}
+
+    years = (1431, 1390, 1441, 1432, 1434, 1934, 1426, 1433)
+    n.chapters[0].beats[0].text = " ".join(f"The ledger says {year}." for year in years)
+    ear = stats.narration_stats(n, o)["ear"]
+    assert (ear["years_said"], ear["years_distinct"], ear["steps_back"]) == (8, 8, 3)

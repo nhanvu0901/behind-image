@@ -98,6 +98,16 @@ def author_names(brief: dict | None) -> dict[str, list[str]]:
     return out
 
 
+def without_story_people(authors: dict[str, list[str]], people: list[str]) -> dict[str, list[str]]:
+    """Keep the source-author check for people outside the affair."""
+    story = [(surname.casefold(), {g.casefold().rstrip(".") for g in given}) for person in people for surname, given in surnames(person)]
+    return {surname: given for surname, given in authors.items()
+            if not any(
+                name == surname.casefold() and (not first or not given or first.intersection(g.casefold().rstrip(".") for g in given))
+                for name, first in story
+            )}
+
+
 def _name_regex(surname: str) -> re.Pattern:
     """The surname as a whole word, with its capital. A double surname is found by its last part too ("Brooke-Hitching", "Brooke Hitching" and
     "Hitching" all contain "Hitching"), because a narrator shortens it."""

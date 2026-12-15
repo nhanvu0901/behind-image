@@ -142,3 +142,19 @@ def test_mark_unneeded_review_finding_is_a_known_stop_with_a_reason():
     assert [row['code'] for row in result['stopping']] == ['review_mark_unneeded']
     assert result['stopping'][0]['why'] != checks.UNKNOWN_WHY[0]
     assert VI.search(result['stopping'][0]['why_vi'])
+
+
+def test_a_card_line_that_finds_no_place_stops_both_storyboard_gates():
+    """BRIEF-1 C.3: The Fortune Teller's channel card lost its three lines and only the export log said so."""
+    v = checks.judge("storyboard", [issue("identity_text_does_not_fit", shot="program_c02_title")])
+    assert [s["code"] for s in v["stopping"]] == ["identity_text_does_not_fit"] and VI.search(v["stopping"][0]["why_vi"])
+    assert "identity_text_does_not_fit" not in checks.TOLERATED["storyboard"]
+    ok = [{"key": k, "ok": True, "value": 0, "items": []} for k in ("vietnamese_on_screen", "marks_on_person", "short_shots",
+                                                                     "pointer_not_enclosing", "pointer_off_word", "pointers_asked_vs_drawn")]
+    ok += [{"key": "biggest_mark", "over_30_count": 0, "items": []}, {"key": "borrowed_pictures", "value": {"under_3s_count": 0}, "items": []},
+           {"key": "name_strips", "value": {"sub_repeats": 0}, "items": []}]
+    assert checks.visual_scorecard({"metrics": ok})[0] == []                       # an older scorecard without the measure says nothing
+    dropped = {"key": "identity_text_dropped", "value": 1, "ok": False,
+               "items": [{"code": "identity_text_does_not_fit", "shot": "program_c02_title", "technique": "ID-BRAND-04", "field": "text"}]}
+    hard, _ = checks.visual_scorecard({"metrics": ok + [dropped]})
+    assert [h["code"] for h in hard] == ["identity_text_does_not_fit"] and VI.search(hard[0]["why_vi"])

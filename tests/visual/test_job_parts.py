@@ -145,3 +145,18 @@ def test_repair_can_set_clear_and_preserve_picture_credit():
     assert updated['assets']['B']['caption_by'] == ''
     assert ops == [{'op': 'set_caption', 'asset': 'B', 'caption': 'Silk damask', 'caption_by': ''}]
     assert picks['assets']['B']['caption_by'] == 'Italy, about 1500'
+
+
+def test_wants_of_the_same_subject_must_choose_distinct_source_pictures():
+    from bti.visual.job import choice_errors, duplicate_choices
+
+    visual = {"cast": [{"id": "keeper"}, {"id": "town"}],
+              "wanted": [{"id": "w1", "subject": "keeper"}, {"id": "w2", "subject": "keeper"}, {"id": "w3", "subject": "town"}]}
+    picture = {"source": "commons", "source_id": "one"}
+    search = {"wants": {wid: {"candidates": [{**picture, "n": pick}]} for wid, pick in [("w1", 1), ("w2", 2), ("w3", 1)]}}
+    choices = {wid: {"pick": pick, "caption": "A photo", "shows": [], "period": None}
+               for wid, pick in [("w1", 1), ("w2", 2), ("w3", 1)]}
+    assert duplicate_choices(visual, choices, search) == {"w2": "w1"}
+    assert len(choice_errors(choices, visual, search)) == 1
+    search["wants"]["w2"]["candidates"][0]["source_id"] = "two"
+    assert choice_errors(choices, visual, search) == []

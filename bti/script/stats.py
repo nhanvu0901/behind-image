@@ -5,6 +5,7 @@ import re
 import statistics
 
 from .limits import MAX_SENTENCE_WORDS
+from .measures import ear_measures
 from .store import Narration, Outline
 
 WPS_DEFAULT = 2.41          # words per second, measured for this voice
@@ -71,7 +72,7 @@ def sentence_profile(texts: list[str]) -> dict:
     return prof
 
 
-def narration_stats(n: Narration, outline: Outline | None = None, wps: float = WPS_DEFAULT) -> dict:
+def narration_stats(n: Narration, outline: Outline | None = None, wps: float = WPS_DEFAULT, *, painter: str = "") -> dict:
     chapters, total = [], 0
     for c in n.chapters:
         w = sum(count_words(b.text) for b in c.beats)
@@ -82,11 +83,13 @@ def narration_stats(n: Narration, outline: Outline | None = None, wps: float = W
                          "minutes": minutes(w, wps), "budget": budget,
                          "ratio": round(w / budget, 3) if budget else None})
     target = outline.budget_total if outline else 0
-    softeners, ledger = voice_counts(" ".join(b.text for c in n.chapters for b in c.beats))
+    texts = [b.text for c in n.chapters for b in c.beats]
+    spoken = "\n".join(texts)
+    softeners, ledger = voice_counts(spoken)
     return {"words": total, "minutes": minutes(total, wps), "wps": wps, "beats": sum(len(c.beats) for c in n.chapters),
             "target_words": target, "target_minutes": minutes(target, wps), "target_ratio": round(total / target, 3) if target else None,
             "chapters": chapters, "softeners_per_1000": round(1000 * softeners / total, 1) if total else 0, "ledger_words": ledger,
-            "sentence_profile": sentence_profile([b.text for c in n.chapters for b in c.beats])}
+            "sentence_profile": sentence_profile(texts), "ear": ear_measures(spoken, (painter,))}
 
 # narrcheck: one vocabulary for the counters and the warnings.
 SOFTENERS = frozenset('probably could may might seems seem seemed perhaps maybe possibly possible likely unlikely suggests suggest suggested apparent apparently presumably uncertain uncertainty'.split())

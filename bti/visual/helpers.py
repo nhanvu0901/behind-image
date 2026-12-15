@@ -157,6 +157,22 @@ def visible_pair_parts(pair: list[dict], wanted: dict[str, dict]) -> list[tuple[
     return pictures or parts[:1]
 
 
+MAX_BORROWED_SHOWINGS = 2
+BORROWED_RETURNS_HINT = "Use a different picture of the subject or show the detail the narration is about."
+
+
+def borrowed_showing_starts(rows) -> dict[str, list]:
+    """Collect the starts of appearances uninterrupted by a view without that picture."""
+    starts: dict[str, list] = {}
+    previous = set()
+    for where, keys in rows:
+        pictures = set(keys)
+        for picture in sorted(pictures - previous):
+            starts.setdefault(picture, []).append(where)
+        previous = pictures
+    return starts
+
+
 NUMBER_ROWS_MIN_S = 5.0     # a number that compares 2 to 3 values stays at least this long (NUM-01: 5 to 9 s for two rows)
 NUMBER_ROW_GAP_S = 1.2      # the next row never starts before the marks of the one before have run out (1.1 s)
 NUMBER_LAST_ROW_S = 2.5     # the last row stays readable at least this long before the overlay ends
