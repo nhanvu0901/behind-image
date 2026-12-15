@@ -59,11 +59,13 @@ def render_plan(text: str, style: str = "gae") -> str:
     from bti.scorecard.targets import load_targets
     from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S
     cfg = load_bundle(style).style["compose"]
+    targets = load_targets(style)
     values = {"OPENING_VIEW_MIN_S": OPENING_VIEW_MIN_S, "SHOT_MIN_S": cfg["shot_min_s"], "BORROWED_MIN_S": cfg["borrowed_min_s"],
               "OPENING_REGION_MIN_PCT": round(OPENING_REGION_MIN_AREA * 100),
               "OPENING_REGION_MIN_SPAN_PCT": round(OPENING_REGION_MIN_SPAN * 100),
               "CLOSING_REGION_MIN_PCT": round(float(cfg.get("closing_region_min_area", 0.10)) * 100),
-              "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": load_targets(style)["region_repeat_max"]}
+              "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": targets["region_repeat_max"],
+              "WHOLE_REPEAT_MAX": targets["whole_repeat_max"], "PAINTING_HOLD_MAX_S": targets["painting_hold_max_s"]}
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", str(value))
     return text

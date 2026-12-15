@@ -16,6 +16,7 @@ from bti.draft.camera import (
     build_main_camera,
     ease_into_drift,
     ensure_no_one_sided_edge,
+    edge_speed,
     keep_alive,
     head_cut,
     head_safe_pose,
@@ -484,6 +485,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     config = dict(bundle.style.get("compose", {}))
     if isinstance(style, dict):
         config.update(style.get("compose", {}))
+    targets = load_targets(style_id)
+    if isinstance(style, dict):
+        targets.update(style.get("quality") or {})
     words = timing["words"]
     wanted = {w["id"]: w for w in visual.get("wanted", [])}
     cast = {c["id"]: c for c in visual.get("cast", [])}
@@ -677,7 +681,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
 
     # Reserve space for each point group or KEY-01 labels by moving the
     # following cut only within the next shot's floor and program segment.
-    mark_height_cap = load_targets(style_id)["mark_max_height_pct"]
+    mark_height_cap = targets["mark_max_height_pct"]
     ring_defaults = bundle.param_defaults("AN-01")
     list_member_s = POINTER_SHOWN_MIN_S + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
     # Leave room for rounding against the scorecard's word timing limit.
@@ -1581,6 +1585,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                          "at": {"rel": 0.0}, "ease": "linear"}]
                     notes.append({"moment": moment["id"], "rule": "C3",
                                   "what": "fitted the view on the matte to keep the heads whole"})
+                held_seconds = end - start
+                camera = params["camera"]
+                poses = resolve_camera(camera)
+                if held_seconds > targets["painting_hold_max_s"] and all(
+                    edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1.0 for a, b in zip(poses, poses[1:])
+                ):
+                    held = poses[-1][1:4]
+                    boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
+                             if (box := region_point_box(regions.get(name))) and box_inside_frame(box, *held, tol=0)[0]]
+                    boxes.extend(box for box in protected.values() if box_inside_frame(box, *held, tol=0)[0])
+                    candidate = _held_drift(camera[0], boxes, held_seconds)
+                    if any((k["cx"], k["cy"], k["zoom"]) != held for k in candidate) and not settled_head_cuts(
+                        resolve_camera(candidate), start, end, protected
+                    ):
+                        params["camera"] = candidate
             last = params["camera"][-1]
             for name in number_names:
                 box = region_point_box(regions.get(name))

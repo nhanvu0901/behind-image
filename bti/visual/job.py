@@ -509,8 +509,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         require_current(current)
         validation_inputs = workspace.project_validation_inputs(
             pdir, timing, evidence={'facts': inp.facts, 'sources': evidence})
+        validation_inputs['style'] = storyboard.get('style', 'gae')
         with_captions, _ = repair.captioned_picks(visual, simulated)
-        issues = check.blocking_issues(check.validate(visual, picks=with_captions, **validation_inputs))
+        issues = check.blocking_issues(check.validate(visual, picks=with_captions, block_repeats=True, **validation_inputs))
         result = {}
         if issues:
             label = 'Sửa kịch bản hình sau khi tìm hình'

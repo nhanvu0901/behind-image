@@ -587,6 +587,8 @@
   "borrowed_max_gap_s": 120.0,
   "short_shots_max": 0,
   "region_repeat_max": 4,
+  "whole_repeat_max": 8,
+  "painting_hold_max_s": 18,
   "subject_not_shown_max": 0,
   "unfilled_identity_max": 0,
   "identity_fill_min_cover": 0.95,
