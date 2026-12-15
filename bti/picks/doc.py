@@ -164,7 +164,7 @@ def caption_valid(value: Any, asset_id: str = "", *, max_length: int = CAPTION_M
     if not isinstance(value, str) or not value.strip() or len(value) > max_length or "\n" in value or "\r" in value:
         return False
     text = value.strip()
-    if text.casefold() == asset_id.strip().casefold() and asset_id.strip():
+    if text == asset_id.strip() or re.fullmatch(r"[a-z0-9]*_[a-z0-9_]*", text, re.I):
         return False
     if re.search(r"\.[a-z0-9]{2,5}(?:\b|$)", text, re.I):
         return False

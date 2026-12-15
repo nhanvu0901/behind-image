@@ -1,3 +1,5 @@
+import pytest
+
 from bti.visual.job import search_requests, apply_choices, missing_sentences
 
 
@@ -145,6 +147,24 @@ def test_repair_can_set_clear_and_preserve_picture_credit():
     assert updated['assets']['B']['caption_by'] == ''
     assert ops == [{'op': 'set_caption', 'asset': 'B', 'caption': 'Silk damask', 'caption_by': ''}]
     assert picks['assets']['B']['caption_by'] == 'Italy, about 1500'
+
+
+def test_caption_batch_propagates_other_operation_errors():
+    from types import SimpleNamespace
+    from bti.ops import OpError
+    from bti.visual.repair import send_caption_batch
+
+    error = OpError('invalid_field', 'bad asset', op_index=0, fields=[{'path': 'ops[0].asset'}])
+
+    def send(ops, note):
+        raise error
+
+    refused = []
+    with pytest.raises(OpError) as raised:
+        send_caption_batch(SimpleNamespace(send=send), [{'op': 'set_caption', 'asset': 'missing', 'caption': 'A portrait'}],
+                           'Repair caption', refused=refused.append)
+    assert raised.value is error
+    assert not refused
 
 
 def test_wants_of_the_same_subject_must_choose_distinct_source_pictures():

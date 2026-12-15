@@ -5,6 +5,7 @@ import copy
 import json
 from pathlib import Path
 
+from bti.ops import OpError
 from bti.picks import doc
 from bti.picks.auto import write
 from bti.picks.doc import caption_fields, caption_value_valid, picture_caption_value
@@ -12,7 +13,24 @@ from bti.visual import check, workspace
 from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
 
 
-def captioned_picks(visual: dict, picks: dict) -> tuple[dict, list[dict]]:
+def send_caption_batch(writer, ops, note, *, refused, prefetched=None):
+    """Retry an atomic batch after dropping only a refused caption operation."""
+    options = {} if prefetched is None else {'prefetched': prefetched}
+    while ops:
+        try:
+            return writer.send(ops, note, **options)
+        except OpError as exc:
+            index = exc.op_index
+            paths = {field.get('path') for field in (exc.fields or [])}
+            if (exc.code != 'invalid_field' or index is None or not 0 <= index < len(ops)
+                    or ops[index]['op'] != 'set_caption'
+                    or not paths or not paths <= {f'ops[{index}].caption', f'ops[{index}].caption_by'}):
+                raise
+            refused(ops[index]['asset'])
+            ops = ops[:index] + ops[index + 1:]
+
+
+def captioned_picks(visual: dict, picks: dict, *, refused=None) -> tuple[dict, list[dict]]:
     """Apply the proposed picture captions to the validation input and make their write operations."""
     assets = picks['assets']
     ops = []
@@ -20,8 +38,12 @@ def captioned_picks(visual: dict, picks: dict) -> tuple[dict, list[dict]]:
         if key in assets:
             record = assets[key]
             proposed = picture_caption_value(record, value)
-            if proposed != picture_caption_value(record) and caption_value_valid(proposed, key):
+            if proposed == picture_caption_value(record):
+                continue
+            if caption_value_valid(proposed, key):
                 ops.append({'op': 'set_caption', 'asset': key, **caption_fields(proposed)})
+            elif refused is not None:
+                refused(key)
     if not ops:
         return picks, ops
     picks = copy.deepcopy(picks)
@@ -133,8 +155,16 @@ def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sour
             original = changes.get(moment.get('id')) if isinstance(moment, dict) else None
             if original and moment.get('show') == original[1]:
                 moment['show'] = original[0]
-        picks, _ = captioned_picks(visual, picks)
-        visual, found = keep_found_clips(before, visual, lambda doc: check.validate(doc, timing, picks, facts=facts, sources=sources))
+        refused_captions = set()
+        picks, _ = captioned_picks(visual, picks, refused=refused_captions.add)
+
+        def validate_answer(answer):
+            if refused_captions:
+                answer = {**answer, 'captions': {key: value for key, value in answer['captions'].items()
+                                                 if key not in refused_captions}}
+            return check.validate(answer, timing, picks, facts=facts, sources=sources)
+
+        visual, found = keep_found_clips(before, visual, validate_answer)
         issues.extend(found)
     except check.RegionErrors as exc:
         issues.extend(exc.issues)

@@ -243,6 +243,19 @@ def test_caption_keeps_good_picture_labels(caption):
     assert doc.normalize(d)['assets']['B']['caption'] == caption
 
 
+@pytest.mark.parametrize(('caption', 'key', 'valid'), [
+    ('Restoration', 'restoration', True),
+    ('Mona Lisa', 'mona_lisa', True),
+    ('Delft', 'delft', True),
+    ('restoration', 'restoration', False),
+    ('image_52', '', False),
+    ('Fortune_Teller', 'another_key', False),
+    ('fortune_teller', 'fortune_teller', False),
+])
+def test_caption_distinguishes_titles_from_machine_keys(caption, key, valid):
+    assert doc.caption_value_valid(caption, key) is valid
+
+
 def test_asset_description_survives_save_and_load(tmp_path):
     d = good()
     d['assets']['A'].update(title='A town', description='A town in winter', caption='A town')

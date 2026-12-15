@@ -432,10 +432,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             ops = [{'op': 'import', 'source': source, 'source_id': cand['source_id'], 'ref': 'pic'},
                    {'op': 'set_caption', 'asset': '$pic', **caption_fields(caption)}]
             try:
-                if prefetched is None:
-                    result = writer.send(ops, 'Agent viết kịch bản hình: nhập ảnh')
-                else:
-                    result = writer.send(ops, 'Agent viết kịch bản hình: nhập clip', prefetched=prefetched)
+                note = 'Agent viết kịch bản hình: nhập ' + ('clip' if prefetched is not None else 'ảnh')
+                result = repair.send_caption_batch(writer, ops, note, prefetched=prefetched,
+                                                   refused=lambda _: ctx.log(f'{wid}: Bỏ chú thích ảnh không hợp lệ.'))
             except OpError as e:
                 if e.code not in ('import_failed', 'source_rate_limited'):
                     raise
@@ -510,7 +509,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         require_current(current)
         validation_inputs = workspace.project_validation_inputs(
             pdir, timing, evidence={'facts': inp.facts, 'sources': evidence})
-        with_captions, caption_ops = repair.captioned_picks(visual, simulated)
+        with_captions, _ = repair.captioned_picks(visual, simulated)
         issues = check.blocking_issues(check.validate(visual, picks=with_captions, **validation_inputs))
         result = {}
         if issues:
@@ -554,9 +553,18 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
                 result['issues'] = clip_findings
             visual = fixed
             additions += added
-            _, caption_ops = repair.captioned_picks(visual, simulated)
+        wants_by_picture = {w['picture']: w['id'] for w in visual['wanted'] if w['status'] == 'found'}
+
+        def refuse_caption(key):
+            visual['captions'].pop(key, None)
+            ctx.log(f'{wants_by_picture.get(key, key)}: Bỏ chú thích ảnh không hợp lệ.')
+
+        refused_captions = []
+        _, caption_ops = repair.captioned_picks(visual, simulated, refused=refused_captions.append)
+        for picture in refused_captions:
+            refuse_caption(picture)
         if caption_ops:
-            writer.send(caption_ops, 'Agent viết kịch bản hình: chú thích ảnh')
+            repair.send_caption_batch(writer, caption_ops, 'Agent viết kịch bản hình: chú thích ảnh', refused=refuse_caption)
             current = doc.load_or_new(pdir)
         proj = projection.project(visual, timing, key)
         ops = projection.operations(proj)
