@@ -1167,3 +1167,52 @@ If the primary writer took over, both fields name the primary model.
 
 Automatic running uses the same setting and calls the same generate route. Before the narration gate it checks the issues of the
 stored narration. It records `judge_failed`, `second_version_failed`, `judge_pick_not_stored` and `second_writer_unavailable` as tolerated warnings.
+
+## 16. Researching a painting on the web into the library (brief 2, `/api/library/research`)
+
+For a painting that no book of the library covers, or covers thinly. A run is a long job of the library (scope `library`, kind
+`research`; `GET /api/projects/library/longjobs` lists it). Only one research runs at a time. A run goes through six passes:
+
+| pass | what it does | paid calls |
+|---|---|---|
+| `look` | finds the picture (the `picture` field, else Wikimedia Commons), checks that it shows the WHOLE work, a model looks at it | none (model session) |
+| `gate` | two searches with full pages; a model answers four yes/no questions. 3 or 4 yes go on; 2 yes: one more search, then 3 go on, else stop; 0 or 1 stop as `not_enough_material` | 2 or 3 Search |
+| `pages` | the planned searches and Extract calls (addresses only from pages already read) | Search, Extract |
+| `overview` | one Research call; only its addresses and its list of disputes are used | 1 Research |
+| `write` | the writer model, GIVEN THE PICTURE, writes the text; each paragraph ends with its sources (`[P01§2]`) or `[EYE]` | none (model session) |
+| `check` | a new session of the checker model reads the text against the picture and the pages; what fails is cut and listed | none (model session) |
+
+The models are the roles `research.write` (default: the script model) and `research.check` (default: the narration judge's model), on the
+settings page. The limits and the prices are in `config/research.json`; the sites to prefer and to leave out in `config/research_sites.json`.
+The owner's web switch (`auto_web_search`) must be on.
+
+### Calls
+
+| call | body / query | answer |
+|---|---|---|
+| `GET /api/library/research` | `?status=`, `?key=` | `runs` (one row each), `estimate`, `in_library` (the accepted runs by key) |
+| `POST /api/library/research` | `title`, `painter` (needed); `year`, `museum`, `picture` (an address or a Commons `File:` name), `artwork_key` (a painting of a book), `note`, `actor`, `confirm_paid: true` | `run`, `job`, `estimate`, `next_actions` |
+| `GET /api/library/research/{id}` | `?actor=` (for `next_actions`) | `run`, `next_actions`, `in_library`, `text_url`, `picture_url` |
+| `GET /api/library/research/{id}/text` | `?which=final` (after the check) or `draft` | the text (markdown) |
+| `GET /api/library/research/{id}/picture` | `?w=120, 240, 480 or 960` | the picture (JPEG when resized) |
+| `GET /api/library/research/{id}/pages`, `/pages/{P01}` | | the stored web pages and one page with its paragraphs |
+| `POST /api/library/research/{id}/continue` | `answer`: `continue` or `stop` | the owner's answer to the run's question (nudity or gore); never an agent's |
+| `POST /api/library/research/{id}/accept` | `actor` | the run goes into the library as the source `web_research`; the painting's dossier is built again |
+| `POST /api/library/research/{id}/reject` | `actor`, `why` | the run is dropped |
+| `POST /api/library/research/{id}/rerun` | `from` (a pass), `note`, `confirm_paid: true` | the same run again from that pass; the counts of calls start again, the dollars add up under the same cap |
+| `POST /api/library/research/{id}/cancel` | `actor` | stops the job; money spent is spent |
+
+Statuses of a run: `running`, `rerun`, `needs_owner` (a question only the owner answers), `ready` (waits to be accepted), `accepted`,
+`rejected`, `replaced` (a newer accepted run took its place), `not_enough_material`, `failed` (`run.error.code` says why), `cancelled`.
+
+**Who accepts.** Whoever started the run: a run started on the page (actor `human`) is accepted only by the owner; a run started by an
+agent or from a terminal (`agent:<model>`, `cli:<name>`: this API or `bti research`) may be accepted by an agent or a terminal too
+(403 `gate_needs_human` with `gate: research_accept` otherwise). A run whose question about nudity or gore the owner answered is
+accepted only by the owner.
+
+**Before a run is made** the call is refused with 422 `confirm_required` (no `confirm_paid`), 409 `web_off`, `web_no_key` or
+`real_models_off`, 409 `already_in_library` (the painting is in a book: send its key as `artwork_key`) or 409 `research_exists` (an
+open run of the same painting). A painting known only from web research has no book entry: it cannot be merged with another artwork.
+
+From a terminal: `bti research start --title ... --painter ... --yes-cost --wait`, then `bti research text <id>` and
+`bti research accept <id>` (see AGENTS.md for every form).
