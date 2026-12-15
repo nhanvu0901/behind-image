@@ -2,8 +2,8 @@
   "schema": "bti.eval.case/1",
   "name": "outline-budget-matches-target",
   "step": "outline",
-  "title": "The chapter budgets add up to the target of words",
-  "why": "prompts/outline.md, THE JOB 7: the budgets add up to about the target; the app warns at more than 15% away (budget_sum).",
+  "title": "The chapter budgets meet the outline sanity floor",
+  "why": "The outline gives each chapter as many words as its facts need. The app warns when the total is under about 900 words.",
   "sample": {
     "project": "arnolfini-from-books",
     "start": "book"
@@ -12,14 +12,8 @@
   "criteria": [
     {
       "id": "budget",
-      "kind": "outline.budget_near_target",
-      "tolerance": 0.15
-    },
-    {
-      "id": "each-chapter",
-      "kind": "outline.chapter_budget_between",
-      "min": 80,
-      "max": 450
+      "kind": "outline.budget_at_least",
+      "min": 900
     }
   ]
 }

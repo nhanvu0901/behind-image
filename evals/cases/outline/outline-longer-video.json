@@ -2,8 +2,8 @@
   "schema": "bti.eval.case/1",
   "name": "outline-longer-video",
   "step": "outline",
-  "title": "A target of 3000 words gives a longer outline with matching budgets",
-  "why": "The owner sets the target in the Sources column (docs/APP_GUIDE.md 5.1); the outline must follow it.",
+  "title": "An owner request for about 3000 words guides the outline",
+  "why": "The optional word count in the Sources column appears as a note in the outline prompt.",
   "sample": {
     "project": "arnolfini-from-books",
     "start": "book"
