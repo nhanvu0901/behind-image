@@ -468,6 +468,22 @@ for (const k of ['stale_revision', 'unknown_chapter', 'unknown_model', 'storyboa
   const own = BY_CODE_HTTP[k];
   BY_CODE_HTTP[k] = (b) => c1stateTextSentence(b) || own(b);
 }
+/* brief 2: the refusals of the web research of a painting (bti/editor/research_api.py). Each code is the research's own. */
+const RESEARCH_CODES = {
+  web_off: 'Tìm kiếm web đang tắt. Hãy bật nó trên trang cài đặt rồi thử lại.',
+  web_no_key: 'Máy chủ chưa có khóa You.com (YDC_API_KEY) nên chưa nghiên cứu được.',
+  spend_cap: 'You.com báo tài khoản đã hết tiền hoặc chạm hạn mức chi. Hãy nạp thêm rồi thử lại.',
+  research_budget: 'Lần nghiên cứu đã dùng hết số lần gọi hoặc số tiền cho phép.',
+  already_in_library: 'Bức tranh này đã có trong thư viện (từ sách). Hãy mở hồ sơ của nó để thêm nghiên cứu web.',
+  research_exists: 'Bức tranh này đang có một lần nghiên cứu chưa xong. Hãy nhận, bỏ hoặc dừng lần đó trước.',
+  research_not_ready: 'Lần nghiên cứu này chưa xong nên chưa nhận được.',
+  research_not_found: 'Không có lần nghiên cứu này (có thể đã bị xóa).',
+  research_final: 'Lần nghiên cứu này đã nhận hoặc đã bỏ. Hãy bắt đầu một lần mới.',
+  research_no_question: 'Lần nghiên cứu này không còn chờ câu trả lời.',
+  research_no_text: 'Lần nghiên cứu này chưa có bài.',
+  research_page_not_found: 'Không có trang nguồn này trong lần nghiên cứu.',
+};
+for (const [k, v] of Object.entries(RESEARCH_CODES)) BY_CODE_HTTP[k] = () => v;
 for (const [k, status] of Object.entries({ bad_request: 400, forbidden: 403, conflict: 409, unsupported_media: 415 })) BY_CODE_HTTP[k] = () => BY_STATUS[status];
 /* worker join: the operations' own sentences (STAGE_CODES.ops) answer describeHttp, also where a stage table has the same code (`undo_conflict`
    and `undo_unavailable` of a draft turn: the draft views read their own table through stageErrorText, which is not changed). */

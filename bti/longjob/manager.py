@@ -1,6 +1,10 @@
 """The long-job manager: a job is a list of parts run in order, in one thread, with cancel, a 35-minute limit per part,
 persistence under projects/<pid>/cache/longjobs/ and the heavy slot around the parts that ask for it.
 
+A job of the LIBRARY (the web research of a painting) has no project: it runs under the reserved scope `LIBRARY_PID` ("library"), whose
+folder is `library/research/_jobs/` (records under its cache/longjobs/, as a project's). `get`, `cancel`, `for_project("library")` and the
+one-at-a-time rule (same scope, same kind) work for it unchanged, also after a restart.
+
 Resume is "start the same kind of job again": a part answers for itself whether its output already exists and is current
 (`Part.is_done(ctx)` before the heavy slot is taken, or by returning at once from `run`)."""
 from __future__ import annotations
@@ -37,6 +41,8 @@ PID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 KIND_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 ACTIVE = ("queued", "waiting", "running")
 FINAL = ("done", "error", "cancelled", "interrupted")
+LIBRARY_PID = "library"                  # the scope of library jobs; never a project's id (bti.library.projects refuses it)
+LIBRARY_JOBS = REPO_ROOT / "library" / "research" / "_jobs"
 RESTART_MESSAGE = "Máy chủ đã khởi động lại khi việc này đang chạy; kết quả chưa được ghi. Bấm chạy lại để làm tiếp phần còn thiếu."
 
 
@@ -388,18 +394,30 @@ class LongJobManager:
         self._heavy = heavy
         self.part_limit, self.clock, self.cancel_grace = part_limit, clock, cancel_grace
         self.projects_root = Path(projects_root) if projects_root else None
+        self._library_dir: Path | None = None
         self._jobs: dict[str, _Job] = {}
         self._lock = threading.Lock()
         self._roots: set[Path] = set()
         self._last_write: dict[str, float] = {}
 
     # -- setup
-    def configure(self, projects_root: Path | str | None = None, heavy: HeavySlot | None = None) -> None:
-        """Phase-2 wiring: tell the manager where the projects are (for lookups by job id) and, in tests, which heavy slot."""
+    def configure(self, projects_root: Path | str | None = None, heavy: HeavySlot | None = None,
+                  library_dir: Path | str | None = None) -> None:
+        """Phase-2 wiring: tell the manager where the projects are (for lookups by job id), where the library's jobs are kept and, in tests,
+        which heavy slot."""
         if projects_root is not None:
             self.projects_root = Path(projects_root)
         if heavy is not None:
             self._heavy = heavy
+        if library_dir is not None:
+            self._library_dir = Path(library_dir)
+
+    def library_dir(self, create: bool = True) -> Path:
+        """The folder of the library's jobs (`library/research/_jobs/` unless configured); made when `create`."""
+        d = self._library_dir or LIBRARY_JOBS
+        if create:
+            d.mkdir(parents=True, exist_ok=True)
+        return d
 
     @property
     def heavy(self) -> HeavySlot:
@@ -494,7 +512,8 @@ class LongJobManager:
             if deploy_guard.active():
                 self._jobs.pop(job.id, None)
                 raise deploy_guard.DeployBusy()
-            self._roots.add(project_dir.parent)
+            if pid != LIBRARY_PID:
+                self._roots.add(project_dir.parent)
             if len(self._jobs) > KEEP_IN_MEMORY:
                 for k in sorted(self._jobs, key=lambda k: self._jobs[k].created)[: len(self._jobs) - KEEP_IN_MEMORY]:
                     if self._jobs[k].state in FINAL:
@@ -513,6 +532,9 @@ class LongJobManager:
             return j.public()
         if not (isinstance(job_id, str) and JOB_ID_RE.fullmatch(job_id)):
             return None
+        lib = jobs_dir(self.library_dir(create=False)) / f"{job_id}.json"
+        if lib.is_file() and not lib.is_symlink():
+            return read_record(lib)
         for root in self._known_roots():
             if not root.is_dir():
                 continue
@@ -583,6 +605,9 @@ class LongJobManager:
         return roots
 
     def _project_dir(self, pid: str) -> Path | None:
+        if pid == LIBRARY_PID:
+            d = self.library_dir(create=False)
+            return d if d.is_dir() else None
         for root in self._known_roots():
             if (root / pid).is_dir():
                 return root / pid

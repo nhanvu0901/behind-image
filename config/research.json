@@ -1,0 +1,28 @@
+{
+  "_note": "Web research of one painting into the library (brief 2). Money: budget_usd is what a run is planned to cost, cap_usd the hard stop. Counts: at most this many You.com calls a run. prices_usd: the cost of one call when You.com sends no X-YDC-Usage header (from the owner's tests). Words: the written text's size. Session minutes: the limit of each model session.",
+  "budget_usd": 0.2,
+  "cap_usd": 1.0,
+  "max_searches": 12,
+  "max_extracts": 10,
+  "max_research": 1,
+  "prices_usd": {
+    "index_search": 0.008,
+    "extract": 0.001,
+    "deep_research": 0.1
+  },
+  "search_count": 6,
+  "crawl_timeout": 20,
+  "gate_searches": 2,
+  "page_searches": 4,
+  "page_extracts": 8,
+  "min_words": 2500,
+  "max_words": 4000,
+  "min_picture_words": 1500,
+  "small_picture_px": 2000,
+  "page_chars": 60000,
+  "session_minutes": {
+    "look": 15,
+    "write": 40,
+    "check": 30
+  }
+}

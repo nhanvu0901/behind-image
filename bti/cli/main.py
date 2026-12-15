@@ -50,6 +50,10 @@ COMMANDS: list[tuple[str, str, str]] = [
     ("undo", "bti undo <project> <batch>", "Undo one batch of operations."),
     ("changes", "bti changes <project> [picks|storyboard|narration]", "The change log of the project, newest batch first."),
     ("schema", "bti schema ops picks|storyboard|narration", "The operations of a document with their schemas and examples."),
+    ("research", "bti research start --title T --painter P [--year Y] [--museum M] [--picture URL] [--artwork KEY] [--note TEXT] --yes-cost [--wait] | "
+     "list [--status S] | show ID | text ID [--draft] | accept ID | reject ID [--why TEXT] | rerun ID --from PASS [--note TEXT] --yes-cost [--wait] | cancel ID",
+     "Research a painting on the web into the library (a paid long job of the library: You.com and two model sessions), follow it, then accept or "
+     "reject its text. A run this command (an agent or a terminal) started may be accepted by it; a run started on the page only by the owner."),
     ("doc", "bti doc [step]", "Print the skill document of a step (script, title, voice, picks, storyboard, music, export); without a step, AGENTS.md."),
 ]
 COMMON_OPTIONS = [("--json", "Print the server's JSON (or one JSON object of the command's own on an error) instead of text; the progress lines of `--wait` then go to stderr."),
@@ -668,7 +672,139 @@ def cmd_doc(ctx: Ctx, a) -> int:
     return ctx.success({"step": DOC_ALIAS.get(a.step, a.step) or "agents", "path": path.relative_to(REPO).as_posix(), "text": text}, text.rstrip("\n").split("\n"))
 
 
-HANDLERS: dict[str, Callable[[Ctx, Any], int]] = {"status": cmd_status, "do": cmd_do, "approve": cmd_approve, "ops": cmd_ops, "run": cmd_run, "output": cmd_output, "job": cmd_job,
+# ------------------------------------------------------------------------------------------------------------------- web research
+RESEARCH_WHAT = ("start", "list", "show", "text", "accept", "reject", "rerun", "cancel")
+RESEARCH_FROM = ("look", "gate", "pages", "overview", "write", "check")
+RESEARCH_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,79}--run-\d{8}-\d{1,3}")
+RESEARCH_END = {"ready": X.DONE, "accepted": X.DONE, "needs_owner": X.PERSON, "not_enough_material": X.REFUSED, "cancelled": X.BUSY,
+                "rejected": X.REFUSED, "replaced": X.DONE}
+
+
+def research_lines(data: dict) -> list[str]:
+    run = data.get("run") or {}
+    ident = run.get("identity") or {}
+    led = run.get("ledger") or {}
+    out = ["research %s: %s%s" % (run.get("id"), run.get("status"), " (pass %s)" % run.get("pass") if run.get("status") == "running" else ""),
+           "  painting: %s, %s%s" % (ident.get("title"), ident.get("painter"), ", " + ident["year"] if ident.get("year") else ""),
+           "  started by %s; %s words; %d pages; $%.3f spent" % (run.get("actor"), run.get("words") or 0, len(run.get("sources") or []),
+                                                                 float(led.get("dollars") or 0))]
+    if run.get("error"):
+        out.append("  stopped: %s: %s" % (run["error"].get("code"), R.compact(run["error"].get("detail"), 300)))
+    if run.get("question"):
+        out.append("  question for the owner: %s" % R.compact(run["question"].get("text") or run["question"].get("kind"), 300))
+    for w in run.get("warnings") or []:
+        out.append("  warning: %s" % R.compact(w, 200))
+    for a in data.get("next_actions") or []:
+        out.append("  next: %s %s%s" % (a.get("method"), a.get("path"), "" if a.get("ready") else " (needs the owner)"))
+    return out
+
+
+def _research_id(a) -> str:
+    rid = a.id
+    if not rid or not RESEARCH_ID_RE.fullmatch(rid):
+        raise UsageError("`bti research %s` needs a run id like painter-title--run-20261215-1 (`bti research list` lists them)" % a.what)
+    return rid
+
+
+def follow_research(ctx: Ctx, rid: str, interval: float, max_wait: float) -> int:
+    """Follow a research run (not its job: the run says how it ended) and print one line per change; the exit code says how it ended."""
+    path = "/api/library/research/%s?actor=%s" % (quote(rid, safe=""), quote(ctx.actor, safe=""))
+    started, last = ctx.clock(), None
+    try:
+        while True:
+            data = ctx.ok_json("GET", path)
+            run = data.get("run") or {}
+            job = run.get("job") or {}
+            line = "research %s: %s%s%s" % (rid, run.get("status"), " - " + str(run.get("pass")) if run.get("status") == "running" else "",
+                                            " (%s)" % R.compact(job.get("note"), 120) if job.get("note") else "")
+            if line != last:
+                ctx.progress(line)
+                last = line
+            if run.get("status") not in ("running", "rerun"):
+                return finish_research(ctx, data)
+            if max_wait and ctx.clock() - started >= max_wait:
+                return ctx.fail(X.BUSY, "still_running", "The research %s is still running after %d seconds." % (rid, max_wait),
+                                fix="Follow it again with: bti research show %s" % rid, retry="later")
+            ctx.sleep(interval)
+    except KeyboardInterrupt:
+        return ctx.fail(X.BUSY, "interrupted", "Stopped watching: the research %s keeps running on the server." % rid,
+                        fix="Look at it again with: bti research show %s" % rid, retry="later")
+
+
+def finish_research(ctx: Ctx, data: dict) -> int:
+    run = data.get("run") or {}
+    st = run.get("status")
+    if st in ("ready", "accepted", "replaced"):
+        return ctx.success(data, research_lines(data))
+    if st == "failed":
+        code = (run.get("error") or {}).get("code") or "failed"
+        retry = X.retry_of(code)
+        ex = X.PERSON if code in X.PERSON_CODES else (X.BUSY if retry == "later" else X.REFUSED)
+        return ctx.fail(ex, code, R.detail_text((run.get("error") or {}).get("detail")) or "The research failed.",
+                        fix=_job_fix({"error_code": code}), run=run, lines=research_lines(data)[1:])
+    code = {"needs_owner": "research_nudity"}.get(st, st or "failed")
+    return ctx.fail(RESEARCH_END.get(st, X.REFUSED), code, "The research run ended as %s." % st, fix=_job_fix({"error_code": code}),
+                    run=run, lines=research_lines(data)[1:])
+
+
+def cmd_research(ctx: Ctx, a) -> int:
+    base = "/api/library/research"
+    w = a.what
+    if w == "list":
+        q = "?status=" + quote(a.status, safe="") if a.status else ""
+        data = ctx.ok_json("GET", base + q)
+        rows = data.get("runs") or [] if isinstance(data, dict) else []
+        lines = ["%-60s %-20s %s, %s" % (r.get("id"), r.get("status"), r.get("title"), r.get("painter")) for r in rows] or ["no research runs"]
+        return ctx.success(data, lines)
+    if w == "start":
+        if not a.title or not a.painter:
+            raise UsageError("`bti research start` needs --title and --painter")
+        body = {"title": a.title, "painter": a.painter, "actor": ctx.actor, "confirm_paid": bool(a.yes_cost)}
+        for k, v in (("year", a.year), ("museum", a.museum), ("picture", a.picture), ("artwork_key", a.artwork), ("note", a.note)):
+            if v:
+                body[k] = v
+        if not a.yes_cost:
+            return ctx.fail(X.PERSON, "cost_not_confirmed", "A web research costs money (You.com calls and two model sessions, under the cap in "
+                            "config/research.json).", fix="Run it again with --yes-cost when the owner asked for this research.")
+        data = ctx.ok_json("POST", base, body)
+        rid = (data.get("run") or {}).get("id")
+        if a.wait:
+            return follow_research(ctx, rid, a.interval, a.max_wait)
+        return ctx.success(data, research_lines(data) + ["  job %s (bti job %s --wait, or bti research show %s)" % (data["job"]["id"], data["job"]["id"], rid)])
+    rid = _research_id(a)
+    path = base + "/" + quote(rid, safe="")
+    if w == "show":
+        data = ctx.ok_json("GET", path + "?actor=" + quote(ctx.actor, safe=""))
+        return ctx.success(data, research_lines(data))
+    if w == "text":
+        reply = ctx.transport.request("GET", path + "/text" + ("?which=draft" if a.draft else ""), None, ctx.timeout)
+        if not reply.ok:
+            raise Stop(ctx.server_failure(reply))
+        text = reply.text or ""
+        return ctx.success({"id": rid, "which": "draft" if a.draft else "final", "text": text}, text.rstrip("\n").split("\n"))
+    if w == "accept":
+        data = ctx.ok_json("POST", path + "/accept", {"actor": ctx.actor})
+        return ctx.success(data, research_lines(data) + ["  in the library as %s" % data.get("artwork_key")])
+    if w == "reject":
+        data = ctx.ok_json("POST", path + "/reject", {"actor": ctx.actor, **({"why": a.why} if a.why else {})})
+        return ctx.success(data, research_lines(data))
+    if w == "cancel":
+        data = ctx.ok_json("POST", path + "/cancel", {"actor": ctx.actor})
+        return ctx.success(data, research_lines(data))
+    # rerun
+    if not a.from_pass:
+        raise UsageError("`bti research rerun` needs --from (%s)" % ", ".join(RESEARCH_FROM))
+    if not a.yes_cost:
+        return ctx.fail(X.PERSON, "cost_not_confirmed", "Running a research again costs money (the run's cap still holds).",
+                        fix="Run it again with --yes-cost when the owner asked for it.")
+    body = {"from": a.from_pass, "actor": ctx.actor, "confirm_paid": True, **({"note": a.note} if a.note else {})}
+    data = ctx.ok_json("POST", path + "/rerun", body)
+    if a.wait:
+        return follow_research(ctx, rid, a.interval, a.max_wait)
+    return ctx.success(data, research_lines(data))
+
+
+HANDLERS: dict[str, Callable[[Ctx, Any], int]] = {"research": cmd_research, "status": cmd_status, "do": cmd_do, "approve": cmd_approve, "ops": cmd_ops, "run": cmd_run, "output": cmd_output, "job": cmd_job,
                                                    "undo": cmd_undo, "changes": cmd_changes, "schema": cmd_schema, "doc": cmd_doc}
 
 
@@ -747,6 +883,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("schema")
     sp.add_argument("what", choices=("ops",))
     sp.add_argument("doc", choices=OPS_DOCS)
+    sp = add("research")
+    sp.add_argument("what", choices=RESEARCH_WHAT)
+    sp.add_argument("id", nargs="?", help="the run id (all but start and list)")
+    sp.add_argument("--title", default=None, help="start: the painting's title")
+    sp.add_argument("--painter", default=None, help="start: the painter")
+    sp.add_argument("--year", default=None, help="start: the year or years")
+    sp.add_argument("--museum", default=None, help="start: where the painting is")
+    sp.add_argument("--picture", default=None, metavar="URL", help="start: the address of a picture of the whole work (else one is looked for on Wikimedia Commons)")
+    sp.add_argument("--artwork", default=None, metavar="KEY", help="start: the library key of a painting that is in a book, to add web research to it")
+    sp.add_argument("--note", default=None, help="start, rerun: a note for the writer (what to look for, what to leave out)")
+    sp.add_argument("--status", default=None, help="list: only the runs in this status")
+    sp.add_argument("--draft", action="store_true", help="text: the text before the check cut what failed")
+    sp.add_argument("--why", default=None, help="reject: why, kept with the run")
+    sp.add_argument("--from", dest="from_pass", default=None, choices=RESEARCH_FROM, help="rerun: the pass to start again from")
+    sp.add_argument("--wait", action="store_true", help="start, rerun: follow the job to its end, one line per change")
+    sp.add_argument("--yes-cost", dest="yes_cost", action="store_true", help="start, rerun: confirm the cost (money: You.com calls and model sessions)")
+    _wait_options(sp)
     sp = add("doc")
     sp.add_argument("step", nargs="?", choices=DOC_STEPS + tuple(DOC_ALIAS))
     return p

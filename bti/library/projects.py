@@ -66,6 +66,7 @@ def create_project(work_ids: list[str] | None, slug: str | None = None, projects
     """Project from an ARTWORK (`artwork_key`, minus the `exclude`d work ids) or from explicit `work_ids`.
     Writes project.json and source/ (a copy of the dossier and its body texts as they are now)."""
     root = Path(projects_root or config.PROJECTS_DIR)
+    research = None                     # brief 2: the accepted web research of the artwork goes in unless `exclude` names web_research
     if artwork_key is not None:
         art = catalogue.load_artworks().get(artwork_key) if isinstance(artwork_key, str) else None
         if art is None:
@@ -79,7 +80,11 @@ def create_project(work_ids: list[str] | None, slug: str | None = None, projects
             raise ProjectError("exclude must be a list of strings")
         excl = set(exclude)
         work_ids = [w for w in art["works"] if w not in excl]
-    if not isinstance(work_ids, list) or not work_ids:
+        if isinstance(art.get("research"), str) and not excl & {"web_research", art["research"]}:
+            research = art["research"]
+    if research and work_ids == []:
+        pass                            # a painting known only from the web: its research is the one source
+    elif not isinstance(work_ids, list) or not work_ids:
         raise ProjectError("work_ids must be a non-empty list")
     if not all(isinstance(w, str) for w in work_ids):
         raise ProjectError("work_ids must be a list of strings")
@@ -95,16 +100,21 @@ def create_project(work_ids: list[str] | None, slug: str | None = None, projects
     books = [w["id"].split("/")[0] for w in works]
     if len(set(books)) != len(books):
         raise ProjectError("pick at most one entry per book")
-    head = next((w for w in works if w.get("artist") and w.get("year")), next((w for w in works if w.get("artist")), works[0]))
+    if works:
+        head = next((w for w in works if w.get("artist") and w.get("year")), next((w for w in works if w.get("artist")), works[0]))
+    else:
+        head = {"title": art.get("title") or artwork_key, "artist": art.get("artist"), "year": art.get("year"), "artwork_key": artwork_key}
     slug = slug or make_slug(head["title"])
     if not isinstance(slug, str) or not PID_RE.fullmatch(slug):
         raise ProjectError("slug must match [a-z0-9][a-z0-9_-]{0,63}")
     if slug.startswith(("lab_", "demo_")):
         raise ProjectError("slug may not start with lab_ or demo_")
+    if slug == "library":
+        raise ProjectError("slug `library` is reserved (the library's own jobs)")
     d = root / slug
     if d.exists():
         raise ProjectError(f"project {slug!r} already exists", 409)
-    keys = [w.get("artwork_key") for w in works]
+    keys = [w.get("artwork_key") for w in works] or [artwork_key]
     key = artwork_key or keys[0]
     root.mkdir(parents=True, exist_ok=True)
     try:
@@ -114,7 +124,7 @@ def create_project(work_ids: list[str] | None, slug: str | None = None, projects
     try:
         src = d / "source"
         tmp = d / ".dossier_tmp"
-        doc = dossiers.build_one(key, {"works": [w["id"] for w in works]}, out_dir=tmp)
+        doc = dossiers.build_one(key, {"works": [w["id"] for w in works], **({"research": research} if research else {})}, out_dir=tmp)
         src.mkdir()
         for s in doc["sources"]:
             base = Path(s["file"]).name

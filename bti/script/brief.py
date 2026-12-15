@@ -18,9 +18,14 @@ from .. import textfold
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 SRC_CODES = {"payne_gae": "PAY", "hodge_aid": "HOD", "hagen_wgps": "HAG", "brookehitching_mad": "MAD",
-             "dasal_artcurious": "DAS", "grovier_nws": "GRO"}
+             "dasal_artcurious": "DAS", "grovier_nws": "GRO", "web_research": "WEB"}
 LOW_NOTE = "low trust (machine translation): not a basis for facts"
-LEVELS = ("normal", "restored", "low")           # the trust levels of a source (bti.library.restored.LEVELS)
+LEVELS = ("normal", "restored", "low", "research")   # the trust levels of a source (bti.library.restored.LEVELS, and brief 2's web research)
+RESEARCH_BOOK = "web_research"
+RESEARCH_NOTE = ("checked web research: each paragraph ends with the web pages it comes from (P03§12 = page 3, paragraph 12) or EYE (what "
+                 "the picture itself shows); a second model checked every sentence against the picture and those pages and cut what failed. "
+                 "Its prose may be used like a book's. A date, a figure or a quotation counts only as the cited page gives it; an opinion "
+                 "stays the opinion of the person the text names.")
 RESTORED_NOTE = ("restored and reviewed rendering of a machine-translated book: its unmarked prose says what the book says, names "
                  "corrected. Its ideas and interpretations may be used as uncertain possibilities, never as established fact and "
                  "never in the author's name: state them cautiously in the narrator's own voice, never attributed to outsiders "
@@ -230,7 +235,8 @@ def _source_entries(pdir: Path, proj: dict, dossier: dict | None) -> list[dict]:
                         "file": s.get("file") or "", "trust": s.get("trust"), "trust_note": s.get("trust_note") or "",
                         "meta": list((s.get("outline") or {}).get("meta") or []),
                         "details": list((s.get("outline") or {}).get("details") or []),
-                        "words": s.get("words")})
+                        "words": s.get("words"), "researched_at": s.get("researched_at"),
+                        "web_pages": len(s.get("web_pages") or []) if isinstance(s.get("web_pages"), list) else None})
     elif proj.get("sources"):
         for s in proj["sources"]:
             wid = s.get("work_id") or ""
@@ -294,10 +300,13 @@ def _build_brief(pdir: Path, *, library_root: Path | None = None, include_low: l
         paras = [{"id": f"{code}-{p['n']:0{width}d}", **p} for p in parsed["paragraphs"]]
         if e["meta"]:
             painting["meta"][code] = e["meta"]
-        bi = _book_info(e["book_id"], lib)
+        bi = _book_info(e["book_id"], lib) if e["book_id"] != RESEARCH_BOOK else {
+            "title": "Research" + (f" of {str(e.get('researched_at') or '')[:10]}" if e.get("researched_at") else "")
+                     + (f", checked against {e['web_pages']} pages" if e.get("web_pages") else ""), "author": ""}
         sources.append({"code": code, "work_id": e["work_id"], "book_id": e["book_id"], "book_title": bi["title"],
                         "author": bi["author"], "trust": trust, "trust_note": note or (LOW_NOTE if low else ""),
-                        "low_trust": low, "restored": trust == "restored", "included": included, "excluded": is_excluded, "file": e["file"],
+                        "low_trust": low, "restored": trust == "restored", "research": trust == "research",
+                        "included": included, "excluded": is_excluded, "file": e["file"],
                         "title": parsed["title"], "sections": parsed["sections"], "detail_headings": e["details"],
                         "words": sum((_remaining_words if trust == "restored" else lambda t: len(t.split()))(p["text"]) for p in paras),
                         "paragraphs": paras})
@@ -307,6 +316,8 @@ def _build_brief(pdir: Path, *, library_root: Path | None = None, include_low: l
     for s in sources:
         if not s["included"]:
             continue
+        if s.get("research"):
+            continue                              # its nine section headings are not details of the picture
         heads = s["detail_headings"] if s["book_id"] == "hodge_aid" and s["detail_headings"] else s["sections"]
         for h in heads:
             key = textfold.norm(h)
@@ -332,7 +343,7 @@ def _build_brief(pdir: Path, *, library_root: Path | None = None, include_low: l
     except (OSError, ValueError):
         cast = []
     no_normal_source = any(s["included"] for s in sources) and not any(
-        s["included"] and s["trust"] == "normal" for s in sources)
+        s["included"] and s["trust"] in ("normal", "research") for s in sources)
     bio_code = painter_bio.SOURCE_CODE
     # Keep existing book codes and citations even if a legacy book already uses BIO.
     artist = proj.get("artist")
@@ -373,6 +384,8 @@ def render_brief(brief: dict, *, include_bio: bool = True) -> str:
         low = f"  [LOW TRUST: {s['trust_note']}]" if s["low_trust"] else ""
         if s.get("trust") == "restored":
             low = f"  [RESTORED: {restored_note()}]"
+        elif s.get("trust") == "research":
+            low = f"  [WEB RESEARCH: {RESEARCH_NOTE}]"
         L.append(f"{s['code']} = {s['work_id']}: {s['book_title']}" + (f", {s['author']}" if s["author"] else "") + low + flag)
     if brief.get("no_normal_source"):
         L += ["", CARE_NOTE]
@@ -392,7 +405,10 @@ def render_brief(brief: dict, *, include_bio: bool = True) -> str:
             L += ["", "=== SOURCE BIO: web lookup of the painter's life ==="]
             L += [f"[{para['id']}] {para['text']} ({para['url']})" for para in s["paragraphs"]]
             continue
-        L += ["", f"=== SOURCE {s['code']}: {s['book_title']} ({s['work_id']})" + (" [LOW TRUST]" if s["low_trust"] else " [RESTORED]" if s.get("trust") == "restored" else "") + " ==="]
+        if s.get("trust") == "research":
+            L += ["", f"=== SOURCE {s['code']}: {s['book_title'][0].lower() + s['book_title'][1:]} ({s['work_id']}) ==="]
+        else:
+            L += ["", f"=== SOURCE {s['code']}: {s['book_title']} ({s['work_id']})" + (" [LOW TRUST]" if s["low_trust"] else " [RESTORED]" if s.get("trust") == "restored" else "") + " ==="]
         cur = None
         for para in s["paragraphs"]:
             if para["section"] != cur:

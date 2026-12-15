@@ -20,6 +20,10 @@ from .safety import refuse_if_real_models_off
 
 RESEARCH_API = "https://api.you.com/v1/research"
 SEARCH_API = "https://api.you.com/v1/search"
+INDEX_SEARCH_API = "https://ydc-index.io/v1/search"     # the newer search: full-page text, site boosts and exclusions
+EXTRACT_API = "https://ydc-index.io/v1/extract"          # one page's full text
+USAGE_HEADER = "X-YDC-Usage"                              # the call's cost, when You.com sends it (not seen in a real answer yet)
+OUT_OF_MONEY = ("budget_exceeded", "spend_cap_exceeded", "insufficient_credits", "payment_required")
 _DEFAULT_TIMEOUT = 1800
 MAX_RESEARCH_PROMPT_CHARS = 40_000
 MAX_ERROR_BODY_CHARS = 2_000
@@ -34,6 +38,7 @@ class RawCall:
     error: str | None = None
     status_code: int | None = None
     response_text: str | None = None
+    headers: Mapping[str, str] | None = None
 
     @classmethod
     def empty(cls) -> "RawCall":
@@ -86,6 +91,39 @@ class YouComClient:
         params.extend(("include_domains", domain) for domain in domains)
         url = f"{SEARCH_API}?{urllib.parse.urlencode(params)}"
         return self._get_json(url, "search")
+
+    def index_search(self, query: str, *, count: int = 6, crawl_timeout: int = 20, boost: list[str] | tuple[str, ...] = (),
+                     exclude: list[str] | tuple[str, ...] = (), full_page: bool = True) -> RawCall:
+        """The newer search (POST ydc-index.io/v1/search), as the bodies that worked in the owner's test: a few results, each with the whole
+        page as markdown when `full_page`, preferring the `boost` sites and never the `exclude` ones."""
+        body: dict[str, Any] = {"query": compact_search_query(query), "count": int(count), "crawl_timeout": int(crawl_timeout)}
+        if boost:
+            body["boost_domains"] = [str(d) for d in boost]
+        if exclude:
+            body["exclude_domains"] = [str(d) for d in exclude]
+        if full_page:
+            body["extraction"] = {"extraction_mode": "full_page", "extraction_source": "blend",
+                                  "full_page": {"extraction_formats": ["markdown"]}}
+        return self._post_json(INDEX_SEARCH_API, "index_search", body)
+
+    def extract(self, url: str) -> RawCall:
+        """One page's full text (POST ydc-index.io/v1/extract)."""
+        return self._post_json(EXTRACT_API, "extract", {"url": str(url), "extraction_source": "blend"})
+
+    def deep_research(self, prompt: str, *, effort: str = "deep", boost: list[str] | tuple[str, ...] = (),
+                      exclude: list[str] | tuple[str, ...] = ()) -> RawCall:
+        """A research call that answers in prose (no output schema), steered to and away from sites."""
+        if len(prompt) > MAX_RESEARCH_PROMPT_CHARS:
+            raise ValueError(f"You.com Research prompt is {len(prompt):,} characters; maximum is {MAX_RESEARCH_PROMPT_CHARS:,}.")
+        control: dict[str, Any] = {}
+        if boost:
+            control["boost_domains"] = [str(d) for d in boost]
+        if exclude:
+            control["exclude_domains"] = [str(d) for d in exclude]
+        body: dict[str, Any] = {"input": prompt, "research_effort": effort}
+        if control:
+            body["source_control"] = control
+        return self._post_json(RESEARCH_API, "deep_research", body)
 
     def _post_json(self, url: str, api: str, body: dict[str, Any]) -> RawCall:
         request = urllib.request.Request(
@@ -166,7 +204,54 @@ def _decode_response(api: str, response: Any) -> RawCall:
         payload=payload,
         status_code=getattr(response, "status", None),
         response_text=text,
+        headers=_headers_of(response),
     )
+
+
+def _headers_of(obj: Any) -> dict[str, str]:
+    headers = getattr(obj, "headers", None)
+    try:
+        return {str(k): str(v) for k, v in headers.items()} if headers is not None else {}
+    except (AttributeError, TypeError):
+        return {}
+
+
+def usage_dollars(raw: RawCall) -> float | None:
+    """The call's cost in dollars from the `X-YDC-Usage` header, when it is there and reads as a cost; else None (use the price table).
+    The header's shape is not confirmed, so a plain number, `{"cost": n}`, `{"usd": n}` and `cost=n` are all read."""
+    headers = {k.lower(): v for k, v in (raw.headers or {}).items()}
+    value = headers.get(USAGE_HEADER.lower())
+    if not value:
+        return None
+    value = value.strip()
+    try:
+        number = float(value)
+    except ValueError:
+        number = None
+        try:
+            data = json.loads(value)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            for key in ("cost", "usd", "cost_usd", "dollars", "amount"):
+                if isinstance(data.get(key), (int, float)):
+                    number = float(data[key])
+                    break
+        if number is None:
+            import re
+            m = re.search(r"(?:cost|usd)\s*[=:]\s*\$?([0-9]+(?:\.[0-9]+)?)", value, re.I)
+            number = float(m.group(1)) if m else None
+    return number if number is not None and 0 <= number < 100 else None
+
+
+def out_of_money(raw: RawCall) -> bool:
+    """True when You.com refused because the account's money or spending cap ran out (402, or a body that says so): stop, never retry."""
+    if raw.ok:
+        return False
+    if raw.status_code == 402:
+        return True
+    text = (raw.response_text or "") + " " + (json.dumps(raw.payload) if isinstance(raw.payload, (dict, list)) else str(raw.payload or ""))
+    return any(word in text.lower() for word in OUT_OF_MONEY)
 
 
 def _error_response(api: str, error: urllib.error.HTTPError, *, status_code: int) -> RawCall:
@@ -195,6 +280,7 @@ def _error_response(api: str, error: urllib.error.HTTPError, *, status_code: int
         error=f"HTTP {status_code}",
         status_code=status_code,
         response_text=text[:MAX_ERROR_BODY_CHARS],
+        headers=_headers_of(error),
     )
 
 

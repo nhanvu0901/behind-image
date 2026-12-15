@@ -178,11 +178,17 @@ def plain(s: str) -> str:
 
 def load() -> list[dict]:
     arts = json.loads((LIB / "artworks.json").read_text(encoding="utf-8"))
+    # brief 2: the accepted web research (library/research/index.json); a painting known only from the web has no works
+    rf = LIB / "research" / "index.json"
+    research = json.loads(rf.read_text(encoding="utf-8")) if rf.is_file() else {}
+    for key, e in (research if isinstance(research, dict) else {}).items():
+        if isinstance(e, dict) and key not in arts:
+            arts[key] = {"title": e.get("title"), "artist": e.get("artist"), "year": e.get("year"), "works": []}
     rows = []
     for key, a in arts.items():
         f = LIB / "dossiers" / key / "dossier.json"
         d = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
-        words = {"normal": 0, "restored": 0, "low": 0}
+        words = {"normal": 0, "restored": 0, "low": 0, "research": 0}
         books = []
         for s in d.get("sources") or []:
             trust = s.get("trust") or "normal"
@@ -196,7 +202,7 @@ def load() -> list[dict]:
             "key": key, "title": a.get("title") or "", "artist": a.get("artist") or "", "year": str(a.get("year") or ""),
             "kind": d.get("kind") or "artwork", "books": books, "words": words, "total": sum(words.values()),
             "images": len(imgs), "rights": (d.get("rights") or {}).get("status") or "",
-            "works": a.get("works") or [],
+            "works": a.get("works") or [], "researched": key in research,
         })
     return rows
 
@@ -223,6 +229,8 @@ def status_of(r: dict) -> str:
         return PROJECT_STATUS.get(r["key"], "in-progress")
     if r["note"] and not (INDEX_MODE and r["note"]["status"] == "in-progress"):     # with an index, only the index says what is in progress
         return r["note"]["status"]
+    if r.get("researched"):
+        return "researched"
     if r["total"] >= MIN_WORDS or len(r["books"]) >= 2:
         return "candidate"
     return "thin-text"
@@ -234,7 +242,7 @@ TEST_BATCH = ["christus-st-eligius", "friedrich-chalk-cliffs-on-rugen", "rembran
               "tischbein-goethe-in-the-roman-campagna", "carpaccio-miracle-of-the-relic-of", "cosimo-the-death-of-procris", "ensor-christ-s-entry-into-brussels",
               "surikov-the-boyarina-morozova", "titian-bacchus-and-ariadne"]
 PROJECT_STATUS: dict[str, str] = {}              # artwork key -> `done` | `in-progress` (filled from an index.json)
-ORDER = ["done", "in-progress", "recommended-1", "recommended-2", "recommended-3", "recommended-4", "recommended-5", "runner-up", "considered", "candidate",
+ORDER = ["done", "in-progress", "recommended-1", "recommended-2", "recommended-3", "recommended-4", "recommended-5", "runner-up", "considered", "researched", "candidate",
          "covered", "covered-assumed", "not-flat", "excluded", "thin-text", "theme"]
 
 
@@ -288,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
     L.append(f"  - `candidate`: enough text for a twelve-minute script ({MIN_WORDS:,} words of source text or more, or two books or more); YouTube and the reproduction are not checked yet.")
     L.append("  - `covered`: a large dedicated video exists on YouTube (measured); `covered-assumed`: very famous, assumed covered, not measured.")
     L.append("  - `not-flat`: not a flat painting (sculpture, embroidery, ceiling, installation): the pipeline's camera moves do not fit.")
+    L.append("  - `researched`: the painting has an accepted web research (library/research/index.json, brief 2), with or without a book.")
     L.append(f"  - `thin-text`: one book and under {MIN_WORDS:,} words: not enough for a long video.")
     L.append("  - `theme`: a themed chapter of a book, not one artwork.")
     L.append("- **test**: `test-1` to `test-10`: the owner's test batch of 2026-11-19, ten paintings from the middle of the ranking that are made first, in this order, to test the content before the recommended ones.")

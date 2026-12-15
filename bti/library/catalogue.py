@@ -618,7 +618,17 @@ def load_artworks() -> ArtworksDict:
     d = read_json(f) if f.is_file() else {}
     if not isinstance(d, dict):
         raise LibraryDataError("artworks.json is corrupt: the top level must be an object")
-    return ArtworksDict(d, load_aliases())
+    return ArtworksDict(_with_research(d), load_aliases())
+
+
+def _with_research(d: dict) -> dict:
+    """The artworks with the accepted web research (library/research/index.json, brief 2): a painting known only from the web is an
+    artwork with no works; an artwork of the books gets `research`. A damaged index leaves the books' artworks as they are."""
+    try:
+        from .research import entry
+        return entry.merged(d)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return d
 
 
 def resolve_key(key: str) -> str | None:
