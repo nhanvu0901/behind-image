@@ -36,12 +36,16 @@ def test_replan_gets_whole_catalogue_without_old_subject_table(tmp_path):
 def test_choose_folder_includes_numbered_candidate_sheets(tmp_path):
     from bti.visual.workspace import build_choose
     source = Path(__file__).parent / 'fixtures' / 'landscape' / 'media' / 'painting.png'
-    visual = {'cast': [{'id': 'a'}], 'wanted': [{'id': 'w1', 'search': 'town'}]}
+    visual = {'cast': [{'id': 'a'}], 'wanted': [{'id': 'w1', 'search': 'town', 'must_show': 'a market square'}],
+              'moments': [{'line': 'b1', 'w0': 1, 'w1': 4, 'show': {'want': 'w1', 'else': {'whole': True}}}]}
+    timing = {'words': [{'w': word} for word in ('The', 'market', 'bustled.', 'People', 'gathered.')]}
     search = {'wants': {'w1': {'candidates': [{'n': 1, 'thumb': str(source), 'title': 'Old town'}], 'tried_queries': ['town']}}}
-    root = build_choose(tmp_path, visual, search, root=tmp_path / 'choose')
+    root = build_choose(tmp_path, visual, search, timing=timing, root=tmp_path / 'choose')
     wants = json.loads((root / 'inputs/wants.json').read_text())
     assert wants[0]['id'] == 'w1' and (root / wants[0]['sheet']).is_file()
     assert wants[0]['candidates'][0]['n'] == 1
+    assert wants[0]['must_show'] == 'a market square'
+    assert [sentence['text'] for sentence in wants[0]['sentences']] == ['The market bustled.', 'People gathered.']
 
 
 def test_context_exposes_revisions_for_script(tmp_path):

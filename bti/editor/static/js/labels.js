@@ -1168,7 +1168,7 @@ export const SCORECARD_LABELS = {
     borrowed_pictures: 'Hình mượn ngoài tranh',
     borrowed_picture_returns: 'Hình mượn xuất hiện từ ba lượt',
     short_shots: 'Cảnh thường ngắn dưới 2,5 giây',
-    repeated_regions: 'Vùng tranh lặp lại nhiều nhất',
+    repeated_regions: 'Góc nhìn tranh lặp lại',
     subject_not_shown: 'Đoạn nhắc chủ thể nhưng không chiếu',
     unfilled_identity: 'Mốc chương hoặc tên kênh chưa phủ kín khung',
     loudness: 'Độ lớn tiếng tổng thể',
@@ -1188,6 +1188,7 @@ export const SCORECARD_LABELS = {
 // worker opus-camera: the scorecard's two camera rows (same words as the PDF scorecard).
 Object.assign(SCORECARD_LABELS.metric, {
   camera_turn_backs: 'Cảnh máy quay đổi hướng',
+  head_cut_views: 'Góc nhìn cắt đầu người',
   camera_repeated_views: 'Góc nhìn liên tiếp gần giống nhau',
 });
 // end worker opus-camera

@@ -16,6 +16,7 @@ from bti.draft.camera import (
     build_main_camera,
     ease_into_drift,
     ensure_no_one_sided_edge,
+    edge_speed,
     keep_alive,
     head_cut,
     head_safe_pose,
@@ -44,7 +45,8 @@ from bti.visual.helpers import (
     thing_shown, timing_with_chapter_roles, visible_pair_parts,
 )
 from bti.visual.views import (
-    cast_heads, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
+    annotated_heads, cast_heads, full_width_head_cuts, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
+    settled_head_cuts, view_heads,
 )
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
@@ -476,13 +478,16 @@ def plain_caption_params(style, picture_left_pct):
             "look": "plain", "x_pct": round(max(x, picture_left_pct), 4)}
 
 
-def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None, facts=None):
+def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None, facts=None, view_trace=None):
     """Compose a storyboard and its notes from in-memory documents."""
     style_id = style.get("id", "gae") if isinstance(style, dict) else style
     bundle = registry.load_bundle(style_id)
     config = dict(bundle.style.get("compose", {}))
     if isinstance(style, dict):
         config.update(style.get("compose", {}))
+    targets = load_targets(style_id)
+    if isinstance(style, dict):
+        targets.update(style.get("quality") or {})
     words = timing["words"]
     wanted = {w["id"]: w for w in visual.get("wanted", [])}
     cast = {c["id"]: c for c in visual.get("cast", [])}
@@ -510,6 +515,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     if closing_line_ids is None:
         closing_line_ids = closing_lines(role_timing)
     outro_line_ids = lines_in_role(role_timing, "outro")
+    marked_close_lines = lines_in_role(role_timing, "closing")
     cold_line_ids = lines_in_role(role_timing, "cold_open")
     bridge_start = opening_bridge_start(role_timing)
     outro_start = next((b["w0"] for b in timing.get("beats", []) if b["id"] in outro_line_ids), None)
@@ -529,6 +535,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     ):
         label_until = None
     entries = []
+    chapter_mark_cameras = {}
     initial_notes = []
     moments = []
     for original in visual["moments"]:
@@ -675,7 +682,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
 
     # Reserve space for each point group or KEY-01 labels by moving the
     # following cut only within the next shot's floor and program segment.
-    mark_height_cap = load_targets(style_id)["mark_max_height_pct"]
+    mark_height_cap = targets["mark_max_height_pct"]
     ring_defaults = bundle.param_defaults("AN-01")
     list_member_s = POINTER_SHOWN_MIN_S + float(ring_defaults.get("draw_s", 0.5)) + float(ring_defaults.get("fade_s", 0.4))
     # Leave room for rounding against the scorecard's word timing limit.
@@ -1563,6 +1570,64 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 params["camera"] = [pose]
                 slots["image"].pop("region", None)
                 chosen_region = None
+            else:
+                head_regions = [chosen_region, *show_regions]
+                poses = resolve_camera(params["camera"])
+                cuts = settled_head_cuts(poses, start, end, asset, head_regions, pbox_edge, include_bands=False)
+                heads = annotated_heads(asset)
+                band_cuts = full_width_head_cuts(poses, start, end, heads, pbox_edge) if not cuts else {}
+                cuts = cuts or band_cuts
+                if cuts:
+                    chapter_mark_cameras["s_" + moment["id"]] = deepcopy(params["camera"])
+                    desired = poses[-1][1:4]
+                    required = [region_point_box(regions.get(name))
+                                for name in dict.fromkeys(label_names + point_names + number_names)]
+                    required = [box for box in required if box]
+                    pose = None
+                    if band_cuts and show_regions == [chosen_region]:
+                        focus = region_point_box(regions.get(chosen_region))
+                        readings = [box for item in all_members for intent in item["say"] if "read" in intent
+                                    and (box := region_point_box(regions.get(intent["read"]["region"])))]
+                        pose = detail.close_without_cutting_heads(focus, [*required, *readings], heads.values(),
+                                                                 desired, pbox_edge, w, h)
+                        if pose and any(_number_has_room_outside(box, desired) and not _number_has_room_outside(box, pose)
+                                        for name in number_names if (box := region_point_box(regions.get(name)))):
+                            pose = None
+                        if pose and settled_head_cuts([(start, *pose, "linear")], start, end, asset, head_regions, pbox_edge):
+                            pose = None
+                    if pose:
+                        note = "framed a closer view of the region without cutting heads"
+                    else:
+                        protected = view_heads(asset, head_regions, pbox_edge, desired)
+                        protected.update((name, heads[name]) for name in cuts)
+                        boxes = [*protected.values(), *required, *(
+                            box for name in head_regions if (box := region_point_box(regions.get(name)))
+                        )]
+                        whole = whole_painting_frame(w, h, pbox_edge)
+                        pose = next((pose for pose in _mark_view_candidates(boxes, desired, pbox_edge, whole[2])
+                                     if all(box_inside_frame(b, *pose, tol=0)[0] for b in boxes)
+                                     and not settled_head_cuts([(start, *pose, "linear")], start, end,
+                                                               asset, head_regions, pbox_edge)), whole)
+                        note = "fitted the view on the matte to keep the heads whole"
+                    params["camera"] = [{"cx": pose[0], "cy": pose[1], "zoom": pose[2],
+                                         "at": {"rel": 0.0}, "ease": "linear"}]
+                    notes.append({"moment": moment["id"], "rule": "C3", "what": note})
+                held_seconds = end - start
+                camera = params["camera"]
+                poses = resolve_camera(camera)
+                if held_seconds > targets["painting_hold_max_s"] and all(
+                    edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1.0 for a, b in zip(poses, poses[1:])
+                ):
+                    held = poses[-1][1:4]
+                    protected = view_heads(asset, head_regions, pbox_edge, held)
+                    boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
+                             if (box := region_point_box(regions.get(name))) and box_inside_frame(box, *held, tol=0)[0]]
+                    boxes.extend(box for box in protected.values() if box_inside_frame(box, *held, tol=0)[0])
+                    candidate = _held_drift(camera[0], boxes, held_seconds)
+                    if any((k["cx"], k["cy"], k["zoom"]) != held for k in candidate) and not settled_head_cuts(
+                        resolve_camera(candidate), start, end, asset, head_regions, pbox_edge
+                    ):
+                        params["camera"] = candidate
             last = params["camera"][-1]
             for name in number_names:
                 box = region_point_box(regions.get(name))
@@ -1896,6 +1961,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             labels = []
             seen_labels = set()
             label_moments = {}
+            label_words = {}
             untimed_labels = False
             times = []
 
@@ -1915,6 +1981,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 else:
                     seen_labels.add(signature)
                     label_moments[signature] = mid
+                    label_words[signature] = label["word"] if timed else None
                     untimed_labels |= not timed
                     times.append(max(start, at))
                     labels.append({"text": text, "ref": name, "side": "auto", "style": "italic"})
@@ -1924,6 +1991,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if untimed_labels:
                     notes.append({"moment": moment["id"], "rule": "C7", "what": "labels without word entries appear together at the start of their moment"})
                 ov_start, ov_end = min(times), end
+                last_label = labels[-1]
+                signature = last_label["ref"], last_label["text"]
+                closing_member = next((m for m in all_shot_members
+                                       if m["id"] == label_moments[signature] and m["line"] in marked_close_lines), None)
+                release_at_sentence = closing_member is not None
+                if closing_member:
+                    label_word = label_words[signature]
+                    _, sentence_end = sentence_for_word(timing, label_word if label_word is not None else closing_member["w1"] - 1)
+                    ov_end = min(end, float(words[sentence_end - 1]["e"]))
+                    # The key can start transparent ahead of the first cue if the last
+                    # sentence leaves less than the technique's minimum display span.
+                    min_key = bundle.spec("KEY-01")["timing"]["min_s"]
+                    ov_start = max(start, min(ov_start, ov_end - min_key))
+                    if ov_end - ov_start < min_key - 1e-6:
+                        ov_end = min(end, ov_start + min_key)
                 for row, at in zip(labels, times):
                     row["at"] = round(at - ov_start, 6)
                 label_reg_set = {row["ref"] for row in labels}
@@ -2115,7 +2197,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             "highlight_parts": True,
                             "avoid_regions": avoid_list,
                             "dim_picture_to": key_dim_floor,
-                            **({"spoken_leave": True} if follows else {}),
+                            **({"spoken_leave": True} if follows or release_at_sentence else {}),
                         }, stage_start, stage_end - stage_start, allow_short=True)
 
         # C6: classify pointer intents, sequence across moments or mixed/overlapping devices,
@@ -2405,6 +2487,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 strips[-1]["params"].update(plain_caption_params(caption_style, left))
         # Composed strips are painted last, above any dimming overlay.
         shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
+        if view_trace is not None:
+            view_trace[shot["id"]] = [item["id"] for item in all_shot_members]
         shots.append(shot)
     for _, mid, _, data in pending_readings:
         notes.append({"moment": mid, "rule": "C7", "region": data["region"], "reason": "reading_minimum",
@@ -2560,7 +2644,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     if cfg:
         doc, _ = identity.apply_identity(doc, selected, bundle.style, tm,
                                          {"main_asset": main, "picks": picks, "visual": visual,
-                                          "opening_strip_floor": label_until}, defaults=bundle.param_defaults)
+                                          "opening_strip_floor": label_until,
+                                          "chapter_mark_cameras": chapter_mark_cameras}, defaults=bundle.param_defaults)
     from bti.compose.text_guard import text_fields, has_vietnamese
     story_moments = {m["id"] for m in moments if m["w0"] >= first_sentence_end and m["line"] not in cold_line_ids
                      and words[m["w0"]]["s"] >= label_end}

@@ -543,6 +543,16 @@ def test_region_visits_are_counted_like_the_composer_joins_them_within_chapters(
     strict = {'id': 'gae', 'quality': {'region_repeat_max': 1}}
     repeats = [i for i in validate(doc, tm, picks, style=strict) if i['rule'] == 'V10']
     assert {i['moment'] for i in repeats} == {'m1', 'm2'}       # ROOM twice (across the card); ROOM_LEFT kept the view
+    doc['cast'] = [{'id': 'hall', 'kind': 'work', 'name': 'Hall', 'also': [], 'sub': '', 'strip': False, 'shown_by': []}]
+    want = {'id': 'hall_view', 'subject': 'hall', 'kind': 'work', 'search': 'Hall', 'alt': [],
+            'period': None, 'status': 'open', 'picture': None, 'tried': []}
+    doc['wanted'] = [want]
+    doc['moments'][1]['show'] = {'want': 'hall_view', 'else': {'region': 'ROOM'}}
+    assert not [i for i in validate(doc, tm, picks, style=strict, block_repeats=True) if i.get('code') == 'region_repeat']
+    want['status'] = 'none'
+    repeats = [i for i in validate(doc, tm, picks, style=strict, block_repeats=True) if i.get('code') == 'region_repeat']
+    assert {i['moment'] for i in repeats} == {'m1', 'm2'}
+    assert all('level' not in i for i in repeats)
 
 
 def test_v8_treats_region_names_with_same_box_identically_and_protects_cast_head():

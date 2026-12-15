@@ -25,7 +25,7 @@ def apply_choices(visual: dict, choices: dict, search: dict) -> dict:
     out = copy.deepcopy(visual)
     for w in out['wanted']:
         result = choices.get(w['id'], {})
-        found = result.get('status') == 'found' and result.get('picture')
+        found = result.get('status') == 'found' and result.get('picture') and not lacks_required_detail(w, result)
         w['status'] = 'found' if found else 'none'
         w['picture'] = result['picture'] if found else None
         w['tried'] = list(search.get('wants', {}).get(w['id'], {}).get('tried_queries') or [])
@@ -48,6 +48,17 @@ def apply_choices(visual: dict, choices: dict, search: dict) -> dict:
 def missing_sentences(visual: dict) -> list[str]:
     return [f"Chưa có hình dùng được cho {w.get('search', w['id'])}. Đã thử: {', '.join(w.get('tried') or []) or 'chưa có từ khóa'}."
             for w in visual['wanted'] if w.get('status') == 'none']
+
+
+def lacks_required_detail(want: dict, choice: dict) -> bool:
+    return bool(want.get('must_show')) and choice.get('shows_it') is False
+
+
+def usable_choices(visual: dict, choices: dict) -> dict:
+    """Turn a candidate that explicitly lacks the required detail into a missing choice before search or import."""
+    wants = {want['id']: want for want in visual['wanted']}
+    return {wid: {**row, 'pick': None} if lacks_required_detail(wants.get(wid, {}), row) else row
+            for wid, row in choices.items()}
 
 
 def _clip_choice_errors(wid: str, row: dict, candidates: list[dict]) -> list[str]:
@@ -78,7 +89,7 @@ def duplicate_choices(visual: dict, choices: dict, search: dict) -> dict[str, st
         wid = want["id"]
         choice = choices.get(wid)
         pick = choice.get("pick") if isinstance(choice, dict) else None
-        if pick is None:
+        if pick is None or lacks_required_detail(want, choice):
             continue
         candidates = search.get("wants", {}).get(wid, {}).get("candidates", [])
         candidate = next((row for row in candidates if row["n"] == pick), {})
@@ -102,7 +113,9 @@ def choice_errors(choice: dict, visual: dict, search: dict) -> list[str]:
         if not isinstance(row, dict) or 'pick' not in row:
             errors.append(f'{wid}: supply a choice or null')
             continue
-        if row['pick'] is None:
+        if 'shows_it' in row and not isinstance(row['shows_it'], bool):
+            errors.append(f'{wid}: shows_it must be true or false')
+        if row['pick'] is None or lacks_required_detail(w, row):
             continue
         candidates = search.get('wants', {}).get(wid, {}).get('candidates', [])
         if w.get('kind') == 'clip':
@@ -273,9 +286,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         kept = set(existing) - removable
         region_context = {'kept_regions': len(kept), 'existing_regions': sorted(kept), 'planned_regions': sorted(state['regions'])}
         state['region_context'] = region_context
-        ws = workspace.build_choose(pdir, visual, found, main=asset, regions=state['regions'], limits=limits_choose, region_context=region_context)
+        ws = workspace.build_choose(pdir, visual, found, timing=timing, main=asset, regions=state['regions'], limits=limits_choose, region_context=region_context)
         notes = invoke(ws, ctx, limits_choose, 'Agent đang chọn hình')
-        state['choice'] = json.loads((ws / 'out/choice.json').read_text(encoding='utf-8'))
+        state['choice'] = usable_choices(visual, json.loads((ws / 'out/choice.json').read_text(encoding='utf-8')))
         if state['regions']:
             from bti.picks.auto import helper
             check.sync_tighten(ws)
@@ -319,9 +332,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         first = {'wants': {wid: {'pick': row.get('pick')} for wid, row in state['choice'].items()}}
         second_view = webround.second_search_view(found, first)
         second_visual = {**visual, 'wanted': [w for w in visual['wanted'] if w['id'] in new_ids]}
-        ws = workspace.build_choose(pdir, second_visual, second_view, region_context=state.get('region_context'))
+        ws = workspace.build_choose(pdir, second_visual, second_view, timing=timing, region_context=state.get('region_context'))
         notes = invoke(ws, ctx, limits_choose, 'Agent đang chọn hình tìm thêm')
-        second = json.loads((ws / 'out/choice.json').read_text(encoding='utf-8'))
+        second = usable_choices(second_visual, json.loads((ws / 'out/choice.json').read_text(encoding='utf-8')))
         for wid, row in second.items():
             if row['pick'] is not None:
                 row['pick'] = found['round2']['map'][wid][row['pick'] - 1]
@@ -400,8 +413,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         clock = seams.get('clock') or time.time
         limited = state['search']['limited']
         clip_ids = {want['id'] for want in visual['wanted'] if want['kind'] == 'clip'}
-        duplicates = duplicate_choices(visual, state['choice'], state['search'])
-        for wid, choice in state['choice'].items():
+        selected = usable_choices(visual, state['choice'])
+        duplicates = duplicate_choices(visual, selected, state['search'])
+        for wid, choice in selected.items():
             if wid in duplicates:
                 ctx.log(f'{wid}: Hình đã được chọn cho {duplicates[wid]}, cần hình khác cho cùng chủ thể.')
                 continue
@@ -509,8 +523,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         require_current(current)
         validation_inputs = workspace.project_validation_inputs(
             pdir, timing, evidence={'facts': inp.facts, 'sources': evidence})
+        validation_inputs['style'] = storyboard.get('style', 'gae')
         with_captions, _ = repair.captioned_picks(visual, simulated)
-        issues = check.blocking_issues(check.validate(visual, picks=with_captions, **validation_inputs))
+        issues = check.blocking_issues(check.validate(visual, picks=with_captions, block_repeats=True, **validation_inputs))
         result = {}
         if issues:
             label = 'Sửa kịch bản hình sau khi tìm hình'

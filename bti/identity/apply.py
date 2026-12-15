@@ -847,6 +847,11 @@ class _Applier:
                 continue
             nxt = self.neighbour(i, +1)
             pic = self.camera_of(nxt) if nxt is not None else None
+            if pic:
+                # A narrative matte fallback does not change the chapter mark's framing.
+                camera = self.meta.get("chapter_mark_cameras", {}).get(nxt.get("id"))
+                if camera:
+                    pic = pic[0], camera
             if pic and self._fills_screen(pic[0], pic[1][0]):
                 key, cam = pic
                 first = cam[0]

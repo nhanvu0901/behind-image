@@ -58,13 +58,21 @@ def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=
     templates = workspace.REPO / 'skills/visual_plan'
     if root is None:
         root = workspace.build_plan(inp, timing, sources=sources)
+    missing = {want['id']: {'want': want['id'], 'search': want['search'], 'moments': []}
+               for want in visual['wanted'] if want['status'] == 'none'}
+    for moment in visual['moments']:
+        show = moment['show']
+        for part in show.get('pair', [show]):
+            if part.get('want') in missing:
+                missing[part['want']]['moments'].append({'id': moment['id'], 'line': moment['line'], 'else': part['else']})
     for name, value in (
-        ('inputs/context.json', {'mode': 'repair', 'made_from': visual['made_from']}),
+        ('inputs/context.json', {'mode': 'repair', 'made_from': visual['made_from'], 'style': style}),
         ('inputs/visual.json', visual),
         ('inputs/picks.json', picks),
         ('inputs/timing.json', timing),
         ('inputs/facts.json', inp.facts),
-        ('inputs/issues.json', [{k: i.get(k) for k in ('rule', 'code', 'moment', 'message')} for i in issues]),
+        ('inputs/issues.json', [{k: i[k] for k in ('rule', 'code', 'moment', 'message', 'moments', 'args') if k in i} for i in issues]),
+        ('inputs/unfound_wants.json', list(missing.values())),
         ('out/visual.json', with_settled_shows(visual)),
         ('out/regions.json', picks['assets'][picks['main_asset']]['regions']),
     ):
@@ -75,6 +83,9 @@ def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=
         instruction = (templates / f'{template}.template.md').read_text(encoding='utf-8')
         if template == 'REPAIR':
             instruction += '\n' + CLOSING_VIEW_GUIDANCE + '\n'
+            if any(issue.get('code') in ('region_repeat', 'whole_repeat') for issue in issues):
+                instruction += ('\nFor a repeated view, the issue’s moments list names all moments in that visit. '
+                                'Read inputs/unfound_wants.json to see which requests fell back to those views.\n')
         (root / name).write_text(workspace.render_instruction(instruction, style), encoding='utf-8')
     return root
 
@@ -112,7 +123,7 @@ def _cast_without_text(cast):
     return [{k: v for k, v in c.items() if k not in ('sub', 'strip')} if isinstance(c, dict) else c for c in cast]
 
 
-def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sources,
+def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sources, style=None,
              region_changes: list[str] | None = None) -> tuple[dict, list[dict], list[dict]]:
     """Check the repair answer and return the script and new region operations."""
     issues = []
@@ -162,7 +173,7 @@ def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sour
             if refused_captions:
                 answer = {**answer, 'captions': {key: value for key, value in answer['captions'].items()
                                                  if key not in refused_captions}}
-            return check.validate(answer, timing, picks, facts=facts, sources=sources)
+            return check.validate(answer, timing, picks, facts=facts, sources=sources, style=style, block_repeats=True)
 
         visual, found = keep_found_clips(before, visual, validate_answer)
         issues.extend(found)
@@ -191,7 +202,8 @@ def check_workspace(root: Path) -> dict:
     _, _, issues = evaluate(
         root, _read(root / 'inputs/visual.json'), _read(root / 'inputs/timing.json'), _read(root / 'inputs/picks.json'),
         facts=json.loads((root / 'inputs/facts.json').read_text(encoding='utf-8')),
-        sources=(root / 'inputs/sources.md').read_text(encoding='utf-8'), region_changes=changes,
+        sources=(root / 'inputs/sources.md').read_text(encoding='utf-8'),
+        style=_read(root / 'inputs/context.json').get('style'), region_changes=changes,
     )
     return {'ok': not check.blocking_issues(issues), 'issues': issues, 'region_changes': changes}
 

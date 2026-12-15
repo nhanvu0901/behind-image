@@ -261,7 +261,7 @@ def run_check(root: Path, *, edit_scope: tuple[dict, list[str]] | None = None) -
         validation = {'timing': timing, 'style': context_data.get('style'), 'facts': facts,
                       'sources': sources.read_text(encoding='utf-8') if sources.is_file() else ''}
         if edit_scope is None:
-            issues = validate(doc, picks=picks, **validation)
+            issues = validate(doc, picks=picks, block_repeats=True, **validation)
             # While planning, every want is still open: one that no moment shows would be searched for nothing, so the plan
             # must use it or drop it (brief 9). After the search it stays a warning (repair, edits, the page).
             issues = [{k: v for k, v in i.items() if k != 'level'} if i.get('code') == 'wanted_unused' else i for i in issues]

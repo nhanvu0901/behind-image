@@ -371,9 +371,9 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
             raise PartError('picks_auto_no_output', 'Việc tìm hình chưa hoàn tất.')
     choices = {}
     if fresh:
-        choose_ws = __import__('bti.visual.workspace', fromlist=['build_choose']).build_choose(pdir, view, found)
+        choose_ws = __import__('bti.visual.workspace', fromlist=['build_choose']).build_choose(pdir, view, found, timing=timing)
         invoke(choose_ws, check.run_check, 'Agent đang chọn hình')
-        choices = json.loads((choose_ws / 'out/choice.json').read_text(encoding='utf-8'))
+        choices = job.usable_choices(view, json.loads((choose_ws / 'out/choice.json').read_text(encoding='utf-8')))
         if web is not None and web.usable():
             import time
             from bti.picks.auto import webround
@@ -388,9 +388,9 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
             if new_ids:
                 second_view = webround.second_search_view(found, first)
                 second_visual = {**view, 'wanted': [w for w in fresh if w['id'] in new_ids]}
-                second_ws = __import__('bti.visual.workspace', fromlist=['build_choose']).build_choose(pdir, second_visual, second_view)
+                second_ws = __import__('bti.visual.workspace', fromlist=['build_choose']).build_choose(pdir, second_visual, second_view, timing=timing)
                 invoke(second_ws, check.run_check, 'Agent đang chọn hình tìm thêm')
-                second = json.loads((second_ws / 'out/choice.json').read_text(encoding='utf-8'))
+                second = job.usable_choices(second_visual, json.loads((second_ws / 'out/choice.json').read_text(encoding='utf-8')))
                 for wid, row in second.items():
                     if row['pick'] is not None:
                         row['pick'] = found['round2']['map'][wid][row['pick'] - 1]

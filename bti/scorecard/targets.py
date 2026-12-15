@@ -24,6 +24,8 @@ DEFAULT_TARGETS: dict[str, float | int] = {
     "short_shot_min_s": DEFAULT_STYLE["compose"]["shot_min_s"],
     "short_shots_max": 0,
     "region_repeat_max": DEFAULT_STYLE["quality"]["region_repeat_max"],
+    "whole_repeat_max": DEFAULT_STYLE["quality"]["whole_repeat_max"],
+    "painting_hold_max_s": DEFAULT_STYLE["quality"]["painting_hold_max_s"],
     "subject_not_shown_max": 0,
     "unfilled_identity_max": 0,
     "identity_fill_min_cover": 0.95,

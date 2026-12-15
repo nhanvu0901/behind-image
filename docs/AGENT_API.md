@@ -547,6 +547,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `outro_word_count` | after_fix | Keep the outro between 12 and 28 words. |
 | `page_not_found` | no | Ask for a page that exists in the book. |
 | `page_not_in_work` | no | Ask for a page inside the page range of this work. |
+| `painting_hold_long` | after_fix | Change the painting view or plan camera movement before the hold exceeds the style limit. |
 | `part_missing` | later | A rendered part is missing: call POST /api/projects/{pid}/export/start again; unchanged ~60 s parts are kept. |
 | `picks_approved` | after_fix | The picks are approved: send redo true to let the agent choose again (the approval is dropped and the picks must be approved again). |
 | `picks_auto_limit` | later | The agent used up the limits of one session (time and steps): call POST /api/projects/{pid}/picks/auto again; the parts that finished are kept. |
@@ -584,6 +585,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `real_models_off` | no | Real model and paid calls are switched off on this machine (BTI_NO_REAL_MODELS): the owner must turn them on. |
 | `region_name` | after_fix | Use a region name made of letters, digits, - and _ (see `region` for the bad one). |
 | `region_outside` | after_fix | Keep the region inside the picture (x and y between 0 and 1): see `region`. |
+| `region_repeat` | after_fix | Choose another relevant detail for some visits to this region, including visits caused by missing pictures. |
 | `region_shape` | after_fix | Give the region numeric x and y (and a short label): see `region` for the bad one. |
 | `render_failed` | after_fix | Change the values of the shot (and overlay, technique, asset) the answer names, save the storyboard, then render again. |
 | `retry_no_files` | after_fix | The saved files of the last run (cache/picks_auto: plan, search, choice) are not in the project: call POST /api/projects/{pid}/picks/auto with these lines and redo true; it chooses again. |
@@ -713,6 +715,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `voice_worker_failed` | later | The voice worker failed: call POST /api/projects/{pid}/voice/generate again, finished sentences are kept. |
 | `wanted_same_source_picture` | after_fix | Choose a different source picture for the second wanted entry, or leave it unresolved. |
 | `wanted_unused` | after_fix | Show the wanted picture on the moment of its line, {"want": id, "else": a region or the whole painting}, or remove it from wanted. |
+| `whole_repeat` | after_fix | Choose relevant painting details for some returns to the whole painting outside the opening and close. |
 | `whole_unverified` | after_fix | Check the main painting against a reproduction of the whole work. |
 | `work_not_found` | no | Use a work id (book/n) listed by GET /api/library/books/{book}/works. |
 | `workspace_invalid` | after_fix | The draft workspace is damaged: run the draft again. |

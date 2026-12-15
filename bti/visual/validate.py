@@ -160,13 +160,15 @@ def _moment_span(moment: dict, timing: dict) -> float:
     return max(speech_end - start, slot_end - start)
 
 
-def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None, sources: str = "", mark_scope: set[str] | None = None) -> list[dict]:
+def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None, sources: str = "", mark_scope: set[str] | None = None, block_repeats: bool = False) -> list[dict]:
     """Return all determinable issues without changing the supplied documents."""
     issues = []
     cfg = _compose_cfg(style)
     from bti.scorecard.targets import load_targets
     style_id = style.get("id", "gae") if isinstance(style, dict) else (style or "gae")
-    region_repeat_max = (style.get("quality") or {}).get("region_repeat_max", load_targets(style_id)["region_repeat_max"]) if isinstance(style, dict) else load_targets(style_id)["region_repeat_max"]
+    limits = load_targets(style_id)
+    if isinstance(style, dict):
+        limits.update(style.get("quality") or {})
     floor_s = float(cfg["shot_min_s"])
     label_max_words = int(cfg.get("label_max_words", DEFAULT_STYLE["compose"]["label_max_words"]))
     closing_min_area = float(cfg.get("closing_region_min_area", DEFAULT_STYLE["compose"]["closing_region_min_area"]))
@@ -217,7 +219,6 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     turn_line_ids = turn_lines(timing)
     closing_shows = []
     cursor = 0
-    regions = Counter()
     intros = set()
     cast = doc["cast"]
     members = {m["id"]: m for m in cast}
@@ -304,16 +305,25 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         opening = opening_span(timing.get("chapters") or [], words)
     except (KeyError, TypeError, ValueError, IndexError):
         spans, opening = [], None
+
+    def planned_view(part):
+        want = wanted.get(part.get("want"), {})
+        return part if want.get("status") == "open" else resolve_want(part, wanted)
+
     groups = {}
     for index, m in enumerate(doc["moments"]):
-        if not 0 <= m["w0"] < len(words):
+        if not 0 <= m["w0"] < m["w1"] <= len(words):
             continue
         show = m["show"]
-        if "want" in show:
-            entry = wanted.get(show["want"], {})
-            show = {"picture": entry["picture"]} if entry.get("status") == "found" and entry.get("picture") else show["else"]
+        if "pair" in show:
+            parts = [planned_view(part) for part in show["pair"]]
+            pictures = [part for part in parts if "picture" in part or "want" in part]
+            show = {"pair": pictures} if len(pictures) == 2 else (pictures or parts)[0]
+        else:
+            show = planned_view(show)
         start = (opening["dur"] if opening else 0.0) if index == 0 else float(words[m["w0"]]["s"])
         groups.setdefault(group_of(start, spans), []).append(dict(m, show=show))
+    visits = {}
     for items in groups.values():
         if main in assets:
             from bti.media.contentbox import box_of
@@ -328,6 +338,19 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 runs.append([item])
         for run in runs:
             ids = [item["id"] for item in run]
+            show = run[0]["show"]
+            opening_run = run[0]["id"] == doc["moments"][0]["id"] or all(
+                (beats.get(item["line"]) or {}).get("chapter") in cold_ids for item in run)
+            closing_run = all(item["line"] in closing_line_ids for item in run)
+            if "region" in show or (show.get("whole") and not (opening_run or closing_run)):
+                key = ("region", show["region"]) if "region" in show else ("whole", "whole painting")
+                visits.setdefault(key, []).append(run)
+            if ("region" in show or show.get("whole")) and not closing_run and all(item.get("move") == "hold" for item in run):
+                hold_max = limits["painting_hold_max_s"]
+                duration = _moment_span({"w0": run[0]["w0"], "w1": run[-1]["w1"]}, timing)
+                if duration > hold_max:
+                    issue("V10", ids[0], f"{', '.join(ids)}: allow a change or movement during this {duration:.1f}-second painting view (maximum still hold {hold_max:g}).",
+                          code="painting_hold_long", level="review", moments=ids, args={"duration": round(duration, 2), "limit": hold_max})
             for item in run:
                 view_run[item["id"]] = {"w0": run[0]["w0"], "w1": run[-1]["w1"]}
             if mark_scope is not None and not mark_scope.intersection(ids):
@@ -468,13 +491,6 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V3", mid, f"{mid}: show a listed depiction of {about} or explain about_not_shown.")
         if "want" in show and show["want"] not in wanted:
             issue("V4", mid, f"{mid}: use a wanted id that exists.")
-        if "region" in show:
-            previous_show = doc["moments"][index - 1].get("show") if index else None
-            if mid in kept_view:
-                if kept_view[mid] is None:
-                    regions[show["region"]] += 1
-            elif previous_show != show:
-                regions[show["region"]] += 1   # without the painting, only equal neighbours are one view
         if "whole" in show and index > 0 and not in_closing:
             issue("V9", mid, f"{mid}: whole painting view; verify it serves the narration.", level="review")
         if "map" in show and show["map"].get("picture") and show["map"]["picture"] not in assets:
@@ -668,11 +684,50 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V6", None, f"{member['id']}: disable the strip for ideas and text.", subject=member["id"])
         if sub and forbidden_text(sub):
             issue("V12", None, f"{member['id']}: replace file or source text in the subtitle.", subject=member["id"])
-    for region, count in regions.items():
-        if count > region_repeat_max:
-            for m in doc["moments"]:
-                if m["show"] == {"region": region}:
-                    issue("V10", m["id"], f"{m['id']}: {region} appears in {count} moments; choose another view or subject.", level="review")
+    geometric = None
+    if main_picture.get("width") and main_picture.get("height") and words and timing.get("duration"):
+        from bti.visual.views import predict_painting_visits
+
+        try:
+            geometric = predict_painting_visits(doc, timing, picks, style or style_id, facts)
+        except (IndexError, KeyError, TypeError, ValueError):
+            # Incomplete scripts may not compose. Their structural or reference
+            # errors are already reported by the checks above.
+            pass
+    level = "error" if block_repeats else "review"
+    if geometric is not None:
+        from bti.visual.views import SETTLED_FRAME_IOU, frame_iou
+
+        for group in geometric:
+            kind = "whole" if group["whole"] else "region"
+            limit = limits[f"{kind}_repeat_max"]
+            count = len(group["visits"])
+            if count <= limit:
+                continue
+            regions = sorted(group["regions"])
+            name = "whole painting" if group["whole"] else " / ".join(regions) or "the same painting crop"
+            alternatives = sorted({region for other in geometric if not other["whole"] and other is not group
+                                   and len(other["visits"]) < limits["region_repeat_max"]
+                                   and (group["whole"] or frame_iou(group["frame"], other["frame"]) < SETTLED_FRAME_IOU)
+                                   for region in other["regions"] if region not in regions})
+            same_regions = f" These region names produce this view: {', '.join(regions)}." if regions else ""
+            distinct = f" Smaller distinct views with visits available: {', '.join(alternatives)}." if alternatives else ""
+            for visit in group["visits"]:
+                ids = list(dict.fromkeys(mid for frame in visit for mid in frame["moments"] if mid))
+                if ids:
+                    issue("V10", ids[0], f"{', '.join(ids)}: {name} appears in {count} separate visits (maximum {limit})."
+                          f"{same_regions}{distinct} Choose another view that serves the narration.",
+                          code=f"{kind}_repeat", level=level, moments=ids,
+                          args={"view": name, "count": count, "limit": limit, "regions": regions, "alternatives": alternatives})
+    else:
+        for (kind, name), runs in visits.items():
+            count = len(runs)
+            limit = limits[f"{kind}_repeat_max"]
+            if count > limit:
+                for run in runs:
+                    ids = [item["id"] for item in run]
+                    issue("V10", ids[0], f"{', '.join(ids)}: {name} appears in {count} separate views (maximum {limit}); choose another view that serves the narration.",
+                          code=f"{kind}_repeat", level=level, moments=ids, args={"view": name, "count": count, "limit": limit})
     def shown_pictures(show):
         parts = [part for _, part in visible_pair_parts(show["pair"], wanted)] if "pair" in show else [resolve_want(show, wanted)]
         return [part["picture"] for part in parts if part.get("picture") and part["picture"] != main

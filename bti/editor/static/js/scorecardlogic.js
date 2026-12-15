@@ -29,6 +29,7 @@ export function formatMetricValue(m) {
   }
   if (k === 'repeated_regions') {
     const top = (m.items || [])[0];
+    if (top?.whole) return `Toàn tranh ${top.count} lượt · góc chi tiết nhiều nhất ${v} lượt`;
     return top ? `${top.count} lần (${top.label || top.region})` : '0';
   }
   if (k === 'loudness') return `${comma(v.lufs, 1)} LUFS`;
@@ -45,7 +46,10 @@ export function formatMetricTarget(m) {
   if (['marks_on_person', 'short_shots', 'subject_not_shown', 'unfilled_identity'].includes(k)) return T.zero;
   if (k === 'name_strips') return T.strips;
   if (k === 'borrowed_pictures') return T.borrowed(comma(t?.min_s ?? 3, 1), comma(t?.max_gap_s ?? 120, 0));
-  if (k === 'repeated_regions') return T.maxRepeat(t);
+  if (k === 'repeated_regions') {
+    const whole = (m.items || []).find((it) => it.whole);
+    return whole ? `Tối đa ${whole.target} lượt toàn tranh và ${t} lượt/góc chi tiết` : T.maxRepeat(t);
+  }
   if (k === 'loudness') return T.loudness(comma(t?.lufs ?? -15, 1), comma(t?.tolerance ?? 1.5, 1));
   if (k === 'pause_vs_speech') return T.pause(comma(t?.min_db ?? 6, 0), comma(t?.max_db ?? 22, 0));
   return String(t ?? '');
@@ -54,6 +58,9 @@ export function formatMetricTarget(m) {
 export function formatMetricDetail(m) {
   const k = m?.key, items = m?.items || [];
   if (!items.length) return '';
+  if (k === 'head_cut_views') {
+    return [m.hint, ...items.map((it) => `${formatClock(it.time)} ${it.shot} (${it.heads.join(', ')})`)].filter(Boolean).join(' · ');
+  }
   if (k === 'borrowed_picture_returns') {
     return items.map((it) => `${it.asset} (${it.count} lượt, ${it.times.map(formatClock).join(', ')})`).join(' · ');
   }

@@ -28,6 +28,17 @@ def test_choice_validation_requires_known_candidate_and_metadata():
     assert not choice_errors({'w1': {'pick': None}}, visual, search)
 
 
+def test_choice_lacking_the_required_detail_is_not_imported():
+    from bti.visual.job import choice_errors, usable_choices
+    visual = {'cast': [], 'wanted': [{'id': 'w1', 'must_show': "a carpet at the Virgin's feet"}]}
+    search = {'wants': {'w1': {'candidates': [{'n': 1}]}}}
+    choices = {'w1': {'pick': 1, 'shows_it': False}}
+    assert not choice_errors(choices, visual, search)
+    assert usable_choices(visual, choices)['w1']['pick'] is None
+    assert choice_errors({'w1': {'pick': None, 'shows_it': 'false'}}, visual, search)
+    assert apply_choices(visual, {'w1': {'status': 'found', 'picture': 'A', 'shows_it': False}}, search)['wanted'][0]['status'] == 'none'
+
+
 def test_maps_create_osm_requests_and_attach_found_key():
     from bti.visual.job import map_requests, apply_maps
     doc = {'moments': [{'id': 'm1', 'line': 'b0001', 'show': {'map': {'places': ['Lucca, Italy', 'Bruges, Belgium']}, 'else': {'whole': True}}}]}
