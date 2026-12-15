@@ -293,7 +293,7 @@ def settled_poses(keys, start, end, painting):
         yield at, stop, when, camera_at(keys, when)
 
 
-def painting_frames(ctx, main, painting, timing, visual, trace=None):
+def painting_frames(ctx, main, painting, timing, visual, trace=None, *, include_teasers=False):
     """Observe each settled view in order. None breaks consecutive visits."""
     from bti.compose.detail import PAINTING_CAMERAS
     from bti.engine.viewchecks import is_program_shot
@@ -312,8 +312,11 @@ def painting_frames(ctx, main, painting, timing, visual, trace=None):
         span = ctx.spans[i]
         image = (shot.get("slots") or {}).get("image") or {}
         if (not span or image.get("asset") != main or shot.get("technique") not in PAINTING_CAMERAS
-                or is_program_shot(shot, ctx.specs[i], ctx.bundle.style)
-                or any(o["technique"] == "AN-TEASE-01" for o in shot.get("overlays") or [])):
+                    or is_program_shot(shot, ctx.specs[i], ctx.bundle.style)):
+            yield None
+            continue
+        teaser = any(o.get("technique") == "AN-TEASE-01" for o in shot.get("overlays") or [])
+        if teaser and not include_teasers:
             yield None
             continue
         keys = ctx.keys_of(i, span)
@@ -335,6 +338,7 @@ def painting_frames(ctx, main, painting, timing, visual, trace=None):
             frame = painted_frame(pose, painting)
             yield {"shot": ctx.sid(i), "time": round(when, 2), "start": round(span[0], 2), "moments": ids,
                    "regions": sorted(regions), "frame": frame, "pose": pose, "whole": near_whole(frame, painting),
+                   "teaser": teaser,
                    "boundary": (bool(lines and (lines <= opening or lines <= closing)) or first in ids
                                 or at < opening_end or at >= closing_start)}
             prior_end = stop
@@ -348,7 +352,7 @@ def painting_visits(frames):
     details = []
     previous = None
     for row in frames:
-        if row is None or (row["whole"] and row["boundary"]):
+        if row is None or row.get("teaser") or (row["whole"] and row["boundary"]):
             previous = None
             continue
         if row["whole"]:
