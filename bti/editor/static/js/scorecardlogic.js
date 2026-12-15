@@ -54,6 +54,9 @@ export function formatMetricTarget(m) {
 export function formatMetricDetail(m) {
   const k = m?.key, items = m?.items || [];
   if (!items.length) return '';
+  if (k === 'head_cut_views') {
+    return [m.hint, ...items.map((it) => `${formatClock(it.time)} ${it.shot} (${it.heads.join(', ')})`)].filter(Boolean).join(' · ');
+  }
   if (k === 'borrowed_picture_returns') {
     return items.map((it) => `${it.asset} (${it.count} lượt, ${it.times.map(formatClock).join(', ')})`).join(' · ');
   }

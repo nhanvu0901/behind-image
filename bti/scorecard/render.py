@@ -17,6 +17,7 @@ METRIC_LABEL: dict[str, str] = {
     "short_shots": "Cảnh thường ngắn dưới 2,5 giây",
     "repeated_regions": "Vùng tranh lặp lại nhiều nhất",
     "camera_turn_backs": "Cảnh máy quay đổi hướng",
+    "head_cut_views": "Góc nhìn cắt đầu người",
     "camera_repeated_views": "Góc nhìn liên tiếp gần giống nhau",
     "subject_not_shown": "Đoạn nhắc tới chủ thể nhưng không chiếu",
     "unfilled_identity": "Mốc chương hoặc đoạn tên kênh chưa phủ kín khung",
@@ -184,6 +185,12 @@ def scorecard_md(sc: dict, title: str = "") -> str:
     for m in sc.get("metrics") or []:
         key = m.get("key")
         items = m.get("items") or []
+        if key == "head_cut_views" and items:
+            has_details = True
+            L += ["### Góc nhìn cắt đầu người", "", m["hint"], ""]
+            L.extend("- %s · %s · %s" % (words.clock(it["time"]), it["shot"], ", ".join(it["heads"])) for it in items)
+            L.append("")
+            continue
         if key == "repeated_regions" and items:
             has_details = True
             L.append("### Năm vùng tranh lặp lại nhiều nhất")

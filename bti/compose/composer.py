@@ -45,6 +45,7 @@ from bti.visual.helpers import (
 )
 from bti.visual.views import (
     cast_heads, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
+    settled_head_cuts, view_heads,
 )
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
@@ -529,6 +530,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     ):
         label_until = None
     entries = []
+    chapter_mark_cameras = {}
     initial_notes = []
     moments = []
     for original in visual["moments"]:
@@ -1563,6 +1565,22 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 params["camera"] = [pose]
                 slots["image"].pop("region", None)
                 chosen_region = None
+            else:
+                protected = view_heads(asset, [chosen_region, *show_regions], pbox_edge)
+                if settled_head_cuts(resolve_camera(params["camera"]), start, end, protected):
+                    chapter_mark_cameras["s_" + moment["id"]] = deepcopy(params["camera"])
+                    boxes = [*protected.values(), *(
+                        box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
+                        if (box := region_point_box(regions.get(name)))
+                    )]
+                    whole = whole_painting_frame(w, h, pbox_edge)
+                    desired = resolve_camera(params["camera"])[-1][1:4]
+                    pose = next((pose for pose in _mark_view_candidates(boxes, desired, pbox_edge, whole[2])
+                                 if all(box_inside_frame(b, *pose, tol=0)[0] for b in boxes)), whole)
+                    params["camera"] = [{"cx": pose[0], "cy": pose[1], "zoom": pose[2],
+                                         "at": {"rel": 0.0}, "ease": "linear"}]
+                    notes.append({"moment": moment["id"], "rule": "C3",
+                                  "what": "fitted the view on the matte to keep the heads whole"})
             last = params["camera"][-1]
             for name in number_names:
                 box = region_point_box(regions.get(name))
@@ -2560,7 +2578,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     if cfg:
         doc, _ = identity.apply_identity(doc, selected, bundle.style, tm,
                                          {"main_asset": main, "picks": picks, "visual": visual,
-                                          "opening_strip_floor": label_until}, defaults=bundle.param_defaults)
+                                          "opening_strip_floor": label_until,
+                                          "chapter_mark_cameras": chapter_mark_cameras}, defaults=bundle.param_defaults)
     from bti.compose.text_guard import text_fields, has_vietnamese
     story_moments = {m["id"] for m in moments if m["w0"] >= first_sentence_end and m["line"] not in cold_line_ids
                      and words[m["w0"]]["s"] >= label_end}

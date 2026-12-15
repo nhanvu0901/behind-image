@@ -1185,6 +1185,7 @@ export const SCORECARD_LABELS = {
 // worker opus-camera: the scorecard's two camera rows (same words as the PDF scorecard).
 Object.assign(SCORECARD_LABELS.metric, {
   camera_turn_backs: 'Cảnh máy quay đổi hướng',
+  head_cut_views: 'Góc nhìn cắt đầu người',
   camera_repeated_views: 'Góc nhìn liên tiếp gần giống nhau',
 });
 // end worker opus-camera

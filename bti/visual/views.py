@@ -55,6 +55,47 @@ def cast_heads(cast, asset, box=None) -> list[tuple]:
     return heads
 
 
+def view_heads(asset, region_names, painting) -> dict[str, tuple]:
+    """Annotated heads the view is responsible for, independent of the narration's subject."""
+    from bti.draft.camera import LARGE_REGION_SHARE, heads_in_region
+    from bti.engine.viewchecks import region_point_box
+
+    regions = asset.get("regions") or {}
+    targets = [box for name in region_names if (box := region_point_box(regions.get(name)))]
+    area = (painting[2] - painting[0]) * (painting[3] - painting[1])
+    wide = not targets or any((r - l) * (b - t) >= LARGE_REGION_SHARE * area for l, t, r, b in targets)
+    heads = {}
+    for name, region in regions.items():
+        if not {"head", "heads", "face", "faces"}.intersection(name.lower().split("_")):
+            continue
+        box = region_point_box(region)
+        if not box or box[0] >= box[2] or box[1] >= box[3]:
+            continue
+        large = (box[2] - box[0]) * (box[3] - box[1]) >= 0.02 * area
+        if (wide and large) or any(heads_in_region([box], target) for target in targets):
+            heads[name] = box
+    return heads
+
+
+def settled_head_cuts(keys, start, end, heads):
+    """Report cut heads in holds or slow drift, including holds before and after a move."""
+    from bti.draft.camera import DRIFT_MIN_PX_S, edge_speed, head_cut
+
+    if not keys or not heads:
+        return {}
+    stamps = [(start, keys[0][1:4]), *((key[0], key[1:4]) for key in keys), (end, keys[-1][1:4])]
+    cuts = {}
+    for (at, first), (stop, last) in zip(stamps, stamps[1:]):
+        if stop - at < 0.25 or edge_speed(first, last, stop - at) > 2 * DRIFT_MIN_PX_S:
+            continue
+        for name, head in heads.items():
+            for when, pose in ((at, first), (stop, last)):
+                if head_cut(head, pose):
+                    cuts.setdefault(name, when)
+                    break
+    return cuts
+
+
 def person_figure(region_name, cast, asset, heads) -> bool:
     """A region is a person's figure when the cast shows a person by it, or the head finder finds a cast head in it."""
     from bti.engine import viewchecks as VC

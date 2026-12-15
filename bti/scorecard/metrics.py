@@ -517,6 +517,27 @@ def _metric_short_shots(c: VC._Ctx, tgt: dict) -> dict:
     }
 
 
+def _metric_head_cut_views(c: VC._Ctx, main: str | None) -> dict:
+    from bti.compose.detail import PAINTING_CAMERAS
+    from bti.visual.views import settled_head_cuts, view_heads
+
+    items = []
+    asset = c.assets.get(main) or {}
+    if asset.get("width") and asset.get("height"):
+        painting = CB.box_of(asset, c.project_dir) or (0, 0, asset["width"], asset["height"])
+        for i, shot in enumerate(c.shots):
+            span = c.spans[i]
+            image = (shot.get("slots") or {}).get("image") or {}
+            if (not span or image.get("asset") != main or shot.get("technique") not in PAINTING_CAMERAS
+                    or VC.is_program_shot(shot, c.specs[i], c.bundle.style)):
+                continue
+            cuts = settled_head_cuts(c.keys_of(i, span), *span, view_heads(asset, [image.get("region")], painting))
+            if cuts:
+                items.append({"shot": c.sid(i), "time": round(min(cuts.values()), 2), "heads": sorted(cuts)})
+    return {"key": "head_cut_views", "value": len(items), "target": 0, "ok": not items, "items": items,
+            "hint": "Nới khung để thấy trọn những đầu người thuộc vùng đang chiếu."}
+
+
 def _camera_motion_metrics(c: VC._Ctx, main: str | None) -> list[dict]:
     """Two rows with target 0 (worker camcalm): shots on the main painting whose camera turns back on itself, and
     neighbouring shots on it that show mostly the same view (one rule with the composer and the review:
@@ -794,6 +815,7 @@ def compute_metrics(
         _metric_borrowed_pictures(ctx, main, tgt),
         _metric_borrowed_picture_returns(ctx, main),
         _metric_short_shots(ctx, tgt),
+        _metric_head_cut_views(ctx, main),
         _metric_repeated_regions(ctx, main, visual, tgt, timing_beats=timing_beats or None),
         _metric_subject_not_shown(ctx, picks, visual, timing, tgt),
         _metric_unfilled_identity(ctx, tgt),
