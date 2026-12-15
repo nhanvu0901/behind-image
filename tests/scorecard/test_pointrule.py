@@ -88,3 +88,41 @@ def test_only_actionable_omission_reasons_are_counted_and_split():
     metric = {m['key']: m for m in pointer_metrics(sb, visual, timing, {})}['pointers_asked_vs_drawn']
     assert metric['value'] == 5 and not metric['ok']
     assert metric['split'] == {**{reason: 1 for reason in sorted(reasons[:-1])}, 'under_strip': 0, 'outside_frame': 0, 'no_space': 0}
+
+
+def test_a_request_never_takes_the_mark_of_a_later_moment():
+    """BRIEF-1 C.5, the Eligius v2 shape: m39 asks for COIN_STACK at 256.4 s and has no mark; s_m74 draws it at 545.7 s for its own request."""
+    visual = {"moments": [{"id": "m39", "say": [{"point": [{"region": "COIN_STACK", "word": 0}]}]},
+                          {"id": "m74", "say": [{"point": [{"region": "COIN_STACK", "word": 1}]}]}]}
+    timing = {"duration": 600, "words": [{"s": 256.4}, {"s": 545.5}]}
+    picks = {"main_asset": "main", "assets": {"main": {"regions": {"COIN_STACK": {"x": 100, "y": 100, "rx": 20, "ry": 20}}}}}
+    sb = {"shots": [{"id": "s_m39", "moment": "m39", "start": {"t": 250}, "overlays": []},
+                    {"id": "s_m74", "moment": "m74", "start": {"t": 540},
+                     "overlays": [{"technique": "AN-01", "start": {"t": 545.7}, "params": {"at": "COIN_STACK", "radius": 30}}]}],
+          "compose_notes": [{"moment": "m39", "rule": "C6", "region": "COIN_STACK", "reason": "no_space"}]}
+    metrics = {m["key"]: m for m in pointer_metrics(sb, visual, timing, picks)}
+    assert metrics["pointer_off_word"]["ok"] and metrics["pointer_off_word"]["items"] == []
+    asked = metrics["pointers_asked_vs_drawn"]
+    assert asked["asked"] == 2 and asked["drawn"] == 1 and not asked["ok"]
+    assert [(i["moment"], i["reason"]) for i in asked["items"]] == [("m39", "no_space")]
+
+
+def test_a_mark_in_a_shot_without_moment_pairs_by_the_shot_that_holds_the_word():
+    visual = {"moments": [{"id": "m1", "say": [{"point": [{"region": "A", "word": 0}]}]}]}
+    timing = {"duration": 20, "words": [{"s": 3.0}]}
+    sb = {"shots": [{"id": "s1", "start": {"t": 0}, "overlays": [{"technique": "AN-01", "start": {"t": 3.2}, "params": {"at": "A"}}]},
+                    {"id": "s2", "start": {"t": 10}, "overlays": [{"technique": "AN-01", "start": {"t": 12}, "params": {"at": "A"}}]}]}
+    metrics = {m["key"]: m for m in pointer_metrics(sb, visual, timing, {})}
+    assert metrics["pointers_asked_vs_drawn"]["drawn"] == 1
+    # the mark of s2 has no request of its own: reported as today, and the request is not called off the word
+    assert [(i.get("shot"), "drawn_time" in i) for i in metrics["pointer_off_word"]["items"]] == [("s2", False)]
+
+
+def test_two_requests_on_one_region_in_one_moment_take_the_nearest_marks():
+    visual = {"moments": [{"id": "m", "say": [{"point": [{"region": "A", "word": 0}, {"region": "A", "word": 1}]}]}]}
+    timing = {"duration": 20, "words": [{"s": 2.0}, {"s": 6.0}]}
+    sb = {"shots": [{"id": "s", "moment": "m", "start": {"t": 0}, "overlays": [
+        {"technique": "AN-01", "start": {"t": 6.1}, "params": {"at": "A"}},
+        {"technique": "AN-01", "start": {"t": 2.1}, "params": {"at": "A"}}]}]}
+    metrics = {m["key"]: m for m in pointer_metrics(sb, visual, timing, {})}
+    assert metrics["pointer_off_word"]["ok"] and metrics["pointers_asked_vs_drawn"]["drawn"] == 2
