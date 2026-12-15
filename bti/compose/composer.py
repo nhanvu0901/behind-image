@@ -515,6 +515,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     if closing_line_ids is None:
         closing_line_ids = closing_lines(role_timing)
     outro_line_ids = lines_in_role(role_timing, "outro")
+    marked_close_lines = lines_in_role(role_timing, "closing")
     cold_line_ids = lines_in_role(role_timing, "cold_open")
     bridge_start = opening_bridge_start(role_timing)
     outro_start = next((b["w0"] for b in timing.get("beats", []) if b["id"] in outro_line_ids), None)
@@ -1933,6 +1934,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             labels = []
             seen_labels = set()
             label_moments = {}
+            label_words = {}
             untimed_labels = False
             times = []
 
@@ -1952,6 +1954,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 else:
                     seen_labels.add(signature)
                     label_moments[signature] = mid
+                    label_words[signature] = label["word"] if timed else None
                     untimed_labels |= not timed
                     times.append(max(start, at))
                     labels.append({"text": text, "ref": name, "side": "auto", "style": "italic"})
@@ -1961,6 +1964,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if untimed_labels:
                     notes.append({"moment": moment["id"], "rule": "C7", "what": "labels without word entries appear together at the start of their moment"})
                 ov_start, ov_end = min(times), end
+                last_label = labels[-1]
+                signature = last_label["ref"], last_label["text"]
+                closing_member = next((m for m in all_shot_members
+                                       if m["id"] == label_moments[signature] and m["line"] in marked_close_lines), None)
+                release_at_sentence = closing_member is not None
+                if closing_member:
+                    label_word = label_words[signature]
+                    _, sentence_end = sentence_for_word(timing, label_word if label_word is not None else closing_member["w1"] - 1)
+                    ov_end = min(end, float(words[sentence_end - 1]["e"]))
+                    # The key can start transparent ahead of the first cue if the last
+                    # sentence leaves less than the technique's minimum display span.
+                    min_key = bundle.spec("KEY-01")["timing"]["min_s"]
+                    ov_start = max(start, min(ov_start, ov_end - min_key))
+                    if ov_end - ov_start < min_key - 1e-6:
+                        ov_end = min(end, ov_start + min_key)
                 for row, at in zip(labels, times):
                     row["at"] = round(at - ov_start, 6)
                 label_reg_set = {row["ref"] for row in labels}
@@ -2152,7 +2170,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             "highlight_parts": True,
                             "avoid_regions": avoid_list,
                             "dim_picture_to": key_dim_floor,
-                            **({"spoken_leave": True} if follows else {}),
+                            **({"spoken_leave": True} if follows or release_at_sentence else {}),
                         }, stage_start, stage_end - stage_start, allow_short=True)
 
         # C6: classify pointer intents, sequence across moments or mixed/overlapping devices,

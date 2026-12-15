@@ -1242,6 +1242,25 @@ def test_outro_keeps_the_closing_view_without_new_overlays():
     assert not [i for i in storyboard.validate(sb, Timing(timing), registry.load_bundle("gae")) if i["level"] == "error"]
 
 
+def test_closing_key_restores_light_at_the_last_label_sentence():
+    visual, timing, picks = fixture("landscape")
+    for moment, beat in zip(visual["moments"][-4:], timing["beats"][-4:]):
+        beat["chapter"] = "outro" if moment == visual["moments"][-1] else "close"
+        moment.update(show={"whole": True}, about=None, move="hold", say=[])
+    timing["chapters"] = [{"id": "c01", "w0": 0, "w1": 30},
+                          {"id": "close", "role": "closing", "w0": 30, "w1": 45},
+                          {"id": "outro", "role": "outro", "w0": 45, "w1": 50}]
+    visual["moments"][-4]["say"] = [{"labels": [{"region": "ROAD", "text": "Road", "word": 31}]}]
+    visual["moments"][-3]["say"] = [{"labels": [{"region": "FIELDS", "text": "Fields", "word": 36}]}]
+    sb, _ = compose(visual, timing, picks, "gae")
+    key, = [o for s in sb["shots"] for o in s["overlays"] if o["technique"] == "KEY-01"]
+    assert key["params"]["spoken_leave"] and key["params"]["highlight_parts"]
+    assert [key["start"]["t"] + label["at"] for label in key["params"]["labels"]] == pytest.approx(
+        [timing["words"][w]["s"] for w in (31, 36)]
+    )
+    assert key["start"]["t"] + key["dur"] == pytest.approx(timing["words"][39]["e"])
+
+
 def test_compared_numbers_make_one_overlay_with_each_row_on_its_word():
     visual, timing, picks = fixture("landscape")
     extend_first_shot(visual, timing)
