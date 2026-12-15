@@ -222,6 +222,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     cast = doc["cast"]
     members = {m["id"]: m for m in cast}
     wanted = {w["id"]: w for w in doc["wanted"]}
+    found_pictures = {w["picture"] for w in wanted.values() if w["status"] == "found"}
     assets = (picks or {}).get("assets", {})
     main = (picks or {}).get("main_asset")
     main_picture = assets.get(main) or {}
@@ -453,10 +454,13 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 if not any(caption_valid(v, key) for v in evidence):
                     issue("V3", mid, f"{mid}: picture {key} has no descriptive record; choose another picture or request one.", code="picture_unnameable", args={"asset": key})
                     continue
-                caption = picture_caption_value(asset, (doc.get("captions") or {}).get(key))
+                override = (doc.get("captions") or {}).get(key)
+                caption = picture_caption_value(asset, override)
                 if not caption_value_valid(caption, key) or any(forbidden_text(line) or has_vietnamese(line)
                                                                  for line in caption_parts(caption) if line):
-                    issue("V3", mid, f"{mid}: write a short, plain English caption for picture {key} in captions, using only its record title, description or source page; never use a file name, site name or guess.", code="picture_no_caption", args={"asset": key})
+                    # A resolved search can keep its picture when the chosen caption was refused at import.
+                    level = "warning" if key in found_pictures and not caption else "error"
+                    issue("V3", mid, f"{mid}: write a short, plain English caption for picture {key} in captions, using only its record title, description or source page; never use a file name, site name or guess.", code="picture_no_caption", args={"asset": key}, level=level)
         member = members.get(about)
         if about is not None and member is None:
             issue("V3", mid, f"{mid}: use a cast id for about or null.")

@@ -25,14 +25,18 @@ def test_clip_choice_checks_source_window(start, end, valid):
     assert (job.choice_errors({"w1": row}, visual, search) == []) == valid
 
 
-@pytest.mark.parametrize(("web_on", "refused"), [(False, False), (True, False), (True, True)])
-def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monkeypatch, web_on, refused):
+@pytest.mark.parametrize(("web_on", "refused", "bad_caption", "resume"), [
+    (False, False, False, False), (True, False, False, False), (True, True, False, False),
+    (False, False, True, False), (False, False, False, True), (False, False, True, True),
+])
+def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monkeypatch, web_on, refused, bad_caption, resume):
     from bti.draft.guard import Guard
-    from bti.longjob import LongJobManager
+    from bti.longjob import LongJobManager, PartError
     from bti.media import clips
     from bti.ops.log import ChangeLog
     from bti.picks import context, doc
     from bti.picks.auto import session
+    from bti.visual import check, checkpoint
 
     root = tmp_path / "projects"
     root.mkdir()
@@ -54,6 +58,7 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
     sheet.write_bytes(b"sheet")
     file = pdir / "media/clip.mp4"
     file.write_bytes(b"clip")
+    caption = {"title": "restoration" if bad_caption else "Restoration", "by": "Alyona Nagel"}
 
     def fake_session(ws, **kwargs):
         ctx = json.loads((ws / "inputs/context.json").read_text())
@@ -75,7 +80,7 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
             if want["candidates"]:
                 candidate, = want["candidates"]
                 assert (ws / candidate["sheet"]).read_bytes() == b"sheet"
-                answer = {"pick": 1, "start": 5, "end": 11, "caption": {"title": "Casting film", "by": "London, 1920"},
+                answer = {"pick": 1, "start": 5, "end": 11, "caption": caption,
                           "period": "later", "shows": ["s1"]}
             else:
                 answer = {"pick": None}
@@ -100,7 +105,7 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
     def import_clip(project, candidate, start, end):
         imports.append((candidate["source"], start, end))
         credit = {"source": candidate["source"], "source_start": start, "source_end": end}
-        return {"asset_key": "archive_demo", "asset": {"file": "media/clip.mp4", "kind": "video", "title": "Casting film",
+        return {"asset_key": "restoration", "asset": {"file": "media/clip.mp4", "kind": "video", "title": "Restoration",
                                                        "width": 640, "height": 360, "duration": 6, "credit": credit}}
 
     def unexpected(*args, **kwargs):
@@ -118,12 +123,25 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
                         "credit": {"title": "Casting film", "author": "Archive", "licence": "Demo", "flag": "unknown"}})
     manager = LongJobManager()
     manager.configure(projects_root=root)
-    rec = job.start(pdir.name, pdir, manager=manager, web={"on": web_on, "max": 1, "search": unexpected},
-                    guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
-                    python=sys.executable, search=free_search, fetch_clip_sheet=fake_sheet,
-                    clip_search=paid_search if web_on else unexpected, import_clip=import_clip)
-    result = manager.wait(rec["id"], 60)
+
+    def run(importer):
+        rec = job.start(pdir.name, pdir, manager=manager, web={"on": web_on, "max": 1, "search": unexpected},
+                        guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
+                        python=sys.executable, search=free_search, fetch_clip_sheet=fake_sheet,
+                        clip_search=paid_search if web_on else unexpected, import_clip=importer)
+        return manager.wait(rec["id"], 60)
+
+    if resume:
+        def interrupt(*args):
+            raise PartError("test_interrupt", "Stop after choosing the clip")
+
+        assert run(interrupt)["error_code"] == "test_interrupt"
+        assert checkpoint.read(pdir)["parts"]["choose"]["state"]["choice"]["w1"]["caption"] == caption
+
+    result = run(import_clip)
     assert result["state"] == "done", result
+    if resume:
+        assert result["result"]["resumed_from"] == "choose"
     assert result["result"]["web"]["searches"] == int(web_on)
     assert "commons" in searches
     if refused:
@@ -134,8 +152,19 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
         return
     assert stages == ["plan", "choose"] + (["choose"] if web_on else [])
     assert imports == [("youtube" if web_on else "commons", 5, 11)]
-    assert store.load(pdir)["wanted"][0]["picture"] == "archive_demo"
-    asset = doc.load(pdir)["assets"]["archive_demo"]
+    visual = store.load(pdir)
+    picks = doc.load(pdir)
+    assert visual["wanted"][0]["picture"] == "restoration"
+    asset = picks["assets"]["restoration"]
     assert asset["kind"] == "video" and asset["credit"]["source_end"] == 11
+    refusals = [line for line in result["log_tail"] if "Bỏ chú thích" in line]
+    if bad_caption:
+        assert "caption" not in asset and "caption_by" not in asset
+        assert len(refusals) == 1 and "w1" in refusals[0]
+        issues = check.validate(visual, {"words": words, "beats": beats}, picks)
+        assert [issue["level"] for issue in issues if issue.get("code") == "picture_no_caption"] == ["warning"]
+    else:
+        assert (asset["caption"], asset["caption_by"]) == ("Restoration", "Alyona Nagel")
+        assert not refusals
     assert any("nhập clip" in change["note"] for change in ChangeLog(pdir).records("picks"))
     assert not sheet.exists()
