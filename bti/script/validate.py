@@ -11,6 +11,7 @@ from itertools import combinations, groupby
 from pathlib import Path
 
 from . import cold_open, earlier_lines, reader, sourcenames
+from .measures import CASE_LIMITS
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
 from .limits import (
     ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS,
@@ -686,7 +687,13 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     gate = outline_gate(outline)
     if gate:
         out.append(gate)
-    st = narration_stats(n, outline, wps)
+    settings = brief or {}
+    st = narration_stats(n, outline, wps, painter=(settings.get("painting") or {}).get("artist", ""))
+    if settings.get("kind") == "case":
+        excess = {key: {"count": st["ear"][key], "limit": limit} for key, limit in CASE_LIMITS.items() if st["ear"][key] > limit}
+        if excess:
+            counts = ", ".join(f"{key.replace('_', ' ')}: {item['count']} (limit {item['limit']})" for key, item in excess.items())
+            out.append(issue("warning", "case_ear_limits", f"The case narration exceeds the listening targets: {counts}.", args=excess))
     have = {c.id for c in n.chapters}
     if outline:
         turn, turn_fact = _steps_turn(outline)

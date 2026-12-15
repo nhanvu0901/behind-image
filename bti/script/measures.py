@@ -18,6 +18,8 @@ YEAR_RE = re.compile(r"(?<![\w.,])(1[0-9]{3}|20[0-9]{2})(?![\w’'])(?!s\b)")
 CASE_MAX_YEARS = 10          # BRIEF-1 F: years as numbers at most ten in a case video
 CASE_MAX_PEOPLE = 5          # BRIEF-1 C.1.5: at most five named people besides the painter
 CASE_MAX_STEPS_BACK = 2      # BRIEF-1 F: at most two steps back in time
+EAR_COUNTS = ("years_said", "years_distinct", "steps_back", "people_named")
+CASE_LIMITS = {"years_said": CASE_MAX_YEARS, "people_named": CASE_MAX_PEOPLE, "steps_back": CASE_MAX_STEPS_BACK}
 
 # a name run holding one of these words is a place, an institution, an event or a work, not a person
 _NOT_PERSON = frozenset("""

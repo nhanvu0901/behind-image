@@ -42,6 +42,7 @@ from . import endcard, generate, reader, validate
 from .brief import build_brief
 from .prompting import PromptError, _fill, _read, render_written
 from .runner import Job, JobError
+from .measures import EAR_COUNTS
 from .stats import WPS_DEFAULT, narration_stats
 from .store import (NARRATION_ALT_FILE, NARRATION_ALT_READER_FILE, NARRATION_JUDGE_FILE, NARRATION_READER_FILE, DocumentCorrupt, Narration, Outline,
                     load_narration, load_outline, now_iso, read_object, save_narration, script_dir, script_lock, write_json_atomic)
@@ -133,11 +134,13 @@ def numbers(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, 
             pdir: Path | None = None) -> dict:
     """The numbers the code already computes for one version: words, softeners per 1,000 words, the sentence-length shares (stats.py) and
     the validation issues with level and code (validate.py)."""
-    st = narration_stats(n, outline, wps)
+    settings = brief or {}
+    st = narration_stats(n, outline, wps, painter=(settings.get("painting") or {}).get("artist", ""))
     issues = validate.validate_narration(n, outline, wps=wps, brief=brief, card=card, project_dir=pdir)
     slim = [{k: i[k] for k in ("level", "code", "chapter", "beat") if i.get(k)} for i in issues]
     return {"words": st["words"], "target_words": st["target_words"], "minutes": st["minutes"], "softeners_per_1000": st["softeners_per_1000"],
-            "sentence_profile": st["sentence_profile"], "issues": slim,
+            "sentence_profile": st["sentence_profile"], "ear": {key: st["ear"][key] for key in EAR_COUNTS},
+            "show_ear": settings.get("kind") == "case", "issues": slim,
             "errors": sum(1 for i in issues if i.get("level") == "error"), "warnings": sum(1 for i in issues if i.get("level") == "warning")}
 
 
@@ -157,6 +160,8 @@ def render_numbers(num: dict) -> str:
     profile = num.get("sentence_profile") or {}
     lines = [f"words: {num['words']}" + (f" (the outline budgets {num['target_words']})" if num.get("target_words") else ""),
              f"softeners per 1,000 words: {num['softeners_per_1000']}"]
+    if num.get("show_ear"):
+        lines.append("listening counts: " + ", ".join(f"{key.replace('_', ' ')} {num['ear'][key]}" for key in EAR_COUNTS))
     if profile:
         lines.append("sentence lengths: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in profile.items()))
     issues = num.get("issues") or []

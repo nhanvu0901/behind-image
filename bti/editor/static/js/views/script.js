@@ -592,6 +592,10 @@ function renderStatus() {
   const rep = ST.narr.issues || [];
   const measures = ST.narr.stats || {};
   $('#st-totals').append(h('div', { class: 'muted', text: `Từ rào đón trên 1.000 từ: ${measures.softeners_per_1000 ?? 0} · Từ cân đo: ${measures.ledger_words ?? 0}` }));
+  if (measures.ear) {
+    const ear = measures.ear;
+    $('#st-totals').append(h('div', { class: 'muted', text: `Lượt đọc năm: ${ear.years_said} · Số năm khác nhau: ${ear.years_distinct} · Lần lùi về trước: ${ear.steps_back} · Người được nêu tên (ước tính, ngoài họa sĩ): ${ear.people_named}` }));
+  }
   $('#st-totals').append(h('div', { class: 'muted', text: `Dữ kiện nói quá hai lần: ${rep.filter(i => i.code === 'fact_said_too_often').length} · Lần nhắc lại dùng cùng lời: ${rep.filter(i => i.code === 'return_same_words').length}` }));
   $('#st-totals').append(h('div', null, h('b', { text: `${total}` }), ` từ, khoảng `, h('b', { text: (total / wps / 60).toFixed(1) }), ' phút'));
   if (o) $('#st-totals').append(h('div', { class: 'muted', text: `Dàn ý ${target} từ (khoảng ${(target / wps / 60).toFixed(1)} phút), ${wps} từ/giây` }));

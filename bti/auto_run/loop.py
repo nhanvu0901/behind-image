@@ -27,6 +27,8 @@ from typing import Any, Callable
 from bti import auto as _rule
 from bti.cli.transport import Reply, Transport, Unreachable
 
+from bti.script.measures import EAR_COUNTS
+
 from . import checks, reasons, runlog
 
 log = logging.getLogger("bti.auto_run")
@@ -434,6 +436,8 @@ class Run:
         rep = self.call("GET", checks.document_path(a["path"], gate))
         if not rep.ok or not isinstance(rep.data, dict):
             raise _Stop(reasons.make("action_failed", **{**base, "action": "%s (reading its document)" % a["id"]}, error=self._error(rep)))
+        if gate == "narration" and (ear := (rep.data.get("stats") or {}).get("ear")):
+            self.log.record_narration_measures(rep.data.get("rev"), {key: ear[key] for key in EAR_COUNTS})
         lines, outside = _lines_of(rep.data), _outside_of(rep.data)
         issues = rep.data.get("issues")
         if visual and gate == "picks" and isinstance(issues, list):
