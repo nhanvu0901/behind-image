@@ -4,10 +4,10 @@ when this was written, so the shapes follow the Codex documentation of 2026-12 (
 exits 0 when signed in). Behaviour is set by the file `mode` next to this script and the file `cfg.json` (both written by the tests).
 Every start is logged to `calls.jsonl` (argv, cwd, the NAMES of the environment variables, what came in on standard input).
 
-  codex exec --help                      a help text that lists the options the runners need (mode `old_cli`: without --json)
+  codex exec --help                      lists the required options (omits --json in `old_cli` and the bypass flag in `no_bypass`)
   codex login status                     exit 0; mode `signed_out`: exit 1
-  codex exec ... --sandbox read-only ... -                 one call: the whole of stdin is the prompt
-  codex exec ... --sandbox workspace-write ... <message>   an agent turn in the folder of --cd; the program ends after the turn
+  codex exec ... --output-last-message <file> -            one call: the whole of stdin is the prompt
+  codex exec ... <message>                                 an agent turn in the folder of --cd; the program ends after the turn
   codex exec ... resume <thread_id> -                      the next turn of that session, its message on stdin
 """
 import json
@@ -64,6 +64,7 @@ Options:
   -i, --image <FILE>...                Optional image(s) to attach to the initial prompt
   -m, --model <MODEL>                  Model the agent should use
   -s, --sandbox <SANDBOX_MODE>         Select the sandbox policy [possible values: read-only, workspace-write, danger-full-access]
+      --dangerously-bypass-approvals-and-sandbox  Skip approvals and run without sandboxing
   -C, --cd <DIR>                       Tell the agent to use the specified directory as its working root
       --skip-git-repo-check            Allow running Codex outside a Git repository
       --json                           Print events to stdout as JSONL
@@ -72,7 +73,8 @@ Options:
 
 if args[:2] == ["exec", "--help"]:
     log()
-    print(HELP.replace("      --json                           Print events to stdout as JSONL\n", "") if mode == "old_cli" else HELP)
+    omitted = {"old_cli": "--json", "no_bypass": "--dangerously-bypass-approvals-and-sandbox"}.get(mode)
+    print("\n".join(line for line in HELP.splitlines() if not omitted or omitted not in line))
     sys.exit(0)
 
 if args[:2] == ["login", "status"]:
@@ -95,7 +97,6 @@ def opt(name):
     return args[args.index(name) + 1] if name in args else None
 
 
-sandbox = opt("--sandbox")
 resumed = "resume" in args
 message = args[-1]
 stdin_text = None
@@ -146,7 +147,7 @@ def fail_modes():
 
 
 # ------------------------------------------------------------------------------------------------ one call
-if sandbox == "read-only":
+if "--output-last-message" in args:
     log(base_log)
     fail_modes()
     answer = cfg.get("answer", "FINAL SCRIPT\n\n## c01 COLD OPEN\nHello there.\n")

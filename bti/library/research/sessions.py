@@ -11,9 +11,9 @@
     inputs/text.md       the text to check (check only)
     out/                 what the session writes. Only this is read back.
 
-Confinement is the storyboard draft's (bti.picks.auto.session.run_session): `claude` may write only under out/ and run only ./check, with no web
-tools; `codex` runs in its workspace-write sandbox with web search off; `agy` gets the folder only. The run folder in the library is not inside
-the work folder, and the draft's guard lists it before and after the session.
+The job uses the draft runners via `bti.picks.auto.session.run_session`. `claude` may write only under out/ and run only ./check, with
+no web tools. `codex` runs without a sandbox and with web search off. The library run folder is separate from the work folder of
+copies, and the draft's guard lists the library run folder before and after the session.
 """
 from __future__ import annotations
 

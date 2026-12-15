@@ -1,6 +1,6 @@
 """The agent run with Codex (`codex`, OpenAI's command line agent): an unattended agent in a workspace of copies (brief 4.5, part A).
 
-    codex exec -m <model> -c model_reasoning_effort=<effort> -c web_search=disabled --sandbox workspace-write
+    codex exec -m <model> -c model_reasoning_effort=<effort> -c web_search=disabled --dangerously-bypass-approvals-and-sandbox
           --skip-git-repo-check --cd <workspace> --json "Read TASK.md in this folder and do the task."
     working directory = the workspace; standard input is closed; the task prompt is the message.
     standard output is a stream of JSON events, one per line: `thread.started` (with `thread_id`), `turn.started`, `item.started` /
@@ -10,12 +10,9 @@ Same contract as `agy.run` and the Claude Code runner (`run(...)`, the `AgyResul
 one agent run at a time, a time limit that kills the whole process tree, cancel, the transcript file, every line in the job log) with
 these differences, all deliberate:
 
-  * CONFINEMENT IS WEAKER than the Claude Code runner's. `--sandbox workspace-write` lets the agent write anywhere inside the work
-    folder (not only `out/`) and run any command there, with the network off; it can still READ files outside the folder. There are
-    no per-command permission rules to pass, so `allow` is accepted and ignored (`SUPPORTS_ALLOW` is False). What holds a run to its
-    task is: the work folder is a folder of copies, the results are read only from `out/` by the caller, the check command decides
-    whether they are accepted, and the guard marks a run `tampered` when the project folder changed. Whether the sandbox is enforced
-    on native Windows has to be seen on the server before the choice is switched on (it is in the report of the brief);
+  * Codex runs without a sandbox or approval prompts and can access files outside its work folder. The runner ignores `allow`
+    (`SUPPORTS_ALLOW` is False). The app starts the agent in a folder of copies. The caller reads results only from `out/` and
+    validates them with the check command. The guard compares the project listing before and after and marks changes `tampered`;
   * Codex's own web search is switched OFF (`-c web_search=disabled`; its default is a cached search). A `web_search` item in the
     stream therefore means the switch did not hold: the run is stopped and reported as `codex_error`, never used;
   * one `codex exec` is ONE turn: the program ends after it. A repair message is a second program that continues the same session,
@@ -47,7 +44,6 @@ from .agy import AgyResult, DefaultRunner, _cancel_fn
 from .claudecode import _compact
 
 PROMPT = agy.PROMPT
-SANDBOX = "workspace-write"
 SUPPORTS_ALLOW = False     # no per-command permission rules: `allow` is ignored (see the module text)
 # What each item of the stream is called for the owner (the vocabulary of the other runners, so the progress line reads the same).
 STEP_NAMES = {"command_execution": "run_command", "file_change": "write_to_file", "mcp_tool_call": "tool_call", "web_search": "search_web"}
@@ -75,7 +71,7 @@ def build_command(codex: str, model_id: str | None = None, ws_root: Path | str =
     parsed = cx.parse_model_id(model_id or model_for("draft"))
     if parsed is None:
         raise DraftError("codex_model", "the model id is not a Codex id (codex:<model>@<effort>)")
-    cmd = [codex] + cx.exec_args(parsed[0], parsed[1], SANDBOX, ws_root)
+    cmd = [codex] + cx.exec_args(parsed[0], parsed[1], ws_root)
     if resume:
         return cmd + ["resume", str(resume), "-"]
     return cmd + [message if message is not None else "-"]

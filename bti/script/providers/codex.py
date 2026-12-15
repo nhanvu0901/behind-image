@@ -6,13 +6,15 @@ its environment, recognises its failures and answers "is it installed and signed
 a work folder is `bti/draft/providers/codex.py`; this file also holds the one-call text generator (`complete`) that the outline, the
 narration and the fast edit use, so that the id is accepted wherever `agy:` and `claude:` are.
 
-The command, shared by both uses (`exec_args`; tests/script/test_codex.py inspects it):
+The command shared by all Codex sessions (`exec_args`):
 
-    codex exec -m <model> -c model_reasoning_effort=<effort> -c web_search=disabled --sandbox <mode> --skip-git-repo-check --cd <folder> --json
+    codex exec -m <model> -c model_reasoning_effort=<effort> -c web_search=disabled --dangerously-bypass-approvals-and-sandbox
+          --skip-git-repo-check --cd <folder> --json
 
   * `-c web_search=disabled`: Codex's own web search is off (its default is a cached search). The app's own search is the only search;
-  * `--sandbox`: `read-only` for the one call here (an empty temporary folder outside the repo, deleted afterwards), `workspace-write`
-    for the agent in a work folder;
+  * `--dangerously-bypass-approvals-and-sandbox`: skips approvals and runs without a sandbox. The text call starts in an empty
+    temporary folder and discards results if it detects file changes, MCP calls or web search. Work-folder sessions use copies
+    and the project guard in the draft runner;
   * `--skip-git-repo-check`: the folder is not a git repository;
   * `--json`: one JSON event per line on standard output (`thread.started`, `turn.started`, `item.*`, `turn.completed`, `turn.failed`,
     `error`): the step count, the last action and the failure text come from it;
@@ -57,7 +59,9 @@ LOGIN_HINT = "Codex trên máy chủ chưa đăng nhập. Hãy đăng nhập m�
 MISSING_HINT = ("Chưa cài Codex (lệnh `codex`) trên máy này. Cài bằng lệnh `%s`, rồi đăng nhập một lần bằng lệnh `%s`."
                 % (INSTALL_COMMAND, LOGIN_COMMAND))
 # Options the command below needs. A build of the program without one of them is refused instead of run half-open.
-REQUIRED_FLAGS = ("--model", "--config", "--sandbox", "--skip-git-repo-check", "--cd", "--json")
+BYPASS_FLAG = "--dangerously-bypass-approvals-and-sandbox"
+REQUIRED_FLAGS = ("--model", "--config", BYPASS_FLAG, "--skip-git-repo-check", "--cd", "--json")
+CLI_OUTDATED_HEAD = "Codex trên máy này quá cũ (thiếu "
 WEB_SEARCH_OFF = "web_search=disabled"
 # Items of the event stream that are a tool call (a step of the run); `agent_message`, `reasoning` and `todo_list` are not.
 TOOL_ITEMS = ("command_execution", "file_change", "mcp_tool_call", "web_search")
@@ -153,7 +157,7 @@ def check_cli(codex: str, env: dict | None = None, needed: tuple = REQUIRED_FLAG
             text = (r.stdout or "") + (r.stderr or "")
             missing = [f for f in needed if f not in text]
             if missing:
-                err = ("Codex trên máy này quá cũ (thiếu " + ", ".join(missing) + "). Cập nhật bằng lệnh `" + INSTALL_COMMAND + "` rồi thử lại.")
+                err = f"{CLI_OUTDATED_HEAD}{', '.join(missing)}). Cập nhật bằng lệnh `{INSTALL_COMMAND}` rồi thử lại."
         except (subprocess.TimeoutExpired, OSError):
             err = "`codex exec --help` không trả lời; không kiểm tra được phiên bản Codex."
         finally:
@@ -164,15 +168,15 @@ def check_cli(codex: str, env: dict | None = None, needed: tuple = REQUIRED_FLAG
 
 
 # ------------------------------------------------------------------------------------------------ the command
-def exec_args(model: str, effort: str, sandbox: str, folder) -> list[str]:
+def exec_args(model: str, effort: str, folder) -> list[str]:
     """Everything of `codex exec` except the message (the last argument: a prompt, `-` for standard input, or `resume <id> -`)."""
-    return ["exec", "-m", model, "-c", f"model_reasoning_effort={effort}", "-c", WEB_SEARCH_OFF, "--sandbox", sandbox,
+    return ["exec", "-m", model, "-c", f"model_reasoning_effort={effort}", "-c", WEB_SEARCH_OFF, BYPASS_FLAG,
             "--skip-git-repo-check", "--cd", str(folder), "--json"]
 
 
 def build_command(codex: str, model: str, effort: str, folder, last_message) -> list[str]:
-    """The one call: a read-only sandbox in `folder`, the answer also written to `last_message`, the prompt on standard input."""
-    return [codex] + exec_args(model, effort, "read-only", folder) + ["--output-last-message", str(last_message), "-"]
+    """The text call uses a temporary folder, writes the answer to `last_message`, and reads the prompt from standard input."""
+    return [codex] + exec_args(model, effort, folder) + ["--output-last-message", str(last_message), "-"]
 
 
 # ------------------------------------------------------------------------------------------------ the event stream

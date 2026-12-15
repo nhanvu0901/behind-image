@@ -208,8 +208,9 @@ def test_codex_command_line_is_the_drafts_and_the_job_gives_it_no_permission_rul
     a = c["argv"]
     assert a == dcx.build_command(fakecodex.exe_path, MODEL_CODEX, ws.root)[1:]                    # exactly the draft's command line
     assert a[:3] == ["exec", "-m", "gpt-6.2-sol"] and "model_reasoning_effort=medium" in a and "web_search=disabled" in a
-    assert a[a.index("--sandbox") + 1] == "workspace-write" and a[a.index("--cd") + 1] == str(ws.root) and "--json" in a
-    assert not [x for x in a if "Edit(" in x or "Bash(" in x]                                      # the helper rules are Claude Code's own; Codex has its sandbox
+    assert "--dangerously-bypass-approvals-and-sandbox" in a and "--sandbox" not in a
+    assert a[a.index("--cd") + 1] == str(ws.root) and "--json" in a
+    assert not [x for x in a if "Edit(" in x or "Bash(" in x]                                      # the helper rules are Claude Code's own
     assert session.agent_module(MODEL_CODEX) is dcx and dcx.SUPPORTS_ALLOW is False
     assert c["stdin_len"] is None and Path(c["cwd"]).resolve() == ws.root.resolve()
     assert "TASK.md" in fakecodex.prompts()[0] and (ws.root / "out" / "plan.json").is_file()

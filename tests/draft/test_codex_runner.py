@@ -59,9 +59,9 @@ def test_normal_run_command_line_prompt_and_events(fakex, ws, proj):
     (c,) = fakex.calls("run")
     a = c["argv"]
     assert a == dcx.build_command(fakex.exe_path, MODEL, ws.root)[1:]                          # exactly the command the module builds
-    assert a == ["exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium", "-c", "web_search=disabled", "--sandbox", "workspace-write",
+    assert a == ["exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium", "-c", "web_search=disabled", "--dangerously-bypass-approvals-and-sandbox",
                  "--skip-git-repo-check", "--cd", str(ws.root), "--json", "Read TASK.md in this folder and do the task."]       # the command of the brief, plus --json and the search switch
-    for never in ("--search", "--dangerously-bypass-approvals-and-sandbox", "--full-auto", "--yolo", "danger-full-access", "--add-dir", "--oss", "--profile", "resume"):
+    for never in ("--search", "--sandbox", "--full-auto", "--yolo", "danger-full-access", "--add-dir", "--oss", "--profile", "resume"):
         assert never not in a, never
     assert c["stdin_len"] is None                                                              # standard input was closed, with nothing in it
     assert Path(c["cwd"]).resolve() == ws.root.resolve()
@@ -113,7 +113,7 @@ def test_repair_turn_resumes_the_same_session_with_the_message_on_standard_input
     assert "resume" not in first["argv"]
     a = second["argv"]
     assert a[-3:] == ["resume", THREAD, "-"]                    # the session of the first turn; the message is not an argument
-    assert a[:-3] == first["argv"][:-1]                                                        # the same options: model, effort, search off, sandbox, folder
+    assert a[:-3] == first["argv"][:-1]                                                        # the same options for both turns
     p = fakex.prompts()
     assert len(p) == 2 and "found problems" in p[1] and "chapter c01, shot 2" in p[1] and not p[1].startswith(dcx.PROMPT)
     res, _ = W.workspace_compile(ws.root, draw=False)
@@ -220,10 +220,11 @@ def test_missing_old_busy_and_the_safety_switch(ws, monkeypatch, fakex):
         dcx.run(ws.root, model=MODEL, timeout=5)
     assert e.value.code == "codex_missing"
     monkeypatch.setenv("BTI_CODEX_BIN", fakex.exe_path)
-    fakex.mode("old_cli")
+    fakex.mode("no_bypass")
     with pytest.raises(DraftError) as e:
         dcx.run(ws.root, model=MODEL, timeout=5)
     assert e.value.code == "codex_config" and fakex.calls("run") == []
+    assert "--dangerously-bypass-approvals-and-sandbox" in R.vi(e.value.code, e.value.message)
     fakex.mode("ok")
     cx._HELP_OK.clear()
     assert agy.LOCK.acquire(blocking=False)                                                     # one run at a time, whichever runner

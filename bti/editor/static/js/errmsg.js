@@ -434,6 +434,7 @@ export function stageErrorText(stage, e) {
 /** The same for a failed long job (`job.error_code`); falls back to jobErrorText. */
 export function stageJobErrorText(stage, job) {
   if (job?.error_code === 'claude_outdated' && typeof job.error === 'string' && job.error.startsWith(CLAUDE_OUTDATED_HEAD)) return { text: job.error, detail: '' };       // the server's sentence names the versions the answer stated
+  if (job?.error_code === 'codex_config' && typeof job.error === 'string' && job.error.startsWith('Codex trên máy này quá cũ (thiếu ')) return { text: job.error, detail: '' };
   const t = job?.error_code && (STAGE_CODES[stage]?.[job.error_code] || LONGJOB_CODES[job.error_code]);
   return t ? { text: t, detail: '' } : jobErrorText(job);
 }
