@@ -59,6 +59,7 @@ Read the last line, `next: ...`, and run it. It is the first action that is read
 | `bti undo <project> <batch>` | Undo one batch of operations. |
 | `bti changes <project> [picks\|storyboard\|narration]` | The change log of the project, newest batch first. |
 | `bti schema ops picks\|storyboard\|narration` | The operations of a document with their schemas and examples. |
+| `bti research start --title T --painter P [--year Y] [--museum M] [--picture URL] [--artwork KEY] [--note TEXT] --yes-cost [--wait] \| list [--status S] \| show ID \| text ID [--draft] \| accept ID \| reject ID [--why TEXT] \| rerun ID --from PASS [--note TEXT] --yes-cost [--wait] \| cancel ID` | Research a painting on the web into the library (a paid long job of the library: You.com and two model sessions), follow it, then accept or reject its text. A run this command (an agent or a terminal) started may be accepted by it; a run started on the page only by the owner. |
 | `bti doc [step]` | Print the skill document of a step (script, title, voice, picks, storyboard, music, export); without a step, AGENTS.md. |
 
 A new project uses `visual`; existing projects without a setting use `legacy`. `bti status <project>` shows the path. Set it with `bti do <project> pipeline.set --set pipeline=visual` or `--set pipeline=legacy`; the action supplies the current revision. The visual path plans `visual.json`, approves picks, composes and reviews the storyboard, makes a scorecard, chooses music and exports. The legacy path uses `picks.auto`, `draft.start` and `storyboard.review` before music and export.
@@ -94,7 +95,7 @@ How the server's answer becomes an exit code (one table, in `bti/cli/exitcodes.p
 | rule (the first that matches wins) | exit code |
 |---|---|
 | any 2xx answer | 0 (`done`) |
-| status 401 or 403, or a `code` of `gate_needs_human`, `auto_needs_human`, `spend_needs_human`, `auto_not_enabled`, `confirm_required`, `agy_auth`, `claude_auth`, `codex_auth`, `claude_outdated`, `real_models_off`, `review_leftovers_need_owner` | 3 (`person_needed`) |
+| status 401 or 403, or a `code` of `gate_needs_human`, `auto_needs_human`, `spend_needs_human`, `auto_not_enabled`, `confirm_required`, `agy_auth`, `claude_auth`, `codex_auth`, `claude_outdated`, `real_models_off`, `review_leftovers_need_owner`, `web_off`, `web_no_key`, `spend_cap`, `research_nudity` | 3 (`person_needed`) |
 | a stale revision (`code` `stale` or `stale_revision`) | 5 (`busy`) |
 | `retry` is `later` (a job is busy, a service is not answering, a quota opens later), whatever the status | 5 (`busy`) |
 | any other answer with a status of 400 or more (`retry` is `after_fix` or `no`) | 4 (`refused`) |
