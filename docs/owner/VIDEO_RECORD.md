@@ -851,3 +851,11 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - Video: 10:13, `Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v7.mp4`; narration `narration-v7.md`.
 - Title candidates: "A Bride or a Wife Already Gone?", "Signed a Year After His Wife Died?", "A Tomb Dog in a Wedding Portrait?".
 - Owner comments: none yet.
+
+## The Fortune Teller (project fortune-teller, 2026-12-14): owner comments
+
+- File: `Claude Render/tour-the-fortune-teller/tour-the-fortune-teller.mp4`, 10:43, made before briefs 9 and 10.
+- Not good: "the The Fortune Teller lost the intro Raking light" (0:34: the light sweeps, no channel name, title or painter).
+- Not good: the same picture of Christopher Wright is used three times (6:37, 7:19, 8:31). Wants: a different image of him.
+- Not good: "I don't understand the narration of the fortune teller."
+- Causes: `~/Desktop/prompt/errors-2026-12-14.md` (gathered, no fix yet).
