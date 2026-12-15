@@ -10,14 +10,14 @@ from bti.media import api, http
 from bti.media.errors import RealModelsOff
 from bti.media.sources.commons import expected_size
 
-from . import context, doc, service, websettings
+from . import context, doc, service, websettings, wholework
 from .errors import PicksError
 
 ACTION = "main_auto"
 LABEL = "Tự chọn ảnh tranh chính"
 NOT_FOUND = "main_asset_not_found"
 CHOOSE_MAIN = "Choose the main painting on the page, then run again."
-RATIO_TOLERANCE = 1.2               # a picture's width / height may differ this much from the work's
+RATIO_TOLERANCE = wholework.RATIO_TOLERANCE
 MIN_NAME_CHARS = 4                  # a shorter name of the work matches too much
 MAX_LEADS = 3                       # Wikidata items looked at for other names
 MAX_NAME_SEARCHES = 2               # Commons searches with other names
@@ -28,14 +28,7 @@ PAGE_TEXT_CHARS = 20000
 _MUSEUM = re.compile(r"\b(?:museum|museo|mus[eé]e|museu|gallery|galleria|galerie|galer[ií]a|kunsthalle|collection|rijksmuseum|louvre|prado|"
                      r"hermitage|uffizi|pinacoteca|gem[aä]ldegalerie)\b", re.I)
 
-_PARTIAL = re.compile(
-    r"\b(?:details?|crop|cropped|cropping|fragments?|close[ -]?ups?|cutouts?|sections?|"
-    r"(?:left|right|central|center|centre|middle|side|outer|inner|single) (?:wing|panel)|"
-    r"(?:panel|wing) (?:[0-9]+|[ivx]+|one|two|three)|"
-    r"copy|copies|replica|facsimile|after|workshop of|school of|version by|"
-    r"reproduction (?:of another work|after)|detailansicht|ausschnitt|"
-    r"detalle|detalhe|dettaglio|particolare|fragmento)\b"
-)
+_PARTIAL = wholework.PARTIAL      # kept under its old name
 
 
 def _contains(text: str, phrase: str) -> bool:
@@ -77,7 +70,7 @@ def _judge(card: dict, identity: dict) -> tuple[int, str]:
     title = named[0]
     # A work may itself have one of these words in its title. Check what the
     # source adds to the known title, including suffixes hidden by ObjectName.
-    hit = next((m.group(0) for text in titles if (m := _PARTIAL.search(f" {text} ".replace(f" {title} ", " ")))), None)
+    hit = next((w for text in titles if (w := wholework.partial_word(text, title))), None)
     if hit:
         return 0, f"a part or a copy of the work ({hit})"
 
@@ -101,7 +94,7 @@ def _match(card: dict, identity: dict) -> int:
 
 
 def _shape_ok(w: int, h: int, ratio: float | None) -> bool:
-    return not ratio or 1 / RATIO_TOLERANCE <= (w / h) / ratio <= RATIO_TOLERANCE
+    return wholework.shape_ok(w, h, ratio)
 
 
 def _best(cards: list[dict], identity: dict, ratio: float | None, misses: list | None = None, *, min_short: int = 0) -> dict | None:
@@ -305,6 +298,55 @@ def _other_names(commons, wikipedia, candidates: list[dict], identity: dict, dos
     return chosen
 
 
+def find_free(identity: dict, cancelled=lambda: False, *, ratio: float | None = None) -> dict:
+    """The free part of `select` without a project: Commons with the dated title, Wikipedia's lead images, Commons without the date, then the
+    other names Wikidata gives the work. Every picture passes the same whole-work tests (`wholework`: no word of a part or a copy, the work's
+    shape when its size is known). Used by the web research of a painting (pass 0). -> {"card": the best card or None, "ratio": the work's
+    width / height when it became known, "trail": what was searched and the near misses}. Raises nothing for a failed search (it is in the trail)."""
+    identity = {"title": str(identity.get("title") or ""), "artist": str(identity.get("artist") or ""), "year": str(identity.get("year") or ""),
+                "names": list(identity.get("names") or [])}
+    trail: dict = {"names": [identity["title"]], "searches": [], "misses": [], "museums": [], "sites": []}
+    if not title_norm(identity["title"]):
+        return {"card": None, "ratio": ratio, "trail": trail}
+    subject = " ".join(identity[key] for key in ("title", "artist") if identity[key])
+    dated = " ".join(filter(None, (subject, identity["year"])))
+    commons, wikipedia = api.get_source("commons"), api.get_source("wikipedia")
+    candidates: list[dict] = []
+    for where, query, search in (("Commons", dated, lambda: commons.search(dated, limit=24)),
+                                 ("Wikipedia", subject, lambda: wikipedia.search_leads(subject))):
+        if cancelled():
+            return {"card": None, "ratio": ratio, "trail": trail}
+        try:
+            found = search()
+        except http.MediaHTTPError as exc:
+            trail["searches"].append(f"{where} '{query}': failed ({exc})")
+            continue
+        trail["searches"].append(f"{where} '{query}': {len(found)} pictures")
+        candidates.extend(found)
+    if ratio is None:
+        lead = next((card for card in candidates if card.get("wikidata_id") and _match(card, identity) and
+                     title_norm(card.get("page_title")) == title_norm(identity["title"])), None)
+        if lead and not cancelled():
+            try:
+                ratio = wikipedia.work_aspect(lead["wikidata_id"])
+            except http.MediaHTTPError:
+                pass
+    chosen = _best(candidates, identity, ratio)
+    if chosen is None and dated != subject and not cancelled():
+        try:
+            found = commons.search(subject, limit=24)
+            trail["searches"].append(f"Commons '{subject}': {len(found)} pictures")
+            candidates.extend(found)
+            chosen = _best(found, identity, ratio)
+        except http.MediaHTTPError as exc:
+            trail["searches"].append(f"Commons '{subject}': failed ({exc})")
+    if chosen is None and not cancelled():
+        chosen = _other_names(commons, wikipedia, candidates, identity, {}, ratio, trail, cancelled)
+    if chosen is None:
+        _best(candidates, identity, ratio, trail["misses"])
+    return {"card": chosen, "ratio": ratio, "trail": trail}
+
+
 # ---------------------------------------------------------------------------------------------------------------- the web (paid, switch on)
 def _page_texts(payload: dict) -> dict[str, str]:
     """Page address -> the normalised words of the page (title, description, snippets, markdown), for the artist test of a web picture."""
@@ -328,7 +370,7 @@ def _web_card_judge(card: dict, identity: dict, page_text: str) -> tuple[int, st
     named = [name for name in names if any(_contains(text, name) for text in texts)]
     if not named:
         return 0, "no known name of the work on the page"
-    hit = next((m.group(0) for text in texts[:2] if (m := _PARTIAL.search(f" {text} ".replace(f" {named[0]} ", " ")))), None)
+    hit = next((w for text in texts[:2] if (w := wholework.partial_word(text, named[0]))), None)
     if hit:
         return 0, f"a part or a copy of the work ({hit})"
     artist = norm(identity["artist"])
