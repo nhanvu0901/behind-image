@@ -45,7 +45,7 @@ from bti.visual.helpers import (
     thing_shown, timing_with_chapter_roles, visible_pair_parts,
 )
 from bti.visual.views import (
-    cast_heads, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
+    annotated_heads, cast_heads, heads_of, keep_view_runs, needed_boxes, person_figure, program_spans,
     settled_head_cuts, view_heads,
 )
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
@@ -1571,17 +1571,24 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 slots["image"].pop("region", None)
                 chosen_region = None
             else:
-                protected = view_heads(asset, [chosen_region, *show_regions], pbox_edge)
-                if settled_head_cuts(resolve_camera(params["camera"]), start, end, protected):
+                head_regions = [chosen_region, *show_regions]
+                poses = resolve_camera(params["camera"])
+                cuts = settled_head_cuts(poses, start, end, asset, head_regions, pbox_edge)
+                if cuts:
                     chapter_mark_cameras["s_" + moment["id"]] = deepcopy(params["camera"])
+                    desired = poses[-1][1:4]
+                    protected = view_heads(asset, head_regions, pbox_edge, desired)
+                    heads = annotated_heads(asset)
+                    protected.update((name, heads[name]) for name in cuts)
                     boxes = [*protected.values(), *(
                         box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
                         if (box := region_point_box(regions.get(name)))
                     )]
                     whole = whole_painting_frame(w, h, pbox_edge)
-                    desired = resolve_camera(params["camera"])[-1][1:4]
                     pose = next((pose for pose in _mark_view_candidates(boxes, desired, pbox_edge, whole[2])
-                                 if all(box_inside_frame(b, *pose, tol=0)[0] for b in boxes)), whole)
+                                 if all(box_inside_frame(b, *pose, tol=0)[0] for b in boxes)
+                                 and not settled_head_cuts([(start, *pose, "linear")], start, end,
+                                                           asset, head_regions, pbox_edge)), whole)
                     params["camera"] = [{"cx": pose[0], "cy": pose[1], "zoom": pose[2],
                                          "at": {"rel": 0.0}, "ease": "linear"}]
                     notes.append({"moment": moment["id"], "rule": "C3",
@@ -1593,12 +1600,13 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1.0 for a, b in zip(poses, poses[1:])
                 ):
                     held = poses[-1][1:4]
+                    protected = view_heads(asset, head_regions, pbox_edge, held)
                     boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
                              if (box := region_point_box(regions.get(name))) and box_inside_frame(box, *held, tol=0)[0]]
                     boxes.extend(box for box in protected.values() if box_inside_frame(box, *held, tol=0)[0])
                     candidate = _held_drift(camera[0], boxes, held_seconds)
                     if any((k["cx"], k["cy"], k["zoom"]) != held for k in candidate) and not settled_head_cuts(
-                        resolve_camera(candidate), start, end, protected
+                        resolve_camera(candidate), start, end, asset, head_regions, pbox_edge
                     ):
                         params["camera"] = candidate
             last = params["camera"][-1]

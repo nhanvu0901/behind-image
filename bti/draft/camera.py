@@ -55,11 +55,11 @@ def _pose_rect(pose) -> tuple[float, float, float, float]:
     return (float(pose[0]) - hw, float(pose[1]) - hh, float(pose[0]) + hw, float(pose[1]) + hh)
 
 
-def head_cut(head, pose) -> bool:
+def head_cut(head, pose, *, sliver=CUT_SLIVER) -> bool:
     """True when the frame's edge cuts `head`: part of it shows, but not all of it."""
     if VC.box_inside_frame(head, *pose, tol=1.0)[0]:
         return False
-    return _share_inside(head, _pose_rect(pose)) > CUT_SLIVER
+    return _share_inside(head, _pose_rect(pose)) > sliver
 
 
 def _keeps(box, pose, room: float, top: float) -> bool:

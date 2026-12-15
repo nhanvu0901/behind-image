@@ -9,6 +9,9 @@ from __future__ import annotations
 from bisect import bisect_right
 
 HEAD_SIZE_SHARE = 0.25      # a person's region no bigger than this share of a covering frame is their head or bust
+NEAR_WHOLE_AREA = 0.75
+FULL_WIDTH_SHARE = 0.995    # allow for camera-key rounding
+FULL_WIDTH_MIN_HEIGHT = 0.70
 
 
 def _box(regions, name):
@@ -55,44 +58,75 @@ def cast_heads(cast, asset, box=None) -> list[tuple]:
     return heads
 
 
-def view_heads(asset, region_names, painting) -> dict[str, tuple]:
-    """Annotated heads the view is responsible for, independent of the narration's subject."""
-    from bti.draft.camera import LARGE_REGION_SHARE, heads_in_region
+def annotated_heads(asset) -> dict[str, tuple]:
     from bti.engine.viewchecks import region_point_box
 
-    regions = asset.get("regions") or {}
-    targets = [box for name in region_names if (box := region_point_box(regions.get(name)))]
-    area = (painting[2] - painting[0]) * (painting[3] - painting[1])
-    wide = not targets or any((r - l) * (b - t) >= LARGE_REGION_SHARE * area for l, t, r, b in targets)
     heads = {}
-    for name, region in regions.items():
+    for name, region in (asset.get("regions") or {}).items():
         if not {"head", "heads", "face", "faces"}.intersection(name.lower().split("_")):
             continue
         box = region_point_box(region)
         if not box or box[0] >= box[2] or box[1] >= box[3]:
             continue
-        large = (box[2] - box[0]) * (box[3] - box[1]) >= 0.02 * area
-        if (wide and large) or any(heads_in_region([box], target) for target in targets):
-            heads[name] = box
+        heads[name] = box
     return heads
 
 
-def settled_head_cuts(keys, start, end, heads):
-    """Report cut heads in holds or slow drift, including holds before and after a move."""
-    from bti.draft.camera import DRIFT_MIN_PX_S, edge_speed, head_cut
+def painted_frame(pose, painting):
+    """The part of the camera frame occupied by the actual painting, in painting coordinates."""
+    from bti.engine.camera_motion import frame_rect
 
-    if not keys or not heads:
-        return {}
+    left, top, right, bottom = frame_rect(pose)
+    x0, y0, x1, y1 = painting
+    return max(left, x0), max(top, y0), min(right, x1), min(bottom, y1)
+
+
+def near_whole(frame, painting):
+    left, top, right, bottom = frame
+    width = max(0, right - left) / (painting[2] - painting[0])
+    height = max(0, bottom - top) / (painting[3] - painting[1])
+    return width * height >= NEAR_WHOLE_AREA or (width >= FULL_WIDTH_SHARE and height >= FULL_WIDTH_MIN_HEIGHT)
+
+
+def view_heads(asset, region_names, painting, pose, *, heads=None):
+    """A near-whole view is responsible for every annotated head it touches."""
+    from bti.draft.camera import heads_in_region
+
+    heads = annotated_heads(asset) if heads is None else heads
+    if near_whole(painted_frame(pose, painting), painting):
+        return heads
+    regions = asset.get("regions") or {}
+    targets = [_box(regions, name) for name in region_names]
+    return {name: box for name, box in heads.items() if any(heads_in_region([box], target) for target in targets)}
+
+
+def settled_segments(keys, start, end):
+    """Holds and slow drift, including the implicit holds before and after explicit keys."""
+    from bti.draft.camera import DRIFT_MIN_PX_S, edge_speed
+
+    if not keys:
+        return
     stamps = [(start, keys[0][1:4]), *((key[0], key[1:4]) for key in keys), (end, keys[-1][1:4])]
-    cuts = {}
     for (at, first), (stop, last) in zip(stamps, stamps[1:]):
-        if stop - at < 0.25 or edge_speed(first, last, stop - at) > 2 * DRIFT_MIN_PX_S:
-            continue
-        for name, head in heads.items():
-            for when, pose in ((at, first), (stop, last)):
-                if head_cut(head, pose):
-                    cuts.setdefault(name, when)
-                    break
+        if stop - at >= 0.25 and edge_speed(first, last, stop - at) <= 2 * DRIFT_MIN_PX_S:
+            yield at, stop, first, last
+
+
+def settled_head_cuts(keys, start, end, asset, region_names, painting):
+    """Report cut heads in holds or slow drift, using the actual pose's scope."""
+    from bti.draft.camera import CUT_SLIVER, head_cut
+    from bti.engine.viewchecks import camera_at
+
+    heads = annotated_heads(asset)
+    cuts = {}
+    if heads:
+        for at, stop, first, last in settled_segments(keys, start, end):
+            mid = (at + stop) / 2
+            for when, pose in ((at, first), (mid, camera_at(keys, mid)), (stop, last)):
+                sliver = 0 if near_whole(painted_frame(pose, painting), painting) else CUT_SLIVER
+                for name, head in view_heads(asset, region_names, painting, pose, heads=heads).items():
+                    if head_cut(head, pose, sliver=sliver):
+                        cuts.setdefault(name, when)
     return cuts
 
 

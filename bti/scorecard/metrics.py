@@ -519,7 +519,7 @@ def _metric_short_shots(c: VC._Ctx, tgt: dict) -> dict:
 
 def _metric_head_cut_views(c: VC._Ctx, main: str | None) -> dict:
     from bti.compose.detail import PAINTING_CAMERAS
-    from bti.visual.views import settled_head_cuts, view_heads
+    from bti.visual.views import settled_head_cuts
 
     items = []
     asset = c.assets.get(main) or {}
@@ -531,7 +531,7 @@ def _metric_head_cut_views(c: VC._Ctx, main: str | None) -> dict:
             if (not span or image.get("asset") != main or shot.get("technique") not in PAINTING_CAMERAS
                     or VC.is_program_shot(shot, c.specs[i], c.bundle.style)):
                 continue
-            cuts = settled_head_cuts(c.keys_of(i, span), *span, view_heads(asset, [image.get("region")], painting))
+            cuts = settled_head_cuts(c.keys_of(i, span), *span, asset, [image.get("region")], painting)
             if cuts:
                 items.append({"shot": c.sid(i), "time": round(min(cuts.values()), 2), "heads": sorted(cuts)})
     return {"key": "head_cut_views", "value": len(items), "target": 0, "ok": not items, "items": items,
