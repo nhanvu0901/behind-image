@@ -257,9 +257,9 @@ class WikipediaSource:
         return width / height if width and height else None
 
     def work_facts(self, item: str) -> dict | None:
-        """What Wikidata says of a work that helps find its picture (two requests): `{"names": its labels and aliases (English first, then the
-        main European languages), "creators": the labels of its creators (P170), "image": its P18 filename, "pages": official work links, "museums": [{"name", "site"}] for the collections that hold it
-        (P195, with the host of each one's official website, P856)}`. None when the item is not a work with a creator."""
+        """Names, creators (P170), creation year ranges (P571), image (P18),
+        official work links and collections (P195). None for an item without a creator.
+        """
         if not re.fullmatch(r"Q[1-9][0-9]*", item or ""):
             return None
         langs = "en|fr|de|it|es|nl|pt"
@@ -308,7 +308,33 @@ class WikipediaSource:
             return [value for claim in claims.get(prop) or [] if claim.get("rank") != "deprecated"
                     and isinstance(value := ((claim.get("mainsnak") or {}).get("datavalue") or {}).get("value"), str)]
 
-        return {"names": names[:20], "image": next(iter(values("P18")), None),
+        def date_range(snak):
+            value = (snak.get("datavalue") or {}).get("value")
+            if not isinstance(value, dict):
+                return None
+            precision = value.get("precision")
+            date = re.fullmatch(r"\+(\d{1,4})-\d{2}-\d{2}T00:00:00Z", str(value.get("time")))
+            if not date or not isinstance(precision, int) or precision < 8:
+                return None
+            year = int(date[1])
+            return (year, year + 9) if precision == 8 else (year, year)
+
+        year_ranges = []
+        for claim in claims.get("P571") or []:
+            if claim.get("rank") == "deprecated":
+                continue
+            span = date_range(claim.get("mainsnak") or {})
+            qualifiers = claim.get("qualifiers") or {}
+            earliest = next((rng[0] for snak in qualifiers.get("P1319") or [] if (rng := date_range(snak))), None)
+            latest = next((rng[1] for snak in qualifiers.get("P1326") or [] if (rng := date_range(snak))), None)
+            if span or (earliest is not None and latest is not None):
+                start = earliest if earliest is not None else span[0]
+                end = latest if latest is not None else span[1]
+                if start <= end:
+                    year_ranges.append((start, end))
+
+        return {"names": names[:20], "year_ranges": year_ranges, "image": next(iter(values("P18")), None),
+                "painting_series": bool({"Q15727816", "Q16905563", "Q18573970"} & set(targets("P31"))),
                 "pages": values("P856") + values("P973"), "creators": [c for c in map(label_of, creators[:3]) if c],
                 "museums": [{"name": label_of(q), "site": site_of(q)} for q in museums if label_of(q) or site_of(q)]}
 

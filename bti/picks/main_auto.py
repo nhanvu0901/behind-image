@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
-from bti.library.catalogue import norm, title_norm
+from bti.library.catalogue import ARTICLES, NAME_PARTICLES, norm, title_norm
 from bti.media import api, http
 from bti.media.errors import RealModelsOff
 from bti.media.sources.commons import expected_size
@@ -35,6 +35,17 @@ MIN_WEB_SHORT_SIDE = api.MIN_SHORT_SIDE   # px: a picture found on the web must 
 PAGE_TEXT_CHARS = 20000
 _MUSEUM = re.compile(r"\b(?:museum|museo|mus[eé]e|museu|gallery|galleria|galerie|galer[ií]a|kunsthalle|collection|rijksmuseum|louvre|prado|"
                      r"hermitage|uffizi|pinacoteca|gem[aä]ldegalerie)\b", re.I)
+
+# Fold articles, prepositions, conjunctions and saints' honorifics across the
+# languages requested from Wikidata. The remaining words must match as tokens.
+_TITLE_STOP_WORDS = ARTICLES | set("""
+    am an auf aus bei das dem den der des die ein eine im in mit und vom von zu zum zur
+    al alla alle aux avec dans d de dei del dell della delle di do dos du en et
+    gli i la las lo los na no o os par per pour sur un una uno y
+    and at by for from of on or to with
+    s san sancta sanctus sankta sankt santa sainte saint sainct sant santo sint st ste
+""".split())
+_NUMBERED_PART = re.compile(r"\b(?:part|panel|episode) (?:\d+|[ivx]+|one|two|three|four|five)\b")
 
 _PARTIAL = wholework.PARTIAL      # kept under its old name
 
@@ -192,11 +203,17 @@ def dossier_museums(dossier: dict) -> list[str]:
     return out[:3]
 
 
+def _creator_tokens(name: str) -> list[str]:
+    return [token for token in norm(name).split() if token not in NAME_PARTICLES]
+
+
 def _lead_facts(wikipedia, candidates: list[dict], identity: dict, trail: dict, cancelled) -> list[dict]:
     """Wikidata facts of the works behind the articles the search found, when their creator is the project's artist."""
     out = []
-    artist = norm(identity["artist"])
-    surname = artist.split()[-1] if artist else ""
+    artist = _creator_tokens(identity["artist"])
+    if not artist:
+        trail["searches"].append("The project's artist is unknown")
+        return out
     items = list(dict.fromkeys(card["wikidata_id"] for card in candidates if card.get("wikidata_id")))[:MAX_LEADS]
     work_facts = getattr(wikipedia, "work_facts", None)
     for item in items:
@@ -208,9 +225,10 @@ def _lead_facts(wikipedia, candidates: list[dict], identity: dict, trail: dict, 
             trail["searches"].append(f"Wikidata {item}: failed ({exc})")
             continue
         if not facts:
+            trail["searches"].append(f"Wikidata {item}: no work with a known creator")
             continue
-        creators = [norm(c) for c in facts.get("creators") or []]
-        if surname and not any(_contains(c, surname) for c in creators):
+        creators = [_creator_tokens(c) for c in facts.get("creators") or []]
+        if artist not in creators:
             trail["searches"].append(f"Wikidata {item}: another artist ({', '.join(facts.get('creators') or [])})")
             continue
         trail["searches"].append(f"Wikidata {item}: {len(facts.get('names') or [])} names")
@@ -218,24 +236,89 @@ def _lead_facts(wikipedia, candidates: list[dict], identity: dict, trail: dict, 
     return out
 
 
+def _title_words(name: str) -> set[str]:
+    return set(name.split()) - _TITLE_STOP_WORDS
+
+
+def _work_item(facts: list[dict], identity: dict, names: list[str], trail: dict) -> dict | None:
+    """A unique strongest match among the works with a verified creator."""
+    years = [int(year) for year in re.findall(r"(?<!\d)\d{3,4}(?!\d)", identity["year"])]
+    words = [_title_words(name) for name in names]
+    ranked = []
+    for record in facts:
+        if record.get("painting_series"):
+            trail["searches"].append(f"Wikidata {record['item']}: a series does not identify a single reference painting")
+            continue
+        item_names = [title_norm(name) for name in record.get("names") or []]
+        ranges = record.get("year_ranges") or []
+        year_match = bool(years) and any(start <= max(years) and min(years) <= end for start, end in ranges)
+        contradicts = bool(years and ranges and not year_match)
+        exact = any(name in names for name in item_names)
+        item_words = [_title_words(name) for name in item_names]
+        matching = [wanted for wanted in words if wanted and any(wanted <= found for found in item_words)]
+        if not exact and not matching:
+            continue
+        part = _NUMBERED_PART.search(item_names[0])
+        if part and not any(_contains(name, part[0]) for name in names):
+            trail["searches"].append(f"Wikidata {record['item']}: the item names a part the book title does not identify")
+            continue
+        if exact:
+            ranked.append(((2, int(year_match) - int(contradicts)), record, "equal name"))
+            continue
+        if contradicts:
+            trail["searches"].append(f"Wikidata {record['item']}: title words match but the years contradict")
+            continue
+        if not year_match and not any(len(wanted) >= 2 for wanted in matching):
+            trail["searches"].append(f"Wikidata {record['item']}: one title word needs a matching year")
+            continue
+        ranked.append(((1, year_match), record, "same artist and title words"))
+
+    if not ranked:
+        trail["link"] = "No Wikidata item had enough matching creator, title and date evidence"
+        return None
+    rank = max(row[0] for row in ranked)
+    best = [(record, reason) for strength, record, reason in ranked if strength == rank]
+    if len(best) != 1:
+        choices = ", ".join(record["item"] for record, _ in best)
+        trail["link"] = f"Wikidata link ambiguous: {choices} match equally well"
+        return None
+    record, reason = best[0]
+    trail["link"] = f"Wikidata {record['item']}: linked by {reason}"
+    return record
+
+
 def _work_references(commons, wikipedia, leads, identity, dossier, trail, cancelled, load_preview=None):
     identity["names"] = dossier_names(dossier)
     names = _names(identity)
     facts = _lead_facts(wikipedia, leads, identity, trail, cancelled)
-    work = [record for record in facts if names and any(title_norm(n) in names for n in record.get("names") or [])]
-    items = {record["item"] for record in work}
-    lead_images = [card for card in leads if title_norm(card.get("page_title")) in names and _match(card, identity)]
-    work_names = [n for record in work for n in record.get("names") or []]
-    named_work = {**identity, "names": [*identity["names"], *work_names]}
-    lead_images += [card for card in leads if card.get("wikidata_id") in items and _match(card, named_work)
-                    and title_norm(card.get("page_title")) in _names(named_work)]
-    item = next((card["wikidata_id"] for card in lead_images if card.get("wikidata_id")), None)
-    if item not in items and work:
-        item = work[0]["item"]
-    viable_leads = [card for card in lead_images if item is None or card.get("wikidata_id") == item]
+    work = _work_item(facts, identity, names, trail)
+    item = work["item"] if work else None
+    if work:
+        named_work = {**identity, "names": [*identity["names"], *(work.get("names") or [])]}
+        viable_leads = [card for card in leads if card.get("wikidata_id") == item and _match(card, named_work)]
+    else:
+        # An exact, attributed article can supply an image without Wikidata.
+        # Skip articles tied to an item whose evidence did not identify the work.
+        has_facts = hasattr(wikipedia, "work_facts")
+        viable_leads = [card for card in leads if (not card.get("wikidata_id") or not has_facts)
+                        and title_norm(card.get("page_title")) in names and _match(card, identity)]
+        if viable_leads and not has_facts:
+            item = viable_leads[0].get("wikidata_id")
+            if item:
+                trail["link"] = f"Wikidata {item}: linked by equal name of the attributed Wikipedia article"
     refs = References(load_preview)
-    refs.load(commons, viable_leads, [record for record in facts if record["item"] == item], cancelled)
-    return refs, facts, item
+    refs.load(commons, viable_leads, [work] if work else [], cancelled)
+    trail["searches"].append(trail["link"])
+    if not refs.entries:
+        if work or viable_leads:
+            reason = "the matched sources had no image or its preview could not be compared"
+        elif not leads:
+            reason = "Wikipedia supplied no lead images"
+        else:
+            reason = "no Wikipedia lead independently matched the work"
+        trail["reference_missing"] = f"No reference image: {reason}"
+        trail["searches"].append(trail["reference_missing"])
+    return refs, [work] if work else [], item
 
 
 def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=None) -> dict | None:
@@ -340,8 +423,9 @@ def select(pdir, actor: str, cancelled, *, web=None, probe=None, load_preview=No
         note = f"{source_id} — {match}, ảnh toàn cảnh {chosen['width']} × {chosen['height']} px"
     if ratio:
         note += ", tỷ lệ phù hợp với kích thước tác phẩm"
+    note += f". {trail['link']}."
     if not refs.entries:
-        note += ", chưa xác minh bằng ảnh tham chiếu"
+        note += f" Chưa xác minh bằng ảnh tham chiếu. {trail['reference_missing']}."
     return service.import_asset(pdir, chosen.get("source") or "commons", source_id, as_main=True, actor=actor,
                                 note=note[:2000], base_rev=doc.revision(picks),
                                 whole_check=lambda _: "whole" if refs.entries else whole.UNVERIFIED)
@@ -551,8 +635,10 @@ def _not_found(trail: dict | None = None) -> PicksError:
     detail = "No Wikimedia image matches the whole painting."
     if trail:
         misses = sorted((trail.get("misses") or []), key=lambda m: not m["near"])
-        parts = [f"Names tried: {', '.join(trail.get('names') or [])}.",
-                 f"Searched: {'; '.join(trail.get('searches') or [])}."]
+        summary = [trail[key] for key in ("link", "reference_missing") if trail.get(key)]
+        searches = [entry for entry in trail.get("searches") or [] if entry not in summary]
+        parts = [f"Names tried: {', '.join(trail.get('names') or [])}.", *(f"{entry}." for entry in summary),
+                 f"Searched: {'; '.join(searches)}."]
         if trail.get("museums"):
             parts.append(f"Museum: {', '.join(trail['museums'])}.")
         if not websettings.enabled():
@@ -617,15 +703,20 @@ def set_main(pdir, text: str, actor: str = "human") -> dict:
     def verify(asset):
         identity = context.identity(pdir)
         if not _names(identity):
+            log.warning("No reference image for the manually chosen main painting: the work has no usable name.")
             return whole.UNVERIFIED
         commons, wikipedia = api.get_source("commons"), api.get_source("wikipedia")
         subject = " ".join(identity[key] for key in ("title", "artist") if identity[key])
         try:
             leads = wikipedia.search_leads(subject)
-            refs, _, _ = _work_references(commons, wikipedia, leads, identity, context.dossier(pdir),
-                                          {"searches": []}, lambda: False)
-            if refs.entries:
-                return refs.assess(whole.features(Path(pdir) / asset["file"]))[0]
+            trail = {"searches": []}
+            refs, _, _ = _work_references(commons, wikipedia, leads, identity, context.dossier(pdir), trail, lambda: False)
+            if not refs.entries:
+                log.warning("Could not verify the manually chosen main painting. %s. %s.", trail["link"], trail["reference_missing"])
+                return whole.UNVERIFIED
+            status = refs.assess(whole.features(Path(pdir) / asset["file"]))[0]
+            log.info("Main painting reference: %s.", trail["link"])
+            return status
         except Exception as exc:  # The owner can still save the image when its comparison fails.
             log.warning("Could not verify the manually chosen main painting (%s).", type(exc).__name__)
         return whole.UNVERIFIED
