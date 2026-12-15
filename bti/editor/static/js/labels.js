@@ -156,6 +156,9 @@ export const PICKS_LABELS = {
     unknown_region: (i) => `Dòng ${i.beat} dùng vùng "${i.region}" của hình ${i.asset}, vùng này không còn.`,
     beat_no_pick: (i) => `Dòng ${i.beat} chưa có hình: bản nháp sẽ dùng tranh chính ở đó.`,
     beat_unknown: (i) => `Có hình cho dòng ${i.beat} nhưng dòng này không còn trong lời dẫn.`,
+    whole_unverified: (i) => i.message,
+    main_painting_partial: (i) => i.message,
+    main_painting_mismatch: (i) => i.message,
     asset_flag: (i) => `Hình ${i.asset}: ${PICKS_LABELS.flag[i.flag] || i.flag}.`,
   },
   reason: { picks_edited: 'Chọn hình đã đổi sau khi duyệt.', narration_changed: 'Lời dẫn đã đổi sau khi duyệt hình.', narration_not_approved: 'Lời dẫn chưa được duyệt.' },
@@ -1389,7 +1392,11 @@ export const LEFTOVERS_LABELS = {
 Object.assign(CODE, { review_leftovers_need_owner: 'Chờ chủ dự án cho phép xuất' });
 
 // worker unifycode: both historical review spellings share one label.
-Object.assign(CODE, { review_picture_mismatch: 'Hình chưa rõ nội dung lời dẫn', review_named_not_seen: 'Hình chưa rõ nội dung lời dẫn' });
+Object.assign(CODE, {
+  review_picture_mismatch: 'Hình chưa rõ nội dung lời dẫn',
+  review_named_not_seen: 'Hình chưa rõ nội dung lời dẫn',
+  review_main_painting_partial: 'Ảnh tranh chính bị cắt',
+});
 
 // worker markmiss: missing viewer marks.
 Object.assign(CODE, { review_mark_missing: 'Thiếu dấu chỉ hoặc chữ đọc' });

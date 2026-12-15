@@ -236,6 +236,7 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
     const approved = Boolean(picks?.approved || state?.approvals?.picks);
     const counts = vm?.counts || { moments: 0, borrowed: 0, notFound: 0, topRegions: [] };
     const busyPlan = Boolean(planJobId && (!planJob || ACTIVE.has(planJob.state)));
+    const mainWarning = picks?.issues?.find(i => ['whole_unverified', 'main_painting_partial', 'main_painting_mismatch'].includes(i.code));
 
     const actEls = [];
     if (planAct) {
@@ -291,6 +292,7 @@ export async function mountVisualScript(host, { pid, scope, shell, picksData = n
           ? h('button', { type: 'button', class: 'v-vis-stat warn', id: 'vis-notfound-btn', text: W.counts.notFound(counts.notFound), onclick: jumpNotFound })
           : h('span', { class: 'v-vis-stat ok', text: W.counts.allFound })),
       h('div', { class: 'v-vis-acts' }, ...actEls),
+      mainWarning ? h('span', { class: 'v-vis-badge warn', text: mainWarning.message }) : null,
       regRow,
       progRow));
   }

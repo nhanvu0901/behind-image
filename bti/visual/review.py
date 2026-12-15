@@ -7,7 +7,7 @@ import os
 from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_warning
 from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
 
-VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless',
+VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'main_painting_partial': 'review_main_painting_partial', 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless',
                       'mark_unneeded': 'review_mark_unneeded', 'mark_missing': 'review_mark_missing'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
 MARK_OPPOSITES = {'mark_unneeded': 'mark_missing', 'mark_missing': 'mark_unneeded'}
@@ -21,6 +21,7 @@ def canonical_code(code):
 
 
 LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
+          'main_painting_partial': 'Ảnh tranh chính chỉ chụp một phần tác phẩm',
           'named_not_seen': 'Không thấy rõ vật được gọi tên',
           'text_wrong': 'Chữ trên hình sai, lặp hoặc không thêm thông tin',
           'context_missing': 'Thiếu thông tin để theo dõi',
@@ -35,6 +36,8 @@ def _ignore_unknown(shot, code):
 
 
 def _validate_answer(ids, answer, *, allow_missing=False):
+    from .leftovers import partial_main_finding
+
     found = _validate(ids, answer, allow_missing=allow_missing, codes=VISUAL_CODES, on_unknown=_ignore_unknown)
     if any(len(problems) > 1 for problems in found.values()):
         raise ReviewError('at most one finding is allowed per shot')
@@ -42,10 +45,10 @@ def _validate_answer(ids, answer, *, allow_missing=False):
         if not problems:
             continue
         raw = problems[0]
-        code = canonical_code(raw['code'])
+        code = 'main_painting_partial' if partial_main_finding(raw) else canonical_code(raw['code'])
         problem = {'code': code, 'detail': raw['detail']}
-        if code in MARK_OPPOSITES:
-            for field in ('moment', 'thing'):
+        if code in MARK_OPPOSITES or code == 'picture_mismatch':
+            for field in (('moment', 'thing') if code in MARK_OPPOSITES else ('moment',)):
                 value = raw.get(field)
                 if isinstance(value, str) and 0 < len(value.strip()) <= 120:
                     problem[field] = value.strip()
@@ -150,8 +153,20 @@ def _with_neighbours(ids, changed):
     return {sid for i, sid in enumerate(ids) if changed.intersection(ids[max(0, i - 1):i + 2])}
 
 
-def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_run_id=None, checkpoint=None):
-    """Review once, then edit the affected moments at most twice."""
+def needs_mismatch_repair(report):
+    from .leftovers import items_for_report, partial_main_finding
+
+    return not report.get("mismatch_repair_done") and any(
+        canonical_code(item.get("code")) == "picture_mismatch" and not partial_main_finding(item)
+        for item in items_for_report(report)
+    )
+
+
+def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_run_id=None, checkpoint=None, repair_mismatches=False):
+    """Review, allow two ordinary repairs, then one automatic pass for picture mismatches."""
+    from bti.longjob import PartError
+    from .leftovers import partial_main_finding
+
     rows = rows_now()
     current = {r['id']: r for r in rows}
     ids = list(current)
@@ -174,6 +189,14 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     outstanding = {sid: problem for sid, problem in resume.get('active_findings', {}).items() if sid in carried}
     resumed_findings = {finding['shot']: finding for finding in resume.get('standing', []) if finding['shot'] in outstanding}
     first_round = {(sid, finding['code']): finding['first_round'] for sid, finding in resumed_findings.items()}
+    mismatch_repair_done = bool(baseline.get('mismatch_repair_done') and (resume or not changed and not removed))
+    if repair_mismatches and not resume and needs_mismatch_repair(baseline):
+        for finding in baseline.get('standing', []):
+            sid = finding.get('shot')
+            if sid in carried and canonical_code(finding.get('code')) == 'picture_mismatch' and not partial_main_finding(finding):
+                outstanding[sid] = {**finding, 'code': 'picture_mismatch'}
+                resumed_findings[sid] = finding
+                first_round[(sid, 'picture_mismatch')] = finding.get('first_round', 1)
     first_moment = {}
     evidence = {sid: finding.get('evidence_run_id') for sid, finding in resumed_findings.items()}
     repaired_marks = {tuple(key): value for key, value in resume.get('repaired_marks', [])}
@@ -262,7 +285,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                                      if sid in verified and 'fingerprint' in row}
         else:
             verified_fingerprints = {}
-        return {'rounds': rounds, 'warnings': report_warnings, 'history': history, 'cannot_fix': remaining_notes,
+        return {'rounds': rounds, 'mismatch_repair_done': mismatch_repair_done, 'warnings': report_warnings, 'history': history, 'cannot_fix': remaining_notes,
                 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes,
                 'pictures_not_found': pictures_not_found, 'carried_over_shots': len(carried),
                 'shot_order': list(current), 'shot_fingerprints': verified_fingerprints}
@@ -273,7 +296,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                     'repaired_marks': list(repaired_marks.items()), 'refused_moments': sorted(refused_moments),
                     'label_set_watch': set_watch, 'label_set_repairs': set_repairs})
 
-    while pending or outstanding:
+    while pending or outstanding or (repair_mismatches and not mismatch_repair_done):
         if pending:
             answer = review(pending)
             findings = _validate_answer(pending, answer)
@@ -309,21 +332,37 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                     outstanding[sid] = problem
             if checkpoint:
                 save_progress()
-        if (not outstanding and not set_repairs) or rounds == 2:
-            break
+        ordinary = rounds < 2 and not mismatch_repair_done and not (baseline and not resume and not changed and not removed)
         affected = [(current[sid], p) for sid, p in outstanding.items()
-                    if 'opposing_review' not in p and sid in current and _row_moments(current[sid])
+                    if ordinary and p['code'] != 'main_painting_partial' and 'opposing_review' not in p
+                    and sid in current and _row_moments(current[sid])
                     and sid not in left_by_edit and not refused_moments.intersection(_row_moments(current[sid]))]
         listed = {row['id'] for row, _ in affected}
         set_rows = [current[sid] for sid in set_repairs
-                    if sid in current and sid not in listed and _row_moments(current[sid])
+                    if ordinary and sid in current and sid not in listed and _row_moments(current[sid])
                     and not refused_moments.intersection(_row_moments(current[sid]))]
+        targeted = not affected and not set_rows and repair_mismatches and not mismatch_repair_done
+        if targeted:
+            affected = [(current[sid], p) for sid, p in outstanding.items()
+                        if sid in current and p['code'] == 'picture_mismatch' and _row_moments(current[sid])]
+            affected = [({**row, 'moments': [p['moment']]} if p.get('moment') in _row_moments(row) else row, p)
+                        for row, p in affected]
+            covered = {mid for row, _ in affected for mid in _row_moments(row)}
+            for item in snapshot()['cannot_fix']:
+                mid = item.get('moment')
+                if mid not in covered and canonical_code(item.get('code')) == 'picture_mismatch' and not partial_main_finding(item):
+                    row = next((row for row in current.values() if mid in _row_moments(row)), None)
+                    if row:
+                        problem = {'code': 'picture_mismatch', 'detail': item.get('finding') or LABELS['picture_mismatch']}
+                        affected.append(({**row, 'moments': [mid]}, problem))
+                        covered.add(mid)
+            mismatch_repair_done = True
         if not affected and not set_rows:
             break
         # A mark_unneeded finding on one label of a set of labels on one view: the whole set is the edit's scope.
         sets_before, scope_lines = {}, []
         for row, p in affected:
-            labels = _label_set(row)
+            labels = _label_set(row) if not targeted else []
             if labels:
                 sets_before[row['id']] = labels
                 member = _set_member(labels, p)
@@ -341,6 +380,10 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                        'Có thể chọn vùng khác, ảnh khác đã có trong kho hoặc bỏ một ý định hiển thị. '
                        'Không yêu cầu ảnh mới và không thêm chữ không cần thiết.\n' +
                        '\n'.join(f"{row['id']} ({', '.join(_row_moments(row))}): {LABELS[p['code']]}: {p['detail']}" for row, p in affected))
+        if targeted:
+            instruction += ('\nĐây là lượt sửa cuối, chỉ sửa hình không khớp lời dẫn trong các moment trên. '
+                            'Nếu hình mượn mâu thuẫn với câu, có thể thay `show` bằng góc nhìn trên tranh đã ghi trong `else`. '
+                            'Sau khi thay, hình vẫn phải phù hợp với câu. Giữ nguyên mọi moment ngoài phạm vi.')
         if scope_lines:
             instruction += '\n' + '\n'.join(scope_lines)
         if any(p['code'] == 'camera_restless' for _, p in affected):
@@ -355,7 +398,13 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         rounds += 1
         if checkpoint:
             save_progress()
-        result = edit(ids, instruction)
+        prior_fingerprints = {sid: row.get('fingerprint') for sid, row in current.items()}
+        try:
+            result = edit(ids, instruction)
+        except PartError as exc:
+            if not targeted or exc.code not in ('validation_failed', 'picks_auto_no_output'):
+                raise
+            result = {'cannot_fix_note': 'Lượt sửa cuối chưa tạo được kịch bản hình hợp lệ. ' + str(exc)}
         for row, problem in affected:
             target = _mark_target(row, problem)
             if target:
@@ -373,19 +422,27 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         cannot_fix.extend({**item, 'round': rounds} for item in result.get('cannot_fix', []) if isinstance(item, dict))
         refused_moments.update(item['moment'] for item in result.get('cannot_fix', [])
                                if isinstance(item, dict) and isinstance(item.get('moment'), str))
-        sent = {row['id']: row.get('fingerprint') for row, _ in affected}
-        missing = result.get('missing') or {}
+        sent = {row['id']: prior_fingerprints[row['id']] for row, _ in affected}
+        missing = {} if targeted else result.get('missing') or {}
         previous = current
         current = {r['id']: r for r in rows_now()}
         removed = previous.keys() - current.keys()
         changed = set(result.get('changed', [])) | {
             sid for sid, row in current.items()
-            if sid not in previous or row.get('fingerprint') != previous[sid].get('fingerprint')
+            if sid not in prior_fingerprints or row.get('fingerprint') != prior_fingerprints[sid]
         }
         left_by_edit.update(sid for sid, fingerprint in sent.items()
                             if sid in current and sid not in changed and current[sid].get('fingerprint') == fingerprint)
+        if targeted:
+            for row, problem in affected:
+                if row['id'] in current:
+                    continue
+                for sid, new in current.items():
+                    if set(_row_moments(row)).intersection(_row_moments(new)):
+                        outstanding.setdefault(sid, problem)
+                        evidence.setdefault(sid, evidence.get(row['id']))
         affected = changed
-        if incremental:
+        if incremental and not targeted:
             affected = _with_neighbours(list(current), changed) | _with_neighbours(list(previous), removed)
         verified.intersection_update(current)
         verified.difference_update(changed)
@@ -426,7 +483,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
         # invalidates shots changed by the edit.
         verified.difference_update(affected)
         carried.intersection_update(verified)
-        if not pending:
+        if not pending and (not repair_mismatches or mismatch_repair_done):
             break
     return snapshot()
 
@@ -853,10 +910,11 @@ def write_review_workspace(root, rows):
         'Review every numbered shot using shots.json and the sheets. Write out/review.json with a shots list, '
         'one id and problems list per shot, at most one finding per shot. '
         f'Codes: {", ".join(VISUAL_ISSUE_CODES)}. Details in Vietnamese.')
-    task += '\nIf a shot lists pictures_not_found, its recorded fallback is expected. Check other visible faults as usual.\n'
+    task += ('\nIf a shot lists pictures_not_found, its recorded fallback is expected. Check other visible faults as usual. '
+             'Use main_painting_partial when the main image file itself shows only part of the original painting. An intentional close-up on a full reproduction is expected.\n')
     task += ('For mark_unneeded and mark_missing, also give the "moment" id from that shot and the "thing" it names. '
              'For "thing", copy the short phrase from the spoken words that identifies the specific thing or writing, '
-             'even if the mark or view changes.\n')
+             'even if the mark or view changes. For picture_mismatch also give the moment id where the picture contradicts the narration.\n')
     (root / 'TASK.md').write_text(task, encoding='utf-8')
     (root / 'shots.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')
     return root
@@ -957,7 +1015,7 @@ def _rows(project, visual=None):
                   for mid in covered for intent in (by_moment.get(mid) or {}).get('say') or [] if isinstance(intent, dict)
                   for lb in intent.get('labels') or [] if isinstance(lb, dict) and lb.get('text')]
         out.append({'id': shot['id'], 'moment': shot.get('moment'), 'moments': covered,
-                    'words': ' '.join(w['w'] for w in spoken), 'labels': labels,
+                    'words': ' '.join(w['w'] for w in spoken), 'labels': labels, 'start': start, 'end': end,
                     'pictures_not_found': missing, 'fingerprint': fingerprint})
     return out
 
@@ -1007,7 +1065,7 @@ def capture_review_baseline(pdir, *, visual=None):
                                   'shot_fingerprints': {r['id']: r['fingerprint'] for r in rows if r['id'] in seen}})
 
 
-def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None, edit_fn=None, **seams):
+def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None, edit_fn=None, repair_mismatches=False, **seams):
     """Review and edit within one existing project-exclusive agent job."""
     import json
     import uuid
@@ -1092,7 +1150,7 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
                 'kept_pictures': result.get('kept_pictures', []), 'issues': result.get('issues', []),
                 'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
     result = review_and_repair(current_rows, review_shots, edit_moments, previous_report=previous,
-                               evidence_run_id=root.name, checkpoint=save_progress)
+                               evidence_run_id=root.name, checkpoint=save_progress, repair_mismatches=repair_mismatches)
     snapshot = {key: result.pop(key) for key in ('shot_order', 'shot_fingerprints')}
     result['web'] = web_budget.public()
     save_progress({**result, **snapshot})
@@ -1122,7 +1180,7 @@ def start(pid, project_dir, *, manager=None, run_ok=False, model=None, **seams):
         raise inputs.AutoError('agent_job_running', 'Another agent is working on this project.', 409, job_id=other.get('id'))
     def run(ctx):
         try:
-            return run_job(pid, pdir, review_resolved.model, ctx, edit_model=edit_resolved.model, **seams)
+            return run_job(pid, pdir, review_resolved.model, ctx, edit_model=edit_resolved.model, repair_mismatches=run_ok, **seams)
         except ReviewError as exc:
             raise PartError('review_failed', str(exc)) from exc
         except draft_run.DraftError as exc:

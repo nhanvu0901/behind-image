@@ -38,7 +38,7 @@ log = logging.getLogger("bti.editor")
 # An unmet condition of an action that is not `ready`: a stable word, what it means and how to meet it.
 NEEDS: dict[str, tuple[str, str]] = {
     # leftovers
-    "review_leftovers_accepted": ("The visual review is missing or has remaining findings.", "Review the findings on the project's export page. Allow export there, run automatically, or call export.accept_leftovers (`bti approve <project> leftovers`) with explicit permission."),
+    "review_leftovers_accepted": ("The visual review is missing or has remaining findings.", "Review the findings on the project's export page. Eligible findings may be accepted by an authorized agent. Automatic-export blockers require the owner."),
     "visual_script": ("The visual script is not written yet.", "Run visual.plan first."),
     "visual_composed": ("The storyboard does not match the current visual script and timing.", "Compose the storyboard again before approving or exporting."),
     "visual_script_valid": ("The visual script has validation errors.", "Read GET /api/projects/{pid}/visual and correct its issues before approving pictures."),
@@ -187,12 +187,12 @@ SPECS: list[Spec] = [
          when="Once the picks step is open and no picks or agent job runs. Advances while the main painting is missing, before visual.plan. "
               "Searches Commons and Wikipedia's lead images for the whole painting, then the other names Wikidata and the books give the work and Commons "
               "with the artist and the holding museum; while the owner's web-search switch is on, at most 4 web searches (museum and reference sites first). "
-              "Imports the best match in one logged batch. Without a model. If no suitable image is found, the error lists the names, the searches and why "
+              "Compares the painted area with references from Wikidata, Wikipedia or the museum before import. Imports the best match in one logged batch. Without a model. If no suitable image is found, the error lists the names, the searches and why "
               "the nearest pictures failed: set the main painting with picks.main_set or on the page, and run again."),
     Spec("picks.main_set", "picks", "Đặt ảnh tranh chính", "POST", P + "/picks/main-set",
          when="Once the picks step is open and no picks or agent job runs. The caller supplies `file`: a Wikimedia Commons file name (File:….jpg), its page or its "
               "address on upload.wikimedia.org (`fill`). Imports it and makes it the main painting in one logged batch (an existing main painting is replaced; "
-              "its picture stays in the picks). Use it when picks.main_auto found nothing and the right file is known."),
+              "its picture stays in the picks). Warns if the image is partial, different or unverified. Use it when picks.main_auto found nothing and the right file is known."),
     Spec("picks.import", "picks", "Nhập hình", "POST", P + "/picks/import",
          when="Once the picks step is open. The caller supplies a source and source_id from a search (`fill`)."),
     Spec("picks.import_book_image", "picks", "Nhập hình từ sách", "POST", P + "/picks/import-book-image",
@@ -252,7 +252,7 @@ SPECS: list[Spec] = [
               "One batch in the change log (undoable: `bti undo` gives back the whole document the batch changed, the shots, the end of the video and the identity). Advances when something can be moved; approving the storyboard and the export are refused (`storyboard_off_voice`) until it is done."),
     Spec("storyboard.review", "edit", "Xem lại storyboard", "POST", P + "/draft/review", long_job=True, follow=LONGJOBS, role="review",
          cost=("model", "about 10 to 15 minutes plus any repairs"),
-         when="After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; advances until the current revision is reviewed. On the visual pipeline, repairs share one web-search cap per review job when the owner's switch is on, including in an automatic run."),
+         when="After a storyboard is saved, with voice timing and approved picks. Reviews the current revision and repairs flagged shots up to twice; in an automatic run one additional repair targets only picture mismatches. Advances until the current revision is reviewed and that repair has been offered. On the visual pipeline, repairs share one web-search cap per review job when the owner's switch is on, including in an automatic run."),
     Spec("storyboard.approve", "edit", "Duyệt storyboard", "POST", P + "/approve", gate=True,
          when="While the storyboard is not approved (or was edited after). The route refuses while validation errors remain: call storyboard.validate first, and while the storyboard "
               "does not fit the voice (`storyboard_off_voice`: call storyboard.retime). Advances."),
@@ -275,7 +275,7 @@ SPECS: list[Spec] = [
     # ---- export
     # BEGIN leftovers actions
     Spec("export.accept_leftovers", "export", "Xuất dù còn các điểm này", "POST", P + "/export/accept-leftovers", gate=True,
-         when="While the visual review is missing or has remaining findings for this storyboard revision. Advances once the export step is open."),
+         when="While the visual review is missing or has remaining findings for this storyboard revision. The owner alone may accept findings that block automatic export."),
     # END leftovers actions
     Spec("export.start", "export", "Xuất video", "POST", P + "/export/start", long_job=True, follow=LONGJOBS,
          cost=("machine_time", "about 25 minutes"),
@@ -362,6 +362,7 @@ class Ctx:
         self.outline_rev = self.narration_rev = None
         self.outline_fresh = self.narration_ok = self.locked_beats = False
         self.narration_other_outline = False
+        self.automatic_export_issues: list[dict] = []
         self.picks = None
         self.picks_error: str | None = None
         self.picks_rev: str | None = None
@@ -540,6 +541,8 @@ def _load_picks(c: Ctx) -> None:
     c.picks_lines = (len(nv["beat_ids"]), sum(1 for b in nv["beat_ids"] if (beats.get(b) or {}).get("items") or (beats.get(b) or {}).get("status") == "skip"))     # c3picks
     c.narration_ok = c.narration_ok or bool(nv["approved"])
     if pd is not None:
+        if warning := doc.main_whole_issue(pd):
+            c.problem(warning["code"], "picks", warning["message"], vi=warning["message"])
         c.picks_issues = [i for i in doc.blocking(doc.issues(pd, c.d, nv["beat_ids"] if nv["present"] else None)) if i.get("code") != "no_main"]
         c.non_tight_regions = doc.non_tight_regions(pd)
         from bti.picks.auto import retry                                                # fixes4
@@ -654,7 +657,7 @@ ACTION_GATE: dict[str, str] = {v: k for k, v in GATE_ACTION.items()}
 def _auto_ok(spec: Spec, c: Ctx) -> bool:
     """May an AGENT make this call now: a gate needs automatic running on and the gate allowed; a call that costs needs its kind of spending
     allowed (`paid` never); every other call is free for an agent. A spec that says `auto_ok` false never is."""
-    if not spec.auto_ok:
+    if not spec.auto_ok or (spec.id == "export.accept_leftovers" and c.automatic_export_issues):
         return False
     if spec.gate:
         return auto_mod.gate_allowed(c.auto, ACTION_GATE.get(spec.id, spec.id.split(".")[0]))
@@ -1207,12 +1210,23 @@ def b_storyboard_validate(c: Ctx):
 
 
 def b_storyboard_review(c: Ctx):
-    if not _sb_ok(c) or c.imported or c.sb_old_narration or c.sb_approval == "fresh":
+    if not _sb_ok(c) or c.imported or c.sb_old_narration:
         return None
     from bti.draft.review import load_report
-    if load_report(c.d, c.sb_rev) is not None:
-        needs = visual_composition_needs(c.d) if c.pipeline["value"] == "visual" else []
-        return E(needs, body={"actor": c.actor("review")}, advances=False)
+    report = load_report(c.d, c.sb_rev)
+    visual = c.pipeline["value"] == "visual"
+    if visual and report:
+        from bti.visual.review import needs_mismatch_repair
+        targeted = needs_mismatch_repair(report)
+    else:
+        targeted = bool(report and not report.get("mismatch_repair_done")
+                        and any(w.get("code") == "review_picture_mismatch" for w in report["warnings"]))
+    if not targeted:
+        if c.sb_approval == "fresh":
+            return None
+        if report is not None:
+            needs = visual_composition_needs(c.d) if visual else []
+            return E(needs, body={"actor": c.actor("review")}, advances=False)
     needs = ["no_running_job"] if c.agent_busy("draft") else []
     if c.pipeline["value"] == "visual":
         needs += visual_composition_needs(c.d)
@@ -1310,7 +1324,7 @@ def b_export_start(c: Ctx):
         needs.append("timing")
     if c.busy("export"):
         needs.append("no_running_job")
-    return E(list(dict.fromkeys(needs)), None, advances=c.work("export") != "done")
+    return E(list(dict.fromkeys(needs)), {"actor": "cli:export"}, advances=c.work("export") != "done")
 
 
 def b_thumbnail_prompt(c: Ctx):
@@ -1555,7 +1569,7 @@ def _action(spec: Spec, e: dict, c: Ctx, job: dict | None = None) -> dict:
                     else e.get("run_cost")),      # c6auto: the run's own cost
            "advances": bool(e["advances"]) and not needs and spec.id != "auto.run"}
     if spec.id == GATE_ACTION["leftovers"]:
-        out["manual_ok"] = auto_mod.gate_allowed(c.auto, "leftovers", manual=True)
+        out["manual_ok"] = not c.automatic_export_issues and auto_mod.gate_allowed(c.auto, "leftovers", manual=True)
     if spec.follow:
         out["follow"] = spec.follow
     if e.get("fill"):
@@ -1654,9 +1668,14 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
             if p.get("vi") and p["vi"] not in s["detail"]:
                 s["detail"] = (s["detail"] + " " + p["vi"]).strip()
     problems = [{k: v for k, v in p.items() if k != "vi"} for p in c.problems]
+    if c.sb_exists and not c.sb_corrupt and c.work("export") != "done":
+        from bti.auto_run.checks import export_stoppers
+        c.automatic_export_issues = _try(lambda: export_stoppers(d), [])
     answer = {"project": pid, "pipeline": c.pipeline, "kind": c.kind, "stage": pipe.get("stage"), "current": pipe.get("current"), "steps": steps,
               "next_actions": build_actions(c), "jobs": jobs, "problems": problems,
               "auto": auto_mod.public(c.auto), "approvals": _try(lambda: approvals_of(c), {g: None for g in auto_mod.GATES})}      # c5cli
+    if c.automatic_export_issues:
+        answer["automatic_export_issues"] = c.automatic_export_issues
     if not c.imported:                                               # brief 7: how many narrations narration.generate writes, and who judges when it is two
         nv = _try(lambda: AG.narration_versions(d), 1)
         second_writer = _try(lambda: AG.narration_second_writer(d), False)

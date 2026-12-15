@@ -8,6 +8,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
+import pytest  # noqa: E402
+
 from bti.auto_run import checks                       # noqa: E402
 from bti.engine import storyboard as SB               # noqa: E402
 from bti.engine import viewchecks as VC               # noqa: E402
@@ -158,3 +160,37 @@ def test_a_card_line_that_finds_no_place_stops_both_storyboard_gates():
                "items": [{"code": "identity_text_does_not_fit", "shot": "program_c02_title", "technique": "ID-BRAND-04", "field": "text"}]}
     hard, _ = checks.visual_scorecard({"metrics": ok + [dropped]})
     assert [h["code"] for h in hard] == ["identity_text_does_not_fit"] and VI.search(hard[0]["why_vi"])
+
+
+def test_head_cut_metric_is_optional_but_blocks_with_time_when_present():
+    assert checks.head_cut_issues({}) == []
+    assert checks.head_cut_issues({"metrics": [{"key": "head_cut_views", "value": 0, "ok": True}]}) == []
+    hard, _ = checks.visual_scorecard({"metrics": [{"key": "head_cut_views", "value": 1, "ok": False,
+                                                    "items": [{"shot": "s7", "time": 73.25, "region": "guest"}]}]})
+    finding, = [i for i in hard if i["code"] == "head_cut_views"]
+    assert finding["time"] == "01:13.25" and finding["shot"] == "s7" and VI.search(finding["why_vi"])
+
+
+def test_previously_accepted_picture_mismatch_remains_an_automatic_export_blocker(tmp_path):
+    from bti.draft.review import _revision, save_report
+    from bti.editor.export_api import _require_owner_for_export_faults
+    from bti.editor.common import ApiError
+    from bti.visual import leftovers
+
+    (tmp_path / "storyboard.json").write_text('{"shots":[]}', encoding="utf-8")
+    report = {"revision": _revision(tmp_path), "review_kind": "visual", "run_id": "fake", "warnings": [],
+              "standing": [{"shot": "s1", "code": "picture_mismatch", "detail": "Sai thành phố.", "row": {"start": 12}},
+                           {"shot": "s2", "code": "text_wrong", "detail": "Chữ lặp.", "row": {"start": 15}}]}
+    save_report(tmp_path, report)
+    leftovers.accept(tmp_path)
+    assert leftovers.wait_reason(tmp_path) is None
+    items = checks.export_stoppers(tmp_path)
+    assert [i["code"] for i in items] == ["picture_mismatch"]
+    assert items[0]["time"] == "00:12.00" and "Sai thành phố." in items[0]["why_vi"]
+    with pytest.raises(ApiError) as refused:
+        _require_owner_for_export_faults(tmp_path)
+    assert refused.value.status == 403 and refused.value.extra["issues"] == items
+
+    report["standing"].pop(0)
+    save_report(tmp_path, report)
+    _require_owner_for_export_faults(tmp_path)

@@ -28,6 +28,21 @@ def _finding_key(item: dict) -> str:
     return raw.casefold()
 
 
+def partial_main_finding(item: dict) -> bool:
+    """Recognize the structured crop finding and old reviews of a cropped main reproduction."""
+    code = item.get("code")
+    if code in ("main_painting_partial", "review_main_painting_partial"):
+        return True
+    if code not in ("picture_mismatch", "named_not_seen", "review_picture_mismatch", "review_named_not_seen"):
+        return False
+    return bool(re.search(
+        r"\bthis cropped painting\b|\bcropped (?:main painting|reproduction of the painting)\b|"
+        r"\bmain (?:painting|image)\b[^.!?]{0,60}\b(?:is cropped|only (?:shows|contains) part)\b|"
+        r"\b(?:ảnh tranh chính|ảnh gốc của tranh chính)\b[^.!?]{0,60}\b(?:chỉ chụp một phần|bị cắt mất)\b",
+        _finding_key(item) or _norm_text(item.get("message")).casefold(),
+    ))
+
+
 def _item_moments(item: dict) -> list[str]:
     row = item.get('row') if isinstance(item.get('row'), dict) else {}
     raw = [item.get('moment'), row.get('moment'), *(row.get('moments') or [])]
@@ -98,7 +113,8 @@ def separate_legacy_fallbacks(report: dict) -> dict:
     pictures = {shot: {'shot': shot, 'search': query} for shot, query in missing.items()}
     for finding in report.get('standing', []):
         shot = finding.get('shot')
-        if shot in missing and finding.get('code') in ('picture_mismatch', 'context_missing', 'named_not_seen'):
+        if (shot in missing and finding.get('code') in ('picture_mismatch', 'context_missing', 'named_not_seen')
+                and not partial_main_finding(finding)):
             moments = _item_moments(finding)
             removed_moments.update(moments)
             if moments:

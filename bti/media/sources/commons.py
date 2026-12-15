@@ -188,12 +188,12 @@ class CommonsSource:
                 out.append(meta)
         return out[:limit]
 
-    def fetch_meta(self, source_id: str) -> dict:
+    def fetch_meta(self, source_id: str, *, thumb_width: int = CARD_THUMB_WIDTH) -> dict:
         title = unquote(source_id.strip())
         if not title.lower().startswith("file:"):
             title = "File:" + title
         data = self._api({"titles": title.replace("_", " "), "prop": "imageinfo",
-                          "iiprop": IIPROP, "iiurlwidth": str(CARD_THUMB_WIDTH)})
+                          "iiprop": IIPROP, "iiurlwidth": str(thumb_width)})
         for page in (data.get("query") or {}).get("pages") or []:
             meta = parse_page(page)
             if meta:

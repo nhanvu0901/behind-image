@@ -138,7 +138,7 @@ def put(pdir: Path, raw: dict, base_rev) -> str:
 # ---------------------------------------------------------------- adding pictures
 def register_into(d: dict, key: str, asset: dict, as_main: bool) -> dict:
     """The in-memory half of `_register`: add an imported asset to the picks document `d` (kept as it is when the key is already
-    there) and, when asked, make it the main one. Returns the asset as it is in `d`. Nothing is read or written."""
+    there) and, when asked, make it the main one with its comparison result if available. Returns the asset as it is in `d`. Nothing is read or written."""
     if key not in d["assets"]:
         a = dict(asset)
         a["regions"] = dict(a.get("regions") or {})
@@ -149,6 +149,12 @@ def register_into(d: dict, key: str, asset: dict, as_main: bool) -> dict:
         a["credit"] = credit
         d["assets"][key] = a
     if as_main:
+        if "whole_check" in asset:
+            from .whole import UNVERIFIED
+
+            held = d["assets"][key]
+            if asset["whole_check"] != UNVERIFIED or "whole_check" not in held:
+                held["whole_check"] = asset["whole_check"]
         d["main_asset"] = key
     return d["assets"][key]
 
@@ -197,7 +203,7 @@ def fetch_asset(pdir: Path, source: str, source_id: str) -> dict:
 
 
 def import_asset(pdir: Path, source: str, source_id: str, as_main: bool = False, *,
-                 base_rev: str | None = None, actor: str = "human", note: str = "") -> dict:
+                 base_rev: str | None = None, actor: str = "human", note: str = "", whole_check=None) -> dict:
     """Download a candidate (Commons, Met, Pexels, Pixabay, OSM) into media/ and add it to the picks. Never refused for its licence or its size:
     the asset's `credit.flag` says what is doubtful. Returns `{asset_key, asset}`.
     With a revision, import through an undoable batch using the same download and registration code and return the batch id."""
@@ -205,7 +211,7 @@ def import_asset(pdir: Path, source: str, source_id: str, as_main: bool = False,
         from bti.ops import adapters, runner
         from bti.ops.log import ChangeLog
 
-        result = runner.run_batch(adapters.PicksAdapter(pdir), {
+        result = runner.run_batch(adapters.PicksAdapter(pdir, whole_check=whole_check), {
             "base_rev": base_rev, "actor": actor, "note": note,
             "ops": [{"op": "import", "source": source, "source_id": source_id, "as_main": as_main, "ref": "picture"}],
         }, ChangeLog(pdir))

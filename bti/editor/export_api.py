@@ -229,14 +229,25 @@ def get_export(pid: str, request: Request):
     return payload(project_dir(request, pid))
 
 
+def _require_owner_for_export_faults(project_dir):
+    from bti.auto_run.checks import export_stoppers
+
+    issues = export_stoppers(project_dir)
+    if issues:
+        raise ApiError(403, "Còn lỗi cần chủ dự án xem trước khi xuất.", code="automatic_export_blocked", issues=issues)
+
+
 @router.post("/projects/{pid}/export/start")
-def start_export(pid: str, request: Request):
+def start_export(pid: str, request: Request, body: dict = Body(default={})):
     d = project_dir(request, pid)
+    from .auto_api import actor_of
     from .pipeline_api import project_meta
     from .state_api import visual_composition_needs
     from bti.visual.leftovers import wait_reason
     from .common import save_lock
     with save_lock(d):
+        if actor_of(body) != "human":
+            _require_owner_for_export_faults(d)
         visual = project_meta(d, strict=True).get("pipeline", "legacy") == "visual"
         if visual and visual_composition_needs(d):
             raise ApiError(422, "Hãy sửa kịch bản hình và tạo lại storyboard trước khi xuất.", code="validation_failed")
@@ -274,6 +285,8 @@ def accept_leftovers(pid: str, request: Request, body: dict = Body(default={})):
             raise ApiError(409, 'Chưa đọc được storyboard.', code='validation_failed')
         if body.get('base_rev') != current:
             raise ApiError(409, 'Storyboard đã thay đổi.', code='stale_revision', rev=current)
+        if actor != 'human':
+            _require_owner_for_export_faults(d)
         return leftovers.accept_detail(d, actor=actor, output_root=getattr(request.app.state, 'output_root', None))
 
 

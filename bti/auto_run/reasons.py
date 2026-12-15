@@ -159,6 +159,11 @@ REASONS: dict[str, tuple[str, str, str, str | None]] = {
         "Dừng vì storyboard bị hỏng. Hãy xem ở bước \"{step_label}\" và khôi phục bản gần nhất rồi bấm \"Chạy tự động\" lại.",
         "storyboard.json is unreadable: restoring a copy is the owner's decision, an automatic run does not do it.",
         "Ask the owner to restore the storyboard on the page (step {step}), then run again."),
+    "automatic_export_blocked": (
+        "needs_owner",
+        "Dừng trước bước “{step_label}” vì còn {count} lỗi. Hãy xem danh sách theo thời điểm.",
+        "Automatic export stopped for {count} unresolved issue(s). {first_en}",
+        "Fix the listed issues and run again, or review them and export manually on the page."),
     "review_leftovers_need_owner": (
         "needs_owner",
         "Dừng trước khi xuất: hãy xem các điểm còn lại của dự án và cho phép xuất ở bước Xuất video.",
@@ -352,6 +357,10 @@ def samples(pid: str = "arn") -> list[dict]:
         "gate_refused": {"gate": "storyboard", "action": "storyboard.approve", "action_label": "Duyệt storyboard", "error": {"status": 422, "code": "undrawable", "detail": "x"}},
         "main_asset_not_found": {"step": "picks", "action": "picks.main_auto"},
         "repair_needed": {"step": "edit", "action": "storyboard.restore", "action_label": "Khôi phục bản gần nhất"},
+        "automatic_export_blocked": {"step": "export", "action": "export.start",
+                                     "issues": [{"code": "picture_mismatch", "level": "warning", "time": "00:24.20",
+                                                 "message": "The picture contradicts the narration.",
+                                                 "why_vi": "Hình không khớp với nội dung lời dẫn."}]},
         "review_leftovers_need_owner": {"step": "export", "action": "export.start"},
         "nothing_to_do": {"step": "picks", "action": "picks.approve", "action_label": "Duyệt chọn hình", "waiting_for": ["main_asset"]},
         "busy_elsewhere": {"step": "voice", "jobs_vi": "giọng đọc", "jobs_en": "voice"},

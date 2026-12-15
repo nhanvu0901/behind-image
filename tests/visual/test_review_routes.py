@@ -65,7 +65,7 @@ def test_automatic_visual_review_repairs_share_owners_web_budget(tmp_path, monke
         def start(self, **kwargs):
             return kwargs['parts'][0].run(ctx)
     result = review.start('p1', p, manager=Manager(), run_ok=True, review_round=review_round, edit_fn=fake_edit)
-    assert len(budgets) == 2 and budgets[0] is budgets[1]
+    assert len(budgets) == 3 and all(budget is budgets[0] for budget in budgets)
     assert queries == (['replacement'] if web_on else [])
     assert result['web'] == {'on': web_on, 'max': 1, 'searches': len(queries), 'stopped': None}
 

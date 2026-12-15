@@ -1135,16 +1135,21 @@ export const FORMRULES_CODES = Object.keys(FORMRULES_SENTENCES);
 Object.assign(BUILD, FORMRULES_SENTENCES);
 // worker leftovers: the export waits for the owner's decision.
 export const LEFTOVERS_SENTENCES = {
+  automatic_export_blocked: () => 'Hãy sửa các lỗi được liệt kê hoặc tự xem lại và xuất video.',
   review_leftovers_need_owner: () => 'Hãy xem các điểm còn lại ở bước Xuất video và tự cho phép xuất.',
 };
 export const LEFTOVERS_CODES = Object.keys(LEFTOVERS_SENTENCES);
 Object.assign(BUILD, LEFTOVERS_SENTENCES);
 Object.assign(STAGE_CODES.export, { review_leftovers_need_owner: LEFTOVERS_SENTENCES.review_leftovers_need_owner() });
-BY_CODE_HTTP.review_leftovers_need_owner = LEFTOVERS_SENTENCES.review_leftovers_need_owner;
+Object.assign(BY_CODE_HTTP, LEFTOVERS_SENTENCES);
 
 // worker unifycode: old and current review spellings describe the same family.
 const unifycodeReviewSentence = (i) => `${fdShot(i.args || {})}: Hình chưa cho thấy rõ điều lời dẫn đang nói.`;
-Object.assign(BUILD, { review_picture_mismatch: unifycodeReviewSentence, review_named_not_seen: unifycodeReviewSentence });
+Object.assign(BUILD, {
+  review_picture_mismatch: unifycodeReviewSentence,
+  review_named_not_seen: unifycodeReviewSentence,
+  review_main_painting_partial: () => 'Ảnh tranh chính chỉ chụp một phần tác phẩm.',
+});
 
 // worker markmiss: missing viewer marks.
 Object.assign(BUILD, { review_mark_missing: (i) => `${fdShot(i.args || {})}: Thiếu dấu chỉ hoặc chữ đọc.` });

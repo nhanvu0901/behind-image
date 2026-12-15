@@ -258,7 +258,7 @@ class WikipediaSource:
 
     def work_facts(self, item: str) -> dict | None:
         """What Wikidata says of a work that helps find its picture (two requests): `{"names": its labels and aliases (English first, then the
-        main European languages), "creators": the labels of its creators (P170), "museums": [{"name", "site"}] for the collections that hold it
+        main European languages), "creators": the labels of its creators (P170), "image": its P18 filename, "pages": official work links, "museums": [{"name", "site"}] for the collections that hold it
         (P195, with the host of each one's official website, P856)}`. None when the item is not a work with a creator."""
         if not re.fullmatch(r"Q[1-9][0-9]*", item or ""):
             return None
@@ -304,7 +304,12 @@ class WikipediaSource:
                     return host[4:] if host.startswith("www.") else host
             return ""
 
-        return {"names": names[:20], "creators": [c for c in map(label_of, creators[:3]) if c],
+        def values(prop):
+            return [value for claim in claims.get(prop) or [] if claim.get("rank") != "deprecated"
+                    and isinstance(value := ((claim.get("mainsnak") or {}).get("datavalue") or {}).get("value"), str)]
+
+        return {"names": names[:20], "image": next(iter(values("P18")), None),
+                "pages": values("P856") + values("P973"), "creators": [c for c in map(label_of, creators[:3]) if c],
                 "museums": [{"name": label_of(q), "site": site_of(q)} for q in museums if label_of(q) or site_of(q)]}
 
     def page_pictures(self, title: str, lang: str | None = None, limit: int = 12) -> list[dict]:
