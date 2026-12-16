@@ -14,6 +14,7 @@ import numpy as np
 
 from bti.media.contentbox import box_of
 from ..base import BaseRenderer, View
+from ..limits import CANVAS_H, MAX_DETAIL_ZOOM
 from ..registry import technique
 from ..vfx import Cam, backdrop, compose_matte, ease, font, put, ramp, ring, smoothstep, text_layer
 from ..viewchecks import region_point_box
@@ -166,10 +167,14 @@ class LocatorMagnifier(BaseRenderer):
         fit = min(w * cls.DETAIL_WIDTH_SHARE / rw, h * cls.DETAIL_HEIGHT_SHARE / rh)
         return fit / cls.DETAIL_PADDING * (1 + cls.DETAIL_PUSH * ease("inout_sine", progress))
 
+    @classmethod
+    def has_detail_pixels(cls, box, w, h):
+        return cls.detail_zoom(box, w, h, 1.0) <= MAX_DETAIL_ZOOM * h / CANVAS_H
+
     def render(self, t):
         W, H = self.ctx.w, self.ctx.h
         img = self.ctx.image(self.key)
-        if not self.target:
+        if not self.target or not self.has_detail_pixels(self.target, W, H):
             x0, y0, x1, y1 = self.painting
             return compose_matte(img, (x0 + x1) / 2, (y0 + y1) / 2,
                                  0.955 * min(W / (x1 - x0), H / (y1 - y0)), W, H)

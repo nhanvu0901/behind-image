@@ -66,9 +66,8 @@ def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=
             if part.get('want') in missing:
                 missing[part['want']]['moments'].append({'id': moment['id'], 'line': moment['line'], 'else': part['else']})
     for name, value in (
-        ('inputs/context.json', {'mode': 'repair', 'made_from': visual['made_from'], 'style': style}),
+        ('inputs/context.json', {'mode': 'repair', 'made_from': visual['made_from'], 'style': style, 'require_heads': True}),
         ('inputs/visual.json', visual),
-        ('inputs/picks.json', picks),
         ('inputs/timing.json', timing),
         ('inputs/facts.json', inp.facts),
         ('inputs/issues.json', [{k: i[k] for k in ('rule', 'code', 'moment', 'message', 'moments', 'args') if k in i} for i in issues]),
@@ -78,6 +77,7 @@ def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=
     ):
         workspace._json(root / name, value, compact=name in ('inputs/timing.json', 'inputs/picks.json'))
     (root / 'inputs/sources.md').write_text(sources, encoding='utf-8')
+    workspace.write_picks_inputs(root, inp.pdir, picks)
     workspace.write_catalogue(root, inp.pdir, captioned_picks(visual, picks)[0])
     for name, template in (('TASK.md', 'REPAIR'), ('inputs/PLAN.md', 'PLAN')):
         instruction = (templates / f'{template}.template.md').read_text(encoding='utf-8')
@@ -169,11 +169,15 @@ def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sour
         refused_captions = set()
         picks, _ = captioned_picks(visual, picks, refused=refused_captions.add)
 
+        ctx_path = root / 'inputs/context.json'
+        require_heads = ctx_path.is_file() and _read(ctx_path).get('require_heads', False)
+
         def validate_answer(answer):
             if refused_captions:
                 answer = {**answer, 'captions': {key: value for key, value in answer['captions'].items()
                                                  if key not in refused_captions}}
-            return check.validate(answer, timing, picks, facts=facts, sources=sources, style=style, block_repeats=True)
+            return check.validate(answer, timing, picks, facts=facts, sources=sources, style=style, block_repeats=True,
+                                  require_heads=require_heads)
 
         visual, found = keep_found_clips(before, visual, validate_answer)
         issues.extend(found)
@@ -200,7 +204,7 @@ def _read(path: Path) -> dict:
 def check_workspace(root: Path) -> dict:
     changes = []
     _, _, issues = evaluate(
-        root, _read(root / 'inputs/visual.json'), _read(root / 'inputs/timing.json'), _read(root / 'inputs/picks.json'),
+        root, _read(root / 'inputs/visual.json'), _read(root / 'inputs/timing.json'), workspace.read_picks_inputs(root),
         facts=json.loads((root / 'inputs/facts.json').read_text(encoding='utf-8')),
         sources=(root / 'inputs/sources.md').read_text(encoding='utf-8'),
         style=_read(root / 'inputs/context.json').get('style'), region_changes=changes,

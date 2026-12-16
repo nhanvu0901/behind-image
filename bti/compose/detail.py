@@ -4,10 +4,12 @@ from __future__ import annotations
 import re
 
 from bti.draft.camera import head_cut, strict_inside_or_matte
-from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER
-from bti.engine.viewchecks import box_inside_frame, region_point_box, sharp_limit
+from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER, LocatorMagnifier
+from bti.engine.viewchecks import box_inside_frame, region_point_box, sharp_limit, whole_painting_frame
 from bti.engine.vfx import H, W
-from bti.visual.views import near_whole, painted_frame
+from bti.visual.views import (
+    annotated_heads, near_whole, painted_frame, region_fit, region_view_fits, region_zoom_limit, visible_area, visible_share,
+)
 
 CLOSE_REGION_AREA_SHARE = 0.15
 CLOSE_HOLD_S = 4.0
@@ -15,8 +17,6 @@ PAINTING_DISSOLVE_S = 0.5
 MAGNIFY_REGION_AREA_SHARE = 0.02  # 0 leaves tiny details to the pointer and DOC-01 rules.
 MAGNIFY_MAX_FRAME_SPAN = 0.16  # The detail spans at most this fraction of either frame axis.
 PAINTING_CAMERAS = ("STATIC-01", "CAM-01", "CAM-03", "CAM-05")
-DETAIL_WIDTH_SHARE = 0.80
-LARGE_HEAD_FRAME_SHARE = 0.20
 
 
 def _area(box):
@@ -27,31 +27,77 @@ def small_region(box, painting, fraction):
     return bool(box and 0 < _area(box) < _area(painting) * fraction)
 
 
-def close_without_cutting_heads(focus, required, heads, pose, painting, width, height):
-    """Look for a closer crop centred on the thing, with room for its marks."""
-    if not focus or not 0 < _area(focus) < _area(painting):
-        return None
-    left, top, right, bottom = focus
-    middle = ((left + right) / 2, (top + bottom) / 2)
-    max_zoom = min(sharp_limit(width, height), W / ((right - left) * DETAIL_WIDTH_SHARE))
-    for scale in (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55):
-        z = max_zoom * scale
-        if z <= 1.05 * pose[2]:
-            break
-        candidate = strict_inside_or_matte(*middle, z, painting)
-        frame = painted_frame(candidate, painting)
-        visible_width = min(right, frame[2]) - max(left, frame[0])
-        if (not frame[0] <= middle[0] <= frame[2] or not frame[1] <= middle[1] <= frame[3]
-                or visible_width < DETAIL_WIDTH_SHARE * (right - left) - 0.1
-                or near_whole(frame, painting)):
-            continue
-        if any(not box_inside_frame(box, *candidate, tol=0)[0] for box in required):
-            continue
-        if any(max(box[2] - box[0], box[3] - box[1]) * candidate[2] >= LARGE_HEAD_FRAME_SHARE * H
-               and head_cut(box, candidate, sliver=0) for box in heads):
-            continue
-        return candidate
-    return None
+def reframe_region(pose, asset, painting, focus, devices, required_heads, *, device_score=None):
+    """Score translations and zooms of the requested view within the visibility constraints."""
+    heads = list(annotated_heads(asset).values())
+    width = asset.get("width") or painting[2]
+    height = asset.get("height") or painting[3]
+    whole_zoom = min(pose[2], whole_painting_frame(width, height, painting)[2])
+    required = [*devices, *required_heads, *(box for box, share in focus if share == 1)]
+    allowed = [region_zoom_limit(box, share) for box, share in focus]
+    max_zoom = min(sharp_limit(width, height), *allowed) if allowed else pose[2]
+    if required:
+        union = (min(b[0] for b in required), min(b[1] for b in required),
+                 max(b[2] for b in required), max(b[3] for b in required))
+        max_zoom = min(max_zoom, region_fit(union))
+    max_zoom = max(whole_zoom, max_zoom)
+
+    # Include the requested and limiting zooms and sample the space between.
+    zooms = {whole_zoom, max_zoom, min(pose[2], max_zoom)}
+    zoom = max_zoom
+    while zoom > whole_zoom:
+        zooms.add(zoom)
+        zoom /= 1.04
+    zooms.update(z for box, _ in focus if whole_zoom <= (z := region_fit(box)) <= max_zoom)
+
+    # A person occupying much more of a prop shot than the prop can dominate
+    # even with a complete head. Estimate their visible upper body from the
+    # head, and charge only for the excess over the subject's screen area.
+    people = [(l - .45 * (r - l), t, r + .45 * (r - l), b + 1.5 * (b - t))
+              for l, t, r, b in heads]
+    prop = not required_heads and any(share < 1 for _, share in focus)
+    reference = [box for box, _ in focus] or required
+    center_x = sum((b[0] + b[2]) / 2 for b in reference) / len(reference) if reference else pose[0]
+    center_y = sum((b[1] + b[3]) / 2 for b in reference) / len(reference) if reference else pose[1]
+    best = None
+    for z in sorted(zooms, reverse=True):
+        hw, hh = W / (2 * z), H / (2 * z)
+        xs, ys = {pose[0]}, {pose[1]}
+        for left, top, right, bottom in reference:
+            xs.add((left + right) / 2)
+            ys.add((top + bottom) / 2)
+        for left, top, right, bottom in required + reference + heads:
+            xs.update((right - hw + .05, left + hw - .05))
+            ys.update((bottom - hh + .05, top + hh - .05))
+        for left, top, right, bottom in heads:
+            xs.update((left - hw - .05, right + hw + .05))
+            ys.update((top - hh - .05, bottom + hh + .05))
+        candidates = {strict_inside_or_matte(x, y, z, painting) for x in xs for y in ys}
+        for candidate in candidates:
+            if (any(not box_inside_frame(box, *candidate, tol=0)[0] for box in devices)
+                    or any(not box_inside_frame(box, *candidate, tol=1)[0] for box in required_heads)
+                    or any(not region_view_fits(box, candidate, share) for box, share in focus)
+                    or any(head_cut(box, candidate, sliver=0) for box in heads)):
+                continue
+            frame = painted_frame(candidate, painting)
+            visible = sum(visible_area(box, frame) for box in reference)
+            cost = 0.0
+            if prop:
+                competing = max((visible_area(body, frame) for head, body in zip(heads, people)
+                                 if box_inside_frame(head, *candidate, tol=1)[0]), default=0.0)
+                cost = max(0.0, competing - 1.5 * visible) * .4
+            # A compact outline loses more when cropped than the same area
+            # along an elongated region such as a garment.
+            weight = min((visible_share(box, frame)**1.2 for box, share in focus if share < 1
+                          and .65 <= (box[2] - box[0]) / (box[3] - box[1]) <= 1.5), default=1.0)
+            screen_share = (visible * weight - cost) * z**2 / (W * H)
+            center_distance = ((candidate[0] - center_x) / W)**2 + ((candidate[1] - center_y) / H)**2 if prop else 0
+            distance = ((candidate[0] - pose[0]) / W)**2 + ((candidate[1] - pose[1]) / H)**2
+            score = (not near_whole(frame, painting), device_score(candidate) if device_score else (),
+                     round(screen_share, 6), -center_distance, -distance, candidate)
+            if best is None or score > best:
+                best = score
+    return best[-1] if best else None
 
 
 def locator_target(moment, regions, painting):
@@ -73,6 +119,25 @@ def locator_target(moment, regions, painting):
     if not (painting[0] <= box[0] < box[2] <= painting[2] and painting[1] <= box[1] < box[3] <= painting[3]):
         return None
     return name
+
+
+def enough_pixels(box):
+    return bool(box and _area(box) > 0 and LocatorMagnifier.has_detail_pixels(box, W, H))
+
+
+def containing_detail(name, regions, painting):
+    target = region_point_box(regions.get(name))
+    if target is None:
+        return None
+    choices = []
+    for other, reg in regions.items():
+        box = region_point_box(reg)
+        if (other != name and enough_pixels(box)
+                and box[0] <= target[0] <= target[2] <= box[2]
+                and box[1] <= target[1] <= target[3] <= box[3]
+                and not near_whole(box, painting)):
+            choices.append((_area(box), other))
+    return min(choices)[1] if choices else None
 
 
 def wide_for_detail(box, pose):

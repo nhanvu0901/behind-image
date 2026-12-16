@@ -310,8 +310,8 @@ def test_closing_can_hold_a_subject_region(arrival):
     for moment in doc["moments"][-2:]:
         moment.update(show={"region": "RIVER"}, move="hold", **{"from": "previous"})
     doc["moments"][-2]["move"] = arrival
-    picks = {"main_asset": "A", "assets": {"A": {"width": 100, "height": 100,
-             "regions": {"RIVER": {"x": 50, "y": 50, "rx": 25, "ry": 25}}}}}
+    picks = {"main_asset": "A", "assets": {"A": {"width": 1200, "height": 1200,
+             "regions": {"RIVER": {"x": 600, "y": 600, "rx": 300, "ry": 300}}}}}
     assert not [i for i in validate(doc, spoken, picks) if i.get("level") != "review"]
 
 
@@ -460,6 +460,7 @@ def test_cold_open_refuses_detail_crops_and_allows_figures_or_whole(tmp_path):
               'chapters': [{'id': 'c1', 'role': 'cold_open'}, {'id': 'c2', 'role': 'closing'}],
               'beats': [{'id': f'b{i}', 'chapter': 'c1', 'w0': i * 5, 'w1': (i + 1) * 5} for i in range(3)]}
     timing['beats'][-1]['chapter'] = 'c2'
+    doc['moments'][-1]['show'] = {'region': 'COUPLE_DRESS'}
     # The saved Arnolfini boxes, using the project's region names.
     bounds = {'MAN_FIGURE': (1238, 2662, 992, 2108), 'WOMAN_FIGURE': (2926, 3025, 912, 2111),
               'COUPLE_DRESS': (1978, 2004, 1640, 1444), 'TABARD': (1108, 2714, 844, 1414),
@@ -651,6 +652,7 @@ def _triptych_opening():
     doc = valid()
     doc['cast'] = []
     shows = [{'whole': True}, {'region': 'LEFT_WING'}, {'region': 'MONSTER'}, {'whole': True}, {'whole': True}]
+    shows[-1] = {'region': 'HELL_LOWER'}
     moves = ['hold', 'push', 'travel', 'pull', 'hold']
     doc['moments'] = [{**base, 'id': f'm{i}', 'line': f'b{i}', 'w0': i * 5, 'w1': (i + 1) * 5, 'show': shows[i], 'move': moves[i]}
                       for i in range(5)]

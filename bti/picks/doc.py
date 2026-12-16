@@ -230,6 +230,8 @@ def _asset(a: Any) -> dict | None:
            "artist": _s(a.get("artist")), "year": _s(a.get("year")), "width": _int(a.get("width")),
            "height": _int(a.get("height")), "credit": credit, "regions": regions}
     from .whole import MESSAGES
+    if a.get("former_main") is True:
+        out["former_main"] = True
     if a.get("whole_check") in (*MESSAGES, "whole"):
         out["whole_check"] = a["whole_check"]
     if isinstance(a.get("description"), str) and a["description"]:

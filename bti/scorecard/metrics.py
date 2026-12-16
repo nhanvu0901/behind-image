@@ -517,13 +517,58 @@ def _metric_short_shots(c: VC._Ctx, tgt: dict) -> dict:
     }
 
 
-def _metric_head_cut_views(c: VC._Ctx, main: str | None) -> dict:
+def _metric_head_cut_views(c: VC._Ctx, main: str | None, visual: dict | None = None, *, trace=None) -> dict:
     from bti.compose.detail import PAINTING_CAMERAS
-    from bti.visual.views import settled_head_cuts
+    from bti.visual.views import annotated_heads, required_subject_heads, settled_head_cuts
 
     items = []
+    visual = visual or {}
     asset = c.assets.get(main) or {}
+    if "heads" in visual:
+        asset = {**asset, "heads": visual["heads"]}
+    heads = set(annotated_heads(asset).values())
+    cast = {row["id"]: row for row in (visual.get("cast") or []) if isinstance(row, dict) and "id" in row}
+    moments = {row["id"]: row for row in (visual.get("moments") or []) if isinstance(row, dict) and "id" in row}
     if asset.get("width") and asset.get("height"):
+        painting = CB.box_of(asset, c.project_dir) or (0, 0, asset["width"], asset["height"])
+        for i, shot in enumerate(c.shots):
+            span = c.spans[i]
+            image = (shot.get("slots") or {}).get("image") or {}
+            if (not span or image.get("asset") != main or (shot.get("technique") not in PAINTING_CAMERAS and shot.get("technique") != "ID-MARK-01")
+                    or (VC.is_program_shot(shot, c.specs[i], c.bundle.style) and shot.get("technique") != "ID-MARK-01")):
+                continue
+            ids = (trace or {}).get(c.sid(i), [shot.get("moment") or c.sid(i).removeprefix("s_")])
+            selected = [moments[mid] for mid in ids if mid in moments]
+            names = [image.get("region"), *((m.get("show") or {}).get("region") for m in selected)]
+            required = set()
+            for moment in selected:
+                member = cast.get(moment.get("about"))
+                show = moment.get("show") or {}
+                # The composer can replace a context view with a readable
+                # detail of a thing, where the context's heads are optional.
+                if member and member.get("kind") == "thing" and image.get("region"):
+                    show = {"region": image["region"]}
+                required.update(heads.intersection(required_subject_heads(member, asset, show, cast=cast.values())))
+            cuts = settled_head_cuts(c.keys_of(i, span), *span, asset, names, painting, required=required)
+            if cuts:
+                items.append({"shot": c.sid(i), "time": round(min(cuts.values()), 2), "heads": sorted(cuts)})
+    return {"key": "head_cut_views", "value": len(items), "target": 0, "ok": not items, "items": items,
+            "hint": "Nới khung để thấy trọn những đầu người thuộc vùng đang chiếu."}
+
+
+def _metric_region_framing(c: VC._Ctx, main: str | None, visual: dict | None, *, trace=None) -> dict:
+    from bti.compose.detail import PAINTING_CAMERAS
+    from bti.visual.views import framing_region, region_bounds, region_view_fits, region_zoom_limit, required_subject_heads
+
+    asset = c.assets.get(main) or {}
+    items = []
+    visual = visual or {}
+    if "heads" in visual:
+        asset = {**asset, "heads": visual["heads"]}
+    modern = asset.get("heads") is not None
+    if modern and asset.get("width") and asset.get("height"):
+        cast = {row["id"]: row for row in (visual.get("cast") or []) if isinstance(row, dict) and "id" in row}
+        moments = {row["id"]: row for row in (visual.get("moments") or []) if isinstance(row, dict) and "id" in row}
         painting = CB.box_of(asset, c.project_dir) or (0, 0, asset["width"], asset["height"])
         for i, shot in enumerate(c.shots):
             span = c.spans[i]
@@ -531,11 +576,21 @@ def _metric_head_cut_views(c: VC._Ctx, main: str | None) -> dict:
             if (not span or image.get("asset") != main or shot.get("technique") not in PAINTING_CAMERAS
                     or VC.is_program_shot(shot, c.specs[i], c.bundle.style)):
                 continue
-            cuts = settled_head_cuts(c.keys_of(i, span), *span, asset, [image.get("region")], painting)
-            if cuts:
-                items.append({"shot": c.sid(i), "time": round(min(cuts.values()), 2), "heads": sorted(cuts)})
-    return {"key": "head_cut_views", "value": len(items), "target": 0, "ok": not items, "items": items,
-            "hint": "Nới khung để thấy trọn những đầu người thuộc vùng đang chiếu."}
+            keys = c.keys_of(i, span)
+            if not keys:
+                continue
+            ids = (trace or {}).get(c.sid(i), [shot.get("moment")])
+            selected = [moments[mid] for mid in ids if mid in moments]
+            for name, box in region_bounds(asset, [image.get("region")], painting).items():
+                heads = {head for moment in selected or [{}]
+                         for head in required_subject_heads(cast.get(moment.get("about")), asset, {"region": name},
+                                                            cast=cast.values())}
+                target, share = framing_region(name, box, asset, painting, heads)
+                if (not region_view_fits(target, keys[-1][1:4], share)
+                        or any(key[3] > region_zoom_limit(target, share) for key in keys)):
+                    items.append({"shot": c.sid(i), "time": round(span[0], 2), "region": name})
+    return {"key": "region_framing", "value": len(items), "target": 0, "ok": not items if modern else None, "items": items,
+            "hint": "Giữ đủ vùng đang nói tới để nhận ra chủ thể và tránh cắt đầu người."}
 
 
 def _camera_motion_metrics(c: VC._Ctx, main: str | None) -> list[dict]:
@@ -824,7 +879,7 @@ def compute_metrics(
         _metric_borrowed_pictures(ctx, main, tgt),
         _metric_borrowed_picture_returns(ctx, main),
         _metric_short_shots(ctx, tgt),
-        _metric_head_cut_views(ctx, main),
+        _metric_head_cut_views(ctx, main, visual),
         _metric_repeated_regions(ctx, main, visual, tgt, timing or {}),
         _metric_subject_not_shown(ctx, picks, visual, timing, tgt),
         _metric_unfilled_identity(ctx, tgt),
@@ -832,6 +887,9 @@ def compute_metrics(
         _metric_loudness(audio, tgt),
         _metric_pause_vs_speech(audio, tgt),
     ]
+    region_framing = _metric_region_framing(ctx, main, visual)
+    if region_framing["ok"] is not None:
+        metrics.append(region_framing)
     metrics.extend(_camera_motion_metrics(ctx, main))
     if visual is not None:
         from .pointer import pointer_metrics

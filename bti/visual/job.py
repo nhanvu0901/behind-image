@@ -454,7 +454,16 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
                     raise
                 continue
             key = result['created']['refs']['pic']
-            asset = doc.load_or_new(pdir)['assets'].get(key) or {}
+            from bti.picks import reproductions
+
+            pool = reproductions.mark_pool(doc.load_or_new(pdir), pdir)
+            asset = pool['assets'].get(key) or {}
+            # A preview may be unavailable or differ from the delivered image.
+            check_record = {**cand, **asset}
+            if reproductions.blocked(key, {**pool, 'assets': {key: check_record}},
+                                     reproductions.matches_want(visual, timing, wid)):
+                ctx.log(f'{wid}: Ảnh trùng với tranh chính, dùng khung dự phòng.')
+                continue
             existing = asset.get('shows') or []
             shows = list(dict.fromkeys(existing + choice['shows']))
             period = choice['period'] if choice['period'] is not None else asset.get('period')

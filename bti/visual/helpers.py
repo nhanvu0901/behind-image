@@ -224,9 +224,10 @@ def turn_lines(timing: dict) -> set[str]:
     return {beat["id"] for beat in timing.get("beats", []) if beat.get("turn") and beat.get("id") in cold}
 
 CLOSING_VIEW_GUIDANCE = (
-    "Keep one view through the whole closing chapter: frame the subject of the video in the painting, "
-    "using the whole painting only if no narrower view holds it. The first moment may arrive from the previous view "
-    "with a pull or push. After that, keep the same show and use hold. Mark named details on that view through the close. Keep it unchanged and unmarked during the outro."
+    "Keep one view through the whole closing chapter. Choose a region that puts the subject in the foreground, "
+    "keeps the whole heads visible and leaves a meaningful part of the painting outside the frame. "
+    "Keep the same show for the rest of the closing chapter. Mark named details on that view during the close. "
+    "Keep the same view lit and unmarked during the outro."
 )
 
 

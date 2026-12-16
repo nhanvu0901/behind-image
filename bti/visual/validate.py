@@ -160,7 +160,7 @@ def _moment_span(moment: dict, timing: dict) -> float:
     return max(speech_end - start, slot_end - start)
 
 
-def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None, sources: str = "", mark_scope: set[str] | None = None, block_repeats: bool = False) -> list[dict]:
+def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str | dict | None = None, facts: dict | list | None = None, sources: str = "", mark_scope: set[str] | None = None, block_repeats: bool = False, require_heads: bool = False) -> list[dict]:
     """Return all determinable issues without changing the supplied documents."""
     issues = []
     cfg = _compose_cfg(style)
@@ -214,6 +214,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     beats = {b.get("id"): b for b in timing.get("beats", [])}
     cold_ids = {c.get("id") for c in timing.get("chapters", []) if c.get("role") == "cold_open"}
     closing_line_ids = closing_lines(timing)
+    explicit_closing = lines_in_role(timing, "closing")
     outro_line_ids = lines_in_role(timing, "outro")
     bridge_start = opening_bridge_start(timing)
     turn_line_ids = turn_lines(timing)
@@ -228,6 +229,16 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     main = (picks or {}).get("main_asset")
     main_picture = assets.get(main) or {}
     main_regions = main_picture.get("regions", {})
+    if require_heads and "heads" not in doc:
+        fix = 'Declare heads in out/regions.json: list a region name for each individual whole painted head, including its hat or veil.'
+        issue("V9", None, fix, code="heads_required", fix=fix)
+    if "heads" in doc and picks is not None:
+        from bti.visual.views import annotated_heads
+        boxes = annotated_heads({**main_picture, "heads": doc["heads"]})
+        for head in doc["heads"]:
+            if head not in boxes:
+                issue("V9", None, f"{head}: use a box for one whole head, including its hat or veil.",
+                      code="invalid_head_region", path="heads")
     narration = " ".join(w.get("w", "") for w in words)
     fact_claims = _facts_text(facts)
     def forbidden_text(text):
@@ -432,12 +443,44 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     detail = area is not None and area + 1e-9 < closing_min_area
                 else:
                     detail = show.get("whole") is not True
+                if explicit_closing and picks is not None and main_picture.get("width") and main_picture.get("height"):
+                    from bti.media.contentbox import box_of
+                    from bti.visual.closing import closing_pose
+
+                    painting = box_of(main_picture) or (0, 0, main_picture["width"], main_picture["height"])
+                    if show.get("whole") or (region in main_regions and
+                            closing_pose(region, main_picture, painting, minimum_area=0) is None and not detail):
+                        issue("V9", mid, f"{mid}: this closing view is nearly the whole painting. {CLOSING_VIEW_FIX}",
+                              code="closing_view_near_whole", args={"region": region}, fix=CLOSING_VIEW_FIX)
                 if detail:
                     fix = ("Frame the video’s subject in a wider region of the painting. "
-                           "Use the whole painting if no narrower view holds the subject.")
-                    issue("V9", mid, f"{mid}: the closing view must be the whole painting or a region covering "
+                           "Keep the whole subject inside a view smaller than the whole painting.")
+                    issue("V9", mid, f"{mid}: the closing view must use a subject region covering "
                           f"at least {closing_min_area:.0%} of it. {fix}", code="closing_view_detail",
                           args={"moment": mid, "region": region}, fix=fix)
+        if picks is not None and valid:
+            from bti.compose import detail as detail_policy
+            from bti.engine.viewchecks import region_point_box
+            from bti.media.contentbox import box_of
+            from bti.picks import reproductions
+
+            lo, hi = sentence_for_word(timing, w0)
+            spoken = " ".join(word.get("w", "") for word in words[lo:hi])
+            for part in show.get("pair", [show]):
+                key = resolve_want(part, wanted).get("picture")
+                if key and reproductions.blocked(key, picks, spoken):
+                    fix = "Use a region of the main painting or a different borrowed picture."
+                    issue("V4", mid, f"{mid}: {key} cannot serve as a borrowed picture here. {fix}",
+                          code="main_as_borrowed", fix=fix)
+
+            if main_picture.get("width") and main_picture.get("height"):
+                paint = box_of(main_picture) or (0, 0, main_picture["width"], main_picture["height"])
+                target = detail_policy.locator_target(m, main_regions, paint)
+                if target and not detail_policy.enough_pixels(region_point_box(main_regions[target])):
+                    context = detail_policy.containing_detail(target, main_regions, paint)
+                    fix = f"Mark {target} on {context or 'a larger containing region'} with the normal pointer."
+                    issue("V9", mid, f"{mid}: {target} lacks source pixels for the magnifier. {fix}",
+                          code="detail_insufficient_pixels", level="review", fix=fix)
         if picks is not None:
             refs = [show, *show.get('pair', [])]
             refs += [ref['else'] for ref in list(refs) if 'else' in ref]
@@ -689,7 +732,24 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         from bti.visual.views import predict_painting_visits
 
         try:
-            geometric = predict_painting_visits(doc, timing, picks, style or style_id, facts)
+            head_findings = []
+            framing_findings = []
+            near_whole_findings = []
+            geometric = predict_painting_visits(doc, timing, picks, style or style_id, facts,
+                                                head_findings=head_findings, framing_findings=framing_findings,
+                                                near_whole_findings=near_whole_findings)
+            for mid, region in dict.fromkeys(near_whole_findings):
+                fix = "Choose a smaller region that serves the narration."
+                issue("V9", mid, f"{mid}: region {region} produces a near-whole painting view. {fix}",
+                      code="region_view_near_whole", level="review", args={"region": region}, fix=fix)
+            for mid, region in framing_findings:
+                fix = "Keep enough of the named region visible to recognize the subject and keep heads whole."
+                issue("V9", mid, f"{mid}: the proposed camera crops the region {region}. {fix}",
+                      code="region_out_of_frame", args={"region": region}, fix=fix)
+            for mid, names in head_findings:
+                fix = "Reframe to show the whole heads, or keep the heads entirely outside a view of the thing."
+                issue("V9", mid, f"{mid}: the proposed view cuts or loses {', '.join(names)}. {fix}",
+                      code="head_cut_view", fix=fix)
         except (IndexError, KeyError, TypeError, ValueError):
             # Incomplete scripts may not compose. Their structural or reference
             # errors are already reported by the checks above.

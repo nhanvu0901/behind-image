@@ -66,7 +66,7 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
                 (ws / 'out/regions.json').write_text(json.dumps({'Head': {'name': 'Head', 'box': [.1,.1,.4,.5], 'description': 'a human face'}}))
             if map_view:
                 moments[1]['show'] = {'map': {'places': ['Bruges, Belgium', 'Antwerp, Belgium']}, 'else': {'whole': True}}
-            visual = {'schema': 'bti.visual/1', 'made_from': context_data['made_from'], 'cast': [], 'wanted': [], 'moments': moments}
+            visual = {'schema': 'bti.visual/1', 'made_from': context_data['made_from'], 'cast': [], 'heads': ['HEAD'] if region else [], 'wanted': [], 'moments': moments}
             if repair:
                 broken = json.loads(json.dumps(visual))
                 broken['moments'][0].update(w1=1, about='missing')
@@ -152,7 +152,7 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
                     moments[i + 1]['show'] = {'want': f'w{i}', 'else': {'whole': True}}
                 cast = [{'id': f's{i}', 'kind': 'idea', 'name': f'Subject {i}', 'also': [], 'strip': False, 'sub': '', 'shown_by': []} for i in range(2)]
                 wants = [{'id': f'w{i}', 'subject': f's{i}', 'kind': 'portrait', 'search': text, 'alt': (['missing city view'] if i == 1 else []), 'period': 'then', 'status': 'open', 'picture': None, 'tried': []} for i, text in enumerate(['portrait', 'nothing exists'])]
-                out = {'schema': 'bti.visual/1', 'made_from': ctx['made_from'], 'cast': cast, 'wanted': wants, 'moments': moments}
+                out = {'schema': 'bti.visual/1', 'made_from': ctx['made_from'], 'cast': cast, 'heads': [], 'wanted': wants, 'moments': moments}
                 (ws / 'out/visual.json').write_text(json.dumps(out), encoding='utf-8')
             else:
                 search_view = json.loads((ws / 'inputs/search.json').read_text())
@@ -369,7 +369,7 @@ def test_visual_plan_removes_old_narration_lines_first_and_undoes_in_one_batch(t
                 return SimpleNamespace(status='ok', steps=2, turns=2, repairs=1, elapsed=0)
             (ws / 'out/regions.json').write_text(json.dumps({'CLOAK': {'box': [.1, .1, .4, .5], 'what': 'dark cloak'}}))
             visual = {
-                'schema': 'bti.visual/1', 'made_from': ctx['made_from'],
+                'schema': 'bti.visual/1', 'made_from': ctx['made_from'], 'heads': [],
                 'cast': [{'id': 'giovanni', 'kind': 'person', 'name': 'Giovanni Arnolfini', 'also': [], 'strip': True, 'sub': '', 'shown_by': [{'region': 'CLOAK'}]}],
                 'wanted': [],
                 'moments': [
@@ -464,6 +464,7 @@ def test_plan_repairs_after_tightening(tmp_path, monkeypatch, repair):
             if context['mode'] == 'plan':
                 plan_workspaces.append(ws)
                 visual['made_from'] = context['made_from']
+                visual['heads'] = []
                 (ws / 'out/visual.json').write_text(json.dumps(visual), encoding='utf-8')
                 (ws / 'out/regions.json').write_text(json.dumps(rough), encoding='utf-8')
             elif context['mode'] == 'repair':
@@ -593,6 +594,7 @@ def test_visual_plan_checkpoint(tmp_path, monkeypatch, restart):
             context = json.loads((ws / 'inputs/context.json').read_bytes())
             calls.append(context['mode'])
             visual['made_from'] = context['made_from']
+            visual['heads'] = []
             (ws / 'out/visual.json').write_text(json.dumps(visual), encoding='utf-8')
             assert check(1) is None
             return SimpleNamespace(status='ok', steps=1, turns=1, repairs=0, elapsed=0)

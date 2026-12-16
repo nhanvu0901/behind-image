@@ -73,7 +73,7 @@ def test_visual_job_cuts_the_selected_clip_and_records_an_import(tmp_path, monke
                     "status": "open", "picture": None, "tried": []}
             if refused:
                 want["refused"] = ["aaaaaaaaaaa"]
-            visual = {"schema": "bti.visual/1", "made_from": ctx["made_from"], "cast": [subject], "wanted": [want], "moments": moments}
+            visual = {"schema": "bti.visual/1", "made_from": ctx["made_from"], "cast": [subject], "heads": [], "wanted": [want], "moments": moments}
             (ws / "out/visual.json").write_text(json.dumps(visual))
         else:
             want, = json.loads((ws / "inputs/wants.json").read_text())

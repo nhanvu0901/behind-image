@@ -13,6 +13,7 @@ import numpy as np
 
 from .. import helpers as H
 from ..base import BaseRenderer, View
+from ..limits import MAX_DETAIL_ZOOM
 from ..registry import technique
 from ..vfx import backdrop, blend, compose_matte, ease, put, ramp
 from ._t1common import (TREATMENTS, aligned_view, as_lines, caption, cam_of, fit_cam, floats, hexbgr, panel, pdef, region_xy, static_cam, treat)
@@ -96,6 +97,7 @@ class StagesVsFinished(BaseRenderer):
         def build():
             img = ctx.image(self.key)
             cx, cy, z = cam if cam else (img.w / 2, img.h / 2, max(dpx / img.w, dpx / img.h))
+            z = min(z, MAX_DETAIL_ZOOM / max(1, sz / dpx))
             c = img.view(cx, cy, z, dpx, dpx)[0].astype(np.float32)
             if grey[i] >= 0.5:
                 c = H.gray(c)

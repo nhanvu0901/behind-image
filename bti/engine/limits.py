@@ -15,3 +15,6 @@ CANVAS_W, CANVAS_H = 1920, 1080                     # the engine always draws on
 POINT_ABS_MAX = 1e6                                 # a point coordinate beyond this is nonsense in any unit (canvas px, source px, fractions)
 CAMERA_ZOOM_MAX = 1000                              # screen px per source px; beyond this a camera key is nonsense
 BOX_MIN_PX = 16                                     # a `box` param (canvas px) is at least this wide and high
+
+# Source pixels may be enlarged at most this many times at 1080p for a detail.
+MAX_DETAIL_ZOOM = 10.0

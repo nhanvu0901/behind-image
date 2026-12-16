@@ -130,7 +130,9 @@ def put(pdir: Path, raw: dict, base_rev) -> str:
         main = raw.get("main_asset")
         if main is not None and main not in assets:
             raise PicksError(422, f"main_asset {str(main)[:40]} is not one of the assets", "unknown_asset")
-        new["main_asset"] = main
+        from .reproductions import set_main
+        new["main_asset"] = old.get("main_asset")
+        set_main(new, main)
         new["approval"] = old["approval"]
         return doc.save(pdir, new)
 
@@ -155,7 +157,8 @@ def register_into(d: dict, key: str, asset: dict, as_main: bool) -> dict:
             held = d["assets"][key]
             if asset["whole_check"] != UNVERIFIED or "whole_check" not in held:
                 held["whole_check"] = asset["whole_check"]
-        d["main_asset"] = key
+        from .reproductions import set_main
+        set_main(d, key)
     return d["assets"][key]
 
 

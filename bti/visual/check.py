@@ -85,9 +85,11 @@ def read_plan_answer(root: Path, picks: dict, *, repair: bool = False) -> tuple[
 
     visual = read_output('visual.json')
     region_file = root / 'out/regions.json'
-    if not repair and not region_file.exists() and not region_file.is_symlink():
-        return visual, {}, []
-    regions = read_output('regions.json')
+    regions = (read_output('regions.json') if repair or region_file.exists() or region_file.is_symlink() else {})
+    # The plan declares which regions are individual whole heads. Keep their
+    # names with the visual script so later repair and composition share them.
+    if 'heads' in regions:
+        visual['heads'] = regions.pop('heads')
     main = picks.get('assets', {}).get(picks.get('main_asset')) or {}
     existing = main.get('regions') or {}
     # Repairs also receive a copy of the stored regions in pixel coordinates.
@@ -99,6 +101,8 @@ def read_plan_answer(root: Path, picks: dict, *, repair: bool = False) -> tuple[
     def resolve(name):
         return shapes.region_reference(name, declared, existing, changes)
 
+    if isinstance(visual.get('heads'), list):
+        visual['heads'] = [resolve(name) if isinstance(name, str) else name for name in visual['heads']]
     if declared:
         for field, keys in (('moments', ('show', 'say')), ('cast', ('shown_by',))):
             rows = visual.get(field)
@@ -215,7 +219,7 @@ def run_check(root: Path, *, edit_scope: tuple[dict, list[str]] | None = None) -
         from bti.visual.workspace import check_context
         context_data = check_context(root, context_data)
         timing = json.loads((root / 'inputs/timing.json').read_text(encoding='utf-8'))
-        picks = json.loads((root / 'inputs/picks.json').read_text(encoding='utf-8'))
+        picks = json.loads((((root / '.check/picks.json') if (root / '.check/picks.json').is_file() else root / 'inputs/picks.json')).read_text(encoding='utf-8'))
         input_picks = picks
         doc, regions, changes = read_plan_answer(root, picks)
         editing = 'repair_regions' in context_data
@@ -261,7 +265,8 @@ def run_check(root: Path, *, edit_scope: tuple[dict, list[str]] | None = None) -
         validation = {'timing': timing, 'style': context_data.get('style'), 'facts': facts,
                       'sources': sources.read_text(encoding='utf-8') if sources.is_file() else ''}
         if edit_scope is None:
-            issues = validate(doc, picks=picks, block_repeats=True, **validation)
+            issues = validate(doc, picks=picks, block_repeats=True,
+                              require_heads=context_data.get('require_heads', False), **validation)
             # While planning, every want is still open: one that no moment shows would be searched for nothing, so the plan
             # must use it or drop it (brief 9). After the search it stays a warning (repair, edits, the page).
             issues = [{k: v for k, v in i.items() if k != 'level'} if i.get('code') == 'wanted_unused' else i for i in issues]

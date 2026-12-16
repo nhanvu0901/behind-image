@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw
 from .. import helpers as H
 from .. import vfx
 from ..base import BaseRenderer, OverlayRenderer, hex_to_bgr
+from ..limits import MAX_DETAIL_ZOOM
 from ..registry import technique
 from ..vfx import Layer, blend, ease, ramp, text_layer
 from . import _t4_common as C
@@ -33,7 +34,7 @@ def _panel(ctx, p):
 
 def _view(ctx, key, focus, zoom, w, h):
     cx, cy = C.focus_xy(ctx, focus, key)
-    return ctx.image(key).view(cx, cy, float(zoom), w, h)[0].astype(np.float32)
+    return ctx.image(key).view(cx, cy, min(float(zoom), MAX_DETAIL_ZOOM), w, h)[0].astype(np.float32)
 
 
 class _ShortBase(BaseRenderer):

@@ -78,11 +78,32 @@ def render_instruction(text: str, style: str) -> str:
             .replace('{{CROP_CMD}}', './crop.cmd' if windows else './crop'))
 
 
+def read_picks_inputs(root):
+    hidden = root / '.check/picks.json'
+    return json.loads((hidden if hidden.is_file() else root / 'inputs/picks.json').read_text(encoding='utf-8'))
+
+
+def write_picks_inputs(root, pdir, picks):
+    from bti.picks import reproductions
+
+    checked = reproductions.mark_pool(picks, pdir)
+    # Keep verdicts for validation without offering those records as pool images.
+    (root / '.check').mkdir(exist_ok=True)
+    _json(root / '.check/picks.json', checked, compact=True)
+    eligible = {key: row for key, row in checked['assets'].items()
+                if key == picks['main_asset'] or not reproductions.blocked(key, checked,
+                   ' '.join(str(row.get(field) or '') for field in ('title', 'description', 'caption')))}
+    _json(root / 'inputs/picks.json', {'main_asset': picks['main_asset'], 'assets': eligible}, compact=True)
+
+
 def write_catalogue(root: Path, pdir: Path, picks: dict) -> None:
+    from bti.picks import reproductions
+
+    picks = reproductions.mark_pool(picks, pdir)
     catalogue = []
     subject_names = {s.get('id'): s.get('name') for s in picks.get('subjects', []) if isinstance(s, dict) and s.get('id') and s.get('name')}
     for index, (key, asset) in enumerate(picks['assets'].items()):
-        if key == picks.get('main_asset'):
+        if reproductions.blocked(key, picks, ' '.join(str(asset.get(field) or '') for field in ('title', 'description', 'caption'))):
             continue
         thumb = f'images/pool_{index}.jpg'
         try:
@@ -142,7 +163,7 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
     timing_beats = {b['id']: b for b in timing['beats']}
     _json(root / 'inputs/narration.json', {'lines': [{'id': b['id'], 'text': b['text'], 'w0': timing_beats[b['id']]['w0'], 'w1': timing_beats[b['id']]['w1']} for b in inp.beats], 'sentences': sentences})
     _json(root / 'inputs/timing.json', validation['timing'], compact=True)
-    _json(root / 'inputs/picks.json', {'main_asset': inp.picks['main_asset'], 'assets': inp.picks['assets']}, compact=True)
+    write_picks_inputs(root, inp.pdir, inp.picks)
     _json(root / 'inputs/facts.json', validation['facts'])
     (root / 'inputs/sources.md').write_text(validation['sources'], encoding='utf-8')
     _json(root / 'inputs/dossier.json', {'identity': inp.identity, 'details': inp.details})
@@ -159,7 +180,7 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
     old_beats = {bid: beat for bid, beat in inp.picks.get('beats', {}).items() if not timing_lines or bid in timing_lines}
     _json(root / 'inputs/context.json', {'mode': 'plan', 'made_from': made_from, 'agent_regions': eligible})
     (root / CHECK_CONTEXT).parent.mkdir(parents=True, exist_ok=True)
-    _json(root / CHECK_CONTEXT, {'storyboard': storyboard, 'legacy_names': legacy_names, 'old_beats': old_beats}, compact=True)
+    _json(root / CHECK_CONTEXT, {'storyboard': storyboard, 'legacy_names': legacy_names, 'old_beats': old_beats, 'require_heads': True}, compact=True)
     windows = sys.platform == 'win32'
     for command in ('check', 'crop'):
         module = 'bti.visual.check' if command == 'check' else 'bti.picks.auto.helper'
@@ -195,6 +216,12 @@ def build_choose(pdir: Path, visual: dict, search: dict, *, timing: dict | None 
             for wid in ids:
                 sentences.setdefault(wid, {}).setdefault((w0, w1), sentence)
             word = w1
+    from bti.picks import doc, reproductions
+
+    picks = doc.load_or_new(pdir) if main is None else {'main_asset': 'main', 'assets': {'main': main}}
+    search = reproductions.filter_search(pdir, search, picks,
+                                         {key: ' '.join(row['text'] for row in group.values())
+                                          for key, group in sentences.items()})
     rows = []
     for index, want in enumerate(visual['wanted']):
         state = search.get('wants', {}).get(want['id'], {})

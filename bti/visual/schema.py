@@ -51,7 +51,7 @@ MOMENT = obj({"id": STR, "line": STR, "w0": INDEX, "w1": INDEX, "about": {"type"
 CAPTION_TITLE = STR | {"maxLength": CAPTION_MAX}
 CAPTION = {"oneOf": [CAPTION_TITLE, obj({"title": CAPTION_TITLE, "by": {"type": "string", "maxLength": CAPTION_BY_MAX}})]}
 SCHEMA = obj({"schema": {"const": "bti.visual/1"}, "made_from": obj({"narration": STR, "timing": STR}),
-              "cast": array(CAST), "wanted": array(WANTED), "moments": array(MOMENT),
+              "cast": array(CAST), "heads": array(STR) | {"uniqueItems": True}, "wanted": array(WANTED), "moments": array(MOMENT),
               "captions": {"type": "object", "additionalProperties": CAPTION}},
              ["schema", "made_from", "cast", "wanted", "moments"])
 VALIDATOR = Draft202012Validator(SCHEMA)

@@ -221,7 +221,8 @@ def set_main(ctx, o):
     if ctx.doc["assets"][key].get("kind") == "video":
         ctx.bad("asset", "a video cannot be the main picture", code="video_not_main")
     ctx.touch("main")
-    ctx.doc["main_asset"] = key
+    from bti.picks.reproductions import set_main
+    set_main(ctx.doc, key)
     ctx.say({"asset": key}, pic=_pic(ctx, key))
 
 

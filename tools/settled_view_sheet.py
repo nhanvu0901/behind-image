@@ -41,7 +41,7 @@ def draw_frame(source, pose, size, painting, cell):
     return panel
 
 
-def render_sheet(project, storyboard, output, painting_path=None):
+def render_sheet(project, storyboard, output, painting_path=None, *, endpoints=False):
     def read(path):
         return json.loads(path.read_text(encoding="utf-8"))
 
@@ -57,6 +57,29 @@ def render_sheet(project, storyboard, output, painting_path=None):
     groups = {id(row): index for index, group in enumerate(painting_visits(frames))
               for visit in group["visits"] for row in visit}
     frames = [row for row in frames if row is not None]
+    if endpoints:
+        from bti.engine.viewchecks import camera_at
+        from bti.engine.techniques.layout import LocatorMagnifier
+        from bti.engine.viewchecks import region_point_box
+
+        frames = []
+        for index, shot in enumerate(ctx.shots):
+            image = (shot.get("slots") or {}).get("image") or {}
+            span = ctx.spans[index]
+            if image.get("asset") != main or span is None:
+                continue
+            keys = ctx.keys_of(index, span)
+            box = region_point_box(asset.get("regions", {}).get(shot.get("params", {}).get("at"))) if (
+                shot.get("technique") == "X-LAY-02" and isinstance(shot.get("params", {}).get("at"), str)) else None
+            detail = bool(box and box[2] > box[0] and box[3] > box[1])
+            if keys or detail:
+                for at, phase in zip(span, ("start", "end")):
+                    if keys:
+                        pose = camera_at(keys, at)
+                    else:
+                        pose = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2,
+                                LocatorMagnifier.detail_zoom(box, 1920, 1080, float(phase == "end")))
+                    frames.append({"shot": shot["id"], "time": at, "pose": pose, "phase": phase})
     if not frames:
         raise ValueError(f"No settled painting views in {storyboard}")
     source = None
@@ -76,7 +99,7 @@ def render_sheet(project, storyboard, output, painting_path=None):
         x, y = gap + i % cols * (cell[0] + gap), top + i // cols * (tile_h + gap)
         sheet.paste(draw_frame(source, row["pose"], size, painting, cell), (x, y))
         group = groups.get(id(row))
-        label = "W" if group == 0 else f"D{group:02}" if group is not None else "-"
+        label = row.get("phase") or ("W" if group == 0 else f"D{group:02}" if group is not None else "-")
         draw.text((x, y + cell[1] + 2), f"{row['shot']}   {clock(row['time'])}   {label}", font=caption, fill="white")
     sheet.save(output, quality=91, subsampling=0)
 
@@ -87,8 +110,9 @@ def main():
     parser.add_argument("storyboard", type=Path)
     parser.add_argument("output", type=Path, help="Path to the output JPEG")
     parser.add_argument("--painting", type=Path, help="Source painting file. Omit to draw camera rectangles")
+    parser.add_argument("--endpoints", action="store_true", help="Show both camera endpoints for every painting shot")
     args = parser.parse_args()
-    render_sheet(args.project, args.storyboard, args.output, args.painting)
+    render_sheet(args.project, args.storyboard, args.output, args.painting, endpoints=args.endpoints)
 
 
 if __name__ == "__main__":
