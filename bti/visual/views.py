@@ -7,7 +7,9 @@ on the earlier view and the run counts as one view for the region-repeat rule.
 from __future__ import annotations
 
 from bisect import bisect_right
+from math import ceil
 
+LARGE_HEAD_FRAME_SHARE = 0.20
 HEAD_SIZE_SHARE = 0.25      # a person's region no bigger than this share of a covering frame is their head or bust
 NEAR_WHOLE_AREA = 0.75
 FULL_WIDTH_SHARE = 0.995    # allow for camera-key rounding
@@ -22,11 +24,17 @@ def _box(regions, name):
 def heads_of(region_name, regions, asset, box=None) -> list[tuple]:
     """The head boxes of a person shown by `region_name`: the region itself when it is head-sized (no bigger than a quarter
     of a covering frame: a head with its hat or headdress, a face, a bust), and the head the head finder finds inside it."""
+    from bti.draft.camera import heads_in_region
     from bti.engine import viewchecks as VC
     reg = regions.get(region_name) if isinstance(region_name, str) else None
     rbox = VC.region_point_box(reg)
     if not rbox:
         return []
+    explicit = [head for name, head in annotated_heads(asset).items()
+                if name in (asset.get("heads") or ()) and (name == region_name or
+                    heads_in_region([head], rbox))]
+    if asset.get("heads") is not None:
+        return explicit
     out = []
     found = VC.find_head_region(region_name, reg, regions)
     # A cast region may also include the person's shoulders or torso. When the
@@ -58,18 +66,71 @@ def cast_heads(cast, asset, box=None) -> list[tuple]:
     return heads
 
 
+def required_subject_heads(member, asset, show, *, cast=()):
+    """Keep the individual's head(s) when the view is of the person."""
+    if not member or member.get("kind") != "person":
+        if member and member.get("kind") not in ("work", "idea"):
+            return []
+        name = show.get("region")
+        matching = [person for person in cast if name and person.get("kind") == "person"
+                    and {"region": name} in person.get("shown_by", [])]
+        return list(dict.fromkeys(box for person in matching
+                                  for box in required_subject_heads(person, asset, show)))
+    regions = asset.get("regions") or {}
+    names = [view["region"] for view in member.get("shown_by", []) if view.get("region") in regions]
+    by_region = {name: heads_of(name, regions, asset) for name in names}
+    primary = min((boxes for boxes in by_region.values() if boxes), key=len, default=[])
+    if show.get("whole") or show.get("region") in by_region:
+        return primary
+    from bti.draft.camera import heads_in_region
+    return heads_in_region(primary, _box(regions, show.get("region")))
+
+
 def annotated_heads(asset) -> dict[str, tuple]:
     from bti.engine.viewchecks import region_point_box
 
+    explicit = set(asset.get("heads") or ())
     heads = {}
     for name, region in (asset.get("regions") or {}).items():
-        if not {"head", "heads", "face", "faces"}.intersection(name.lower().split("_")):
+        if name not in explicit and (asset.get("heads") is not None or
+                                    not {"head", "heads", "face", "faces"}.intersection(name.lower().split("_"))):
             continue
         box = region_point_box(region)
         if not box or box[0] >= box[2] or box[1] >= box[3]:
             continue
         heads[name] = box
+    if asset.get("heads") is None:
+        from bti.engine.viewchecks import head_boxes
+        return head_boxes(heads)
     return heads
+
+
+def cuts_in_pose(pose, asset, region_names, painting, *, required=()):
+    from bti.draft.camera import CUT_SLIVER, head_cut
+    from bti.engine.viewchecks import box_inside_frame
+    from bti.engine.vfx import H
+
+    selected = view_heads(asset, region_names, painting, pose)
+    legacy = asset.get("heads") is None
+    if legacy:
+        from bti.draft.camera import HOLD_DRIFT_PCT
+
+        frame = painted_frame(pose, painting)
+        sliver = 0 if near_whole(frame, painting) else CUT_SLIVER
+        result = {name: box for name, box in selected.items() if head_cut(box, pose, sliver=sliver)}
+        if (frame[2] - frame[0]) / (painting[2] - painting[0]) >= FULL_WIDTH_SHARE / (1 + HOLD_DRIFT_PCT):
+            band = {name: box for name, box in annotated_heads(asset).items() if head_cut(box, pose, sliver=0)}
+            if len(band) >= 2:
+                result.update(band)
+        return result
+    result = {}
+    for name, box in annotated_heads(asset).items():
+        if box in required and not box_inside_frame(box, *pose, tol=1)[0]:
+            result[name] = box
+        elif (name in selected or max(box[2] - box[0], box[3] - box[1]) * pose[2] >= LARGE_HEAD_FRAME_SHARE * H
+              ) and head_cut(box, pose, sliver=0):
+            result[name] = box
+    return result
 
 
 def painted_frame(pose, painting):
@@ -118,51 +179,31 @@ def settled_segments(keys, start, end):
             yield at, stop, first, last
 
 
-def settled_head_cuts(keys, start, end, asset, region_names, painting, *, include_bands=True):
-    """Protect heads in settled views and shallow moves across a full-width band."""
-    from bti.draft.camera import CUT_SLIVER, head_cut
+def settled_head_cuts(keys, start, end, asset, region_names, painting, *, required=()):
+    """Check holds and camera travel with the same head geometry."""
     from bti.engine.viewchecks import camera_at
 
     heads = annotated_heads(asset)
     if not heads or not keys:
         return {}
     cuts = {}
-    for at, stop, first, last in settled_segments(keys, start, end):
-        mid = (at + stop) / 2
-        for when, pose in ((at, first), (mid, camera_at(keys, mid)), (stop, last)):
-            sliver = 0 if near_whole(painted_frame(pose, painting), painting) else CUT_SLIVER
-            for name, head in view_heads(asset, region_names, painting, pose, heads=heads).items():
-                if head_cut(head, pose, sliver=sliver):
-                    cuts.setdefault(name, when)
-    if include_bands:
-        for name, when in full_width_head_cuts(keys, start, end, heads, painting).items():
-            cuts[name] = min(when, cuts.get(name, when))
-    return cuts
-
-
-def full_width_head_cuts(keys, start, end, heads, painting):
-    """Find two or more edge cuts in a full-width band, even if it drifts."""
-    from bti.draft.camera import HOLD_DRIFT_PCT, head_cut
-    from bti.engine.viewchecks import camera_at
-
-    cuts = {}
-    if len(heads) < 2:
-        return cuts
-    width = painting[2] - painting[0]
-    for at, stop, first, last in _camera_segments(keys, start, end):
-        if frame_iou(painted_frame(first, painting), painted_frame(last, painting)) < SETTLED_FRAME_IOU:
+    segments = list(_camera_segments(keys, start, end))
+    samples = ({start, end, *(key[0] for key in keys)} if asset.get("heads") is not None
+               else {when for at, stop, _, _ in settled_segments(keys, start, end) for when in (at, stop)})
+    for at, stop, first, last in segments:
+        if first == last:
             continue
-        mid = (at + stop) / 2
-        # Count an already-started covering push within the standard 2% drift allowance.
-        minimum = FULL_WIDTH_SHARE / (1 + HOLD_DRIFT_PCT) if first != last else FULL_WIDTH_SHARE
-        for when, pose in ((at, first), (mid, camera_at(keys, mid)), (stop, last)):
-            left, _, right, _ = painted_frame(pose, painting)
-            if right - left < minimum * width:
-                continue
-            cut_here = [name for name, box in heads.items() if head_cut(box, pose, sliver=0)]
-            if len(cut_here) >= 2:
-                for name in cut_here:
-                    cuts.setdefault(name, when)
+        if asset.get("heads") is not None:
+            count = max(4, ceil((stop - at) * 8))
+            samples.update(at + (stop - at) * i / count for i in range(1, count))
+        elif frame_iou(painted_frame(first, painting), painted_frame(last, painting)) >= SETTLED_FRAME_IOU:
+            width = painting[2] - painting[0]
+            if max(painted_frame(first, painting)[2] - painted_frame(first, painting)[0],
+                   painted_frame(last, painting)[2] - painted_frame(last, painting)[0]) > .97 * width:
+                samples.update((at, (at + stop) / 2, stop))
+    for when in sorted(samples):
+        for name in cuts_in_pose(camera_at(keys, when), asset, region_names, painting, required=required):
+            cuts.setdefault(name, when)
     return cuts
 
 
@@ -409,14 +450,14 @@ def painting_visits(frames):
     return [whole, *details]
 
 
-def predict_painting_visits(doc, timing, picks, style, facts):
+def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=None):
     """Run the composer's own framing in memory before writing a storyboard."""
     from pathlib import Path
 
     from bti.compose import compose
     from bti.engine.registry import load_bundle
     from bti.media.contentbox import box_of
-    from bti.scorecard.metrics import _ctx_for
+    from bti.scorecard.metrics import _ctx_for, _metric_head_cut_views
 
     main = picks["main_asset"]
     assets = dict(picks["assets"])
@@ -437,4 +478,7 @@ def predict_painting_visits(doc, timing, picks, style, facts):
     preview = dict(doc, wanted=wants)
     board, _ = compose(preview, timing, dict(picks, assets=assets), style, facts=facts, view_trace=trace)
     ctx = _ctx_for(Path("."), board, timing, load_bundle(board["style"]))
+    if head_findings is not None and "heads" in doc:
+        for row in _metric_head_cut_views(ctx, main, doc)["items"]:
+            head_findings.append((row["shot"].removeprefix("s_"), row["heads"]))
     return painting_visits(painting_frames(ctx, main, paint, timing, preview, trace))

@@ -422,7 +422,14 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
                 raise
             continue
         key = result['created']['refs']['pic']
-        asset = doc.load_or_new(pdir)['assets'].get(key) or {}
+        from bti.picks import reproductions
+
+        pool = reproductions.mark_pool(doc.load_or_new(pdir), pdir)
+        asset = pool['assets'].get(key) or {}
+        if reproductions.blocked(key, {**pool, 'assets': {key: {**cand, **asset}}},
+                                 reproductions.matches_want(view, timing, wid)):
+            ctx.log(f'{wid}: Ảnh trùng với tranh chính, dùng khung dự phòng.')
+            continue
         shows = list(dict.fromkeys((asset.get('shows') or []) + choice['shows']))
         writer.send([{'op': 'set_picture_info', 'asset': key, 'shows': shows,
                       'period': choice['period'] if choice['period'] is not None else asset.get('period')}], 'Agent sửa kịch bản hình: thông tin ảnh')

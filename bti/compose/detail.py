@@ -4,10 +4,10 @@ from __future__ import annotations
 import re
 
 from bti.draft.camera import head_cut, strict_inside_or_matte
-from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER
+from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER, LocatorMagnifier
 from bti.engine.viewchecks import box_inside_frame, region_point_box, sharp_limit
 from bti.engine.vfx import H, W
-from bti.visual.views import near_whole, painted_frame
+from bti.visual.views import LARGE_HEAD_FRAME_SHARE, near_whole, painted_frame
 
 CLOSE_REGION_AREA_SHARE = 0.15
 CLOSE_HOLD_S = 4.0
@@ -16,7 +16,6 @@ MAGNIFY_REGION_AREA_SHARE = 0.02  # 0 leaves tiny details to the pointer and DOC
 MAGNIFY_MAX_FRAME_SPAN = 0.16  # The detail spans at most this fraction of either frame axis.
 PAINTING_CAMERAS = ("STATIC-01", "CAM-01", "CAM-03", "CAM-05")
 DETAIL_WIDTH_SHARE = 0.80
-LARGE_HEAD_FRAME_SHARE = 0.20
 
 
 def _area(box):
@@ -73,6 +72,25 @@ def locator_target(moment, regions, painting):
     if not (painting[0] <= box[0] < box[2] <= painting[2] and painting[1] <= box[1] < box[3] <= painting[3]):
         return None
     return name
+
+
+def enough_pixels(box):
+    return bool(box and _area(box) > 0 and LocatorMagnifier.has_detail_pixels(box, W, H))
+
+
+def containing_detail(name, regions, painting):
+    target = region_point_box(regions.get(name))
+    if target is None:
+        return None
+    choices = []
+    for other, reg in regions.items():
+        box = region_point_box(reg)
+        if (other != name and enough_pixels(box)
+                and box[0] <= target[0] <= target[2] <= box[2]
+                and box[1] <= target[1] <= target[3] <= box[3]
+                and not near_whole(box, painting)):
+            choices.append((_area(box), other))
+    return min(choices)[1] if choices else None
 
 
 def wide_for_detail(box, pose):

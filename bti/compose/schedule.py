@@ -34,7 +34,7 @@ def schedule(moments: list[dict], end: float, *, floor: float,
         return max(shot.get("min_duration", floor), borrowed_floor if _borrowed(shot["show"]) else floor, intro_min)
 
     def same_view(left, right):
-        return left["show"] == right["show"] and left.get("_locator") == right.get("_locator")
+        return left["show"] == right["show"] and (left.get("_locator"), left.get("_detail_context")) == (right.get("_locator"), right.get("_detail_context"))
 
     def last_word_end(shot):
         return max(shot.get("_last_word_end", shot["start"]),
