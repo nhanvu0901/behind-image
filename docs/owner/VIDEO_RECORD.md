@@ -868,3 +868,13 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - Faults seen on stills by the agent: the Virgin and Child (about 7:25) has no carpet and contradicts the line; about 3:55 to 5:20 and 6:20 to 7:05 only the painting, mostly one view that cuts the heads; the close stands dimmed with the labels Coin, Scarf, Shawl for about 40 s; the clip caption "Paint making".
 - Title candidates: "Did These Painted Thieves Fool a Museum?", "An Old Woman's Trick, or a Forger's?", "He Called It Real, Then a Fake".
 - Owner comments: none yet.
+
+## St. Eligius v3 (project eligius-v3, 2026-12-15)
+
+- What went in: code `22c8a37` (whole main painting linked by other names, whole heads, repeat limits, brief 2, Codex without a sandbox). Script Opus 5.5 Medium (a first script by GPT-6.2-Sol Medium was dropped: 847 words, 5.9 minutes); pictures, storyboard and music GPT-6.2-Sol Medium; judge Sol Low; review Gemini 4 Neon High; ending card Sonnet 5.5 High. Automatic run; the first run was stopped by the agent because the main painting was the old crop, then the Met's picture was set with `picks.main_set`.
+- Narration: 1,346 words. Video: 8:37, `Claude Render/christus-st-eligius/christus-st-eligius-v3.mp4`.
+- Review leftovers (3): camera_restless at 6:32 and 3:28, picture_repeated at 7:49. Tolerated: asset_flag x9, outside_no_picture 2 of 9, small_painting_share, borrowed_pictures, subject_not_shown, unfilled_identity, camera_repeated_views.
+- Good on stills: the whole painting from the first second; the channel card shows its lines; gulden, angel and rider shown when named; the harbour reconstruction; labels on rings, brooches, jugs, adder's tongues and coral.
+- Faults seen on stills by the agent: the ring blown up from a region of 28 x 16 px is an unreadable blur, four times (7:13, 7:28, 7:37, 7:49 to 7:57), the last one over the answer; heads cut at about 1:55 to 2:03 (the saint), 2:49 to 2:57, 5:52, 6:34 to 6:38 and 6:49 to 6:56 (the couple, while the line is about them) although `head_cut_views` is 0; the old cropped picture is shown as a borrowed work at 1:28 to 1:33; the closing view is the whole painting for about 40 s; modern Limoges for the year 588, modern shop fronts of Bruges at 5:07; the cgb.fr watermark on the rider; the angel is of Henry VIII, about 65 years after the painting; counters "Throne 1, Thrones 2" and "Men 2".
+- Title candidates: "Why Is a Saint Weighing a Wedding Ring?", "Can a Saint Also Be an Advertisement?", "A Bishop Behind a Goldsmith's Counter".
+- Owner comments: none yet.
