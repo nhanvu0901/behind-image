@@ -447,3 +447,38 @@ def test_ring_ends_at_a_second_name_even_if_the_parts_are_far_apart():
     ring = next(o for o in sb["shots"][0]["overlays"] if o["technique"] == "AN-01")
     assert ring["start"]["t"] + ring["dur"] == timing["words"][3]["s"]
     assert any(n["rule"] == "C6" and "ended" in n["what"] and "CLASP" in n["what"] for n in notes)
+
+
+
+def test_large_region_reframe_preserves_the_pointer_and_a_safe_push(tmp_path):
+    from bti.engine.viewchecks import camera_at, region_point_box
+    from bti.scorecard.metrics import _ctx_for, _metric_head_cut_views, _metric_region_framing
+    from bti.visual.views import region_view_fits
+
+    regions = {
+        "CAP": dict(x=920, y=610, rx=170, ry=230),
+        "CABINET": dict(x=1300, y=1310, rx=300, ry=600),
+        "LOCK": dict(x=1280, y=1410, rx=14, ry=8),
+    }
+    visual, timing, picks = _scene([8, 22, 7], regions=regions)
+    visual["heads"] = ["CAP"]
+    picks["assets"]["A"].update(width=1920, height=2400)
+    item = visual["moments"][1]
+    timing["words"][item["w0"] + 14]["w"] = "lock"
+    item.update(show={"region": "CABINET"}, move="push",
+                say=[{"point": [{"region": "LOCK", "word": item["w0"] + 14}]}])
+    board, _ = compose(visual, timing, picks, "gae")
+    ctx = _ctx_for(tmp_path, board, timing, registry.load_bundle("gae"))
+    i = next(i for i, shot in enumerate(ctx.shots) if shot.get("moment") == item["id"])
+    span = ctx.spans[i]
+    keys = ctx.keys_of(i, span)
+    box = region_point_box(regions["CABINET"])
+    assert all(region_view_fits(box, camera_at(keys, t)) for t in span)
+    assert keys[0][3] < keys[-1][3]
+    assert any(o["technique"] in ("AN-01", "X-HI-01") for o in ctx.shots[i]["overlays"])
+    assert _metric_head_cut_views(ctx, "A", visual)["items"] == []
+    assert _metric_region_framing(ctx, "A", visual)["items"] == []
+
+    for key in ctx.shots[i]["params"]["camera"]:
+        key.update(cx=1300, cy=1600, zoom=2)
+    assert _metric_region_framing(ctx, "A", visual)["items"][0]["region"] == "CABINET"
