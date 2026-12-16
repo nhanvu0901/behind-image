@@ -623,6 +623,12 @@ def storyboard_old_narration(d: Path, sb: dict) -> bool:
     return False
 
 
+def _json_of(c, name: str) -> Any:
+    """`Ctx.json_of` when the context has it (a request's own cache); a plain read for a lighter context (tests build one by hand)."""
+    reader = getattr(c, "json_of", None)
+    return reader(name) if reader is not None else read_json(c.d / name)
+
+
 def _load_storyboard(c: Ctx) -> None:
     f = c.d / "storyboard.json"
     c.sb_exists = f.is_file()
@@ -733,7 +739,7 @@ def _load_changes(c: Ctx) -> None:
         if kind == "picks":
             cur, rev = pdoc.load_or_new(c.d), c.picks_ops_rev
         elif c.sb_exists and not c.sb_corrupt:
-            cur, rev = c.json_of("storyboard.json"), c.sb_rev
+            cur, rev = _json_of(c, "storyboard.json"), c.sb_rev
         else:
             continue
         later = [x for x in log.records(kind) if number(x["batch"]) > number(r["batch"])]
@@ -911,7 +917,7 @@ def b_music_auto(c: Ctx):
             from bti.engine.timing import Timing
             from bti.music.document import MusicError, validate as validate_music
             from bti.music.export import landmarks
-            sb = c.json_of("storyboard.json")
+            sb = _json_of(c, "storyboard.json")
             tm = Timing.load(c.d / "timing.json")
             duration = tm.resolve(sb["end"])
             validate_music(music_doc, idx, tm, duration, landmarks(sb, tm))
@@ -1183,9 +1189,9 @@ def b_storyboard_compose(c: Ctx):
     if not c.picks_main:
         needs.append("main_asset")
     from bti.draft.inputs import canon_hash
-    visual = _try(lambda: c.json_of("visual.json"), None)
-    timing = _try(lambda: c.json_of("timing.json"), None) if c.has_timing else None
-    sb = _try(lambda: c.json_of("storyboard.json"), {}) if c.sb_exists else {}
+    visual = _try(lambda: _json_of(c, "visual.json"), None)
+    timing = _try(lambda: _json_of(c, "timing.json"), None) if c.has_timing else None
+    sb = _try(lambda: _json_of(c, "storyboard.json"), {}) if c.sb_exists else {}
     made_from = (sb.get("made_from") or {}) if isinstance(sb, dict) else {}
     stale = made_from.get("visual") != canon_hash(visual) or made_from.get("timing") != canon_hash(timing)
     return E(needs, {"base_rev": c.sb_rev, "actor": c.actor("draft")}, advances=stale)
