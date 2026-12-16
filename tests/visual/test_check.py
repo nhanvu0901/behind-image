@@ -4,13 +4,13 @@ from bti.visual.check import run_check
 from test_validation import valid, timing
 
 
-def _region_workspace(root, doc, regions, mode='plan', timeline=None):
+def _region_workspace(root, doc, regions, mode='plan', timeline=None, *, before=None, existing=None, require_heads=False):
     for name in ('inputs', 'out'):
         (root / name).mkdir()
-    before = valid()
-    files = {'inputs/timing.json': timeline or timing(), 'inputs/visual.json': before,
-             'inputs/picks.json': {'main_asset': 'A', 'assets': {'A': {'width': 100, 'height': 100, 'regions': {}}}},
-             'inputs/context.json': {'mode': mode} if mode != 'edit' else {'repair_regions': True},
+    context = {'mode': mode} if mode != 'edit' else {'repair_regions': True}
+    files = {'inputs/timing.json': timeline or timing(), 'inputs/visual.json': before if before is not None else valid(),
+             'inputs/picks.json': {'main_asset': 'A', 'assets': {'A': {'width': 100, 'height': 100, 'regions': existing or {}}}},
+             'inputs/context.json': {**context, 'require_heads': require_heads},
              'inputs/facts.json': {}, 'inputs/scope.json': ['m1'],
              'out/visual.json': doc, 'out/regions.json': regions}
     (root / 'inputs/sources.md').write_text('', encoding='utf-8')
@@ -94,6 +94,73 @@ def test_read_answer_only_renames_references_to_new_regions(tmp_path):
     assert moment['say'] == [{'read': {'region': 'WALKERS', 'text': 'walkers'}},
                              {'labels': [{'region': 'WALKERS', 'text': 'walkers'}]}]
     assert moment['from'] == 'WALKERS' and moment['why'] == 'walkers'
+
+
+@pytest.mark.parametrize('mode', ['plan', 'repair'])
+def test_head_lists_in_plan_and_repair(tmp_path, mode):
+    from bti.visual import check, repair
+
+    before = dict(valid(), heads=['FIRST_HEAD', 'SECOND_HEAD'])
+    visual = dict(valid(), heads=['SECOND_HEAD', 'third_head'])
+    stored = {name: {'x': x, 'y': 20, 'rx': 5, 'ry': 5}
+              for name, x in [('RIVER', 10), ('FIRST_HEAD', 20), ('SECOND_HEAD', 35)]}
+    regions = {'third_head': {'box': [.45, .1, .55, .3], 'what': 'third head'},
+               'fourth_head': {'box': [.6, .1, .7, .3], 'what': 'fourth head'},
+               'heads': ['THIRD_HEAD', 'fourth_head']}
+    if mode == 'repair':
+        regions.update(stored)
+    _region_workspace(tmp_path, visual, regions, mode, before=before, existing=stored, require_heads=True)
+    picks = json.loads((tmp_path / 'inputs/picks.json').read_text())
+    if mode == 'repair':
+        answer, _, issues = repair.evaluate(tmp_path, before, timing(), picks, facts={}, sources='')
+        assert not check.blocking_issues(issues)
+        assert answer['heads'] == ['FIRST_HEAD', 'SECOND_HEAD', 'THIRD_HEAD', 'FOURTH_HEAD']
+        assert before['heads'] == ['FIRST_HEAD', 'SECOND_HEAD']
+    else:
+        answer, _, _ = check.read_plan_answer(tmp_path, picks)
+        assert answer['heads'] == ['THIRD_HEAD', 'FOURTH_HEAD']
+    assert run_check(tmp_path)['ok']
+
+
+@pytest.mark.parametrize(('required', 'explicit_empty'), [(True, False), (False, False), (True, True)])
+def test_repair_preserves_missing_or_explicit_empty_heads(tmp_path, required, explicit_empty):
+    from bti.visual import repair
+    from bti.visual.views import annotated_heads
+
+    before = valid()
+    if explicit_empty:
+        before['heads'] = []
+    stored = {name: {'x': x, 'y': 20, 'rx': 5, 'ry': 5} for name, x in [('RIVER', 10), ('FIRST_HEAD', 20)]}
+    _region_workspace(tmp_path, valid(), stored, 'repair', before=before, existing=stored, require_heads=required)
+    picks = json.loads((tmp_path / 'inputs/picks.json').read_text())
+    answer, _, issues = repair.evaluate(tmp_path, before, timing(), picks, facts={}, sources='')
+    assert any(issue.get('code') == 'heads_required' for issue in issues) == (required and not explicit_empty)
+    assert ('heads' in answer) == explicit_empty
+    assert set(annotated_heads({**picks['assets']['A'], 'heads': answer.get('heads')})) == (
+        set() if explicit_empty else {'FIRST_HEAD'})
+
+
+@pytest.mark.parametrize('mode', ['repair', 'edit'])
+@pytest.mark.parametrize(('visual_heads', 'region_heads', 'expected'), [
+    ([], ['MISSING'], 'invalid_head_region'),
+    ('FIRST_HEAD', [], 'heads'),
+    ([], None, 'heads'),
+    ([], [{'bad': 'FIRST_HEAD'}], 'heads.1'),
+])
+def test_repair_and_edit_report_invalid_heads(tmp_path, mode, visual_heads, region_heads, expected):
+    from bti.visual.edit import edit_check
+
+    before = dict(valid(), heads=['FIRST_HEAD'])
+    visual = dict(valid(), heads=visual_heads)
+    stored = {name: {'x': x, 'y': 20, 'rx': 5, 'ry': 5} for name, x in [('RIVER', 10), ('FIRST_HEAD', 20)]}
+    regions = {**(stored if mode == 'repair' else {}), 'heads': region_heads}
+    _region_workspace(tmp_path, visual, regions, mode, before=before, existing=stored)
+    report = (edit_check if mode == 'edit' else run_check)(tmp_path)
+    assert not report['ok']
+    if expected == 'invalid_head_region':
+        assert any(issue.get('code') == expected and 'MISSING' in issue['message'] for issue in report['issues'])
+    else:
+        assert any(issue['rule'] == 'shape' and issue.get('path') == expected for issue in report['issues'])
 
 
 def test_check_refuses_errors_but_reports_whole_without_refusal(tmp_path):

@@ -70,7 +70,8 @@ def check_plan_regions(regions: dict, *, existing=(), changes: list[str] | None 
     return result
 
 
-def read_plan_answer(root: Path, picks: dict, *, repair: bool = False) -> tuple[dict, dict, list[str]]:
+def read_plan_answer(root: Path, picks: dict, *, before: dict | None = None,
+                     repair: bool = False) -> tuple[dict, dict, list[str]]:
     """Read one consistent answer for validation and saving, leaving the work files editable."""
     from bti.picks.auto import shapes
 
@@ -86,10 +87,20 @@ def read_plan_answer(root: Path, picks: dict, *, repair: bool = False) -> tuple[
     visual = read_output('visual.json')
     region_file = root / 'out/regions.json'
     regions = (read_output('regions.json') if repair or region_file.exists() or region_file.is_symlink() else {})
-    # The plan declares which regions are individual whole heads. Keep their
-    # names with the visual script so later repair and composition share them.
-    if 'heads' in regions:
-        visual['heads'] = regions.pop('heads')
+    if before is None:
+        if 'heads' in regions:
+            visual['heads'] = regions['heads']
+    else:
+        head_lists = [doc['heads'] for doc in (before, visual, regions) if 'heads' in doc]
+        for heads in head_lists:
+            if not isinstance(heads, list):
+                # Pass malformed fields to the visual schema, even if another file supplies a list.
+                visual['heads'] = heads
+                break
+        else:
+            if head_lists:
+                visual['heads'] = [name for heads in head_lists for name in heads]
+    regions.pop('heads', None)
     main = picks.get('assets', {}).get(picks.get('main_asset')) or {}
     existing = main.get('regions') or {}
     # Repairs also receive a copy of the stored regions in pixel coordinates.
@@ -102,7 +113,10 @@ def read_plan_answer(root: Path, picks: dict, *, repair: bool = False) -> tuple[
         return shapes.region_reference(name, declared, existing, changes)
 
     if isinstance(visual.get('heads'), list):
-        visual['heads'] = [resolve(name) if isinstance(name, str) else name for name in visual['heads']]
+        heads = [resolve(name) if isinstance(name, str) else name for name in visual['heads']]
+        if before is not None and all(isinstance(name, str) for name in heads):
+            heads = list(dict.fromkeys(heads))
+        visual['heads'] = heads
     if declared:
         for field, keys in (('moments', ('show', 'say')), ('cast', ('shown_by',))):
             rows = visual.get(field)
@@ -221,7 +235,7 @@ def run_check(root: Path, *, edit_scope: tuple[dict, list[str]] | None = None) -
         timing = json.loads((root / 'inputs/timing.json').read_text(encoding='utf-8'))
         picks = json.loads((((root / '.check/picks.json') if (root / '.check/picks.json').is_file() else root / 'inputs/picks.json')).read_text(encoding='utf-8'))
         input_picks = picks
-        doc, regions, changes = read_plan_answer(root, picks)
+        doc, regions, changes = read_plan_answer(root, picks, before=edit_scope[0] if edit_scope is not None else None)
         editing = 'repair_regions' in context_data
         if regions or (context_data.get('agent_regions') and not editing):
             from bti.picks.doc import MAX_REGIONS

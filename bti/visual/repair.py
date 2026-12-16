@@ -137,7 +137,7 @@ def evaluate(root: Path, before: dict, timing: dict, picks: dict, *, facts, sour
         key = picks['main_asset']
         main = picks['assets'][key]
         old = main['regions']
-        visual, regions, changes = check.read_plan_answer(root, picks, repair=True)
+        visual, regions, changes = check.read_plan_answer(root, picks, before=before, repair=True)
         if region_changes is not None:
             region_changes.extend(changes)
         for field in ('wanted', 'made_from'):

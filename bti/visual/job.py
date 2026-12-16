@@ -497,7 +497,14 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             old_regions, visual, storyboard, eligible,
             timing_lines=timing_lines, names=current.get('names', []), beats=current.get('beats', {}),
         )
-        keep, dropped = write.final_regions({'regions': state['regions']}, {'regions': state.get('region_choices', {})})
+        region_choices = state.get('region_choices', {})
+        rough_heads = {name for name in visual.get('heads', []) if name in state['regions']
+                       and region_choices.get(name, {}).get('action') == 'drop'}
+        for name in sorted(rough_heads):
+            ctx.log(f'Không siết được vùng đầu {name}; giữ khung thô.')
+        keep, dropped = write.final_regions({'regions': state['regions']},
+                                            {'regions': {name: row for name, row in region_choices.items()
+                                                         if name not in rough_heads}})
         without = {**asset, 'regions': {n: r for n, r in old_regions.items() if n not in removed}}
         additions, names, _ = write.region_ops(key, without, keep, inp.painting.width, inp.painting.height)
         if any(names.get(k) != k for k in keep):
@@ -510,7 +517,6 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         fallback_notes = []
         if dropped:
             from bti.engine.viewchecks import region_point_box
-            region_choices = state['region_choices']
             candidates = {}
             for name in state['regions'].keys() & keep.keys():
                 stored = keep[name].get('stored_box') or region_point_box(simulated['assets'][key]['regions'][name])
