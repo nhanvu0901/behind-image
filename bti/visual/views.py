@@ -68,22 +68,61 @@ def cast_heads(cast, asset, box=None) -> list[tuple]:
 
 def required_subject_heads(member, asset, show, *, cast=()):
     """Keep the individual's head(s) when the view is of the person."""
-    if not member or member.get("kind") != "person":
-        if member and member.get("kind") not in ("work", "idea"):
-            return []
-        name = show.get("region")
-        matching = [person for person in cast if name and person.get("kind") == "person"
-                    and {"region": name} in person.get("shown_by", [])]
-        return list(dict.fromkeys(box for person in matching
-                                  for box in required_subject_heads(person, asset, show)))
-    regions = asset.get("regions") or {}
-    names = [view["region"] for view in member.get("shown_by", []) if view.get("region") in regions]
-    by_region = {name: heads_of(name, regions, asset) for name in names}
-    primary = min((boxes for boxes in by_region.values() if boxes), key=len, default=[])
-    if show.get("whole") or show.get("region") in by_region:
-        return primary
     from bti.draft.camera import heads_in_region
-    return heads_in_region(primary, _box(regions, show.get("region")))
+
+    regions = asset.get("regions") or {}
+    name = show.get("region")
+    figure = isinstance(name, str) and "figure" in name.lower().split("_")
+    people = [person for person in cast if person.get("kind") == "person"
+              and name and {"region": name} in person.get("shown_by", [])
+              and (figure or not member or member.get("kind") in ("person", "work", "idea"))]
+    if member and member.get("kind") == "person" and member not in people:
+        people.append(member)
+    required = []
+    for person in people:
+        names = [view["region"] for view in person.get("shown_by", []) if view.get("region") in regions]
+        by_region = {name: heads_of(name, regions, asset) for name in names}
+        primary = min((boxes for boxes in by_region.values() if boxes), key=len, default=[])
+        if show.get("whole") or name in by_region:
+            required.extend(primary or by_region.get(name, ()))
+        else:
+            required.extend(heads_in_region(primary, _box(regions, name)))
+    # Plans can name a figure without introducing its person in the cast.
+    # A clothing or prop region does not inherit this requirement.
+    if figure and not required:
+        required.extend(heads_of(name, regions, asset))
+    return list(dict.fromkeys(required))
+
+
+REGION_FIT_TOLERANCE = 0.02  # At most a 2% trim at the limiting frame edge.
+
+
+def region_bounds(asset, names, painting):
+    """The painted part of each named region, excluding points and empty boxes."""
+    regions = asset.get("regions") or {}
+    result = {}
+    for name in names:
+        box = _box(regions, name)
+        if box:
+            left, top, right, bottom = box
+            bounded = (max(left, painting[0]), max(top, painting[1]),
+                       min(right, painting[2]), min(bottom, painting[3]))
+            if bounded[0] < bounded[2] and bounded[1] < bounded[3]:
+                result[name] = bounded
+    return result
+
+
+def region_fit(box):
+    from bti.engine.limits import CANVAS_H, CANVAS_W
+
+    return min(CANVAS_W / (box[2] - box[0]), CANVAS_H / (box[3] - box[1]))
+
+
+def region_view_fits(box, pose):
+    from bti.engine.viewchecks import box_inside_frame
+
+    return (pose[2] <= region_fit(box) * (1 + REGION_FIT_TOLERANCE)
+            and box_inside_frame(box, *pose, tol=1)[0])
 
 
 def annotated_heads(asset) -> dict[str, tuple]:
@@ -450,14 +489,14 @@ def painting_visits(frames):
     return [whole, *details]
 
 
-def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=None):
+def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=None, framing_findings=None):
     """Run the composer's own framing in memory before writing a storyboard."""
     from pathlib import Path
 
     from bti.compose import compose
     from bti.engine.registry import load_bundle
     from bti.media.contentbox import box_of
-    from bti.scorecard.metrics import _ctx_for, _metric_head_cut_views
+    from bti.scorecard.metrics import _ctx_for, _metric_head_cut_views, _metric_region_framing
 
     main = picks["main_asset"]
     assets = dict(picks["assets"])
@@ -479,6 +518,9 @@ def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=N
     board, _ = compose(preview, timing, dict(picks, assets=assets), style, facts=facts, view_trace=trace)
     ctx = _ctx_for(Path("."), board, timing, load_bundle(board["style"]))
     if head_findings is not None and "heads" in doc:
-        for row in _metric_head_cut_views(ctx, main, doc)["items"]:
+        for row in _metric_head_cut_views(ctx, main, doc, trace=trace)["items"]:
             head_findings.append((row["shot"].removeprefix("s_"), row["heads"]))
+    if framing_findings is not None and "heads" in doc:
+        for row in _metric_region_framing(ctx, main, doc)["items"]:
+            framing_findings.append((row["shot"].removeprefix("s_"), row["region"]))
     return painting_visits(painting_frames(ctx, main, paint, timing, preview, trace))

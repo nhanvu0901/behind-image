@@ -45,8 +45,9 @@ from bti.visual.helpers import (
     thing_shown, timing_with_chapter_roles,
 )
 from bti.visual.views import (
-    annotated_heads, cast_heads, cuts_in_pose, heads_of, keep_view_runs, near_whole, needed_boxes, painted_frame, person_figure, program_spans,
-    required_subject_heads, settled_head_cuts, view_heads,
+    REGION_FIT_TOLERANCE, annotated_heads, cast_heads, cuts_in_pose, heads_of, keep_view_runs, near_whole, needed_boxes,
+    painted_frame, person_figure, program_spans, region_bounds, region_fit, region_view_fits, required_subject_heads,
+    settled_head_cuts, view_heads,
 )
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
@@ -581,10 +582,17 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             initial_notes.append({"moment": m["id"], "rule": "C1",
                                   "what": "used the painting view in place of a disallowed borrowed picture"})
             subject = cast.get(m.get("about"), {})
-            return part.get("else") or next(
-                (view for view in subject.get("shown_by", []) if view.get("region") in painting_regions),
-                {"whole": True},
-            )
+            views = [view for view in subject.get("shown_by", []) if view.get("region") in painting_regions]
+            if subject.get("kind") == "person" and "heads" in main_asset:
+                # A conventional reproduction is replaced by the person's usable
+                # portrait framing, rather than a near-whole view of the work.
+                portraits = [view for view in views
+                             if heads_of(view["region"], painting_regions, main_asset)
+                             and closing_pose(view["region"], main_asset, painting_box, minimum_area=0)]
+                if portraits:
+                    return part.get("else") or max(portraits, key=lambda v: region_fit(
+                        region_point_box(painting_regions[v["region"]])))
+            return part.get("else") or next(iter(views), {"whole": True})
         for part in show.get("pair", [show]):
             if "want" in part and part["want"] not in wanted:
                 initial_notes.append({"moment": m["id"], "rule": "C1", "what": "unknown wanted picture; used its recorded fallback"})
@@ -1454,7 +1462,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     notes.append({"moment": moment["id"], "rule": "C3", "what": "adjusted camera path to keep every frame inside the painting or symmetrically on the matte"})
             if params.get("camera") and turned_back(params["camera"]):
                 params["camera"] = _one_way_path(params["camera"], pbox_edge)
-            if shot_heads:
+            if shot_heads and asset.get("heads") is None:
+                # Older plans retain their cast-based pose cleanup. With a head
+                # inventory the region fit below owns the order of repairs.
                 before = params["camera"]
                 candidate = deepcopy(before)
                 own = [region_point_box(regions.get(name)) for name in [chosen_region, *show_regions]]
@@ -1619,7 +1629,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if alternate:
                     params["camera"] = _held_drift(alternate, boxes, end - start)
                     notes.append({"moment": moment["id"], "rule": "C3", "what": "held a frame that keeps the requested pointer regions visible"})
-            if close_pose and moment["line"] in closing_line_ids:
+            fixed_close = close_pose and moment["line"] in closing_line_ids
+            head_regions = [chosen_region, *show_regions]
+            known_heads = set(annotated_heads(asset).values())
+            required_heads = {box for item in all_members
+                              for box in required_subject_heads(cast.get(item.get("about")), asset, item["show"], cast=cast.values())
+                              if box in known_heads}
+            focus = list(region_bounds(asset, show_regions or [chosen_region], pbox_edge).values())
+            if fixed_close:
                 params["camera"] = [{"cx": close_pose[0], "cy": close_pose[1], "zoom": close_pose[2],
                                      "at": {"rel": 0.0}, "ease": "linear"}]
             if cutouts:
@@ -1627,91 +1644,69 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 params["camera"] = [pose]
                 slots["image"].pop("region", None)
                 chosen_region = None
-            else:
-                head_regions = [chosen_region, *show_regions]
-                poses = resolve_camera(params["camera"])
-                heads = annotated_heads(asset)
-                required_heads = {box for item in all_members
-                                  for box in required_subject_heads(cast.get(item.get("about")), asset, item["show"], cast=cast.values())
-                                  if box in heads.values()}
-                cuts = settled_head_cuts(poses, start, end, asset, head_regions, pbox_edge, required=required_heads)
-                if cuts:
-                    desired = poses[-1][1:4]
-                    required = [box for name in dict.fromkeys(label_names + point_names)
-                                if (box := region_point_box(regions.get(name)))]
-                    required.extend(box for name in number_names
-                                    if (box := region_point_box(regions.get(name)))
-                                    and box_inside_frame(box, *desired, tol=0)[0])
-                    pose = None
-                    if not required_heads and show_regions == [chosen_region]:
-                        focus = region_point_box(regions.get(chosen_region))
-                        readings = [box for item in all_members for intent in item["say"] if "read" in intent
-                                    and (box := region_point_box(regions.get(intent["read"]["region"])))]
-                        pose = detail.close_without_cutting_heads(focus, [*required, *readings], heads.values(),
-                                                                 desired, pbox_edge, w, h)
-                        if pose and any(_number_has_room_outside(box, desired) and not _number_has_room_outside(box, pose)
-                                        for name in number_names if (box := region_point_box(regions.get(name)))):
-                            pose = None
-                        if pose and settled_head_cuts([(start, *pose, "linear")], start, end, asset, head_regions, pbox_edge):
-                            pose = None
-                    if pose is None and not (close_pose and moment["line"] in closing_line_ids):
-                        focus_region = chosen_region if chosen_region in regions else (show_regions[0] if len(show_regions) == 1 else None)
-                        focus = region_point_box(regions.get(focus_region))
-                        if focus:
-                            center = ((focus[0] + focus[2]) / 2, (focus[1] + focus[3]) / 2)
-                            focus_center = (*center, *center)
+            elif not fixed_close:
+                def camera_key(pose, rel=0.0):
+                    return {"cx": pose[0], "cy": pose[1], "zoom": pose[2], "at": {"rel": rel}, "ease": "linear"}
 
-                            def keeps_focus(candidate):
-                                return (not cuts_in_pose(candidate, asset, head_regions, pbox_edge, required=required_heads)
-                                        and not near_whole(painted_frame(candidate, pbox_edge), pbox_edge)
-                                        and candidate[2] >= .70 * desired[2])
+                def head_safe(keys):
+                    return not settled_head_cuts(resolve_camera(keys), start, end, asset, head_regions,
+                                                 pbox_edge, required=required_heads)
 
-                            focus_and_devices = [*required, *required_heads, focus_center]
-                            if keeps_focus(desired) and all(box_inside_frame(b, *desired, tol=0)[0]
-                                                            for b in focus_and_devices):
-                                pose = desired
-                            else:
-                                large_heads = [b for b in heads.values()
-                                               if max(b[2] - b[0], b[3] - b[1]) * desired[2] >=
-                                               detail.LARGE_HEAD_FRAME_SHARE * H]
-                                pose = head_safe_pose(desired, pbox_edge, large_heads, focus_and_devices,
-                                                      accept=keeps_focus)
-                                if pose and (not keeps_focus(pose) or not all(
-                                        box_inside_frame(b, *pose, tol=0)[0] for b in focus_and_devices)):
-                                    pose = None
-                    if pose:
-                        note = "framed a closer view of the region without cutting heads"
-                    else:
-                        protected = view_heads(asset, head_regions, pbox_edge, desired)
-                        protected.update((name, heads[name]) for name in cuts)
-                        boxes = [*protected.values(), *required, *(
-                            box for name in head_regions if (box := region_point_box(regions.get(name)))
-                        )]
-                        whole = whole_painting_frame(w, h, pbox_edge)
-                        pose = next((pose for pose in _mark_view_candidates(boxes, desired, pbox_edge, whole[2])
-                                     if all(box_inside_frame(b, *pose, tol=0)[0] for b in boxes)
-                                     and not settled_head_cuts([(start, *pose, "linear")], start, end,
-                                                               asset, head_regions, pbox_edge, required=required_heads)), whole)
-                        note = "fitted the view on the matte to keep the heads whole"
-                    params["camera"] = [{"cx": pose[0], "cy": pose[1], "zoom": pose[2],
-                                         "at": {"rel": 0.0}, "ease": "linear"}]
-                    notes.append({"moment": moment["id"], "rule": "C3", "what": note})
-                held_seconds = end - start
                 camera = params["camera"]
                 poses = resolve_camera(camera)
-                if not (close_pose and moment["line"] in closing_line_ids) and held_seconds > targets["painting_hold_max_s"] and all(
-                    edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1.0 for a, b in zip(poses, poses[1:])
-                ):
+                desired = poses[-1][1:4]
+                cap = min((region_fit(box) * (1 + REGION_FIT_TOLERANCE) for box in focus), default=float("inf"))
+                # A declared inventory gives the modern region views a consistent fit.
+                # For older scripts, also use the same fit when correcting a head cut.
+                clipped = asset.get("heads") is not None and (
+                    any(key["zoom"] > cap for key in camera) or not all(region_view_fits(b, desired) for b in focus))
+                repaired = False
+                if clipped or not head_safe(camera):
+                    readings = [intent["read"]["region"] for item in all_members for intent in item["say"] if "read" in intent]
+                    devices = list(region_bounds(asset, [*point_names, *label_names, *number_names, *readings], pbox_edge).values())
+                    pose = detail.reframe_region(desired, asset, pbox_edge, head_regions, focus, devices, required_heads)
+                    if pose:
+                        end_key = dict(camera[-1], cx=pose[0], cy=pose[1], zoom=pose[2])
+                        path = [*camera[:-1], end_key]
+                        if (len(path) > 1 and all(k["zoom"] <= cap for k in path) and not turned_back(path)
+                                and head_safe(path) and all(_box_visible_during(b, resolve_camera(path), lo, hi, 1)
+                                                           for b, _, lo, hi in point_windows)):
+                            camera = path
+                        else:
+                            camera = [camera_key(pose)]
+                        repaired = True
+                        notes.append({"moment": moment["id"], "rule": "C3",
+                                      "what": "reframed to keep the region and heads whole"})
+                poses = resolve_camera(camera)
+                held_seconds = end - start
+                if all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
                     held = poses[-1][1:4]
-                    protected = view_heads(asset, head_regions, pbox_edge, held)
-                    boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
-                             if (box := region_point_box(regions.get(name))) and box_inside_frame(box, *held, tol=0)[0]]
-                    boxes.extend(box for box in protected.values() if box_inside_frame(box, *held, tol=0)[0])
-                    candidate = _held_drift(camera[0], boxes, held_seconds)
-                    if any((k["cx"], k["cy"], k["zoom"]) != held for k in candidate) and not settled_head_cuts(
-                        resolve_camera(candidate), start, end, asset, head_regions, pbox_edge, required=required_heads
-                    ):
-                        params["camera"] = candidate
+                    if repaired and held_seconds >= detail.CLOSE_HOLD_S:
+                        # Start just wider when the settled crop is already at its fit.
+                        # This also avoids pushing across a head at the tight edge.
+                        whole = whole_painting_frame(w, h, pbox_edge)
+                        for ratio in (1.045, 1.025, 1.012):
+                            zoom = max(whole[2], held[2] / ratio)
+                            wider = strict_inside_or_matte(*held[:2], zoom, pbox_edge)
+                            drift = [camera_key(wider), camera_key(held, 1.0)]
+                            clean, fixed = ensure_no_one_sided_edge(drift, pbox_edge)
+                            if (wider != held and not fixed and head_safe(clean)
+                                    and all(region_view_fits(b, wider) for b in focus)
+                                    and (near_whole(painted_frame(held, pbox_edge), pbox_edge)
+                                         or not near_whole(painted_frame(wider, pbox_edge), pbox_edge))
+                                    and all(_box_visible_during(b, resolve_camera(clean), lo, hi, 1)
+                                            for b, _, lo, hi in point_windows)):
+                                camera = clean
+                                break
+                    elif held_seconds > targets["painting_hold_max_s"]:
+                        protected = view_heads(asset, head_regions, pbox_edge, held)
+                        boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
+                                 if (box := region_point_box(regions.get(name))) and box_inside_frame(box, *held, tol=0)[0]]
+                        boxes.extend(box for box in protected.values() if box_inside_frame(box, *held, tol=0)[0])
+                        candidate = _held_drift(camera[0], boxes, held_seconds)
+                        if all(k["zoom"] <= cap for k in candidate) and head_safe(candidate):
+                            camera = candidate
+                params["camera"] = camera
             last = params["camera"][-1]
             for name in number_names:
                 box = region_point_box(regions.get(name))
@@ -2226,8 +2221,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         boxes.extend(box for box, _, _, _ in point_windows)
                         chosen = None
                         for candidate in held_mark_views([box for box in boxes if box], cam_for_key):
-                            if cuts_in_pose((candidate["cx"], candidate["cy"], candidate["zoom"]),
-                                            asset, head_regions, pbox_edge, required=required_heads):
+                            pose = (candidate["cx"], candidate["cy"], candidate["zoom"])
+                            if (cuts_in_pose(pose, asset, head_regions, pbox_edge, required=required_heads)
+                                    or (asset.get("heads") is not None and not all(region_view_fits(b, pose) for b in focus))):
                                 continue
                             remaining, offscreen, far = label_layout([candidate], try_inside=False)
                             if len(remaining) < len(missing):
@@ -2767,8 +2763,29 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         if ("heads" in visual and str(shot.get("id", "")).endswith("_card") and not shot.get("locked")
                 and shot.get("slots", {}).get("image", {}).get("asset") == main
                 and (camera := shot.get("params", {}).get("camera"))):
-            if any(cuts_in_pose((key["cx"], key["cy"], key["zoom"]), main_asset, [], painting_box) for key in camera):
-                cx, cy, zoom = subject_pose(main_asset, painting_box)
+            following = next((s for s in doc["shots"][index + 1:] if s.get("moment")), {})
+            image = following.get("slots", {}).get("image") or {}
+            next_keys = following.get("params", {}).get("camera") or []
+            bounds = region_bounds(main_asset, [image.get("region")], painting_box) if image.get("asset") == main else {}
+            at = tm.resolve(shot["start"])
+            until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
+            keys = [(tm.resolve(k["at"], at, until), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear")
+                    for k in camera]
+            names = list(bounds)
+            cuts = settled_head_cuts(keys, at, until, main_asset, names, painting_box)
+            crops = not all(region_view_fits(box, key[1:4]) for box in bounds.values() for key in keys)
+            if cuts or crops:
+                # A screen-filling card can clip a region that the story camera fits on the matte.
+                # When the story travels in from elsewhere, use its settled frame.
+                pose = None
+                if bounds:
+                    for key in next_keys:
+                        candidate = key["cx"], key["cy"], key["zoom"]
+                        if (all(region_view_fits(box, candidate) for box in bounds.values())
+                                and not cuts_in_pose(candidate, main_asset, names, painting_box)):
+                            pose = candidate
+                            break
+                cx, cy, zoom = pose or subject_pose(main_asset, painting_box)
                 shot["params"]["camera"] = [{"cx": cx, "cy": cy, "zoom": zoom, "at": {"rel": 0.0}, "ease": "linear"}]
         if index and not shot.get("locked") and not shot.get("transition_in"):
             previous = doc["shots"][index - 1]

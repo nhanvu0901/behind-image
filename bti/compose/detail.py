@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import re
 
-from bti.draft.camera import head_cut, strict_inside_or_matte
+from bti.draft.camera import strict_inside_or_matte
 from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER, LocatorMagnifier
-from bti.engine.viewchecks import box_inside_frame, region_point_box, sharp_limit
+from bti.engine.viewchecks import box_inside_frame, region_point_box, sharp_limit, whole_painting_frame
 from bti.engine.vfx import H, W
-from bti.visual.views import LARGE_HEAD_FRAME_SHARE, near_whole, painted_frame
+from bti.visual.views import annotated_heads, cuts_in_pose, near_whole, painted_frame, region_fit
 
 CLOSE_REGION_AREA_SHARE = 0.15
 CLOSE_HOLD_S = 4.0
@@ -15,7 +15,6 @@ PAINTING_DISSOLVE_S = 0.5
 MAGNIFY_REGION_AREA_SHARE = 0.02  # 0 leaves tiny details to the pointer and DOC-01 rules.
 MAGNIFY_MAX_FRAME_SPAN = 0.16  # The detail spans at most this fraction of either frame axis.
 PAINTING_CAMERAS = ("STATIC-01", "CAM-01", "CAM-03", "CAM-05")
-DETAIL_WIDTH_SHARE = 0.80
 
 
 def _area(box):
@@ -26,31 +25,77 @@ def small_region(box, painting, fraction):
     return bool(box and 0 < _area(box) < _area(painting) * fraction)
 
 
-def close_without_cutting_heads(focus, required, heads, pose, painting, width, height):
-    """Look for a closer crop centred on the thing, with room for its marks."""
-    if not focus or not 0 < _area(focus) < _area(painting):
-        return None
-    left, top, right, bottom = focus
-    middle = ((left + right) / 2, (top + bottom) / 2)
-    max_zoom = min(sharp_limit(width, height), W / ((right - left) * DETAIL_WIDTH_SHARE))
-    for scale in (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55):
-        z = max_zoom * scale
-        if z <= 1.05 * pose[2]:
-            break
-        candidate = strict_inside_or_matte(*middle, z, painting)
-        frame = painted_frame(candidate, painting)
-        visible_width = min(right, frame[2]) - max(left, frame[0])
-        if (not frame[0] <= middle[0] <= frame[2] or not frame[1] <= middle[1] <= frame[3]
-                or visible_width < DETAIL_WIDTH_SHARE * (right - left) - 0.1
-                or near_whole(frame, painting)):
-            continue
-        if any(not box_inside_frame(box, *candidate, tol=0)[0] for box in required):
-            continue
-        if any(max(box[2] - box[0], box[3] - box[1]) * candidate[2] >= LARGE_HEAD_FRAME_SHARE * H
-               and head_cut(box, candidate, sliver=0) for box in heads):
-            continue
-        return candidate
-    return None
+def reframe_region(pose, asset, painting, regions, focus, devices, required_heads):
+    """Shift at the given zoom, then widen with the cut heads in frame."""
+    heads = annotated_heads(asset)
+    required = [*focus, *devices, *required_heads]
+    width = asset.get("width") or painting[2]
+    height = asset.get("height") or painting[3]
+    whole_zoom = min(pose[2], whole_painting_frame(width, height, painting)[2])
+    # Leave a source-pixel margin for rounded camera keys at the tightest fit.
+    cap = min((region_fit((a - 1, b - 1, c + 1, d + 1)) for a, b, c, d in required),
+              default=pose[2])
+    original_cuts = cuts_in_pose(pose, asset, regions, painting, required=required_heads)
+
+    def at_zoom(z, boxes):
+        hw, hh = W / (2 * z), H / (2 * z)
+        if boxes:
+            left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+            right, bottom = max(b[2] for b in boxes), max(b[3] for b in boxes)
+            if right - left > 2 * hw or bottom - top > 2 * hh:
+                return None
+            xs = {min(max(pose[0], right - hw), left + hw), right - hw + .05, left + hw - .05}
+            ys = {min(max(pose[1], bottom - hh), top + hh), bottom - hh + .05, top + hh - .05}
+        else:
+            xs, ys = {pose[0]}, {pose[1]}
+        # A legal centre can start at a kept edge or at an edge that puts a head just outside.
+        for left, top, right, bottom in heads.values():
+            xs.update((left - hw - .05, right + hw + .05, right - hw + .05, left + hw - .05))
+            ys.update((top - hh - .05, bottom + hh + .05, bottom - hh + .05, top + hh - .05))
+        candidates = {strict_inside_or_matte(x, y, z, painting) for x in xs for y in ys}
+        ordered = sorted(candidates, key=lambda c: (((c[0] - pose[0]) / W) ** 2 + ((c[1] - pose[1]) / H) ** 2, c))
+        return next((c for c in ordered if all(box_inside_frame(box, *c, tol=1)[0] for box in boxes)
+                     and not cuts_in_pose(c, asset, regions, painting, required=required_heads)), None)
+
+    shifted = at_zoom(min(pose[2], cap), required)
+    if shifted:
+        return shifted
+
+    # Try the tightest fit of the union first. Widen only as far as necessary
+    # when a second head meets the edge or the matte requires recentering.
+    keep = [*required, *(heads[name] for name in original_cuts)]
+    if keep:
+        union = (min(b[0] for b in keep), min(b[1] for b in keep),
+                 max(b[2] for b in keep), max(b[3] for b in keep))
+        cap = min(cap, region_fit((union[0] - 1, union[1] - 1, union[2] + 1, union[3] + 1)))
+    z = max(whole_zoom, min(pose[2], cap))
+    wider = at_zoom(z, keep)
+    previous = z
+    while wider is None and z > whole_zoom:
+        previous, z = z, max(whole_zoom, z * .95)
+        wider = at_zoom(z, keep)
+    if wider and previous > z:
+        for _ in range(8):
+            middle = (z + previous) / 2
+            candidate = at_zoom(middle, keep)
+            if candidate:
+                z, wider = middle, candidate
+            else:
+                previous = middle
+
+    # A genuinely small thing can use a tighter view within its fit when
+    # widening would otherwise show almost the entire painting.
+    if (len(focus) == 1 and small_region(focus[0], painting, CLOSE_REGION_AREA_SHARE) and not required_heads
+            and max((focus[0][2] - focus[0][0]) / (painting[2] - painting[0]),
+                    (focus[0][3] - focus[0][1]) / (painting[3] - painting[1])) < .5
+            and (wider is None or near_whole(painted_frame(wider, painting), painting))):
+        limit = min(region_fit(focus[0]), sharp_limit(width, height))
+        for factor in (.95, 1.0):
+            if limit * factor > pose[2]:
+                tighter = at_zoom(limit * factor, required)
+                if tighter and not near_whole(painted_frame(tighter, painting), painting):
+                    return tighter
+    return wider
 
 
 def locator_target(moment, regions, painting):
