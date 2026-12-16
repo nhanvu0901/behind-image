@@ -1,6 +1,6 @@
 # Task: write the title of a video about one painting
 
-You work for the channel **{{CHANNEL}}**, which makes twelve-minute videos, each about one painting. The narration of
+You work for the channel **{{CHANNEL}}**, which makes videos of roughly ten minutes, each about one painting. The narration of
 this video is written and approved; it is in `inputs/narration.json`. You write the video's **title**: the one line a
 stranger reads before deciding to watch, and the line that appears on screen under the channel's name after the cold
 open, written by a sweep of light.
@@ -36,8 +36,8 @@ get what the title promised leaves, and the channel pays for it.
    fact in a title; a question or "might" keeps it honest. Nothing is taken from outside the narration. A title that
    is true to the letter and leaves a false picture is a lie too ("I Bought a Ferrari for $1", said over a toy car):
    if a viewer who believed the title would be wrong about what the video shows, strike it.
-4. **Concrete words.** At least one thing a person can picture: a saint, a ring, a skull, a shop sign, a poisoned
-   cup. Two abstract labels set against each other mean nothing to someone who has not watched yet.
+4. **Concrete words.** At least one thing a person can picture: a widow, a key, a burnt letter, a ship's flag, a
+   cracked bell. Two abstract labels set against each other mean nothing to someone who has not watched yet.
 5. **It stands alone.** No painter's name, no painting's title, no date is needed to understand it (the small line
    under the title carries those, and the program writes it). A name everyone knows may be used when the narration
    turns on it.
@@ -47,7 +47,7 @@ get what the title promised leaves, and the channel pays for it.
    Do not reach for shock — death, secrets, crimes, "forbidden" — when the narration's own question is calmer; let
    the video's real open question carry the intrigue in plain words.
 8. **Short and plain.** {{BEST_MIN}} to {{BEST_MAX}} characters is best, {{MAX_CHARS}} is the limit (longer is cut off on a phone and does not fit one
-   line on screen); {{BEST_MAX_WORDS}} words or fewer is best (shorter is better; the owner's example below is {{BEST_MAX_WORDS}} words), {{MAX_WORDS_TEXT}} words at most; Title Case; one line; no colon and second half, no brackets, no emoji, no word
+   line on screen); {{BEST_MAX_WORDS}} words or fewer is best (shorter is better; the wanted example in section 4 is {{BEST_MAX_WORDS}} words), {{MAX_WORDS_TEXT}} words at most; Title Case; one line; no colon and second half, no brackets, no emoji, no word
    in capitals, at most one question mark, no quotation marks unless the words are written in the painting itself.
 9. **The language of the narration.** The reasons you give (`why`) are Vietnamese, with all their accents, one short
    sentence each: the owner reads them.
@@ -56,17 +56,19 @@ get what the title promised leaves, and the channel pays for it.
 1. **Collect.** From the narration, note for yourself: the question the cold open asks; the answer the closing gives;
    the five facts a stranger would repeat to a friend, with their line ids; the oddest thing one can SEE in the picture.
 2. **Find the tension.** Good titles for this kind of video come from one of these:
-   - the video's real open question, where both sides are concrete human things a person can picture (a sacred feast, or a public scandal);
-   - two things that should not go together and do (a saint, and an advertisement);
+   - the video's real open question, where both sides are concrete human things a person can picture (a gift to a church, or a ransom);
+   - two things that should not go together and do (a bishop, and a joke at his expense);
    - something in plain view that nobody notices (a distorted skull stretched across the floor);
-   - a small thing with a large consequence (a ring on a pair of scales);
+   - a small thing with a large consequence (a candle left burning);
    - something that should not be there, or is wrong (shelves that break the rules of perspective);
-   - what the picture really was for (a shop sign, a contract, a bribe, a warning);
+   - what the picture really was for (an IOU, a contract, a bribe, a warning);
    - a number that is hard to believe and is in the narration (a salt cellar worth two hundred years of wages).
-3. **Write at least {{WRITE_AT_LEAST_TEXT}} candidates, in at least {{FORMS_AT_LEAST_TEXT}} different forms.** The forms: the contradiction ("The Saint
-   Who Was Also an Advertisement"); the question a stranger cannot answer yet ("Why Is a Saint Weighing a Ring?");
-   the thing hidden in plain sight ("The Skull Stretched Across the Floor"); what it really is ("This Painting Was a Shop
-   Sign"); the object with a past ("The Ring on the Scales"); the hard number. Do not write twelve variations of one.
+3. **Write at least {{WRITE_AT_LEAST_TEXT}} candidates, in at least {{FORMS_AT_LEAST_TEXT}} different forms.** The forms: the contradiction ("A Love Letter
+   Written by Her Enemy"); the question a stranger cannot answer yet ("Why Is the Widow Hiding the Key?"); the thing
+   hidden in plain sight ("The Flag Someone Painted Out"); what it really is ("This Portrait Was a Wanted Poster"); the
+   object with a past ("The Bell That Crossed Three Borders"); the hard number ("A Blue That Cost More Than the House").
+   The examples come from different invented paintings and show the form only.
+   Never reuse their nouns or their sentence shape. Do not write twelve variations of one.
 4. **Test each one against the rules of section 2 and strike every one that fails any rule.** Be strict on rule 3 and
    rule 6: most first ideas fail one of them.
 5. **Score the survivors** from 1 to 5 on: `curiosity` (does a stranger want the answer), `concrete` (can one picture
@@ -78,38 +80,33 @@ get what the title promised leaves, and the channel pays for it.
 6. **Choose.** The highest total is first. Between equals, take the one whose promise the cold open starts to keep
    within the first minute.
 
-## 4. Three real verdicts of the owner (learn from them)
-For the video on Petrus Christus's panel of St. Eligius, whose narration asks whether the picture is a prayer or a
-shop sign and answers "both":
-- **Rejected: "A Prayer or a Shop Sign?"** The owner: "not intriguing or interesting or capture the essence of the
-  video". Why it fails: two labels, no thing one can picture; the question means nothing before watching (rules 4, 6).
-- **Accepted: "The Saint Who Was Also an Advertisement"**. Why it works: two concrete things that contradict each
-  other; it is the video's own answer in one line; it is true to the narration (the saint, the advertisement for the
-  goldsmiths, "it is both"); a stranger wants to know how a saint can be an advertisement.
+## 4. What the owner has rejected and wanted (learn the reasons)
+The owner judged the titles of earlier videos. The reasons are the rules; the example titles here are made up for
+invented paintings, so take the reason and never the words.
+- **Rejected: two dry labels set against each other**, such as "Devotion or Business?".
+  The owner: "not intriguing or interesting or capture the essence of the video". Why it fails: two categories, no
+  thing one can picture; the question means nothing before watching (rules 4, 6).
+- **Accepted: two concrete things that contradict each other, said as the video's own answer.** Why it works: it is the
+  video in one line, it is true to the narration, and a stranger wants to know how both can be true.
+- **Rejected: borrowed shock packed into a long line**, such as a nine-word question built on "Forbidden" and "Trial"
+  when the narration's own open question is calmer. Why it fails: it sells a stunt, and two dramatic clauses do not fit
+  one short line (rules 7, 8).
+- **Wanted: the video's real open tension in plain words.** For an invented painting whose narration asks whether a
+  wedding feast celebrated a marriage or settled a debt: "A Wedding Feast or a Debt Paid?" ({{BEST_MAX_WORDS}} words).
+  Why it works: short and clear, no clickbait, and both sides are human scenes a stranger can picture at once.
 
-For the video on Paolo Veronese's *The Feast in the House of Levi*, whose narration weighs whether the painting was a sacred
-banquet or a public scandal that drew the Inquisition, and closes with "Was Veronese turning a sacred feast into theatre,
-or hiding everyday Venice inside a Bible story?":
-- **Rejected: "Did This Forbidden Banquet Almost Put Him on Trial?"** (9 words). Why it fails: it reaches for clickbait
-  shock ("Forbidden", "Trial") and packs two dramatic clauses into nine words when the narration's own open question is
-  calmer and cleaner (rules 7, 8).
-- **Preferred direction: "A Sacred Feast or a Public Scandal?"** ({{BEST_MAX_WORDS}} words). Why it works: it holds the
-  video's real open tension in plain words, short and clear, with no clickbait; both sides are concrete human moments a
-  stranger can picture at once, and the clash between them makes one want the answer.
-
-What separates **"A Prayer or a Shop Sign?"** (rejected) from **"A Sacred Feast or a Public Scandal?"** (wanted): both
-have the same "A or B?" shape, but the first sets two dry categories against each other with no human stake, while
-the second puts two human scenes — a sacred meal and a public scandal — in tension, so a stranger immediately feels
-why the answer matters.
+What separates the rejected "A or B?" from the wanted one: the same shape, but the first sets two dry categories
+against each other with no human stake, while the second puts two human scenes in tension, so a stranger feels at
+once why the answer matters.
 
 ## 5. The file you write
 ```json
 {
   "schema": "bti.title.choice/1",
   "candidates": [
-    {"text": "The Saint Who Was Also an Advertisement", "form": "contradiction", "lines": ["b0004", "b0005", "b0060"],
+    {"text": "Why Is the Widow Hiding the Key?", "form": "question", "lines": ["b0004", "b0005", "b0060"],
      "scores": {"curiosity": 5, "concrete": 5, "central": 5, "clear": 4},
-     "why": "Hai thứ trái ngược mà đều đúng với bức tranh: một vị thánh và một tấm biển quảng cáo."}
+     "why": "Câu hỏi mà cả video trả lời, với hai thứ người xem hình dung được: bà góa và chiếc chìa khóa."}
   ]
 }
 ```

@@ -89,10 +89,10 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
     assert "NEVER speak the name of an author of a source" in own_voice
     assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
-    assert 'THE CLOSE is your last word, at most eighty words' in v
+    assert 'THE CLOSE is your last word, at most {{CLOSING_MAX_WORDS}} words' in v   # the number comes from the code (REVIEW-main B4)
     assert 'as "I" or as a plain statement' in v and 'at most twenty-five words' in v
     assert 'THE TURN BACK.' in v and 'WHAT THE WORK COMES TO.' in v and 'THE ENDING CARD.' in v
-    assert '90 to 140 words together' in v and 'not the two possibilities' in v
+    assert '{{ENDING_MIN_WORDS}} to {{ENDING_MAX_WORDS}} words together' in v and 'not the two possibilities' in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
     assert "Never quote a book about the painting" in v
     assert not __import__("re").search(r"\bat most six\b", v)                         # no count that only fits one video
@@ -292,7 +292,7 @@ def test_unified_cold_open_and_answer_rules_are_in_one_place():
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
     script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
     card = (prompting.PROMPTS / "ending_card.md").read_text(encoding="utf-8")
-    assert "THE COLD OPEN (35 to 90 words" in voice and "Then the turn" in voice and "open question" in voice
+    assert "THE COLD OPEN ({{COLD_OPEN_MIN_WORDS}} to {{COLD_OPEN_MAX_WORDS}} words" in voice and "Then the turn" in voice and "open question" in voice
     assert "{{RULES_VOICE}}" in outline and "{{RULES_VOICE}}" in script
     assert "either-or" in voice and "why, a what or a who" in voice
     assert all("Then two strange things" not in text for text in (voice, outline, script, card))
@@ -313,6 +313,9 @@ def test_instruction_limits_use_placeholders(tproj):
         assert f"at most {LOOK_INVITES_MAX} in a script" in text
         if phase == "script":
             assert f"More than {SOFTENERS_PER_1000} in a thousand" in text
+        n = prompting.number_placeholders()
+        assert "THE COLD OPEN (%s to %s words" % (n["COLD_OPEN_MIN_WORDS"], n["COLD_OPEN_MAX_WORDS"]) in text
+        assert "THE CLOSE is your last word, at most %s words" % n["CLOSING_MAX_WORDS"] in text
         assert "{{" not in text
 
 

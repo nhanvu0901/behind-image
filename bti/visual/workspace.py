@@ -274,6 +274,8 @@ def build_choose(pdir: Path, visual: dict, search: dict, *, timing: dict | None 
         (root / 'tighten/TASK.md').write_text('Follow the region instructions in ../TASK.md; write out/tighten.json relative to the choose folder.\n', encoding='utf-8')
     instruction = (REPO / 'skills/visual_plan/CHOOSE.template.md').read_text(encoding='utf-8')
     instruction = instruction.replace('{{CHECK_CMD}}', '.\\check.cmd' if windows else './check')
+    for key, value in plan_numbers().items():           # the caption and clip numbers of the checks (REVIEW-main B7)
+        instruction = instruction.replace('{{' + key + '}}', str(value))
     if regions:
         instruction += '\nThe check covers choices and region bounds together.\n'
     (root / 'TASK.md').write_text(instruction, encoding='utf-8')

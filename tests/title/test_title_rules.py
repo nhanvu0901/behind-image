@@ -52,7 +52,7 @@ def test_the_template_is_the_coordinators_text_with_only_the_mechanical_changes(
     for needle in ("**Work only inside this folder**", "**Read the whole narration before you write a word.**", "**Every word is true to the narration.**",
                    "**Concrete words.**", "**It stands alone.**", "**It opens a gap and does not close it.**", "**No borrowed excitement.**", "**Short and plain.**",
                    "**The language of the narration.**", "Why: a title about something the video does not show is a lie to the viewer.",
-                   "Nothing is taken from outside the narration.", "**Rejected: \"A Prayer or a Shop Sign?\"**", "**Accepted: \"The Saint Who Was Also an Advertisement\"**",
+                   "Nothing is taken from outside the narration.", "**Rejected: two dry labels set against each other**", "**Accepted: two concrete things that contradict each other",
                    "not intriguing or interesting or capture the essence of the", "Be strict on rule 3", "Between equals, take the one whose promise the cold open starts to keep"):
         assert needle in t, needle
     # nothing a rule says was shortened: the coordinator's draft was 7,398 bytes and the template only adds to it
@@ -97,9 +97,11 @@ def test_the_numbers_a_person_may_type_are_the_agents_limits():
 
 def test_third_owner_verdict_and_plain_tone_guidance_are_in_rendered_prompt(rendered):
     text, _ = rendered
-    assert "Did This Forbidden Banquet Almost Put Him on Trial?" in text
-    assert "A Sacred Feast or a Public Scandal?" in text
-    assert "A Prayer or a Shop Sign?" in text
+    assert "**Rejected: borrowed shock packed into a long line**" in text
+    assert '"A Wedding Feast or a Debt Paid?" (%d words)' % R.BEST_MAX_WORDS in text
+    assert "Never reuse their nouns or their sentence shape." in text
+    tpl_raw = TEMPLATE.read_text(encoding="utf-8")
+    assert "Eligius" not in tpl_raw and "Veronese" not in tpl_raw and "Shop Sign" not in tpl_raw   # examples are not one painting's (REVIEW-main C2)
     tpl = TEMPLATE.read_text(encoding="utf-8").lower()
     assert "arnolfini" not in tpl and "van eyck" not in tpl
     assert "BEST_MAX_WORDS" in R.template_values() and "BEST_MAX_WORDS_TEXT" in R.template_values()

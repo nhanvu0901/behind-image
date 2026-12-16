@@ -340,10 +340,10 @@ def test_the_json_example_of_the_template_is_a_valid_plan():
 def test_the_template_says_the_rules_the_brief_asks_for():
     t = TEMPLATE.read_text(encoding="utf-8")
     assert t.index("1. **Say what each line does.**") < t.index("2. **A line about something outside the painting wants a picture of the subject")
-    for must in ("born at Limoges", "Lyon was the centre of the silk trade", "at most 60 pictures from elsewhere", "Philip the Good portrait Rogier van der Weyden",
+    for must in ("born at Halden", "Veltmark was the centre of the wool trade", "at most 60 pictures from elsewhere", "portrait of Duke Aldric by Maren Voss",
                  "different in kind", "Never put the main painting's own title in a search", "a picture made in that period comes first", "`period: \"then\"`",
                  "reuses its subject’s picture when possible", "one picture per line is the usual number", "A map only when the line is about *where*",
-                 "the short name under which the thing is known", "moneylender and his wife", "royal gold cup", "codex behem"):
+                 "the short name under which the thing is known", "the wool weighers", "halden reliquary", "book of the veltmark guilds"):
         assert must.lower() in t.lower(), must
     assert "keep the ones that matter" not in t and "at most 30 pictures" not in t
     choose_t = (REPO / "skills" / "picks_auto" / "CHOOSE.template.md").read_text(encoding="utf-8")
