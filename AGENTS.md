@@ -4,6 +4,9 @@
 a web page. If you are changing this repository's code instead, read the developer documents: `docs/AGENT_API.md` (the HTTP API), `docs/OPS.md`
 (the typed operations), `docs/APP_GUIDE.md` (the six steps for the owner, in Vietnamese), `docs/WINDOWS.md` (the server) and `docs/design/`.
 
+**Taking over as the main agent?** Read `docs/HANDOVER.md` next: the owner's rules, a whole video from start to report, what to do when a run stops,
+how to judge a video, code workers, the deploy, and the current state.
+
 The app turns an art book into a long video about one painting. It runs on a server; you talk to it with one command, `bti`, which speaks the app's
 HTTP API and answers in plain text (or JSON with `--json`). The owner reads Vietnamese; the page and the labels the app returns are Vietnamese,
 the command's own words are English.
