@@ -14,7 +14,7 @@ import cv2, numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from .guard import check_pixels, unlimited
 
-W, H = 1920, 1080
+from .limits import CANVAS_W as W, CANVAS_H as H          # noqa: E402 - the one canvas size
 cv2.setNumThreads(int(os.environ.get("CV_THREADS", "4")))
 
 # ----------------------------------------------------------------------------- fonts

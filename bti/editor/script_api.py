@@ -93,18 +93,21 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                     "approval_reason": None, "approved_outline_rev": None, "chapter_diff": store.chapter_diff(None, o),
                     "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None, "versions": None}
         wps = wps_for(d)
-        issues = validate.validate_narration(n, o, wps=wps, brief=brief, project_dir=d, card=card_for(d, brief) if brief is not None else None)
+        stats = narration_stats(n, o, wps, painter=((brief or {}).get("painting") or {}).get("artist", ""))
+        issues = validate.validate_narration(n, o, wps=wps, brief=brief, project_dir=d, card=card_for(d, brief) if brief is not None else None,
+                                             stats=stats)
         issues = issues + versions_mod.stored_issues(d)
         rev = n.rev()
         na = store.narration_approval(n, o)
         written_for = n.source.get("outline_sha1") if isinstance(n.source, dict) else None
-        return {"narration": n.to_dict(), "rev": rev, "issues": issues, "stats": narration_stats(n, o, wps, painter=((brief or {}).get("painting") or {}).get("artist", "")),
+        outline_rev = o.rev() if o else None
+        return {"narration": n.to_dict(), "rev": rev, "issues": issues, "stats": stats,
                 "approved": na["approved"], "approval_reason": na["reason"],
-                "stale": bool(o is not None and written_for and written_for != o.rev()),
+                "stale": bool(o is not None and written_for and written_for != outline_rev),
                 "approved_outline_rev": n.approval.get("outline_sha1") if n.approval.get("approved") else None,
                 "chapter_diff": store.chapter_diff(n, o),
                 "sources_stale": sources_stale(d, o, n)["narration"],          # worker srcrefresh: written from the book text before the last sources.refresh
-                "last_paste": store.read_paste(d, "narration"), "outline_rev": o.rev() if o else None,
+                "last_paste": store.read_paste(d, "narration"), "outline_rev": outline_rev,
                 "versions": versions_mod.summary(d, rev)}
 
     def outline_payload(d: Path, o: store.Outline | None, brief: dict | None = None) -> dict:
@@ -454,8 +457,9 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
                            code="no_alt_narration")
         o, brief, wps = store.load_outline(d), brief_for(d), wps_for(d)
         rec = versions_mod.load_record(d) or {}
-        return {"narration": alt.to_dict(), "rev": alt.rev(), "stats": narration_stats(alt, o, wps, painter=((brief or {}).get("painting") or {}).get("artist", "")),
-                "issues": validate.validate_narration(alt, o, wps=wps, brief=brief, project_dir=d, card=card_for(d, brief)),
+        stats = narration_stats(alt, o, wps, painter=((brief or {}).get("painting") or {}).get("artist", ""))
+        return {"narration": alt.to_dict(), "rev": alt.rev(), "stats": stats,
+                "issues": validate.validate_narration(alt, o, wps=wps, brief=brief, project_dir=d, card=card_for(d, brief), stats=stats),
                 "written": {"first": "second", "second": "first"}.get(rec.get("picked")), "versions": versions_mod.summary(d), "judge": rec or None}
 
     @r.put("/projects/{pid}/narration")

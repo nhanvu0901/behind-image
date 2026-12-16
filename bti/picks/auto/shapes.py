@@ -19,7 +19,7 @@ The plan (`bti.picks.plan/1`):
      "lines": [{"beat": "b0001", "reason": "<one short sentence, Vietnamese>", "kinds": ["outside"],
                 "show": [{"type": "whole"},
                          {"type": "detail", "region": "HEAD"},
-                         {"type": "context", "search": "english words", "alt": ["other words"], "kind": "portrait", "entity": "Philip the Good",
+                         {"type": "context", "search": "english words", "alt": ["other words"], "kind": "portrait", "entity": "Duke Aldric of Halden",
                           "period": "then", "what": "<what it should show, Vietnamese>"},
                          {"type": "map", "places": ["Florence, Italy", "Rome, Italy"], "what": "..."},
                          {"type": "clip", "search": "english words", "what": "...", "seconds": 6}],
@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from bti.picks import doc as pdoc
+from bti.script.stats import WPS_DEFAULT
 
 PLAN_SCHEMA = "bti.picks.plan/1"
 CHOICE_SCHEMA = "bti.picks.choice/1"
@@ -66,11 +67,12 @@ MAX_REGIONS = 30                 # regions the plan may add to the main painting
 MAX_WANTS = 60                   # pictures a plan may ask for from elsewhere (context, map, clip): the choosing session looks at a sheet for each
                                  # (30 until 2026-11-20: a line about something outside the painting now always asks for its picture, see KINDS)
 MAX_ALT = 2                      # alternative search words of a context picture
-CLIPS_PER_CHAPTER = 1            # the owner's decision (2026-11-18)
+CLIPS_PER_CHAPTER = 1            # the owner's decision (2026-11-18); the old picks pipeline only. The visual pipeline counts clips per
+                                 # video instead (bti.visual.validate.CLIPS_PER_VIDEO)
 CLIP_SECONDS = (4.0, 10.0)
 DEFAULT_CLIP_SECONDS = 6.0
 FRAMING_SECONDS = 30.0           # the same framing is not held longer than about this much narration
-WORDS_PER_SECOND = 2.41          # the measured rate of the narrator's voice (docs/APP_GUIDE.md)
+WORDS_PER_SECOND = WPS_DEFAULT   # the measured rate of the narrator's voice (docs/APP_GUIDE.md), defined once in bti.script.stats
 BOX_TOLERANCE = 0.01             # a box this much outside the picture is clamped; further out is an error
 MIN_BOX_SIDE = 0.02              # a box thinner than 2% of the picture cannot show anything
 MAX_BOX_AREA = 0.9               # a box over 90% of the picture is the whole painting
@@ -445,7 +447,7 @@ def _item(it: Any, where: str, regions: dict, errors: list, notes: list, paintin
         if it.get("entity") is not None:
             entity = _text(it.get("entity"), 1 if subject_ids is not None and isinstance(it.get("entity"), str) and it["entity"] in subject_ids else 2, 120)
             if entity is None:
-                errors.append("%s: `entity` must be the name under which an encyclopedia knows the thing (\"Philip the Good\", \"Noyon Cathedral\"), 2 to 120 characters" % where)
+                errors.append("%s: `entity` must be the name under which an encyclopedia knows the thing (\"Duke Aldric of Halden\", \"Halden Abbey\"), 2 to 120 characters" % where)
         period = it.get("period", DEFAULT_PERIOD)
         if period not in PERIODS:
             errors.append("%s: `period` must be \"then\" (a picture made in the time the line speaks of) or \"now\" (a photograph of today is right), not %r" % (where, str(period)[:30]))
@@ -585,7 +587,7 @@ def kind_problems(kinds: list[str], show: list[dict], fallback: dict | None, whe
     elif maps:
         n = maps[0][0]
         out.append("%s.show[%d]: a map belongs only to a line about a journey or a tie between two or more places, and kinds says %s, not \"journey\". For a place that is "
-                   "merely mentioned (\"born at Limoges\", \"Lyon was the centre of the silk trade\") ask for a view of the place instead: %s with kinds \"outside\". If "
+                   "merely mentioned (\"born at Halden\", \"Veltmark was the centre of the wool trade\") ask for a view of the place instead: %s with kinds \"outside\". If "
                    "the line does move between places, put \"journey\" in kinds and give the map two or more `places` [map_without_journey]"
                    % (where, n, ", ".join(repr(k) for k in kinds), CONTEXT_ITEM % '"<place>"'))
     if "compare" in kinds:

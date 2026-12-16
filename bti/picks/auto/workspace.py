@@ -37,7 +37,7 @@ from pathlib import Path
 
 from bti.picks import doc as pdoc
 
-from . import images, shapes, tighten
+from . import images, search, shapes, tighten
 from .inputs import Inputs
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -46,7 +46,7 @@ IS_WINDOWS = os.name == "nt"
 PREFIX = "bti-picks-"
 HELPER_MODULE = "bti.picks.auto.helper"
 BOOKS_PER_SHEET = 12
-MAX_BOOK_PICTURES = 24
+MAX_BOOK_PICTURES = search.MAX_BOOK_PICTURES
 MAX_SHOWN = 8                  # candidates of one wanted picture the choosing session looks at
 CANDIDATE_KEYS = ("n", "title", "source", "author", "licence", "flag", "width", "height", "page_url", "media")
 CANDIDATE_MORE = ("page_title", "site", "snippet")        # only the candidates Wikipedia or the web found have them

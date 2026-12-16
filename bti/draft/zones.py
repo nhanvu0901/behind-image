@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 
 from bti.media import contentbox as CB          # panelbox: the painted area of a picture
+from bti.engine import limits as EL
 
 CARD_S = 2.8                     # a chapter card
 TITLE_CARD_S = 2.9               # the beat of a style that has no nominal length of its own (and the old title card)
@@ -34,7 +35,7 @@ OPENING_ID = "s0000"
 OPENING_TECHNIQUE = "CAM-01"
 OPENING_INTENT = "establish"
 OPENING_NOTE = "opening shot: the whole painting before the first word"
-DEFAULT_FIT_PCT = 95.5
+DEFAULT_FIT_PCT = EL.WHOLE_FIT_PCT          # one whole-painting fit, defined in the storyboard check
 EPS = 1e-6
 
 

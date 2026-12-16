@@ -190,6 +190,8 @@ def revision(doc: dict) -> str:
 
 
 def write_json_atomic(path: Path, data: Any, levels: int = 1) -> None:
+    """Atomic write (fsync, then replace). At most `levels` missing folders are made, never the project folder itself (ProjectGone).
+    The one copy: bti.editor.common imports it."""
     make_parent(path, levels)
     fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
     try:

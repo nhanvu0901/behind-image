@@ -400,7 +400,10 @@ def run_overview(run: dict, env: Env, ctx) -> None:
     tmpl = sessions.template_text("overview", env.skill_dir)
     ident = run["identity"]
     prompt = render(tmpl, {"TITLE": ident.get("title") or "", "PAINTER": ident.get("painter") or "", "YEAR": ident.get("year") or "",
-                           "MUSEUM": ident.get("museum") or "", "VERSIONS": "; ".join(gate.get("versions") or []) or "(none known)"})
+                           "MUSEUM": ident.get("museum") or "", "VERSIONS": "; ".join(gate.get("versions") or []) or "(none known)",
+                           # the sizes and section names WRITE gets (sessions.values), so the overview can take them from config (REVIEW-main B6)
+                           "MIN_WORDS": env.cfg.get("min_words", ""), "MAX_WORDS": env.cfg.get("max_words", ""), "MIN_PICTURE_WORDS": env.cfg.get("min_picture_words", ""),
+                           "SECTIONS": "\n".join(f"## {n}. {h}" for n, h in C.SECTIONS)})
     have = {p["url"] for p in _pages(run)}
     result = {"ok": False, "content": "", "sources": [], "new_addresses": [], "fetched": []}
     try:

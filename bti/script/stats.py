@@ -10,10 +10,11 @@ from .store import Narration, Outline
 
 WPS_DEFAULT = 2.41          # words per second, measured for this voice
 
-# style targets for the sentence profile (research: corpus median 17, p90 36, 23% over 25;
-# the spoken-text rule of the comic channel: mostly 8-22, never a fragment under 4). The longest sentence is not a target any more:
-# it is the limit above, and every sentence over it is a `long_sentence` warning of its line.
-STYLE_TARGETS = {"median": (12, 22), "max": MAX_SENTENCE_WORDS, "share_under_4_max": 0.05}
+# style targets for the sentence profile. They follow the writer's prompt (prompts/rules_voice.md, rule 4: "most sentences 8 to 18 words",
+# and LONG, THEN SHORT: about one sentence in ten is a short one of two to seven words), so the note the model reads back never pulls the
+# other way (until 2026-12-16 the median was 12-22 and 5% under 4, older research: corpus median 17, p90 36, 23% over 25). The longest
+# sentence is not a target: it is the limit above, and every sentence over it is a `long_sentence` warning of its line.
+STYLE_TARGETS = {"median": (8, 18), "max": MAX_SENTENCE_WORDS, "share_under_4_max": 0.10}
 
 _ABBREV = {"mr", "mrs", "ms", "dr", "st", "vs", "c", "no", "vol", "fig", "ca", "jr", "sr", "prof", "e.g", "i.e"}
 _SPLIT = re.compile(r"(?<=[.!?])[\"”’')\]]*\s+(?=[\"“‘'(\[]*[A-Z0-9])")

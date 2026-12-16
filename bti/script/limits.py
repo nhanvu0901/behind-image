@@ -1,4 +1,5 @@
-"""Shared narration targets and their validation tolerance."""
+"""Shared narration targets and their validation tolerance. One number, one place: the checks import these and the prompt builder
+(`bti.script.prompting`) offers each as a `{{NAME}}` placeholder, so a prompt that names the number can take it from here."""
 MAX_SENTENCE_WORDS = 25
 ANSWER_MAX_WORDS = 60
 CLOSING_MAX_WORDS = 80
@@ -17,3 +18,14 @@ WORDS_PER_THING = 8
 BUDGET_WINDOW = 0.20              # a chapter may run this share under or over its outline budget (owner 2026-12-03)
 OFF_LINE_MAX = 1 / 3              # owner 2026-12-04: "use 1/3"
 OFF_LINE_TOLERANCE = 0.10
+
+# the cold open (bti/script/cold_open.py imports these)
+COLD_OPEN_MIN_WORDS = 35
+COLD_OPEN_MAX_WORDS = 90
+FIRST_LINE_MAX_WORDS = 25         # the first sentence of the cold open
+COLD_OPEN_EARLY_WINDOW_WORDS = 72
+BRIDGE_MIN_WORDS = 6
+BRIDGE_MAX_WORDS = 14
+# where the turn chapter of a steps video starts, in percent of the narration's words
+TURN_MIN_PCT = 45
+TURN_MAX_PCT = 65

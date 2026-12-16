@@ -38,7 +38,7 @@ SMALL_MIN_TOTAL_S = 60.0    # a share of the running time means nothing for a cl
 HI_MARGIN = 0.05            # a lit spot whose centre is nearer the edge of the frame than this share of the frame is "at the edge"
 HI_MIN_LUMA = 32.0          # mean luma (16 black .. 235 white) of the frame under a highlight, below which the screen is "almost black"
 HI_LOST = 0.75              # ... and the highlight is to blame: the frame keeps less than this share of the brightness it had without it
-EARLY_S = 30.0              # no base explanatory component (map, time axis, tree, two-state picture) before this second
+EARLY_S = L.EARLY_S          # no base explanatory component before this second (defined in bti.engine.limits)
 TEXT_MISSING_SHARE = 0.25   # a long on-screen sentence may have this share of words the narration does not say
 SAMPLE_S = 0.25             # camera sampling step for the share of small frames
 GRID_W, GRID_H = 48, 27     # the frame is sampled on this grid to estimate its brightness
@@ -862,7 +862,7 @@ MIN_ITEMS = {"MAP-01": ("places", 2), "TIME-01": ("items", 3), "KEY-01": ("label
 # --- boxcam: one frame rule for a region of the main painting, and the two framing checks
 FRAME_FILL = 0.62                       # a region fills this share of the frame's width or height (whichever is reached first)
 SHARP_ZOOM = 2.0                        # never zoom a normal picture past 2.0 screen px per source px
-WHOLE_FIT_PCT = 95.5                    # whole-painting fit share when no style/identity override is given
+WHOLE_FIT_PCT = L.WHOLE_FIT_PCT          # whole-painting fit share (defined in bti.engine.limits)
 MATTE_HEADROOM = 1.04                   # a frame kept in the matte band (a small picture whose tight fit would pass the sharp limit) keeps this much room: a drift of up to 4 % that follows it (the channel-name beat's 3 % in the identity, the hold push) stays in the band
 REGION_IN_TOL_PX = 1.0                  # source-px tolerance so contentbox.fit_frame 0.01 px rounding never false-fires on edge regions
 ARRIVE_MIN_S = 2.0                      # a named region stays wholly inside the frame for at least 2.0 s ...

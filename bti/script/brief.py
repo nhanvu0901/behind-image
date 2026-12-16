@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from .kinds import setting as kind_setting
+from .stats import WPS_DEFAULT
 from .store import DocumentCorrupt, now_iso, read_object, read_text_strict, script_dir, write_json_atomic
 from .. import textfold
 
@@ -34,7 +35,7 @@ RESTORED_NOTE = ("restored and reviewed rendering of a machine-translated book: 
 CARE_NOTE = ("NO FULLY TRUSTED SOURCE: none of the sources given below is a normal source (they are restored or low trust), so every "
              "fact of this painting needs care. Call a fact \"established\" only when it is a plain description of what the picture "
              "shows; any other fact is \"likely\" at most, and the narration states it cautiously as a possibility, not as an established fact.")
-DEFAULT_WPS = 2.41
+DEFAULT_WPS = WPS_DEFAULT                 # one measured speed of the voice: bti.script.stats
 PARA_ID_RE = re.compile(r"\b([A-Z]{3})-(\d{2,3})\b")
 _TAGGED = re.compile(r"^\[(meta|caption|credit|note|page-type|continues)\]", re.I)
 

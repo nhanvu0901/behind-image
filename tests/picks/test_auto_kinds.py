@@ -173,7 +173,7 @@ def test_a_map_on_a_line_that_is_not_a_journey_is_refused_and_the_sentence_says_
     for kinds in (["outside"], ["detail"], ["whole"]):
         rep = check([(kinds, [CTX, {"type": "map", "places": ["Limoges, France", "Noyon, France"], "what": "Hai nơi"}], {"fallback": WHOLE})])
         e = errors_of(rep)
-        assert "map_without_journey" in codes(rep) and "lines[0] (b0001).show[1]" in e and "born at Limoges" in e and '"kind": "<place>"' in e and '"journey"' in e
+        assert "map_without_journey" in codes(rep) and "lines[0] (b0001).show[1]" in e and "born at Halden" in e and '"kind": "<place>"' in e and '"journey"' in e
 
 
 def test_a_journey_needs_a_map_with_two_or_more_places():

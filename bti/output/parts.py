@@ -109,11 +109,7 @@ def write_sources(f, folder: Path) -> dict:
     return {"rev": sha(json.dumps(f.meta.get("sources"), sort_keys=True, ensure_ascii=False), *shas), "files": files}
 
 
-def sha_of(path: Path) -> str | None:
-    try:
-        return hashlib.sha1(Path(path).read_bytes()).hexdigest()
-    except OSError:
-        return None
+sha_of = fsutil.sha_of
 
 
 # ------------------------------------------------------------------------------------------------ 2_script

@@ -13,15 +13,16 @@ import re
 
 from .stats import count_words, sentences
 from .store import Beat, NChapter, Narration, Outline
+from . import limits as L
 from . import sourcenames
 from .. import textfold
 
-MIN_WORDS = 35
-MAX_WORDS = 90
-MAX_FIRST_LINE_WORDS = 25
-EARLY_WINDOW_WORDS = 72
-BRIDGE_MIN_WORDS = 6
-BRIDGE_MAX_WORDS = 14
+MIN_WORDS = L.COLD_OPEN_MIN_WORDS              # the numbers live in bti/script/limits.py
+MAX_WORDS = L.COLD_OPEN_MAX_WORDS
+MAX_FIRST_LINE_WORDS = L.FIRST_LINE_MAX_WORDS
+EARLY_WINDOW_WORDS = L.COLD_OPEN_EARLY_WINDOW_WORDS
+BRIDGE_MIN_WORDS = L.BRIDGE_MIN_WORDS
+BRIDGE_MAX_WORDS = L.BRIDGE_MAX_WORDS
 
 _STOP_WORDS = frozenset({
     "the", "a", "an", "of", "in", "on", "at", "to", "by", "for", "and", "or", "with", "from", "into",

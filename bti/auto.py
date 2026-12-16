@@ -21,11 +21,10 @@ from __future__ import annotations
 
 import re
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
-from bti.fsio import atomic_replace
+from bti.fsio import quarantine
 from bti.script import store as sstore
 
 SCHEMA = "bti.auto/1"                      # HTTP response
@@ -164,12 +163,7 @@ def view(project_dir: Path | str) -> dict:
 
 
 # --------------------------------------------------------------------------------------------------------------------- change
-def _quarantine(path: Path) -> None:
-    """Move an unreadable auto.json aside (auto.json.corrupt-<time>) so that a new choice never silently overwrites it."""
-    try:
-        atomic_replace(path, path.with_name("%s.corrupt-%d" % (path.name, int(time.time()))))
-    except OSError:
-        pass
+_quarantine = quarantine   # moves an unreadable auto.json aside (bti.fsio.quarantine)
 
 
 def _bool_map(name: str, value: Any, allowed: tuple[str, ...]) -> list[dict]:
