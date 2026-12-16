@@ -7,6 +7,7 @@ Lifted from build_v2.py `painting_shot` / `still_shot` and vfx.Cam / compose_mat
 from __future__ import annotations
 
 from ..base import BaseRenderer, View
+from ..limits import MAX_DETAIL_ZOOM
 from ..registry import technique
 from ..vfx import Cam, compose_matte
 
@@ -21,7 +22,7 @@ def camera_keys(shot: dict, ctx, name="camera"):
         return None
     out = []
     for k in keys:
-        out.append((ctx.t(k["at"], shot), float(k["cx"]), float(k["cy"]), float(k["zoom"]), k.get("ease", "linear")))
+        out.append((ctx.t(k["at"], shot), float(k["cx"]), float(k["cy"]), min(float(k["zoom"]), MAX_DETAIL_ZOOM), k.get("ease", "linear")))
     return out
 
 

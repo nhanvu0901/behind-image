@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from ..base import OverlayRenderer, hex_to_bgr
+from ..limits import MAX_DETAIL_ZOOM
 from ..registry import technique
 from ..vfx import appear, put, ramp, ring, spotlight, text_layer
 
@@ -153,7 +154,8 @@ class TeaserCutout(OverlayRenderer):
         x0, y0, x1, y1 = self.p["box"]
         size = int(round(min(x1 - x0, y1 - y0) * (0.72 + 0.28 * progress)))
         disc_r = size / 2
-        image, source_alpha, _ = view.img.view(x, y, 0.80 * disc_r / radius, size, size)
+        zoom = min(0.80 * disc_r / radius, MAX_DETAIL_ZOOM)
+        image, source_alpha, _ = view.img.view(x, y, zoom, size, size)
         axis = np.arange(size, dtype=np.float32) + 0.5 - disc_r
         distance = np.hypot(axis[:, None], axis[None, :])
         edge = np.clip((disc_r - distance) / 3, 0, 1)[..., None]

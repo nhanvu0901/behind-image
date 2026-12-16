@@ -290,7 +290,7 @@ class _Ctx:
             for k in raw:
                 if not (isinstance(k, dict) and isinstance(k.get("at"), dict) and _num(k.get("cx")) and _num(k.get("cy")) and _num(k.get("zoom")) and k["zoom"] > 0):
                     return None
-                out.append((self.tm.resolve(k["at"], span[0], span[1]), float(k["cx"]), float(k["cy"]), float(k["zoom"]), k.get("ease") or "linear"))
+                out.append((self.tm.resolve(k["at"], span[0], span[1]), float(k["cx"]), float(k["cy"]), min(float(k["zoom"]), L.MAX_DETAIL_ZOOM), k.get("ease") or "linear"))
         except Exception:       # noqa: BLE001 - an unresolvable anchor is the structural checks' business
             return None
         return out if all(b[0] > a[0] for a, b in zip(out, out[1:])) else None

@@ -22,6 +22,7 @@ import numpy as np
 
 from .. import helpers as H
 from ..base import BaseRenderer, hex_to_bgr
+from ..limits import MAX_DETAIL_ZOOM
 from ..registry import technique
 from ..vfx import Layer, backdrop, blend, ease, ramp, text_layer
 from . import _t4_common as C
@@ -43,7 +44,7 @@ def _label_style(ctx):
 def _crop(ctx, key, focus, zoom, bw, bh):
     """float32 BGR crop (bh x bw) of asset `key` centred on `focus` (source px) at `zoom`."""
     cx, cy = C.focus_xy(ctx, focus, key)
-    return ctx.image(key).view(cx, cy, float(zoom), bw, bh)[0].astype(np.float32)
+    return ctx.image(key).view(cx, cy, min(float(zoom), MAX_DETAIL_ZOOM), bw, bh)[0].astype(np.float32)
 
 
 def _box(p, name):
@@ -306,7 +307,7 @@ class ExplodedFigure(_T4Base):
             def build(src=src, zoom=zoom):
                 c = C.parse_point(src) if "," in src else src
                 cx, cy = C.focus_xy(ctx, c, pkey)
-                return ctx.image(pkey).view(cx, cy, zoom, tw, tw)[0].astype(np.float32)
+                return ctx.image(pkey).view(cx, cy, min(zoom, MAX_DETAIL_ZOOM), tw, tw)[0].astype(np.float32)
             try:
                 piece = ctx.cached(("t4dia04pc", psig, src, zoom, tw), build)
             except KeyError:

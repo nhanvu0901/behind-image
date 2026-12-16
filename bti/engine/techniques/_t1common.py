@@ -9,6 +9,7 @@ import numpy as np
 
 from .. import vfx
 from ..helpers import cover_zoom, gray
+from ..limits import MAX_DETAIL_ZOOM
 from ..vfx import Cam, compose_matte
 from .camera import camera_keys
 
@@ -53,6 +54,7 @@ def panel(ctx, key, cam, t, w, h, matte=False, pct=0.94):
     else:
         cx, cy = img.w / 2, img.h / 2
         z = pct * min(w / img.w, h / img.h) if matte else cover_zoom(img.w, img.h, w, h)
+    z = min(z, MAX_DETAIL_ZOOM)
     if matte:
         return compose_matte(img, cx, cy, z, w, h)
     return img.view(cx, cy, z, w, h)[0].astype(np.float32)
@@ -73,7 +75,7 @@ def aligned_view(ctx, key_from, key_to, cam, t, w, h):
     if cam is None:
         return panel(ctx, key_to, None, t, w, h)
     cx, cy, z = aligned_cam(ctx, cam.at(t), key_from, key_to)
-    return ctx.image(key_to).view(cx, cy, z, w, h)[0].astype(np.float32)
+    return ctx.image(key_to).view(cx, cy, min(z, MAX_DETAIL_ZOOM), w, h)[0].astype(np.float32)
 
 
 def caption(ctx, text, sub, cx, cy, size=30, tracking=2, subsize=26):
