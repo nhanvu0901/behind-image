@@ -290,7 +290,7 @@ Expect `UPDATE DONE` and `200`. Run it from the main checkout on `main` with no 
   the chandelier is out of the frame (Arnolfini `s_m039`), the two scale pans are out of the frame (St. Eligius `s_m053`), three like views of the shawl.
 - **Next, in order:**
   1. **As Fable:** add the `heads` list to the PLAN and REPAIR templates of `skills/visual_plan/`, on that branch. The checks there now require it, and the templates do
-     not ask for it yet. The proof used heads marked by hand. Proposed wording is in `REPORT.md` (rounds 1 and 3).
+     not ask for it yet. The proof used heads marked by hand. The brief is `~/Desktop/prompt/3.md`: follow it.
   2. Run one real visual plan and see that the model declares the heads by itself.
   3. Merge, test, ask for the deploy.
   4. Make the pictures of `eligius-v3` again (keep narration and voice), then of `fortune-teller-v2` (needs the owner's go), then Tintoretto's St Mark from nothing.
