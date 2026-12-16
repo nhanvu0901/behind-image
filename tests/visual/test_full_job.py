@@ -8,7 +8,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'picks'))
 from auto_helpers import make_auto_project
 
 
-@pytest.mark.parametrize("repair,map_view,stale,region,cancel,wrong_path,cleanup", [(False, False, False, False, False, False, False), (True, False, False, False, False, False, False), (False, True, False, False, False, False, False), (False, False, True, False, False, False, False), (False, False, False, True, False, False, False), (False, False, False, True, False, True, False), (False, False, False, False, True, False, False), (False, False, False, False, False, False, True)])
+@pytest.mark.parametrize("repair,map_view,stale,region,cancel,wrong_path,cleanup", [
+    (False, False, False, None, False, False, False),
+    (True, False, False, None, False, False, False),
+    (False, True, False, None, False, False, False),
+    (False, False, True, None, False, False, False),
+    (False, False, False, 'tight', False, False, False),
+    (False, False, False, 'tight', False, True, False),
+    (False, False, False, 'drop', False, False, False),
+    (False, False, False, None, True, False, False),
+    (False, False, False, None, False, False, True),
+])
 def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatch, repair, map_view, stale, region, cancel, wrong_path, cleanup):
     from bti.picks import context, doc
     from bti.picks.auto import session
@@ -44,6 +54,13 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
             if cancel:
                 manager.cancel(manager.active(pdir.name, kind='picks')['id'])
                 return SimpleNamespace(status='cancelled', steps=1, turns=1, repairs=0, elapsed=0)
+            if region == 'drop' and context_data['mode'] in ('choose', 'tighten'):
+                if context_data['mode'] == 'choose':
+                    (ws / 'out/choice.json').write_text('{}')
+                rows = [{'name': 'HEAD', 'action': 'drop', 'reason': 'Không thấy trọn đầu trong ảnh cắt.'}]
+                (ws / 'out/tighten.json').write_text(json.dumps({'regions': rows}))
+                assert check(1) is None
+                return SimpleNamespace(status='ok', steps=1, turns=1, repairs=0, elapsed=0)
             if context_data['mode'] == 'choose':
                 (ws / 'out/choice.json').write_text('{}')
                 data = json.loads((ws / 'tighten/inputs/regions.json').read_text(encoding='utf-8'))['regions'][0]
@@ -66,7 +83,7 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
                 (ws / 'out/regions.json').write_text(json.dumps({'Head': {'name': 'Head', 'box': [.1,.1,.4,.5], 'description': 'a human face'}}))
             if map_view:
                 moments[1]['show'] = {'map': {'places': ['Bruges, Belgium', 'Antwerp, Belgium']}, 'else': {'whole': True}}
-            visual = {'schema': 'bti.visual/1', 'made_from': context_data['made_from'], 'cast': [], 'heads': ['HEAD'] if region else [], 'wanted': [], 'moments': moments}
+            visual = {'schema': 'bti.visual/1', 'made_from': context_data['made_from'], 'cast': [], 'heads': ['head'] if region else [], 'wanted': [], 'moments': moments}
             if repair:
                 broken = json.loads(json.dumps(visual))
                 broken['moments'][0].update(w1=1, about='missing')
@@ -103,8 +120,16 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
         assert 'OBSOLETE' not in doc.load(pdir)['assets']['A']['regions']
         assert any(any(op.get('op') == 'remove_region' and op.get('region') == 'OBSOLETE' for op in row['ops']) for row in ChangeLog(pdir).records('picks'))
     if region:
-        assert doc.load(pdir)['assets']['A']['regions']['HEAD']['tight'] is True
+        head = doc.load(pdir)['assets']['A']['regions']['HEAD']
+        assert head.get('tight', False) == (region == 'tight')
+        assert store.load(pdir)['heads'] == ['HEAD']
         assert store.load(pdir)['moments'][1]['show'] == {'region': 'HEAD'}
+        if region == 'drop':
+            from bti.picks.auto.shapes import box_to_region
+            main = doc.load(pdir)['assets']['A']
+            rough = box_to_region([.1, .1, .4, .5], main['width'], main['height'])
+            assert {k: head[k] for k in rough} == rough
+            assert 'Không siết được vùng đầu HEAD; giữ khung thô.' in result['log_tail']
     if map_view:
         assert store.load(pdir)['moments'][1]['show']['map']['picture'] in doc.load(pdir)['assets']
         assert doc.load(pdir)['beats'][beats[1]['id']]['items'][0]['role'] == 'map'

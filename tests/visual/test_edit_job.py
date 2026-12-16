@@ -218,6 +218,12 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
                             'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Toàn cảnh.'})
     visual = {'schema': 'bti.visual/1', 'made_from': {'narration': 'n', 'timing': 't'},
               'cast': [], 'wanted': [], 'moments': moments}
+    if outside_issue is None:
+        picks = doc.load(pdir)
+        picks['assets']['A']['regions']['FIRST_HEAD'] = {'x': 125, 'y': 150, 'rx': 22, 'ry': 30, 'label': 'First head'}
+        with doc.Held(pdir):
+            doc.save(pdir, picks)
+        visual['heads'] = ['FIRST_HEAD']
     if outside_issue:
         picks = doc.load(pdir)
         picks['assets']['A']['regions']['HEAD'] = {'x': 550, 'y': 280, 'rx': 30, 'ry': 35, 'label': 'Head'}
@@ -235,6 +241,7 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
     class Agent:
         def run(self, ws, *, check, **kwargs):
             edited = json.loads((ws / 'inputs/visual.json').read_text(encoding='utf-8'))
+            edited.pop('heads', None)
             edited['moments'][1]['show'] = {'region': 'harrowing'}
             (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
             assert check(1)
@@ -242,7 +249,11 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
             main = doc.load(pdir)['assets']['A']
             width, height = main['width'], main['height']
             box = [520 / width, 245 / height, 580 / width, 315 / height]
-            region_file.write_text(json.dumps({'Harrowing': {'box': box, 'description': 'Harrowing roundel'}}), encoding='utf-8')
+            regions = {'Harrowing': {'box': box, 'description': 'Harrowing roundel'}}
+            if outside_issue is None:
+                regions['second_head'] = {'box': [.2, .2, .25, .3], 'what': 'second head'}
+                regions['heads'] = ['second_head']
+            region_file.write_text(json.dumps(regions), encoding='utf-8')
             (ws / 'out/cannot_fix.json').write_text('{"items": []}', encoding='utf-8')
             if outside_issue == 'introduced':
                 edited['cast'].append({'id': 'sitter', 'kind': 'person', 'name': 'Sitter', 'also': [],
@@ -266,6 +277,9 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
     picks = doc.load(pdir)
     assert picks['assets'][picks['main_asset']]['regions']['HARROWING']['label'] == 'Harrowing roundel'
     saved = store.load(pdir)
+    if outside_issue is None:
+        assert saved['heads'] == ['FIRST_HEAD', 'SECOND_HEAD']
+        assert set(saved['heads']) <= picks['assets']['A']['regions'].keys()
     assert saved['moments'][1]['show'] == {'region': 'HARROWING'}
     assert saved['moments'][0] == moments[0]
     assert (pdir / 'storyboard.json').is_file()

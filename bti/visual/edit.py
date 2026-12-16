@@ -340,7 +340,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
 
     invoke(ws, edit_check, 'Agent đang sửa kịch bản hình')
     cannot_fix, cannot_fix_note = read_cannot_fix_report(ws)
-    visual, planned_regions, _ = check.read_plan_answer(ws, inp.picks)
+    visual, planned_regions, _ = check.read_plan_answer(ws, inp.picks, before=before)
     old_ids = {w['id'] for w in before['wanted']}
     fresh = [w for w in visual['wanted'] if w['id'] not in old_ids]
     if any(w.get('status') != 'open' or w.get('picture') is not None for w in fresh):
