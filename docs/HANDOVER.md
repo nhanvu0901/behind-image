@@ -279,20 +279,17 @@ Expect `UPDATE DONE` and `200`. Run it from the main checkout on `main` with no 
 - When the owner is brief ("yes", "1", "do it"), say in one line how you understood it before a step that is hard to undo.
 - When you stop, say what runs, what waits for the owner, and the next step.
 
-## 12. State on 2026-12-15, 23:00
+## 12. State on 2026-12-16
 
-- The server runs `22c8a37`; the commits after it on `main` change documents only.
+- `main` is the only branch, on the Mac, on GitHub and on the server. The server runs `3481dff`; later commits on `main` change documents only.
 - **Last video:** `eligius-v3` (St. Eligius, Petrus Christus), exported, 8:37, NOT good enough: heads cut, a ring blown up to a blur, the old crop used as a borrowed picture,
   a close of 40 s on the whole painting. See the last entry of the video record.
-- **Fix ready, not merged:** branch `fix/eligius-views` (`1e6e37f`), worktree `.worktrees/eligviews`, tasks and reports in its `.scratch/task/`
-  (`TASK.md`, `TASK2.md`, `TASK3.md`, `REPORT.md`). Approved by the owner. Round 1 zoomed into cloth to avoid heads, round 2 widened too much, round 3 was
-  looked at by the main agent on all three projects and accepted: no head cut, the named thing large, near-whole views 8 / 7 / 18. Small faults left: the left arm of
-  the chandelier is out of the frame (Arnolfini `s_m039`), the two scale pans are out of the frame (St. Eligius `s_m053`), three like views of the shawl.
+- **Fixed and deployed, not yet tried with a real model run:** whole heads, no blurred blow-ups, the painting never its own borrowed picture, the close on the subject, and the
+  plan declares every head (`heads`, brief 3). Tasks, reports and sheets: `.scratch/eligius-views/`, `.scratch/heads-list/` on the Mac.
 - **Next, in order:**
-  1. **As Fable:** add the `heads` list to the PLAN and REPAIR templates of `skills/visual_plan/`, on that branch. The checks there now require it, and the templates do
-     not ask for it yet. The proof used heads marked by hand. The brief is `~/Desktop/prompt/3.md`: follow it.
-  2. Run one real visual plan and see that the model declares the heads by itself.
-  3. Merge, test, ask for the deploy.
+  1. Wait for the owner's go: on 2026-12-16 they said "no render video".
+  2. Then plan the pictures of `eligius-v3` again and check that `heads` in its `visual.json` lists all three people, hat and veil inside each box. If one is missing, report it; do not add it by hand.
+  3. Section H of `~/Desktop/prompt/3.md` has the details.
   4. Make the pictures of `eligius-v3` again (keep narration and voice), then of `fortune-teller-v2` (needs the owner's go), then Tintoretto's St Mark from nothing.
 - **Open questions to the owner:** should a run stop when the main painting is `whole_unverified` (recommended: yes)? Titles for St. Eligius, Arnolfini v7 and The Fortune Teller v2?
   Should the narration judge be `sollow` for all projects? Two paintings at once on the server?
