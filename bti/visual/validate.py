@@ -734,10 +734,16 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         try:
             head_findings = []
             framing_findings = []
+            near_whole_findings = []
             geometric = predict_painting_visits(doc, timing, picks, style or style_id, facts,
-                                                head_findings=head_findings, framing_findings=framing_findings)
+                                                head_findings=head_findings, framing_findings=framing_findings,
+                                                near_whole_findings=near_whole_findings)
+            for mid, region in dict.fromkeys(near_whole_findings):
+                fix = "Choose a smaller region that serves the narration."
+                issue("V9", mid, f"{mid}: region {region} produces a near-whole painting view. {fix}",
+                      code="region_view_near_whole", level="review", args={"region": region}, fix=fix)
             for mid, region in framing_findings:
-                fix = "Fit the whole named region in the frame and widen as needed to keep heads whole."
+                fix = "Keep enough of the named region visible to recognize the subject and keep heads whole."
                 issue("V9", mid, f"{mid}: the proposed camera crops the region {region}. {fix}",
                       code="region_out_of_frame", args={"region": region}, fix=fix)
             for mid, names in head_findings:

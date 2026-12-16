@@ -540,9 +540,15 @@ def _metric_head_cut_views(c: VC._Ctx, main: str | None, visual: dict | None = N
             ids = (trace or {}).get(c.sid(i), [shot.get("moment") or c.sid(i).removeprefix("s_")])
             selected = [moments[mid] for mid in ids if mid in moments]
             names = [image.get("region"), *((m.get("show") or {}).get("region") for m in selected)]
-            required = heads.intersection(
-                box for m in selected for box in required_subject_heads(
-                    cast.get(m.get("about")), asset, m.get("show") or {}, cast=cast.values()))
+            required = set()
+            for moment in selected:
+                member = cast.get(moment.get("about"))
+                show = moment.get("show") or {}
+                # The composer can replace a context view with a readable
+                # detail of a thing, where the context's heads are optional.
+                if member and member.get("kind") == "thing" and image.get("region"):
+                    show = {"region": image["region"]}
+                required.update(heads.intersection(required_subject_heads(member, asset, show, cast=cast.values())))
             cuts = settled_head_cuts(c.keys_of(i, span), *span, asset, names, painting, required=required)
             if cuts:
                 items.append({"shot": c.sid(i), "time": round(min(cuts.values()), 2), "heads": sorted(cuts)})
@@ -550,14 +556,19 @@ def _metric_head_cut_views(c: VC._Ctx, main: str | None, visual: dict | None = N
             "hint": "Nới khung để thấy trọn những đầu người thuộc vùng đang chiếu."}
 
 
-def _metric_region_framing(c: VC._Ctx, main: str | None, visual: dict | None) -> dict:
+def _metric_region_framing(c: VC._Ctx, main: str | None, visual: dict | None, *, trace=None) -> dict:
     from bti.compose.detail import PAINTING_CAMERAS
-    from bti.visual.views import REGION_FIT_TOLERANCE, region_bounds, region_fit, region_view_fits
+    from bti.visual.views import framing_region, region_bounds, region_view_fits, region_zoom_limit, required_subject_heads
 
     asset = c.assets.get(main) or {}
     items = []
-    modern = "heads" in (visual or {}) or asset.get("heads") is not None
+    visual = visual or {}
+    if "heads" in visual:
+        asset = {**asset, "heads": visual["heads"]}
+    modern = asset.get("heads") is not None
     if modern and asset.get("width") and asset.get("height"):
+        cast = {row["id"]: row for row in (visual.get("cast") or []) if isinstance(row, dict) and "id" in row}
+        moments = {row["id"]: row for row in (visual.get("moments") or []) if isinstance(row, dict) and "id" in row}
         painting = CB.box_of(asset, c.project_dir) or (0, 0, asset["width"], asset["height"])
         for i, shot in enumerate(c.shots):
             span = c.spans[i]
@@ -568,12 +579,18 @@ def _metric_region_framing(c: VC._Ctx, main: str | None, visual: dict | None) ->
             keys = c.keys_of(i, span)
             if not keys:
                 continue
+            ids = (trace or {}).get(c.sid(i), [shot.get("moment")])
+            selected = [moments[mid] for mid in ids if mid in moments]
             for name, box in region_bounds(asset, [image.get("region")], painting).items():
-                if (not region_view_fits(box, keys[-1][1:4])
-                        or any(key[3] > region_fit(box) * (1 + REGION_FIT_TOLERANCE) for key in keys)):
+                heads = {head for moment in selected or [{}]
+                         for head in required_subject_heads(cast.get(moment.get("about")), asset, {"region": name},
+                                                            cast=cast.values())}
+                target, share = framing_region(name, box, asset, painting, heads)
+                if (not region_view_fits(target, keys[-1][1:4], share)
+                        or any(key[3] > region_zoom_limit(target, share) for key in keys)):
                     items.append({"shot": c.sid(i), "time": round(span[0], 2), "region": name})
     return {"key": "region_framing", "value": len(items), "target": 0, "ok": not items if modern else None, "items": items,
-            "hint": "Giữ trọn vùng đang nói tới. Nới khung nếu cần để thấy đủ cả vùng và đầu người."}
+            "hint": "Giữ đủ vùng đang nói tới để nhận ra chủ thể và tránh cắt đầu người."}
 
 
 def _camera_motion_metrics(c: VC._Ctx, main: str | None) -> list[dict]:

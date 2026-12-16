@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from bti.compose import detail
@@ -86,32 +87,60 @@ def test_plan_and_repair_checks_require_a_head_inventory_and_refuse_full_close(t
 
 
 
-def test_region_reframe_shifts_first_then_fits_the_whole_subject_on_matte():
-    from bti.visual.views import cuts_in_pose, region_bounds, region_fit, region_view_fits
+def test_scored_view_can_crop_a_thing_to_leave_a_head_outside():
+    from bti.draft.camera import strict_inside_or_matte
+    from bti.visual.views import cuts_in_pose, framing_region, region_bounds, region_view_fits
+
+    painting = (0, 0, 1920, 1800)
+    asset = {"width": 1920, "height": 1800, "heads": ["CAP"], "regions": {
+        "CAP": region(700, 420, 160, 220),
+        "COAT": region(880, 1000, 260, 470),
+    }}
+    box = region_bounds(asset, ["COAT"], painting)["COAT"]
+    target = framing_region("COAT", box, asset, painting, [])
+    start = strict_inside_or_matte(880, 1000, 1, painting)
+    assert cuts_in_pose(start, asset, ["COAT"], painting)
+    pose = detail.reframe_region(start, asset, painting, [target], [], [])
+    assert region_view_fits(box, pose, target[1])
+    assert not region_view_fits(box, pose)
+    assert not cuts_in_pose(pose, asset, ["COAT"], painting)
+    assert pose[1] - 540 / pose[2] >= 640  # the cap is above the top edge
+    assert not near_whole(painted_frame(pose, painting), painting)
+
+
+def test_scored_figure_keeps_head_and_body_while_trimming_the_hem():
+    from bti.visual.views import framing_region, region_bounds, region_view_fits
+
+    painting = (0, 0, 1920, 2200)
+    asset = {"width": 1920, "height": 2200, "heads": ["HAT"], "regions": {
+        "HAT": region(800, 390, 100, 140),
+        "WORKER_FIGURE": region(840, 1140, 360, 900),
+    }}
+    bounds = region_bounds(asset, asset["regions"], painting)
+    box, head = bounds["WORKER_FIGURE"], bounds["HAT"]
+    torso, share = framing_region("WORKER_FIGURE", box, asset, painting, [head])
+    pose = detail.reframe_region((960, 1140, 1), asset, painting, [(torso, share)], [], [head])
+    assert region_view_fits(head, pose)
+    assert region_view_fits(torso, pose)
+    assert torso[3] - head[3] >= head[3] - head[1]
+    assert not region_view_fits(box, pose)
+    assert not near_whole(painted_frame(pose, painting), painting)
+
+
+def test_large_thing_retains_its_full_region_even_on_matte():
+    from bti.visual.views import framing_region, region_bounds, region_view_fits
 
     painting = (0, 0, 1920, 2200)
     asset = {"width": 1920, "height": 2200, "heads": ["CAP"], "regions": {
-        "CAP": region(960, 570, 130, 190),
-        "SMALL": region(1230, 1230, 112, 160),
-        "TALL": region(1160, 1190, 410, 660),
+        "CAP": region(960, 390, 160, 210),
+        "CANOPY": region(1520, 913, 380, 890),
     }}
-    for name, start, expect_shift in (
-        ("SMALL", (960, 1200, 1), True),
-        ("TALL", (960, 1190, 1), False),
-    ):
-        focus = region_bounds(asset, [name], painting)[name]
-        assert cuts_in_pose(start, asset, [name], painting)
-        pose = detail.reframe_region(start, asset, painting, [name], [focus], [], [])
-        assert region_view_fits(focus, pose)
-        assert not cuts_in_pose(pose, asset, [name], painting)
-        if expect_shift:
-            assert pose[2] == start[2]
-        else:
-            head = region_bounds(asset, ["CAP"], painting)["CAP"]
-            assert region_view_fits(head, pose)
-            assert pose[2] < region_fit(focus)
-            assert pose[2] > 1.2 * region_fit(painting)
-            assert pose[0] == 960  # the matte is symmetric on a portrait painting
+    box = region_bounds(asset, ["CANOPY"], painting)["CANOPY"]
+    target = framing_region("CANOPY", box, asset, painting, [])
+    pose = detail.reframe_region((960, 960, 1), asset, painting, [target], [], [])
+    assert region_view_fits(box, pose)
+    assert pose[0] == 960
+    assert near_whole(painted_frame(pose, painting), painting)
 
 
 def test_figure_requires_its_annotated_head_even_without_a_person_about():
@@ -144,14 +173,18 @@ def test_small_prop_can_tighten_within_its_fit_if_widening_would_show_the_whole(
     start = strict_inside_or_matte(1835, 690, 1.3, painting)
     assert cuts_in_pose(start, asset, ["CLASP"], painting)
     focus = region_bounds(asset, ["CLASP"], painting)["CLASP"]
-    pose = detail.reframe_region(start, asset, painting, ["CLASP"], [focus], [], [])
+    pose = detail.reframe_region(start, asset, painting, [(focus, 1.0)], [], [])
     assert start[2] < pose[2] <= region_fit(focus)
     assert region_view_fits(focus, pose)
     assert not cuts_in_pose(pose, asset, ["CLASP"], painting)
     assert not near_whole(painted_frame(pose, painting), painting)
 
 
-def test_plan_and_repair_report_a_camera_cropping_the_planned_region(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("camera", "code", "level"), [
+    ((1400, 1400, 2), "region_out_of_frame", "error"),
+    ((960, 1100, .47), "region_view_near_whole", "review"),
+])
+def test_plan_and_repair_review_the_composed_region(tmp_path, monkeypatch, camera, code, level):
     import json
 
     import bti.compose as composition
@@ -169,20 +202,21 @@ def test_plan_and_repair_report_a_camera_cropping_the_planned_region(tmp_path, m
         row["show"] = {"region": "SUBJECT"}
     original_compose = composition.compose
 
-    def crop_region(*args, **kwargs):
+    def frame_region(*args, **kwargs):
         board, notes = original_compose(*args, **kwargs)
         shot = next(s for s in board["shots"] if s.get("moment") == target["id"])
-        shot["params"]["camera"] = [{"at": {"rel": 0}, "cx": 1400, "cy": 1400, "zoom": 2, "ease": "linear"}]
+        cx, cy, zoom = camera
+        shot["params"]["camera"] = [{"at": {"rel": 0}, "cx": cx, "cy": cy, "zoom": zoom, "ease": "linear"}]
         shot["slots"]["image"]["region"] = "COUNTER"
         return board, notes
 
-    monkeypatch.setattr(composition, "compose", crop_region)
+    monkeypatch.setattr(composition, "compose", frame_region)
     for folder in ("inputs", "out"):
         (tmp_path / folder).mkdir()
     for file, content in (("inputs/picks.json", picks), ("inputs/timing.json", timing),
                           ("inputs/context.json", {"require_heads": True}), ("out/visual.json", visual),
                           ("out/regions.json", {"heads": []})):
         (tmp_path / file).write_text(json.dumps(content))
-    assert "region_out_of_frame" in {row.get("code") for row in check.run_check(tmp_path)["issues"]}
+    assert (code, level) in {(row.get("code"), row.get("level", "error")) for row in check.run_check(tmp_path)["issues"]}
     _, _, issues = repair.evaluate(tmp_path, visual, timing, picks, facts=None, sources="")
-    assert "region_out_of_frame" in {row.get("code") for row in issues}
+    assert (code, level) in {(row.get("code"), row.get("level", "error")) for row in issues}

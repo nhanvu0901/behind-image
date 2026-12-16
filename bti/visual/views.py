@@ -72,10 +72,13 @@ def required_subject_heads(member, asset, show, *, cast=()):
 
     regions = asset.get("regions") or {}
     name = show.get("region")
-    figure = isinstance(name, str) and "figure" in name.lower().split("_")
+    figure = _is_figure_region(name, asset)
+    bounds = _box(regions, name)
+    width, height = asset.get("width"), asset.get("height")
+    includes_setting = bounds and width and height and near_whole(bounds, (0, 0, width, height))
     people = [person for person in cast if person.get("kind") == "person"
               and name and {"region": name} in person.get("shown_by", [])
-              and (figure or not member or member.get("kind") in ("person", "work", "idea"))]
+              and (figure or not includes_setting)]
     if member and member.get("kind") == "person" and member not in people:
         people.append(member)
     required = []
@@ -87,14 +90,16 @@ def required_subject_heads(member, asset, show, *, cast=()):
             required.extend(primary or by_region.get(name, ()))
         else:
             required.extend(heads_in_region(primary, _box(regions, name)))
-    # Plans can name a figure without introducing its person in the cast.
-    # A clothing or prop region does not inherit this requirement.
-    if figure and not required:
+    # A named group can hold more heads than its cast member’s usual portrait.
+    if figure:
         required.extend(heads_of(name, regions, asset))
     return list(dict.fromkeys(required))
 
 
-REGION_FIT_TOLERANCE = 0.02  # At most a 2% trim at the limiting frame edge.
+REGION_FIT_TOLERANCE = 0.02  # Allow rounding near the limiting frame edge.
+THING_VISIBLE_SHARE = 0.75
+FIGURE_HEIGHT_SHARE = 0.60
+LARGE_THING_SPAN = 0.75
 
 
 def region_bounds(asset, names, painting):
@@ -118,11 +123,56 @@ def region_fit(box):
     return min(CANVAS_W / (box[2] - box[0]), CANVAS_H / (box[3] - box[1]))
 
 
-def region_view_fits(box, pose):
+def _is_figure_region(name, asset):
+    if not isinstance(name, str):
+        return False
+    words = set(name.lower().split("_"))
+    return bool(words & {"figure", "figures"} or
+                words & {"group", "couple"} and heads_of(name, asset.get("regions") or {}, asset))
+
+
+def framing_region(name, box, asset, painting, heads):
+    """The protected part of a region and the minimum visible share of that part."""
+    left, top, right, bottom = box
+    if heads:
+        from bti.draft.camera import heads_in_region
+
+        own = heads_in_region(heads, box)
+        if own and max(h[3] for h in own) < top + .85 * (bottom - top):
+            # Keep a length of body below the chin. Required heads are
+            # fitted separately when they extend above this box.
+            body = max(h[3] + (h[3] - h[1]) for h in own)
+            bottom = min(bottom, max(body, top + FIGURE_HEIGHT_SHARE * (bottom - top)))
+            return (left, top, right, bottom), 1.0
+        return box, 1.0
+    if name in annotated_heads(asset) or max((right - left) / (painting[2] - painting[0]),
+                                            (bottom - top) / (painting[3] - painting[1])) >= LARGE_THING_SPAN:
+        return box, 1.0
+    return box, THING_VISIBLE_SHARE
+
+
+def visible_area(box, frame):
+    return (max(0, min(box[2], frame[2]) - max(box[0], frame[0]))
+            * max(0, min(box[3], frame[3]) - max(box[1], frame[1])))
+
+
+def visible_share(box, frame):
+    return visible_area(box, frame) / ((box[2] - box[0]) * (box[3] - box[1]))
+
+
+def region_zoom_limit(box, share):
+    return region_fit(box) * (1 + REGION_FIT_TOLERANCE) / share
+
+
+def region_view_fits(box, pose, share=1.0):
+    from bti.engine.camera_motion import frame_rect
     from bti.engine.viewchecks import box_inside_frame
 
-    return (pose[2] <= region_fit(box) * (1 + REGION_FIT_TOLERANCE)
-            and box_inside_frame(box, *pose, tol=1)[0])
+    if pose[2] > region_zoom_limit(box, share):
+        return False
+    if share == 1:
+        return box_inside_frame(box, *pose, tol=1)[0]
+    return visible_share(box, frame_rect(pose)) >= share - 1e-5
 
 
 def annotated_heads(asset) -> dict[str, tuple]:
@@ -489,7 +539,7 @@ def painting_visits(frames):
     return [whole, *details]
 
 
-def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=None, framing_findings=None):
+def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=None, framing_findings=None, near_whole_findings=None):
     """Run the composer's own framing in memory before writing a storyboard."""
     from pathlib import Path
 
@@ -521,6 +571,24 @@ def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=N
         for row in _metric_head_cut_views(ctx, main, doc, trace=trace)["items"]:
             head_findings.append((row["shot"].removeprefix("s_"), row["heads"]))
     if framing_findings is not None and "heads" in doc:
-        for row in _metric_region_framing(ctx, main, doc)["items"]:
+        for row in _metric_region_framing(ctx, main, doc, trace=trace)["items"]:
             framing_findings.append((row["shot"].removeprefix("s_"), row["region"]))
+    if near_whole_findings is not None:
+        from bti.visual.helpers import resolve_want, visible_pair_parts
+
+        planned_wants = {want["id"]: want for want in wants}
+        moments = {moment["id"]: moment for moment in doc["moments"]}
+        for i, shot in enumerate(ctx.shots):
+            span = ctx.spans[i]
+            image = shot.get("slots", {}).get("image") or {}
+            if not span or image.get("asset") != main:
+                continue
+            keys = ctx.keys_of(i, span)
+            if not keys or not near_whole(painted_frame(keys[-1][1:4], paint), paint):
+                continue
+            for mid in trace.get(ctx.sid(i), []):
+                show = moments.get(mid, {}).get("show", {})
+                parts = ([visible for _, visible in visible_pair_parts(show["pair"], planned_wants)]
+                         if "pair" in show else [resolve_want(show, planned_wants)])
+                near_whole_findings.extend((mid, part["region"]) for part in parts if "region" in part)
     return painting_visits(painting_frames(ctx, main, paint, timing, preview, trace))
