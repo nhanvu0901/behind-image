@@ -1189,6 +1189,7 @@ export const SCORECARD_LABELS = {
 Object.assign(SCORECARD_LABELS.metric, {
   camera_turn_backs: 'Cảnh máy quay đổi hướng',
   head_cut_views: 'Góc nhìn cắt đầu người',
+  region_framing: 'Góc nhìn cắt vùng chủ thể',
   camera_repeated_views: 'Góc nhìn liên tiếp gần giống nhau',
 });
 // end worker opus-camera
