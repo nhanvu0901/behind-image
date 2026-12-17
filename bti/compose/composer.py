@@ -461,9 +461,24 @@ def _fit_picture_above_strips(params, asset, strips, bundle, part_box=None):
                  "zoom": round(cap, 5)}
         final = {**keys[-1], "cx": round(cx, 2), "cy": round(cy + (H - strip_top) / 2 / z_end, 2),
                  "zoom": round(z_end, 5)}
-        # Move the centre before enlarging: the target stays above the strip
-        # throughout both the pan and the zoom, including near the bottom edge.
-        keys[:] = [first, {**final, "at": {"rel": 0.5}, "zoom": first["zoom"]}, final]
+        # Keep the borrowed picture's linear ease and the engine's log-space zoom.
+        # At each intermediate key, interpolate the screen position with the
+        # change in scale, then convert back to the camera's pixel coordinates.
+        # This approximates a straight screen path for the part without sliding
+        # the whole picture across the matte before the zoom begins.
+        start_zoom, end_zoom = first["zoom"], final["zoom"]
+        middle = []
+        for rel in (0.25, 0.5, 0.75):
+            zoom = round(start_zoom * (end_zoom / start_zoom) ** rel, 5)
+            progress = (zoom - start_zoom) / (end_zoom - start_zoom) if end_zoom != start_zoom else rel
+            middle.append({
+                **first, "at": {"rel": rel}, "zoom": zoom,
+                "cx": round(((1 - progress) * first["cx"] * start_zoom
+                             + progress * final["cx"] * end_zoom) / zoom, 2),
+                "cy": round(((1 - progress) * first["cy"] * start_zoom
+                             + progress * final["cy"] * end_zoom) / zoom, 2),
+            })
+        keys[:] = [first, *middle, final]
         return
     # The picture keeps its gentle push: it ends at the largest zoom that fits (at most the planned one) and starts
     # below it by the planned push (else PICTURE_PUSH), every key centred in the space above the strip.
