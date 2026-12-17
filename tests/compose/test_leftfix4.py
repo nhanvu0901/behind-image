@@ -96,10 +96,10 @@ def test_picture_stays_named_even_when_the_whole_segment_is_short(arnolfini):
 
 
 @pytest.mark.parametrize('named_by', ['about', 'shown_by'])
-def test_spoken_subject_strip_names_a_joined_borrowed_view(arnolfini, named_by):
+def test_record_caption_names_a_joined_borrowed_view(arnolfini, named_by):
     visual, _ = arnolfini
-    visual["cast"].append({"id": "display_bed", "kind": "work", "name": "The Annunciation",
-                           "sub": "The angel visits Mary", "strip": True,
+    visual["cast"].append({"id": "display_bed", "kind": "work", "name": "Recorded work",
+                           "sub": "Description", "strip": True,
                            "shown_by": [{"picture": ROGIER}] if named_by == 'shown_by' else []})
     shots, _ = compose_moments(arnolfini, {"id": "m60", "show": {"picture": ROGIER},
                                           "about": "display_bed" if named_by == 'about' else None,
@@ -108,9 +108,10 @@ def test_spoken_subject_strip_names_a_joined_borrowed_view(arnolfini, named_by):
     assert set(shots) == {"m60"}
     shot = shots["m60"]
     (intro,) = [ov for ov in shot["overlays"] if ov["technique"] in ("X-ANN-01", "X-ANN-02")]
-    assert intro["technique"] == "X-ANN-01"
-    assert intro["params"]["text"] == "The Annunciation"
-    assert intro["params"]["sub"] == "The angel visits Mary"
+    assert intro["technique"] == "X-ANN-02"
+    assert intro["params"]["title"] == ANNUNCIATION
+    assert intro["params"]["artist_year"] == ""
+    assert intro["start"] == shot["start"]
     assert intro["start"]["t"] + intro["dur"] == 10.0
 
 
