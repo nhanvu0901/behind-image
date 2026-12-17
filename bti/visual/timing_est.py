@@ -5,11 +5,16 @@ from bti.voice.plan import make_plan
 from bti.voice.timingfile import build_timing
 
 
-def estimate_timing(pdir):
+def voice_plan(pdir, provider=None):
     cfg = load_voice_config()
-    provider = cfg["provider"]
+    provider = provider or cfg["provider"]
     worker = voice_worker(load_server_config()) if provider == "chatterbox" else None
-    plan = make_plan(pdir, cfg=cfg, provider=provider, worker=worker)
+    return make_plan(pdir, cfg=cfg, provider=provider, worker=worker)
+
+
+def estimate_timing(pdir):
+    plan = voice_plan(pdir)
+    cfg = plan.cfg
     durations = [planner.estimate_audio_seconds(len(c.spoken), cfg) / plan.settings["tempo"]
                  for c in plan.chunks]
     layout = assemble.layout(durations, [c.gap for c in plan.chunks], plan.cfg["silence"]["tail"])

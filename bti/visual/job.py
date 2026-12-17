@@ -168,7 +168,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
     from bti.visual import check, checkpoint, projection, repair, store, workspace
     from bti.script.store import read_object
     from bti.voice.files import read_manifest
-    from bti.visual.timing_est import estimate_timing
+    from bti.visual.timing_est import estimate_timing, voice_plan
 
     pdir = Path(pdir)
     inp = inputs.load(pdir, redo=True, need_targets=False)
@@ -179,8 +179,15 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
     def current_manifest():
         manifest = read_manifest(pdir) or {}
         sig = (manifest.get('assembled') or {}).get('sig')
-        return bool(sig and (manifest.get('timing') or {}).get('sig') == sig
-                    and manifest.get('narration_rev') == inp.narration_rev)
+        if not (sig and (manifest.get('timing') or {}).get('sig') == sig
+                and manifest.get('narration_rev') == inp.narration_rev):
+            return False
+        saved_plan = manifest.get('plan')
+        if saved_plan:
+            # Timing also becomes stale when the owner's voice settings or
+            # pronunciation change without editing the narration.
+            return voice_plan(pdir, saved_plan.get('provider')).assemble_sig == sig
+        return True
 
     using_estimated_timing = voice_active is not None
     if using_estimated_timing:

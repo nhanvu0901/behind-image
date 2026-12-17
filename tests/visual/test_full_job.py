@@ -1012,3 +1012,24 @@ def test_guard_allows_only_voice_outputs_while_voice_job_is_active(tmp_path, mon
     guard.before()
     timing.write_bytes(b"changed timing")
     assert guard.after() == ["changed timing.json"]
+
+
+def test_visual_plan_refuses_old_timing_when_voice_settings_changed(tmp_path):
+    from bti.longjob import LongJobManager
+    from bti.picks.auto.inputs import AutoError
+    from bti.visual import job
+    from bti.visual.timing_est import estimate_timing, voice_plan
+    from bti.voice import files
+
+    root = tmp_path / "projects"
+    root.mkdir()
+    pdir = make_auto_project(root)
+    plan = voice_plan(pdir)
+    files.write_timing(pdir, estimate_timing(pdir))
+    files.update_manifest(pdir, lambda manifest: manifest.update(
+        narration_rev=plan.narration.rev(), assembled={"sig": plan.assemble_sig},
+        timing={"sig": plan.assemble_sig}, plan={"provider": plan.provider}))
+    files.write_settings(pdir, {"tempo": 1.0})
+    with pytest.raises(AutoError) as exc:
+        job.start(pdir.name, pdir, manager=LongJobManager(projects_root=root))
+    assert exc.value.code == "timing_missing"
