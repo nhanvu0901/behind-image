@@ -2635,7 +2635,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             strips = []
             title, by = picture_caption(key, caption_records, captions)
             record = caption_records.get(key, {})
-            if title and not by and not caption_parts(picture_caption_value(record))[1] and not caption_parts(captions.get(key))[1]:
+            if title and not by:
                 for item in all_shot_members:
                     subject = cast.get(item.get("about"), {})
                     if subject.get("kind") not in ("person", "place"):

@@ -98,14 +98,15 @@ def test_clip_gets_caption_and_cast_credit():
     assert any(n['what'] == "intro subject not drawn: the picture's caption names it" for n in notes)
 
 
-def test_empty_override_does_not_replace_existing_record_credit_with_cast():
+def test_empty_override_uses_cast_credit_even_with_existing_record_credit():
     visual, timing, picks = case()
     picks['assets']['B']['caption_by'] = 'Studio, 1600'
     visual['captions'] = {'B': {'title': 'Recorded work', 'by': ''}}
     sb, notes = compose(visual, timing, picks, 'gae')
     caption, = next(s for s in sb['shots'] if s['id'] == 's_m1')['overlays']
-    assert caption['params']['artist_year'] == ''
-    assert not any(n['what'] == 'caption second line taken from the cast' for n in notes)
+    assert caption['params']['title'] == 'Recorded work'
+    assert caption['params']['artist_year'] == 'merchant banker'
+    assert any(n['what'] == 'caption second line taken from the cast' for n in notes)
 
 
 @pytest.mark.parametrize('kind', ['person', 'work'])
