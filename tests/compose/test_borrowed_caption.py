@@ -144,3 +144,64 @@ def test_saved_legacy_intro_compose_action_accepts_new_caption_rule(tmp_path, mo
     saved = json.loads((tmp_path / 'storyboard.json').read_text())
     shot = next(s for s in saved['shots'] if s['id'] == 's_m1')
     assert [o['technique'] for o in shot['overlays']] == ['X-ANN-02']
+
+
+@pytest.mark.parametrize('kind,box,framed,insufficient', [
+    ('work', (.65, .6, .95, .95), True, False),
+    ('object', (.65, .6, .95, .95), True, False),
+    ('document', (.65, .6, .95, .95), True, False),
+    ('place', (.65, .6, .95, .95), True, False),
+    ('portrait', (.65, .6, .95, .95), False, False),
+    ('work', (0, 0, .9, .9), False, False),
+    ('work', (.5, .5, .501, .501), False, True),
+])
+def test_wanted_part_camera_starts_whole_and_settles_above_caption(kind, box, framed, insufficient):
+    from bti.compose.composer import _strip_box
+    from bti.engine import registry
+    from bti.engine.viewchecks import camera_at
+    from bti.picks.auto.shapes import box_to_region
+
+    visual, timing, picks = case('place', mode='want')
+    visual['moments'][1]['say'] = []
+    want = visual['wanted'][0]
+    want.update(kind=kind, must_show='the relevant part')
+    asset = picks['assets']['B']
+    asset.update(width=4000, height=3000)
+    name = 'WANTPART_TEST'
+    asset['regions'] = {name: box_to_region(box, 4000, 3000)}
+    baseline, _ = compose(visual, timing, picks, 'gae')
+    original = next(s for s in baseline['shots'] if s['id'] == 's_m1')
+
+    want['part_region'] = name
+    storyboard, notes = compose(visual, timing, picks, 'gae')
+    shot = next(s for s in storyboard['shots'] if s['id'] == 's_m1')
+    assert shot['start'] == original['start']
+    caption, = shot['overlays']
+    assert caption['start'] == shot['start']
+    assert caption['dur'] == original['overlays'][0]['dur']
+    assert caption['params']['title'] == original['overlays'][0]['params']['title']
+    assert any(n.get('reason') == 'detail_insufficient_pixels' for n in notes) == insufficient
+    if not framed:
+        assert shot == original
+        return
+    assert shot['slots']['image']['region'] == name
+    assert any(n['rule'] == 'C3' and 'framed region' in n['what'] for n in notes)
+    first, last = shot['params']['camera'][0], shot['params']['camera'][-1]
+    assert last['zoom'] > first['zoom'] * 1.06
+    top = _strip_box(caption, registry.load_bundle('gae'))[1]
+    def projected(bounds, camera):
+        x0, y0, x1, y1 = bounds
+        return (960 + (x0 - camera['cx']) * camera['zoom'],
+                540 + (y0 - camera['cy']) * camera['zoom'],
+                960 + (x1 - camera['cx']) * camera['zoom'],
+                540 + (y1 - camera['cy']) * camera['zoom'])
+    whole = projected((0, 0, 4000, 3000), first)
+    assert 0 <= whole[0] < whole[2] <= 1920
+    assert 0 <= whole[1] < whole[3] <= top
+    bounds = tuple(v * dim for v, dim in zip(box, (4000, 3000, 4000, 3000)))
+    keys = [(k['at']['rel'], k['cx'], k['cy'], k['zoom'], k['ease']) for k in shot['params']['camera']]
+    for i in range(21):
+        cx, cy, zoom = camera_at(keys, i / 20)
+        part = projected(bounds, {'cx': cx, 'cy': cy, 'zoom': zoom})
+        assert 0 <= part[0] < part[2] <= 1920
+        assert 0 <= part[1] < part[3] <= top
