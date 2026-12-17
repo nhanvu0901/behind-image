@@ -14,7 +14,9 @@ def test_instructions_cover_varied_art_and_fit_the_budget():
     # It also includes the broader clip rule and how a clip is named (brief 9, 2026-12-14).
     # It also includes the limit on a borrowed picture that comes back (brief 1, 2026-12-15).
     # It also includes views counted as seen, the still-view limit, must_show and the chooser's sentences (2026-12-15).
-    assert len((plan + ' ' + choose).split()) <= 3927
+    # It also includes one label for a borrowed picture (caption always, no name card there, a portrait's own title and
+    # painter, the cast's second line under a person or place, no doubt word on screen, a work's year, a photographer is not a maker) (2026-12-17).
+    assert len((plan + ' ' + choose).split()) <= 4112
     assert all(word in plan.lower() for word in ('portrait', 'landscape', 'religious', 'still life'))
     assert 'arnolfini' not in plan.lower()
     assert not re.search(r'\b(?:MAP|LAY|DOC|KEY|NUM|HI|AN|X-ANN)-\d', plan + choose)
