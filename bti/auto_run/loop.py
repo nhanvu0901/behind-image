@@ -238,7 +238,8 @@ class Run:
         acts = [a for a in st.get("next_actions") or [] if isinstance(a, dict) and isinstance(a.get("id"), str)]
         auto = st.get("auto") if isinstance(st.get("auto"), dict) else {}
         target = self.until or "export"
-        visual = (st.get("pipeline") or {}).get("value") == "visual"
+        pipeline = (st.get("pipeline") or {}).get("value")
+        visual = pipeline == "visual"
         target_done = (steps.get(target) or {}).get("state") == "done"
         title = None
         if (st.get("title") or {}).get("state") in ("none", "stale"):
@@ -257,6 +258,8 @@ class Run:
         if not self.children and target_done and not post_score and (not title_ready or target == "artwork"):
             return reasons.make("until_reached" if self.until and self.until != "export" else "exported", pid=self.pid, step=target), None
         if auto.get("enabled") is not True:
+            if self.children:
+                return None, None  # Finish the work in hand when the owner switches automatic running off.
             return reasons.make("auto_turned_off", pid=self.pid, step=st.get("current")), None
         busy = [j for j in st.get("jobs") or [] if isinstance(j, dict) and j.get("kind") not in ("auto", "preview") and j.get("state") in ACTIVE and j.get("id") not in self.children]
         if busy:
@@ -266,7 +269,7 @@ class Run:
         if self.children:
             active = {c["action"]["id"] for c in self.children.values()}
             compatible = ()
-            if active == {"voice.generate"}:
+            if active == {"voice.generate"} and pipeline != "legacy":
                 compatible = (TITLE_ACTION, "picks.main_auto", "visual.plan")
                 if target in ("artwork", "script", "voice"):
                     compatible = (TITLE_ACTION,)
@@ -302,7 +305,7 @@ class Run:
         a = todo[0]
         # The title normally sorts before voice. Start the machine job first
         # so the title and visual work can use its synthesis time.
-        if a["id"] == TITLE_ACTION and target not in ("artwork", "script", "voice"):
+        if a["id"] == TITLE_ACTION and pipeline != "legacy" and target not in ("artwork", "script", "voice"):
             voice = next((x for x in todo if x["id"] == "voice.generate"), None)
             if voice is not None and self._allowed(voice, auto) is None:
                 a = voice
@@ -553,16 +556,20 @@ class Run:
 
     # ---------------------------------------------------------------------------------------------------------------------- the job
     def _poll_children(self) -> None:
-        for c in list(self.children.values()):
-            self._poll_child(c)
+        replies = [(c, self.call("GET", c["path"])) for c in self.children.values()]
+        # Record completed siblings before a failed required child cancels the
+        # jobs that are still in hand.
+        replies.sort(key=lambda pair: not (pair[1].ok and isinstance(pair[1].data, dict)
+                                           and pair[1].data.get("state") == "done"))
+        for c, rep in replies:
+            self._poll_child(c, rep)
             if self.result is not None:
                 break
         self._child_meta()
 
-    def _poll_child(self, c: dict) -> None:
+    def _poll_child(self, c: dict, rep: Reply) -> None:
         a, rec = c["action"], c["rec"]
         base = {"pid": self.pid, "action": a["id"], "action_label": a.get("label"), "step": a.get("step")}
-        rep = self.call("GET", c["path"])
         if not rep.ok or not isinstance(rep.data, dict):
             self.log.update_step(rec, ok=False, job_state="unknown", code=self._error(rep)["code"], seconds=round(self.clock() - c["t0"], 2))
             self.children.pop(c["id"], None)

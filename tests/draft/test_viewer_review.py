@@ -175,6 +175,7 @@ def test_review_honours_cancellation_before_model(tmp_path):
 def test_auto_run_does_not_skip_unavailable_review():
     from bti.auto_run.loop import Run
     run = object.__new__(Run)
+    run.children = {}
     run.until = None
     run._nothing_to_do = lambda st, acts: {"reason": "nothing_to_do", "action": acts[0]["id"]}
     state = {"steps": [], "auto": {"enabled": True}, "jobs": [], "next_actions": [

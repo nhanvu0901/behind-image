@@ -877,6 +877,7 @@ def test_state_agent_slot_allows_only_review_music_pair():
     from bti.editor.state_api import Ctx
 
     c = SimpleNamespace(picks_agent_running=False, jobs=[{"kind": "draft", "meta": {"action": "review"}}])
+    c.busy = lambda family: Ctx.busy(c, family)
     assert not Ctx.agent_busy(c, "music")
     assert Ctx.agent_busy(c, "title") and Ctx.agent_busy(c, "draft") and Ctx.agent_busy(c, "picks")
     c.jobs = [{"kind": "title", "meta": {"action": "music"}}]

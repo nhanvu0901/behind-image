@@ -449,9 +449,11 @@ class Ctx:
     def agent_busy(self, family: str) -> bool:
         """join2: may the agent's work of `family` (`draft` or `picks`) not start now? A job of the same family runs, or an agent job of the other
         family does: a prompt-box turn or a draft (kind `draft`) and the agent's choice of pictures (kind `picks`) run one at a time per project."""
+        if family not in ("music", "review"):
+            return self.busy(family) or self.busy("draft") or self.picks_agent_running or self.busy("title") or self.busy("thumbnail_prompt")
         from bti.longjob.manager import parallel_agent_jobs
-        action = family if family in ("music", "review") else None
-        family = {"music": "title", "review": "draft"}.get(family, family)
+        action = family
+        family = "title" if action == "music" else "draft"
         return self.picks_agent_running or any(
             FAMILY.get(j["kind"]) in (family, "draft", "title", "thumbnail_prompt")
             and not parallel_agent_jobs(family, {"action": action}, j["kind"], j.get("meta") or {})
