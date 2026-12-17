@@ -416,3 +416,65 @@ def test_borrowed_picture_returns_counts_consecutive_shots_once(tmp_path):
     item, = metric["items"]
     assert item["asset"] == "photo" and item["count"] == 3
     assert item["shots"] == ["s0", "s3", "s5"] and item["times"] == [0, 12, 20]
+
+
+def test_small_painting_exempts_opening_identity_and_magnifier(tmp_path):
+    from bti.engine.registry import load_bundle
+    from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID
+    from bti.scorecard.metrics import _ctx_for, _metric_small_painting
+    from bti.scorecard.render import _fmt_value
+
+    def shot(sid, start, technique="CAM-01", zoom=0.675, asset="main"):
+        return {
+            "id": sid, "start": {"t": start}, "technique": technique,
+            "slots": {"image": {"asset": asset}},
+            "params": {"camera": [
+                {"at": {"rel": 0}, "cx": 300, "cy": 800, "zoom": zoom},
+                {"at": {"rel": 1}, "cx": 300, "cy": 800, "zoom": zoom},
+            ]},
+        }
+
+    magnifier = shot("detail", 19, LOCATOR_MAGNIFIER_ID)
+    magnifier["params"] = {"at": "detail", "reading": ""}
+    sb = {
+        "assets": {"main": {"width": 600, "height": 1600}},
+        "end": {"t": 30},
+        "shots": [
+            shot("s0000", 0),
+            shot("cold", 2),
+            shot("bridge", 8),
+            shot("program_c02_title", 10, "ID-BRAND-04"),
+            shot("body", 13),
+            shot("chapter_card", 17, "ID-MARK-01"),
+            magnifier,
+            shot("large", 22, zoom=3.2),
+        ],
+    }
+    timing = {
+        "duration": 30, "words": [{"w": "Opening", "s": 2.35}],
+        "chapters": [
+            {"role": "cold_open", "start": 0, "end": 8, "lead": {"kind": "plain"}},
+            {"role": "ground", "start": 8, "end": 30, "lead": {"kind": "title", "start": 8, "end": 13}},
+        ],
+    }
+    ctx = _ctx_for(tmp_path, sb, timing, load_bundle("gae"))
+    metric = _metric_small_painting(ctx, "main", load_targets("gae"))
+    assert metric["seconds"] == 4
+    assert metric["value"] == 0.1333
+    assert metric["target"] == 0.06
+    assert metric["ok"] is False
+    assert metric["items"] == [{"shot": "body", "time": 13, "seconds": 4, "min_cover": 0.211}]
+    assert metric["excluded_seconds"] == 18
+    assert metric["excluded"] == [
+        {"shot": "s0000", "time": 0, "seconds": 2, "reason": "opening"},
+        {"shot": "cold", "time": 2, "seconds": 6, "reason": "opening"},
+        {"shot": "bridge", "time": 8, "seconds": 2, "reason": "opening"},
+        {"shot": "program_c02_title", "time": 10, "seconds": 3, "reason": "opening"},
+        {"shot": "chapter_card", "time": 17, "seconds": 2, "reason": "identity"},
+        {"shot": "detail", "time": 19, "seconds": 3, "reason": "magnifier"},
+    ]
+    assert "Miễn tính 18" in _fmt_value(metric)
+    # A saved legacy storyboard can still show the title without chapter roles.
+    timing["chapters"] = []
+    ctx = _ctx_for(tmp_path, sb, timing, load_bundle("gae"))
+    assert _metric_small_painting(ctx, "main", load_targets("gae")) == metric

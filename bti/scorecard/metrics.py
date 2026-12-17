@@ -187,37 +187,88 @@ def _default_zoom_for(c: VC._Ctx, i: int) -> float:
     return min(1920.0 / w, 1080.0 / h)
 
 
+def _opening_end(c: VC._Ctx) -> float:
+    """The opening hold and cold open, through the channel's title shot."""
+    from bti.draft import zones
+    from bti.identity import read as read_identity
+    from bti.identity.config import LEGACY_TITLE, PREFIX
+
+    chapters = c.tm.chapters
+    opening = zones.opening_span(chapters, c.tm.words) or {}
+    end = opening.get("dur", 0.0)
+    for chapter in chapters:
+        if chapter.get("role") == "cold_open" and _num(chapter.get("end")):
+            end = max(end, chapter["end"])
+
+    cfg = read_identity(c.bundle.style)
+    for shot, span in zip(c.shots, c.spans):
+        technique = shot.get("technique")
+        if span and isinstance(technique, str) and (technique in LEGACY_TITLE or technique.startswith(PREFIX["brand"])
+                     or (cfg is not None and cfg.is_family(technique, "brand"))):
+            return max(end, span[1])
+
+    # Saved timing can still identify the opening when the title card is absent.
+    for chapter in chapters:
+        lead = chapter.get("lead") or {}
+        if lead.get("kind") == "title" and _num(lead.get("end")):
+            return max(end, lead["end"])
+    return end
+
+
 def _metric_small_painting(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
+    from bti.draft import zones
+    from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID
+
     cover_thr = float(tgt["small_painting_cover_threshold"])
     max_share = float(tgt["small_painting_max_share"])
     size = c.size(main) if main else None
     items: list[dict] = []
-    secs = 0.0
-    if size is not None and c.total > 0:
+    excluded: list[dict] = []
+    secs = excluded_secs = 0.0
+    opening_end = _opening_end(c)
+    if main and c.total > 0:
         for i, sp in enumerate(c.spans):
-            if sp is None or not c.has_camera(i) or c.primary(i) != main:
+            if sp is None or c.primary(i) != main:
                 continue
-            keys = c.keys_of(i, sp)
-            if keys is None:
-                continue
+            shot = c.shots[i]
             d = sp[1] - sp[0]
-            n = max(2, min(240, int(math.ceil(d / SAMPLE_S))))
+            magnifier = shot.get("technique") == LOCATOR_MAGNIFIER_ID
             small = 0.0
             low = 1.0
-            for j in range(n):
-                cov = VC.coverage(*VC.camera_at(keys, sp[0] + (j + 0.5) * d / n), size[0], size[1])
-                low = min(low, cov)
-                if cov < cover_thr:
-                    small += d / n
-            if small > 0:
+            if magnifier:
+                # The locator intentionally holds a small whole painting throughout,
+                # alongside the enlarged detail. The layout has no camera keys.
+                small = d
+            else:
+                if size is None or not c.has_camera(i):
+                    continue
+                keys = c.keys_of(i, sp)
+                if keys is None:
+                    continue
+                n = max(2, min(240, int(math.ceil(d / SAMPLE_S))))
+                for j in range(n):
+                    cov = VC.coverage(*VC.camera_at(keys, sp[0] + (j + 0.5) * d / n), size[0], size[1])
+                    low = min(low, cov)
+                    if cov < cover_thr:
+                        small += d / n
+            if small <= 0:
+                continue
+
+            reason = None
+            if zones.is_opening(shot) or sp[0] < opening_end - 1e-6:
+                reason = "opening"
+            elif c.sid(i).startswith("program_") or VC.is_program_shot(shot, c.specs[i], c.bundle.style):
+                reason = "identity"
+            elif magnifier:
+                reason = "magnifier"
+            item = {"shot": c.sid(i), "time": round(sp[0], 2), "seconds": round(small, 2)}
+            if reason:
+                excluded_secs += small
+                excluded.append({**item, "reason": reason})
+            else:
                 secs += small
                 if small >= 0.5:
-                    items.append({
-                        "shot": c.sid(i),
-                        "time": round(sp[0], 2),
-                        "seconds": round(small, 2),
-                        "min_cover": round(low, 3),
-                    })
+                    items.append({**item, "min_cover": round(low, 3)})
     share = (secs / c.total) if c.total > 0 else 0.0
     return {
         "key": "small_painting_share",
@@ -228,6 +279,8 @@ def _metric_small_painting(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
         "target": max_share,
         "ok": share <= max_share,
         "items": items,
+        "excluded_seconds": round(excluded_secs, 2),
+        "excluded": excluded,
     }
 
 
