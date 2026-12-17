@@ -322,6 +322,21 @@ def _manager():
         return None
 
 
+def review_lock_options(ctx) -> dict:
+    """Review jobs (including their repair calls) can share the manager's agent slot with music."""
+    return {"wait_for_lock": True} if (getattr(ctx, "meta", {}) or {}).get("action") == "review" else {}
+
+
+def show_agent_lock_wait(ctx, progress) -> bool:
+    if progress.get("last_action") != "waiting_for_lock":
+        return False
+    if ctx is not None:
+        # Waiting for the provider should not use up the next agent run's part window.
+        ctx.new_window()
+        ctx.progress(0.0, "Đang chờ agent khác kết thúc…")
+    return True
+
+
 def other_agent_job(pid: str, own_kind: str, manager=None, *, run_ok: bool = False, action: str | None = None) -> dict | None:
     """join2: the long job of another kind that holds the one agent run of this project, else None. The jobs that run an agent are the `draft`
     jobs (the storyboard draft and the prompt-box turns of both steps), the pictures agent (a `picks` job whose `meta.action` is `auto` or `tighten`)
@@ -957,7 +972,8 @@ def make_edit_parts(project_dir: Path, *, model: str | None = None, instruction:
                                 pass
 
             def on_progress(p):
-                ctx.progress(0.05 + 0.9 * min(1.0, p["steps"] / 10), f"Bước {p['steps']}, {p['last_action'] or 'đang chạy'}…")
+                if not show_agent_lock_wait(ctx, p):
+                    ctx.progress(0.05 + 0.9 * min(1.0, p["steps"] / 10), f"Bước {p['steps']}, {p['last_action'] or 'đang chạy'}…")
 
             def check(turn):
                 res, _ = workspace_compile(ws.root, draw=True)
@@ -972,7 +988,7 @@ def make_edit_parts(project_dir: Path, *, model: str | None = None, instruction:
             cache_dir.mkdir(parents=True, exist_ok=True)
             run_res = deep_mod.run(ws.root, model=m_deep, timeout=agent_timeout, max_repairs=DEEP_MAX_REPAIRS, check=check, cancel=ctx.cancelled,
                               runner=ctx.run_process, on_progress=on_progress, transcript_path=cache_dir / "events.jsonl",
-                              guard=guard, python=python, conversation_id=conv_id)
+                              guard=guard, python=python, conversation_id=conv_id, **review_lock_options(ctx))
 
             if turn_id and getattr(run_res, "conversation_id", None):
                 update_turn(project_dir, turn_id, conversation_id=run_res.conversation_id)

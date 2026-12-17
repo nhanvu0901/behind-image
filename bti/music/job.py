@@ -78,7 +78,8 @@ def start(pid, pdir, *, actor=None, model=None, by_run=False, manager=None, **se
         try:
             result = session.run_session(root, model=resolved.model, project_dir=pdir, ctx=ctx, label="Chọn nhạc", limits=LIMITS,
                                          check_fn=lambda: helper.run_check(root).problems(), python=seams.get("python"),
-                                         guard_factory=seams.get("guard_factory"), allow=session.allow_rules(helpers=("check",)))
+                                         guard_factory=seams.get("guard_factory"), allow=session.allow_rules(helpers=("check",)),
+                                         wait_for_lock=True)
         except DraftError as exc:
             raise PartError(exc.code, session.refuse_text(exc)) from exc
         if result.status == "cancelled" or ctx.cancelled():

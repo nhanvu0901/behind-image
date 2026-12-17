@@ -306,6 +306,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
     from bti.picks import context, doc, service, websettings
     from bti.script.store import read_object
     from bti.longjob import PartError
+    from bti.draft import run as draft_run
     from bti.draft.inputs import DraftError
     from bti.ops import OpError
 
@@ -332,7 +333,7 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
         try:
             outcome = session.run_session(root, model=model, project_dir=pdir, ctx=ctx, label=label,
                                           limits=limits, check_fn=problems, python=seams.get('python'),
-                                          guard_factory=seams.get('guard_factory'))
+                                          guard_factory=seams.get('guard_factory'), **draft_run.review_lock_options(ctx))
         except DraftError as exc:
             raise PartError(exc.code, session.refuse_text(exc)) from exc
         if outcome.status != 'ok' or problems():

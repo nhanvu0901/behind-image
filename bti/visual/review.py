@@ -937,7 +937,9 @@ def run_model_review(workspace, rows, *, project_dir=None, model=None, provider=
     if project_dir is not None:
         kwargs['guard'] = Guard(Path(project_dir))
     if ctx is not None:
-        kwargs.update(cancel=ctx.cancelled, runner=ctx.run_process)
+        kwargs.update(cancel=ctx.cancelled, runner=ctx.run_process, **draft_run.review_lock_options(ctx))
+        if kwargs.get("wait_for_lock"):
+            kwargs["on_progress"] = lambda p: draft_run.show_agent_lock_wait(ctx, p)
     found = {}; requested = list(rows)
     for attempt in range(2):
         work = root if attempt == 0 else root / 'follow-up'
