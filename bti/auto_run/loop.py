@@ -267,6 +267,8 @@ class Run:
             return reasons.make("busy_elsewhere", pid=self.pid, step=st.get("current"),
                                 jobs_vi=", ".join(reasons.JOB_KIND_VI.get(k, k) for k in kinds), jobs_en=", ".join(kinds)), None
         if self.children:
+            if self.steps >= self.max_steps:
+                return None, None  # Let the last permitted step finish.
             active = {c["action"]["id"] for c in self.children.values()}
             compatible = ()
             if active == {"voice.generate"} and pipeline != "legacy":

@@ -816,3 +816,15 @@ def test_wave_six_parallel_review_and_music(tmp_path, ending):
         assert bool(result.get("warnings")) == (ending != "done")
         assert posts(t)[-1][0] == export["path"]
     assert run.meta["child_jobs"] == []
+
+
+def test_parallel_slot_respects_step_limit_without_cancelling_current_work(tmp_path):
+    voice = act("voice.generate", "voice", long_job=True)
+    title = act("title.generate", "script", long_job=True)
+    t = Scripted(PID, [made_state([voice, title]), made_state([title])],
+                 jobs={job_path("voice"): [{"state": "running"}, {"state": "done"}]},
+                 posts={voice["path"]: Reply(200, {"job_id": "voice"})})
+    result, _, log = run_loop(tmp_path, t, max_steps=1)
+    assert result["reason"] == "step_limit"
+    assert posts(t) == [(voice["path"], {})]
+    assert log.rec["steps"][0]["job_state"] == "done"
