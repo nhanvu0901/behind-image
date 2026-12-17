@@ -177,7 +177,7 @@ TOLERATED: dict[str, frozenset[str]] = {
     "outline": frozenset({"fact_unused", "facts_overlap", "no_hook_choice", "outline_short", "outline_note", "views_none", "view_in_ground", "closing_no_view", "closing_extra_facts", "answer_budget_high", "closing_budget_high",
                           "cold_open_too_many_facts", "cold_open_budget"}),
     "narration": frozenset({
-        "spoken_chars", "beat_too_long", "long_sentence", "case_ear_limits", "no_show", "chapter_off_budget",
+        "spoken_chars", "beat_too_long", "long_sentence", "case_ear_limits", "ear_limits", "no_show", "chapter_off_budget",
         "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_word_count",
     }),
     # a flagged picture (size, licence or the like) is not a reason to stop: the owner said copyright is not a blocker, and a picture from the owner's own books always carries

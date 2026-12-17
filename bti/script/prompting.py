@@ -143,7 +143,7 @@ def cut_note(words: int, budget: int, top: int, written: NChapter) -> str:
 
 
 def number_placeholders() -> dict[str, str]:
-    """Every narration number the checks hold (bti/script/limits.py, the sentence targets, the case limits), as `{{NAME}}` values. A prompt
+    """Every narration number the checks hold (bti/script/limits.py, the sentence targets, the listening limits), as `{{NAME}}` values. A prompt
     that writes one of these numbers by hand can name the placeholder instead, so the prompt and the check never drift apart (REVIEW-main B4).
     A name no template uses is simply not filled."""
     from . import limits as L
