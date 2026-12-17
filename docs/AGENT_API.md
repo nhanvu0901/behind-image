@@ -461,7 +461,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `instruction_echo` | after_fix | Rewrite the borrowed instruction in fresh words. |
 | `internal_error` | no | This is a bug of the server, not of your input: do not repeat the call; report `detail`. |
 | `interrupted` | later | The server restarted while the job ran: start the same job again; finished parts are kept. |
-| `intro_place_on_painting` | after_fix | Move the intro to a pool picture of the place or work, or remove it and set strip false. |
+| `intro_on_borrowed_picture` | after_fix | Remove the intro and set strip false. |
+| `intro_place_on_painting` | after_fix | Remove the intro and set strip false: a place or another work is named by the caption of its picture. |
 | `intro_thing_not_needed` | after_fix | Remove the intro (the voice explains the word), and set strip false. |
 | `intro_thing_not_shown` | after_fix | Show the whole thing in its region or a region containing it, or remove the intro. |
 | `invalid` | after_fix | Correct the request as `detail` says and send it again. |
@@ -651,6 +652,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `storyboard_off_voice` | after_fix | The cards, the channel-name beat or the end of the video sit where an earlier voice put them (`problems` lists them): call the action storyboard.retime (POST /api/projects/{pid}/storyboard/retime with {"base_rev": <storyboard rev>}), then call this again. |
 | `storyboard_unreadable` | after_fix | Call POST /api/projects/{pid}/storyboard/restore to bring back the newest good copy: storyboard.json cannot be read. |
 | `storyboard_unusable` | after_fix | Repair storyboard.json: POST /api/projects/{pid}/storyboard/restore brings back the newest good copy from history/. |
+| `strip_without_painting_view` | after_fix | Set strip false: its picture's caption names it. |
 | `style_not_found` | no | Use a style id that exists under style/ (the storyboard names it in `style`). |
 | `style_unusable` | after_fix | The style named by the storyboard is missing or damaged: set `style` in the storyboard to a style that exists under style/. |
 | `suggest_bad_answer` | later | The suggestion service gave an unusable answer: call again later. |

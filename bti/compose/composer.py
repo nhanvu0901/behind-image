@@ -28,8 +28,8 @@ from bti.engine import registry
 from bti.engine import techniques  # noqa: F401 - registers renderers
 from bti.engine.techniques.explain_over import min_read_seconds
 from bti.engine.techniques.labels import plain_caption_box
-from bti.compose.text_guard import has_vietnamese
-from bti.picks.doc import caption_parts, picture_caption_value
+from bti.compose.text_guard import has_vietnamese, text_fields
+from bti.picks.doc import caption_parts, caption_value_valid, picture_caption_value
 from bti.engine.viewchecks import (
     region_point_box, box_inside_frame, fit_frame_to_box, camera_at, cover_zoom,
     sharp_limit, region_oversized_axis, whole_painting_frame, EARLY_S,
@@ -57,6 +57,10 @@ from .schedule import schedule
 from .pointer import POINTER_SLOT_MIN_S, clamp_dim_ramp, classify, dim_contains_box, dim_ramp, ring_hits_box, ring_times, box_inside_box, window
 
 OPENING_STRIP_CONTINUATION_S = 1.5
+IDENTITY_HEDGES = re.compile(
+    r"\b(?:probably|possibly|perhaps|maybe|likely|presumably|supposedly|thought to be|said to be|believed to be)\b",
+    re.IGNORECASE,
+)
 
 
 def _mark_is_person(name, cast, regions):
@@ -493,6 +497,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     wanted = {w["id"]: w for w in visual.get("wanted", [])}
     cast = {c["id"]: c for c in visual.get("cast", [])}
     captions = visual.get("captions") or {}
+    original_shows = {m["id"]: m["show"] for m in visual["moments"]}
     caption_style = {**bundle.style.get("caption", {}), **(style.get("caption", {}) if isinstance(style, dict) else {})}
     clip_style = {**bundle.style.get("clip", {}), **(style.get("clip", {}) if isinstance(style, dict) else {})}
     from bti.picks import reproductions
@@ -618,7 +623,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         if "map" in show:
             map_key = show["map"].get("picture")
             record = picks["assets"].get(map_key, {})
-            from bti.compose.text_guard import has_vietnamese
             script_names = [name.split(",", 1)[0].strip() for name in show["map"].get("places", [])]
             places = []
             for place in deepcopy(record.get("places") or (record.get("map") or {}).get("places") or []):
@@ -663,7 +667,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         intro_end = 0.0
         intro_start = None
         for intent in m.get("say", []):
-            if "intro" in intent and cast.get(intent["intro"], {}).get("strip"):
+            if (show.get("picture", main) == main and "intro" in intent
+                    and cast.get(intent["intro"], {}).get("strip")):
                 subject = cast[intent["intro"]]
                 words_per_line = max(len(subject.get("name", "").split()), len(subject.get("sub", "").split()))
                 required = min(config["strip_max_s"], config["strip_line_min_s"] + config["strip_extra_word_s"] * max(0, words_per_line - config["strip_base_words"]))
@@ -804,8 +809,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             end_now = new_end
                             notes.append({"moment": member["id"], "rule": "C7", "what": "following cut moved later for labels"})
 
-    def safe_sub(subject, moment_id):
+    def safe_sub(subject, moment_id, *, remove_hedges=True):
         sub = subject.get("sub", "")
+        if remove_hedges:
+            parts = [part.strip() for part in re.split(r"[;,]", sub)]
+            kept = [part for part in parts if part != "?" and not IDENTITY_HEDGES.search(part)]
+            if kept != parts:
+                notes.append({"moment": moment_id, "rule": "C4", "what": "subtitle hedge removed"})
+            sub = ", ".join(part for part in kept if part)
         aliases = [subject.get("name", ""), *subject.get("also", [])]
         if len(sub.split()) > SUBTITLE_MAX_WORDS or any(a and re.search(r"(?<!\w)" + re.escape(a) + r"(?!\w)", sub, re.IGNORECASE) for a in aliases):
             notes.append({"moment": moment_id, "rule": "C4", "what": f"subtitle omitted because it repeats the name or exceeds {SUBTITLE_MAX_WORDS} words"})
@@ -817,6 +828,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         return min(config["strip_max_s"], config["strip_line_min_s"] + config["strip_extra_word_s"] * extra)
 
     def intro_intents(entry):
+        if entry["show"].get("picture", main) != main:
+            return []
         return sorted(((intent["word"], member, intent) for member in members(entry)
                        for intent in member.get("say", []) if "intro" in intent
                        and cast.get(intent["intro"], {}).get("strip")), key=lambda row: row[0])
@@ -929,6 +942,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 continue
             if isinstance(name, str):
                 ring_counts[name] = ring_counts.get(name, 0) + 1
+    caption_introduced = set()
     pending_intro_continuations: dict[int, list[tuple[dict, float, float, dict, float]]] = {}
     pending_readings = []
     reading_minimum = bundle.spec("DOC-01")["timing"]["min_s"]
@@ -1047,7 +1061,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         subject = cast.get(intent.get("intro"), {})
                         eligible = subject.get("kind") in ("person", "place", "work")
                         if subject.get("strip") and eligible and {"picture": picture} in subject.get("shown_by", []):
-                            name, description = subject["name"], safe_sub(subject, item["id"])
+                            name, description = subject["name"], safe_sub(subject, item["id"], remove_hedges=False)
                             text, sub = name, description
                             look = "center"
                 params["caption_" + side + "_look"] = look
@@ -1797,7 +1811,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             if not allow_short and tid not in ("AN-01", "X-HI-01") and duration + 1e-6 < min_duration:
                 notes.append({"moment": moment["id"], "rule": "C8", "what": tid + " omitted because its minimum duration does not fit"})
                 return False
-            from bti.compose.text_guard import text_fields, has_vietnamese
             params = deepcopy(params)
             if tid == "KEY-01":
                 original = params.get("labels", [])
@@ -1836,9 +1849,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if round(end - at, 6) > 0:
                     overlay(teaser.TEASER_TECHNIQUE, {"at": region_name, "box": box}, at, end - at)
 
+        borrowed_shot = key != main and tid in ("X-LAY-01", "FOOT-01")
         placed_cards = []
         for cont_params, cont_at, cont_dur, subject, minimum_end in pending_intro_continuations.pop(i, []):
-            if overlay("X-ANN-01", cont_params, cont_at, cont_dur, allow_short=True):
+            if not borrowed_shot and overlay("X-ANN-01", cont_params, cont_at, cont_dur, allow_short=True):
                 placed_cards.append((shot["overlays"][-1], subject, minimum_end))
 
         intro_cards = []
@@ -1855,8 +1869,13 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     notes.append({"moment": item["id"], "rule": "C7", "what": "intent omitted: the time axis or tree fills the screen and carries its own names"})
                     continue
                 if "intro" in intent:
-                    if tid == "FOOT-01":
-                        continue  # The clip carries its source caption.
+                    if borrowed_shot:
+                        caption_introduced.add(intent["intro"])
+                        notes.append({"moment": item["id"], "rule": "C4",
+                                      "what": f"intro {intent['intro']} not drawn: the picture's caption names it"})
+                        continue
+                    if intent["intro"] in caption_introduced and tid != "LAY-01":
+                        continue
                     subject = cast.get(intent["intro"])
                     if not subject:
                         notes.append({"moment": item["id"], "rule": "C4", "what": "intro omitted because its cast member is missing"})
@@ -1882,8 +1901,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         continue
                     shown = subject.get("shown_by", [])
                     matches = show in shown or ("pair" in show and any(part in shown for part in show["pair"]))
-                    if key != main and tid == "X-LAY-01":
-                        matches = _picture_names_subject(show, item, subject)
                     if not matches and key == main and tid not in OFF_PAINTING_TECHNIQUES:
                         last = shot["params"]["camera"][-1]
                         for where in shown:
@@ -1996,6 +2013,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             next_entry = entries[i + 1] if i + 1 < len(entries) else None
             same_next = (last_card and next_entry is not None and abs(end - next_entry["start"]) < 1e-6
                          and end < moment.get("_segment_end", timing["duration"]) - 1e-6)
+            if same_next and ("pair" in next_entry["show"] or next_entry["show"].get("picture", main) != main):
+                same_next = False
             if first_name and same_next:
                 next_show = next_entry["show"]
                 same_next = not any(k in next_show for k in ("pair", "map", *EXPLAINER_SHOWS)) and next_show.get("picture", main) == key
@@ -2612,19 +2631,34 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             if len(step) > 1 and fu > sent_end + 1e-6:
                 notes.append({"moment": step[-1]["moment_id"], "rule": "C6", "what": "list pointer group held past sentence to %.2fs so the last ring holds %.1fs" % (fu, POINTER_SHOWN_MIN_S)})
             cursor = max(cursor, fu)
-        if key != main and tid in ("X-LAY-01", "FOOT-01"):
-            strips = [o for o in shot["overlays"] if o["technique"] == "X-ANN-01"]
-            if not strips:
-                title, by = picture_caption(key, caption_records, captions)
-                caption_params = {"title": title, "artist_year": by, "pop_in_s": 0.0, "fade_out_s": 0.0}
-                if not by:
-                    caption_params["strip_y_top_pct"] = 82.0
-                if title and plain_picture_caption(key):
-                    caption_params.update(plain_caption_params(caption_style, 0))
-                if title and overlay("X-ANN-02", caption_params, start, end - start, allow_short=True):
-                    strips.append(shot["overlays"][-1])
-                else:
-                    notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
+        if borrowed_shot:
+            strips = []
+            title, by = picture_caption(key, caption_records, captions)
+            record = caption_records.get(key, {})
+            if title and not by and not caption_parts(picture_caption_value(record))[1] and not caption_parts(captions.get(key))[1]:
+                for item in all_shot_members:
+                    subject = cast.get(item.get("about"), {})
+                    if subject.get("kind") not in ("person", "place"):
+                        continue
+                    want = wanted.get(original_shows[item["id"]].get("want"), {})
+                    if not (subject["id"] in record.get("shows", [])
+                            or {"picture": key} in subject.get("shown_by", [])
+                            or (want.get("subject") == subject["id"] and want.get("picture") == key)):
+                        continue
+                    candidate = safe_sub(subject, item["id"])
+                    if candidate and not has_vietnamese(candidate) and caption_value_valid({"title": title, "by": candidate}, key):
+                        by = candidate
+                        notes.append({"moment": item["id"], "rule": "C5", "what": "caption second line taken from the cast"})
+                        break
+            caption_params = {"title": title, "artist_year": by, "pop_in_s": 0.0, "fade_out_s": 0.0}
+            if not by:
+                caption_params["strip_y_top_pct"] = 82.0
+            if title and plain_picture_caption(key):
+                caption_params.update(plain_caption_params(caption_style, 0))
+            if title and overlay("X-ANN-02", caption_params, start, end - start, allow_short=True):
+                strips.append(shot["overlays"][-1])
+            else:
+                notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
             if tid == "X-LAY-01":
                 _fit_picture_above_strips(params, asset, strips, bundle)
             if strips and strips[-1]["params"].get("look") == "plain" and params.get("camera"):
@@ -2798,7 +2832,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         doc, _ = identity.apply_identity(doc, selected, bundle.style, tm,
                                          {"main_asset": main, "picks": picks, "visual": visual,
                                           "opening_strip_floor": label_until}, defaults=bundle.param_defaults)
-    from bti.compose.text_guard import text_fields, has_vietnamese
     story_moments = {m["id"] for m in moments if m["w0"] >= first_sentence_end and m["line"] not in cold_line_ids
                      and words[m["w0"]]["s"] >= label_end}
     def painting_view(shot):

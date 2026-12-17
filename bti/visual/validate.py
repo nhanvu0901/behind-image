@@ -12,7 +12,7 @@ from bti.style_defaults import DEFAULT_STYLE
 import re
 from .helpers import found_clip, show_parts, unused_wants
 from .helpers import BORROWED_RETURNS_HINT, MAX_BORROWED_SHOWINGS, borrowed_showing_starts, resolve_want, visible_pair_parts
-from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
+from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
 from .schema import VALIDATOR
 from bti.engine import limits as EL
 
@@ -260,6 +260,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     closing_shows = []
     cursor = 0
     intros = set()
+    painting_intros = set()
+    borrowed_subjects = set()
+    painting_subjects = set()
     cast = doc["cast"]
     members = {m["id"]: m for m in cast}
     wanted = {w["id"]: w for w in doc["wanted"]}
@@ -542,20 +545,11 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 if "want" in ref:
                     want = wanted.get(ref["want"], {})
                     resolved = want.get("picture")
-                    if want.get("status") == "found" and assets.get(resolved, {}).get("kind") == "video":
+                    if want.get("status") == "found":
                         key = resolved
                 if not key or key == main or key not in assets:
                     continue
                 asset = assets[key]
-                intro = any(
-                    (subject := members.get(intent.get("intro"), {})).get("strip")
-                    and subject.get("kind") in ("person", "place", "work")
-                    and not has_vietnamese(subject.get("name", ""))
-                    and {"picture": key} in subject.get("shown_by", [])
-                    for intent in m.get("say", [])
-                )
-                if intro and asset.get("kind") != "video":
-                    continue
                 evidence = [asset.get("title"), asset.get("description"), caption_parts(asset.get("caption"))[0]]
                 if not any(caption_valid(v, key) for v in evidence):
                     issue("V3", mid, f"{mid}: picture {key} has no descriptive record; choose another picture or request one.", code="picture_unnameable", args={"asset": key})
@@ -567,6 +561,16 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     # A resolved search can keep its picture when the chosen caption was refused at import.
                     level = "warning" if key in found_pictures and not caption else "error"
                     issue("V3", mid, f"{mid}: write a short, plain English caption for picture {key} in captions, using only its record title, description or source page; never use a file name, site name or guess.", code="picture_no_caption", args={"asset": key}, level=level)
+        borrowed = "want" in show or "pair" in show or show.get("picture", main) != main
+        painting = "whole" in show or "region" in show or (main is not None and show.get("picture") == main)
+        if borrowed:
+            borrowed_subjects.update(candidate["id"] for candidate in cast if depicts(show, candidate))
+            for part in show_parts(show):
+                key = resolve_want(part, wanted).get("picture")
+                if key and key != main:
+                    borrowed_subjects.update(assets.get(key, {}).get("shows", []))
+        elif painting:
+            painting_subjects.update(candidate["id"] for candidate in cast if depicts(show, candidate))
         member = members.get(about)
         if about is not None and member is None:
             issue("V3", mid, f"{mid}: use a cast id for about or null.")
@@ -641,9 +645,15 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     elif not thing_shown(show, introduced, main_regions):
                         fix = 'Show the whole thing in its region or a region containing it, or remove the intro.'
                         issue('V6', mid, f'{mid}: {who} is not shown whole. {fix}', subject=who, code='intro_thing_not_shown', args={'moment': mid, 'subject': who}, fix=fix)
-                if introduced and introduced['kind'] in ('place', 'work') and not borrowed_show(show, doc['wanted'], main):
-                    fix = 'Move the intro to a pool picture of the place or work, or remove it and set strip false.'
+                if borrowed:
+                    fix = "Remove the intro and set strip false."
+                    issue("V6", mid, f"{mid}: {who} is shown by a borrowed picture, whose caption names it. {fix}",
+                          subject=who, code="intro_on_borrowed_picture", args={"moment": mid, "subject": who}, fix=fix)
+                elif introduced and introduced['kind'] in ('place', 'work'):
+                    fix = "Remove the intro and set strip false: a place or another work is named by the caption of its picture."
                     issue('V6', mid, f'{mid}: {who} is introduced on the main painting. {fix}', subject=who, code='intro_place_on_painting', args={'moment': mid, 'subject': who}, fix=fix)
+                elif painting:
+                    painting_intros.add(who)
                 if who in intros:
                     issue("V5", mid, f"{mid}: remove the repeated introduction of {who}.")
                 intros.add(who)
@@ -761,8 +771,16 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             if not any(any(i.get('intro') == member['id'] for i in m['say']) and thing_repeated_later(member, m['line'], timing) for m in doc['moments']):
                 issue('V6', None, f"{member['id']}: remove the intro (the voice explains the word), and set strip false.", subject=member['id'])
             issue("V6", None, f"{member['id']}: verify the thing is named again in a later chapter and shown whole at its intro; otherwise remove the intro and set strip false.", subject=member["id"], level="review")
-        if member["kind"] in ("person", "place", "work") and member["name"][:1].isupper() and not member["strip"]:
-            issue("V6", None, f"{member['id']}: verify whether this is a proper name that needs a strip.", subject=member["id"], level="review")
+        if member["kind"] in ("person", "place", "work"):
+            ident = member["id"]
+            only_borrowed = ((ident in borrowed_subjects and ident not in painting_subjects)
+                             or (bool(member["shown_by"]) and all(ref.get("picture", main) != main for ref in member["shown_by"])))
+            if only_borrowed and ident not in painting_intros:
+                if member["strip"]:
+                    fix = "Set strip false: its picture's caption names it."
+                    issue("V6", None, f"{ident}: {fix}", subject=ident, code="strip_without_painting_view", fix=fix)
+            elif member["name"][:1].isupper() and not member["strip"]:
+                issue("V6", None, f"{ident}: verify whether this is a proper name that needs a strip.", subject=ident, level="review")
         if member["kind"] in ("idea", "text") and member["strip"]:
             issue("V6", None, f"{member['id']}: disable the strip for ideas and text.", subject=member["id"])
         if sub and forbidden_text(sub):
