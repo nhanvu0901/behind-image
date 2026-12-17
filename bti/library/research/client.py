@@ -5,6 +5,7 @@ from __future__ import annotations
 from bti.media import youcom
 from bti.media.errors import RealModelsOff
 from bti.picks import websettings
+from bti.script import env as script_env
 
 from . import pages as P
 from .budget import BudgetStop, Ledger
@@ -21,7 +22,8 @@ class WebStop(Exception):
 class Web:
     def __init__(self, ledger: Ledger, cfg: dict, sites: dict, blocked: tuple[str, ...], *, client=None, log=None, switch=None):
         self.ledger, self.cfg, self.sites, self.blocked = ledger, cfg, sites, blocked
-        self.client = client if client is not None else youcom.YouComClient(timeout=180)
+        self.client = client if client is not None else youcom.YouComClient(api_key=(script_env.get_key("YDC_API_KEY") or "").strip(),
+                                                                          timeout=180)
         self.log = log or (lambda text: None)
         self.switch = switch or websettings.enabled
         self.left_out: list[dict] = []          # pages of a blocked host: never read
