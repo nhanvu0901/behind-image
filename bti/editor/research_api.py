@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from bti.library import catalogue
 from bti.library.research import budget, entry, job, passes, store
 from bti.library.research.store import ResearchError
+from bti.script import env as script_env
 
 from .auto_api import actor_of
 from .common import ApiError
@@ -82,7 +83,7 @@ def preflight(env: passes.Env) -> None:
     if env.web_client is None:
         if os.environ.get("BTI_NO_REAL_MODELS") == "1":
             raise ApiError(409, "Paid calls are switched off on this machine (BTI_NO_REAL_MODELS).", code="real_models_off")
-        if not os.environ.get("YDC_API_KEY", "").strip():
+        if not (script_env.get_key("YDC_API_KEY") or "").strip():
             raise ApiError(409, "This machine has no YDC_API_KEY, so the web cannot be read.", code="web_no_key")
 
 

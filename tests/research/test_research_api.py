@@ -103,7 +103,7 @@ def test_one_open_run_per_painting_and_a_book_painting_needs_its_key(api, monkey
     assert r.status_code == 404 and r.json()["code"] == "artwork_not_found"
 
 
-def test_web_off_and_no_key_refuse_before_a_run_is_made(api, skills, monkeypatch):
+def test_web_off_and_no_key_refuse_before_a_run_is_made(api, skills, monkeypatch, tmp_path):
     you, sess = you_full(), FakeSession()
     api.app.state.research_env = lambda: make_env(skills, you, sess, switch=lambda: False)
     r = api.post("/api/library/research", json=BODY)
@@ -111,11 +111,37 @@ def test_web_off_and_no_key_refuse_before_a_run_is_made(api, skills, monkeypatch
     api.app.state.research_env = lambda: make_env(skills, None, sess)
     monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
     monkeypatch.delenv("YDC_API_KEY", raising=False)
+    monkeypatch.setenv("BTI_ENV_FILE", str(tmp_path / "missing.env"))
     r = api.post("/api/library/research", json=BODY)
     assert r.status_code == 409 and r.json()["code"] == "web_no_key"
     monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
     assert api.post("/api/library/research", json=BODY).json()["code"] == "real_models_off"
     assert store.all_runs() == []
+
+
+def test_web_key_in_env_file_allows_a_run(api, skills, monkeypatch, tmp_path):
+    from bti.media import youcom
+
+    env_file = tmp_path / "research.env"
+    env_file.write_text("YDC_API_KEY=test-research-key\n")
+    monkeypatch.setenv("BTI_ENV_FILE", str(env_file))
+    monkeypatch.delenv("YDC_API_KEY", raising=False)
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    api.app.state.research_env = lambda: make_env(skills, None, api.sess)
+
+    def fake_client(*, api_key, timeout):
+        assert api_key == "test-research-key"
+        assert timeout == 180
+        return api.you
+
+    monkeypatch.setattr(youcom, "YouComClient", fake_client)
+    r = api.post("/api/library/research", json=BODY)
+    assert r.status_code == 200, r.text
+    run = wait_done(api, r.json()["run"]["id"])
+    assert run["status"] == "ready"
+    assert api.you.calls
+    assert "test-research-key" not in r.text
+    assert "test-research-key" not in str(run)
 
 
 def test_bad_fields(api):
