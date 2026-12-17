@@ -22,6 +22,8 @@ def wav_seconds(path: Path, *, complete: bool = False) -> float | None:
     try:
         with wave.open(str(path), "rb") as wf:
             n, sr = wf.getnframes(), wf.getframerate()
+            if complete and len(wf.readframes(n)) != n * wf.getnchannels() * wf.getsampwidth():
+                return None
         return n / sr if n > 0 and sr > 0 else None
     except (OSError, EOFError, wave.Error):
         return None
