@@ -109,3 +109,45 @@ def test_compose_makes_scorecard(tmp_path, monkeypatch):
     monkeypatch.setattr(build, "make_for_project", lambda p, **kw: made.append(p))
     compose_project(project)
     assert made == [project]
+
+
+def test_end_screen_project_setting_can_be_changed_and_survives_recompose(tmp_path):
+    from bti.compose import compose
+    from bti.editor.common import compute_rev
+    from bti.identity.end_screen import SHOT_ID
+
+    root = Path(__file__).parents[1] / "visual" / "fixtures" / "landscape"
+    project = tmp_path / "demo"
+    (project / "media").mkdir(parents=True)
+    copyfile(root / "media" / "painting.png", project / "media" / "painting.png")
+    visual, timing, picks = (json.loads((root / (name + ".json")).read_text()) for name in ("visual", "timing", "picks"))
+    close, outro = visual["moments"][-2:]
+    close.update(show={"whole": True}, move="hold", about=None, say=[])
+    for role, moment in (("closing", close), ("outro", outro)):
+        beat = next(b for b in timing["beats"] if b["id"] == moment["line"])
+        beat["chapter"] = role
+        timing["chapters"].append({"id": role, "role": role, "start": timing["words"][moment["w0"]]["s"]})
+    for name, obj in (("timing", timing), ("picks", picks), ("visual", visual)):
+        (project / (name + ".json")).write_text(json.dumps(obj))
+    sb, _ = compose(visual, timing, picks, "gae")
+    sb["project"], sb["timing"] = "demo", "timing.json"
+    (project / "storyboard.json").write_text(json.dumps(sb))
+    client = TestClient(create_app(projects_root=tmp_path, engine_module=None, media_module=None, output_root=False))
+    path = "/api/projects/demo/identity"
+    assert client.get(path).json()["end_screen"] == {"enabled": True, "duration_s": 7}
+    rev = compute_rev(sb)
+    invalid = client.put(path, json={"base_rev": rev, "end_screen": {"duration_s": 21}})
+    assert invalid.status_code == 422
+    reply = client.put(path, json={"base_rev": rev, "end_screen": {"enabled": False}})
+    assert reply.status_code == 200, reply.text
+    off = json.loads((project / "storyboard.json").read_text())
+    assert off["shots"][-1]["id"] != SHOT_ID
+    recomposed, _ = compose(visual, timing, picks, "gae", off)
+    assert recomposed["end_screen"]["enabled"] is False
+    assert recomposed["shots"][-1]["id"] != SHOT_ID
+    assert client.put(path, json={"base_rev": rev, "end_screen": {"enabled": True}}).status_code == 409
+    reply = client.put(path, json={"base_rev": reply.json()["rev"], "end_screen": {"enabled": True, "duration_s": 5}})
+    assert reply.status_code == 200, reply.text
+    on = json.loads((project / "storyboard.json").read_text())
+    assert on["shots"][-1]["id"] == SHOT_ID
+    assert on["end"]["t"] - off["end"]["t"] == pytest.approx(5)

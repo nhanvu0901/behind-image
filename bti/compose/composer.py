@@ -7,6 +7,7 @@ from bisect import bisect_right
 import re
 
 from bti import identity
+from bti.identity import end_screen
 from bti.identity.apply import opening_label_end, opening_strip_floor
 from bti.identity.artwork import project_artwork, write_artwork
 from bti.style_defaults import DEFAULT_STYLE, POINTER_SHOWN_MIN_S
@@ -527,6 +528,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     if closing_line_ids is None:
         closing_line_ids = closing_lines(role_timing)
     outro_line_ids = lines_in_role(role_timing, "outro")
+    timing_hash = canon_hash(timing)
+    manage_end_screen = bool(outro_line_ids) and view_trace is None
+    if manage_end_screen:
+        # The existing voice mix includes a silent tail. The storyboard owns the card length.
+        timing = {**timing, "duration": end_screen.narration_end(Timing(timing))}
     marked_close_lines = lines_in_role(role_timing, "closing")
     close_pose = None
     close_show = None
@@ -2822,7 +2828,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         shots[0]["params"]["camera"] = deepcopy(shots[1]["params"]["camera"])
     doc = {"schema": "bti.storyboard/1", "style": style_id, "canvas": {"w": 1920, "h": 1080, "fps": 30},
            "assets": assets, "shots": shots, "end": {"t": timing["duration"]}, "compose_notes": notes,
-           "made_from": {"visual": canon_hash(visual), "timing": canon_hash(timing), "style": canon_hash(config)}}
+           "made_from": {"visual": canon_hash(visual), "timing": timing_hash, "style": canon_hash(config)}}
     if isinstance(current, dict):
         for field in ("project", "title", "audio", "timing", "approvals", "identity", "meta"):
             if field in current:
@@ -2930,5 +2936,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if not str(shot["params"].get("caption_" + side) or "").strip():
                     shot["params"]["caption_" + side + "_sub"] = ""
                     notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "empty pair caption omitted"})
+    if manage_end_screen:
+        doc["end_screen"] = end_screen.settings((current or {}).get("end_screen",
+                                                    style.get("end_screen") if isinstance(style, dict) else None))
+        end_screen.append(doc, bundle, tm)
     doc["compose_notes"] = notes
     return doc, notes

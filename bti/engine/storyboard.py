@@ -1020,7 +1020,13 @@ def _validate(sb: dict, tm: Timing, bundle: R.StyleBundle, project_dir: Path | N
                     err(op, "overlay ends before it starts", "overlay_ends_before_start")
     if end_t is not None and starts and starts[-1] is not None and end_t <= starts[-1]:
         err("end", "end is not after the last shot start", "end_before_last_start")
-    if end_t is not None and tm.duration and end_t > tm.duration + 1.0:
+    # The generated end screen is intentionally silent; export extends the mix to its end.
+    from bti.identity import end_screen
+    card = end_screen.shot_of(sb)
+    intended_tail = (end_t is not None and card is not None and starts[-1] is not None
+                     and 5 - EPS <= end_t - starts[-1] <= 20 + EPS
+                     and abs(starts[-1] - end_screen.narration_end(tm)) <= 0.05)
+    if end_t is not None and tm.duration and end_t > tm.duration + 1.0 and not intended_tail:
         warn("end", "end %.2f s is after the audio/timing duration %.2f s" % (end_t, tm.duration), "end_after_audio", end=end_t, duration=tm.duration)
     _check_identity(sb, shots, bundle, err, warn)
     # pipewire: composed storyboards use the scorecard in place of legacy viewer checks.

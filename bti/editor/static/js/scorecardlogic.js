@@ -94,5 +94,6 @@ export function scorecardSummaryText(sc) {
   const s = sc?.summary;
   if (!s) return '';
   const evalTotal = (s.passed || 0) + (s.failed || 0);
-  return SCORECARD_LABELS.summary(s.passed || 0, evalTotal, s.failed || 0);
+  const summary = SCORECARD_LABELS.summary(s.passed || 0, evalTotal, s.failed || 0);
+  return sc.excluded_seconds ? `${summary} · Miễn tính ${comma(sc.excluded_seconds)} giây màn hình kết thúc` : summary;
 }

@@ -1035,4 +1035,13 @@ def choose_rest_region(timing, picks: dict | None, main_asset: str | None, main_
 
 def apply_identity(storyboard: dict, style_id: str, style: dict, timing, meta: dict | None = None, *, defaults=None, project_dir=None) -> tuple[dict, dict]:
     """See the module docstring. Raises `IdentityError` for an unknown style or a style.json without an identity block."""
-    return _Applier(storyboard, style_id, style, timing, meta, defaults, project_dir).run()
+    from . import end_screen
+    had_screen = end_screen.shot_of(storyboard) is not None
+    source = end_screen.without_shot(storyboard)
+    board, report = _Applier(source, style_id, style, timing, meta, defaults, project_dir).run()
+    if had_screen:
+        from bti.engine import registry
+        end_screen.append(board, registry.load_bundle(board.get("style", "gae")), _timing(timing))
+        if end_screen.shot_of(board) != end_screen.shot_of(storyboard):
+            report["changed"].append(end_screen.SHOT_ID)
+    return board, report

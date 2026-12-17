@@ -911,7 +911,14 @@ def compute_metrics(
     style_id = sb.get("style") if isinstance(sb.get("style"), str) else "gae"
     tgt = dict(targets) if targets is not None else T.load_targets(style_id, style_root=style_root)
     bundle = R.load_bundle(style_id)
+    from bti.identity import end_screen
+    if storyboard_rev is None:
+        from bti.editor.common import compute_rev
+        storyboard_rev = compute_rev(sb)
+    full_end = _resolve_timeline(sb, timing, bundle)[1]
+    sb = end_screen.without_shot(sb)
     ctx = _ctx_for(pdir, sb, timing, bundle)
+    excluded_seconds = max(0.0, full_end - ctx.end_t)
     main = _main_asset_key(ctx, picks)
     marks = _collect_marks(ctx)
     timing_beats = {b["id"] for b in ((timing or {}).get("beats") or []) if isinstance(b, dict) and isinstance(b.get("id"), str)}
@@ -951,10 +958,6 @@ def compute_metrics(
     failed = sum(1 for m in metrics if m["ok"] is False)
     na = sum(1 for m in metrics if m["ok"] is None)
 
-    if storyboard_rev is None:
-        from bti.editor.common import compute_rev
-        storyboard_rev = compute_rev(sb)
-
     from .audit import screen_audit
     audit_picks = dict(picks or {})
     if not audit_picks.get("main_asset"):
@@ -977,6 +980,7 @@ def compute_metrics(
         "source": "visual" if visual is not None else "legacy",
         "shots": len(ctx.shots),
         "duration_s": round(ctx.total, 2),
+        "excluded_seconds": round(excluded_seconds, 2),
         "summary": {
             "total": len(metrics),
             "passed": passed,
