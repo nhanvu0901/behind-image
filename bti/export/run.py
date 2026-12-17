@@ -418,8 +418,10 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
             source_audio, codec = mixed, "aac"
         tmp = cdir / "final.partial.mp4"
         tmp.unlink(missing_ok=True)
+        from bti.identity import end_screen
+        pad = bool(end_screen.shot_of(inp.storyboard) and source_audio == inp.audio)
         cmd = mux.mux_command(tools.ffmpeg, video, source_audio, cdir / "chapters.ffmeta", tmp, end,
-                              audio_copy=(codec == "aac"), language=settings.language)
+                              audio_copy=(codec == "aac"), language=settings.language, pad_audio=pad)
         tail: list[str] = []
         rc = ctx.run_process(cmd, cwd=str(cdir), env=tools.env, on_line=lambda ln: tail.append(ln.strip()[:200]) if ln.strip() else None)
         if ctx.cancelled():
@@ -443,8 +445,11 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
         except check.ToolError as e:
             ctx.log("loudness not measured: %s" % e)
             loud = None
+        audio_duration = st.get("audio_duration")
+        if "end_screen" in inp.storyboard:
+            audio_duration = (info.get("audio") or {}).get("duration")
         card = check.report_card(info, loud, expected_frames=frames, expected_duration=end, fps=settings.fps,
-                                  audio_duration=st.get("audio_duration"), merged_chapters=st.get("merged", 0))
+                                  audio_duration=audio_duration, merged_chapters=st.get("merged", 0))
         ctx.progress(0.7, "Lưu tệp")
         d = st["desc"]
         parts_info = st["parts_info"]

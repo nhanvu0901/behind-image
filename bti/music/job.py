@@ -94,7 +94,7 @@ def start(pid, pdir, *, actor=None, model=None, by_run=False, manager=None, **se
             current = inputs.load(pdir)
         except MusicError as exc:
             raise PartError("stale_revision", "Dữ liệu dựng nhạc đã thay đổi. Hãy chọn nhạc lại.") from exc
-        if any(current[key] != data[key] for key in ("storyboard", "timing", "painting", "library")):
+        if any(current[key] != data[key] for key in ("storyboard", "timing", "painting", "library", "duration")):
             raise PartError("stale_revision", "Dữ liệu dựng nhạc đã thay đổi. Hãy chọn nhạc lại.")
         try:
             doc = store.set_document(pdir, report.value, current["library"], Timing(current["timing"]), current["duration"],

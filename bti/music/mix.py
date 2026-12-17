@@ -41,12 +41,20 @@ def _measure(ffmpeg, path, start=None, length=None, *, speech=None, temp_dir=Non
     if length is not None:
         cmd += ["-t", str(length)]
     if speech:
-        select = "+".join("between(t,%.6f,%.6f)" % (a, b) for a, b in speech if b > a)
-        if not select:
+        intervals = [(a, b) for a, b in speech if b > a]
+        if not intervals:
             raise ValueError("no speech intervals to measure")
+        # Trim and concatenate the speech intervals exactly. Some FFmpeg builds
+        # pass every frame through aselect, even when its expression is zero.
+        inputs = "".join("[s%d]" % i for i in range(len(intervals)))
+        filters = ["[0:a]asplit=%d%s" % (len(intervals), inputs)]
+        for i, (a, b) in enumerate(intervals):
+            filters.append("[s%d]atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS[a%d]" % (i, a, b, i))
+        outputs = "".join("[a%d]" % i for i in range(len(intervals)))
+        filters.append(outputs + "concat=n=%d:v=0:a=1,ebur128=peak=true" % len(intervals))
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=temp_dir,
                                          prefix="speech-", suffix=".filter", delete=False) as f:
-            f.write("aselect='" + select + "',asetpts=N/SR/TB,ebur128=peak=true")
+            f.write(";".join(filters))
             script = Path(f.name)
         try:
             text = _run([*cmd, "-filter_complex_script", str(script), "-f", "null", "-"])
@@ -81,7 +89,10 @@ def _envelope(cue):
 
 
 def _build_filters(cues, levels, duration):
-    filters = ["[0:a]aformat=channel_layouts=stereo,apad=whole_dur=%.6f,atrim=duration=%.6f[voice]" % (duration, duration)]
+    cutoff = cues[0][1].get("voice_cutoff")
+    trim = "atrim=duration=%.6f," % cutoff if cutoff is not None else ""
+    filters = ["[0:a]aformat=channel_layouts=stereo," + trim +
+               "apad=whole_dur=%.6f,atrim=duration=%.6f[voice]" % (duration, duration)]
     tracks = []
     for i, ((_, cue), gain) in enumerate(zip(cues, levels), 1):
         length = cue["end"] - cue["start"]

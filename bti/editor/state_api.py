@@ -926,10 +926,10 @@ def b_music_auto(c: Ctx):
         try:
             from bti.engine.timing import Timing
             from bti.music.document import MusicError, validate as validate_music
-            from bti.music.export import landmarks
+            from bti.music.export import landmarks, placement_duration
             sb = _json_of(c, "storyboard.json")
             tm = Timing.load(c.d / "timing.json")
-            duration = tm.resolve(sb["end"])
+            duration = placement_duration(sb, tm)
             validate_music(music_doc, idx, tm, duration, landmarks(sb, tm))
             # Valid absolute-time cues can still belong to the previous narration.
             from bti.voice.files import read_manifest
