@@ -48,6 +48,10 @@ def compose_project(project: Path, body: dict | None = None, *, visual_edit: tup
         validation = project_validation_inputs(project, timing)
         if visual_edit is None:
             visual_issues = check.validate(visual, picks=picks, **validation)
+            # A saved plan can predate the caption-only rule. Composition handles
+            # these two intents safely; new plans and edits still validate them.
+            visual_issues = [issue for issue in visual_issues if issue.get("code") not in
+                             ("intro_on_borrowed_picture", "strip_without_painting_view")]
         else:
             from bti.visual import edit, store
             saved_rev, before, ids, input_picks = visual_edit

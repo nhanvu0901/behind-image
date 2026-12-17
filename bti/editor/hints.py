@@ -463,7 +463,9 @@ HINTS.update({
 HINTS.update({
     'intro_thing_not_needed': _t('after_fix', 'Remove the intro (the voice explains the word), and set strip false.'),
     'intro_thing_not_shown': _t('after_fix', 'Show the whole thing in its region or a region containing it, or remove the intro.'),
-    'intro_place_on_painting': _t('after_fix', 'Move the intro to a pool picture of the place or work, or remove it and set strip false.'),
+    'intro_on_borrowed_picture': _t('after_fix', 'Remove the intro and set strip false.'),
+    'strip_without_painting_view': _t('after_fix', "Set strip false: its picture's caption names it."),
+    'intro_place_on_painting': _t('after_fix', "Remove the intro and set strip false: a place or another work is named by the caption of its picture."),
 })
 
 HINTS.update({

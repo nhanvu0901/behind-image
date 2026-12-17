@@ -849,12 +849,12 @@ def _late_word_fixture(*, next_show, same_subject_about=None):
     ]
     visual["cast"] = [
         {
-            "id": "virgin_mary",
+            "id": "subject",
             "kind": "person",
-            "name": "Virgin Mary",
+            "name": "Subject",
             "also": [],
             "strip": True,
-            "sub": "in Van Eyck's Annunciation, 1434",
+            "sub": "a textile merchant",
             "shown_by": [{"picture": "EXT"}],
         }
     ]
@@ -862,14 +862,21 @@ def _late_word_fixture(*, next_show, same_subject_about=None):
     picks["assets"]["OTHER"] = {"kind": "image", "file": "other.jpg", "width": 2000, "height": 1500, "regions": {}}
     visual["moments"] = [
         {"id": "m1", "line": "b1", "w0": 0, "w1": 6, "about": None, "show": {"whole": True}, "move": "hold", "from": "whole", "say": [], "why": "open"},
-        {"id": "m2", "line": "b2", "w0": 6, "w1": 12, "about": "virgin_mary", "show": {"picture": "EXT"}, "move": "push", "from": "previous", "say": [{"intro": "virgin_mary", "word": 11}], "why": "mary"},
+        {"id": "m2", "line": "b2", "w0": 6, "w1": 12, "about": "subject", "show": {"picture": "EXT"}, "move": "push", "from": "previous", "say": [{"intro": "subject", "word": 11}], "why": "subject"},
         {"id": "m3", "line": "b3", "w0": 12, "w1": 18, "about": same_subject_about, "show": next_show, "move": "hold", "from": "previous", "say": [], "why": "next"},
     ]
     return visual, timing, picks
 
 
+def _main_intro(visual, picks):
+    _distinct_views(picks)
+    visual["cast"][0]["shown_by"] = [{"region": "VILLAGE"}]
+    visual["moments"][1]["show"] = {"region": "VILLAGE"}
+
+
 def test_late_intro_float_boundary_still_places_overlay():
     visual, timing, picks = _late_word_fixture(next_show={"region": "RIVER"})
+    _main_intro(visual, picks)
     # Make word 11 start at 168.3261 and m3 start at 170.2013 so schedule extends m2 to 170.4261
     # (170.4261 - 168.3261 == 2.0999999999999943 in IEEE-754 float, just under 2.1).
     for idx, w in enumerate(timing["words"]):
@@ -895,6 +902,7 @@ def test_late_intro_float_boundary_still_places_overlay():
 
 def test_late_intro_starts_earlier_in_sentence_when_next_shot_is_different_and_pinned():
     visual, timing, picks = _late_word_fixture(next_show={"picture": "OTHER"})
+    _main_intro(visual, picks)
     # Pin m3 (borrowed picture OTHER, different subject) at its 3.0s floor (12.0..15.0)
     # so schedule cannot extend m2 past 12.0s; word 11 starts at 11.3s, sentence starts at 5.0s.
     for idx in range(6, 12):
@@ -948,10 +956,10 @@ def test_late_intro_never_starts_before_picture_on_screen():
     assert strips[0]["start"]["t"] >= shot["start"]["t"] - 1e-6
 
 
-def test_late_intro_continues_into_next_shot_with_same_subject_and_validates():
-    visual, timing, picks = _late_word_fixture(next_show={"picture": "EXT"}, same_subject_about="virgin_mary")
+def test_late_intro_ends_at_cut_to_borrowed_picture():
+    visual, timing, picks = _late_word_fixture(next_show={"picture": "EXT"}, same_subject_about="subject")
     _distinct_views(picks)
-    # m2 shows main-painting region VILLAGE and m3 shows borrowed picture EXT (both depict virgin_mary),
+    # m2 shows main-painting region VILLAGE and m3 shows borrowed picture EXT (both depict subject),
     # with m3 pinned at its 3.0s borrowed floor (12.0..15.0) and word 11 at 11.3s (0.7s before cut).
     visual["cast"][0]["shown_by"] = [{"region": "VILLAGE"}, {"picture": "EXT"}]
     visual["moments"][1]["show"] = {"region": "VILLAGE"}
@@ -965,25 +973,20 @@ def test_late_intro_continues_into_next_shot_with_same_subject_and_validates():
     timing["words"][17]["e"] = 15.0
     timing["beats"][1]["end"] = 12.0
     timing["beats"][2].update(start=12.0, end=15.0)
-    timing["words"][10]["w"] = "word."
     sb, notes = compose(visual, timing, picks, {"id": "gae"})
     s2 = next(s for s in sb["shots"] if s.get("moment") == "m2")
     s3 = next(s for s in sb["shots"] if s.get("moment") == "m3")
     o2 = next(o for o in s2["overlays"] if o["technique"] == "X-ANN-01")
-    o3 = next(o for o in s3["overlays"] if o["technique"] == "X-ANN-01")
-    assert o2["start"]["t"] == pytest.approx(11.3)
-    assert o2["params"]["fade_out_s"] == 0.0
-    assert o3["start"]["t"] == pytest.approx(s3["start"]["t"])
-    assert o3["params"]["pop_in_s"] == 0.0
-    assert o2["params"]["pop_in_s"] == pytest.approx(0.1) and o3["params"]["fade_out_s"] == pytest.approx(0.2)
-    assert o2["dur"] + o3["dur"] == pytest.approx(15.0 - 11.3, abs=1e-2)
-    assert any(n["rule"] == "C4" and n["moment"] == "m2" and "continued into next shot" in n["what"] for n in notes)
+    assert not any(o["technique"] == "X-ANN-01" for o in s3["overlays"])
+    assert o2["start"]["t"] + o2["dur"] == pytest.approx(s3["start"]["t"])
+    assert o2["params"]["fade_out_s"] == pytest.approx(0.2)
     issues = storyboard.validate(sb, Timing(timing), registry.load_bundle("gae"))
     assert not [i for i in issues if i["level"] == "error"]
 
 
 def test_late_intro_dropped_when_neither_fits_has_explicit_c4_note():
     visual, timing, picks = _late_word_fixture(next_show={"picture": "OTHER"})
+    _main_intro(visual, picks)
     # Make sentence 1 start at word 10 (11.0s) while m2 is 8.5..12.0 and m3 (OTHER) is pinned 12.0..15.0.
     # Only 1.0s from sentence start to cut, and required is 2.1s -> must drop with explicit C4 note.
     timing["words"][9]["w"] = "end."
@@ -1012,12 +1015,12 @@ def test_compose_frames_narrow_borrowed_picture_and_matching_region():
     assert shot_tall["params"]["camera"][0]["zoom"] >= 1080.0 / 5065.0 - 1e-5
 
     # When the borrowed picture carries a region matching the subject, compose frames that part.
-    picks["assets"]["EXT"]["regions"] = {"VIRGIN_MARY": {"x": 1100, "y": 3100, "rx": 460, "ry": 650}}
+    picks["assets"]["EXT"]["regions"] = {"SUBJECT": {"x": 1100, "y": 3100, "rx": 460, "ry": 650}}
     sb_reg, notes = compose(visual, timing, picks, {"id": "gae"})
     shot_reg = next(s for s in sb_reg["shots"] if s.get("moment") == "m2")
-    assert shot_reg["slots"]["image"].get("region") == "VIRGIN_MARY"
+    assert shot_reg["slots"]["image"].get("region") == "SUBJECT"
     assert shot_reg["params"]["camera"][0]["zoom"] > 1080.0 / 5065.0
-    assert any(n["rule"] == "C3" and "VIRGIN_MARY" in n["what"] for n in notes)
+    assert any(n["rule"] == "C3" and "SUBJECT" in n["what"] for n in notes)
 
 
 def test_main_picture_intro_holds_to_end_of_shot():
@@ -1065,8 +1068,8 @@ def test_pointer_under_strip_is_omitted_with_reason(monkeypatch):
     assert any(n.get('reason') == 'under_strip' for n in notes)
 
 
-def test_intro_continues_when_sentence_start_is_under_three_seconds():
-    visual, timing, picks = _late_word_fixture(next_show={'picture': 'EXT'}, same_subject_about='virgin_mary')
+def test_intro_ends_at_cut_even_when_sentence_start_is_under_three_seconds():
+    visual, timing, picks = _late_word_fixture(next_show={'picture': 'EXT'}, same_subject_about='subject')
     _distinct_views(picks)
     visual['cast'][0]['shown_by'] = [{'region': 'VILLAGE'}, {'picture': 'EXT'}]
     visual['moments'][1]['show'] = {'region': 'VILLAGE'}
@@ -1085,9 +1088,8 @@ def test_intro_continues_when_sentence_start_is_under_three_seconds():
     s2 = next(s for s in sb['shots'] if s.get('moment') == 'm2')
     s3 = next(s for s in sb['shots'] if s.get('moment') == 'm3')
     a = next(o for o in s2['overlays'] if o['technique'] == 'X-ANN-01')
-    b = next(o for o in s3['overlays'] if o['technique'] == 'X-ANN-01')
-    assert a['start']['t'] == pytest.approx(9.5)
-    assert b['start']['t'] + b['dur'] == pytest.approx(15.0)
+    assert not any(o['technique'] == 'X-ANN-01' for o in s3['overlays'])
+    assert a['start']['t'] + a['dur'] == pytest.approx(s3['start']['t'])
 
 
 def test_strip_overlap_checks_the_continuous_camera_path():

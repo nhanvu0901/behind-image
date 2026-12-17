@@ -369,7 +369,7 @@ def test_person_can_be_introduced_over_whole_painting():
     assert not [i for i in validate(doc, timing()) if i.get('rule') in ('V3', 'V5')]
 
 
-def test_borrowed_pool_picture_requires_plan_caption_or_intro():
+def test_borrowed_pool_picture_requires_plan_caption():
     doc = valid()
     doc['moments'][0]['show'] = {'picture': 'pic'}
     picks = {'main_asset': 'main', 'assets': {'main': {}, 'pic': {'title': 'A woven tapestry'}}}
@@ -380,12 +380,12 @@ def test_borrowed_pool_picture_requires_plan_caption_or_intro():
     assert any(i.get('code') == 'picture_unnameable' for i in validate(doc, timing(), picks))
 
 
-def test_borrowed_intro_card_names_picture_and_bad_caption_is_refused():
+def test_borrowed_intro_does_not_replace_caption_evidence():
     doc = valid()
     doc['moments'][0].update(show={'picture': 'pic'}, say=[{'intro': 'river', 'word': 1}])
     doc['cast'][0].update(kind='person', strip=True, shown_by=[{'picture': 'pic'}])
     picks = {'main_asset': 'main', 'assets': {'main': {}, 'pic': {'title': 'A woven tapestry'}}}
-    assert not any(i.get('code') == 'picture_no_caption' for i in validate(doc, timing(), picks))
+    assert {'picture_no_caption', 'intro_on_borrowed_picture', 'strip_without_painting_view'} <= {i.get('code') for i in validate(doc, timing(), picks)}
     doc['moments'][0]['say'] = []
     for value in ('gallerix.org', 'image.jpg', 'pic'):
         doc['captions'] = {'pic': value}
