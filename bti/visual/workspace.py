@@ -133,7 +133,7 @@ def write_catalogue(root: Path, pdir: Path, picks: dict) -> None:
     _json(root / 'inputs/catalogue.json', catalogue)
 
 
-def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str | None = None, sources: str | None = None) -> Path:
+def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str | None = None, sources: str | None = None, estimated=False) -> Path:
     root = Path(root) if root else Path(tempfile.mkdtemp(prefix='bti-visual-'))
     for part in ('inputs', 'images', 'out', 'look'):
         (root / part).mkdir(parents=True, exist_ok=True)
@@ -182,7 +182,7 @@ def build_plan(inp, timing: dict, *, root: Path | None = None, instruction: str 
     (root / 'inputs/sources.md').write_text(validation['sources'], encoding='utf-8')
     _json(root / 'inputs/dossier.json', {'identity': inp.identity, 'details': inp.details})
     from .checkpoint import hashes
-    made_from = hashes(inp.pdir, timing, inp.narration_rev)
+    made_from = hashes(inp.pdir, timing, inp.narration_rev, estimated=estimated)
     from bti.ops.log import ChangeLog
     from bti.script.store import read_object
     from bti.visual.regions import agent_regions

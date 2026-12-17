@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REPO_DIRS = ("bti", "style", "config", "prompts", "skills")
 PROJECT_DIRS = ("media", "audio", "source")
 PROJECT_FILES = ("timing.json", "project.json")
+VOICE_OUTPUTS = frozenset({"timing.json", "audio/mix.m4a", "audio/voice.wav"})
 
 
 def snapshot_dir(root: Path, only_top: tuple | None = None, skip_names: tuple = ("__pycache__",)) -> dict:
@@ -114,13 +115,22 @@ class Guard:
                 "extra": self.extra() if self.extra else None}
 
     def before(self) -> None:
+        from bti.longjob import manager
+        self._voice_running = manager.active(self.project_dir.name, "voice") is not None
         self._before = self._now()
 
     def after(self) -> list[str]:
         if self._before is None:
             return []
         now = self._now()
-        out = diff(self._before["project"], now["project"], ignore_added=True)
+        before_project = self._before["project"]
+        current_project = now["project"]
+        if self._voice_running:
+            # The already-running voice job may replace its own mix and timing
+            # while the title or visual agent works from its captured inputs.
+            before_project = {k: v for k, v in before_project.items() if k not in VOICE_OUTPUTS}
+            current_project = {k: v for k, v in current_project.items() if k not in VOICE_OUTPUTS}
+        out = diff(before_project, current_project, ignore_added=True)
         out += ["repository " + x for x in diff(self._before["repo"], now["repo"])]
         if self._before["extra"] != now["extra"]:
             out.append("changed the comic repository (git status differs)")

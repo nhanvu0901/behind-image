@@ -31,9 +31,9 @@ def narration_hash(project: Path, fallback=None) -> str | None:
     return hashlib.sha1(path.read_bytes()).hexdigest() if path.is_file() else fallback
 
 
-def hashes(project: Path, timing: dict, narration_rev: str) -> dict:
+def hashes(project: Path, timing: dict, narration_rev: str, *, estimated=False) -> dict:
     path = project / 'timing.json'
-    timing_bytes = path.read_bytes() if path.is_file() else store.canonical_json(timing).encode('utf-8')
+    timing_bytes = path.read_bytes() if path.is_file() and not estimated else store.canonical_json(timing).encode('utf-8')
     return {'narration': narration_hash(project, narration_rev), 'timing': hashlib.sha1(timing_bytes).hexdigest()}
 
 

@@ -886,3 +886,129 @@ def test_visual_plan_resumes_dropped_garden_regions(tmp_path, monkeypatch, found
         note = f'Không tìm thấy vùng {name}; dùng {fallback}'
         assert any(note in row for row in result['result']['notes'])
         assert any(note in row['note'] for row in ChangeLog(pdir).records('picks'))
+
+
+@pytest.mark.parametrize("finish", ["done", "error", "cancelled"])
+def test_visual_plan_waits_for_current_voice_before_writing(tmp_path, monkeypatch, finish):
+    import threading
+    import time
+
+    from bti.draft.guard import Guard
+    from bti.longjob import LongJobManager, Part, PartError
+    from bti.picks.auto import session
+    from bti.visual import checkpoint, job, store
+    from bti.visual.timing_est import estimate_timing
+    from bti.voice import align, files
+    from bti.voice.assemble import layout
+    from bti.voice.plan import make_plan
+    from bti.voice.timingfile import build_timing
+
+    root = tmp_path / "projects"
+    root.mkdir()
+    pdir = make_auto_project(root)
+    from bti.picks import doc
+    picks = doc.load(pdir)
+    picks["assets"]["A"]["regions"]["R1"] = {"x": 650, "y": 625, "rx": 280, "ry": 240, "label": "Subject"}
+    doc.save(pdir, picks)
+    estimate = estimate_timing(pdir)
+    assert estimate == estimate_timing(pdir)
+    plan = make_plan(pdir, provider="fake")
+    durations = [len(c.spoken) / 12 for c in plan.chunks]
+    lay = layout(durations, [c.gap for c in plan.chunks], plan.cfg["silence"]["tail"])
+    spans = [{"start": a, "end": b} for a, b in lay["spans"]]
+    words, ranges = align.build_words(plan.chunks, spans, {})
+    real = build_timing(plan, spans, words, ranges["ranges"], lay["duration"], plan.cfg)
+    assert [w["w"] for w in estimate["words"]] == [w["w"] for w in real["words"]]
+    assert [(b["id"], b["w0"], b["w1"]) for b in estimate["beats"]] == [
+        (b["id"], b["w0"], b["w1"]) for b in real["beats"]]
+    assert estimate != real
+    closing = {b.id for ch in plan.narration.chapters if ch.role in ("closing", "outro") for b in ch.beats}
+
+    release = threading.Event()
+    manager = LongJobManager(projects_root=root)
+
+    def voice(ctx):
+        assert release.wait(15)
+        if finish == "error":
+            raise PartError("voice_worker_failed", "test failure")
+        files.write_timing(pdir, real)
+        files.update_manifest(pdir, lambda manifest: manifest.update(
+            narration_rev=plan.narration.rev(), assembled={"sig": plan.assemble_sig},
+            timing={"sig": plan.assemble_sig}))
+
+    voice_job = manager.start("voice", pdir.name, pdir, [Part("voice", "voice", voice)])
+
+    class Agent:
+        def run(self, ws, *, check, **kwargs):
+            context = json.loads((ws / "inputs/context.json").read_text())
+            assert context["mode"] == "plan"
+            assert context["made_from"] == checkpoint.hashes(pdir, estimate, plan.narration.rev(), estimated=True)
+            assert manager.active(pdir.name, "voice") is not None
+            visual = {"schema": "bti.visual/1", "made_from": context["made_from"], "cast": [],
+                      "heads": [], "wanted": [], "moments": [
+                          {"id": f"m{i}", "line": b["id"], "w0": b["w0"], "w1": b["w1"],
+                           "about": None, "show": {"region": "R1"} if b["id"] in closing else {"whole": True},
+                           "move": "hold", "from": "whole",
+                           "say": [], "why": "Toàn cảnh."}
+                          for i, b in enumerate(estimate["beats"])]}
+            (ws / "out/visual.json").write_text(json.dumps(visual), encoding="utf-8")
+            assert check(1) is None
+            return SimpleNamespace(status="ok", steps=1, turns=1, repairs=0, elapsed=0)
+
+    monkeypatch.setattr(session, "agent_module", lambda _: Agent())
+    monkeypatch.setattr(session, "check_installed", lambda _: None)
+    rec = job.start(pdir.name, pdir, manager=manager, web={"on": False},
+                    guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent))
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = manager.get(rec["id"])
+            if status["state"] == "error" or any(p["key"] == "prepare" and p["state"] == "running" for p in status["parts"]):
+                break
+            time.sleep(.02)
+        assert status["state"] == "running", status
+        assert status["parts"][-2]["state"] == "running", status
+        assert store.load(pdir) is None
+        assert not (pdir / "timing.json").exists()
+        if finish == "cancelled":
+            manager.cancel(rec["id"])
+            assert manager.wait(rec["id"], 10)["state"] == "cancelled"
+    finally:
+        release.set()
+        manager.wait(voice_job["id"], 15)
+
+    result = manager.wait(rec["id"], 20)
+    if finish == "done":
+        assert result["state"] == "done", result
+        assert store.load(pdir)["made_from"] == checkpoint.hashes(pdir, real, plan.narration.rev())
+    else:
+        assert result["state"] == finish, result
+        assert store.load(pdir) is None
+        if finish == "error":
+            assert result["error_code"] == "timing_missing"
+
+
+def test_guard_allows_only_voice_outputs_while_voice_job_is_active(tmp_path, monkeypatch):
+    from bti.draft.guard import Guard
+    from bti.longjob import manager
+
+    pdir = tmp_path / "project"
+    (pdir / "audio").mkdir(parents=True)
+    (pdir / "media").mkdir()
+    timing = pdir / "timing.json"
+    mix = pdir / "audio/mix.m4a"
+    media = pdir / "media/image.jpg"
+    for path in (timing, mix, media):
+        path.write_bytes(b"old")
+    monkeypatch.setattr(manager, "active", lambda pid, kind: {"id": "voice"} if kind == "voice" else None)
+    guard = Guard(pdir, extra=lambda: None, repo_root=tmp_path)
+    guard.before()
+    timing.write_bytes(b"real timing")
+    mix.write_bytes(b"new voice mix")
+    assert guard.after() == []
+    media.write_bytes(b"changed")
+    assert guard.after() == ["changed media/image.jpg"]
+    monkeypatch.setattr(manager, "active", lambda pid, kind: None)
+    guard.before()
+    timing.write_bytes(b"changed timing")
+    assert guard.after() == ["changed timing.json"]

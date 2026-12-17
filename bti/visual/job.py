@@ -167,17 +167,34 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
     from bti.picks import doc
     from bti.visual import check, checkpoint, projection, repair, store, workspace
     from bti.script.store import read_object
+    from bti.voice.files import read_manifest
+    from bti.visual.timing_est import estimate_timing
 
     pdir = Path(pdir)
     inp = inputs.load(pdir, redo=True, need_targets=False)
-    timing = read_object(pdir / 'timing.json', 'timing')
-    if not timing:
-        raise inputs.AutoError('timing_missing', 'Timing is required before planning.', 409)
+    if manager is None:
+        from bti.longjob import manager
+    voice_active = manager.active(pid, 'voice')
+
+    def current_manifest():
+        manifest = read_manifest(pdir) or {}
+        sig = (manifest.get('assembled') or {}).get('sig')
+        return bool(sig and (manifest.get('timing') or {}).get('sig') == sig
+                    and manifest.get('narration_rev') == inp.narration_rev)
+
+    using_estimated_timing = voice_active is not None
+    if using_estimated_timing:
+        timing = estimate_timing(pdir)
+    else:
+        timing = read_object(pdir / 'timing.json', 'timing')
+        # Older projects may have timing without a voice manifest.
+        stale = bool(read_manifest(pdir)) and not current_manifest()
+        if not timing or stale:
+            raise inputs.AutoError('timing_missing', 'Timing is required before planning.', 409)
+    timing_box = {'timing': timing, 'estimated': using_estimated_timing}
     timing_lines = {b['id'] for b in (timing.get('beats') or []) if isinstance(b, dict) and isinstance(b.get('id'), str)}
     resolved = draft_run._resolve(pdir, 'picks', model)
     session.check_installed(resolved.model)
-    if manager is None:
-        from bti.longjob import manager
     other = draft_run.other_agent_job(pid, 'picks', manager, run_ok=by_run)
     if other:
         raise inputs.AutoError('agent_job_running', 'Another agent is working on this project.', 409, job_id=other.get('id'))
@@ -189,7 +206,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
     state = {}
     evidence = workspace.source_text(pdir)
     storyboard = read_object(pdir / 'storyboard.json', 'storyboard') or {}
-    input_hashes = checkpoint.hashes(pdir, timing, inp.narration_rev)
+    input_hashes = checkpoint.hashes(pdir, timing, inp.narration_rev, estimated=using_estimated_timing)
     cache_key = checkpoint.key_for(inp, input_hashes, model=resolved.model, web=web_budget.public(),
                                    storyboard=storyboard, templates=workspace.REPO / 'skills/visual_plan',
                                    sources=evidence)
@@ -228,7 +245,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         return notes
 
     def run_plan(ctx):
-        ws = workspace.build_plan(inp, timing, sources=evidence)
+        ws = workspace.build_plan(inp, timing_box["timing"], sources=evidence, estimated=timing_box["estimated"])
         state['plan_workspace'] = ws
         notes = invoke(ws, ctx, limits_plan, 'Agent đang viết kịch bản hình')
         state['visual'], state['regions'], _ = check.read_plan_answer(ws, inp.picks)
@@ -286,7 +303,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         kept = set(existing) - removable
         region_context = {'kept_regions': len(kept), 'existing_regions': sorted(kept), 'planned_regions': sorted(state['regions'])}
         state['region_context'] = region_context
-        ws = workspace.build_choose(pdir, visual, found, timing=timing, main=asset, regions=state['regions'], limits=limits_choose, region_context=region_context)
+        ws = workspace.build_choose(pdir, visual, found, timing=timing_box["timing"], main=asset, regions=state['regions'], limits=limits_choose, region_context=region_context)
         notes = invoke(ws, ctx, limits_choose, 'Agent đang chọn hình')
         state['choice'] = usable_choices(visual, json.loads((ws / 'out/choice.json').read_text(encoding='utf-8')))
         if state['regions']:
@@ -332,7 +349,7 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         first = {'wants': {wid: {'pick': row.get('pick')} for wid, row in state['choice'].items()}}
         second_view = webround.second_search_view(found, first)
         second_visual = {**visual, 'wanted': [w for w in visual['wanted'] if w['id'] in new_ids]}
-        ws = workspace.build_choose(pdir, second_visual, second_view, timing=timing, region_context=state.get('region_context'))
+        ws = workspace.build_choose(pdir, second_visual, second_view, timing=timing_box["timing"], region_context=state.get('region_context'))
         notes = invoke(ws, ctx, limits_choose, 'Agent đang chọn hình tìm thêm')
         second = usable_choices(second_visual, json.loads((ws / 'out/choice.json').read_text(encoding='utf-8')))
         for wid, row in second.items():
@@ -399,7 +416,47 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             checkpoint.save(pdir, cache, cancelled=ctx.cancelled)
         choices.update(recovered)
 
+    def wait_for_timing(ctx):
+        nonlocal timing, timing_lines
+        if not timing_box['estimated']:
+            return
+        ctx.progress(0.0, 'Đợi giọng đọc hoàn tất để lưu kịch bản hình...')
+        window = time.monotonic()
+        while not ctx.cancelled():
+            active = manager.active(pid, 'voice')
+            if active is None:
+                real = read_object(pdir / 'timing.json', 'timing')
+                if not real or not current_manifest():
+                    raise PartError('timing_missing', 'Giọng đọc chưa hoàn tất nên chưa thể lưu kịch bản hình.')
+                def indices(value):
+                    return ([w['w'] for w in value['words']],
+                            [(b['id'], b['w0'], b['w1']) for b in value['beats']])
+                if indices(real) != indices(timing):
+                    raise PartError('picks_auto_stale', 'Lời dẫn hoặc thời gian đã thay đổi trong lúc agent làm việc.')
+                timing = real
+                timing_box.update(timing=real, estimated=False)
+                timing_lines = {b['id'] for b in real['beats']}
+                hashes = checkpoint.hashes(pdir, real, inp.narration_rev)
+                state['visual']['made_from'] = hashes
+                require_current(inp.picks)
+                # Re-key the completed stages for a retry using the real
+                # timing. The write stage still validates all durations.
+                cache['key'] = checkpoint.key_for(inp, hashes, model=resolved.model, web=web_budget.public(),
+                                                 storyboard=storyboard, templates=workspace.REPO / 'skills/visual_plan',
+                                                 sources=evidence)
+                cache['parts']['plan']['state']['visual']['made_from'] = hashes
+                checkpoint.save(pdir, cache, cancelled=ctx.cancelled)
+                ctx.new_window()
+                return
+            if time.monotonic() - window >= 15 * 60:
+                ctx.new_window()
+                window = time.monotonic()
+            time.sleep(1.0)
+
     def prepare_write(ctx):
+        wait_for_timing(ctx)
+        if ctx.cancelled():
+            return
         require_current(inp.picks)
         retry_dropped_regions(ctx)
         if ctx.cancelled():
