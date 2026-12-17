@@ -74,14 +74,15 @@ def test_the_tracked_file_is_the_contract():
                                                            ("solmed", "GPT-6.2-Sol Medium", CODEX_MODEL),
                                                            ("opuslow", "Opus 5.5 Low", "claude:claude-opus-5-5@low"),
                                                            ("sollow", "GPT-6.2-Sol Low", "codex:gpt-6.2-sol@low"),      # owner 12-15: Sol at the effort of each Opus step
-                                                           ("solhigh", "GPT-6.2-Sol High", "codex:gpt-6.2-sol@high")]
+                                                           ("solhigh", "GPT-6.2-Sol High", "codex:gpt-6.2-sol@high"),
+                                                           ("neonmed", "Gemini 4 Neon Medium", "agy:gemini-4-neon-medium")]
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
                                                         "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
                                                         "ending_card": ["ending_card"], "narration_judge": ["narration_judge"],
                                                         "script_second": ["script_second"]}
-    assert dict(c.step_defaults) == {"ending_card": "sonnet", "review": "neonhigh", "narration_judge": "opuslow", "script_second": "solmed"}
-    assert c.step_default("ending_card") == "sonnet" and c.step_default("script") is None
-    assert c.step_default("review") == "neonhigh"
+    assert dict(c.step_defaults) == {"ending_card": "neonmed", "review": "neonmed", "narration_judge": "neonmed", "script_second": "neonmed"}
+    assert c.step_default("ending_card") == "neonmed" and c.step_default("script") is None
+    assert c.step_default("review") == "neonmed"
     assert c.step_of("edit.deep") == "storyboard" and c.step_of("review") == "review" and c.step_of("library.restore") is None
 
 
@@ -401,9 +402,9 @@ def test_the_codex_check_is_cached_and_does_not_touch_the_other_agents(tmp_path,
 def test_only_the_optional_second_writer_defaults_to_the_codex_choice(proj):
     c = AG.load_choices()
     assert c.default != "solmed"
-    assert {step for step, choice in c.step_defaults if choice == "solmed"} == {"script_second"}
+    assert {step for step, choice in c.step_defaults if choice == "solmed"} == set()
     assert all(not str(S.model_for(r)).startswith("codex:") for r in S.ROLES)
-    assert {r for r in S.ROLES if AG.model_for_project(proj, r).model == CODEX_MODEL} == {"script_second"}
+    assert {r for r in S.ROLES if AG.model_for_project(proj, r).model == CODEX_MODEL} == set()
 
 
 def test_choosing_the_codex_agent_for_a_project_gives_every_step_its_model(proj, tmp_path, monkeypatch):
@@ -436,13 +437,13 @@ def test_review_step_falls_back_to_picks_when_unset(proj, settings_file):
     r_neon = AG.model_for_project(proj, "review")
     assert (r_neon.agent_id, r_neon.model, r_neon.source) == ("neon", "agy:gemini-pro-orchestrator-neon", "step")
     assert AG.model_for_project(proj, "picks").agent_id == "opus"
-    # owner 12-06: without a choice for picks or review, the viewer is the review step's own default, Gemini 4 Neon High
+    # owner 12-17: without a choice for picks or review, the viewer is the review step's own default, Gemini 4 Neon Medium
     choose(proj, agent="argon")
     r = AG.model_for_project(proj, "review")
-    assert (r.agent_id, r.model, r.source) == ("neonhigh", "agy:gemini-4-neon-high", "step_default")
+    assert (r.agent_id, r.model, r.source) == ("neonmed", "agy:gemini-4-neon-medium", "step_default")
     choose(proj)
     S.set_machine_agent("opusmed")
-    assert AG.model_for_project(proj, "review").agent_id == "neonhigh"
+    assert AG.model_for_project(proj, "review").agent_id == "neonmed"
     S.set_machine_agent(None)
 
 
@@ -491,16 +492,16 @@ def test_a_bad_step_default_is_named_and_skipped(tmp_path, monkeypatch, proj):
 
 def test_the_tracked_files_give_the_ending_card_to_sonnet(proj):
     r = AG.model_for_project(proj, "ending_card")
-    assert (r.model, r.agent_id, r.source) == ("claude:claude-sonnet-5-5@high", "sonnet", "step_default")
+    assert (r.model, r.agent_id, r.source) == ("agy:gemini-4-neon-medium", "neonmed", "step_default")
     choose(proj, agent="opus")
-    assert AG.model_for_project(proj, "ending_card").agent_id == "sonnet"                 # the project's agent does not move the card off Sonnet
+    assert AG.model_for_project(proj, "ending_card").agent_id == "neonmed"                 # the project's agent does not move the card off its step default
     assert AG.model_for_project(proj, "script.outline").agent_id == "opus"
     assert "ending_card" in S.ROLES and S.ROLE_LABELS["ending_card"] and "ending_card" not in S.AGENTIC_ROLES
 
 
 
 @pytest.mark.parametrize("enabled, expected", [
-    (False, [("neonhigh", "step_default"), ("sonnet", "step_default"), ("opus", "default")]),
+    (False, [("neonmed", "step_default"), ("neonmed", "step_default"), ("opus", "default")]),
     (True, [("opus", "machine_all_steps")] * 3),
 ])
 def test_agent_all_steps_resolution(proj, settings_file, enabled, expected):
@@ -527,7 +528,7 @@ def test_project_choices_win_with_agent_all_steps_enabled(proj, settings_file):
 def test_narration_versions_and_judge_use_the_project_agent_document(proj):
     initial = AG.project_view(proj)
     assert initial["narration_versions"] == 1
-    assert initial["effective"]["narration_judge"]["model"] == "claude:claude-opus-5-5@low"
+    assert initial["effective"]["narration_judge"]["model"] == "agy:gemini-4-neon-medium"
 
     for invalid in (None, True, False, 0, 3, 1.0, 2.0, "2", [], {}):
         with pytest.raises(AG.AgentError) as exc:
@@ -549,7 +550,7 @@ def test_narration_versions_and_judge_use_the_project_agent_document(proj):
 def test_second_narration_writer_is_an_opt_in_project_setting(proj):
     initial = AG.project_view(proj)
     assert initial["narration_second_writer"] is False
-    assert initial["effective"]["script_second"]["model"] == CODEX_MODEL
+    assert initial["effective"]["script_second"]["model"] == "agy:gemini-4-neon-medium"
     for invalid in (None, 1, 0, "true", [], {}):
         with pytest.raises(AG.AgentError) as exc:
             AG.update_project(proj, {"narration_second_writer": invalid}, initial["rev"])

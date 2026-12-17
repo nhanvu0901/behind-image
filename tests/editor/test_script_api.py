@@ -437,7 +437,7 @@ def test_narration_versions_routes_cost_and_single_chapter_regeneration(c, tmp_p
     set_narration_versions(c, 2)
     state = c.get(P + "/state").json()
     assert state["narration_versions"]["value"] == 2
-    assert state["narration_versions"]["judge"]["id"] == "opuslow"
+    assert state["narration_versions"]["judge"]["id"] == "neonmed"
     assert any(line.startswith("narration versions: 2") for line in status_text(state))
     action = next(a for a in state["next_actions"] if a["id"] == "narration.generate")
     assert action["cost"]["kind"] == "model"
@@ -497,7 +497,8 @@ def test_second_writer_uses_step_model_or_falls_back(c, tmp_path, monkeypatch, u
 
     outline_ready(c)
     agent = c.get(P + "/agent").json()
-    r = c.put(P + "/agent", json={"base_rev": agent["rev"], "narration_versions": 2, "narration_second_writer": True})
+    assert agent["effective"]["script_second"]["model"] == "agy:gemini-4-neon-medium"
+    r = c.put(P + "/agent", json={"base_rev": agent["rev"], "narration_versions": 2, "narration_second_writer": True, "steps": {"script_second": "solmed"}})
     assert r.status_code == 200 and r.json()["narration_second_writer"]
     second_id = r.json()["effective"]["script_second"]["model"]
     assert second_id == "codex:gpt-6.2-sol@medium"

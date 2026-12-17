@@ -70,6 +70,11 @@
       "id": "solhigh",
       "label": "GPT-6.2-Sol High",
       "model": "codex:gpt-6.2-sol@high"
+    },
+    {
+      "id": "neonmed",
+      "label": "Gemini 4 Neon Medium",
+      "model": "agy:gemini-4-neon-medium"
     }
   ],
   "steps": {
@@ -103,9 +108,9 @@
     ]
   },
   "step_defaults": {
-    "ending_card": "sonnet",
-    "review": "neonhigh",
-    "narration_judge": "opuslow",
-    "script_second": "solmed"
+    "ending_card": "neonmed",
+    "review": "neonmed",
+    "narration_judge": "neonmed",
+    "script_second": "neonmed"
   }
 }
