@@ -18,7 +18,7 @@ import numpy as np
 from . import registry as R
 
 EARTH_KM = 6371.0
-FRAME_W, FRAME_H = 1920, 1080
+from .limits import CANVAS_W as FRAME_W, CANVAS_H as FRAME_H     # noqa: E402 - the one canvas size
 LAT_LIMIT = 85.0511287798
 MIN_WIDTH_KM, MAX_WIDTH_KM = 50.0, 20000.0
 NARROW_KM = 1500.0               # views narrower than this use the 1:10m outlines (contract section 6)

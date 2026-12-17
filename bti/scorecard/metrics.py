@@ -18,7 +18,7 @@ from . import visual as V
 SCHEMA = "bti.scorecard/1"
 POINTING_TECHNIQUES = ("HI-01", "X-HI-01", "AN-01")
 IDENTITY_CHECK_PREFIXES = ("ID-MARK-", "ID-BRAND-")
-SAMPLE_S = 0.25
+SAMPLE_S = VC.SAMPLE_S
 
 
 def _read_json(path: Path) -> dict | None:

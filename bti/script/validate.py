@@ -12,7 +12,8 @@ from pathlib import Path
 
 from . import cold_open, earlier_lines, reader, sourcenames
 from .measures import CASE_LIMITS
-from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
+from .stats import MAX_SENTENCE_WORDS, STYLE_TARGETS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
+from .limits import TURN_MAX_PCT, TURN_MIN_PCT
 from .limits import (
     ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS,
     ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, LOOK_INVITES_MAX, OFF_LINE_MAX, OFF_LINE_TOLERANCE, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING,
@@ -228,11 +229,11 @@ def _turn_position(turn, lengths):
     before = 0
     for chapter, words in lengths:
         if chapter == turn and words > 0:
-            if before * 100 < 45 * total or before * 100 > 65 * total:
+            if before * 100 < TURN_MIN_PCT * total or before * 100 > TURN_MAX_PCT * total:
                 pct = round(100 * before / total, 1)
                 yield issue("warning", "steps_turn_position",
-                            f"The turn chapter {turn} starts at {pct:g}% of the words. Start it between 45% and 65%.",
-                            chapter=turn, args={"pct": pct, "min": 45, "max": 65})
+                            f"The turn chapter {turn} starts at {pct:g}% of the words. Start it between {TURN_MIN_PCT}% and {TURN_MAX_PCT}%.",
+                            chapter=turn, args={"pct": pct, "min": TURN_MIN_PCT, "max": TURN_MAX_PCT})
             break
         before += max(0, words)
 
@@ -682,8 +683,9 @@ def _bridge_issues(co, outline, brief, history) -> list[dict]:
 
 
 def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, brief: dict | None = None, card: dict | None = None,
-                       project_dir: Path | None = None) -> list[dict]:
-    """Check the narration, including variation against stored projects when a project path is given."""
+                       project_dir: Path | None = None, stats: dict | None = None) -> list[dict]:
+    """Check the narration, including variation against stored projects when a project path is given. `stats` is the caller's own
+    `narration_stats(n, outline, wps, painter=...)` for the same input, so a caller that shows the numbers computes them once."""
     out = _outro_structure(n.chapters)
     opening = cold_open.find_cold_open(n, outline)
     co = cold_open.inspect(opening, brief)
@@ -693,7 +695,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     if gate:
         out.append(gate)
     settings = brief or {}
-    st = narration_stats(n, outline, wps, painter=(settings.get("painting") or {}).get("artist", ""))
+    st = stats if stats is not None else narration_stats(n, outline, wps, painter=(settings.get("painting") or {}).get("artist", ""))
     case = settings.get("kind") == "case"
     if case:
         excess = {key: {"count": st["ear"][key], "limit": limit} for key, limit in CASE_LIMITS.items() if st["ear"][key] > limit}
@@ -838,7 +840,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     out.append(issue("info", "length", f"{st['words']} words, about {st['minutes']:.1f} minutes at {wps} words per second."))
     med = st["sentence_profile"]["median"]
     med_str = f"{med:.1f}".rstrip("0").rstrip(".") if isinstance(med, float) else f"{med}"
-    out.append(issue("info", "sentence_median", f"Median sentence length: {med_str} words (target 8 to 18, none over {MAX_SENTENCE_WORDS})."))
+    out.append(issue("info", "sentence_median", f"Median sentence length: {med_str} words (target {STYLE_TARGETS['median'][0]} to {STYLE_TARGETS['median'][1]}, none over {MAX_SENTENCE_WORDS})."))
     for note in st["sentence_profile"]["notes"]:
         out.append(issue("info", "sentence_profile", note))
     if outline and brief:

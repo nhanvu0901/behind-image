@@ -196,9 +196,9 @@ def state_of(pdir: Path, brief: dict | None = None) -> dict | None:
 # ----------------------------------------------------------------------------------------------------------------------- the prompt
 def build_prompt(brief: dict, root: Path | None = None) -> str:
     """Fill the ending card prompt with the brief's book sources."""
-    from .prompting import _fill, _read, fill_kind_blocks
+    from .prompting import _fill, _read, fill_kind_blocks, number_placeholders
     template = fill_kind_blocks(_read("ending_card.md", root), brief, root)
-    text = _fill(template, {"BRIEF": render_brief(brief, include_bio=False)})
+    text = _fill(template, {"BRIEF": render_brief(brief, include_bio=False), **number_placeholders()})
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 

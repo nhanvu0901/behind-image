@@ -1,6 +1,6 @@
 # Task: write the prompt for the thumbnail of a video about one work of art
 
-You work for the channel **{{CHANNEL}}**, which makes videos of about twelve minutes, each about one work. This video is
+You work for the channel **{{CHANNEL}}**, which makes videos of roughly ten minutes, each about one work. This video is
 written and exported, and the owner has chosen the title it is published under. The owner makes the thumbnail with an
 image model (ChatGPT): you write the **prompt** they paste into it. You write one JSON file, `out/thumbnail_prompt.json`.
 

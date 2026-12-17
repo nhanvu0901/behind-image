@@ -10,10 +10,11 @@ from bti import textfold
 from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
-from .helpers import found_clip, unused_wants
+from .helpers import found_clip, show_parts, unused_wants
 from .helpers import BORROWED_RETURNS_HINT, MAX_BORROWED_SHOWINGS, borrowed_showing_starts, resolve_want, visible_pair_parts
 from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, borrowed_show, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
 from .schema import VALIDATOR
+from bti.engine import limits as EL
 
 SUBTITLE_MAX_WORDS = 8
 CLOSING_VIEW_FIX = ("Give the whole closing chapter one view: the subject of the video as a whole. "
@@ -50,7 +51,45 @@ OPENING_REGION_FIX = ("In the opening use only the whole painting, the group of 
 
 # Explainers that take the painting off the screen or fill it with text (TIME-01, TREE-01, a NUM-01 comparison) stand only in the
 # middle of a video: never as the viewer arrives (the same second as viewchecks.EARLY_S), in the closing chapter or in the outro.
-EXPLAINER_EARLY_S = 30.0
+EXPLAINER_EARLY_S = EL.EARLY_S                      # one rule with the storyboard check
+CLIPS_PER_VIDEO = (2, 4)            # the owner's choice (2026-12-14): two to four clips in a video, where the narration gives such sentences
+
+
+def _clip_rules(doc: dict, beats: dict, cold_ids: set, closing_line_ids: set, issue) -> None:
+    """The clip rules of the visual plan (skills/visual_plan/PLAN.template.md): at most CLIPS_PER_VIDEO[1] clips in a video, never two clips
+    in a row, none in the cold open or the close. Warnings: the model is told, a plan saved before these checks still composes. The lower
+    end is not checked, because the plan asks for clips only where the narration gives such sentences."""
+    clips = {w["id"]: w for w in doc["wanted"] if w.get("kind") == "clip"}
+    by_picture = {w["picture"]: w["id"] for w in clips.values() if w.get("status") == "found" and w.get("picture")}
+    def clip_of(moment):
+        for part in show_parts(moment.get("show")):
+            if part.get("want") in clips:
+                wanted = clips[part["want"]]
+                if wanted.get("status") == "none":
+                    continue            # no footage was found: the moment shows its `else`
+                return part["want"]
+            if part.get("picture") in by_picture:
+                return by_picture[part["picture"]]
+        return None
+    shown = [(m, clip_of(m)) for m in doc["moments"]]
+    asked = [w["id"] for w in clips.values() if w.get("status") != "none"]
+    if len(asked) > CLIPS_PER_VIDEO[1]:
+        issue("V4", None, f"The plan asks for {len(asked)} clips ({', '.join(asked)}); a video has {CLIPS_PER_VIDEO[0]} to {CLIPS_PER_VIDEO[1]}. "
+              f"Keep the clips whose footage shows the thing best and ask for stills for the rest.", path="wanted", level="warning",
+              code="clips_too_many", args={"clips": asked, "max": CLIPS_PER_VIDEO[1]})
+    for (prev, prev_clip), (m, clip) in zip(shown, shown[1:]):
+        if prev_clip and clip and prev_clip != clip:
+            issue("V4", m["id"], f"{prev['id']}, {m['id']}: two clips ({prev_clip}, {clip}) follow each other. Put a view of the painting or a still "
+                  f"between them, or keep one clip.", level="warning", code="clips_in_a_row", moments=[prev["id"], m["id"]],
+                  args={"clips": [prev_clip, clip]})
+    for m, clip in shown:
+        if not clip:
+            continue
+        where = ("the cold open" if (beats.get(m["line"]) or {}).get("chapter") in cold_ids
+                 else "the close" if m["line"] in closing_line_ids else None)
+        if where:
+            issue("V4", m["id"], f"{m['id']}: no clip in {where}. Show the painting or a still here, and the clip {clip} on a line of a middle chapter.",
+                  level="warning", code="clip_in_opening" if where == "the cold open" else "clip_in_close", args={"clip": clip})
 
 
 def explainer_kinds(moment: dict) -> list[str]:
@@ -282,6 +321,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                        f"{{\"want\": \"{w['id']}\", \"else\": <a region or the whole painting>}}, or remove it from wanted.")
         issue("V4", None, message, path="wanted", level="warning", code="wanted_unused",
               args={"want": w["id"], "kind": w.get("kind"), "status": w.get("status")})
+    _clip_rules(doc, beats, cold_ids, closing_line_ids, issue)
     if picks is not None:
         for member in cast:
             for place in member['shown_by']:

@@ -28,13 +28,12 @@ import json
 import os
 import re
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from bti import settings as S
-from bti.fsio import atomic_replace
+from bti.fsio import quarantine
 from bti.script import store as sstore
 from bti.script.brief import REPO_ROOT
 
@@ -410,12 +409,7 @@ def project_view(project_dir: Path | str) -> dict:
 _ABSENT = object()
 
 
-def _quarantine(path: Path) -> None:
-    """Move an unreadable agent.json aside (agent.json.corrupt-<time>) so that a new choice never silently overwrites it."""
-    try:
-        atomic_replace(path, path.with_name("%s.corrupt-%d" % (path.name, int(time.time()))))
-    except OSError:
-        pass
+_quarantine = quarantine   # moves an unreadable agent.json aside (bti.fsio.quarantine)
 
 
 def update_project(project_dir: Path | str, changes: dict, base_rev: Any) -> dict:

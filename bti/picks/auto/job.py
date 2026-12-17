@@ -22,6 +22,7 @@ write part skips the lines it already wrote. A line that already has pictures is
 """
 from __future__ import annotations
 
+import math
 import shutil
 import time
 from pathlib import Path
@@ -50,6 +51,17 @@ EST_SECONDS = {"plan": 600, "search": 120, "choose": 600, "write": 300, "web": 1
 #   PLAN_LIMITS = 30 min / 140 steps (1 repair), CHOOSE_LIMITS = 45 min / 280 steps (2 repairs: check sheets + optional 1 correction).
 PLAN_LIMITS = session.Limits(minutes=30, steps=140, repairs=1)
 CHOOSE_LIMITS = session.Limits(minutes=45, steps=280, repairs=2)
+# Those numbers were measured on a 61-line run; a narration may have up to `inputs.MAX_LINES` = 150 lines. A run over more lines gets the same
+# budget per line (never less than the limits above), so a long narration does not run out of steps half way (REVIEW-main C6).
+MEASURED_LINES = 61
+
+
+def limits_for(base: "session.Limits", lines: int) -> "session.Limits":
+    """`base` for a run of at most MEASURED_LINES lines; more lines scale minutes and steps in proportion (repairs stay)."""
+    if not isinstance(lines, int) or lines <= MEASURED_LINES:
+        return base
+    k = lines / MEASURED_LINES
+    return session.Limits(minutes=math.ceil(base.minutes * k), steps=math.ceil(base.steps * k), repairs=base.repairs)
 
 
 def _manager():
@@ -540,8 +552,8 @@ def _finish_run(r: _Run, result: dict, reasons: dict, ctx) -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------------- start
-def _limits(kw: dict) -> dict:
-    return {"plan": kw.get("plan_limits") or PLAN_LIMITS, "choose": kw.get("choose_limits") or CHOOSE_LIMITS}
+def _limits(kw: dict, lines: int = 0) -> dict:
+    return {"plan": kw.get("plan_limits") or limits_for(PLAN_LIMITS, lines), "choose": kw.get("choose_limits") or limits_for(CHOOSE_LIMITS, lines)}
 
 
 def start(pid: str, pdir: Path, *, beats: list | None = None, redo: bool = False, base_rev: str | None = None, model: str | None = None,
@@ -566,7 +578,7 @@ def start(pid: str, pdir: Path, *, beats: list | None = None, redo: bool = False
         session.check_installed(res.model)
     except DraftError as e:
         raise AutoError(e.code, e.message, 409)
-    run = _Run(pdir, pid, inp, res, limits=_limits(seams), seams=seams)
+    run = _Run(pdir, pid, inp, res, limits=_limits(seams, len(inp.targets)), seams=seams)
     m = manager or _manager()
     other = draft_run.other_agent_job(pid, KIND, m, run_ok=by_run)      # join2: a prompt-box turn, a draft or an automatic run holds the one agent: one at a time
     if other is not None:

@@ -23,7 +23,7 @@ CHAPTERS
 ## c01 COLD OPEN
 ROLE: cold_open
 CARD: no
-BUDGET: 120
+BUDGET: 70
 PURPOSE: what this chapter does for the question
 FACTS: f01, f03
 SHOW: D2; the distant mountain peaks

@@ -398,8 +398,26 @@ class Ctx:
         self.title_state, self.title_rev = "none", None   # titlestep: none | done | stale of the project's title, and the revision of title.json
         self.sb_title: str | None = None                  # titlestep: the video's title the saved storyboard already carries (`identity.video_title`), if any
         self.card: dict | None = None                     # worker endcard: `endcard.state_of` (None: the project is not made from a library painting)
+        self.sb_doc: dict | None = None                   # the storyboard `_load_storyboard` parsed (None: none, or corrupt); read-only for the builders
+        self._json: dict[str, Any] = {}                   # `json_of`: files of the project already parsed in this request
         self.src_stale: dict = {"outline": False, "narration": False, "at": None}     # worker srcrefresh: documents written from older source text
         self.from_library = False                         # worker srcrefresh: the project has an artwork key and a dossier (sources.refresh applies)
+
+    def json_of(self, name: str) -> Any:
+        """The parsed JSON of the project file `name`, read once per request (the builders and the loaders read the same few files many times).
+        A read that fails raises again on every call, as `read_json` would. The answer is shared: never change it in place."""
+        if name not in self._json:
+            if name == "storyboard.json" and self.sb_doc is not None:
+                self._json[name] = (True, self.sb_doc)
+            else:
+                try:
+                    self._json[name] = (True, read_json(self.d / name))
+                except Exception as e:      # noqa: BLE001 - kept and raised again, exactly as the reader raised it
+                    self._json[name] = (False, e)
+        ok, value = self._json[name]
+        if not ok:
+            raise value
+        return value
 
     # -- steps
     def page_state(self, sid: str) -> str:
@@ -605,6 +623,12 @@ def storyboard_old_narration(d: Path, sb: dict) -> bool:
     return False
 
 
+def _json_of(c, name: str) -> Any:
+    """`Ctx.json_of` when the context has it (a request's own cache); a plain read for a lighter context (tests build one by hand)."""
+    reader = getattr(c, "json_of", None)
+    return reader(name) if reader is not None else read_json(c.d / name)
+
+
 def _load_storyboard(c: Ctx) -> None:
     f = c.d / "storyboard.json"
     c.sb_exists = f.is_file()
@@ -623,6 +647,7 @@ def _load_storyboard(c: Ctx) -> None:
                   fix=hints_mod.hint("storyboard_corrupt", 409, c.pid)["fix"] if c.has_history else hints_mod.hint("no_history_copy", 404, c.pid)["fix"],
                   vi="Storyboard không đọc được.")
         return
+    c.sb_doc = sb
     c.sb_old_narration = not c.imported and _try(lambda: storyboard_old_narration(c.d, sb), False)
     c.sb_rev, c.sb_approval = compute_rev(sb), storyboard_approval(sb)
     if c.sb_old_narration:
@@ -714,7 +739,7 @@ def _load_changes(c: Ctx) -> None:
         if kind == "picks":
             cur, rev = pdoc.load_or_new(c.d), c.picks_ops_rev
         elif c.sb_exists and not c.sb_corrupt:
-            cur, rev = read_json(c.d / "storyboard.json"), c.sb_rev
+            cur, rev = _json_of(c, "storyboard.json"), c.sb_rev
         else:
             continue
         later = [x for x in log.records(kind) if number(x["batch"]) > number(r["batch"])]
@@ -892,7 +917,7 @@ def b_music_auto(c: Ctx):
             from bti.engine.timing import Timing
             from bti.music.document import MusicError, validate as validate_music
             from bti.music.export import landmarks
-            sb = read_json(c.d / "storyboard.json")
+            sb = _json_of(c, "storyboard.json")
             tm = Timing.load(c.d / "timing.json")
             duration = tm.resolve(sb["end"])
             validate_music(music_doc, idx, tm, duration, landmarks(sb, tm))
@@ -1164,9 +1189,9 @@ def b_storyboard_compose(c: Ctx):
     if not c.picks_main:
         needs.append("main_asset")
     from bti.draft.inputs import canon_hash
-    visual = _try(lambda: read_json(c.d / "visual.json"), None)
-    timing = _try(lambda: read_json(c.d / "timing.json"), None) if c.has_timing else None
-    sb = _try(lambda: read_json(c.d / "storyboard.json"), {}) if c.sb_exists else {}
+    visual = _try(lambda: _json_of(c, "visual.json"), None)
+    timing = _try(lambda: _json_of(c, "timing.json"), None) if c.has_timing else None
+    sb = _try(lambda: _json_of(c, "storyboard.json"), {}) if c.sb_exists else {}
     made_from = (sb.get("made_from") or {}) if isinstance(sb, dict) else {}
     stale = made_from.get("visual") != canon_hash(visual) or made_from.get("timing") != canon_hash(timing)
     return E(needs, {"base_rev": c.sb_rev, "actor": c.actor("draft")}, advances=stale)
@@ -1695,9 +1720,8 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
         if isinstance(visual, dict):
             answer["visual_missing"] = _try(lambda: missing_sentences(visual), [])
             # brief 9: the clips the plan asked for, found, and the storyboard shows (the end of an automatic run reports them)
-            from bti.script.store import read_object as _read_object
             from bti.visual.helpers import clip_counts
-            answer["visual_clips"] = _try(lambda: clip_counts(visual, _read_object(d / "storyboard.json", "storyboard")), None)
+            answer["visual_clips"] = None if c.sb_corrupt else _try(lambda: clip_counts(visual, c.sb_doc), None)     # the storyboard parsed once
             if answer["visual_missing"]:
                 picks_step = next((step for step in answer["steps"] if step["step"] == "picks"), None)
                 if picks_step is not None:

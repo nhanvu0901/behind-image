@@ -19,9 +19,10 @@ from bti.media.sources import web as web_source
 from bti.fsio import atomic_replace
 
 from . import search as asearch
+from .shapes import CLIP_SECONDS
 
-MIN_SPAN = 4
-MAX_SPAN = 10
+MIN_SPAN = int(CLIP_SECONDS[0])          # the clip lengths the plan may ask for (shapes.CLIP_SECONDS)
+MAX_SPAN = int(CLIP_SECONDS[1])
 PREVIEW_SECONDS = 12
 PREVIEW_HEIGHT = 360
 CLIP_ERRORS = (MediaError, http.MediaHTTPError, OSError, ValueError, subprocess.TimeoutExpired)

@@ -15,8 +15,8 @@ OFFERED_CAMERA_TECHNIQUES = ("CAM-01", "CAM-03", "CAM-04", "CAM-05", "STATIC-01"
 
 ARRIVE_BEFORE_WORD_S = 0.30     # arrive at least 0.3 s before the naming overlay's word
 ARRIVE_DEFAULT_FRAC = 0.45      # without a naming word, arrive by 45% of the shot
-HOLD_MIN_S = 2.0                # end hold requirement (matches VC.ARRIVE_MIN_S)
-HOLD_MIN_SHARE = 0.55           # or 55% of the shot (matches VC.ARRIVE_MIN_SHARE)
+HOLD_MIN_S = VC.ARRIVE_MIN_S    # end hold requirement: the storyboard check's own number
+HOLD_MIN_SHARE = VC.ARRIVE_MIN_SHARE   # or this share of the shot
 MIN_TRAVEL_S = 0.60             # shorter than this cannot comfortably ease across a painting
 MAX_TRAVEL_SPEED = 0.35         # frame-widths / second (derived from stored Arnolfini storyboard speeds)
 ZOOM_RATE_MAX = 1.0             # octaves / second: abs(log2(end_zoom / start_zoom)) / travel_s <= 1.0

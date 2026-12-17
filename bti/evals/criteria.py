@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from bti.script import sourcenames
-from bti.script.stats import MAX_SENTENCE_WORDS
+from bti.script.stats import MAX_SENTENCE_WORDS, WPS_DEFAULT
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -269,7 +269,7 @@ def narration_words_within_target(o, tolerance):
     return _ok(target > 0 and abs(ratio - 1) <= tolerance, round(ratio, 3), "%d words for a target of %d" % (words, target), "%d words for a target of %d (%.0f%% off)" % (words, target, abs(ratio - 1) * 100))
 
 
-@criterion("narration.minutes_at_least", needs=("narration",), params={"minutes": P("number", required=True), "wps": P("number", 2.41)})
+@criterion("narration.minutes_at_least", needs=("narration",), params={"minutes": P("number", required=True), "wps": P("number", WPS_DEFAULT)})
 def narration_minutes_at_least(o, minutes, wps):
     """Read aloud at `wps` words per second (2.41 is the measured speed of the voice) the narration lasts at least `minutes` minutes."""
     words = sum(len(_words(b.get("text"))) for _, b in _beats(o))

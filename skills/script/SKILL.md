@@ -113,9 +113,9 @@ make the outline again. Do not approve a narration more than 20% over its target
 
 Take the numbers from `docs/APP_GUIDE.md` (sections 5.1 to 5.5); the page shows the same checks.
 
-- **Length.** The video is 10 minutes or more: at the reading speed of 2.41 words per second that is at least about 1,450 words. The target is the project's word count (the brief options); under 70% of it is an error (`words_under`), more than 15% away from it a warning.
+- **Length.** The target is the project's word count (the brief options); under 70% of it is an error (`words_under`), and the whole narration more than 20% away from it (`words_off_target`) or a chapter more than 20% away from its budget (`chapter_off_budget`) is a warning. Most videos come to 1,300 to 1,900 words; a shorter one that walks straight to its answer is fine. Never pad to reach a length.
 - **Only spoken words.** No markup, no source codes (`PAY-07`), no fact codes (`f03`), no brackets, bullets or `;`, `:`, `( )` and dashes (the voice cannot pause on them). A line is at most 90 words: split longer ones.
-- **Rhythm.** Median sentence 12 to 22 words; **no sentence over 25 words** (the one limit: the prompts say it, `long_sentence` warns above it, the bench uses it); no more than 5% under 4; short and long sentences alternate.
+- **Rhythm.** Median sentence 8 to 18 words; **no sentence over 25 words** (the one limit: the prompts say it, `long_sentence` warns above it, the bench uses it); no more than 10% under 4; short and long sentences alternate (the numbers are `STYLE_TARGETS` in `bti/script/stats.py`).
 - **A narrator, not a review of books.** No line names the author of a source book (`source_author_named`) and none speaks about the sources themselves, "the books", "both books", "the sources", "that passage",
   or carries a remark meant for the owner (`source_talk`). Both warnings STOP an automatic run, because the voice that follows is about an hour: fix the lines first (`narration.generate` for the chapter with a
   note, or `narration.ops`). They look for the surnames of the project's source books as whole words with their capital; "the Book of Exodus", "the books on the table" and "Sir Thomas Hodge" (another

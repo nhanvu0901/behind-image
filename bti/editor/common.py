@@ -11,16 +11,15 @@ import copy
 import hashlib
 import json
 import math
-import os
 import re
-import tempfile
 import threading
 import time
 from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
-from bti.script.store import ProjectGone, make_parent
+from bti.script.store import ProjectGone
+from bti.script.store import write_json_atomic       # noqa: F401 - one atomic JSON write (it was a copy here)
 from bti.fsio import atomic_replace
 
 PID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -292,24 +291,6 @@ def storyboard_shape_problem(doc: Any) -> str | None:
 def read_json(path: Path) -> Any:
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
-
-
-def write_json_atomic(path: Path, data: Any, levels: int = 1) -> None:
-    """Atomic write. At most `levels` missing folders are made, never the project folder itself (ProjectGone)."""
-    make_parent(path, levels)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
-        atomic_replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
 
 
 def quarantine(path: Path) -> Path | None:

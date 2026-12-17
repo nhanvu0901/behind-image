@@ -20,7 +20,7 @@ import numpy as np
 from . import registry as R
 from . import vfx
 
-CANVAS_W, CANVAS_H = 1920, 1080
+from .limits import CANVAS_W, CANVAS_H                # noqa: E402 - the one canvas size
 
 
 # ----------------------------------------------------------------------------- caches

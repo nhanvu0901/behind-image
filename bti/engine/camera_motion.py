@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import math
 
-FRAME_W, FRAME_H = 1920.0, 1080.0
+from .limits import CANVAS_H as _H, CANVAS_W as _W          # noqa: E402 - the one canvas size
+FRAME_W, FRAME_H = float(_W), float(_H)
 TURN_TOL = 0.03          # a reversal of the frame's centre smaller than 3% of the frame is noise
 ZOOM_TURN_TOL = 0.05     # a zoom reversal under 5% is noise (the deliberate 4% "arrive early, then push" step is not a turn)
 SAME_VIEW_OVERLAP = 0.70

@@ -136,7 +136,7 @@ def numbers(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, 
     the validation issues with level and code (validate.py)."""
     settings = brief or {}
     st = narration_stats(n, outline, wps, painter=(settings.get("painting") or {}).get("artist", ""))
-    issues = validate.validate_narration(n, outline, wps=wps, brief=brief, card=card, project_dir=pdir)
+    issues = validate.validate_narration(n, outline, wps=wps, brief=brief, card=card, project_dir=pdir, stats=st)
     slim = [{k: i[k] for k in ("level", "code", "chapter", "beat") if i.get(k)} for i in issues]
     return {"words": st["words"], "target_words": st["target_words"], "minutes": st["minutes"], "softeners_per_1000": st["softeners_per_1000"],
             "sentence_profile": st["sentence_profile"], "ear": {key: st["ear"][key] for key in EAR_COUNTS},

@@ -18,3 +18,7 @@ BOX_MIN_PX = 16                                     # a `box` param (canvas px) 
 
 # Source pixels may be enlarged at most this many times at 1080p for a detail.
 MAX_DETAIL_ZOOM = 10.0
+
+# Shared with code that must stay light (bti.visual.validate, bti.draft.zones import these without loading the renderer).
+EARLY_S = 30.0                                      # no base explanatory component (map, time axis, tree, two-state picture) before this second
+WHOLE_FIT_PCT = 95.5                                # whole-painting fit share when no style/identity override is given

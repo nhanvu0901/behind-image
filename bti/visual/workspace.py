@@ -53,6 +53,20 @@ def project_validation_inputs(project: Path, timing: dict, *, evidence: dict | N
             **(project_evidence(project) if evidence is None else evidence)}
 
 
+def plan_numbers() -> dict:
+    """Numbers of the checks that the plan template still writes by hand (REVIEW-main B7, B8), offered as `{{NAME}}` placeholders so a
+    template can name them instead. A name no template uses is not filled."""
+    from bti.compose.detail import CLOSE_HOLD_S, CLOSE_REGION_AREA_SHARE, MAGNIFY_REGION_AREA_SHARE
+    from bti.picks.auto.shapes import CLIP_SECONDS
+    from bti.picks.doc import CAPTION_MAX, MAX_REGIONS
+    from .validate import CLIPS_PER_VIDEO, SUBTITLE_MAX_WORDS
+    return {"CLOSE_REGION_MAX_PCT": round(CLOSE_REGION_AREA_SHARE * 100), "CLOSE_HOLD_S": f"{CLOSE_HOLD_S:g}",
+            "MAGNIFY_REGION_MAX_PCT": round(MAGNIFY_REGION_AREA_SHARE * 100), "CAPTION_MAX_CHARS": CAPTION_MAX,
+            "SUBTITLE_MAX_WORDS": SUBTITLE_MAX_WORDS, "MAX_REGIONS": MAX_REGIONS,
+            "CLIP_MIN_S": f"{CLIP_SECONDS[0]:g}", "CLIP_MAX_S": f"{CLIP_SECONDS[1]:g}",
+            "CLIPS_PER_VIDEO_MIN": CLIPS_PER_VIDEO[0], "CLIPS_PER_VIDEO_MAX": CLIPS_PER_VIDEO[1]}
+
+
 def render_plan(text: str, style: str = "gae") -> str:
     """Fill planner limits from the same style and quality targets used by checks."""
     from bti.engine.registry import load_bundle
@@ -65,7 +79,7 @@ def render_plan(text: str, style: str = "gae") -> str:
               "OPENING_REGION_MIN_SPAN_PCT": round(OPENING_REGION_MIN_SPAN * 100),
               "CLOSING_REGION_MIN_PCT": round(float(cfg.get("closing_region_min_area", 0.10)) * 100),
               "LABEL_MAX_WORDS": cfg["label_max_words"], "REGION_REPEAT_MAX": targets["region_repeat_max"],
-              "WHOLE_REPEAT_MAX": targets["whole_repeat_max"], "PAINTING_HOLD_MAX_S": targets["painting_hold_max_s"]}
+              "WHOLE_REPEAT_MAX": targets["whole_repeat_max"], "PAINTING_HOLD_MAX_S": targets["painting_hold_max_s"], **plan_numbers()}
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", str(value))
     return text
@@ -260,6 +274,8 @@ def build_choose(pdir: Path, visual: dict, search: dict, *, timing: dict | None 
         (root / 'tighten/TASK.md').write_text('Follow the region instructions in ../TASK.md; write out/tighten.json relative to the choose folder.\n', encoding='utf-8')
     instruction = (REPO / 'skills/visual_plan/CHOOSE.template.md').read_text(encoding='utf-8')
     instruction = instruction.replace('{{CHECK_CMD}}', '.\\check.cmd' if windows else './check')
+    for key, value in plan_numbers().items():           # the caption and clip numbers of the checks (REVIEW-main B7)
+        instruction = instruction.replace('{{' + key + '}}', str(value))
     if regions:
         instruction += '\nThe check covers choices and region bounds together.\n'
     (root / 'TASK.md').write_text(instruction, encoding='utf-8')

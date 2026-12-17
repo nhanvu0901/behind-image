@@ -43,7 +43,7 @@ TASK_RULES = {
     "the catalogue pass": ["**A device is used only on a beat whose `kinds` call for it.**", "we apply all the animation we have", "wrong places most of the time", "`device_wrong_kind`",
                            "`device_too_little`", "**A beat of kind `outside` that has an outside picture shows that picture for most of the beat, not the painting.**",
                            "Don't just show the painting too much", "`outside_on_painting`", "**A beat whose outside picture is `missing` stays on the detail the picks give**",
-                           "**The picture under a large figure is the thing counted**", "42 ships were laid over the saint", "`figure_on_wrong_picture`", "`technique_not_offered`",
+                           "**The picture under a large figure is the thing counted**", "an overlay never covers the subject of the shot", "`figure_on_wrong_picture`", "`technique_not_offered`",
                            "`outside_picture_small`"],
     "the checks": ["`upright_whole_share`", "`highlight_off_frame`", "`highlight_too_dark`", "`caption_placeholder`", "`caption_repeats`", "`text_not_in_narration`",
                    "`asset_not_in_lines`", "`explainer_early`", "`shot_short`"],

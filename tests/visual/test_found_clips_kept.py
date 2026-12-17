@@ -180,3 +180,36 @@ def test_the_trace_names_the_save_that_left_the_clip_unshown(tmp_path, capsys):
     assert report["counts"] == {"asked": 1, "found": 1, "shown": 0}
     assert clip_trace.main([str(tmp_path)]) == 0
     assert "FIRST FOUND AND SHOWN BY NO MOMENT: visual.json, saved by agent:review" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------------------------------------ the clip rules of the plan
+def clip_codes(issues):
+    return sorted(i["code"] for i in issues if i.get("code") in ("clips_too_many", "clips_in_a_row", "clip_in_opening", "clip_in_close"))
+
+
+def test_one_clip_in_a_middle_line_breaks_no_clip_rule():
+    visual, timing, picks = clip_documents()
+    assert clip_codes(validate(visual, timing, picks)) == []
+
+
+def test_two_clips_in_a_row_and_a_clip_in_the_close_are_warnings():
+    visual, timing, picks = clip_documents()
+    second = dict(visual["wanted"][0], id="w2", picture="clip2")
+    visual["wanted"].append(second)
+    picks["assets"]["clip2"] = dict(picks["assets"]["clip"])
+    visual["moments"][2]["show"] = {"want": "w2", "else": {"whole": True}}
+    issues = validate(visual, timing, picks)
+    codes = clip_codes(issues)
+    assert "clips_in_a_row" in codes and "clip_in_close" in codes
+    assert all(i["level"] == "warning" for i in issues if i.get("code") in codes)
+    assert not check.blocking_issues([i for i in issues if i.get("code") in codes])
+
+
+def test_more_than_four_clips_asked_is_a_warning_and_a_clip_with_no_footage_does_not_count():
+    visual, timing, picks = clip_documents()
+    for n in range(2, 6):
+        visual["wanted"].append(dict(visual["wanted"][0], id=f"w{n}", status="open", picture=None))
+    issue, = [i for i in validate(visual, timing, picks) if i.get("code") == "clips_too_many"]
+    assert issue["level"] == "warning" and issue["args"]["max"] == 4
+    visual["wanted"][-1]["status"] = "none"
+    assert "clips_too_many" not in clip_codes(validate(visual, timing, picks))

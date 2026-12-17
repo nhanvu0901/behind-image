@@ -4,6 +4,7 @@ Big files (the video, the audio) are put in place with `put_file`: a hard link w
 always renames a new one over the old, so the link keeps the old version when the app makes a new one), else a copy. Either way the file appears under its final name only when it is whole."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -160,3 +161,11 @@ def dir_bytes(path: Path) -> tuple[int, int]:
             except OSError:
                 pass
     return n, size
+
+
+def sha_of(path) -> str | None:
+    """sha1 of a file's bytes, or None when it can't be read."""
+    try:
+        return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None

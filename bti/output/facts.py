@@ -8,7 +8,6 @@ The state of a step is made here from the documents, the way the page's step bar
 at its last part) does not hide what it has just made."""
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import time
@@ -18,7 +17,7 @@ from typing import Any
 
 from bti.script import store as sstore
 
-from . import words
+from . import fsutil, words
 
 log = logging.getLogger("bti.output")
 
@@ -88,11 +87,7 @@ def title_public(f: "Facts") -> dict | None:
     return {"text": ch["text"], "by": ch.get("by"), "at": ch.get("at"), "source": ch.get("source"), "state": f.title_state, "candidates": len((d or {}).get("candidates") or [])}
 
 
-def sha_file(path: Path) -> str | None:
-    try:
-        return hashlib.sha1(Path(path).read_bytes()).hexdigest()
-    except OSError:
-        return None
+sha_file = fsutil.sha_of
 
 
 def sig_file(path: Path) -> str | None:

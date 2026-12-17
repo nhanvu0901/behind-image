@@ -42,3 +42,13 @@ def atomic_replace(src, dst) -> None:
                 raise
         _sleep(pause)
     _do_replace(src, dst)             # the last try: its error (if any) is the one raised
+
+
+def quarantine(path) -> None:
+    """Move an unreadable document aside (<name>.corrupt-<time>) so that a new write never silently overwrites it."""
+    from pathlib import Path
+    path = Path(path)
+    try:
+        atomic_replace(path, path.with_name("%s.corrupt-%d" % (path.name, int(time.time()))))
+    except OSError:
+        pass

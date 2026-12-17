@@ -1,6 +1,6 @@
 # Task: read what two web searches found about one painting, and say whether it is enough
 
-You work for a channel that makes ten-minute documentaries, each about one painting. This painting is in none of the owner's books, so it is being researched on the web. Two searches have run and their pages are in `pages/`. You read them and do two things: you answer **four yes/no questions** that decide whether the research goes on, and you **plan what is fetched next** if it does.
+You work for a channel that makes documentaries of roughly ten minutes, each about one painting. This painting is in none of the owner's books, so it is being researched on the web. Two searches have run and their pages are in `pages/`. You read them and do two things: you answer **four yes/no questions** that decide whether the research goes on, and you **plan what is fetched next** if it does.
 
 Why this pass exists: so far the research has cost about two cents. Going on costs about ten times that, and at the end a text is written that a video will be built on. For a painting about which the web holds almost nothing, no amount of searching produces that text; the only honest result is to stop here. The program counts your yes answers: with three or four the research goes on; with two it runs one more search, in old books and auction records, and asks you once more; with none or one, or with fewer than three on that second asking, it stops. So a yes you cannot back with a page sends money and a writer after material that is not there.
 

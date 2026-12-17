@@ -58,7 +58,7 @@ def test_plan_states_the_validator_limits_it_used_to_contradict():
     root = Path(__file__).resolve().parents[2] / 'skills/visual_plan'
     plan = (root / 'PLAN.template.md').read_text(encoding='utf-8')
     choose = (root / 'CHOOSE.template.md').read_text(encoding='utf-8')
-    assert 'twelve plain words' not in plan and 'in English, at most 60 characters' in plan
+    assert 'twelve plain words' not in plan and 'in English, at most {{CAPTION_MAX_CHARS}} characters' in plan   # the number comes from plan_numbers (REVIEW-main B7)
     assert 'term: true' not in plan and '`strip` is true only' in plan
     assert 'no new view, move, mark or text' not in plan and 'at most one `pull` or `push`' in plan
     assert 'A concise English description' not in choose

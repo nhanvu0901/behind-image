@@ -142,6 +142,22 @@ def cut_note(words: int, budget: int, top: int, written: NChapter) -> str:
     return (f"{CUT_MARK} It has {words} words. The budget of this chapter is {budget}, and it may run to {top} at most. Write the chapter again with about {budget} words: that is at least {words - top} words fewer. Keep its order, its best lines, every fact it cites and what each thing it names is or meant; cut the least necessary wording first: a second example, a repeated explanation, a side note on a minor point. Add nothing new. Here is your previous answer:\n\n" + render_chapter(written))
 
 
+def number_placeholders() -> dict[str, str]:
+    """Every narration number the checks hold (bti/script/limits.py, the sentence targets, the case limits), as `{{NAME}}` values. A prompt
+    that writes one of these numbers by hand can name the placeholder instead, so the prompt and the check never drift apart (REVIEW-main B4).
+    A name no template uses is simply not filled."""
+    from . import limits as L
+    from .measures import CASE_MAX_PEOPLE, CASE_MAX_STEPS_BACK, CASE_MAX_YEARS
+    from .stats import STYLE_TARGETS
+    names = ("ANSWER_MAX_WORDS", "CLOSING_MAX_WORDS", "ENDING_MIN_WORDS", "ENDING_MAX_WORDS", "OUTRO_MIN_WORDS", "OUTRO_MAX_WORDS",
+             "COLD_OPEN_MIN_WORDS", "COLD_OPEN_MAX_WORDS", "FIRST_LINE_MAX_WORDS", "BRIDGE_MIN_WORDS", "BRIDGE_MAX_WORDS", "TURN_MIN_PCT", "TURN_MAX_PCT")
+    out = {name: str(getattr(L, name)) for name in names}
+    out.update({"SENTENCE_MEDIAN_MIN": str(STYLE_TARGETS["median"][0]), "SENTENCE_MEDIAN_MAX": str(STYLE_TARGETS["median"][1]),
+                "SHORT_SENTENCES_PCT": str(round(STYLE_TARGETS["share_under_4_max"] * 100)),
+                "CASE_MAX_YEARS": str(CASE_MAX_YEARS), "CASE_MAX_PEOPLE": str(CASE_MAX_PEOPLE), "CASE_MAX_STEPS_BACK": str(CASE_MAX_STEPS_BACK)})
+    return out
+
+
 def _fill(template: str, values: dict[str, str]) -> str:
     return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), template)
 
@@ -198,7 +214,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
         notes = f"The owner asks for about {opts['target_words']} words.\n{notes}"
     limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),
               "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100)), "OFF_LINE_PERCENT": str(round(OFF_LINE_MAX * 100)),
-              "LOOK_INVITES_MAX": str(LOOK_INVITES_MAX)}
+              "LOOK_INVITES_MAX": str(LOOK_INVITES_MAX), **number_placeholders()}
     vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
             "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": earlier_lines.render(earlier_lines.load(pdir)), "RULES_VOICE": _fill(fill_kind_blocks(_read("rules_voice.md", root), brief, root), limits)}
     if phase == "outline":

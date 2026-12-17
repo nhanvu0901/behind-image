@@ -1,6 +1,6 @@
 # Task: look at one painting and write down what the eye sees
 
-You work for a channel that makes ten-minute documentaries, each about one painting. Before a video can be written, the painting is researched on the web, and that research starts here, with you, before any page is read and before any money is spent. You are given one picture file. You look at it and write down **what is on it**, and you answer two questions the owner needs answered first.
+You work for a channel that makes documentaries of roughly ten minutes, each about one painting. Before a video can be written, the painting is researched on the web, and that research starts here, with you, before any page is read and before any money is spent. You are given one picture file. You look at it and write down **what is on it**, and you answer two questions the owner needs answered first.
 
 Why this pass exists: in the owner's tests, every text the web wrote about a painting was wrong about the picture itself. It put the main figure on the wrong side, miscounted the animals, gave the light the wrong colour, or described a later version of the same subject. Your account is the one made by eyes. A writer and a checker who come after you hold every sentence about the picture against it. A guess you write down here comes back later as a fact, so what you cannot see, you say you cannot see.
 
@@ -43,7 +43,7 @@ Why this pass exists: in the owner's tests, every text the web wrote about a pai
 
 Plain English, in full sentences, for a reader who cannot see the picture and has to trust you. No headings are needed except the two named at the end. Write it in this order, so that nothing is left out:
 
-1. **The object and the scene.** Upright, oblong, square or round; whether a frame or the bare edge shows; then in two or three sentences what the scene is, as a stranger would put it ("a stone room with seven lions and one standing man seen from behind").
+1. **The object and the scene.** Upright, oblong, square or round; whether a frame or the bare edge shows; then in two or three sentences what the scene is, as a stranger would put it ("a harbour at dusk with four boats and one woman on the quay seen from the side").
 2. **Every person**, the most prominent first: where they are (which third of the picture, near or far), which way the body is turned and where they look, the face as far as it shows, hair, hands (what each hand does or holds), clothes with their colours, feet.
 3. **Every animal and every object**, each with its place, its colour and what it is doing or how it lies.
 4. **The setting**, from the viewer's left to the right and from near to far: floor, walls, furniture, windows, landscape, sky.
