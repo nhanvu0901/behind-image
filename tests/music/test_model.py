@@ -70,6 +70,7 @@ def test_agent_writes_valid_music_and_receives_timed_inputs(tmp_path, monkeypatc
     cue = {"recording": "one", "start": {"t": 0}, "end": {"t": 5}, "offset": 0, "level": "normal",
            "fade_in": 1, "fade_out": 1, "role": "bed", "why": "Quiet opening."}
     def fake_session(root, **kwargs):
+        assert kwargs["wait_for_lock"] is True
         data = json.loads((root / "inputs" / "context.json").read_text(encoding="utf-8"))
         seen.update(data)
         (root / "out" / "music.json").write_text(json.dumps({"cues": [cue]}), encoding="utf-8")

@@ -79,7 +79,10 @@ def _fmt_value(m: dict) -> str:
         camera_text = f", {camera} do góc máy chỉ rõ" if camera else ""
         return "%d yêu cầu, %d đã vẽ%s, %d chưa đạt%s" % (m.get("asked", 0), m.get("drawn", 0), camera_text, v, " (" + split + ")" if split else "")
     if k == "small_painting_share":
-        return "%s (%s giây / %d cảnh)" % (_pct(v, 1), words.num(m.get("seconds"), 1), m.get("shot_count") or 0)
+        value = "%s (%s giây / %d cảnh)" % (_pct(v, 1), words.num(m.get("seconds"), 1), m.get("shot_count") or 0)
+        if m.get("excluded_seconds"):
+            value += " · Miễn tính %s giây" % words.num(m["excluded_seconds"], 1)
+        return value
     if k == "marks_per_minute":
         return "%s/phút (%d dấu: %d vòng tròn, %d đèn rọi)" % (words.num(v, 2), m.get("total") or 0, m.get("rings") or 0, m.get("spotlights") or 0)
     if k == "biggest_mark":

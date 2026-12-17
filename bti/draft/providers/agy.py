@@ -28,12 +28,14 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bti.longjob.manager import PART_LIMIT_SECONDS
 from bti.proc import IS_WINDOWS, group_kwargs, kill_tree
 
 from ..inputs import DraftError
 
 PROMPT = "Read TASK.md in this folder and do the task."
 LOCK = threading.Lock()                     # one agent run at a time
+LOCK_WAIT_LIMIT_S = PART_LIMIT_SECONDS        # 30-minute agent limit plus five minutes for cleanup
 HELP_TIMEOUT = 30
 EXIT_WAIT_S = 15.0
 _ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TERM", "XDG_CONFIG_HOME", "XDG_DATA_HOME")
@@ -163,6 +165,39 @@ def _cancel_fn(cancel):
     return cancel
 
 
+def acquire_agent_lock(wait_for_lock, cancelled, on_progress):
+    """Acquire the shared provider lock, returning False when a waiting job is cancelled."""
+    if not wait_for_lock:
+        if LOCK.acquire(blocking=False):
+            return True
+        raise DraftError("agy_busy", "another agent run is in progress")
+
+    started = time.monotonic()
+    deadline = started + LOCK_WAIT_LIMIT_S
+    acquired = False
+    while not cancelled() and time.monotonic() < deadline:
+        acquired = LOCK.acquire(blocking=False)
+        if acquired:
+            break
+        if on_progress is not None:
+            on_progress({"steps": 0, "last_action": "waiting_for_lock", "turn": 0, "out_files": 0,
+                         "elapsed": time.monotonic() - started})
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        acquired = LOCK.acquire(timeout=min(1.0, remaining))
+        if acquired:
+            break
+    if acquired:
+        if cancelled():
+            LOCK.release()
+            return False
+        return True
+    if cancelled():
+        return False
+    raise DraftError("agy_busy", "another agent run is in progress")
+
+
 class DefaultRunner:
     """`run_process` for use outside a long job (tests, a command line): the same interface as `Context.run_process` of bti.longjob
     (stdin, on_start with a handle, separate stderr), with the process tree killed on cancel. Inside a job the runner of the
@@ -226,10 +261,12 @@ class DefaultRunner:
 
 def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max_repairs: int = 2, check=None, cancel=None,
         on_progress=None, transcript_path: Path | None = None, guard=None, prompt: str = PROMPT, python: str | None = None,
-        agy: str | None = None, out_dir_name: str = "out", runner=None, conversation_id: str | None = None) -> AgyResult:
+        agy: str | None = None, out_dir_name: str = "out", runner=None, conversation_id: str | None = None,
+        wait_for_lock: bool = False) -> AgyResult:
     """Run the agent. `runner` is `ctx.run_process` of the long job (cancel, the part limit and the process-tree kill are then the
     job's); without it a `DefaultRunner` is used. Raises DraftError before the program starts (not installed, too old, another
     run in progress); once it has started, everything is reported in the returned AgyResult (never raised).
+    `wait_for_lock` enables a bounded, cancellable wait before the agent timeout starts.
 
     Own work, because the runner offers no way to do it: the 30 minute limit of the whole run kills the tree through bti.proc
     (`kill_tree` on the handle's process) and keeps the partial result."""
@@ -241,10 +278,11 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
         raise DraftError("agy_missing", "agy (the Antigravity CLI) is not installed on this machine")
     env = clean_env(python)
     check_cli(agy, env)
-    if not LOCK.acquire(blocking=False):
-        raise DraftError("agy_busy", "another agent run is in progress")
     res = AgyResult()
     cancelled = _cancel_fn(cancel)
+    if not acquire_agent_lock(wait_for_lock, cancelled, on_progress):
+        res.status = "cancelled"
+        return res
     runner = runner or DefaultRunner(cancelled).run_process
     S = types.SimpleNamespace(handle=None, pending=None, final=False, timed_out=False, err="", quota="", respawns=0, last_tick=0.0)
     seen_steps: set = set()
