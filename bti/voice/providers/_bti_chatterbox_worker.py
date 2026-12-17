@@ -60,6 +60,8 @@ def main() -> int:
     import wave
 
     import torch
+    if int(job.get("threads") or 0) > 0:
+        torch.set_num_threads(int(job["threads"]))
     import chatterbox.tts as chatterbox_tts
     from chatterbox.tts import ChatterboxTTS
     from safetensors.torch import load_file as safetensors_load_file

@@ -10,7 +10,9 @@
       "exaggeration": 0.35,
       "cfg_weight": 0.5,
       "temperature": 0.7,
-      "seed": 42
+      "seed": 42,
+      "workers": 2,
+      "threads_per_worker": 4
     },
     "aligner": {
       "python": "D:/code/behind-the-image/.venv-align/Scripts/python.exe",

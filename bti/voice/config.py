@@ -5,7 +5,7 @@ The voice worker's Python, reference WAV and aligner paths come from `config/ser
 bundled worker. The voice block needs Python and a reference WAV; `worker` can override the bundled script:
 
     {"windows": {"voice":   {"python": "...", "worker": "...", "reference": "...",
-                             "exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "device": "cpu"},
+                             "exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "device": "cpu", "workers": 1, "threads_per_worker": 0},
                  "aligner": {"python": "...", "model_dir": "..."}},
      "default": {...}}
 """
@@ -28,7 +28,8 @@ DEFAULT_TEMPO = 1.12
 LEAD_RANGE = (0.2, 15.0)
 TITLE_RANGE = (3.0, 30.0)
 SILENCE_RANGES = {"lead": LEAD_RANGE, "title": TITLE_RANGE}
-DEFAULT_SYNTH = {"exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "device": "cpu"}
+DEFAULT_SYNTH = {"exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "device": "cpu",
+                 "workers": 1, "threads_per_worker": 0}
 
 _BUILTIN = {
     "silence": {"sentence": 0.20, "beat": 0.45, "chapter": 1.0, "card": 3.2, "card_length": 2.8, "title": 6.2, "lead": 0.35, "tail": 2.5},

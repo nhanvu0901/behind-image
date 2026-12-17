@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import wave
 from pathlib import Path
@@ -38,15 +39,23 @@ class ChatterboxProvider:
 
     def job(self, chunks, out_dir: Path) -> dict:
         w = self.w
-        return {"chunks": [{"text": c.spoken, "exaggeration": float(w["exaggeration"]), "cfg_weight": float(w["cfg_weight"]),
+        job = {"chunks": [{"text": c.spoken, "exaggeration": float(w["exaggeration"]), "cfg_weight": float(w["cfg_weight"]),
                             "seed": int(c.seed)} for c in chunks],
                 "out_dir": str(out_dir), "audio_prompt": w["reference"], "temperature": float(w["temperature"]),
                 "device": w["device"], "seed": 42}
+        threads = int(w.get("threads_per_worker") or 0)
+        if threads > 0:
+            job["threads"] = threads
+        return job
 
     def synth(self, chunks, dest_dir: Path, ctx, workdir: Path | None = None) -> dict:
         dest_dir = Path(dest_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
         work = Path(workdir or ctx.workdir) / "chatterbox"
+        workers = max(1, int(self.w.get("workers") or 1))
+        threads = int(self.w.get("threads_per_worker") or 0)
+        if workers >= 2 and len(chunks) >= 2:
+            return self._parallel(chunks, dest_dir, ctx, work, workers, threads)
         out_dir = work / "out"
         out_dir.mkdir(parents=True, exist_ok=True)
         for old in out_dir.glob("chunk_*.wav"):
@@ -109,6 +118,115 @@ class ChatterboxProvider:
                 res[c.id] = {"ok": False, "error": "the audio file could not be finished: %s" % type(e).__name__}
                 continue
             res[c.id] = {"ok": True, "sec": sec}
+        if not any(r["ok"] for r in res.values()) and rc and not ctx.cancelled() and not self.stopped_cleanly:
+            raise VoiceError("voice_worker_failed", "the voice worker failed (exit code %s)" % rc)
+        return res
+
+
+    def _parallel(self, chunks, dest_dir, ctx, work, workers, threads):
+        n = min(workers, len(chunks))
+        buckets = [chunks[wi::n] for wi in range(n)]
+        env = dict(os.environ)
+        if threads > 0:
+            env.update(OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
+        lock = threading.Lock()
+        done = {"n": 0}
+        errors = {}
+        load_times = []
+        exits = {}
+        t0 = time.monotonic()
+        part_stop_seconds = float(self.w.get("part_stop_seconds", 28 * 60))
+        self.stopped_cleanly = False
+
+        # Prepare all isolated workspaces before starting any child. An I/O
+        # failure cannot leave a running sibling or reuse a leftover WAV.
+        for wi, bucket in enumerate(buckets):
+            folder = work / f"w{wi}"
+            out_dir = folder / "out"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for old in out_dir.glob("chunk_*.wav"):
+                old.unlink()
+            (folder / "job.json").write_text(json.dumps(self.job(bucket, out_dir), ensure_ascii=False), encoding="utf-8")
+
+        def worker(wi, bucket):
+            folder = work / f"w{wi}"
+            job_file = folder / "job.json"
+
+            def on_line(line):
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    return
+                if not isinstance(d, dict):
+                    return
+                with lock:
+                    if d.get("ready"):
+                        load_times.append(round(time.monotonic() - t0, 1))
+                        ctx.log("voice model ready after %.1f s" % load_times[-1])
+                        return
+                    i = d.get("i")
+                    if not isinstance(i, int) or not 0 <= i < len(bucket):
+                        return
+                    if "error" in d:
+                        errors[wi, i] = str(d["error"])[:300]
+                    elif "sec" not in d:
+                        return
+                    done["n"] += 1
+                    stop = time.monotonic() - t0 >= part_stop_seconds and not self.stopped_cleanly
+                    if stop:
+                        self.stopped_cleanly = True
+                    ctx.progress(min(done["n"] / len(chunks), 1.0), f"{done['n']}/{len(chunks)}")
+                if stop:
+                    ctx._run.kill_children()
+
+            return ctx.run_process(self.command(job_file), cwd=str(folder), env=env,
+                                   on_line=on_line, separate_stderr=True, on_stderr=None)
+
+        def run(wi, bucket):
+            try:
+                rc = worker(wi, bucket)
+            except Exception as exc:
+                rc = -1
+                with lock:
+                    for i in range(len(bucket)):
+                        errors.setdefault((wi, i), str(exc)[:300])
+            with lock:
+                exits[wi] = rc
+
+        running = [threading.Thread(target=run, args=(wi, bucket), daemon=True)
+                   for wi, bucket in enumerate(buckets)]
+        for thread in running:
+            thread.start()
+        for thread in running:
+            # Recheck the stop flag while joining in case a worker was still
+            # launching when another worker reached the part boundary.
+            while thread.is_alive():
+                thread.join(0.1)
+                with lock:
+                    stopped = self.stopped_cleanly
+                if stopped:
+                    ctx._run.kill_children()
+
+        self.timing = {"load_s": max(load_times, default=None),
+                       "total_s": round(time.monotonic() - t0, 1), "chunks": done["n"]}
+        ctx.log("voice part: %s" % json.dumps(self.timing))
+        res = {}
+        for wi, bucket in enumerate(buckets):
+            rc = exits[wi]
+            for i, c in enumerate(bucket):
+                src = work / f"w{wi}" / "out" / f"chunk_{i:05d}.wav"
+                sec = wav_seconds(src)
+                if sec is None:
+                    why = errors.get((wi, i)) or ("the voice worker stopped (exit code %s)" % rc if rc else "the voice worker wrote no audio")
+                    res[c.id] = {"ok": False, "error": why}
+                    continue
+                try:
+                    atomic_replace(src, dest_dir / f"{c.id}.wav")
+                except OSError as e:
+                    res[c.id] = {"ok": False, "error": "the audio file could not be finished: %s" % type(e).__name__}
+                    continue
+                res[c.id] = {"ok": True, "sec": sec}
+        rc = next((rc for rc in exits.values() if rc), 0)
         if not any(r["ok"] for r in res.values()) and rc and not ctx.cancelled() and not self.stopped_cleanly:
             raise VoiceError("voice_worker_failed", "the voice worker failed (exit code %s)" % rc)
         return res

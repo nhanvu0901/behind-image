@@ -103,3 +103,96 @@ def test_server_config_keys():
     assert w["reference"] == "r.wav" and w["temperature"] == 0.6 and w["exaggeration"] == 0.35
     assert aligner_config(srv)["model"] == "small.en"
     assert voice_worker({"voice": None}) is None and aligner_config({"aligner": None}) is None
+
+
+def test_parallel_workers_split_round_robin_and_set_threads(tmp_path):
+    import threading
+
+    cs = chunks()
+    barrier = threading.Barrier(2)
+    ctx = FakeCtx(tmp_path / "work")
+    seen = {}
+
+    def process(cmd, cwd, env, on_line, *, separate_stderr, on_stderr):
+        job = json.loads(Path(cmd[-1]).read_text())
+        wi = int(Path(cwd).name[1:])
+        seen[wi] = job
+        assert job["threads"] == 4
+        assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == "4"
+        assert separate_stderr and on_stderr is None
+        barrier.wait(5)
+        on_line('{"ready": true}')
+        for i, _ in enumerate(job["chunks"]):
+            write_wav(Path(job["out_dir"]) / f"chunk_{i:05d}.wav", tone_samples("test", 3))
+            on_line(json.dumps({"i": i, "sec": 1}))
+        return 0
+
+    ctx.run_process = process
+    provider = ChatterboxProvider({**W, "workers": 2, "threads_per_worker": 4})
+    dest = tmp_path / "dest"
+    res = provider.synth(cs, dest, ctx)
+    assert set(seen) == {0, 1}
+    for wi in seen:
+        assert [c["seed"] for c in seen[wi]["chunks"]] == [c.seed for c in cs[wi::2]]
+    assert set(res) == {c.id for c in cs}
+    assert all(res[c.id]["ok"] and (dest / f"{c.id}.wav").is_file() for c in cs)
+    assert provider.timing["chunks"] == len(cs)
+    assert provider.timing["load_s"] is not None
+    assert ctx.progress_log[-1][0] == 1.0
+
+
+def test_parallel_worker_failure_preserves_finished_chunks(tmp_path):
+    cs = chunks()
+    ctx = FakeCtx(tmp_path / "work")
+
+    def process(cmd, cwd, env, on_line, **kwargs):
+        job = json.loads(Path(cmd[-1]).read_text())
+        if Path(cwd).name == "w1":
+            on_line('{"i": 0, "error": "boom"}')
+            return 3
+        for i, _ in enumerate(job["chunks"]):
+            write_wav(Path(job["out_dir"]) / f"chunk_{i:05d}.wav", tone_samples("test", 3))
+            on_line(json.dumps({"i": i, "sec": 1}))
+        return 0
+
+    ctx.run_process = process
+    res = ChatterboxProvider({**W, "workers": 2}).synth(cs, tmp_path / "dest", ctx)
+    assert res[cs[1].id] == {"ok": False, "error": "boom"}
+    assert all(res[c.id]["ok"] for c in cs[::2])
+    assert not (tmp_path / "dest" / f"{cs[1].id}.wav").exists()
+
+
+def test_parallel_part_stop_kills_both_workers_and_keeps_audio(tmp_path):
+    import threading
+    from types import SimpleNamespace
+
+    cs = chunks()
+    ctx = FakeCtx(tmp_path / "work")
+    ready = threading.Barrier(2)
+    killed = threading.Event()
+    ctx._run = SimpleNamespace(kill_children=killed.set)
+
+    def process(cmd, cwd, env, on_line, **kwargs):
+        job = json.loads(Path(cmd[-1]).read_text())
+        ready.wait(5)
+        if Path(cwd).name == "w0":
+            write_wav(Path(job["out_dir"]) / "chunk_00000.wav", tone_samples("test", 3))
+            on_line('{"i": 0, "sec": 1}')
+        assert killed.wait(5)
+        return -1
+
+    ctx.run_process = process
+    p = ChatterboxProvider({**W, "workers": 2, "part_stop_seconds": 0})
+    res = p.synth(cs, tmp_path / "dest", ctx)
+    assert p.stopped_cleanly and killed.is_set()
+    assert res[cs[0].id]["ok"]
+    assert all(not res[c.id]["ok"] for c in cs[1:])
+
+
+def test_worker_count_and_threads_do_not_change_chunk_signature():
+    from bti.voice.plan import settings_signature
+
+    assert settings_signature("chatterbox", W) == settings_signature(
+        "chatterbox", {**W, "workers": 2, "threads_per_worker": 4})
+    defaults = voice_worker({"voice": W})
+    assert defaults["workers"] == 1 and defaults["threads_per_worker"] == 0
