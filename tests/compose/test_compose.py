@@ -1384,6 +1384,15 @@ def test_end_screen_holds_final_view_and_excludes_its_duration(tmp_path, style_i
     assert not last["overlays"]
     bundle = registry.load_bundle("gae")
     assert not retime.off_voice(on, timing, bundle.style)
+    from copy import deepcopy
+    shifted = deepcopy(timing)
+    shifted["words"][-1]["e"] += 0.25
+    shifted["duration"] += 0.25
+    assert retime.off_voice(on, shifted, bundle.style)
+    fitted, report = retime.retime(on, shifted, bundle.style, defaults=bundle.param_defaults)
+    assert not report["left"]
+    assert fitted["shots"][-1]["start"]["t"] == shifted["words"][-1]["e"]
+    assert fitted["end"]["t"] - fitted["shots"][-1]["start"]["t"] == pytest.approx(7)
     assert not [i for i in storyboard.validate(on, Timing(timing), bundle) if i["level"] == "error"]
     metric_on = compute_metrics(tmp_path, sb=on, picks=picks, timing=timing, visual=visual)
     metric_off = compute_metrics(tmp_path, sb=off, picks=picks, timing=timing, visual=visual)

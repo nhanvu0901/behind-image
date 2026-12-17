@@ -151,3 +151,9 @@ def test_end_screen_project_setting_can_be_changed_and_survives_recompose(tmp_pa
     on = json.loads((project / "storyboard.json").read_text())
     assert on["shots"][-1]["id"] == SHOT_ID
     assert on["end"]["t"] - off["end"]["t"] == pytest.approx(5)
+    reply = client.put(path, json={"base_rev": reply.json()["rev"], "end_screen": {"duration_s": 9}})
+    assert reply.status_code == 200, reply.text
+    assert SHOT_ID in reply.json()["changed"]
+    resized = json.loads((project / "storyboard.json").read_text())
+    assert resized["shots"] == on["shots"]
+    assert resized["end"]["t"] - off["end"]["t"] == pytest.approx(9)

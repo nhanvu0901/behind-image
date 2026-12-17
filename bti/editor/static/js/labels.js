@@ -383,6 +383,8 @@ export const IDENTITY_LABELS = {
   tookInMerged: 'Đã đổi kiểu và ghép với các sửa chưa lưu của bạn. Hoàn tác không quay lại trước lúc ghép.',
   tookInFail: 'Không tải được storyboard mới: ',
   skippedLead: 'Chưa đổi được:',
+  endScreen: { label: 'Màn hình kết thúc', duration: 'Thời lượng màn hình kết thúc (giây)', unit: 'giây',
+    saved: 'Đã lưu màn hình kết thúc.', fail: 'Không lưu được màn hình kết thúc: ' },
   close: 'Đóng',
   // what a skipped item was, and why (reason codes of PUT /identity)
   what: { open: 'phần mở đầu', label: 'nhãn tên tác phẩm', brand: 'đoạn hiện tên kênh', mark: 'mốc chương', opening: 'phần mở đầu' },
