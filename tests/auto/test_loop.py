@@ -751,3 +751,68 @@ def test_automatic_export_stoppers_take_precedence_over_leftovers_permission(tmp
     result, _, _ = run_loop(tmp_path, transport)
     assert (result["outcome"], result["reason"], result["issues"]) == ("needs_owner", "automatic_export_blocked", issues)
     assert posts(transport) == []
+
+
+def test_wave_four_runs_title_main_and_plan_while_voice_is_active(tmp_path):
+    voice = act("voice.generate", "voice", long_job=True)
+    title = act("title.generate", "script", long_job=True)
+    main = act("picks.main_auto", "picks", long_job=True)
+    plan = act("visual.plan", "picks", long_job=True)
+    compose = act("storyboard.compose", "edit")
+    actions = [voice, title, main, plan]
+    own_voice = [{"id": "voice", "kind": "voice", "state": "running"}]
+    states = [
+        made_state([title, voice]),
+        made_state([title], jobs=own_voice),
+        made_state([main], jobs=own_voice),
+        made_state([plan], jobs=own_voice),
+        made_state([compose], jobs=own_voice),
+        made_state([compose]),
+        exported(),
+    ]
+    jobs = {job_path("voice"): [{"state": "running"}] * 5 + [{"state": "done"}],
+            job_path("title"): [{"state": "done"}],
+            job_path("main"): [{"state": "done"}],
+            job_path("plan"): [{"state": "running"}, {"state": "done"}]}
+    t = Scripted(PID, states, jobs=jobs,
+                 posts={**{a["path"]: Reply(200, {"job_id": jid})
+                           for a, jid in zip(actions, ("voice", "title", "main", "plan"))},
+                        compose["path"]: Reply(200, {})})
+    result, run, log = run_loop(tmp_path, t)
+    assert result["reason"] == "exported"
+    assert [p for p, _ in posts(t)] == [a["path"] for a in actions + [compose]]
+    order = [(method, path) for method, path, _ in t.log]
+    assert order.index(("POST", plan["path"])) < max(i for i, item in enumerate(order) if item == ("GET", job_path("voice")))
+    assert run.meta["child_jobs"] == []
+    assert all(s["job_state"] == "done" for s in log.rec["steps"][:4])
+
+
+@pytest.mark.parametrize("ending", ["done", "error", "cancelled", "review_error", "owner_cancel"])
+def test_wave_six_parallel_review_and_music(tmp_path, ending):
+    review = act("storyboard.review", "edit", long_job=True)
+    music = act("music.auto", "export", long_job=True)
+    export = act("export.start", "export")
+    states = [made_state([review, music]),
+              made_state([music, export], jobs=[{"id": "review", "kind": "draft", "state": "running"}]),
+              made_state([export]), exported()]
+    jobs = {job_path("review"): [{"state": "running"}] * 2 + [{"state": "error" if ending == "review_error" else "done"}],
+            job_path("music"): [{"state": "running"}, {"state": ending if ending in ("done", "error", "cancelled") else "running"}]}
+    t = Scripted(PID, states, jobs=jobs, posts={review["path"]: Reply(200, {"job_id": "review"}),
+                                              music["path"]: Reply(200, {"job_id": "music"}),
+                                              export["path"]: Reply(200, {})})
+    run, log = make_run(tmp_path, t)
+    if ending == "owner_cancel":
+        run.cancelled = lambda: len(run.children) == 2
+    result = run.advance(run.clock() + 1000)
+    assert [p for p, _ in posts(t)][:2] == [review["path"], music["path"]]
+    if ending in ("review_error", "owner_cancel"):
+        assert result["reason"] == ("job_failed" if ending == "review_error" else "cancelled")
+        assert (job_path("music") + "/cancel", None) in posts(t)
+        if ending == "owner_cancel":
+            assert (job_path("review") + "/cancel", None) in posts(t)
+        assert not any(p == export["path"] for p, _ in posts(t))
+    else:
+        assert result["reason"] == "exported"
+        assert bool(result.get("warnings")) == (ending != "done")
+        assert posts(t)[-1][0] == export["path"]
+    assert run.meta["child_jobs"] == []

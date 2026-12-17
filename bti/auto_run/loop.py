@@ -3,14 +3,14 @@
 The rule, in five lines (the state answer decides what "advancing" means; nothing here knows the steps of the pipeline):
 
     1. Read `GET /api/projects/{pid}/state`. Stop when the project is exported (or the `until` step is done) and no title step is ready, when automatic running was turned off,
-       or when a job that is not ours runs on the project (never two things at once).
+       or when a job that is not ours runs on the project.
     2. Take the FIRST action of `next_actions` with `ready` and `advances` (the state sorts them: the repair of a damaged project first, then what moves the
-       project forward, in the order of the steps). It never picks another one, never edits a document, never sends operations.
+       project forward, in the order of the steps). Voice may overlap title and visual planning, and review may overlap music. It never edits a document or sends operations.
     3. Allowed? A gate only when its `auto_ok` is true (the owner switched automatic running on and allowed the gate); a cost only when its kind is allowed in the
        owner's `spend`; a paid action never; `storyboard.restore` never (restoring a damaged file is the owner's decision). Otherwise stop and say which.
     4. Before a gate: read its document and apply the quality bar (bti/auto_run/checks.py): an error, or a warning that is not tolerated, stops the run before
        anything is sent. Then call the action exactly as the answer describes it (its method, path and body), as the actor `agent:auto`.
-    5. If the call answers a job, follow it to its end (a failed job stops the run with the job's code and sentence), then go back to 1.
+    5. Follow every job to its end (a failed required job stops the run with its code and sentence), and check for compatible work when a slot opens.
        Every step is written to the run log; the run ends with one result (bti/auto_run/reasons.py).
 
 The loop is resumable in slices: `advance(deadline)` returns the result when the run has ended, or None when the deadline came first (the long-job runner
@@ -80,7 +80,8 @@ class Run:
         self.report: Callable[[float, str], None] = lambda fraction, note: None
         self.meta: dict = {}
         self.steps = 0
-        self.child: dict | None = None
+        self.children: dict[str, dict] = {}
+        self._parallel_dirty = False
         self.result: dict | None = None
         self.stale = 0
         self.recent: list[str] = []
@@ -98,6 +99,21 @@ class Run:
         self.of = len(reasons.STEPS)
         self.t0 = clock()
         self.started = runlog.now_iso()
+
+    @property
+    def child(self) -> dict | None:
+        return next(iter(self.children.values()), None)
+
+    @child.setter
+    def child(self, val: dict | None) -> None:
+        self.children = {val["id"]: val} if val is not None else {}
+
+    def _child_meta(self):
+        children = [{"id": c["id"], "action": c["action"]["id"], "progress": c.get("progress", 0.0)}
+                    for c in self.children.values()]
+        self.meta.update(child_job=children[0]["id"] if children else None,
+                         child_jobs=children,
+                         child_progress=sum(c["progress"] for c in children) / len(children) if children else None)
 
     # ----------------------------------------------------------------------------------------------------------------------- wiring
     def bind(self, ctx: Any) -> None:
@@ -150,9 +166,27 @@ class Run:
                     return self._cancel()
                 if self.clock() >= deadline:
                     return None
-                if self.child is not None:
-                    self._poll_child()
-                    continue
+                if self.children:
+                    self._poll_children()
+                    if self.result is not None:
+                        break
+                    if self.children:
+                        if (self._parallel_dirty and len(self.children) == 1
+                                and self.child["action"]["id"] in ("voice.generate", "storyboard.review")):
+                            self._parallel_dirty = False
+                            st = self._state()
+                            self.publishing_title = st.get("title") or {}
+                            self.visual_clips = st.get("visual_clips") if isinstance(st.get("visual_clips"), dict) else self.visual_clips
+                            stop, action = self._decide(st)
+                            if stop is not None:
+                                self._finish(stop)
+                                break
+                            if action is not None:
+                                self._take(action, st)
+                                self._parallel_dirty = True
+                                continue
+                        self.sleep(self.poll)
+                        continue
                 st = self._state()
                 self.publishing_title = st.get("title") or {}
                 self.visual_clips = st.get("visual_clips") if isinstance(st.get("visual_clips"), dict) else self.visual_clips
@@ -220,15 +254,37 @@ class Run:
         ):
             target_done = False
         post_score = visual and target == "export" and target_done and "post" not in self.scorecard_seen
-        if target_done and not post_score and (not title_ready or target == "artwork"):
+        if not self.children and target_done and not post_score and (not title_ready or target == "artwork"):
             return reasons.make("until_reached" if self.until and self.until != "export" else "exported", pid=self.pid, step=target), None
         if auto.get("enabled") is not True:
             return reasons.make("auto_turned_off", pid=self.pid, step=st.get("current")), None
-        busy = [j for j in st.get("jobs") or [] if isinstance(j, dict) and j.get("kind") not in ("auto", "preview") and j.get("state") in ACTIVE]
+        busy = [j for j in st.get("jobs") or [] if isinstance(j, dict) and j.get("kind") not in ("auto", "preview") and j.get("state") in ACTIVE and j.get("id") not in self.children]
         if busy:
             kinds = sorted({str(j.get("kind")) for j in busy})
             return reasons.make("busy_elsewhere", pid=self.pid, step=st.get("current"),
                                 jobs_vi=", ".join(reasons.JOB_KIND_VI.get(k, k) for k in kinds), jobs_en=", ".join(kinds)), None
+        if self.children:
+            active = {c["action"]["id"] for c in self.children.values()}
+            compatible = ()
+            if active == {"voice.generate"}:
+                compatible = (TITLE_ACTION, "picks.main_auto", "visual.plan")
+                if target in ("artwork", "script", "voice"):
+                    compatible = (TITLE_ACTION,)
+            elif active == {"storyboard.review"} and not self.music_tried and target == "export":
+                compatible = ("music.auto",)
+            for aid in compatible:
+                if aid == TITLE_ACTION and self.title_tried:
+                    continue
+                a = next((a for a in acts if a["id"] == aid and a.get("ready") and a.get("advances") and not a.get("gate")), None)
+                if a is None:
+                    continue
+                refusal = self._allowed(a, auto)
+                if refusal:
+                    if aid == "music.auto":
+                        self.music_tried = self.music_warning = True
+                    return None, None
+                return None, a
+            return None, None
         if title_ready and self.title_tried:
             return reasons.make("no_progress", pid=self.pid, step=title["step"], action=TITLE_ACTION, action_label=title.get("label"), count=1), None
         if post_score and not title_ready:
@@ -244,6 +300,12 @@ class Run:
                 return reasons.make("automatic_export_blocked", pid=self.pid, step="export", issues=issues), None
             return self._nothing_to_do(st, acts), None
         a = todo[0]
+        # The title normally sorts before voice. Start the machine job first
+        # so the title and visual work can use its synthesis time.
+        if a["id"] == TITLE_ACTION and target not in ("artwork", "script", "voice"):
+            voice = next((x for x in todo if x["id"] == "voice.generate"), None)
+            if voice is not None and self._allowed(voice, auto) is None:
+                a = voice
         if title is not None and not title_ready and a.get("step") in ("edit", "export"):
             return self._nothing_to_do(st, [title]), None
         if visual and a["id"] in ("storyboard.approve", "export.start") and "pre" not in self.scorecard_seen:
@@ -387,9 +449,10 @@ class Run:
         if isinstance(jid, str) and jid:
             follow = str(a.get("follow") or "")
             path = follow[4:] if follow.startswith("GET ") else "/api/longjobs/{job_id}"
-            self.child = {"id": jid, "path": path.replace("{job_id}", jid), "action": a, "rec": rec, "t0": t0}
+            self.children[jid] = {"id": jid, "path": path.replace("{job_id}", jid), "action": a, "rec": rec, "t0": t0}
             self.log.update_step(rec, status=rep.status, ok=True, job_id=jid, job_state="running")
-            self.meta.update(child_job=jid, child_progress=0.0)
+            self._parallel_dirty = True
+            self._child_meta()
             return
         self.stale = 0
         accepted = {}
@@ -489,14 +552,21 @@ class Run:
             self._finish(reasons.make("action_failed", error=err, **base))
 
     # ---------------------------------------------------------------------------------------------------------------------- the job
-    def _poll_child(self) -> None:
-        c = self.child
+    def _poll_children(self) -> None:
+        for c in list(self.children.values()):
+            self._poll_child(c)
+            if self.result is not None:
+                break
+        self._child_meta()
+
+    def _poll_child(self, c: dict) -> None:
         a, rec = c["action"], c["rec"]
         base = {"pid": self.pid, "action": a["id"], "action_label": a.get("label"), "step": a.get("step")}
         rep = self.call("GET", c["path"])
         if not rep.ok or not isinstance(rep.data, dict):
             self.log.update_step(rec, ok=False, job_state="unknown", code=self._error(rep)["code"], seconds=round(self.clock() - c["t0"], 2))
-            self.child = None
+            self.children.pop(c["id"], None)
+            self._parallel_dirty = True
             if a["id"] == "music.auto":
                 self.music_warning = True
                 return
@@ -511,13 +581,14 @@ class Run:
         prog = float(prog) if isinstance(prog, (int, float)) else 0.0
         label = self.meta.get("step_label") or ""
         n = self.meta.get("n")
-        self.meta.update(child_job=c["id"], child_progress=prog, note=str(job.get("message") or ""))
+        c["progress"] = prog
+        self.meta.update(note=str(job.get("message") or ""))
         self.report(min(0.99, (self.done_steps + prog) / max(1, self.of)), "%s (%s/%s)" % (label, n, self.of) if n else label)
         if state in ACTIVE:
-            self.sleep(self.poll)
             return
         secs = round(self.clock() - c["t0"], 2)
-        self.child = None
+        self.children.pop(c["id"], None)
+        self._parallel_dirty = True
         result = job.get("result") or {}
         web = result.get("web") or {}
         searches = web.get("searches")
@@ -529,7 +600,6 @@ class Run:
         self.log.update_step(rec, job_state=state, seconds=secs, **accounting)
         if state == "done":
             self.stale = 0
-            self.meta.update(child_job=None, child_progress=None)
             if a["id"] == "export.start":
                 self._refresh_export_leftovers()
             return
@@ -551,19 +621,25 @@ class Run:
             return
         self._finish(reasons.make("job_failed", error=err, error_vi=(err["detail"] if reasons._is_vietnamese(err["detail"]) else ""), **base))
 
-    def _cancel(self) -> dict:
-        c, self.child = self.child, None
-        if c is not None:                                         # stop what this run started: the owner pressed "Dừng"
+    def _cancel_children(self) -> None:
+        for c in list(self.children.values()):
             try:
                 self.t.request("POST", c["path"].split("?")[0] + "/cancel", None, 20.0)
             except Exception:       # noqa: BLE001 - best effort: the job stays visible on the project
                 log.warning("automatic run %s: could not cancel job %s", self.run_id, c["id"], exc_info=True)
             self.log.update_step(c["rec"], job_state="cancelled", note="the run was cancelled: its job was asked to stop")
+        self.children.clear()
+        self._child_meta()
+
+    def _cancel(self) -> dict:
+        self._cancel_children()
         return self._finish(reasons.make("cancelled", pid=self.pid, step=self._current_step()))
 
     def _finish(self, result: dict) -> dict:
         if self.result is not None:
             return self.result
+        if self.children and result.get("reason") != "time_limit":
+            self._cancel_children()
         result = reasons.add_tolerated(dict(result), list(self.tolerated.values()))
         result.update(self.review_leftovers)
         if "leftovers_count" in result:
@@ -585,6 +661,6 @@ class Run:
         result.update(steps_taken=self.steps, run_id=self.run_id, started=self.started, ended=runlog.now_iso(), seconds=round(self.clock() - self.t0, 1))
         self.result = result
         self.meta["result"] = result
-        self.meta.update(child_job=None)
+        self.meta.update(child_job=None, child_jobs=[], child_progress=None)
         self.log.finish(result)
         return result
