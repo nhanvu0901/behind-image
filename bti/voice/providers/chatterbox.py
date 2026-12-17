@@ -17,7 +17,7 @@ from ..errors import VoiceError
 from bti.fsio import atomic_replace
 
 
-def wav_seconds(path: Path) -> float | None:
+def wav_seconds(path: Path, *, complete: bool = False) -> float | None:
     """Duration of a WAV file, None when it is missing, empty or not a WAV."""
     try:
         with wave.open(str(path), "rb") as wf:
@@ -215,7 +215,7 @@ class ChatterboxProvider:
             rc = exits[wi]
             for i, c in enumerate(bucket):
                 src = work / f"w{wi}" / "out" / f"chunk_{i:05d}.wav"
-                sec = wav_seconds(src)
+                sec = wav_seconds(src, complete=True)
                 if sec is None:
                     why = errors.get((wi, i)) or ("the voice worker stopped (exit code %s)" % rc if rc else "the voice worker wrote no audio")
                     res[c.id] = {"ok": False, "error": why}

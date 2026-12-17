@@ -196,3 +196,23 @@ def test_worker_count_and_threads_do_not_change_chunk_signature():
         "chatterbox", {**W, "workers": 2, "threads_per_worker": 4})
     defaults = voice_worker({"voice": W})
     assert defaults["workers"] == 1 and defaults["threads_per_worker"] == 0
+
+
+def test_parallel_stopped_worker_does_not_cache_truncated_wav(tmp_path):
+    cs = chunks()
+    ctx = FakeCtx(tmp_path / "work")
+
+    def process(cmd, cwd, env, on_line, **kwargs):
+        job = json.loads(Path(cmd[-1]).read_text())
+        path = Path(job["out_dir"]) / "chunk_00000.wav"
+        write_wav(path, tone_samples("test", 3))
+        if Path(cwd).name == "w1":
+            path.write_bytes(path.read_bytes()[:64])
+            return -1
+        return 0
+
+    ctx.run_process = process
+    res = ChatterboxProvider({**W, "workers": 2}).synth(cs, tmp_path / "dest", ctx)
+    assert res[cs[0].id]["ok"]
+    assert not res[cs[1].id]["ok"]
+    assert not (tmp_path / "dest" / f"{cs[1].id}.wav").exists()
