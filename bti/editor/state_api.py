@@ -449,7 +449,14 @@ class Ctx:
     def agent_busy(self, family: str) -> bool:
         """join2: may the agent's work of `family` (`draft` or `picks`) not start now? A job of the same family runs, or an agent job of the other
         family does: a prompt-box turn or a draft (kind `draft`) and the agent's choice of pictures (kind `picks`) run one at a time per project."""
-        return self.busy(family) or self.busy("draft") or self.picks_agent_running or self.busy("title") or self.busy("thumbnail_prompt")
+        from bti.longjob.manager import parallel_agent_jobs
+        action = family if family in ("music", "review") else None
+        family = {"music": "title", "review": "draft"}.get(family, family)
+        return self.picks_agent_running or any(
+            FAMILY.get(j["kind"]) in (family, "draft", "title", "thumbnail_prompt")
+            and not parallel_agent_jobs(family, {"action": action}, j["kind"], j.get("meta") or {})
+            for j in self.jobs
+        )
 
     # -- agent
     def agent(self, role: str) -> dict:
@@ -778,7 +785,8 @@ def running_jobs(pid: str, d: Path, script_jobs, preview_jobs, longjobs) -> list
     def row(j: dict, kind: str, path: str, cancel: str | None) -> None:
         out.append({"id": j.get("id"), "kind": kind, "state": j.get("state"), "progress": j.get("progress") or 0.0,
                     "started": _iso(j.get("created")), "path": path.replace("{job_id}", str(j.get("id"))),
-                    "cancel": cancel.replace("{job_id}", str(j.get("id"))) if cancel else None})
+                    "cancel": cancel.replace("{job_id}", str(j.get("id"))) if cancel else None,
+                    "meta": {"action": (j.get("meta") or {}).get("action")}})
     for j in _try(lambda: script_jobs.for_project(pid), []) if script_jobs is not None else []:
         if j.get("state") in ("queued", "running"):
             row(j, str(j.get("kind")), "/api/jobs/{job_id}", "/api/jobs/{job_id}/cancel")
@@ -935,7 +943,7 @@ def b_music_auto(c: Ctx):
         except Exception:
             pass
     needs = [] if has_library else ["music_library"]
-    if c.agent_busy("title"):
+    if c.agent_busy("music"):
         needs.append("no_running_job")
     needs += _model_needs(c, "music")
     advances = has_library and not has_document and not getattr(c, "sb_old_narration", False)
@@ -1050,10 +1058,11 @@ def b_visual_plan(c: Ctx):
     if not _picks_open(c):
         return None
     needs = [] if c.narration_ok else ["narration_approved"]
-    if not c.has_timing:
-        needs.append("timing")
-    elif c.work("voice") == "stale":
-        needs.append("voice_done")
+    if not c.busy("voice"):
+        if not c.has_timing:
+            needs.append("timing")
+        elif c.work("voice") == "stale":
+            needs.append("voice_done")
     if c.picks_error:
         needs.append("documents_readable")
     elif not c.picks_main:
@@ -1252,7 +1261,7 @@ def b_storyboard_review(c: Ctx):
         if report is not None:
             needs = visual_composition_needs(c.d) if visual else []
             return E(needs, body={"actor": c.actor("review")}, advances=False)
-    needs = ["no_running_job"] if c.agent_busy("draft") else []
+    needs = ["no_running_job"] if c.agent_busy("review") else []
     if c.pipeline["value"] == "visual":
         needs += visual_composition_needs(c.d)
         import importlib.util

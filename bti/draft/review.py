@@ -515,13 +515,13 @@ def start(pid, project_dir, *, manager=None, run_ok=False):
         raise DraftError("scope_needs_storyboard", "review requires a storyboard")
     if not draft_run.readiness(project_dir)["ok"]:
         raise DraftError("draft_not_ready", "review requires the voice timing and approved picks")
-    draft_run.refuse_while_agent_busy(pid, manager, run_ok=run_ok)
+    draft_run.refuse_while_agent_busy(pid, manager, run_ok=run_ok, action="review")
     resolved = draft_run._resolve(project_dir, "draft", None)
     draft_run._check_agent_installed(resolved.model)
     m = manager or draft_run._manager()
     return m.start(kind="draft", pid=pid, project_dir=project_dir,
                    parts=make_job_parts(project_dir, resolved.model, repair_mismatches=run_ok),
-                   meta={"mode": "review", "model": resolved.model, "agent": resolved.public()})
+                   meta={"mode": "review", "action": "review", "model": resolved.model, "agent": resolved.public()})
 
 
 def make_job_parts(project_dir, model, *, review_round=None, edit=None, draft_issues=None, repair_mismatches=False):

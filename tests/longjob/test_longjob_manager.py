@@ -635,3 +635,31 @@ def test_compose_slot_rejects_unrelated_automatic_run(mgr, root):
     finally:
         go.set()
         mgr.wait(job)
+
+
+@pytest.mark.parametrize("first", ["draft", "title"])
+def test_review_and_music_share_only_their_agent_slot(mgr, root, first):
+    from bti.draft.run import other_agent_job
+
+    actions = {"draft": {"action": "review"}, "title": {"action": "music"}}
+    second = "title" if first == "draft" else "draft"
+    release = threading.Event()
+    pdir = root / "p1"
+    parts = [Part("hold", "hold", lambda ctx: release.wait(10))]
+    a = mgr.start(first, "p1", pdir, parts, meta=actions[first])
+    try:
+        if first == "draft":
+            assert other_agent_job("p1", "music", mgr) is None
+            assert other_agent_job("p1", "title", mgr)["id"] == a["id"]
+        else:
+            assert other_agent_job("p1", "draft", mgr, action="review") is None
+            assert other_agent_job("p1", "draft", mgr)["id"] == a["id"]
+        b = mgr.start(second, "p1", pdir, parts, meta=actions[second])
+        for kind, metadata in (("title", {"action": "music"}), ("title", {"action": "generate"}),
+                               ("draft", {"action": "review"}), ("picks", {"action": "auto"})):
+            with pytest.raises(Busy):
+                mgr.start(kind, "p1", pdir, parts, meta=metadata)
+    finally:
+        release.set()
+    assert mgr.wait(a)["state"] == "done"
+    assert mgr.wait(b)["state"] == "done"

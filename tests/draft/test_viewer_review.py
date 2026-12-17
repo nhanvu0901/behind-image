@@ -248,7 +248,7 @@ def test_start_review_uses_one_draft_job_and_project_agent(tmp_path, monkeypatch
     from bti.draft import review, run as draft_run
     (tmp_path / "storyboard.json").write_text('{}', encoding="utf-8")
     checked, started = [], []
-    monkeypatch.setattr(draft_run, "refuse_while_agent_busy", lambda pid, manager, run_ok=False: checked.append((pid, run_ok)))
+    monkeypatch.setattr(draft_run, "refuse_while_agent_busy", lambda pid, manager, run_ok=False, action=None: checked.append((pid, run_ok, action)))
     monkeypatch.setattr(draft_run, "readiness", lambda d: {"ok": True})
     monkeypatch.setattr(draft_run, "_resolve", lambda d, role, model: SimpleNamespace(model="chosen", public=lambda: {"id": "selected"}))
     monkeypatch.setattr(draft_run, "_check_agent_installed", lambda model: None)
@@ -257,7 +257,7 @@ def test_start_review_uses_one_draft_job_and_project_agent(tmp_path, monkeypatch
             started.append(kwargs)
             return {"id": "job"}
     assert review.start("p", tmp_path, manager=Manager(), run_ok=True)["id"] == "job"
-    assert checked == [("p", True)]
+    assert checked == [("p", True, "review")]
     assert started[0]["kind"] == "draft" and started[0]["meta"]["model"] == "chosen"
 
 

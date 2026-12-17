@@ -322,21 +322,26 @@ def _manager():
         return None
 
 
-def other_agent_job(pid: str, own_kind: str, manager=None, *, run_ok: bool = False) -> dict | None:
+def other_agent_job(pid: str, own_kind: str, manager=None, *, run_ok: bool = False, action: str | None = None) -> dict | None:
     """join2: the long job of another kind that holds the one agent run of this project, else None. The jobs that run an agent are the `draft`
     jobs (the storyboard draft and the prompt-box turns of both steps), the pictures agent (a `picks` job whose `meta.action` is `auto` or `tighten`)
     and an automatic run (kind `auto`: it takes the other three over by itself, step by step): they run one at a time, so a job of one of those
     kinds does not start while one of another kind runs (a job of its own kind is the long-job manager's `Busy`). `run_ok`: the caller IS the
     automatic run (it starts the work of its own job), so its own job is not a reason to refuse."""
+    from bti.longjob.manager import parallel_agent_jobs
     m = manager or _manager()
     if m is None:
         return None
+    own_meta = {"action": "music" if own_kind == "music" else action}
+    family = "title" if own_kind == "music" else own_kind
     for kind in (KIND, "picks", "auto", "title", "compose", "thumbnail_prompt"):          # titlestep: the title writer (kind `title`) is an agent run too
         if kind == own_kind or (kind == "auto" and run_ok):
             continue
         try:
             rec = m.active(pid, kind)
         except Exception:       # noqa: BLE001 - a registry that cannot answer never blocks a start
+            continue
+        if rec and parallel_agent_jobs(family, own_meta, kind, rec.get("meta") or {}):
             continue
         if rec and (kind != "picks" or ((rec.get("meta") or {}).get("action") in ("auto", "tighten", "main_auto") or (rec.get("meta") or {}).get("visual_action") == "edit")):
             return rec
@@ -346,10 +351,10 @@ def other_agent_job(pid: str, own_kind: str, manager=None, *, run_ok: bool = Fal
 AGENT_JOB_WHO = {"auto": "an automatic run", "picks": "the pictures agent", "draft": "a prompt-box turn or a draft", "title": "the title writer", "thumbnail_prompt": "the thumbnail prompt writer"}
 
 
-def refuse_while_agent_busy(pid: str, manager=None, *, run_ok: bool = False) -> None:
+def refuse_while_agent_busy(pid: str, manager=None, *, run_ok: bool = False, action: str | None = None) -> None:
     """Raise `agent_job_running` (a DraftError) when another agent job (the pictures agent, an automatic run) is working on this project; the draft and the
     prompt boxes call it first. `run_ok`: the automatic run's own job does not count (it is the run that calls)."""
-    other = other_agent_job(pid, KIND, manager, run_ok=run_ok)
+    other = other_agent_job(pid, KIND, manager, run_ok=run_ok, action=action)
     if other is not None:
         raise DraftError("agent_job_running", "%s is working on this project: wait for it or cancel it, then call again" % AGENT_JOB_WHO.get(other.get("kind"), "another job"),
                          job_id=other.get("id"))

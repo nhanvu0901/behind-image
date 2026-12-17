@@ -852,3 +852,35 @@ def test_visual_export_critical_finding_only_the_owner_can_accept(at, monkeypatc
     refused = c.post(base + '/export/start', json={'actor': 'agent:auto'})
     assert refused.status_code == 403 and refused.json()['issues'] == st['automatic_export_issues']
     assert c.post(base + '/export/start').json()['job_id'] == 'export-test'
+
+
+def test_visual_plan_timing_requirement_only_relaxed_during_voice(tmp_path):
+    from types import SimpleNamespace
+    from bti.editor.state_api import b_visual_plan
+
+    c = SimpleNamespace(d=tmp_path, imported=False, narration_ok=True, picks_error=False, picks_main=True,
+                        open=lambda _: True, busy=lambda _: False, work=lambda _: "none",
+                        has_timing=False, agent_busy=lambda _: False, actor=lambda _: "agent:mock",
+                        agent=lambda _: {"usable": True})
+    assert b_visual_plan(c)["needs"] == ["timing"]
+    c.busy = lambda family: family == "voice"
+    assert b_visual_plan(c)["needs"] == []
+    c.has_timing = True
+    c.work = lambda _: "stale"
+    assert b_visual_plan(c)["needs"] == []
+    c.busy = lambda _: False
+    assert b_visual_plan(c)["needs"] == ["voice_done"]
+
+
+def test_state_agent_slot_allows_only_review_music_pair():
+    from types import SimpleNamespace
+    from bti.editor.state_api import Ctx
+
+    c = SimpleNamespace(picks_agent_running=False, jobs=[{"kind": "draft", "meta": {"action": "review"}}])
+    assert not Ctx.agent_busy(c, "music")
+    assert Ctx.agent_busy(c, "title") and Ctx.agent_busy(c, "draft") and Ctx.agent_busy(c, "picks")
+    c.jobs = [{"kind": "title", "meta": {"action": "music"}}]
+    assert not Ctx.agent_busy(c, "review")
+    assert Ctx.agent_busy(c, "title") and Ctx.agent_busy(c, "draft") and Ctx.agent_busy(c, "picks")
+    c.jobs = [{"kind": "draft", "meta": {"action": "edit"}}]
+    assert Ctx.agent_busy(c, "music")

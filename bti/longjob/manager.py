@@ -163,6 +163,15 @@ class _Run:
             kill_tree(p)
 
 
+
+def parallel_agent_jobs(kind, meta, other_kind, other_meta):
+    """Only music selection and storyboard review may share an agent slot."""
+    return ((kind == "title" and meta.get("action") == "music"
+             and other_kind == "draft" and other_meta.get("action") == "review")
+            or (other_kind == "title" and other_meta.get("action") == "music"
+                and kind == "draft" and meta.get("action") == "review"))
+
+
 class Context:
     """What a part's function receives."""
 
@@ -503,7 +512,8 @@ class LongJobManager:
                     (meta.get("action") in ("auto", "tighten", "main_auto") or meta.get("visual_action") == "edit"))
             if agent_job(kind, job.meta):
                 busy = next((j for j in self._jobs.values() if j.pid == pid and j.state in ACTIVE
-                                and agent_job(j.kind, j.meta)), None)
+                                and agent_job(j.kind, j.meta)
+                                and not parallel_agent_jobs(kind, job.meta, j.kind, j.meta)), None)
                 if busy is not None:
                     raise Busy(busy.public())
             self._jobs[job.id] = job

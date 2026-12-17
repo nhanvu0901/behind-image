@@ -1175,7 +1175,7 @@ def start(pid, project_dir, *, manager=None, run_ok=False, model=None, **seams):
     session.check_installed(review_resolved.model)
     if manager is None:
         from bti.longjob import manager
-    other = draft_run.other_agent_job(pid, 'draft', manager, run_ok=run_ok)
+    other = draft_run.other_agent_job(pid, 'draft', manager, run_ok=run_ok, action='review')
     if other:
         raise inputs.AutoError('agent_job_running', 'Another agent is working on this project.', 409, job_id=other.get('id'))
     def run(ctx):
