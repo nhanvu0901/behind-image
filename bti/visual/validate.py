@@ -24,6 +24,13 @@ _SOURCE_PARAGRAPH_ID = re.compile(r"^\[[A-Z]+-\d+\]", re.MULTILINE)
 _PICTURE_TEXT_FIELDS = ("caption", "caption_by", "title", "description", "artist", "maker", "year", "date", "period")
 
 
+def valid_choice_box(box) -> bool:
+    """The chooser's box uses the whole picture, with strict fractional bounds."""
+    return (isinstance(box, list) and len(box) == 4
+            and all(type(v) in (int, float) and 0 <= v <= 1 for v in box)
+            and box[0] < box[2] and box[1] < box[3])
+
+
 def _region_box(region: dict, asset: dict):
     """The region's box in fractions of the painting; a bare point is a box of no size; None when unknown."""
     if "box" in region:      # A new region in out/regions.json is already in fractions of the painting.
