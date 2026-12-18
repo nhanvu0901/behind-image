@@ -250,8 +250,8 @@ def test_separate_hold_of_reframed_thing_does_not_reverse():
 @pytest.mark.parametrize("seconds,left_edge,compose_style,expected_ratio", [
     (9, 600, {}, 1 + 5 * 9 / 960),
     (29, 600, {}, 1.15),
-    (29, 1450, {}, 1.0375),
-    (29, 1480, {}, 1.01875),
+    (29, 1450, {}, (2460 - 1450) / 960),
+    (29, 1480, {}, (2460 - 1480) / 960),
     (29, 1490, {}, 1.0),
     (3, 600, {}, 1.0),
     (9, 600, {"reframe_drift_px_s": 2}, 1 + 2 * 9 / 960),
@@ -298,7 +298,11 @@ def test_reframed_view_drift_scales_with_duration(seconds, left_edge, compose_st
     assert any(n["moment"] == "detail" and "reframed to favor the subject" in n["what"] for n in notes)
     keys = shot["params"]["camera"]
     assert pose(keys[-1]) == pytest.approx((1979.95, 1600, 2.0))
-    assert keys[-1]["zoom"] / keys[0]["zoom"] == pytest.approx(expected_ratio, abs=1e-5)
+    ratio = keys[-1]["zoom"] / keys[0]["zoom"]
+    if left_edge in (1450, 1480):
+        assert expected_ratio - .0025 <= ratio <= expected_ratio
+    else:
+        assert ratio == pytest.approx(expected_ratio, abs=1e-5)
     camera = [(start + k["at"]["rel"] * duration, *pose(k), k["ease"]) for k in keys]
     for step in range(21):
         view = camera_at(camera, start + duration * step / 20)
@@ -306,3 +310,45 @@ def test_reframed_view_drift_scales_with_duration(seconds, left_edge, compose_st
         assert all(visible_share(boxes[name], frame) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
         assert labels_fit([boxes["THING"], boxes["OTHER"]], view, (0, 0, 3840, 5253))
     assert sum(len(o["params"]["labels"]) for o in shot["overlays"] if o["technique"] == "KEY-01") == 2
+
+
+@pytest.mark.parametrize("seconds", [14.8, 28.6])
+def test_reframed_drift_uses_available_gap_between_heads(seconds, monkeypatch):
+    from bti.compose import detail
+    from bti.engine.viewchecks import camera_at
+
+    data = scene(pointed=False)
+    moment, following = data[0]["moments"][1:3]
+    moment.update(about=None, move="hold")
+    following.update(show={"whole": True}, about=None)
+    boxes = {**BOXES, "VIEW": (1528, 1258, 2624, 1874)}
+    asset = data[2]["assets"]["painting"]
+    asset.update(heads=["HEAD_A", "HEAD_B"], regions={name: region(box) for name, box in boxes.items()})
+    # Isolate drift from view selection. Match the measured settled frame,
+    # including the crop search's 0.05 px clearance at the left head.
+    settled = (2076.05, 1566, round(1920 / 1096, 5))
+    monkeypatch.setattr(detail, "reframe_region", lambda *args, **kwargs: settled)
+    cursor = 0
+    for i, duration in enumerate((8, seconds, 8, 8)):
+        for j in range(4):
+            data[1]["words"][4 * i + j].update(s=cursor + duration * j / 4,
+                                                e=cursor + duration * (j + 1) / 4 - .1)
+        cursor += duration
+    data[1]["duration"] = cursor
+
+    shots, notes = run(data)
+    shot = shots["detail"]
+    start = shot["start"]["t"]
+    assert shots["held"]["start"]["t"] - start == pytest.approx(seconds)
+    assert any(n["moment"] == "detail" and "reframed to favor the subject" in n["what"] for n in notes)
+    keys = shot["params"]["camera"]
+    assert pose(keys[-1]) == settled
+    ratio = keys[-1]["zoom"] / keys[0]["zoom"]
+    limit = (2686 - 1528) / 1096
+    assert limit - .0025 <= ratio <= limit
+    assert ratio >= 1.05
+    camera = [(start + k["at"]["rel"] * seconds, *pose(k), k["ease"]) for k in keys]
+    for step in range(201):
+        frame = frame_rect(camera_at(camera, start + seconds * step / 200))
+        assert frame[0] >= 1528 and frame[2] <= 2686
+        assert all(visible_share(boxes[name], frame) == 0 for name in ("HEAD_A", "HEAD_B"))

@@ -1971,9 +1971,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         speed = config.get("reframe_drift_px_s", DEFAULT_STYLE["compose"]["reframe_drift_px_s"])
                         max_ratio = config.get("reframe_drift_max_ratio", DEFAULT_STYLE["compose"]["reframe_drift_max_ratio"])
                         minimum = 1.012
-                        ratios = [max(minimum, min(max_ratio, 1 + speed * held_seconds / (W / 2)))]
-                        while ratios[-1] > minimum:
-                            ratios.append(max(minimum, 1 + (ratios[-1] - 1) / 2))
+                        wanted = max(minimum, min(max_ratio, 1 + speed * held_seconds / (W / 2)))
+                        wanted = min(wanted, held[2] / whole[2])
                         excluded_heads = [box for box in known_heads if not visible_area(box, frame_rect(held))]
                         protected_devices = [box for box in devices if box_inside_frame(box, *held, tol=0)[0]]
 
@@ -1985,34 +1984,61 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                                      midpoint=span / 2)[0] >= span - 1e-6
                                 for axis, span in enumerate((W, H))) for box in excluded_heads)
 
-                        for ratio in ratios:
+                        def drift_at(ratio, anchor_x, anchor_y):
                             zoom = max(whole[2], held[2] / ratio)
                             if held[2] / zoom < minimum - 1e-9:
-                                continue
-                            # Widen around the centre or keep one edge steady
-                            # when moving it would bring an excluded head in.
+                                return None
                             dx = W / 2 * (1 / zoom - 1 / held[2])
                             dy = H / 2 * (1 / zoom - 1 / held[2])
-                            for x, y in ((0, 0), (dx, 0), (-dx, 0), (0, dy), (0, -dy)):
-                                wider = strict_inside_or_matte(held[0] + x, held[1] + y, zoom, pbox_edge)
-                                drift = [camera_key(wider), camera_key(held, 1.0)]
-                                clean, fixed = ensure_no_one_sided_edge(drift, pbox_edge)
-                                resolved_clean = resolve_camera(clean)
-                                if (wider != held and not fixed and head_safe(clean)
-                                        and not any(head_cut(box, wider, sliver=0) for box in known_heads)
-                                        and keeps_excluded_heads(wider)
-                                        and fits_focus(wider)
-                                        and labels_fit_path(clean)
-                                        and (near_whole(painted_frame(held, pbox_edge), pbox_edge)
-                                             or not near_whole(painted_frame(wider, pbox_edge), pbox_edge))
-                                        and all(_box_visible_during(box, resolved_clean, start, end, 1)
-                                                for box in protected_devices)
-                                        and devices_fit_path(resolved_clean, held)):
-                                    camera = clean
-                                    break
-                            else:
-                                continue
-                            break
+                            wider = strict_inside_or_matte(held[0] + anchor_x * dx, held[1] + anchor_y * dy, zoom, pbox_edge)
+                            drift = [camera_key(wider), camera_key(held, 1.0)]
+                            clean, fixed = ensure_no_one_sided_edge(drift, pbox_edge)
+                            resolved_clean = resolve_camera(clean)
+                            if (wider != held and not fixed and head_safe(clean)
+                                    and not any(head_cut(box, wider, sliver=0) for box in known_heads)
+                                    and keeps_excluded_heads(wider)
+                                    and fits_focus(wider)
+                                    and labels_fit_path(clean)
+                                    and (near_whole(painted_frame(held, pbox_edge), pbox_edge)
+                                         or not near_whole(painted_frame(wider, pbox_edge), pbox_edge))
+                                    and all(_box_visible_during(box, resolved_clean, start, end, 1)
+                                            for box in protected_devices)
+                                    and devices_fit_path(resolved_clean, held)):
+                                return clean
+                            return None
+
+                        # Widen around the centre or keep one edge steady.
+                        anchors = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
+                        for anchor in anchors:
+                            candidate = drift_at(wanted, *anchor)
+                            if candidate:
+                                camera = candidate
+                                break
+                        else:
+                            # Probe the old fixed steps to establish a passing lower
+                            # bound, then refine the gap to the last failed ratio.
+                            best_ratio = 1.0
+                            for anchor in anchors:
+                                upper = wanted
+                                for lower in (1.045, 1.025, minimum):
+                                    if lower >= upper:
+                                        continue
+                                    candidate = drift_at(lower, *anchor)
+                                    if candidate:
+                                        break
+                                    upper = lower
+                                else:
+                                    continue
+                                while upper - lower > .0025:
+                                    middle = (upper + lower) / 2
+                                    trial = drift_at(middle, *anchor)
+                                    if trial:
+                                        lower, candidate = middle, trial
+                                    else:
+                                        upper = middle
+                                ratio = held[2] / candidate[0]["zoom"]
+                                if ratio > best_ratio:
+                                    best_ratio, camera = ratio, candidate
                     elif not repaired and held_seconds > targets["painting_hold_max_s"]:
                         protected = view_heads(asset, head_regions, pbox_edge, held)
                         boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
