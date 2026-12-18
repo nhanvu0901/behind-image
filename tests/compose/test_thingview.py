@@ -51,8 +51,8 @@ def scene(*, pointed=True, person=False, fit=False):
     return {"cast": cast, "heads": ["HEAD_A", "HEAD_B"], "moments": moments}, {"words": words, "beats": beats, "duration": 32}, picks
 
 
-def run(data):
-    doc, notes = compose(*data, {"id": "gae"})
+def run(data, style=None):
+    doc, notes = compose(*data, style or {"id": "gae"})
     return {s["moment"]: s for s in doc["shots"]}, notes
 
 
@@ -91,3 +91,20 @@ def test_person_or_already_fitting_view_keeps_original_camera(person, fit, monke
     assert shots["detail"]["params"]["camera"] == previous["detail"]["params"]["camera"]
     assert not any("planned view is shown in part" in n["what"] for n in notes)
     assert shots["detail"]["slots"]["image"]["region"] == "VIEW"
+
+
+@pytest.mark.parametrize("long_hold", [False, True])
+def test_separate_planned_hold_starts_at_previous_push_end(long_hold):
+    data = scene(fit=True)
+    detail, held = data[0]["moments"][1:3]
+    detail["about"] = held["about"] = None
+    style = {"id": "gae", "quality": {"painting_hold_max_s": 4}} if long_hold else None
+    shots, _ = run(data, style)
+    push_keys = shots["detail"]["params"]["camera"]
+    hold_keys = shots["held"]["params"]["camera"]
+    assert pose(push_keys[0]) != pose(push_keys[-1])
+    assert pose(hold_keys[0]) == pose(push_keys[-1])
+    if long_hold:
+        assert pose(hold_keys[-1]) != pose(hold_keys[0])
+    else:
+        assert all(pose(k) == pose(hold_keys[0]) for k in hold_keys)

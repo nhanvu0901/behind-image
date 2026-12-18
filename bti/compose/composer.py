@@ -991,6 +991,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     for i, moment in enumerate(entries):
         head_regions, required_heads, pbox_edge = [], (), painting_box
         camera_before_clearance = None
+        continues_view = False
         previous_thing_view, prior_thing_view = prior_thing_view, None
         start = moment["start"]
         end = min(entries[i + 1]["start"] if i + 1 < len(entries) else timing["duration"],
@@ -1825,6 +1826,24 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             chosen_region = thing
                             notes.append({"moment": moment["id"], "rule": "C3",
                                           "what": "framed the thing in a head-free view; the planned view is shown in part"})
+                # C1 may leave two shots on the same planned view (for
+                # example when only one has a locator intent). A hold begins
+                # at the previous shot's actual end, not at a new push's start.
+                if (prev is not None and i and shots and moment.get("move") == "hold"
+                        and "_segment_end" not in entries[i - 1]
+                        and entries[i - 1]["show"] == show
+                        and original_shows[max(members(entries[i - 1]), key=lambda item: item["w0"])["id"]]
+                        == original_shows[moment["id"]]
+                        and (prior_thing_view is None or previous_thing_view == prior_thing_view)):
+                    camera = [camera_key(prev)]
+                    repaired = False
+                    continues_view = True
+                    if previous_thing_view:
+                        prior_thing_view = previous_thing_view
+                        chosen_region = previous_thing_view[0][1]
+                        slots["image"]["region"] = chosen_region
+                    notes.append({"moment": moment["id"], "rule": "C3",
+                                  "what": "continued the preceding view from its last pose"})
                 poses = resolve_camera(camera)
                 held_seconds = end - start
                 if prior_thing_view is None and all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
@@ -2379,7 +2398,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 while labels:
                     edge_labels.clear()
                     missing, outside, far_labels = label_layout(cam_for_key, try_inside=False)
-                    if missing and not (close_pose and moment["line"] in closing_line_ids):
+                    if missing and not continues_view and not (close_pose and moment["line"] in closing_line_ids):
                         boxes = [region_point_box(main_regs_lbl[row["ref"]]) for row in labels]
                         boxes.extend(box for box, _, _, _ in point_windows)
                         chosen = None
