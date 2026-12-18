@@ -19,7 +19,7 @@ Contract: docs/design/2026-11-18-identity-raking-light.md section 6. In short, f
 gives the registry defaults of a technique (`StyleBundle.param_defaults`): the params of what is written are then complete, the way the
 draft compiler stores every shot and overlay, so that a later edit that rebuilds a shot does not "change" them. The input is
 never changed. `report` is `{"style", "changed": [shot ids], "skipped": [{"shot", "reason", "what", "message"}]}`; the reasons
-are `locked`, `no_title_slot`, `extra_title`, `no_title`, `too_short`, `no_room`, `no_time`.
+are `locked`, `no_title_slot`, `extra_title`, `no_title`, `too_short`, `no_room`, `no_time`, `already_whole`.
 """
 from __future__ import annotations
 
@@ -45,6 +45,9 @@ MIN_ELEMENT_S = 1.5         # a channel-name beat or a chapter mark is never sho
 BRAND_PUSH = 1.03           # the picture under the channel name drifts in by 3 % over the beat
 WHOLE_PUSH = 1.03           # the same for a mark that has no picture of its own to flow into
 MARK_WIDER = 1.04           # a mark starts 4 % wider than the shot it flows into
+WHOLE_HANDOFF_CENTRE_TOL = 1.0    # source pixels: rounding of the painted area's centre
+WHOLE_HANDOFF_ZOOM_TOL = 0.005    # relative zoom: rounding of the whole-painting fit
+HANDOFF_TECHNIQUES = frozenset({"STATIC-01", "CAM-01", "CAM-03", "CAM-04", "CAM-05"})
 FILL_COVER_MIN = 1.0 - CB.OFF_LIMIT   # >= 99% screen coverage on both axes (a frame that fills the screen)
 STRIP_TECHNIQUES = frozenset({"X-ANN-01", "X-ANN-02"})
 EPS = 1e-9
@@ -85,6 +88,7 @@ REASONS = {
     "too_short": "the shot is too short (under 1.5 s) for the new style",
     "no_room": "no shot is long enough (%.0f s) for the opening at its place" % MIN_OVERLAY_S,
     "no_time": "the start of the shot cannot be read from the timing",
+    "already_whole": "the shot before it already pulls back to the whole painting, so this shot holds the whole painting instead of pulling back a second time",
 }
 
 
@@ -691,6 +695,40 @@ class _Applier:
             wanted.update(self.brand_texts())
             self.rewrite(s, self.sd.brand, key, wanted, None)
 
+    def _at_fit(self, k, fit) -> bool:
+        return (abs(k["cx"] - fit["cx"]) <= WHOLE_HANDOFF_CENTRE_TOL and abs(k["cy"] - fit["cy"]) <= WHOLE_HANDOFF_CENTRE_TOL
+                and math.isclose(k["zoom"], fit["zoom"], rel_tol=WHOLE_HANDOFF_ZOOM_TOL))
+
+    def hold_brand_handoff(self, key, i, fit) -> bool:
+        """The shot `i` before the channel card holds the whole painting when the nearest earlier shot (not a structure shot) of the
+        same picture already moved INTO the whole-painting fit: a second pull-back to the same view reads as a glitch. Only a plain
+        camera shot with no overlay of its own (the identity's opening and label aside) is changed; True when it was."""
+        shot = self.shots[i]
+        if shot.get("technique") not in HANDOFF_TECHNIQUES:
+            return False
+        if any(not (isinstance(o, dict) and (self.cfg.is_family(o.get("technique"), "open")
+                                           or self.cfg.is_family(o.get("technique"), "label")))
+               for o in (shot.get("overlays") or [])):
+            return False
+        j = i - 1
+        while j >= 0 and (not isinstance(self.shots[j], dict) or self.structure(self.shots[j])):
+            j -= 1
+        earlier = self.camera_of(self.shots[j]) if j >= 0 else None
+        if not earlier or earlier[0] != key:
+            return False
+        first, last = earlier[1][0], earlier[1][-1]
+        if not self._at_fit(last, fit) or self._at_fit(first, fit):
+            return False                      # it does not end on the whole painting, or it never left it (a still whole view)
+        before = _canon(shot)
+        wanted = {"camera": [_key(0.0, last["cx"], last["cy"], last["zoom"]), _key(1.0, fit["cx"], fit["cy"], fit["zoom"])]}
+        params = shot.get("params") if isinstance(shot.get("params"), dict) else {}
+        if "shadow" in params:
+            wanted["shadow"] = params["shadow"]
+        self.rewrite(shot, "STATIC-01", key, wanted, None)
+        if _canon(shot) != before:
+            self.skip(i, "already_whole", "brand")
+        return True
+
     def brand_camera(self, key, previous_index):
         from bti.draft.zones import whole_camera
 
@@ -707,6 +745,8 @@ class _Applier:
         prev = self.shots[previous_index] if previous_index is not None else None
         pic = self.camera_of(prev)
         if pic and pic[0] == key and not prev.get("locked"):
+            if self.hold_brand_handoff(key, previous_index, fit):
+                return keys
             camera = pic[1]
             tail = {**fit, "at": {"rel": 1.0}, "ease": "linear"}
             at_end = camera[-1].get("at") == tail["at"]
