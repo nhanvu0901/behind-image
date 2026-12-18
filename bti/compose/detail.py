@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import re
+from itertools import combinations, product
+
+from bti.engine.camera_motion import frame_rect
+from bti.visual.helpers import point_is_person
 
 from bti.draft.camera import head_cut, strict_inside_or_matte
 from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER, LocatorMagnifier
@@ -98,6 +102,324 @@ def reframe_region(pose, asset, painting, focus, devices, required_heads, *, dev
             if best is None or score > best:
                 best = score
     return best[-1] if best else None
+
+
+def _contains(outer, inner):
+    return (outer[0] <= inner[0] < inner[2] <= outer[2]
+            and outer[1] <= inner[1] < inner[3] <= outer[3])
+
+
+LABEL_MARGIN = .05
+
+
+def label_edges(labels, painting, axis):
+    """Labelled edges and their nominal shares of frame margin."""
+    lows = [(box[axis], 0 if box[axis] <= painting[axis] else LABEL_MARGIN) for box in labels]
+    highs = [(box[axis+2], 0 if box[axis+2] >= painting[axis+2] else LABEL_MARGIN) for box in labels]
+    return lows, highs
+
+
+def label_zoom_limit(labels, painting):
+    limits = []
+    for axis, span in enumerate((W, H)):
+        lows, highs = label_edges(labels, painting, axis)
+        limits.extend(span * (1 - low[1] - high[1]) / (high[0] - low[0])
+                      for low in lows for high in highs if high[0] > low[0])
+    return min(limits, default=float("inf"))
+
+
+def label_center_bounds(labels, painting, axis, half, margin=LABEL_MARGIN):
+    return (max(min(painting[axis+2], box[axis+2] + 2 * half * margin) - half for box in labels),
+            min(max(painting[axis], box[axis] - 2 * half * margin) + half for box in labels))
+
+
+def labels_fit(labels, pose, painting, margin=LABEL_MARGIN):
+    return all(lo - 1e-6 <= pose[axis] <= hi + 1e-6
+               for axis, span in enumerate((W, H)) if labels
+               for lo, hi in [label_center_bounds(labels, painting, axis, span / (2 * pose[2]), margin)])
+
+
+def label_margin(labels, pose, painting):
+    """Smallest clearance as a frame share, treating the painted edge as the cap."""
+    frame = frame_rect(pose)
+    room = [LABEL_MARGIN]
+    for axis, span in enumerate((W, H)):
+        for box in labels:
+            if frame[axis] > painting[axis] + 1e-6:
+                room.append((box[axis] - frame[axis]) * pose[2] / span)
+            if frame[axis+2] < painting[axis+2] - 1e-6:
+                room.append((frame[axis+2] - box[axis+2]) * pose[2] / span)
+    return min(room)
+
+
+def _head_spaces(painting, heads, required):
+    """Enumerate rectangles avoiding excluded heads, with whole included heads required."""
+    states = {(painting, tuple(required), 0)}
+    for head in heads:
+        if head in required:
+            continue
+        next_states = set()
+        for space, boxes, count in states:
+            if not visible_area(head, space):
+                next_states.add((space, boxes, count))
+                continue
+            if _contains(space, head):
+                next_states.add((space, (*boxes, head), count + 1))
+            l, t, r, b = space
+            for part in ((l, t, min(r, head[0]), b), (max(l, head[2]), t, r, b),
+                         (l, t, r, min(b, head[1])), (l, max(t, head[3]), r, b)):
+                if all(_contains(part, box) for box in boxes):
+                    next_states.add((part, boxes, count))
+        states = next_states
+    return states
+
+
+def _label_zoom_range(space, painting, boxes, labels, anchors, matte, margin, cap, whole_zoom):
+    """Feasible inverse zoom interval from linear centre bounds on both axes.
+
+    An anchored frame edge can use all the available room up to the painted
+    edge. Other edges must leave the requested share of the frame free.
+    """
+    lo, hi = 1 / cap, 1 / whole_zoom
+    bounds = []
+    for axis, span in enumerate((W, H)):
+        if matte[axis]:
+            lo = max(lo, (painting[axis+2] - painting[axis]) / span)
+            center = (painting[axis] + painting[axis+2]) / 2
+            bounds.append(([(center, 0)], [(center, 0)]))
+            continue
+        half = span / 2
+        left, right = min(b[axis] for b in boxes), max(b[axis+2] for b in boxes)
+        label_left, label_right = min(b[axis] for b in labels), max(b[axis+2] for b in labels)
+        lower = [(space[axis], half), (right, -half)]
+        upper = [(space[axis+2], -half), (left, half)]
+        if anchors[axis]:
+            upper.append((painting[axis], half))
+        else:
+            upper.append((label_left, half - margin * span))
+        if anchors[axis+2]:
+            lower.append((painting[axis+2], -half))
+        else:
+            lower.append((label_right, -half + margin * span))
+        for a, slope_a in lower:
+            for b, slope_b in upper:
+                slope = slope_a - slope_b
+                if slope > 0:
+                    hi = min(hi, (b - a) / slope)
+                elif slope < 0:
+                    lo = max(lo, (b - a) / slope)
+                elif a > b:
+                    return None
+        bounds.append((lower, upper))
+    return (lo, hi, bounds) if lo <= hi else None
+
+
+def reframe_labels(pose, asset, painting, focus, devices, required_heads, labels):
+    """Keep labels whole and heads intact; minimize extra heads before maximizing margin."""
+    heads = list(annotated_heads(asset).values())
+    required = tuple(dict.fromkeys([*labels, *devices, *sorted(required_heads)]))
+    width = asset.get("width") or painting[2]
+    height = asset.get("height") or painting[3]
+    cap = sharp_limit(width, height)
+    whole_zoom = min(pose[2], whole_painting_frame(width, height, painting)[2])
+    best = None
+    for space, boxes, extra_heads in sorted(_head_spaces(painting, heads, required), key=lambda state: state[2]):
+        if best and extra_heads > -best[0]:
+            break
+        # Each axis can stay on the painting, anchor to an available edge,
+        # or use symmetrical matte if the complete painted axis fits.
+        modes = []
+        for axis in (0, 1):
+            left = (False, True) if space[axis] == painting[axis] else (False,)
+            right = (False, True) if space[axis+2] == painting[axis+2] else (False,)
+            choices = [(a, b, False) for a, b in product(left, right)]
+            if True in left and True in right:
+                choices.append((False, False, True))
+            modes.append(choices)
+        for horizontal, vertical in product(*modes):
+            anchors = (horizontal[0], vertical[0], horizontal[1], vertical[1])
+            matte = (horizontal[2], vertical[2])
+
+            def feasible(margin):
+                return _label_zoom_range(space, painting, boxes, labels, anchors, matte, margin, cap, whole_zoom)
+
+            margin = LABEL_MARGIN
+            interval = feasible(margin)
+            if interval is None:
+                interval = feasible(0)
+                if interval is None:
+                    continue
+                low, high = 0., LABEL_MARGIN
+                for _ in range(24):
+                    mid = (low + high) / 2
+                    if feasible(mid):
+                        low = mid
+                    else:
+                        high = mid
+                margin = low
+                interval = feasible(margin)
+            low, high, bounds = interval
+            zooms = {1 / low, 1 / high, min(max(pose[2], 1 / high), 1 / low)}
+            zooms.update(z for box, share in focus if 1 / high <= (z := region_zoom_limit(box, share)) <= 1 / low)
+            zoom = 1 / low
+            while zoom > 1 / high:
+                zooms.add(zoom)
+                zoom /= 1.04
+            for zoom in sorted(zooms):
+                centers = []
+                for axis, (lower, upper) in enumerate(bounds):
+                    l = max(a + slope / zoom for a, slope in lower)
+                    r = min(a + slope / zoom for a, slope in upper)
+                    if l > r + 1e-6:
+                        break
+                    choices = {l, r, min(max(pose[axis], l), r)}
+                    half = (W, H)[axis] / (2 * zoom)
+                    for box, _ in focus:
+                        choices.update(min(max(c, l), r) for c in ((box[axis] + box[axis+2]) / 2,
+                                                                     box[axis] + half, box[axis+2] - half))
+                    centers.append(choices)
+                if len(centers) != 2:
+                    continue
+                for x, y in product(*centers):
+                    candidate = (x, y, zoom)
+                    frame = frame_rect(candidate)
+                    if not labels_fit(labels, candidate, painting, margin):
+                        continue
+                    fits = all(region_view_fits(b, candidate, share) for b, share in focus)
+                    reference = [box for box, _ in focus] if focus and fits else labels
+                    visible = sum(visible_area(box, frame) for box in reference)
+                    distance = ((x - pose[0]) / W)**2 + ((y - pose[1]) / H)**2
+                    score = (-extra_heads, round(margin, 7), fits, not near_whole(painted_frame(candidate, painting), painting),
+                             round(visible * zoom**2 / (W * H), 6), -distance, candidate)
+                    if best is None or score > best:
+                        best = score
+    return best[-1] if best else None
+
+
+def centre_at_edge(subject, pose):
+    return any(abs((subject[axis] + subject[axis+2]) / 2 - pose[axis]) * pose[2] / span >= .4
+               for axis, span in enumerate((W, H)))
+
+
+def subject_thing(moment, view, regions, cast):
+    """The single marked thing, or the smallest own thing region in the view."""
+    points = {p["region"] for intent in moment.get("say", [])
+              for p in [*intent.get("point", []), *intent.get("labels", []),
+                        *([intent["read"]] if "read" in intent else [])]}
+    if points:
+        if len(points) != 1:
+            return None
+        name = next(iter(points))
+        box = region_point_box(regions.get(name))
+        if box and _area(box) > 0 and not point_is_person(name, cast.values(), regions):
+            return name
+        return None
+    member = cast.get(moment.get("about"), {})
+    if member.get("kind") != "thing":
+        return None
+    choices = []
+    for where in member.get("shown_by", []):
+        name = where.get("region")
+        box = region_point_box(regions.get(name))
+        if box and _contains(view, box):
+            choices.append((_area(box), name))
+    return min(choices)[1] if choices else None
+
+
+def reframe_thing(pose, asset, painting, view, subject, *, labels=()):
+    """Find a painted, head-free crop keeping the thing and as much context as possible."""
+    heads = list(annotated_heads(asset).values())
+    sx, sy = (subject[0] + subject[2]) / 2, (subject[1] + subject[3]) / 2
+
+    def distance(candidate):
+        x, y, z = candidate
+        return ((x - sx) * z / W)**2 + ((y - sy) * z / H)**2
+
+    has_head = any(box_inside_frame(head, *pose, tol=1)[0] for head in heads)
+    at_edge = centre_at_edge(subject, pose)
+    if not has_head and not at_edge and labels_fit(labels, pose, painting):
+        return None
+
+    # Every head-free frame lies on at least one side of each head. Keep
+    # only the available rectangles that can still contain the subject.
+    spaces = {painting}
+    for head in heads:
+        next_spaces = set()
+        for l, t, r, b in spaces:
+            if not visible_area(head, (l, t, r, b)):
+                next_spaces.add((l, t, r, b))
+                continue
+            for space in ((l, t, min(r, head[0] - .05), b), (max(l, head[2] + .05), t, r, b),
+                          (l, t, r, min(b, head[1] - .05)), (l, max(t, head[3] + .05), r, b)):
+                if _contains(space, subject):
+                    next_spaces.add(space)
+        spaces = {space for space in next_spaces
+                  if not any(other != space and _contains(other, space) for other in next_spaces)}
+    others = {box for reg in asset.get("regions", {}).values()
+              if (box := region_point_box(reg)) and box not in (view, subject) and _contains(view, box)}
+    max_zoom = min(sharp_limit(asset["width"], asset["height"]), region_fit(subject))
+    best = None
+    for space in spaces:
+        min_zoom = max(W / (space[2] - space[0]), H / (space[3] - space[1]))
+        if min_zoom > max_zoom:
+            continue
+        # Visibility and slicing change at region edges. Include the zooms
+        # where two such edges can coincide with opposite frame edges.
+        local_regions = [box for box in others if visible_area(box, space)]
+        boxes = [space, view, subject, *local_regions]
+        edges = [sorted({edge for box in boxes for edge in (box[axis], box[axis+2])
+                         if space[axis] <= edge <= space[axis+2]}) for axis in (0, 1)]
+        zooms = {min_zoom, max_zoom}
+        margin_zoom = label_zoom_limit(labels, painting)
+        if min_zoom <= margin_zoom <= max_zoom:
+            zooms.add(margin_zoom)
+        # The centre crossing the tenth of the frame is another critical
+        # alignment, independently of the edges of the annotated boxes.
+        for axis, span, center in ((0, W, sx), (1, H, sy)):
+            for edge in edges[axis]:
+                gap = abs(center - edge)
+                if gap:
+                    for share in (.1, .9):
+                        z = span * share / gap
+                        if min_zoom <= z <= max_zoom:
+                            zooms.add(z)
+                            zooms.add(min(max_zoom, z * (1 + 1e-7)))
+                            zooms.add(max(min_zoom, z * (1 - 1e-7)))
+        for axis, span in enumerate((W, H)):
+            zooms.update(z for a, b in combinations(edges[axis], 2)
+                         if min_zoom <= (z := span / (b - a)) <= max_zoom)
+        for z in sorted(zooms):
+            centers = []
+            for axis, half, center in ((0, W / (2*z), sx), (1, H / (2*z), sy)):
+                lo = max(space[axis] + half, subject[axis+2] - half)
+                hi = min(space[axis+2] - half, subject[axis] + half)
+                if lo > hi + 1e-6:
+                    break
+                if labels:
+                    label_lo, label_hi = label_center_bounds(labels, painting, axis, half)
+                    lo, hi = max(lo, label_lo), min(hi, label_hi)
+                    if lo > hi + 1e-6:
+                        break
+                choices = {lo, hi, min(max(center, lo), hi)}
+                choices.update(c for c in (center - .799999 * half, center + .799999 * half) if lo <= c <= hi)
+                choices.update(value for edge in edges[axis] for value in (edge - half, edge + half)
+                               if lo <= value <= hi)
+                centers.append(choices)
+            if len(centers) != 2:
+                continue
+            for x in centers[0]:
+                for y in centers[1]:
+                    candidate = (x, y, z)
+                    if not labels_fit(labels, candidate, painting):
+                        continue
+                    crop = frame_rect(candidate)
+                    sliced = sum(1e-6 < visible_share(box, crop) < 1 - 1e-6 for box in local_regions)
+                    score = (not centre_at_edge(subject, candidate), -sliced, round(visible_area(view, crop), 6), -distance(candidate), candidate)
+                    if best is None or score > best:
+                        best = score
+    if best and (has_head or best[0] or not labels_fit(labels, pose, painting) or distance(best[-1]) < distance(pose)):
+        return best[-1]
+    return None
 
 
 def locator_target(moment, regions, painting):

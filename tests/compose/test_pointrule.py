@@ -53,12 +53,12 @@ def test_person_mark_guard_ignores_region_names_and_protects_cast_head_geometry(
     assert _mark_is_person("FINGERS_REST", figure_cast, regions) is False
 
 
-def test_tall_narrow_bed_counts_as_full_by_the_size_threshold():
+def test_tall_narrow_box_is_dim_by_area():
     from bti.engine.registry import load_bundle
     config = load_bundle("gae").style["compose"]
     kind, size = classify((400, 67.5, 600, 1012.5), (500, 540, 1), False, config)
     assert size == 0.875
-    assert kind == "fills"
+    assert kind == "dim"
 
 
 def test_small_long_candle_gets_a_ring():

@@ -992,6 +992,35 @@ def test_the_text_goes_above_the_window_when_the_window_comes_down_into_its_plac
     assert ink(img, up) == 0 and ink(img, down) > 150, "the window is in the middle: the reading is under it, where the mock-up has it"
 
 
+def test_reading_layout_keeps_low_writing_and_its_window_clear(tmp_path):
+    # The crop is 1010 pixels wide; use its 16:9 height without rounding.
+    cam = [{"at": {"rel": 0.0}, "cx": 2033, "cy": 988, "zoom": W / 1010, "ease": "linear"}]
+    p = make_project(tmp_path, "DOC-01", {"lit": [{"ref": "WRITING", "at": 0.0}],
+                                         "reading": "A line of writing", "original": "As written", "reading_at": 0.0},
+                     camera=cam, regions={"WRITING": {"x": 1872, "y": 1130, "rx": 262, "ry": 110}})
+    overlay = renderer(p)
+    view = view_at(p, 4.0)
+    left, top = view.to_screen(1610, 1020)
+    right, bottom = view.to_screen(2134, 1240)
+    assert (left / W, top / H, right / W, bottom / H) == pytest.approx((.08, .56, .60, .94), abs=.005)
+    lit = overlay.screen_box(view, overlay.wins[0])
+    edge = overlay.p["edge_px"] / 2
+    assert lit[0] - edge >= 0 and lit[1] - edge >= 0
+    assert lit[2] + edge <= W and lit[3] + edge <= H
+    assert overlay.text_above(view)
+    # Measure the actual technique's text artwork and placement, including
+    # the original line. Its whole raster must fit above the lit window.
+    for artwork, baseline in ((overlay.reading, X.READING_Y), (overlay.original, X.ORIGINAL_Y)):
+        x = (W - artwork.width) / 2 - artwork.pad
+        y = (baseline - X.ABOVE_SHIFT) / 100 * H - artwork.base
+        assert x >= 0 and y >= 0
+        assert x + artwork.w <= W and y + artwork.h < lit[1] - edge
+    ink = np.zeros((H, W, 3), np.float32)
+    overlay.draw_reading(ink, view, 4.0, 1.0)
+    ys, xs = np.where(ink.max(axis=2) > 0)
+    assert len(xs) > 0 and ys.max() < lit[1] - edge
+
+
 def test_the_camera_may_move_in_on_the_line_while_the_window_follows(tmp_path):
     """The mock-up's shot: the camera eases in on the signature while its window is lit and the reading arrives."""
     cam = [{"at": {"rel": 0.0}, "cx": 1500, "cy": 1000, "zoom": 0.7, "ease": "inout_cubic"}, {"at": {"t": 3.0}, "cx": 1500, "cy": 1100, "zoom": 1.2, "ease": "linear"}]
@@ -1528,3 +1557,28 @@ def test_number_frame_edge_clears_name_card(tmp_path):
     assert all(row["value_pos"][1] + row["ar"]["value"].below <= bottom + 1 for row in number.lay)
     assert number.lay[-1]["value_pos"][1] > bottom - 0.05 * H
     assert np.any(gray(frame(project, 3))[int(bottom - 0.12 * H):int(bottom)] > GREY + 35)
+
+
+def test_key_uses_nearby_text_without_a_leader_when_group_edges_are_far():
+    from types import SimpleNamespace
+
+    art = SimpleNamespace(width=160, cap=26, below=7)
+    labels = [{"side": "auto", "at": 0, "ref": "part"}]
+    anchors = {0: (200, 90, 25, 25)}
+    group = (100, 50, 1800, 1000)
+    args = (labels, [art], [0], {}, anchors, group, [], 2)
+    inside, beside = set(), set()
+    positions, _ = X.key_label_layout(*args, min_share=.90, inside=inside, beside=beside)
+    assert set(positions) == {0}
+    left, base, _ = positions[0]
+    assert math.hypot(left + art.width / 2 - 200, base - art.cap / 2 - 90) < 360
+    assert inside == beside == {0}
+
+
+def test_long_leader_is_never_drawn():
+    # The same final drawing guard applies to normal and frame-edge leaders.
+    frame = np.zeros((H, W, 3), np.float32)
+    X.LabelsKey.draw_leader(frame, 100, 100, 100, 461, 1)
+    assert not frame.any()
+    X.LabelsKey.draw_leader(frame, 100, 100, 100, 459, 1)
+    assert frame.any()

@@ -4,6 +4,8 @@
   "closing_region_min_area": 0.10,
   "borrowed_min_s": 3.0,
   "device_min_s": 3.0,
+  "reframe_drift_px_s": 5.0,
+  "reframe_drift_max_ratio": 1.15,
   "strip_line_min_s": 1.5,
   "strip_extra_word_s": 0.3,
   "strip_base_words": 3,

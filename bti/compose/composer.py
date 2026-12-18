@@ -11,7 +11,7 @@ from bti.identity import end_screen
 from bti.identity.apply import opening_label_end, opening_strip_floor
 from bti.identity.artwork import project_artwork, write_artwork
 from bti.style_defaults import DEFAULT_STYLE, POINTER_SHOWN_MIN_S
-from bti.engine.camera_motion import turned_back
+from bti.engine.camera_motion import frame_rect, turned_back
 from bti.draft.camera import (
     LARGE_REGION_SHARE,
     build_main_camera,
@@ -48,7 +48,7 @@ from bti.visual.helpers import (
 from bti.visual.views import (
     annotated_heads, cast_heads, cuts_in_pose, framing_region, heads_of, keep_view_runs, near_whole, needed_boxes,
     painted_frame, person_figure, program_spans, region_bounds, region_fit, region_view_fits, region_zoom_limit,
-    required_subject_heads, settled_head_cuts, view_heads,
+    required_subject_heads, settled_head_cuts, view_heads, visible_area,
 )
 from bti.visual.schema import PART_REGION_PREFIX, PART_VIEW_KINDS
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
@@ -124,6 +124,21 @@ def _box_visible_during(box, camera, start, end, min_share):
             return False
         if not all(math.isclose(left, right, rel_tol=0.0, abs_tol=1e-9) for left, right in zip(a, b)):
             segments.extend(((a, mid), (mid, b)))
+    return True
+
+
+def _labels_fit_segment(boxes, a, b, painting, margin=detail.LABEL_MARGIN):
+    for axis, span in enumerate((W, H)):
+        def extent(edge):
+            return _screen_y_extrema(edge, a[axis], a[2], b[axis], b[2], midpoint=span / 2)
+
+        for box in boxes:
+            # If the frame reaches the painted edge, the available margin is
+            # capped there. Otherwise the full requested share must fit.
+            if extent(box[axis])[0] < margin * span - 1e-6 and extent(painting[axis])[1] > 1e-6:
+                return False
+            if extent(box[axis+2])[1] > (1 - margin) * span + 1e-6 and extent(painting[axis+2])[0] < span - 1e-6:
+                return False
     return True
 
 
@@ -960,6 +975,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     named_events.sort(key=lambda event: event[1])
     shots = []
     prev, prev_region = None, None
+    prior_thing_view = None
     ring_counts = {}
     # Owner-locked shots survive recomposition, so their marks consume the
     # same per-region budget as new marks.
@@ -998,6 +1014,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     for i, moment in enumerate(entries):
         head_regions, required_heads, pbox_edge = [], (), painting_box
         camera_before_clearance = None
+        continues_view = False
+        previous_thing_view, prior_thing_view = prior_thing_view, None
         start = moment["start"]
         end = min(entries[i + 1]["start"] if i + 1 < len(entries) else timing["duration"],
                   moment.get("_segment_end", timing["duration"]))
@@ -1186,9 +1204,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             for name in point_names:
                 box = region_point_box(regions[name])
                 if box and not (close_push and name == region) and not _mark_is_person(name, cast.values(), regions):
-                    side = max(box[2] - box[0], box[3] - box[1])
-                    if side > 0:
-                        limit = H * config["pointer_fills"] / side
+                    area = (box[2] - box[0]) * (box[3] - box[1])
+                    if area > 0:
+                        limit = H * config["pointer_fills"] / math.sqrt(area)
                         # The ladder treats equality as filling. Stay below it after key rounding.
                         point_zoom_limits[name] = (math.ceil(limit * 1e5) - 1) / 1e5
             show_regions = list(dict.fromkeys(
@@ -1686,7 +1704,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         cx, cy, zoom = alternative
                         yield {"cx": cx, "cy": cy, "zoom": zoom, "at": {"rel": 0.0}, "ease": "linear"}
 
-            def _held_drift(pose_key, boxes, seconds):
+            def _held_drift(pose_key, boxes, seconds, extra_accept=lambda pose: True):
                 """The held frame drifts as any held view does, keeping the pointer regions and number room."""
                 number_boxes = [box for name in number_names if (box := region_point_box(regions.get(name)))]
 
@@ -1696,7 +1714,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     return x0 - 1e-6 <= pose[0] - hw and pose[0] + hw <= x1 + 1e-6 and y0 - 1e-6 <= pose[1] - hh and pose[1] + hh <= y1 + 1e-6
 
                 def accept(view, pose):
-                    return ((on_painting(pose) or not on_painting(view))
+                    return (extra_accept(pose) and (on_painting(pose) or not on_painting(view))
                             and all(box_inside_frame(box, *pose, tol=0)[0] for box in boxes)
                             and not any(head_cut(box, pose) for box in shot_heads)
                             and all(_number_has_room_outside(box, pose) for box in number_boxes
@@ -1759,31 +1777,31 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 too_wide = region_only and near_whole(painted_frame(desired, pbox_edge), pbox_edge)
                 repaired = False
                 unsafe = not head_safe(camera)
+                readings = [intent["read"]["region"] for item in all_members for intent in item["say"] if "read" in intent]
+                devices = list(region_bounds(asset, [*point_names, *label_names, *number_names, *readings], pbox_edge).values())
+                numbers = [box for name in number_names if (box := region_point_box(regions.get(name)))]
+                points = list(dict.fromkeys(box for box, _, _, _ in point_windows))
+                min_number_size = float(config.get("label_part_min_size", 0.06))
+
+                def device_score(pose):
+                    drawable = sum(classify(box, pose, False, config)[0] in ("ring", "dim")
+                                   for box in points)
+                    outside = 0
+                    for box in numbers:
+                        inside, size, *_ = _number_room(box, pose)
+                        drawable += size >= min_number_size - 1e-6 and (
+                            inside or bool(_number_fills_view(box, pose, config)))
+                        outside += _number_has_room_outside(box, pose)
+                    return drawable, outside
+
+                def devices_fit_path(keys, settled):
+                    return (
+                        (not (points or numbers) or all(device_score(k[1:4]) >= device_score(settled) for k in keys))
+                        and all(_box_visible_during(b, keys, lo, hi, 1) for b, _, lo, hi in point_windows)
+                        and all(_box_visible_during(b, keys, start, end, 1) for b in numbers)
+                    )
+
                 if clipped or (asset.get("heads") is not None and too_wide) or unsafe:
-                    readings = [intent["read"]["region"] for item in all_members for intent in item["say"] if "read" in intent]
-                    devices = list(region_bounds(asset, [*point_names, *label_names, *number_names, *readings], pbox_edge).values())
-                    numbers = [box for name in number_names if (box := region_point_box(regions.get(name)))]
-                    points = list(dict.fromkeys(box for box, _, _, _ in point_windows))
-                    min_number_size = float(config.get("label_part_min_size", 0.06))
-
-                    def device_score(pose):
-                        drawable = sum(classify(box, pose, False, config)[0] in ("ring", "dim")
-                                       for box in points)
-                        outside = 0
-                        for box in numbers:
-                            inside, size, *_ = _number_room(box, pose)
-                            drawable += size >= min_number_size - 1e-6 and (
-                                inside or bool(_number_fills_view(box, pose, config)))
-                            outside += _number_has_room_outside(box, pose)
-                        return drawable, outside
-
-                    def devices_fit_path(keys, settled):
-                        return (
-                            (not (points or numbers) or all(device_score(k[1:4]) >= device_score(settled) for k in keys))
-                            and all(_box_visible_during(b, keys, lo, hi, 1) for b, _, lo, hi in point_windows)
-                            and all(_box_visible_during(b, keys, start, end, 1) for b in numbers)
-                        )
-
                     score_devices = device_score if points or numbers else None
                     pose = detail.reframe_region(desired, asset, pbox_edge, focus, devices, required_heads,
                                                  device_score=score_devices)
@@ -1799,42 +1817,244 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         repaired = True
                         notes.append({"moment": moment["id"], "rule": "C3",
                                       "what": "reframed to favor the subject with intact heads"})
+                # A single thing can need a tighter crop of the planned view
+                # when a nearby head dominates the settled frame.
+                view = pbox_edge if show.get("whole") else region_point_box(regions.get(region))
+                thing = None
+                label_boxes = list(region_bounds(asset, label_names, pbox_edge).values())
+                if (view and not required_heads and len(label_names) <= 1 and not number_names
+                        and all(item["show"] == show and item["w0"] >= first_sentence_end
+                                and item["line"] not in cold_line_ids | closing_line_ids | outro_line_ids
+                                and not item.get("_detail_context") for item in all_members)
+                        and start >= label_end):
+                    subjects = {detail.subject_thing(item, view, regions, cast) for item in all_members}
+                    if (label_names or readings) and any(subjects):
+                        subjects.discard(None)
+                    if len(subjects) == 1:
+                        thing = next(iter(subjects))
+                if thing and thing not in annotated_heads(asset):
+                    box = region_point_box(regions[thing])
+                    locator = (moment.get("_locator") == thing and all(item.get("_locator") == thing for item in all_members)
+                               and end - start >= (reading_minimum if readings else bundle.spec(detail.MAGNIFIER)["timing"]["min_s"]) - 1e-6
+                               and any(all(detail.wide_for_detail(box, k[1:4]) for k in resolve_camera(keys))
+                                       for keys in (camera, camera_before_clearance)))
+                    if not locator:
+                        signature = (region, thing)
+                        settled = resolve_camera(camera)[-1][1:4]
+                        pose = (previous_thing_view[1] if previous_thing_view and previous_thing_view[0] == signature
+                                and i and "_segment_end" not in entries[i - 1]
+                                and detail.labels_fit(label_boxes, previous_thing_view[1], pbox_edge)
+                                else detail.reframe_thing(settled, asset, pbox_edge, view, box, labels=label_boxes))
+                        if pose:
+                            camera = [camera_key(pose)]
+                            prior_thing_view = (signature, pose)
+                            slots["image"]["region"] = thing
+                            chosen_region = thing
+                            notes.append({"moment": moment["id"], "rule": "C3",
+                                          "what": "framed the thing in a head-free view; the planned view is shown in part"})
+                # Keep labelled parts whole and heads intact before trying
+                # to maximize their clearance from the edges.
+                label_margin = detail.LABEL_MARGIN
+                label_head_limit = len(known_heads)
+
+                def extra_heads(pose):
+                    return sum(box_inside_frame(head, *pose, tol=1)[0] for head in known_heads - required_heads)
+
+                def labels_fit_path(keys):
+                    poses = [k[1:4] for k in resolve_camera(keys)]
+                    return (all(detail.labels_fit(label_boxes, p, pbox_edge, label_margin)
+                                and extra_heads(p) <= label_head_limit for p in poses)
+                            and all(_labels_fit_segment(label_boxes, a, b, pbox_edge, label_margin)
+                                    for a, b in zip(poses, poses[1:])))
+
+                if label_boxes and (not labels_fit_path(camera) or not head_safe(camera)
+                                    or any(extra_heads(k[1:4]) for k in resolve_camera(camera))):
+                    settled = resolve_camera(camera)[-1][1:4]
+                    devices = list(region_bounds(asset, [*point_names, *number_names, *readings], pbox_edge).values())
+                    pose = detail.reframe_labels(settled, asset, pbox_edge, focus, devices, required_heads, label_boxes)
+                    if pose:
+                        camera = [camera_key(pose)]
+                        repaired = True
+                        prior_thing_view = None
+                        label_head_limit = extra_heads(pose)
+                        label_margin = max(0, detail.label_margin(label_boxes, pose, pbox_edge))
+                        if not fits_focus(pose):
+                            slots["image"].pop("region", None)
+                            chosen_region = None
+                        if label_margin < detail.LABEL_MARGIN - 1e-6:
+                            room = "the available head-free space" if known_heads and label_head_limit == 0 else "the available space"
+                            message = "framed labelled parts with %.2f percent margin in %s" % (100 * label_margin, room)
+                        else:
+                            frame = frame_rect(pose)
+                            capped = any((box[axis] - frame[axis]) * pose[2] < detail.LABEL_MARGIN * span - 1e-6
+                                         or (frame[axis+2] - box[axis+2]) * pose[2] < detail.LABEL_MARGIN * span - 1e-6
+                                         for box in label_boxes for axis, span in enumerate((W, H)))
+                            message = "framed labelled parts with a five percent margin"
+                            if capped:
+                                message += " where possible, capped at the painted edge"
+                        notes.append({"moment": moment["id"], "rule": "C3", "what": message})
+                    else:
+                        message = "could not fit all labelled parts whole within the available view"
+                        if known_heads:
+                            message += " with intact heads"
+                        notes.append({"moment": moment["id"], "rule": "C3", "what": message})
+                elif label_boxes:
+                    label_head_limit = max(extra_heads(k[1:4]) for k in resolve_camera(camera))
+                # C1 may leave two shots on the same planned view (for
+                # example when only one has a locator intent). A hold begins
+                # at the previous shot's actual end, not at a new push's start.
+                if (prev is not None and i and shots and moment.get("move") == "hold"
+                        and "_segment_end" not in entries[i - 1]
+                        and entries[i - 1]["show"] == show
+                        and original_shows[max(members(entries[i - 1]), key=lambda item: item["w0"])["id"]]
+                        == original_shows[moment["id"]]
+                        and detail.labels_fit(label_boxes, prev, pbox_edge, label_margin)
+                        and extra_heads(prev) <= label_head_limit
+                        and all(box_inside_frame(head, *prev, tol=0)[0] for head in required_heads)
+                        and (prior_thing_view is None or previous_thing_view == prior_thing_view)):
+                    camera = [camera_key(prev)]
+                    repaired = False
+                    continues_view = True
+                    if previous_thing_view:
+                        prior_thing_view = previous_thing_view
+                        chosen_region = previous_thing_view[0][1]
+                        slots["image"]["region"] = chosen_region
+                    notes.append({"moment": moment["id"], "rule": "C3",
+                                  "what": "continued the preceding view from its last pose"})
+                def continues_direction(pose):
+                    if not continues_view:
+                        return True
+                    before = shots[-1]["params"]["camera"]
+                    axes = ("cx", "cy", "zoom")
+                    # Ignore repeated keys at the end of a preceding move.
+                    last_move = next((k for k in reversed(before[:-1])
+                                      if any(abs(k[key] - prev[axis]) > 1e-9 for axis, key in enumerate(axes))), before[-1])
+                    return all((prev[axis] - last_move[key]) * (pose[axis] - prev[axis]) >= -1e-9
+                               for axis, key in enumerate(axes))
+
                 poses = resolve_camera(camera)
                 held_seconds = end - start
-                if all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
+                if prior_thing_view is not None and held_seconds >= detail.CLOSE_HOLD_S:
+                    subject = region_point_box(regions[prior_thing_view[0][1]])
+                    origin = resolve_camera(camera)[0][1:4]
+                    # A drift must preserve the annotated parts the search
+                    # managed to keep whole in its selected crop.
+                    protected = [subject]
+                    protected.extend(b for r in regions.values() if (b := region_point_box(r))
+                                     and b != subject and view and box_inside_box(b, view)
+                                     and box_inside_frame(b, *origin, tol=0)[0])
+
+                    def keeps_thing(pose):
+                        # Screen extrema bound the whole interpolated drift,
+                        # including the slight bow caused by logarithmic zoom.
+                        def extent(edge, axis):
+                            return _screen_y_extrema(edge, origin[axis], origin[2], pose[axis], pose[2],
+                                                     midpoint=(W, H)[axis] / 2)
+
+                        for axis, span in enumerate((W, H)):
+                            middle = (subject[axis] + subject[axis+2]) / 2
+                            low, high = extent(middle, axis)
+                            start_centre = span / 2 + (middle - origin[axis]) * origin[2]
+                            if .1 * span < start_centre < .9 * span and (low <= .1 * span or high >= .9 * span):
+                                return False
+                            if any(extent(b[axis], axis)[0] < -1e-6 or extent(b[axis+2], axis)[1] > span + 1e-6
+                                   for b in protected):
+                                return False
+                            if extent(pbox_edge[axis], axis)[1] > 1e-6 or extent(pbox_edge[axis+2], axis)[0] < span - 1e-6:
+                                return False
+                        return continues_direction(pose) and _labels_fit_segment(label_boxes, origin, pose, pbox_edge, label_margin) and all(any(extent(head[axis+2], axis)[1] <= 1e-6
+                                       or extent(head[axis], axis)[0] >= span - 1e-6
+                                       for axis, span in enumerate((W, H))) for head in known_heads)
+                    camera = _held_drift(camera[0], protected, held_seconds, keeps_thing)
+                    last = camera[-1]
+                    prior_thing_view = (prior_thing_view[0], (last["cx"], last["cy"], last["zoom"]))
+                elif prior_thing_view is None and all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
                     held = poses[-1][1:4]
+                    if repaired:
+                        camera = [camera_key(held)]
                     if repaired and held_seconds >= detail.CLOSE_HOLD_S:
                         # Start just wider when the settled crop is already at its fit.
                         # This also avoids pushing across a head at the tight edge.
                         whole = whole_painting_frame(w, h, pbox_edge)
-                        for ratio in (1.045, 1.025, 1.012):
+                        speed = config.get("reframe_drift_px_s", DEFAULT_STYLE["compose"]["reframe_drift_px_s"])
+                        max_ratio = config.get("reframe_drift_max_ratio", DEFAULT_STYLE["compose"]["reframe_drift_max_ratio"])
+                        minimum = 1.012
+                        wanted_ratio = max(minimum, min(max_ratio, 1 + speed * held_seconds / (W / 2)))
+                        wanted_ratio = min(wanted_ratio, held[2] / whole[2])
+                        excluded_heads = [box for box in known_heads if not visible_area(box, frame_rect(held))]
+                        protected_devices = [box for box in devices if box_inside_frame(box, *held, tol=0)[0]]
+
+                        def keeps_excluded_heads(wider):
+                            return all(any(
+                                _screen_y_extrema(box[axis+2], wider[axis], wider[2], held[axis], held[2],
+                                                  midpoint=span / 2)[1] <= 1e-6
+                                or _screen_y_extrema(box[axis], wider[axis], wider[2], held[axis], held[2],
+                                                     midpoint=span / 2)[0] >= span - 1e-6
+                                for axis, span in enumerate((W, H))) for box in excluded_heads)
+
+                        def drift_at(ratio, anchor_x, anchor_y):
                             zoom = max(whole[2], held[2] / ratio)
-                            # Widen around the centre or keep one edge steady
-                            # when moving it would bring an excluded head in.
+                            if held[2] / zoom < minimum - 1e-9:
+                                return None
                             dx = W / 2 * (1 / zoom - 1 / held[2])
                             dy = H / 2 * (1 / zoom - 1 / held[2])
-                            for x, y in ((0, 0), (dx, 0), (-dx, 0), (0, dy), (0, -dy)):
-                                wider = strict_inside_or_matte(held[0] + x, held[1] + y, zoom, pbox_edge)
-                                drift = [camera_key(wider), camera_key(held, 1.0)]
-                                clean, fixed = ensure_no_one_sided_edge(drift, pbox_edge)
-                                if (wider != held and not fixed and head_safe(clean)
-                                        and not any(head_cut(box, wider, sliver=0) for box in known_heads)
-                                        and fits_focus(wider)
-                                        and (near_whole(painted_frame(held, pbox_edge), pbox_edge)
-                                             or not near_whole(painted_frame(wider, pbox_edge), pbox_edge))
-                                        and devices_fit_path(resolve_camera(clean), held)):
-                                    camera = clean
-                                    break
-                            else:
-                                continue
-                            break
-                    elif held_seconds > targets["painting_hold_max_s"]:
+                            wider = strict_inside_or_matte(held[0] + anchor_x * dx, held[1] + anchor_y * dy, zoom, pbox_edge)
+                            drift = [camera_key(wider), camera_key(held, 1.0)]
+                            clean, fixed = ensure_no_one_sided_edge(drift, pbox_edge)
+                            resolved_clean = resolve_camera(clean)
+                            if (wider != held and not fixed and head_safe(clean)
+                                    and not any(head_cut(box, wider, sliver=0) for box in known_heads)
+                                    and keeps_excluded_heads(wider)
+                                    and fits_focus(wider)
+                                    and labels_fit_path(clean)
+                                    and (near_whole(painted_frame(held, pbox_edge), pbox_edge)
+                                         or not near_whole(painted_frame(wider, pbox_edge), pbox_edge))
+                                    and all(_box_visible_during(box, resolved_clean, start, end, 1)
+                                            for box in protected_devices)
+                                    and devices_fit_path(resolved_clean, held)):
+                                return clean
+                            return None
+
+                        # Widen around the centre or keep one edge steady.
+                        anchors = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
+                        for anchor in anchors:
+                            candidate = drift_at(wanted_ratio, *anchor)
+                            if candidate:
+                                camera = candidate
+                                break
+                        else:
+                            # Probe the old fixed steps to establish a passing lower
+                            # bound, then refine the gap to the last failed ratio.
+                            best_ratio = 1.0
+                            for anchor in anchors:
+                                upper = wanted_ratio
+                                for lower in (1.045, 1.025, minimum):
+                                    if lower >= upper:
+                                        continue
+                                    candidate = drift_at(lower, *anchor)
+                                    if candidate:
+                                        break
+                                    upper = lower
+                                else:
+                                    continue
+                                while upper - lower > .0025:
+                                    middle = (upper + lower) / 2
+                                    trial = drift_at(middle, *anchor)
+                                    if trial:
+                                        lower, candidate = middle, trial
+                                    else:
+                                        upper = middle
+                                ratio = held[2] / candidate[0]["zoom"]
+                                if ratio > best_ratio:
+                                    best_ratio, camera = ratio, candidate
+                    elif not repaired and held_seconds > targets["painting_hold_max_s"]:
                         protected = view_heads(asset, head_regions, pbox_edge, held)
                         boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
                                  if (box := region_point_box(regions.get(name))) and box_inside_frame(box, *held, tol=0)[0]]
                         boxes.extend(box for box in protected.values() if box_inside_frame(box, *held, tol=0)[0])
-                        candidate = _held_drift(camera[0], boxes, held_seconds)
-                        if all(k["zoom"] <= cap for k in candidate) and head_safe(candidate):
+                        candidate = _held_drift(camera[0], boxes, held_seconds,
+                                                lambda pose: continues_direction(pose) and detail.labels_fit(label_boxes, pose, pbox_edge, label_margin))
+                        if all(k["zoom"] <= cap for k in candidate) and head_safe(candidate) and labels_fit_path(candidate):
                             camera = candidate
                 params["camera"] = camera
             last = params["camera"][-1]
@@ -2278,7 +2498,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 strips = [(o["start"]["t"], o["start"]["t"] + o["dur"], key_strip_box(bundle, o))
                           for o in shot["overlays"] if o["technique"] in ("X-ANN-01", "X-ANN-02")]
 
-                def label_layout(camera, rows=None, first=None, last=None, *, try_inside=True, edge=None):
+                def label_layout(camera, rows=None, first=None, last=None, *, try_inside=True, edge=None, beside=None):
                     """Check the same label positions and strip clearance that the renderer uses."""
                     rows = labels if rows is None else rows
                     first = ov_start if first is None else first
@@ -2302,7 +2522,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         positions, far_side = key_label_layout(
                             *layouts[pose][:-1], t - first + 1e-6, min_share=mark_visible_share, try_inside=try_inside,
                             obstacles=[box for lo, hi, box in strips if lo <= t < hi],
-                            edge_style=bundle.style.get("frame_edge") if edge is not None else None, edge=edge)
+                            edge_style=bundle.style.get("frame_edge") if edge is not None else None, edge=edge, beside=beside)
                         missing.update(i for i, row in enumerate(rows)
                                        if row["at"] <= t - first + 1e-6 and i not in positions)
                         far.update(far_side)
@@ -2353,13 +2573,15 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 while labels:
                     edge_labels.clear()
                     missing, outside, far_labels = label_layout(cam_for_key, try_inside=False)
-                    if missing and not (close_pose and moment["line"] in closing_line_ids):
+                    if missing and not continues_view and prior_thing_view is None and not (close_pose and moment["line"] in closing_line_ids):
                         boxes = [region_point_box(main_regs_lbl[row["ref"]]) for row in labels]
                         boxes.extend(box for box, _, _, _ in point_windows)
                         chosen = None
                         for candidate in held_mark_views([box for box in boxes if box], cam_for_key):
                             pose = (candidate["cx"], candidate["cy"], candidate["zoom"])
-                            if (cuts_in_pose(pose, asset, head_regions, pbox_edge, required=required_heads)
+                            if (not detail.labels_fit(label_boxes, pose, pbox_edge, label_margin)
+                                    or extra_heads(pose) > label_head_limit
+                                    or cuts_in_pose(pose, asset, head_regions, pbox_edge, required=required_heads)
                                     or (asset.get("heads") is not None and not fits_focus(pose))):
                                 continue
                             remaining, offscreen, far = label_layout([candidate], try_inside=False)
@@ -2409,6 +2631,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             stage_end = min(stage_end + key_leave, ov_end)
                         for idx in sorted(stage_far):
                             notes.append({"moment": moment["id"], "rule": "C7", "region": stage_rows[idx]["ref"], "reason": "far_side", "what": "label %s placed on far side because the near side and vertical sides had no safe space" % stage_rows[idx]["text"]})
+                        beside = set()
+                        label_layout(cam_for_key, stage_rows, stage_start, stage_end, beside=beside)
+                        for idx in sorted(beside):
+                            notes.append({"moment": moment["id"], "rule": "C7", "region": stage_rows[idx]["ref"],
+                                          "what": "label placed beside its part without a long leader"})
                         overlay("KEY-01", {
                             "labels": stage_rows,
                             "leader": "hairline",
@@ -2672,7 +2899,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 max_ry = H / 2 * mark_height_cap / peak_zoom
                 ring_too_large = p["form"] == "ring" and p["radius"] > max_ry
                 spotlight_fills_frame = p["form"] == "dim" and mark_band(
-                    (0, 0, 2 * p["dim_rx"] * peak_zoom, 2 * p["dim_ry"] * peak_zoom), config) == "fills"
+                    (0, 0, (p["box"][2] - p["box"][0]) * peak_zoom,
+                     (p["box"][3] - p["box"][1]) * peak_zoom), config) == "fills"
                 if ring_too_large or spotlight_fills_frame:
                     notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: fills",
                                   "region": p["region"], "reason": "fills"})
