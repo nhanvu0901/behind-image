@@ -7,6 +7,7 @@ from pathlib import Path
 CONFIG = Path(__file__).resolve().parents[3] / "config"
 
 DEFAULTS = {
+    "stop_on_nudity": False,
     "budget_usd": 0.20, "cap_usd": 1.00, "max_searches": 12, "max_extracts": 10, "max_research": 1,
     "prices_usd": {"index_search": 0.008, "extract": 0.001, "deep_research": 0.10},
     "search_count": 6, "crawl_timeout": 20, "gate_searches": 2, "page_searches": 4, "page_extracts": 8,
@@ -32,7 +33,9 @@ def settings() -> dict:
         default = DEFAULTS[key]
         if isinstance(default, dict) and isinstance(value, dict):
             out[key].update({k: v for k, v in value.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0})
-        elif isinstance(default, (int, float)) and isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+        elif isinstance(default, bool) and isinstance(value, bool):
+            out[key] = value
+        elif type(default) in (int, float) and isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
             out[key] = type(default)(value) if isinstance(default, float) else int(value)
     return out
 

@@ -1215,6 +1215,7 @@ For a painting that no book of the library covers, or covers thinly. A run is a 
 The models are the roles `research.write` (default: the script model) and `research.check` (default: the narration judge's model), on the
 settings page. The limits and the prices are in `config/research.json`; the sites to prefer and to leave out in `config/research_sites.json`.
 The owner's web switch (`auto_web_search`) must be on.
+If the look model detects nudity or gore, `stop_on_nudity` in `config/research.json` (default `false`) controls whether the run asks the owner (`true`) or records a warning and continues (`false`).
 
 ### Calls
 

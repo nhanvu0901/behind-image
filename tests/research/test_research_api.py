@@ -157,7 +157,9 @@ def test_bad_fields(api):
 def test_nudity_question_is_the_owners_and_cancel(api, skills):
     from test_research_job import look_ok
     sess = FakeSession(look=lambda root, ctx: look_ok(root, ctx, nude="yes"))
-    api.app.state.research_env = lambda: make_env(skills, api.you, sess)
+    env = make_env(skills, api.you, sess)
+    env.cfg["stop_on_nudity"] = True
+    api.app.state.research_env = lambda: env
     rid = api.post("/api/library/research", json={**BODY, "actor": "agent:a"}).json()["run"]["id"]
     run = wait_done(api, rid)
     assert run["status"] == "needs_owner" and run["question"]["kind"] == "nudity"

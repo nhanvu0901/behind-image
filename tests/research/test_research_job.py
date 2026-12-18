@@ -79,9 +79,10 @@ BLOCKED = row("https://www.pinterest.com/pin/123", "Pinned", "A blurry copy of t
 LETTER = row("https://archive.example/letter-1", "The letter", "In his letter of 1834 the painter wrote that the hat was red for his father.")
 
 
-def look_ok(root, ctx, whole="yes", nude="no"):
+def look_ok(root, ctx, whole="yes", nude="no", nudity_why=""):
     (root / "out" / "look.json").write_text(json.dumps({"whole": whole, "whole_why": "All four edges and the frame are visible.",
-                                                       "nudity_or_gore": nude, "crops": [{"box": [0.1, 0.1, 0.5, 0.5], "what": "the hat"}],
+                                                       "nudity_or_gore": nude, "nudity_why": nudity_why,
+                                                       "crops": [{"box": [0.1, 0.1, 0.5, 0.5], "what": "the hat"}],
                                                        "cannot_make_out": ["the letter's words"]}))
     (root / "out" / "picture.md").write_text("A man in a red hat holds a letter. " * 30)
 
@@ -261,10 +262,24 @@ def test_two_yes_then_three_goes_on(lib, skills, manager):
     assert run["status"] == "ready" and len(run["gate"]["rounds"]) == 2
 
 
+def test_nudity_warns_and_goes_on_by_default(lib, skills, manager):
+    you = you_full()
+    sess = FakeSession(look=lambda root, ctx: look_ok(root, ctx, nude="yes", nudity_why="A nude figure."))
+    env = make_env(skills, you, sess)
+    assert env.cfg["stop_on_nudity"] is False
+    run, rec = go(manager, env, new_run())
+    assert run["status"] == "ready" and rec["state"] == "done"
+    assert run["passes"]["look"]["nudity_or_gore"] is True
+    assert run["passes"]["gate"]["state"] == "done"
+    assert "nudity or gore (look model): A nude figure." in run["warnings"]
+    assert run["question"] is None and not run["answers"]
+
+
 def test_nudity_asks_the_owner_before_any_paid_call_and_continue_goes_on(lib, skills, manager):
     you = you_full()
     sess = FakeSession(look=lambda root, ctx: look_ok(root, ctx, nude="yes"))
     env = make_env(skills, you, sess)
+    env.cfg["stop_on_nudity"] = True
     run, rec = go(manager, env, new_run())
     assert run["status"] == "needs_owner" and run["question"]["kind"] == "nudity" and run["question"]["owner_only"]
     assert you.calls == []
@@ -423,5 +438,7 @@ def test_interrupted_run_reads_as_failed(lib, skills, manager):
 
 def test_cancel_a_run_waiting_for_the_owner(lib, skills, manager):
     sess = FakeSession(look=lambda root, ctx: look_ok(root, ctx, nude="yes"))
-    run, _ = go(manager, make_env(skills, you_full(), sess), new_run())
+    env = make_env(skills, you_full(), sess)
+    env.cfg["stop_on_nudity"] = True
+    run, _ = go(manager, env, new_run())
     assert J.cancel(run["id"], manager)["status"] == "cancelled"
