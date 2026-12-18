@@ -5,6 +5,9 @@ import pytest
 
 from bti.export import plan, run
 from bti.export.errors import ExportError
+from bti.engine import registry
+from bti.engine.timing import Timing
+from bti.identity import end_screen
 
 from conftest import approve, real_timeline
 
@@ -28,6 +31,37 @@ def test_full_export_writes_every_file_and_a_manifest(patch_run, project, settin
     assert len(m["parts"]) == len(specs)
     assert "Subtitles available" not in (edir / "description.txt").read_text(encoding="utf-8")
     assert len(fake_tools.calls("engine")) == len(specs)
+    assert run.state(project, manager)["state"] == "done"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_export_finishes_with_end_screen_enabled_or_disabled(patch_run, project, settings, manager, fake_tools, enabled):
+    path = project / "storyboard.json"
+    sb = json.loads(path.read_text(encoding="utf-8"))
+    timing = Timing.load(project / "timing.json")
+    sb["end_screen"] = {"enabled": enabled, "duration_s": 7.0}
+    if enabled:
+        sb["end"] = {"t": end_screen.narration_end(timing)}
+        end_screen.append(sb, registry.load_bundle(sb["style"]), timing)
+        assert end_screen.shot_of(sb) is not None
+    path.write_text(json.dumps(sb), encoding="utf-8")
+    approve(project)
+
+    # The source and final audio durations differ, so finish must choose the
+    # correct one when building the report card.
+    source_duration = 800.0
+    (project / "audio" / "mix.m4a").write_text(json.dumps({"kind": "audio", "codec": "aac", "duration": source_duration}))
+    job = run.start(project, settings=settings)
+    assert job["state"] == "done", job.get("error")
+    assert job["parts"][-1]["key"] == "finish"
+    manifest = run.read_manifest(project)
+    assert manifest["duration"] == pytest.approx(sb["end"]["t"], abs=0.001)
+    assert all((project / "export" / name).is_file() for name in manifest["files"].values())
+    audio = next(item for item in manifest["report"] if item["key"] == "audio_length")
+    assert audio["value"] == pytest.approx(manifest["duration"] if enabled else source_duration, abs=0.005)
+    assert audio["status"] == ("ok" if enabled else "fail")
+    mux_args = next(call["argv"] for call in fake_tools.calls("ffmpeg") if "-map_chapters" in call["argv"])
+    assert ("-af" in mux_args) == enabled
     assert run.state(project, manager)["state"] == "done"
 
 

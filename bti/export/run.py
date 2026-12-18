@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from bti.editor.common import compute_rev, file_signature, read_json, storyboard_approval
+from bti.identity import end_screen
 from bti.script import store
 
 from . import check, describe, mux, partkey, plan, render
@@ -418,7 +419,6 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
             source_audio, codec = mixed, "aac"
         tmp = cdir / "final.partial.mp4"
         tmp.unlink(missing_ok=True)
-        from bti.identity import end_screen
         pad = bool(end_screen.shot_of(inp.storyboard) and source_audio == inp.audio)
         cmd = mux.mux_command(tools.ffmpeg, video, source_audio, cdir / "chapters.ffmeta", tmp, end,
                               audio_copy=(codec == "aac"), language=settings.language, pad_audio=pad)
