@@ -175,19 +175,16 @@ def _allowed_addresses(page_list: list[dict], blocked: tuple) -> list[str]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- pass 0: look
-def _picture_url(text: str) -> tuple[str, dict]:
-    """The address to download and the picture note the library keeps: a Commons file, else the web address."""
+def _picture_note(text: str) -> dict:
+    """The picture note the library keeps: a Commons file, else the web address."""
     from bti.picks.main_auto import commons_file
-    from urllib.parse import quote
     name = commons_file(text)
-    if name:
-        return ("https://commons.wikimedia.org/wiki/Special:FilePath/" + quote(name.removeprefix("File:").replace(" ", "_")),
-                {"commons": name})
-    return text, {"web": text}
+    return {"commons": name} if name else {"web": text}
 
 
 def _get_picture(run: dict, env: Env, ctx) -> dict:
     """The picture of the run in its folder (`picture.<ext>`) -> the picture record. Raises Stop when none can be had."""
+    from bti.media import api as media, http
     from bti.media.imageinfo import image_size
     from bti.media.sources import web as webmod
     folder = _run_dir(run)
@@ -198,8 +195,7 @@ def _get_picture(run: dict, env: Env, ctx) -> dict:
         given = str(ident.get("picture") or "").strip()
         card = None
         if given:
-            url, note = _picture_url(given)
-            rec.update(note=note, given=True, url=url)
+            rec.update(note=_picture_note(given), given=True, url=given)
         else:
             _progress(ctx, 0.05, "Tìm ảnh toàn bức tranh trên Wikimedia Commons…")
             from bti.picks.main_auto import find_free
@@ -216,8 +212,22 @@ def _get_picture(run: dict, env: Env, ctx) -> dict:
             rec.update(given=False, url=url, title=card.get("title"), page=card.get("page_url"),
                        note={"commons": card["source_id"]} if src == "commons" else {"web": f"{url} {card.get('page_url') or ''}".strip()},
                        words_hit=None)
+
+        def fetch(url, dest):
+            path = (env.fetch_image or webmod.fetch_image)(url, dest)
+            rec["url"] = url
+            return path
+
         try:
-            got = (env.fetch_image or webmod.fetch_image)(rec["url"], folder / "picture.raw")
+            with http.polite():
+                dest = folder / "picture.raw"
+                if rec["note"].get("commons"):
+                    commons = media.get_source("commons")
+                    meta = commons.fetch_meta(rec["note"]["commons"])
+                    got = commons.download(meta, dest, min_short_side=0, max_bytes=webmod.MAX_BYTES,
+                                           long_side_range=(int(env.cfg["small_picture_px"]), 4000), fetch=fetch)
+                else:
+                    got = fetch(rec["url"], dest)
         except Exception as e:      # noqa: BLE001 - any refusal of the download is told as it is
             raise Stop("failed", getattr(e, "code", "research_picture_download"), f"The picture could not be downloaded ({e}).")
         got = Path(got)
