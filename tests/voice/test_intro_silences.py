@@ -93,7 +93,7 @@ def test_get_shows_the_values_in_force_and_whether_they_are_the_projects_own(cli
     assert r.status_code == 200
     s = r.json()["silence"]
     assert (s["lead"], s["title"], s["own"]) == (2.0, 10.2, {"lead": True, "title": True})
-    assert r.json()["settings"] == {"tempo": 1.12, "pad": True}            # tempo and pad are exactly what they were
+    assert r.json()["settings"] == {"tempo": 1.08, "pad": True}            # tempo and pad are exactly what they were
     assert files.read_settings(client.root / "vtest") == {"lead": 2.0, "title": 10.2}
 
 
@@ -120,7 +120,7 @@ def test_a_project_the_app_creates_gets_the_intro_silences(tmp_path, monkeypatch
     d = tmp_path / "newproj"
     d.mkdir()
     P._write_intro_silences(d)
-    assert files.read_settings(d) == {"lead": 2.0, "title": 10.2, "tempo": 1.12}
+    assert files.read_settings(d) == {"lead": 2.0, "title": 10.2, "tempo": 1.08}
 
 
 def test_an_old_project_keeps_its_own_lead_until_changed_through_settings_route(client):
@@ -139,7 +139,7 @@ def test_create_project_itself_writes_them(tmp_path):
     except projects.ProjectError as e:
         pytest.skip("no library data on this machine: %s" % e)
     d = tmp_path / p["id"]
-    assert files.read_settings(d) == {"lead": 2.0, "title": 10.2, "tempo": 1.12}
+    assert files.read_settings(d) == {"lead": 2.0, "title": 10.2, "tempo": 1.08}
     assert silence_settings(files.read_settings(d), load_voice_config())["own"] == {"lead": True, "title": True}
 
 
@@ -213,7 +213,7 @@ def test_taking_the_values_away_goes_back_to_the_old_timing(project, mgr, cfg):
 def test_project_tempo_uses_new_default_and_can_be_disabled(tmp_path):
     from bti.voice.config import project_settings
     cfg = load_voice_config()
-    assert project_settings(files.read_settings(tmp_path), cfg)["tempo"] == 1.12
-    assert project_settings(files.read_settings(tmp_path), load_voice_config(tmp_path / "missing.json"))["tempo"] == 1.12
+    assert project_settings(files.read_settings(tmp_path), cfg)["tempo"] == 1.08
+    assert project_settings(files.read_settings(tmp_path), load_voice_config(tmp_path / "missing.json"))["tempo"] == 1.08
     files.write_settings(tmp_path, {"tempo": 1.0})
     assert project_settings(files.read_settings(tmp_path), cfg)["tempo"] == 1.0

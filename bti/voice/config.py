@@ -22,7 +22,7 @@ SERVER_CONFIG = REPO_ROOT / "config" / "server.json"
 DEFAULT_VOICE_WORKER = Path(__file__).resolve().parent / "providers" / "_bti_chatterbox_worker.py"
 
 TEMPO_KEYS = ("tempo",)
-DEFAULT_TEMPO = 1.12
+DEFAULT_TEMPO = 1.08
 # The two silences a project may set for itself (`voice/settings.json`, keys `lead` and `title`), in seconds: the silence before the first
 # word and the silence that holds the channel-name beat. A project without its own value uses `silence.lead` / `silence.title`.
 LEAD_RANGE = (0.2, 15.0)
@@ -32,7 +32,7 @@ DEFAULT_SYNTH = {"exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "d
                  "workers": 1, "threads_per_worker": 0}
 
 _BUILTIN = {
-    "silence": {"sentence": 0.20, "beat": 0.45, "chapter": 1.0, "card": 3.2, "card_length": 2.8, "title": 6.2, "lead": 0.35, "tail": 2.5},
+    "silence": {"sentence": 0.50, "beat": 0.80, "chapter": 1.0, "card": 3.2, "card_length": 2.8, "title": 6.2, "lead": 0.35, "tail": 2.5},
     "intro": {"lead": 2.0, "title": 10.2},
     "new_project_tempo": DEFAULT_TEMPO,
     "tempo": DEFAULT_TEMPO, "tempo_range": [1.0, 1.2],

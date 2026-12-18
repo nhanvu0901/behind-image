@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from .speak import Unit, speak_units
 
 _END = re.compile(r"[.!?][\"”')]*$")
+_QUESTION_END = re.compile(r"\?[\"”')]*$")
 _START = re.compile(r"^[\"“(\[]?[A-Z0-9]")
 
 
@@ -72,12 +73,14 @@ def chunk_units(units: list[Unit], min_chars: int = 40, max_chars: int = 280) ->
             else:
                 merged.append(pending)
             pending = []
-        if len(_text(sent)) < min_chars:
+        txt = _text(sent)
+        if len(txt) < min_chars and not _QUESTION_END.search(txt):
             pending = sent
         else:
             merged.append(sent)
     if pending:
-        if merged and len(_text(merged[-1])) + 1 + len(_text(pending)) <= max_chars:
+        if (merged and not _QUESTION_END.search(_text(merged[-1]))
+                and len(_text(merged[-1])) + 1 + len(_text(pending)) <= max_chars):
             merged[-1] = merged[-1] + pending
         else:
             merged.append(pending)

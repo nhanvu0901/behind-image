@@ -29,6 +29,13 @@ def test_short_last_sentence_joins_the_previous():
     assert got == [a + " Yes."]
 
 
+def test_short_question_stays_own_chunk_for_pause():
+    q = "So who are these two?"
+    nxt = "An early list names the man who ordered this work."
+    assert texts(chunk_units(speak_units(q + " " + nxt))) == [q, nxt]
+    assert texts(chunk_units(speak_units(q + " Look closer."))) == [q, "Look closer."]
+
+
 def test_long_sentence_cut_at_a_comma():
     part = "this is a clause that goes on and on"
     s = ", ".join([part] * 12) + "."
