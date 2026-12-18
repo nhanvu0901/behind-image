@@ -93,7 +93,7 @@ def _guard(project_dir: Path):
 # ---------------------------------------------------------------------------------------------------------------- the session
 def run_session(ws_root: Path, *, model: str, project_dir: Path, ctx=None, label: str, limits: Limits, check_fn, transcript: Path | None = None,
                 python: str | None = None, guard_factory=None, on_note=None, allow: list[str] | None = None,
-                wait_for_lock: bool = False) -> Outcome:
+                wait_for_lock: bool = False, lock=None) -> Outcome:
     """Run the agent in `ws_root` until it is done, the limits stop it, the job is cancelled or it fails. `check_fn()` returns the text of
     the problems of the output file (None when it is valid): it is the check after each turn and so the repair message. `ctx` is the long
     job's context (cancel, progress, the runner that kills the process tree). `allow`: the permission rules of a `claude` session (`allow_rules(helpers=...)`:
@@ -144,6 +144,8 @@ def run_session(ws_root: Path, *, model: str, project_dir: Path, ctx=None, label
         return check_fn()
 
     kw = {"wait_for_lock": True} if wait_for_lock else {}
+    if lock is not None:
+        kw["lock"] = lock
     if getattr(mod, "SUPPORTS_ALLOW", False):
         kw["allow"] = allow_rules() if allow is None else list(allow)
     a = mod.run(Path(ws_root), model=model, timeout=limits.minutes * 60.0, max_repairs=limits.repairs, check=check,

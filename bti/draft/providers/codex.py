@@ -105,7 +105,7 @@ def check_cli(codex: str, env: dict) -> None:
 def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max_repairs: int = 2, check=None, cancel=None,
         on_progress=None, transcript_path: Path | None = None, guard=None, prompt: str = PROMPT, python: str | None = None,
         codex: str | None = None, out_dir_name: str = "out", runner=None, conversation_id: str | None = None,
-        allow: list[str] | None = None, wait_for_lock: bool = False) -> AgyResult:
+        allow: list[str] | None = None, wait_for_lock: bool = False, lock=None) -> AgyResult:
     """Run the agent. `runner` is `ctx.run_process` of the long job (cancel, the part limit, the job log and the process-tree kill are
     then the job's); without it a `DefaultRunner` is used. Raises DraftError before the program starts (not installed, too old, not
     a Codex id, another run in progress); once it has started, everything is reported in the returned AgyResult (never raised).
@@ -127,7 +127,8 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
     res = AgyResult()
     res.denials = []                                    # the same field as the Claude Code runner's; this program reports no refusals
     cancelled = _cancel_fn(cancel)
-    if not agy.acquire_agent_lock(wait_for_lock, cancelled, on_progress):
+    target_lock = agy.LOCK if lock is None else lock
+    if not agy.acquire_agent_lock(wait_for_lock, cancelled, on_progress, lock=target_lock):
         res.status = "cancelled"
         return res
     runner = runner or DefaultRunner(cancelled).run_process
@@ -309,5 +310,5 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
                 if diffs:
                     res.status, res.tampered = "tampered", diffs[:50]
         finally:
-            agy.LOCK.release()
+            target_lock.release()
     return res

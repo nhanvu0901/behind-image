@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -95,6 +96,20 @@ def _cancelled(ctx) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------------------------- sessions
+_SESSION_SEMAPHORE_LOCK = threading.Lock()
+_SESSION_SEMAPHORE: tuple[int, threading.BoundedSemaphore] | None = None
+
+
+def _session_lock(cfg: dict | None) -> threading.BoundedSemaphore:
+    """Module-level counted lock sized by `parallel` so Claude Code / Codex research sessions run side by side."""
+    global _SESSION_SEMAPHORE
+    limit = max(1, int((cfg or {}).get("parallel") or 1))
+    with _SESSION_SEMAPHORE_LOCK:
+        if _SESSION_SEMAPHORE is None or _SESSION_SEMAPHORE[0] != limit:
+            _SESSION_SEMAPHORE = (limit, threading.BoundedSemaphore(limit))
+        return _SESSION_SEMAPHORE[1]
+
+
 def _limits(env: Env, mode: str) -> S.Limits:
     minutes = float((env.cfg.get("session_minutes") or {}).get(mode if mode in ("look", "write", "check") else "look", 15))
     return S.Limits(minutes=minutes, steps=80 if mode in ("write", "check") else 40, repairs=1)
@@ -114,10 +129,15 @@ def _session(mode: str, role: str, run: dict, env: Env, ctx, **build_kw) -> tupl
     folder = sessions.build(mode, run, _run_dir(run), env.cfg, limits, python=env.python, skill_dir=env.skill_dir, **build_kw)
     try:
         runner = env.session or S.run_session
+        lock_kw = {}
+        if env.session is None:
+            lock_kw["wait_for_lock"] = True
+            if str(model or "").startswith(("claude:", "codex:")):
+                lock_kw["lock"] = _session_lock(env.cfg)
         try:
             out = runner(folder.root, model=model, project_dir=_run_dir(run), ctx=ctx, label=LABELS.get(mode, mode), limits=limits,
                          check_fn=lambda: run_check(folder.root).problems(), python=env.python, guard_factory=env.guard_factory,
-                         allow=S.allow_rules(helpers=("check",)))
+                         allow=S.allow_rules(helpers=("check",)), **lock_kw)
         except DraftError as e:
             raise Stop("failed", e.code, S.refuse_text(e))
         if out.status == "cancelled" or _cancelled(ctx):
