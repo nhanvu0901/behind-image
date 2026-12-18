@@ -2,8 +2,8 @@
 
 A listener cannot scroll back. The Fortune Teller said 18 years (16 distinct, 6 of them earlier than the one before) and named nine people
 besides the painter, six in its last four chapters; the owner could not follow it. These measures are reported on the narration page and in
-the run log, and a case video over the limits gets a warning that never stops a run. They are counts, not judgements: a reading video with
-eight years is fine.
+the run log. Every video over the limits for years or named people gets a warning that never stops a run. Only case videos have a limit
+on steps back in time.
 
 The people count is a heuristic on the text alone (no model, no list of the story's people exists in the outline): a run of two or more
 capitalized words that is not a place, an institution, an event or a title of a work, joined with its later mentions by surname, plus a single
@@ -15,11 +15,12 @@ from __future__ import annotations
 import re
 
 YEAR_RE = re.compile(r"(?<![\w.,])(1[0-9]{3}|20[0-9]{2})(?![\w’'])(?!s\b)")
-CASE_MAX_YEARS = 10          # BRIEF-1 F: years as numbers at most ten in a case video
+CASE_MAX_YEARS = 10          # years as numbers at most ten in any video
 CASE_MAX_PEOPLE = 5          # BRIEF-1 C.1.5: at most five named people besides the painter
 CASE_MAX_STEPS_BACK = 2      # BRIEF-1 F: at most two steps back in time
 EAR_COUNTS = ("years_said", "years_distinct", "steps_back", "people_named")
-CASE_LIMITS = {"years_said": CASE_MAX_YEARS, "people_named": CASE_MAX_PEOPLE, "steps_back": CASE_MAX_STEPS_BACK}
+EAR_LIMITS = {"years_said": CASE_MAX_YEARS, "people_named": CASE_MAX_PEOPLE}
+CASE_LIMITS = {**EAR_LIMITS, "steps_back": CASE_MAX_STEPS_BACK}
 
 # a name run holding one of these words is a place, an institution, an event or a work, not a person
 _NOT_PERSON = frozenset("""

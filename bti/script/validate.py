@@ -11,7 +11,7 @@ from itertools import combinations, groupby
 from pathlib import Path
 
 from . import cold_open, earlier_lines, reader, sourcenames
-from .measures import CASE_LIMITS
+from .measures import CASE_LIMITS, EAR_LIMITS
 from .stats import MAX_SENTENCE_WORDS, STYLE_TARGETS, WPS_DEFAULT, count_words, minutes, narration_stats, sentences
 from .limits import TURN_MAX_PCT, TURN_MIN_PCT
 from .limits import (
@@ -697,11 +697,14 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     settings = brief or {}
     st = stats if stats is not None else narration_stats(n, outline, wps, painter=(settings.get("painting") or {}).get("artist", ""))
     case = settings.get("kind") == "case"
-    if case:
-        excess = {key: {"count": st["ear"][key], "limit": limit} for key, limit in CASE_LIMITS.items() if st["ear"][key] > limit}
-        if excess:
-            counts = ", ".join(f"{key.replace('_', ' ')}: {item['count']} (limit {item['limit']})" for key, item in excess.items())
+    limits = CASE_LIMITS if case else EAR_LIMITS
+    excess = {key: {"count": st["ear"][key], "limit": limit} for key, limit in limits.items() if st["ear"][key] > limit}
+    if excess:
+        counts = ", ".join(f"{key.replace('_', ' ')}: {item['count']} (limit {item['limit']})" for key, item in excess.items())
+        if case:
             out.append(issue("warning", "case_ear_limits", f"The case narration exceeds the listening targets: {counts}.", args=excess))
+        else:
+            out.append(issue("warning", "ear_limits", f"The narration exceeds the listening targets: {counts}.", args=excess))
     have = {c.id for c in n.chapters}
     if outline:
         turn, turn_fact = _steps_turn(outline)

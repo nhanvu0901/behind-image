@@ -85,6 +85,11 @@ test('validation issues are Vietnamese sentences (the dialog of U1-002)', () => 
   assert.ok(g.generic); assert.equal(g.detail, 'Something new happened.'); assert.ok(isVietnamese(g.text));
   assert.equal(typeof issueText(null).text, 'string');
 });
+test('listening limit warnings show the counts in Vietnamese for both kinds', () => {
+  const args = { years_said: { count: 11, limit: 10 }, people_named: { count: 6, limit: 5 } };
+  assert.equal(issueText({ code: 'ear_limits', args }).text, 'Lời dẫn vượt mục tiêu dễ nghe với 11 lượt đọc năm (mục tiêu tối đa 10), 6 người được nêu tên (mục tiêu tối đa 5).');
+  assert.equal(issueText({ code: 'case_ear_limits', args: { ...args, steps_back: { count: 3, limit: 2 } } }).text, 'Lời dẫn về vụ việc vượt mục tiêu dễ nghe với 11 lượt đọc năm (mục tiêu tối đa 10), 6 người được nêu tên (mục tiêu tối đa 5), 3 lần lùi về trước (mục tiêu tối đa 2).');
+});
 test('every code the server can raise has a Vietnamese sentence', () => {
   const codes = ['no_thesis', 'no_chapters', 'duplicate_chapter', 'chapter_no_title', 'chapter_no_budget', 'duplicate_fact', 'fact_no_source', 'unknown_source_id', 'disputed_no_conflict', 'unknown_fact', 'fact_unused', 'no_hook_choice', 'budget_sum', 'outline_missing', 'outline_not_approved', 'outline_stale', 'chapter_missing', 'empty_chapter', 'chapter_order', 'unknown_chapter', 'empty_beat', 'markup_in_text', 'spoken_chars', 'beat_too_long', 'no_show', 'words_under', 'words_off_target', 'chapter_off_budget', 'length', 'source_share', 'overlap', 'chapter_by_position', 'chapter_twice', 'meta_orphan', 'no_chapter_lines', 'preamble_dropped', 'chapter_empty', 'budget_defaulted', 'no_facts', 'hook_defaulted', 'long_sentence', 'sentence_median',
     /* worker fixscript */ 'source_author_named', 'source_talk', 'fact_for_owner', 'outline_note',

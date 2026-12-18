@@ -1,4 +1,7 @@
+import pytest
+
 from bti.script import stats
+from bti.script.kinds import LABELS
 from script_helpers import make_narration, make_outline, words
 
 
@@ -62,7 +65,7 @@ def test_legacy_length_is_ignored_in_favor_of_chapter_budgets():
     assert not {"outline_short", "budget_sum"} & {i["code"] for i in validate.validate_outline(o)}
 
 
-def test_ear_measures_match_reference_counts_and_only_warn_on_cases():
+def test_ear_measures_match_reference_counts_and_case_warning_is_unchanged():
     from bti.auto_run.checks import vet
     from bti.script import validate, versions
 
@@ -77,13 +80,45 @@ def test_ear_measures_match_reference_counts_and_only_warn_on_cases():
     num = versions.numbers(n, o, brief=brief)
     assert num["ear"] == {key: ear[key] for key in versions.EAR_COUNTS}
     assert "steps back 6" in versions.render_numbers(num)
-    warnings = [i for i in validate.validate_narration(n, o, brief=brief) if i["code"] == "case_ear_limits"]
-    assert len(warnings) == 1
-    assert set(warnings[0]["args"]) == {"years_said", "steps_back", "people_named"}
+    warnings = [i for i in validate.validate_narration(n, o, brief=brief) if i["code"] in ("case_ear_limits", "ear_limits")]
+    assert warnings == [{"level": "warning", "code": "case_ear_limits",
+                         "message": "The case narration exceeds the listening targets: years said: 18 (limit 10), people named: 9 (limit 5), steps back: 6 (limit 2).",
+                         "args": {"years_said": {"count": 18, "limit": 10}, "people_named": {"count": 9, "limit": 5}, "steps_back": {"count": 6, "limit": 2}}}]
     assert vet("narration", warnings)[0] == "ok"
-    assert "case_ear_limits" not in {i["code"] for i in validate.validate_narration(n, o, brief={**brief, "kind": "reading"})}
 
     years = (1431, 1390, 1441, 1432, 1434, 1934, 1426, 1433)
     n.chapters[0].beats[0].text = " ".join(f"The ledger says {year}." for year in years)
     ear = stats.narration_stats(n, o)["ear"]
     assert (ear["years_said"], ear["years_distinct"], ear["steps_back"]) == (8, 8, 3)
+
+
+@pytest.mark.parametrize("kind", [None, *(kind for kind in LABELS if kind != "case")])
+@pytest.mark.parametrize("year_count,people_count,expected", [
+    (11, 5, {"years_said": {"count": 11, "limit": 10}}),
+    (10, 6, {"people_named": {"count": 6, "limit": 5}}),
+    (10, 5, {}),
+])
+def test_non_case_listening_limits(kind, year_count, people_count, expected):
+    from bti.auto_run.checks import vet
+    from bti.script import validate, versions
+
+    n, o = make_narration((10,), per_chapter=1), make_outline()
+    dates = " ".join(f"The record says {year}." for year in range(2010, 2010 - year_count, -1))
+    people = " ".join(f"A person named Fixture{letter}." for letter in "abcdef"[:people_count])
+    n.chapters[0].beats[0].text = f"{dates} {people}"
+    brief = {"kind": kind} if kind else None
+    num = versions.numbers(n, o, brief=brief)
+    assert num["ear"] == {"years_said": year_count, "years_distinct": year_count, "steps_back": year_count - 1, "people_named": people_count}
+    assert num["show_ear"] is True
+    rendered = versions.render_numbers(num)
+    assert f"years said {year_count}" in rendered and f"people named {people_count}" in rendered
+    warnings = [i for i in validate.validate_narration(n, o, brief=brief) if i["code"] in ("case_ear_limits", "ear_limits")]
+    if expected:
+        counts = ", ".join(f"{key.replace('_', ' ')}: {item['count']} (limit {item['limit']})" for key, item in expected.items())
+        assert warnings == [{"level": "warning", "code": "ear_limits", "message": f"The narration exceeds the listening targets: {counts}.", "args": expected}]
+        assert "- warning ear_limits" in rendered
+        verdict, stopping, tolerated = vet("narration", warnings)
+        assert verdict == "ok" and stopping == [] and tolerated[0]["code"] == "ear_limits"
+    else:
+        assert warnings == []
+        assert "ear_limits" not in rendered

@@ -140,7 +140,7 @@ def numbers(n: Narration, outline: Outline | None, *, wps: float = WPS_DEFAULT, 
     slim = [{k: i[k] for k in ("level", "code", "chapter", "beat") if i.get(k)} for i in issues]
     return {"words": st["words"], "target_words": st["target_words"], "minutes": st["minutes"], "softeners_per_1000": st["softeners_per_1000"],
             "sentence_profile": st["sentence_profile"], "ear": {key: st["ear"][key] for key in EAR_COUNTS},
-            "show_ear": settings.get("kind") == "case", "issues": slim,
+            "show_ear": True, "issues": slim,
             "errors": sum(1 for i in issues if i.get("level") == "error"), "warnings": sum(1 for i in issues if i.get("level") == "warning")}
 
 
