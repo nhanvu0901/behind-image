@@ -31,6 +31,10 @@ def narration_end(timing):
     return min(timing.duration, float(end))
 
 
+def is_enabled(board):
+    return "end_screen" in board and settings(board["end_screen"])["enabled"]
+
+
 def shot_of(board):
     shots = board.get("shots") or []
     if shots and isinstance(shots[-1], dict) and shots[-1].get("id") == SHOT_ID:

@@ -530,7 +530,10 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     outro_line_ids = lines_in_role(role_timing, "outro")
     timing_hash = canon_hash(timing)
     manage_end_screen = bool(outro_line_ids) and view_trace is None
-    if manage_end_screen:
+    screen_config = (end_screen.settings((current or {}).get("end_screen",
+                                         style.get("end_screen") if isinstance(style, dict) else None))
+                     if manage_end_screen else None)
+    if screen_config and screen_config["enabled"]:
         # The existing voice mix includes a silent tail. The storyboard owns the card length.
         timing = {**timing, "duration": end_screen.narration_end(Timing(timing))}
     marked_close_lines = lines_in_role(role_timing, "closing")
@@ -2937,8 +2940,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     shot["params"]["caption_" + side + "_sub"] = ""
                     notes.append({"moment": shot.get("moment", "program"), "rule": "C8", "what": "empty pair caption omitted"})
     if manage_end_screen:
-        doc["end_screen"] = end_screen.settings((current or {}).get("end_screen",
-                                                    style.get("end_screen") if isinstance(style, dict) else None))
+        doc["end_screen"] = screen_config
         end_screen.append(doc, bundle, tm)
     doc["compose_notes"] = notes
     return doc, notes

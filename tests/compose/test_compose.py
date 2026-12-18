@@ -1372,18 +1372,31 @@ def test_end_screen_holds_final_view_and_excludes_its_duration(tmp_path, style_i
     # The real voice assembler already has a silent tail after the final word.
     timing["duration"] = timing["words"][-1]["e"] + 8
     current = {"identity": {"style": style_id}}
+    # The planning preview still takes the pre-end-screen composition path.
+    # Its output for this fixture was checked against main (a464c9b).
+    trace = {}
+    old, _ = compose(visual, timing, picks, "gae", current, view_trace=trace)
     on, _ = compose(visual, timing, picks, "gae", current)
     off, _ = compose(visual, timing, picks, "gae", {**current, "end_screen": {"enabled": False}})
     last, previous = on["shots"][-1], on["shots"][-2]
+    assert {k: v for k, v in off.items() if k != "end_screen"} == old
+    assert old["end"]["t"] == off["end"]["t"] == pytest.approx(32.95)
+    assert on["end"]["t"] == pytest.approx(31.95)
     assert last["id"] == end_screen.SHOT_ID
-    assert last["start"]["t"] == timing["words"][-1]["e"] == off["end"]["t"]
-    assert on["end"]["t"] - off["end"]["t"] == pytest.approx(7)
+    assert last["start"]["t"] == timing["words"][-1]["e"] == pytest.approx(24.95)
+    assert on["end"]["t"] - last["start"]["t"] == pytest.approx(7)
     assert on["shots"][:-1] == off["shots"]
     assert last["slots"] == previous["slots"]
     assert last["params"]["camera"][0] == previous["params"]["camera"][-1]
     assert not last["overlays"]
     bundle = registry.load_bundle("gae")
+    old_close = storyboard.resolve(old, Timing(timing), bundle)["shots"][-1]
+    off_close = storyboard.resolve(off, Timing(timing), bundle)["shots"][-1]
+    assert off_close == old_close
+    assert (off_close["_t0"], off_close["_t1"]) == pytest.approx((20.0, 32.95))
+    assert off_close["_t1"] - last["start"]["t"] == pytest.approx(8)
     assert not retime.off_voice(on, timing, bundle.style)
+    assert not retime.off_voice(off, timing, bundle.style)
     from copy import deepcopy
     shifted = deepcopy(timing)
     shifted["words"][-1]["e"] += 0.25
@@ -1393,22 +1406,32 @@ def test_end_screen_holds_final_view_and_excludes_its_duration(tmp_path, style_i
     assert not report["left"]
     assert fitted["shots"][-1]["start"]["t"] == shifted["words"][-1]["e"]
     assert fitted["end"]["t"] - fitted["shots"][-1]["start"]["t"] == pytest.approx(7)
+    fitted_off, report = retime.retime(off, shifted, bundle.style, defaults=bundle.param_defaults)
+    fitted_old, old_report = retime.retime(old, shifted, bundle.style, defaults=bundle.param_defaults)
+    assert not report["left"]
+    assert report == old_report
+    assert {k: v for k, v in fitted_off.items() if k != "end_screen"} == fitted_old
     assert not [i for i in storyboard.validate(on, Timing(timing), bundle) if i["level"] == "error"]
     metric_on = compute_metrics(tmp_path, sb=on, picks=picks, timing=timing, visual=visual)
     metric_off = compute_metrics(tmp_path, sb=off, picks=picks, timing=timing, visual=visual)
-    assert metric_on["metrics"] == metric_off["metrics"]
+    metric_old = compute_metrics(tmp_path, sb=old, picks=picks, timing=timing, visual=visual)
+    assert {k: v for k, v in metric_off.items() if k != "storyboard_rev"} == {
+        k: v for k, v in metric_old.items() if k != "storyboard_rev"}
+    content = end_screen.without_shot(on)
+    metric_content = compute_metrics(tmp_path, sb=content, picks=picks, timing=timing, visual=visual)
+    assert metric_on["metrics"] == metric_content["metrics"]
     assert metric_on["excluded_seconds"] == 7
     assert metric_off["excluded_seconds"] == 0
-    assert metric_on["duration_s"] == metric_off["duration_s"]
+    assert metric_off["duration_s"] - metric_on["duration_s"] == pytest.approx(8)
     from bti.export.describe import build_description
-    assert build_description(on, timing, {}, duration=on["end"]["t"], titles={})["chapters"] == build_description(
-        off, timing, {}, duration=off["end"]["t"], titles={})["chapters"]
+    assert build_description(off, timing, {}, duration=off["end"]["t"], titles={}) == build_description(
+        old, timing, {}, duration=old["end"]["t"], titles={})
+    assert build_description(on, timing, {}, duration=on["end"]["t"], titles={}) == build_description(
+        content, timing, {}, duration=content["end"]["t"], titles={})
     # Planning previews and the viewer's model workspaces contain no end screen.
     from types import SimpleNamespace
     from bti.visual.review import _rows
-    trace = {}
-    preview, _ = compose(visual, timing, picks, "gae", current, view_trace=trace)
-    assert preview["shots"][-1]["id"] != end_screen.SHOT_ID
+    assert old["shots"][-1]["id"] != end_screen.SHOT_ID
     resolved = storyboard.resolve(on, Timing(timing), bundle)
     rows = _rows(SimpleNamespace(timing=lambda: timing, resolve=lambda: resolved), visual)
     assert [row["id"] for row in rows] == [shot["id"] for shot in off["shots"]]
@@ -1424,7 +1447,7 @@ def test_end_screen_holds_final_view_and_excludes_its_duration(tmp_path, style_i
     assert frame[:360].max() > frame[360:].max()
 
     resized, _ = compose(visual, timing, picks, "gae", {**on, "end_screen": {"duration_s": 20}})
-    assert resized["end"]["t"] - off["end"]["t"] == pytest.approx(20)
+    assert resized["end"]["t"] - resized["shots"][-1]["start"]["t"] == pytest.approx(20)
     assert not any(i["code"] == "end_after_audio" for i in storyboard.validate(resized, Timing(timing), bundle))
     assert len([s for s in resized["shots"] if s["id"] == end_screen.SHOT_ID]) == 1
 

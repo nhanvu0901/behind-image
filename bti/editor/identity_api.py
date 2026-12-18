@@ -134,13 +134,16 @@ def make_router(root: Path, *, pdir: Callable, project: Callable, saved_storyboa
                         raise ApiError(422, str(exc), code="invalid_request") from exc
                     source = copy.deepcopy(end_screen.without_shot(source))
                     source["end_screen"] = screen_config
+                    from bti.engine.timing import Timing
+                    tm = Timing(timing)
+                    if screen_config["enabled"] != end_screen.is_enabled(saved):
+                        source["end"] = {"t": end_screen.narration_end(tm) if screen_config["enabled"] else tm.duration}
                 if only_screen:
                     new, report = source, {"changed": [], "skipped": []}
                 else:
                     new, report = ID.apply_identity(source, want, style, timing, meta, defaults=bundle.param_defaults if bundle else None, project_dir=d)
                 if has_screen:
-                    from bti.engine.timing import Timing
-                    end_screen.append(new, bundle, Timing(timing))
+                    end_screen.append(new, bundle, tm)
                     if screen_config["enabled"] and end_screen.shot_of(new) is None:
                         raise ApiError(422, "end_screen needs a closing image with a camera", code="invalid_request")
                     if (end_screen.shot_of(saved) != end_screen.shot_of(new)

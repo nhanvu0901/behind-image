@@ -59,8 +59,8 @@ def landmarks(storyboard, timing):
 
 
 def placement_duration(storyboard, timing):
-    """Music placement uses the existing voice timeline, independent of the end-screen setting."""
-    if "end_screen" in storyboard:
+    """Use the voice timeline for the end screen and the storyboard end otherwise."""
+    if end_screen.is_enabled(storyboard):
         return timing.duration
     return timing.resolve(storyboard["end"])
 
@@ -72,11 +72,12 @@ def prepare(project_dir, timing_data, storyboard, duration):
     rows = library.index()
     timing = Timing(timing_data)
     marks = landmarks(storyboard, timing)
-    planned_end = placement_duration(storyboard, timing) if "end_screen" in storyboard else duration
+    enabled = end_screen.is_enabled(storyboard)
+    planned_end = placement_duration(storyboard, timing) if enabled else duration
     cues = validate(doc, rows, timing, planned_end, marks)
     # Absolute music anchors from an existing video can include its original silent tail.
     # Trim at the actual export boundary before applying the existing cue fades.
-    if "end_screen" in storyboard:
+    if enabled:
         cues = [cue for cue in cues if cue["start"] < duration]
         for cue in cues:
             if cue["end"] > duration:

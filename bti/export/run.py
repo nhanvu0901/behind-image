@@ -446,7 +446,7 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
             ctx.log("loudness not measured: %s" % e)
             loud = None
         audio_duration = st.get("audio_duration")
-        if "end_screen" in inp.storyboard:
+        if end_screen.is_enabled(inp.storyboard):
             audio_duration = (info.get("audio") or {}).get("duration")
         card = check.report_card(info, loud, expected_frames=frames, expected_duration=end, fps=settings.fps,
                                   audio_duration=audio_duration, merged_chapters=st.get("merged", 0))

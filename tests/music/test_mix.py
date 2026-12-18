@@ -170,6 +170,18 @@ def test_end_screen_uses_the_existing_recording_and_two_second_fade(tmp_path, mo
     assert hold > 10
     assert tone_level(decoded, 14, 16, 1000) < hold * 0.1
     assert tone_level(decoded, 18.7, 18.9, 200) < hold * 0.2
-    # An absolute end from the original voice timeline still works when switched off.
-    off = {"shots": [], "end": {"t": 12}, "end_screen": {"enabled": False, "duration_s": 7}}
-    assert prepare(tmp_path, timing, off, 12)["cues"][0][1]["end"] == 12
+    # Switching off keeps the original cue's placement and fade through the eight-second tail.
+    from bti.engine.timing import Timing
+    from bti.music.export import placement_duration
+    old = {"shots": [], "end": {"t": 20}}
+    off = {**old, "end_screen": {"enabled": False, "duration_s": 7}}
+    assert placement_duration(off, Timing(timing)) == placement_duration(old, Timing(timing)) == 20
+    for anchor in ({"t": 20}, {"end": True}):
+        (tmp_path / "music.json").write_text(json.dumps({"cues": [{**cue, "end": anchor}]}))
+        # The frame-rounded export duration can differ from the placement duration.
+        duration = 20.033333
+        original = prepare(tmp_path, timing, old, duration)
+        disabled = prepare(tmp_path, timing, off, duration)
+        assert disabled == original
+        assert disabled["cues"][0][1]["fade_out"] == 1
+        assert _build_filters(disabled["cues"], [-20], duration) == _build_filters(original["cues"], [-20], duration)

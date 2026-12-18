@@ -127,6 +127,7 @@ def test_end_screen_project_setting_can_be_changed_and_survives_recompose(tmp_pa
         beat = next(b for b in timing["beats"] if b["id"] == moment["line"])
         beat["chapter"] = role
         timing["chapters"].append({"id": role, "role": role, "start": timing["words"][moment["w0"]]["s"]})
+    timing["duration"] = timing["words"][-1]["e"] + 8
     for name, obj in (("timing", timing), ("picks", picks), ("visual", visual)):
         (project / (name + ".json")).write_text(json.dumps(obj))
     sb, _ = compose(visual, timing, picks, "gae")
@@ -142,18 +143,22 @@ def test_end_screen_project_setting_can_be_changed_and_survives_recompose(tmp_pa
     assert reply.status_code == 200, reply.text
     off = json.loads((project / "storyboard.json").read_text())
     assert off["shots"][-1]["id"] != SHOT_ID
+    assert off["end"] == {"t": timing["duration"]}
     recomposed, _ = compose(visual, timing, picks, "gae", off)
     assert recomposed["end_screen"]["enabled"] is False
     assert recomposed["shots"][-1]["id"] != SHOT_ID
+    assert off["end"] == recomposed["end"]
+    assert off["shots"] == recomposed["shots"]
     assert client.put(path, json={"base_rev": rev, "end_screen": {"enabled": True}}).status_code == 409
     reply = client.put(path, json={"base_rev": reply.json()["rev"], "end_screen": {"enabled": True, "duration_s": 5}})
     assert reply.status_code == 200, reply.text
     on = json.loads((project / "storyboard.json").read_text())
     assert on["shots"][-1]["id"] == SHOT_ID
-    assert on["end"]["t"] - off["end"]["t"] == pytest.approx(5)
+    assert on["shots"][-1]["start"]["t"] == timing["words"][-1]["e"]
+    assert on["end"]["t"] - on["shots"][-1]["start"]["t"] == pytest.approx(5)
     reply = client.put(path, json={"base_rev": reply.json()["rev"], "end_screen": {"duration_s": 9}})
     assert reply.status_code == 200, reply.text
     assert SHOT_ID in reply.json()["changed"]
     resized = json.loads((project / "storyboard.json").read_text())
     assert resized["shots"] == on["shots"]
-    assert resized["end"]["t"] - off["end"]["t"] == pytest.approx(9)
+    assert resized["end"]["t"] - resized["shots"][-1]["start"]["t"] == pytest.approx(9)

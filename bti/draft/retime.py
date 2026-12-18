@@ -107,7 +107,7 @@ class _Fit:
         self.shots = sb.get("shots") if isinstance(sb.get("shots"), list) else []
         tim = normalized(timing)
         self.words = tim["words"]
-        self.duration = (end_screen.narration_end(Timing(tim)) if "end_screen" in sb else float(tim["duration"]))
+        self.duration = (end_screen.narration_end(Timing(tim)) if end_screen.is_enabled(sb) else float(tim["duration"]))
         self.tm = Timing({"duration": self.duration, "words": self.words})
         self.cfg = ID.read(style)
         self.style_id = ID.chosen_style(sb, style) if self.cfg is not None else None
@@ -245,13 +245,13 @@ def off_voice(storyboard: dict, timing: dict, style, meta: dict | None = None) -
         return []
     narration = end_screen.without_shot(storyboard)
     problems = _check(_Fit(narration, timing, style, meta))
-    if "end_screen" in storyboard:
+    if end_screen.is_enabled(storyboard):
         cfg = end_screen.settings(storyboard["end_screen"])
         tm = Timing(timing)
-        expected = end_screen.narration_end(tm) + (cfg["duration_s"] if cfg["enabled"] else 0)
+        expected = end_screen.narration_end(tm) + cfg["duration_s"]
         card = end_screen.shot_of(storyboard)
-        if (bool(card) != cfg["enabled"]
-                or (card and abs(tm.resolve(card["start"]) - end_screen.narration_end(tm)) > TOL)
+        if (not card
+                or abs(tm.resolve(card["start"]) - end_screen.narration_end(tm)) > TOL
                 or abs(tm.resolve(storyboard["end"]) - expected) > TOL):
             problems.append(_problem("end_off", None, None, "the end screen does not fit the current voice"))
     return problems
@@ -409,7 +409,7 @@ def retime(storyboard: dict, timing: dict, style, meta: dict | None = None, defa
             report["overlays"].append({"shot": shot.get("id"), "overlay": old.get("id"), "what": what,
                                        "from": old, "to": copy.deepcopy(overlay) if what != "removed" else None})
         shot["overlays"] = kept
-    if "end_screen" in sb:
+    if end_screen.is_enabled(sb):
         from bti.engine import registry
         end_screen.append(sb, registry.load_bundle(sb.get("style", "gae")), Timing(timing))
         report["end"] = ({"from": storyboard["end"], "to": sb["end"]}

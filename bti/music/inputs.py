@@ -93,7 +93,7 @@ def load(pdir, *, need_library=True):
             chapters.append({**role, "id": ident, "title": chapter.get("name"), "start": chapter.get("start"), "end": chapter.get("end"),
                              "lines": [b for b in timing.beats if isinstance(b, dict) and b.get("chapter") == ident]})
         model_board = {k: v for k, v in end_screen.without_shot(sb).items() if k != "end_screen"}
-        if "end_screen" in sb:
+        if end_screen.is_enabled(sb):
             model_board["end"] = {"t": duration}
         return {"painting": identity, "narration": chapters, "timing": timing.data, "storyboard": model_board, "duration": duration,
                 "landmarks": marks, "pauses": pauses(timing.words), "library": rows,
