@@ -98,6 +98,7 @@ def required_subject_heads(member, asset, show, *, cast=()):
 
 REGION_FIT_TOLERANCE = 0.02  # Allow rounding near the limiting frame edge.
 THING_VISIBLE_SHARE = 0.75
+SMALL_REGION_FRAME_SHARE = 0.25
 FIGURE_HEIGHT_SHARE = 0.60
 LARGE_THING_SPAN = 0.75
 
@@ -539,7 +540,8 @@ def painting_visits(frames):
     return [whole, *details]
 
 
-def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=None, framing_findings=None, near_whole_findings=None):
+def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=None, framing_findings=None,
+                            near_whole_findings=None, small_region_findings=None):
     """Run the composer's own framing in memory before writing a storyboard."""
     from pathlib import Path
 
@@ -573,22 +575,57 @@ def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=N
     if framing_findings is not None and "heads" in doc:
         for row in _metric_region_framing(ctx, main, doc, trace=trace)["items"]:
             framing_findings.append((row["shot"].removeprefix("s_"), row["region"]))
-    if near_whole_findings is not None:
-        from bti.visual.helpers import resolve_want, visible_pair_parts
+    if near_whole_findings is not None or small_region_findings is not None:
+        from bti.compose.detail import PAINTING_CAMERAS
+        from bti.engine.viewchecks import is_program_shot
+        from bti.visual.helpers import closing_lines, lines_in_role, resolve_want, visible_pair_parts
 
         planned_wants = {want["id"]: want for want in wants}
         moments = {moment["id"]: moment for moment in doc["moments"]}
+        cast = {member["id"]: member for member in doc["cast"]}
+        boundary_lines = lines_in_role(timing, "cold_open") | closing_lines(timing)
+        first = next(iter(moments), None)
+        if "heads" in doc:
+            asset = {**asset, "heads": doc["heads"]}
         for i, shot in enumerate(ctx.shots):
             span = ctx.spans[i]
             image = shot.get("slots", {}).get("image") or {}
             if not span or image.get("asset") != main:
                 continue
             keys = ctx.keys_of(i, span)
-            if not keys or not near_whole(painted_frame(keys[-1][1:4], paint), paint):
+            if not keys:
                 continue
+            pose = keys[-1][1:4]
+            frame = painted_frame(pose, paint)
+            whole = near_whole(frame, paint)
+            frame_area = visible_area(paint, frame)
             for mid in trace.get(ctx.sid(i), []):
-                show = moments.get(mid, {}).get("show", {})
+                moment = moments.get(mid)
+                if moment is None:
+                    continue
+                show = moment["show"]
                 parts = ([visible for _, visible in visible_pair_parts(show["pair"], planned_wants)]
                          if "pair" in show else [resolve_want(show, planned_wants)])
-                near_whole_findings.extend((mid, part["region"]) for part in parts if "region" in part)
+                if whole and near_whole_findings is not None:
+                    near_whole_findings.extend((mid, part["region"]) for part in parts if "region" in part)
+                member = cast.get(moment.get("about"))
+                if (small_region_findings is None or whole or not frame_area or mid == first
+                        or moment["line"] in boundary_lines or moment["say"]
+                        or not member or member["kind"] != "thing"
+                        or shot.get("technique") not in PAINTING_CAMERAS
+                        or is_program_shot(shot, ctx.specs[i], ctx.bundle.style)):
+                    continue
+                for name, box in region_bounds(asset, [part.get("region") for part in parts], paint).items():
+                    if required_subject_heads(member, asset, {"region": name}, cast=cast.values()):
+                        continue
+                    # Cropped regions have their own finding. Judge the visible
+                    # part of a sufficiently intact thing against the painted frame.
+                    target, share = framing_region(name, box, asset, paint, [])
+                    if (not region_view_fits(target, pose, share)
+                            or any(key[3] > region_zoom_limit(target, share) for key in keys)):
+                        continue
+                    fraction = visible_area(box, frame) / frame_area
+                    if fraction < SMALL_REGION_FRAME_SHARE:
+                        small_region_findings.append((mid, name, round(fraction * 100),
+                                                      round(box[2] - box[0]), round(box[3] - box[1])))
     return painting_visits(painting_frames(ctx, main, paint, timing, preview, trace))

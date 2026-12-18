@@ -220,3 +220,80 @@ def test_plan_and_repair_review_the_composed_region(tmp_path, monkeypatch, camer
     assert (code, level) in {(row.get("code"), row.get("level", "error")) for row in check.run_check(tmp_path)["issues"]}
     _, _, issues = repair.evaluate(tmp_path, visual, timing, picks, facts=None, sources="")
     assert (code, level) in {(row.get("code"), row.get("level", "error")) for row in issues}
+
+
+@pytest.mark.parametrize("width,height,frame_height,kind,say,scenario,expected", [
+    (466, 2492, 2492 * .76, "thing", [], "middle", 14),
+    (466, 2492, 1960, "thing", [], "middle", 13),
+    (340, 2020, 2200, "thing", [], "middle", 8),
+    (1800, 1600, 1960, "thing", [], "middle", None),  # more than 41% of the frame
+    (466, 2492, 1600, "thing", [], "middle", None),  # cropped
+    (466, 2492, 6000, "thing", [], "middle", None),  # near whole
+    (1000, 1800, 2100, "thing", [], "matte", None),  # 26% of the painted area, 20% of the canvas
+    (466, 2492, 1960, "person", [], "middle", None),
+    (466, 2492, 1960, "thing", [{"point": [{"region": "PART", "word": 5}]}], "middle", None),
+    (466, 2492, 1960, "thing", [{"labels": [{"region": "PART", "text": "part"}]}], "middle", None),
+    (466, 2492, 1960, "thing", [{"read": {"region": "PART", "text": "word"}}], "middle", None),
+    (466, 2492, 1960, "thing", [{"number": {"text": "2", "of": "parts"}}], "middle", None),
+    (466, 2492, 1960, "thing", [{"intro": "part", "word": 5}], "middle", None),
+    (466, 2492, 1960, "thing", [], "magnifier", None),
+    (466, 2492, 1960, "thing", [], "head", None),
+    (466, 2492, 1960, "thing", [], "opening", None),
+    (466, 2492, 1960, "thing", [], "closing", None),
+])
+def test_small_region_plan_and_repair(tmp_path, monkeypatch, width, height, frame_height, kind, say, scenario, expected):
+    import json
+
+    import bti.compose as composition
+    from bti.visual import check, repair
+    from test_validation import closing_example
+
+    visual, timing = closing_example()
+    visual["heads"] = []
+    timing["duration"] = 16
+    visual["cast"] = [{"id": "part", "kind": kind, "name": "part", "also": [], "strip": False,
+                       "sub": "", "shown_by": [{"region": "PART"}]}]
+    regions = {"PART": region(2500, 3000, width / 2, height / 2),
+               "CONTEXT": region(2500, 1200, 1000, 700)}
+    if scenario == "head":
+        regions["HEAD"] = region(2500, 2300, 100, 100)
+        visual["heads"] = ["HEAD"]
+        visual["cast"].append({"id": "subject", "kind": "person", "name": "subject", "also": [],
+                               "strip": False, "sub": "", "shown_by": [{"region": "PART"}]})
+    picks = {"main_asset": "A", "assets": {"A": {"width": 5000, "height": 6000, "regions": regions}}}
+    for moment in visual["moments"][-2:]:
+        moment["show"] = {"region": "CONTEXT"}
+    target_index = {"opening": 0, "closing": 2}.get(scenario, 1)
+    target = visual["moments"][target_index]
+    target.update(about="part", show={"region": "PART"}, say=say)
+    original_compose = composition.compose
+
+    def frame_region(*args, **kwargs):
+        board, notes = original_compose(*args, **kwargs)
+        shot = next(s for s in board["shots"] if s.get("moment") == target["id"])
+        shot["technique"] = detail.MAGNIFIER if scenario == "magnifier" else "STATIC-01"
+        shot["params"]["camera"] = [{"at": {"rel": 0}, "cx": 1000 if scenario == "matte" else 2500, "cy": 3000,
+                                      "zoom": 1080 / frame_height, "ease": "linear"}]
+        shot["slots"]["image"]["region"] = "PART"
+        return board, notes
+
+    monkeypatch.setattr(composition, "compose", frame_region)
+    for folder in ("inputs", "out"):
+        (tmp_path / folder).mkdir()
+    for file, content in (("inputs/picks.json", picks), ("inputs/timing.json", timing),
+                          ("inputs/context.json", {"require_heads": True}), ("out/visual.json", visual),
+                          ("out/regions.json", {"heads": visual["heads"]})):
+        (tmp_path / file).write_text(json.dumps(content))
+    _, _, repaired = repair.evaluate(tmp_path, visual, timing, picks, facts=None, sources="")
+    for issues in (check.run_check(tmp_path)["issues"], repaired):
+        small = [row for row in issues if row.get("code") == "region_small_in_frame"]
+        if expected is None:
+            assert not small
+            if scenario == "matte":
+                assert not any(row.get("code") == "region_out_of_frame" for row in issues)
+        else:
+            assert not any(row.get("code") == "region_out_of_frame" for row in issues)
+            assert small == [{"rule": "V9", "moment": "m2", "code": "region_small_in_frame",
+                              "args": {"region": "PART", "pct": expected, "w": width, "h": height},
+                              "message": f"m2: the view of PART is mostly other things: the region fills {expected}% of the frame ({width} x {height} px, too tall or too narrow for it). Show a part of it that fits the frame, with a new region for that part, or a view that holds it together with what the words name.",
+                              "fix": "Show a part that fits the frame (a new region), or a view that holds it with what the words name."}]

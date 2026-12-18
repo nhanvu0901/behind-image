@@ -594,6 +594,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `region_outside` | after_fix | Keep the region inside the picture (x and y between 0 and 1): see `region`. |
 | `region_repeat` | after_fix | Choose another relevant detail for some visits to this region, including visits caused by missing pictures. |
 | `region_shape` | after_fix | Give the region numeric x and y (and a short label): see `region` for the bad one. |
+| `region_small_in_frame` | after_fix | Show a part that fits the frame (a new region), or a view that holds it with what the words name. |
 | `render_failed` | after_fix | Change the values of the shot (and overlay, technique, asset) the answer names, save the storyboard, then render again. |
 | `research_budget` | after_fix | The run used its calls or its dollars: read `detail`, then start it again from the pass it stopped in (POST /api/library/research/{id}/rerun) or ask the owner to raise the limits in config/research.json. |
 | `research_exists` | after_fix | Finish the open run of this painting first (accept, reject or cancel it: GET /api/library/research/{id} lists the calls), then start a new one. |

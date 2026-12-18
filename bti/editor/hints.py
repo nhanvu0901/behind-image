@@ -470,6 +470,7 @@ HINTS.update({
 
 HINTS.update({
     "label_too_long": _t("after_fix", "Shorten each label to the part's own name in at most three words, then save the visual script again."),
+    "region_small_in_frame": _t("after_fix", "Show a part that fits the frame (a new region), or a view that holds it with what the words name."),
     "use_labels": _t("after_fix", "Use labels for two or more named parts in one view, each on its spoken word."),
     "label_needs_group": _t("after_fix", "Use a pointer for one named part, or add labels for the other named parts in the same view."),
     "label_word_not_name": _t("after_fix", "Move the label cue to the first word of the name in the narration."),

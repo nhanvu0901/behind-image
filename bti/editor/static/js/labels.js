@@ -1380,6 +1380,7 @@ export const CODE_FORMRULES = {
   label_too_long: 'Nhãn quá dài (tối đa ba từ)',
 };
 Object.assign(CODE, CODE_FORMRULES);
+Object.assign(CODE, { region_small_in_frame: 'Chi tiết chiếm quá ít khung hình' });
 // worker leftovers: owner decision after viewer review.
 export const LEFTOVERS_LABELS = {
   title: 'Các điểm còn lại sau khi xem video',
