@@ -47,7 +47,7 @@ from bti.visual.helpers import (
 from bti.visual.views import (
     annotated_heads, cast_heads, cuts_in_pose, framing_region, heads_of, keep_view_runs, near_whole, needed_boxes,
     painted_frame, person_figure, program_spans, region_bounds, region_fit, region_view_fits, region_zoom_limit,
-    required_subject_heads, settled_head_cuts, view_heads,
+    required_subject_heads, settled_head_cuts, view_heads, visible_area,
 )
 from bti.visual.schema import PART_REGION_PREFIX, PART_VIEW_KINDS
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
@@ -1962,12 +1962,33 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     prior_thing_view = (prior_thing_view[0], (last["cx"], last["cy"], last["zoom"]))
                 elif prior_thing_view is None and all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
                     held = poses[-1][1:4]
+                    if repaired:
+                        camera = [camera_key(held)]
                     if repaired and held_seconds >= detail.CLOSE_HOLD_S:
                         # Start just wider when the settled crop is already at its fit.
                         # This also avoids pushing across a head at the tight edge.
                         whole = whole_painting_frame(w, h, pbox_edge)
-                        for ratio in (1.045, 1.025, 1.012):
+                        speed = config.get("reframe_drift_px_s", DEFAULT_STYLE["compose"]["reframe_drift_px_s"])
+                        max_ratio = config.get("reframe_drift_max_ratio", DEFAULT_STYLE["compose"]["reframe_drift_max_ratio"])
+                        minimum = 1.012
+                        ratios = [max(minimum, min(max_ratio, 1 + speed * held_seconds / (W / 2)))]
+                        while ratios[-1] > minimum:
+                            ratios.append(max(minimum, 1 + (ratios[-1] - 1) / 2))
+                        excluded_heads = [box for box in known_heads if not visible_area(box, frame_rect(held))]
+                        protected_devices = [box for box in devices if box_inside_frame(box, *held, tol=0)[0]]
+
+                        def keeps_excluded_heads(wider):
+                            return all(any(
+                                _screen_y_extrema(box[axis+2], wider[axis], wider[2], held[axis], held[2],
+                                                  midpoint=span / 2)[1] <= 1e-6
+                                or _screen_y_extrema(box[axis], wider[axis], wider[2], held[axis], held[2],
+                                                     midpoint=span / 2)[0] >= span - 1e-6
+                                for axis, span in enumerate((W, H))) for box in excluded_heads)
+
+                        for ratio in ratios:
                             zoom = max(whole[2], held[2] / ratio)
+                            if held[2] / zoom < minimum - 1e-9:
+                                continue
                             # Widen around the centre or keep one edge steady
                             # when moving it would bring an excluded head in.
                             dx = W / 2 * (1 / zoom - 1 / held[2])
@@ -1976,19 +1997,23 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                 wider = strict_inside_or_matte(held[0] + x, held[1] + y, zoom, pbox_edge)
                                 drift = [camera_key(wider), camera_key(held, 1.0)]
                                 clean, fixed = ensure_no_one_sided_edge(drift, pbox_edge)
+                                resolved_clean = resolve_camera(clean)
                                 if (wider != held and not fixed and head_safe(clean)
                                         and not any(head_cut(box, wider, sliver=0) for box in known_heads)
+                                        and keeps_excluded_heads(wider)
                                         and fits_focus(wider)
                                         and labels_fit_path(clean)
                                         and (near_whole(painted_frame(held, pbox_edge), pbox_edge)
                                              or not near_whole(painted_frame(wider, pbox_edge), pbox_edge))
-                                        and devices_fit_path(resolve_camera(clean), held)):
+                                        and all(_box_visible_during(box, resolved_clean, start, end, 1)
+                                                for box in protected_devices)
+                                        and devices_fit_path(resolved_clean, held)):
                                     camera = clean
                                     break
                             else:
                                 continue
                             break
-                    elif held_seconds > targets["painting_hold_max_s"]:
+                    elif not repaired and held_seconds > targets["painting_hold_max_s"]:
                         protected = view_heads(asset, head_regions, pbox_edge, held)
                         boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
                                  if (box := region_point_box(regions.get(name))) and box_inside_frame(box, *held, tol=0)[0]]

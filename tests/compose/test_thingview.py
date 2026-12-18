@@ -245,3 +245,64 @@ def test_separate_hold_of_reframed_thing_does_not_reverse():
         crop = frame_rect(pose(key))
         assert all(visible_share(BOXES[name], crop) == pytest.approx(1) for name in ("THING", "OTHER"))
         assert all(visible_share(BOXES[name], crop) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
+
+
+@pytest.mark.parametrize("seconds,left_edge,compose_style,expected_ratio", [
+    (9, 600, {}, 1 + 5 * 9 / 960),
+    (29, 600, {}, 1.15),
+    (29, 1450, {}, 1.0375),
+    (29, 1480, {}, 1.01875),
+    (29, 1490, {}, 1.0),
+    (3, 600, {}, 1.0),
+    (9, 600, {"reframe_drift_px_s": 2}, 1 + 2 * 9 / 960),
+    (29, 600, {"reframe_drift_max_ratio": 1.08}, 1.08),
+    (9, 600, {"reframe_drift_px_s": 0.5}, 1.012),
+])
+def test_reframed_view_drift_scales_with_duration(seconds, left_edge, compose_style, expected_ratio):
+    from bti.compose.detail import CLOSE_HOLD_S, labels_fit
+    from bti.engine.viewchecks import camera_at
+
+    data = scene(pointed=False)
+    moment, following = data[0]["moments"][1:3]
+    moment.update(about=None, move="hold", say=[
+        {"labels": [{"region": "THING", "word": 5, "text": "Part one"},
+                    {"region": "OTHER", "word": 6, "text": "Part two"}]},
+    ])
+    following.update(show={"whole": True}, about=None)
+    boxes = {
+        "VIEW": (1600, 1400, 2400, 1800),
+        "THING": (1700, 1450, 1800, 1550),
+        "OTHER": (2200, 1650, 2300, 1750),
+        "HEAD_A": (left_edge - 300, 1400, left_edge, 1800),
+        "HEAD_B": (2460, 1400, 2760, 1800),
+    }
+    asset = data[2]["assets"]["painting"]
+    asset.update(heads=["HEAD_A", "HEAD_B"], regions={name: region(box) for name, box in boxes.items()})
+    cursor = 0
+    for i, duration in enumerate((8, seconds, 8, 8)):
+        for j in range(4):
+            word = data[1]["words"][4 * i + j]
+            word.update(s=cursor + duration * j / 4, e=cursor + duration * (j + 1) / 4 - .1)
+        cursor += duration
+    data[1]["duration"] = cursor
+
+    shots, notes = run(data, {"id": "gae", "compose": compose_style})
+    shot = shots["detail"]
+    start = shot["start"]["t"]
+    duration = shots["held"]["start"]["t"] - start
+    if seconds < CLOSE_HOLD_S:
+        # The scheduler may extend a short labelled shot to fit its labels.
+        assert duration < CLOSE_HOLD_S
+    else:
+        assert duration == pytest.approx(seconds)
+    assert any(n["moment"] == "detail" and "reframed to favor the subject" in n["what"] for n in notes)
+    keys = shot["params"]["camera"]
+    assert pose(keys[-1]) == pytest.approx((1979.95, 1600, 2.0))
+    assert keys[-1]["zoom"] / keys[0]["zoom"] == pytest.approx(expected_ratio, abs=1e-5)
+    camera = [(start + k["at"]["rel"] * duration, *pose(k), k["ease"]) for k in keys]
+    for step in range(21):
+        view = camera_at(camera, start + duration * step / 20)
+        frame = frame_rect(view)
+        assert all(visible_share(boxes[name], frame) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
+        assert labels_fit([boxes["THING"], boxes["OTHER"]], view, (0, 0, 3840, 5253))
+    assert sum(len(o["params"]["labels"]) for o in shot["overlays"] if o["technique"] == "KEY-01") == 2
