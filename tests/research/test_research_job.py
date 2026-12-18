@@ -1,7 +1,10 @@
 """The research job's passes with fakes only: a fake You.com client, a fake agent session that writes out/, stand-in instruction files
 (never the project's skills/research/), a temporary library. Nothing reaches the web or a model."""
+import io
 import json
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from PIL import Image
@@ -15,6 +18,9 @@ from bti.longjob import LongJobManager
 from bti.longjob.config import ServerConfig
 from bti.longjob.fakes import FakeProbes
 from bti.longjob.heavy import HeavySlot
+from bti.media import api as media, http
+from bti.media.sources.commons import CommonsSource
+from bti.media.sources import web as webmod
 from bti.media.youcom import RawCall
 from bti.picks.auto.session import Outcome
 
@@ -137,6 +143,10 @@ class FakeSession:
 def lib(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LIB_DIR", tmp_path / "library")
     (tmp_path / "library").mkdir()
+    commons = CommonsSource()
+    monkeypatch.setattr(commons, "fetch_meta", lambda name: {"source_id": name, "url": "https://upload.example/p.jpg",
+                                                            "mime": "image/jpeg", "width": 1000, "height": 1370})
+    monkeypatch.setitem(media._SOURCES, "commons", commons)
     return tmp_path / "library"
 
 
@@ -283,6 +293,84 @@ def test_a_picture_far_from_the_museum_size_stops_at_the_gate(lib, skills, manag
 def test_small_picture_is_a_warning(lib, skills, manager):
     run, _ = go(manager, make_env(skills, you_full(), FakeSession(), fetch_image=picture_fetcher(1000, 1370)), new_run())
     assert run["status"] == "ready" and any("small picture" in w for w in run["warnings"])
+
+
+@pytest.mark.parametrize("given,w,h,width,retry,fallback", [
+    (True, 6000, 4000, 3840, True, False),
+    (False, 5000, 8000, 1920, False, False),
+    (True, 1000, 1370, None, True, False),
+    (True, 6000, 4000, 3840, False, True),
+])
+def test_commons_picture_download(lib, skills, monkeypatch, given, w, h, width, retry, fallback):
+    title = "File:The Painting.jpg"
+    original = "https://upload.wikimedia.org/wikipedia/commons/a/ab/The_Painting.jpg"
+    rendition = f"https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/The_Painting.jpg/{width}px-The_Painting.jpg"
+    expected_url = rendition if width else original
+    expected_size = (width, round(h * width / w)) if width else (w, h)
+    urls, waits = [], []
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        waits.append(seconds)
+        now += seconds
+
+    def opener(req, timeout=None):
+        url = req.full_url
+        assert http.POLITE.get()
+        assert http.PATIENT.get() == (not fallback or url != original)
+        urls.append(url)
+        if "/w/api.php?" in url:
+            args = parse_qs(urlsplit(url).query)
+            assert args["titles"] == [title]
+            requested = int(args["iiurlwidth"][0])
+            assert requested in (330, width)
+            info = {"url": original, "width": w, "height": h, "mime": "image/jpeg", "size": 1000,
+                    "thumburl": rendition if requested == width else original}
+            if fallback and requested == width and urls.count(url) == 1:
+                info.pop("thumburl")
+            return io.BytesIO(json.dumps({"query": {"pages": [{"title": title, "imageinfo": [info]}]}}).encode())
+        if fallback and url == original:
+            raise HTTPError(url, 429, "Too many requests", {"Retry-After": "10"}, None)
+        assert url == expected_url
+        if retry and urls.count(url) == 1:
+            raise HTTPError(url, 429, "Too many requests", {"Retry-After": "10"}, None)
+        body = io.BytesIO()
+        Image.new("RGB", expected_size).save(body, "JPEG")
+        body.seek(0)
+        body.headers = {"Content-Type": "image/jpeg"}
+        return body
+
+    http.reset_pacing()
+    http.reset_cooldowns()
+    monkeypatch.setattr(http, "_now", lambda: now)
+    monkeypatch.setitem(media._SOURCES, "commons", CommonsSource(opener=opener, sleep=sleep))
+    env = make_env(skills, None, None, fetch_image=lambda url, dest: webmod.fetch_image(url, dest, opener=opener, sleep=sleep))
+    try:
+        rec = PS._get_picture(new_run(**({"picture": title} if given else {})), env, None)
+        assert rec["note"] == {"commons": title}
+        assert rec["url"] == expected_url
+        assert (rec["width"], rec["height"]) == expected_size
+        assert urls.count(expected_url) == (2 if retry else 1)
+        if width:
+            assert urls.count(original) == int(fallback)
+            assert env.cfg["small_picture_px"] <= max(expected_size) <= 4000
+        assert (10.0 in waits) == retry
+    finally:
+        http.reset_pacing()
+        http.reset_cooldowns()
+
+
+def test_other_web_picture_download_is_polite(lib, skills):
+    url = "https://museum.example/painting.jpg"
+
+    def fetch(address, dest):
+        assert http.POLITE.get() and http.PATIENT.get()
+        assert address == url
+        return picture_fetcher()(address, dest)
+
+    rec = PS._get_picture(new_run(picture=url), make_env(skills, None, None, fetch_image=fetch), None)
+    assert rec["url"] == url and rec["note"] == {"web": url}
 
 
 def test_web_switch_off_fails_with_web_off_after_the_look(lib, skills, manager):
