@@ -1,5 +1,6 @@
 {
-  "_note": "Web research of one painting into the library (brief 2). Money: budget_usd is what a run is planned to cost, cap_usd the hard stop. Counts: at most this many You.com calls a run. prices_usd: the cost of one call when You.com sends no X-YDC-Usage header (from the owner's tests). Words: the written text's size. Session minutes: the limit of each model session.",
+  "_note": "Web research of one painting into the library (brief 2). Money: budget_usd is what a run is planned to cost, cap_usd the hard stop. Counts: at most this many You.com calls a run. prices_usd: the cost of one call when You.com sends no X-YDC-Usage header (from the owner's tests). Words: the written text's size. Session minutes: the limit of each model session. stop_on_nudity: ask the owner about nudity or gore when true, warn and continue when false.",
+  "stop_on_nudity": false,
   "budget_usd": 0.2,
   "cap_usd": 1.0,
   "max_searches": 12,

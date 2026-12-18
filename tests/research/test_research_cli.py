@@ -47,7 +47,9 @@ def test_a_cli_actor_cannot_accept_a_run_of_the_page(api):
 
 def test_nudity_ends_the_wait_with_a_person_needed(api, skills):
     sess = FakeSession(look=lambda root, ctx: look_ok(root, ctx, nude="yes"))
-    api.app.state.research_env = lambda: make_env(skills, api.you, sess)
+    env = make_env(skills, api.you, sess)
+    env.cfg["stop_on_nudity"] = True
+    api.app.state.research_env = lambda: env
     r = run_bti(AppTransport(api), *START, "--yes-cost", "--wait", "--interval", "0")
     assert r.code == X.PERSON and "research_nudity" in r.err
     rid = store.all_runs()[0]["id"]

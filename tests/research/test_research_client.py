@@ -169,6 +169,13 @@ def test_the_config_files_are_read_and_a_bad_value_keeps_the_default(monkeypatch
     assert "etsy.com" in settings.blocked() and "alamy.com" in settings.blocked()
 
 
+@pytest.mark.parametrize("value,expected", [(True, True), (False, False), (1, False), ("true", False)])
+def test_stop_on_nudity_is_a_boolean_setting(monkeypatch, tmp_path, value, expected):
+    (tmp_path / "research.json").write_text(json.dumps({"stop_on_nudity": value}))
+    monkeypatch.setattr(settings, "CONFIG", tmp_path)
+    assert settings.settings()["stop_on_nudity"] is expected
+
+
 def test_the_shipped_config_plans_about_twenty_cents_under_a_one_dollar_cap():
     s = settings.settings()
     est = budget.estimate(s)

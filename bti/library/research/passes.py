@@ -1,6 +1,6 @@
 """The six passes of a research run (brief 2, section C), each reading and writing the run's folder and run.json.
 
-    look      find the picture (or take the one given), check it shows the WHOLE work, our model looks at it: picture.md, crops; nudity or gore stops
+    look      find the picture (or take the one given), check it shows the WHOLE work, our model looks at it: picture.md, crops; nudity or gore warns or stops
     gate      two searches with full pages, the four yes/no questions (a model session reads the pages); 3-4 yes go on, 2 one more search then
               decide, 0-1 stop `not_enough_material`
     pages     the planned searches and Extract calls (addresses only from pages already read)
@@ -276,10 +276,12 @@ def run_look(run: dict, env: Env, ctx) -> None:
         raise Stop("failed", "research_picture_not_whole", f"The picture is not the whole work ({v['why']}: {look['whole_why']}). Give the "
                                                            "address of a picture of the whole work and start again. Nothing was paid.")
     if look["nudity_or_gore"]:
-        raise Stop("needs_owner", "research_nudity", "The looking model says the picture shows nudity or gore. The owner decides whether "
-                                                     "the research goes on (nothing was paid yet).",
-                   {"kind": "nudity", "text": "Tranh có cảnh khỏa thân hoặc máu me (theo mô hình). Tiếp tục nghiên cứu?",
-                    "answers": ["continue", "stop"], "owner_only": True, "why": look.get("nudity_why")})
+        if env.cfg.get("stop_on_nudity", False):
+            raise Stop("needs_owner", "research_nudity", "The looking model says the picture shows nudity or gore. The owner decides whether "
+                                                         "the research goes on (nothing was paid yet).",
+                       {"kind": "nudity", "text": "Tranh có cảnh khỏa thân hoặc máu me (theo mô hình). Tiếp tục nghiên cứu?",
+                        "answers": ["continue", "stop"], "owner_only": True, "why": look.get("nudity_why")})
+        _warn(run, f"nudity or gore (look model): {look['nudity_why']}")
 
 
 # ---------------------------------------------------------------------------------------------------------------- pass 1: gate
