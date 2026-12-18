@@ -352,3 +352,31 @@ def test_reframed_drift_uses_available_gap_between_heads(seconds, monkeypatch):
         frame = frame_rect(camera_at(camera, start + seconds * step / 200))
         assert frame[0] >= 1528 and frame[2] <= 2686
         assert all(visible_share(boxes[name], frame) == 0 for name in ("HEAD_A", "HEAD_B"))
+
+
+def test_reframed_drift_followed_by_wanted_picture():
+    visual, timing, picks = scene(pointed=False)
+    moment, following = visual["moments"][1:3]
+    moment.update(about=None, move="hold", say=[
+        {"labels": [{"region": "THING", "word": 5, "text": "Part one"},
+                    {"region": "OTHER", "word": 6, "text": "Part two"}]},
+    ])
+    boxes = {
+        "VIEW": (1600, 1400, 2400, 1800),
+        "THING": (1700, 1450, 1800, 1550),
+        "OTHER": (2200, 1650, 2300, 1750),
+        "HEAD_A": (1150, 1400, 1450, 1800),
+        "HEAD_B": (2460, 1400, 2760, 1800),
+    }
+    picks["assets"]["painting"]["regions"] = {name: region(box) for name, box in boxes.items()}
+    visual["wanted"] = [{"id": "w1", "status": "found", "picture": "B"}]
+    following.update(show={"want": "w1", "else": {"whole": True}}, about=None)
+    picks["assets"]["B"] = {"width": 1920, "height": 1080, "caption": "Example picture"}
+
+    shots, notes = run((visual, timing, picks))
+    assert any(n["moment"] == "detail" and "reframed to favor the subject" in n["what"] for n in notes)
+    keys = shots["detail"]["params"]["camera"]
+    assert keys[-1]["zoom"] > keys[0]["zoom"]
+    assert shots["detail"]["start"]["t"] < shots["held"]["start"]["t"]
+    assert shots["held"]["technique"] == "X-LAY-01"
+    assert shots["held"]["slots"]["image"]["asset"] == "B"

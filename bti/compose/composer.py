@@ -1971,8 +1971,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         speed = config.get("reframe_drift_px_s", DEFAULT_STYLE["compose"]["reframe_drift_px_s"])
                         max_ratio = config.get("reframe_drift_max_ratio", DEFAULT_STYLE["compose"]["reframe_drift_max_ratio"])
                         minimum = 1.012
-                        wanted = max(minimum, min(max_ratio, 1 + speed * held_seconds / (W / 2)))
-                        wanted = min(wanted, held[2] / whole[2])
+                        wanted_ratio = max(minimum, min(max_ratio, 1 + speed * held_seconds / (W / 2)))
+                        wanted_ratio = min(wanted_ratio, held[2] / whole[2])
                         excluded_heads = [box for box in known_heads if not visible_area(box, frame_rect(held))]
                         protected_devices = [box for box in devices if box_inside_frame(box, *held, tol=0)[0]]
 
@@ -2010,7 +2010,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         # Widen around the centre or keep one edge steady.
                         anchors = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
                         for anchor in anchors:
-                            candidate = drift_at(wanted, *anchor)
+                            candidate = drift_at(wanted_ratio, *anchor)
                             if candidate:
                                 camera = candidate
                                 break
@@ -2019,7 +2019,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             # bound, then refine the gap to the last failed ratio.
                             best_ratio = 1.0
                             for anchor in anchors:
-                                upper = wanted
+                                upper = wanted_ratio
                                 for lower in (1.045, 1.025, minimum):
                                     if lower >= upper:
                                         continue
