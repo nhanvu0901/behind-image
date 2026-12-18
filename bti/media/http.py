@@ -51,6 +51,7 @@ _RETRY = {500, 502, 504}          # transient server answers: growing backoff
 _LIMITED = {429, 503}             # "too many requests" / "come back later": one short honoured retry, else fail at once
 
 _now = time.monotonic             # tests replace it
+_COOLDOWN_LOCK = threading.Lock()
 _COOLDOWN: dict[str, tuple[float, int]] = {}      # host -> (monotonic time until which the source asked us to wait, status)
 POLITE: contextvars.ContextVar = contextvars.ContextVar("bti_media_polite", default=False)   # set by `polite()`: paced requests (one a second per host)
 PATIENT: contextvars.ContextVar = contextvars.ContextVar("bti_media_patient", default=False)  # set by `polite()`: "too many requests" is waited out
@@ -114,7 +115,8 @@ def _is_timeout(exc: BaseException) -> bool:
 
 def reset_cooldowns() -> None:
     """Forget every "wait until" a source asked for (tests, and a restart-like reset)."""
-    _COOLDOWN.clear()
+    with _COOLDOWN_LOCK:
+        _COOLDOWN.clear()
 
 
 def reset_pacing() -> None:
@@ -174,25 +176,34 @@ def _cooldown_check(url: str, wait_out: Callable[[float], None] | None = None) -
     """Send nothing to a host that said "wait N seconds" while those seconds are not over. A polite caller (`wait_out` is its `sleep`) waits those seconds
     out when they are not more than `PATIENT_MAX_WAIT`, then goes on."""
     host = _host(url)
-    until = _COOLDOWN.get(host)
-    if until is None:
-        return
-    left = until[0] - _now()
-    if left <= 0:
-        _COOLDOWN.pop(host, None)
-        return
-    if wait_out is not None and left <= PATIENT_MAX_WAIT:
+    while True:
+        with _COOLDOWN_LOCK:
+            until = _COOLDOWN.get(host)
+            if until is None:
+                return
+            left = until[0] - _now()
+            if left <= 0:
+                _COOLDOWN.pop(host, None)
+                return
+        if wait_out is None or left > PATIENT_MAX_WAIT:
+            raise MediaHTTPError(f"HTTP {until[1]} for {_short(url)}: the source asked us to wait, {int(math.ceil(left))} s left",
+                                 until[1], retry_after=left)
         wait_out(left)
-        _COOLDOWN.pop(host, None)
-        return
-    raise MediaHTTPError(f"HTTP {until[1]} for {_short(url)}: the source asked us to wait, {int(math.ceil(left))} s left",
-                         until[1], retry_after=left)
+        # A concurrent refusal may have extended the cooldown while we waited.
+        with _COOLDOWN_LOCK:
+            if _COOLDOWN.get(host) == until:
+                _COOLDOWN.pop(host, None)
+                return
 
 
 def _limited(url: str, status: int, wait: float | None) -> MediaHTTPError:
     """The error of an answer that said "too many requests"; remembers the wait so no request goes out meanwhile."""
     if wait is not None and wait > 0:
-        _COOLDOWN[_host(url)] = (_now() + min(wait, MAX_COOLDOWN), status)
+        host = _host(url)
+        with _COOLDOWN_LOCK:
+            deadline = _now() + min(wait, MAX_COOLDOWN)
+            if deadline > _COOLDOWN.get(host, (0.0, status))[0]:
+                _COOLDOWN[host] = (deadline, status)
     extra = f" (retry after {int(math.ceil(wait))} s)" if wait is not None else ""
     return MediaHTTPError(f"HTTP {status} for {_short(url)}{extra}", status, retry_after=wait)
 

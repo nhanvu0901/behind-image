@@ -442,3 +442,67 @@ def test_cancel_a_run_waiting_for_the_owner(lib, skills, manager):
     env.cfg["stop_on_nudity"] = True
     run, _ = go(manager, env, new_run())
     assert J.cancel(run["id"], manager)["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("configured,expected", [(1, 1), (4, 4), (0, 3), (-1, 3), (True, 3), ("2", 3), (0.5, 3)])
+def test_parallel_setting_validates_positive_counts(monkeypatch, configured, expected):
+    monkeypatch.setattr(RS, "_read", lambda name: {"parallel": configured})
+    assert RS.settings()["parallel"] == expected
+
+
+def test_parallel_runs_have_individual_progress_and_recover(lib, skills, manager, monkeypatch):
+    from threading import Event
+
+    env = make_env(skills, you_full(), FakeSession())
+    runs = [new_run() for _ in range(4)]
+    events = {run["id"]: Event() for run in runs}
+    entered = {run["id"]: Event() for run in runs}
+
+    def check(run, env, ctx):
+        entered[run["id"]].set()
+        assert events[run["id"]].wait(10)
+
+    monkeypatch.setitem(PS.RUNNERS, "check", check)
+    jobs = []
+    try:
+        jobs.append(J.start(runs[0]["id"], from_pass="check", env=env, manager=manager))
+        assert entered[runs[0]["id"]].wait(5)
+        # Even with free slots, neither a direct start nor a rerun may duplicate a run.
+        with pytest.raises(store.ResearchError) as duplicate:
+            J.start(runs[0]["id"], from_pass="check", env=env, manager=manager)
+        assert duplicate.value.extra["job_id"] == jobs[0]["id"]
+        with pytest.raises(store.ResearchError) as duplicate:
+            J.rerun(runs[0]["id"], "check", env=env, manager=manager)
+        assert duplicate.value.extra["job_id"] == jobs[0]["id"]
+        for run in runs[1:3]:
+            jobs.append(J.start(run["id"], from_pass="check", env=env, manager=manager))
+            assert entered[run["id"]].wait(5)
+        with pytest.raises(store.ResearchError) as busy:
+            J.start(runs[3]["id"], from_pass="check", env=env, manager=manager)
+        assert (busy.value.code, busy.value.status) == ("busy", 409)
+        for run, job in zip(runs, jobs):
+            # A stale record without a job id must find its own active job, including older jobs.
+            store.update(run["id"], lambda r: r.update(job_id=None))
+            observed = J.view(store.load(run["id"]), manager)
+            assert observed["job"]["id"] == job["id"] == observed["job_id"]
+        events[runs[0]["id"]].set()
+        assert manager.wait(jobs[0], 5)["state"] == "done"
+        jobs.append(J.start(runs[3]["id"], from_pass="check", env=env, manager=manager))
+        assert entered[runs[3]["id"]].wait(5)
+        # A fresh manager reads every persisted unfinished record as interrupted.
+        from bti.longjob.manager import jobs_dir
+        from shutil import copytree
+        restart = LongJobManager()
+        restart.configure(library_dir=manager.library_dir().parent / "restart-jobs")
+        copytree(jobs_dir(manager.library_dir()), jobs_dir(restart.library_dir()))
+        snapshots = [store.load(run["id"]) for run in runs[1:]]
+    finally:
+        for event in events.values():
+            event.set()
+        for job in jobs:
+            manager.wait(job, 5)
+
+    for run, job in zip(snapshots, jobs[1:]):
+        store.save(run)
+        assert restart.get(job["id"])["state"] == "interrupted"
+        assert J.view(store.load(run["id"]), restart)["error"]["code"] == "interrupted"

@@ -2,7 +2,7 @@
 
 A run researches one painting on the web (You.com: Search, Extract, one Research call), a model looks at the picture and writes the
 text, a second model checks it in a new session; the owner (or the agent that started the run) accepts it into the library as the
-source `web_research`. The job is a long job of the library (`GET /api/projects/library/longjobs`); one research runs at a time.
+source `web_research`. The job is a long job of the library (`GET /api/projects/library/longjobs`); up to `config/research.json`'s `parallel` researches (default 3) run at a time.
 
 Starting a run costs money: the body must carry `confirm_paid: true` (422 `confirm_required` otherwise). Whoever started a run accepts
 it: a run started on the page (actor `human`) only by the owner; a run an agent or a terminal started (`agent:<model>`, `cli:<name>`)
@@ -26,7 +26,7 @@ from bti.script import env as script_env
 from .auto_api import actor_of
 from .common import ApiError
 
-BUSY_FIX = ("Wait until the running research is finished (GET /api/library/research?status=running lists it) or cancel it "
+BUSY_FIX = ("Wait until a running research is finished (GET /api/library/research?status=running lists them) or cancel one "
             "(POST /api/library/research/{id}/cancel), then call again.")
 MAX = {"title": 200, "painter": 120, "year": 40, "museum": 160, "picture": 600, "note": 1000, "artwork_key": 120}
 OPEN_STATUSES = ("running", "rerun", "needs_owner", "ready")
@@ -172,6 +172,7 @@ def make_router() -> APIRouter:
         return {"runs": rows, "estimate": budget.estimate(cfg), "in_library": store.index()}
 
     @r.post("")
+    @store.lock()
     def start(request: Request, body: dict = Body(...)):
         actor = actor_of(body)
         title = _str(body, "title", required=True)

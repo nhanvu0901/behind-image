@@ -3,7 +3,7 @@ persistence under projects/<pid>/cache/longjobs/ and the heavy slot around the p
 
 A job of the LIBRARY (the web research of a painting) has no project: it runs under the reserved scope `LIBRARY_PID` ("library"), whose
 folder is `library/research/_jobs/` (records under its cache/longjobs/, as a project's). `get`, `cancel`, `for_project("library")` and the
-one-at-a-time rule (same scope, same kind) work for it unchanged, also after a restart.
+per-kind concurrency limit work for it unchanged, also after a restart.
 
 Resume is "start the same kind of job again": a part answers for itself whether its output already exists and is current
 (`Part.is_done(ctx)` before the heavy slot is taken, or by returning at once from `run`)."""
@@ -488,9 +488,11 @@ class LongJobManager:
                 self._jobs.pop(job.id, None)
 
     # -- public api
-    def start(self, kind: str, pid: str, project_dir: Path | str, parts: list[Part], meta: dict | None = None) -> dict:
+    def start(self, kind: str, pid: str, project_dir: Path | str, parts: list[Part], meta: dict | None = None, *, parallel: int = 1) -> dict:
         """Start a job and return its public record (`["id"]` is the id; `get`, `cancel` and `wait` accept the record or the id).
-        Raises Busy when this project already runs a job of this kind."""
+        Raises Busy when this project already runs `parallel` jobs of this kind."""
+        if type(parallel) is not int or parallel < 1:
+            raise ValueError("parallel must be a positive integer")
         if not KIND_RE.fullmatch(kind or ""):
             raise ValueError("bad job kind")
         if not PID_RE.fullmatch(pid or ""):
@@ -502,10 +504,13 @@ class LongJobManager:
         if not project_dir.is_dir():
             raise ProjectGone("the project folder is gone")
         job = _Job(kind, pid, project_dir, parts, dict(meta or {}), self._persist)
+        job.workdir = jobs_dir(project_dir) / "work" / kind
+        if parallel > 1:
+            job.workdir /= job.id
         with self._lock:
-            busy = next((j for j in self._jobs.values() if j.pid == pid and j.kind == kind and j.state in ACTIVE), None)
-            if busy is not None:
-                raise Busy(busy.public())
+            running = [j for j in self._jobs.values() if j.pid == pid and j.kind == kind and j.state in ACTIVE]
+            if len(running) >= parallel:
+                raise Busy(running[0].public())
             # wireup: reserve the shared agent slot atomically across job kinds.
             def agent_job(kind, meta):
                 return kind in ("draft", "title", "compose", "thumbnail_prompt") or (kind == "picks" and
@@ -568,10 +573,11 @@ class LongJobManager:
         j.cancel.set()
         return True
 
-    def active(self, pid: str, kind: str | None = None) -> dict | None:
-        """The newest queued/waiting/running job of the project (of that kind, when given), else None."""
+    def active(self, pid: str, kind: str | None = None, *, meta: dict | None = None) -> dict | None:
+        """The newest queued/waiting/running job of the project (matching kind and metadata, when given), else None."""
         with self._lock:
-            js = [j for j in self._jobs.values() if j.pid == pid and j.state in ACTIVE and (kind is None or j.kind == kind)]
+            js = [j for j in self._jobs.values() if j.pid == pid and j.state in ACTIVE and (kind is None or j.kind == kind)
+                  and all(j.meta.get(k) == v for k, v in (meta or {}).items())]
         if not js:
             return None
         return max(js, key=lambda j: j.created).public()
@@ -580,13 +586,15 @@ class LongJobManager:
         """Jobs of a project, newest first: those in memory plus the persisted records of earlier runs."""
         out: dict[str, dict] = {}
         d = Path(project_dir) if project_dir else self._project_dir(pid)
-        if d is not None:
-            for f in jobs_dir(d).glob("*.json"):
+        with self._lock:
+            live = [j for j in self._jobs.values() if j.pid == pid]
+            known = {j.id for j in live}
+            files = list(jobs_dir(d).glob("*.json")) if d is not None else []
+        for f in files:
+            if f.stem not in known:
                 rec = read_record(f)
                 if rec and rec.get("pid") == pid:
                     out[rec["id"]] = rec
-        with self._lock:
-            live = [j for j in self._jobs.values() if j.pid == pid]
         for j in live:
             out[j.id] = j.public()
         rows = [r for r in out.values() if kind is None or r.get("kind") == kind]
@@ -650,7 +658,7 @@ class LongJobManager:
 
     def _run_part(self, job: _Job, i: int, part: Part) -> None:
         run = _Run(self.clock, self.part_limit)
-        workdir = jobs_dir(job.project_dir) / "work" / job.kind
+        workdir = job.workdir
         if not job.project_dir.is_dir():
             raise PartError("project_gone", "Dự án đã bị xóa khi việc này đang chạy.")
         workdir.mkdir(parents=True, exist_ok=True)

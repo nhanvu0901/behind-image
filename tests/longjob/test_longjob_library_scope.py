@@ -74,3 +74,39 @@ def test_the_longjob_routes_serve_the_library_scope(tmp_path, lib):
     c = TestClient(app)
     assert c.get(f"/api/longjobs/{job['id']}").json()["pid"] == LIBRARY_PID
     assert c.get(f"/api/projects/{LIBRARY_PID}/longjobs").json()["items"][0]["id"] == job["id"]
+
+
+def test_parallel_library_jobs_list_and_recover_individually(tmp_path, lib):
+    from bti.longjob.manager import jobs_dir
+    from shutil import copytree
+
+    m = make(tmp_path, lib)
+    release = threading.Event()
+    jobs = []
+    try:
+        for n in range(3):
+            jobs.append(m.start("research", LIBRARY_PID, m.library_dir(),
+                                [Part(key="a", title="A", run=lambda ctx: release.wait(10) and None)],
+                                {"run": str(n)}, parallel=3))
+        with pytest.raises(Busy):
+            m.start("research", LIBRARY_PID, m.library_dir(), [Part(key="a", title="A", run=lambda ctx: None)], parallel=3)
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from bti.longjob.api import make_router
+        app = FastAPI()
+        app.include_router(make_router(m))
+        c = TestClient(app)
+        rows = c.get("/api/projects/library/longjobs?kind=research").json()["items"]
+        assert {r["id"] for r in rows} == {j["id"] for j in jobs}
+        for n, job in enumerate(jobs):
+            assert m.active(LIBRARY_PID, "research", meta={"run": str(n)})["id"] == job["id"]
+            assert json.loads((jobs_dir(lib) / f"{job['id']}.json").read_text())["state"] in ("queued", "running")
+        new_lib = tmp_path / "restart"
+        copytree(jobs_dir(lib), jobs_dir(new_lib))
+        restarted = make(tmp_path, new_lib)
+        assert {r["state"] for r in restarted.for_project(LIBRARY_PID)} == {"interrupted"}
+        assert len(restarted.for_project(LIBRARY_PID)) == 3
+    finally:
+        release.set()
+        for job in jobs:
+            m.wait(job, 5)

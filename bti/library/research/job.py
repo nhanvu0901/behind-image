@@ -4,7 +4,7 @@ A run (`store`) is the record the owner and the agents read; the job only carrie
 run is no longer `running` (an earlier pass stopped it), runs its pass and saves the run. A pass that stops the run on purpose
 (`needs_owner`, `not_enough_material`) ends the job quietly; a failure fails the job with its code, after the run says why.
 
-Only one research job runs at a time (the library scope holds one job of a kind). A run left `running` by a job that is gone (the server
+Up to `config/research.json`'s `parallel` jobs (default 3) run at a time. A run left `running` by a job that is gone (the server
 restarted) is shown as `failed` with code `interrupted` and can be started again from the pass it stopped in (`rerun`)."""
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from .client import WebStop
 from .store import ResearchError
 
 KIND = "research"
+# A cancelled or timed-out part can still be unwinding after its job ends.
+_working: dict[str, str] = {}
 EST = {"look": 240, "gate": 300, "pages": 120, "overview": 240, "write": 900, "check": 600}
 RERUN_FROM = ("look", "gate", "pages", "overview", "write", "check")
 FAIL_SENTENCES = {
@@ -31,6 +33,18 @@ def _manager(manager=None):
         return manager
     import bti.longjob as lj
     return lj.manager
+
+
+def _active_job(rid: str, manager) -> dict | None:
+    from bti.longjob import LIBRARY_PID
+    return manager.active(LIBRARY_PID, kind=KIND, meta={"run": rid})
+
+
+def _ensure_idle(rid: str, manager) -> None:
+    job = _active_job(rid, manager)
+    job_id = job["id"] if job else _working.get(rid)
+    if job_id:
+        raise ResearchError("busy", "This run is still working.", 409, job_id=job_id)
 
 
 def _history(run: dict, what: str, **extra) -> None:
@@ -50,18 +64,31 @@ def make_part(name: str, rid: str, env: PS.Env, last: str):
     from bti.longjob import Part, PartError
 
     def run_part(ctx):
-        run = store.load(rid)
-        if run["status"] != "running":
-            return {"skipped": True, "status": run["status"]}
-        if ctx.cancelled():
-            run["status"] = "cancelled"
-            _history(run, "cancelled", **{"pass": name})
+        with store.lock():
+            run = store.load(rid)
+            if run.get("job_id") not in (None, ctx.job_id) or ctx.cancelled():
+                return None
+            _working[rid] = ctx.job_id
+        try:
+            return run_pass(ctx)
+        finally:
+            with store.lock():
+                _working.pop(rid, None)
+
+    def run_pass(ctx):
+        with store.lock():
+            run = store.load(rid)
+            if run["status"] != "running":
+                return {"skipped": True, "status": run["status"]}
+            if ctx.cancelled():
+                run["status"] = "cancelled"
+                _history(run, "cancelled", **{"pass": name})
+                store.save(run)
+                return None
+            run["pass"] = name
+            run["job_id"] = ctx.job_id
+            run["passes"][name] = {"state": "running", "started_at": store.now_iso()}
             store.save(run)
-            return None
-        run["pass"] = name
-        run["job_id"] = ctx.job_id
-        run["passes"][name] = {"state": "running", "started_at": store.now_iso()}
-        store.save(run)
         fail = None
         try:
             PS.RUNNERS[name](run, env, ctx)
@@ -87,14 +114,15 @@ def make_part(name: str, rid: str, env: PS.Env, last: str):
                 state["state"] = "stopped" if run["status"] != "running" else "done"
             run["passes"][name] = state
             run["sources"] = PS._sources(run)
-        if run["status"] == "running" and ctx.cancelled():
-            run["status"] = "cancelled"
-            _history(run, "cancelled", **{"pass": name})
-        if run["status"] == "running" and name == last:
-            run["status"] = "ready"
-            run["pass"] = None
-            _history(run, "ready", words=run.get("words"))
-        store.save(run)
+        with store.lock():
+            if ctx.cancelled() and run["status"] != "cancelled":
+                run["status"], run["error"], run["question"] = "cancelled", None, None
+                _history(run, "cancelled", **{"pass": name})
+            if run["status"] == "running" and name == last:
+                run["status"] = "ready"
+                run["pass"] = None
+                _history(run, "ready", words=run.get("words"))
+            store.save(run)
         if fail:
             raise PartError(fail[0], FAIL_SENTENCES.get(fail[0], fail[1]), detail=fail[1])
         return {"status": run["status"], "pass": name}
@@ -112,19 +140,21 @@ def start(rid: str, *, from_pass: str = "look", env: PS.Env | None = None, manag
     m = _manager(manager)
     parts = [make_part(n, rid, env, names[-1]) for n in names]
     with store.lock():          # a reader (`view`) never sees the run `running` with no job, or with the job of an earlier start
+        _ensure_idle(rid, m)
         run = store.load(rid)
-        before = {k: run.get(k) for k in ("status", "pass", "error", "job_id")}
+        before = store.load(rid)
         run["status"], run["pass"], run["error"], run["job_id"] = "running", from_pass, None, None   # before the job's thread reads it
         _history(run, "started", **{"from": from_pass})
         store.save(run)
         try:
             rec = m.start(kind=KIND, pid=LIBRARY_PID, project_dir=m.library_dir(), parts=parts,
-                          meta={"action": "research", "run": rid, "from": from_pass, "requested_by": run.get("actor")})
+                          meta={"action": "research", "run": rid, "from": from_pass, "requested_by": run.get("actor")},
+                          parallel=env.cfg["parallel"])
         except Busy as e:
-            store.update(rid, lambda r: r.update(before))
-            raise ResearchError("busy", "A web research is already running: wait for it or cancel it.", 409, job_id=e.job_id)
+            store.save(before)
+            raise ResearchError("busy", "All web research slots are busy: wait for a run to finish or cancel one.", 409, job_id=e.job_id)
         except Exception:
-            store.update(rid, lambda r: r.update(before))
+            store.save(before)
             raise
         store.update(rid, lambda r: r.update(job_id=r.get("job_id") or rec["id"]))
     return rec
@@ -134,19 +164,24 @@ def view(run: dict, manager=None) -> dict:
     """The run as it stands: a run marked `running` whose job is no longer active becomes `failed` (`interrupted`)."""
     if run.get("status") != "running":
         return run
-    from bti.longjob import LIBRARY_PID
     with store.lock():
         run = store.load(run["id"])
         if run.get("status") != "running":
             return run
         try:
             m = _manager(manager)
-            job = m.get(run["job_id"]) if run.get("job_id") else m.active(LIBRARY_PID, kind=KIND)
+            job = m.get(run["job_id"]) if run.get("job_id") else None
+            if (job is None or job.get("state") not in ("queued", "waiting", "running")
+                    or (job.get("meta") or {}).get("run") not in (None, run["id"])):
+                job = _active_job(run["id"], m) or job
         except Exception:       # noqa: BLE001
             job = None
         if job is not None and (job.get("meta") or {}).get("run") not in (None, run["id"]):
             job = None
         if job is not None and job.get("state") in ("queued", "waiting", "running"):
+            if run.get("job_id") != job["id"]:
+                run["job_id"] = job["id"]
+                store.save(run)
             parts = job.get("parts") or []
             run["job"] = {"id": job.get("id"), "state": job.get("state"), "progress": job.get("progress"),
                           "note": parts[_part_index(job)].get("note") if parts else None}
@@ -173,15 +208,18 @@ def _part_index(job: dict) -> int:
     return 0
 
 
+@store.lock()
 def rerun(rid: str, from_pass: str, *, note: str | None = None, actor: str | None = None, env: PS.Env | None = None, manager=None) -> dict:
     """Run again from `from_pass` in the same run folder. The counts of calls start again; the dollars add up under the same cap."""
     if from_pass not in RERUN_FROM:
         raise ResearchError("invalid_field", "a run can start again from look, gate, pages, overview, write or check", field="from")
+    _ensure_idle(rid, _manager(manager))
     run = view(store.load(rid), manager)
     if run["status"] == "running":
         raise ResearchError("busy", "This run is still working.", 409, job_id=run.get("job_id"))
     if run["status"] in store.FINAL_STATUSES:
         raise ResearchError("research_final", f"This run is {run['status']}; start a new run instead.", 409)
+    before = store.load(rid)
     order = PS.PASSES
     for name in order[order.index(from_pass):]:
         run["passes"].pop(name, None)
@@ -200,15 +238,12 @@ def rerun(rid: str, from_pass: str, *, note: str | None = None, actor: str | Non
     store.save(run)
     try:
         return start(rid, from_pass=from_pass, env=env, manager=manager)
-    except ResearchError:
-        def back(r):
-            r["status"] = "failed"
-            r["error"] = {"code": "busy", "detail": "Another research was running; start this one again."}
-            return r
-        store.update(rid, back)
+    except Exception:
+        store.save(before)
         raise
 
 
+@store.lock()
 def answer(rid: str, value: str, *, actor: str, env: PS.Env | None = None, manager=None) -> dict:
     """The owner answers the run's question (nudity: `continue` | `stop`). -> the run (and the job when it goes on)."""
     run = store.load(rid)
@@ -217,6 +252,8 @@ def answer(rid: str, value: str, *, actor: str, env: PS.Env | None = None, manag
         raise ResearchError("research_no_question", "This run asks nothing now.", 409)
     if value not in q.get("answers", []):
         raise ResearchError("invalid_field", "answer must be one of " + ", ".join(q.get("answers", [])), field="answer")
+    _ensure_idle(rid, _manager(manager))
+    before = store.load(rid)
     run.setdefault("answers", []).append({"kind": q.get("kind"), "answer": value, "by": actor, "at": store.now_iso()})
     run["question"] = None
     if value == "stop":
@@ -227,13 +264,21 @@ def answer(rid: str, value: str, *, actor: str, env: PS.Env | None = None, manag
     run["status"] = "rerun"
     store.save(run)
     nxt = PS.PASSES[PS.PASSES.index(run.get("pass") or "look") + 1]
-    return {"run": run, "job": start(rid, from_pass=nxt, env=env, manager=manager)}
+    try:
+        return {"run": run, "job": start(rid, from_pass=nxt, env=env, manager=manager)}
+    except Exception:
+        store.save(before)
+        raise
 
 
+@store.lock()
 def cancel(rid: str, manager=None) -> dict:
     run = store.load(rid)
-    if run["status"] == "running" and run.get("job_id"):
-        _manager(manager).cancel(run["job_id"])
+    if run["status"] == "running":
+        m = _manager(manager)
+        job = _active_job(rid, m)
+        if job:
+            m.cancel(job["id"])
 
     def mark(r):
         if r["status"] in ("running", "needs_owner", "rerun"):
