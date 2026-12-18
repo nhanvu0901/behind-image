@@ -64,18 +64,32 @@ def pose(key):
 def test_thing_and_other_region_fit_between_heads(pointed):
     shots, notes = run(scene(pointed=pointed))
     keys = shots["detail"]["params"]["camera"]
-    frame = frame_rect(pose(keys[-1]))
-    assert all(pose(key) == pose(keys[-1]) for key in keys)
+    assert keys[0]["zoom"] == pytest.approx(1.66, abs=.02)
     if pointed:
-        assert any(n.get("region") == "THING" and n.get("reason") == "fills" for n in notes)
-    assert frame[0] >= 1528 - 1e-6 and frame[2] <= 2686 + 1e-6
-    assert keys[-1]["zoom"] == pytest.approx(1.66, abs=.02)
-    for name in ("THING", "OTHER"):
-        assert visible_share(BOXES[name], frame) == pytest.approx(1)
-    for name in ("HEAD_A", "HEAD_B"):
-        assert visible_share(BOXES[name], frame) == pytest.approx(0)
+        from bti.engine.viewchecks import camera_at
+
+        spotlight = next(o for o in shots["detail"]["overlays"] if o["technique"] == "X-HI-01" and o["params"]["at"] == "THING")
+        assert spotlight["params"]["shape"] == "rect"
+        start = spotlight["start"]["t"]
+        stop = start + spotlight["dur"]
+        camera = [(8 + k["at"]["rel"] * 8, *pose(k), k["ease"]) for k in keys]
+        peak = max(camera_at(camera, start)[2], camera_at(camera, stop)[2],
+                   *(k[3] for k in camera if start < k[0] < stop))
+        assert 2 * spotlight["params"]["ry"] * peak <= .30 * 1080 + 1e-6
+    for key in keys:
+        frame = frame_rect(pose(key))
+        assert frame[0] >= 1528 - 1e-6 and frame[2] <= 2686 + 1e-6
+        for name in ("THING", "OTHER"):
+            assert visible_share(BOXES[name], frame) == pytest.approx(1)
+        for name in ("HEAD_A", "HEAD_B"):
+            assert visible_share(BOXES[name], frame) == pytest.approx(0)
     if "held" in shots:
-        assert all(pose(k) == pose(keys[-1]) for k in shots["held"]["params"]["camera"])
+        held_keys = shots["held"]["params"]["camera"]
+        assert pose(held_keys[0]) == pose(keys[-1])
+        for key in held_keys:
+            frame = frame_rect(pose(key))
+            assert all(visible_share(BOXES[name], frame) == pytest.approx(1) for name in ("THING", "OTHER"))
+            assert all(visible_share(BOXES[name], frame) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
     else:
         assert any(n["moment"] == "held" and "joined into detail" in n["what"] for n in notes)
     assert any(n["rule"] == "C3" and "planned view is shown in part" in n["what"] for n in notes)
@@ -86,7 +100,7 @@ def test_person_or_already_fitting_view_keeps_original_camera(person, fit, monke
     data = scene(person=person, fit=fit)
     shots, notes = run(deepcopy(data))
     from bti.compose import detail
-    monkeypatch.setattr(detail, "reframe_thing", lambda *args: None)
+    monkeypatch.setattr(detail, "reframe_thing", lambda *args, **kwargs: None)
     previous, _ = run(deepcopy(data))
     assert shots["detail"]["params"]["camera"] == previous["detail"]["params"]["camera"]
     assert not any("planned view is shown in part" in n["what"] for n in notes)
@@ -108,3 +122,67 @@ def test_separate_planned_hold_starts_at_previous_push_end(long_hold):
         assert pose(hold_keys[-1]) != pose(hold_keys[0])
     else:
         assert all(pose(k) == pose(hold_keys[0]) for k in hold_keys)
+
+
+def test_head_free_search_prefers_centre_clear_of_outer_tenth():
+    from bti.compose.detail import centre_at_edge, reframe_thing
+
+    boxes = {**BOXES, "VIEW": (1411, 0, 2507, 1068), "THING": (1610, 260, 1650, 430)}
+    asset = dict(width=3840, height=5253, heads=["HEAD_A", "HEAD_B"],
+                 regions={n: region(b) for n, b in boxes.items()})
+    old = (2324.5, 448, 1920 / 1593)
+    new = reframe_thing(old, asset, (0, 0, 3840, 5253), boxes["VIEW"], boxes["THING"])
+    assert new is not None
+    assert not centre_at_edge(boxes["THING"], new)
+    crop = frame_rect(new)
+    assert visible_share(boxes["THING"], crop) == pytest.approx(1)
+    assert all(visible_share(boxes[name], crop) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
+
+
+@pytest.mark.parametrize("reading", [False, True])
+def test_single_label_or_reading_can_reframe_a_corner_thing(reading):
+    from bti.compose.detail import labels_fit, centre_at_edge
+
+    data = scene()
+    detail = data[0]["moments"][1]
+    box = (1660, 1308, 1752, 1750)
+    data[2]["assets"]["painting"]["regions"]["THING"] = region(box)
+    detail["say"] = [{"read": {"region": "THING", "word": 5, "text": "A line"}}] if reading else [
+        {"labels": [{"region": "THING", "word": 5, "text": "Part"}]}]
+    shots, notes = run(data)
+    shot = shots["detail"]
+    for key in shot["params"]["camera"]:
+        camera = pose(key)
+        assert not centre_at_edge(box, camera)
+        if not reading:
+            assert labels_fit([box], camera, (0, 0, 3840, 5253))
+        assert all(visible_share(BOXES[name], frame_rect(camera)) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
+    assert any(o["technique"] == ("DOC-01" if reading else "KEY-01") for o in shot["overlays"])
+    keys = shot["params"]["camera"]
+    assert pose(keys[0]) != pose(keys[-1])
+    if "held" in shots:
+        assert pose(shots["held"]["params"]["camera"][0]) == pose(keys[-1])
+
+
+def test_label_set_keeps_margin_on_every_part():
+    from bti.compose.detail import labels_fit
+
+    data = scene()
+    detail = data[0]["moments"][1]
+    detail["say"] = [{"labels": [{"region": "THING", "word": 5, "text": "Part one"},
+                                {"region": "OTHER", "word": 6, "text": "Part two"}]}]
+    shots, _ = run(data)
+    shot = shots["detail"]
+    for key in shot["params"]["camera"]:
+        assert labels_fit([BOXES["THING"], BOXES["OTHER"]], pose(key), (0, 0, 3840, 5253))
+    assert sum(len(o["params"]["labels"]) for o in shot["overlays"] if o["technique"] == "KEY-01") == 2
+
+
+def test_label_margin_exempts_only_the_painted_edge():
+    from bti.compose.detail import labels_fit
+
+    painting = (0, 0, 3840, 5253)
+    camera = (960, 540, 1)
+    assert labels_fit([(0, 100, 100, 200)], camera, painting)
+    assert not labels_fit([(0, 10, 100, 200)], camera, painting)
+    assert not labels_fit([(0, 100, 100, 200), (20, 300, 70, 350)], camera, painting)

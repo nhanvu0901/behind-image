@@ -2403,11 +2403,10 @@ def visible_mark_box(box, min_share, frame=(0, 0, L.CANVAS_W, L.CANVAS_H)):
 
 
 def mark_band(box, config, *, pointer_word=False):
-    """Classify screen-space size. C6 also has an early camera-only cutoff at the spoken word."""
+    """Classify by target area for fills and longest side for a ring at any sampled pose."""
     width, height = box[2] - box[0], box[3] - box[1]
     size = max(width, height) / L.CANVAS_H
-    fills = (size >= config["pointer_fills"] if pointer_word
-             else width >= L.CANVAS_W or height >= L.CANVAS_H)
+    fills = width * height >= (L.CANVAS_H * config["pointer_fills"]) ** 2
     if fills:
         return "fills"
     return "small" if size <= config["pointer_ring"] else "large"

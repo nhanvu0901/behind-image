@@ -31,7 +31,7 @@ def small_region(box, painting, fraction):
     return bool(box and 0 < _area(box) < _area(painting) * fraction)
 
 
-def reframe_region(pose, asset, painting, focus, devices, required_heads, *, device_score=None):
+def reframe_region(pose, asset, painting, focus, devices, required_heads, *, device_score=None, labels=()):
     """Score translations and zooms of the requested view within the visibility constraints."""
     heads = list(annotated_heads(asset).values())
     width = asset.get("width") or painting[2]
@@ -44,6 +44,10 @@ def reframe_region(pose, asset, painting, focus, devices, required_heads, *, dev
         union = (min(b[0] for b in required), min(b[1] for b in required),
                  max(b[2] for b in required), max(b[3] for b in required))
         max_zoom = min(max_zoom, region_fit(union))
+    if labels:
+        max_zoom = min(max_zoom, label_zoom_limit(labels, painting))
+        if max_zoom < whole_zoom:
+            return None
     max_zoom = max(whole_zoom, max_zoom)
 
     # Include the requested and limiting zooms and sample the space between.
@@ -76,9 +80,14 @@ def reframe_region(pose, asset, painting, focus, devices, required_heads, *, dev
         for left, top, right, bottom in heads:
             xs.update((left - hw - .05, right + hw + .05))
             ys.update((top - hh - .05, bottom + hh + .05))
+        if labels:
+            for axis, half, choices in ((0, hw, xs), (1, hh, ys)):
+                lo, hi = label_center_bounds(labels, painting, axis, half)
+                choices.update((lo, hi))
         candidates = {strict_inside_or_matte(x, y, z, painting) for x in xs for y in ys}
         for candidate in candidates:
-            if (any(not box_inside_frame(box, *candidate, tol=0)[0] for box in devices)
+            if (not labels_fit(labels, candidate, painting)
+                    or any(not box_inside_frame(box, *candidate, tol=0)[0] for box in devices)
                     or any(not box_inside_frame(box, *candidate, tol=1)[0] for box in required_heads)
                     or any(not region_view_fits(box, candidate, share) for box, share in focus)
                     or any(head_cut(box, candidate, sliver=0) for box in heads)):
@@ -109,9 +118,47 @@ def _contains(outer, inner):
             and outer[1] <= inner[1] < inner[3] <= outer[3])
 
 
+def label_edges(labels, painting, axis):
+    """Labelled edges and their required shares of frame margin."""
+    lows = [(box[axis], 0 if box[axis] <= painting[axis] else .05) for box in labels]
+    highs = [(box[axis+2], 0 if box[axis+2] >= painting[axis+2] else .05) for box in labels]
+    return lows, highs
+
+
+def label_zoom_limit(labels, painting):
+    limits = []
+    for axis, span in enumerate((W, H)):
+        lows, highs = label_edges(labels, painting, axis)
+        limits.extend(span * (1 - low[1] - high[1]) / (high[0] - low[0])
+                      for low in lows for high in highs if high[0] > low[0])
+    return min(limits, default=float("inf"))
+
+
+def label_center_bounds(labels, painting, axis, half):
+    lows, highs = label_edges(labels, painting, axis)
+    return (max(edge - half * (1 - 2 * share) for edge, share in highs),
+            min(edge + half * (1 - 2 * share) for edge, share in lows))
+
+
+def labels_fit(labels, pose, painting):
+    frame = frame_rect(pose)
+    return all(
+        frame[axis] + (0 if box[axis] <= painting[axis] else .05) * (frame[axis+2] - frame[axis]) <= box[axis] + 1e-6
+        and frame[axis+2] - (0 if box[axis+2] >= painting[axis+2] else .05) * (frame[axis+2] - frame[axis]) >= box[axis+2] - 1e-6
+        for box in labels for axis in (0, 1)
+    )
+
+
+def centre_at_edge(subject, pose):
+    return any(abs((subject[axis] + subject[axis+2]) / 2 - pose[axis]) * pose[2] / span >= .4
+               for axis, span in enumerate((W, H)))
+
+
 def subject_thing(moment, view, regions, cast):
-    """The single pointed thing, or the smallest own thing region in the view."""
-    points = {p["region"] for intent in moment.get("say", []) for p in intent.get("point", [])}
+    """The single marked thing, or the smallest own thing region in the view."""
+    points = {p["region"] for intent in moment.get("say", [])
+              for p in [*intent.get("point", []), *intent.get("labels", []),
+                        *([intent["read"]] if "read" in intent else [])]}
     if points:
         if len(points) != 1:
             return None
@@ -132,7 +179,7 @@ def subject_thing(moment, view, regions, cast):
     return min(choices)[1] if choices else None
 
 
-def reframe_thing(pose, asset, painting, view, subject):
+def reframe_thing(pose, asset, painting, view, subject, *, labels=()):
     """Find a painted, head-free crop keeping the thing and as much context as possible."""
     heads = list(annotated_heads(asset).values())
     sx, sy = (subject[0] + subject[2]) / 2, (subject[1] + subject[3]) / 2
@@ -142,8 +189,8 @@ def reframe_thing(pose, asset, painting, view, subject):
         return ((x - sx) * z / W)**2 + ((y - sy) * z / H)**2
 
     has_head = any(box_inside_frame(head, *pose, tol=1)[0] for head in heads)
-    at_edge = abs(sx - pose[0]) * pose[2] / W >= .4 or abs(sy - pose[1]) * pose[2] / H >= .4
-    if not has_head and not at_edge:
+    at_edge = centre_at_edge(subject, pose)
+    if not has_head and not at_edge and labels_fit(labels, pose, painting):
         return None
 
     # Every head-free frame lies on at least one side of each head. Keep
@@ -163,7 +210,8 @@ def reframe_thing(pose, asset, painting, view, subject):
                   if not any(other != space and _contains(other, space) for other in next_spaces)}
     others = {box for reg in asset.get("regions", {}).values()
               if (box := region_point_box(reg)) and box not in (view, subject) and _contains(view, box)}
-    max_zoom = min(sharp_limit(asset["width"], asset["height"]), region_fit(subject))
+    max_zoom = min(sharp_limit(asset["width"], asset["height"]), region_fit(subject),
+                   label_zoom_limit(labels, painting))
     best = None
     for space in spaces:
         min_zoom = max(W / (space[2] - space[0]), H / (space[3] - space[1]))
@@ -176,6 +224,18 @@ def reframe_thing(pose, asset, painting, view, subject):
         edges = [sorted({edge for box in boxes for edge in (box[axis], box[axis+2])
                          if space[axis] <= edge <= space[axis+2]}) for axis in (0, 1)]
         zooms = {min_zoom, max_zoom}
+        # The centre crossing the tenth of the frame is another critical
+        # alignment, independently of the edges of the annotated boxes.
+        for axis, span, center in ((0, W, sx), (1, H, sy)):
+            for edge in edges[axis]:
+                gap = abs(center - edge)
+                if gap:
+                    for share in (.1, .9):
+                        z = span * share / gap
+                        if min_zoom <= z <= max_zoom:
+                            zooms.add(z)
+                            zooms.add(min(max_zoom, z * (1 + 1e-7)))
+                            zooms.add(max(min_zoom, z * (1 - 1e-7)))
         for axis, span in enumerate((W, H)):
             zooms.update(z for a, b in combinations(edges[axis], 2)
                          if min_zoom <= (z := span / (b - a)) <= max_zoom)
@@ -186,7 +246,13 @@ def reframe_thing(pose, asset, painting, view, subject):
                 hi = min(space[axis+2] - half, subject[axis] + half)
                 if lo > hi + 1e-6:
                     break
+                if labels:
+                    label_lo, label_hi = label_center_bounds(labels, painting, axis, half)
+                    lo, hi = max(lo, label_lo), min(hi, label_hi)
+                    if lo > hi + 1e-6:
+                        break
                 choices = {lo, hi, min(max(center, lo), hi)}
+                choices.update(c for c in (center - .799999 * half, center + .799999 * half) if lo <= c <= hi)
                 choices.update(value for edge in edges[axis] for value in (edge - half, edge + half)
                                if lo <= value <= hi)
                 centers.append(choices)
@@ -195,12 +261,14 @@ def reframe_thing(pose, asset, painting, view, subject):
             for x in centers[0]:
                 for y in centers[1]:
                     candidate = (x, y, z)
+                    if not labels_fit(labels, candidate, painting):
+                        continue
                     crop = frame_rect(candidate)
                     sliced = sum(1e-6 < visible_share(box, crop) < 1 - 1e-6 for box in local_regions)
-                    score = (-sliced, round(visible_area(view, crop), 6), -distance(candidate), candidate)
+                    score = (not centre_at_edge(subject, candidate), -sliced, round(visible_area(view, crop), 6), -distance(candidate), candidate)
                     if best is None or score > best:
                         best = score
-    if best and (has_head or distance(best[-1]) < distance(pose)):
+    if best and (has_head or best[0] or not labels_fit(labels, pose, painting) or distance(best[-1]) < distance(pose)):
         return best[-1]
     return None
 

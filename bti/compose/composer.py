@@ -126,6 +126,20 @@ def _box_visible_during(box, camera, start, end, min_share):
     return True
 
 
+def _labels_fit_segment(boxes, a, b, painting):
+    for axis, span in enumerate((W, H)):
+        lows, highs = detail.label_edges(boxes, painting, axis)
+        for edge, margin in lows:
+            low, _ = _screen_y_extrema(edge, a[axis], a[2], b[axis], b[2], midpoint=span / 2)
+            if low < margin * span - 1e-6:
+                return False
+        for edge, margin in highs:
+            _, high = _screen_y_extrema(edge, a[axis], a[2], b[axis], b[2], midpoint=span / 2)
+            if high > (1 - margin) * span + 1e-6:
+                return False
+    return True
+
+
 def _mark_view_candidates(boxes, pose, painting, whole_zoom):
     """Try the closest held crop that fits the union, then wider crops for text."""
     left, top = (min(b[0] for b in boxes), min(b[1] for b in boxes))
@@ -1181,9 +1195,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             for name in point_names:
                 box = region_point_box(regions[name])
                 if box and not (close_push and name == region) and not _mark_is_person(name, cast.values(), regions):
-                    side = max(box[2] - box[0], box[3] - box[1])
-                    if side > 0:
-                        limit = H * config["pointer_fills"] / side
+                    area = (box[2] - box[0]) * (box[3] - box[1])
+                    if area > 0:
+                        limit = H * config["pointer_fills"] / math.sqrt(area)
                         # The ladder treats equality as filling. Stay below it after key rounding.
                         point_zoom_limits[name] = (math.ceil(limit * 1e5) - 1) / 1e5
             show_regions = list(dict.fromkeys(
@@ -1681,7 +1695,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         cx, cy, zoom = alternative
                         yield {"cx": cx, "cy": cy, "zoom": zoom, "at": {"rel": 0.0}, "ease": "linear"}
 
-            def _held_drift(pose_key, boxes, seconds):
+            def _held_drift(pose_key, boxes, seconds, extra_accept=lambda pose: True):
                 """The held frame drifts as any held view does, keeping the pointer regions and number room."""
                 number_boxes = [box for name in number_names if (box := region_point_box(regions.get(name)))]
 
@@ -1691,7 +1705,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     return x0 - 1e-6 <= pose[0] - hw and pose[0] + hw <= x1 + 1e-6 and y0 - 1e-6 <= pose[1] - hh and pose[1] + hh <= y1 + 1e-6
 
                 def accept(view, pose):
-                    return ((on_painting(pose) or not on_painting(view))
+                    return (extra_accept(pose) and (on_painting(pose) or not on_painting(view))
                             and all(box_inside_frame(box, *pose, tol=0)[0] for box in boxes)
                             and not any(head_cut(box, pose) for box in shot_heads)
                             and all(_number_has_room_outside(box, pose) for box in number_boxes
@@ -1754,31 +1768,31 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 too_wide = region_only and near_whole(painted_frame(desired, pbox_edge), pbox_edge)
                 repaired = False
                 unsafe = not head_safe(camera)
+                readings = [intent["read"]["region"] for item in all_members for intent in item["say"] if "read" in intent]
+                devices = list(region_bounds(asset, [*point_names, *label_names, *number_names, *readings], pbox_edge).values())
+                numbers = [box for name in number_names if (box := region_point_box(regions.get(name)))]
+                points = list(dict.fromkeys(box for box, _, _, _ in point_windows))
+                min_number_size = float(config.get("label_part_min_size", 0.06))
+
+                def device_score(pose):
+                    drawable = sum(classify(box, pose, False, config)[0] in ("ring", "dim")
+                                   for box in points)
+                    outside = 0
+                    for box in numbers:
+                        inside, size, *_ = _number_room(box, pose)
+                        drawable += size >= min_number_size - 1e-6 and (
+                            inside or bool(_number_fills_view(box, pose, config)))
+                        outside += _number_has_room_outside(box, pose)
+                    return drawable, outside
+
+                def devices_fit_path(keys, settled):
+                    return (
+                        (not (points or numbers) or all(device_score(k[1:4]) >= device_score(settled) for k in keys))
+                        and all(_box_visible_during(b, keys, lo, hi, 1) for b, _, lo, hi in point_windows)
+                        and all(_box_visible_during(b, keys, start, end, 1) for b in numbers)
+                    )
+
                 if clipped or (asset.get("heads") is not None and too_wide) or unsafe:
-                    readings = [intent["read"]["region"] for item in all_members for intent in item["say"] if "read" in intent]
-                    devices = list(region_bounds(asset, [*point_names, *label_names, *number_names, *readings], pbox_edge).values())
-                    numbers = [box for name in number_names if (box := region_point_box(regions.get(name)))]
-                    points = list(dict.fromkeys(box for box, _, _, _ in point_windows))
-                    min_number_size = float(config.get("label_part_min_size", 0.06))
-
-                    def device_score(pose):
-                        drawable = sum(classify(box, pose, False, config)[0] in ("ring", "dim")
-                                       for box in points)
-                        outside = 0
-                        for box in numbers:
-                            inside, size, *_ = _number_room(box, pose)
-                            drawable += size >= min_number_size - 1e-6 and (
-                                inside or bool(_number_fills_view(box, pose, config)))
-                            outside += _number_has_room_outside(box, pose)
-                        return drawable, outside
-
-                    def devices_fit_path(keys, settled):
-                        return (
-                            (not (points or numbers) or all(device_score(k[1:4]) >= device_score(settled) for k in keys))
-                            and all(_box_visible_during(b, keys, lo, hi, 1) for b, _, lo, hi in point_windows)
-                            and all(_box_visible_during(b, keys, start, end, 1) for b in numbers)
-                        )
-
                     score_devices = device_score if points or numbers else None
                     pose = detail.reframe_region(desired, asset, pbox_edge, focus, devices, required_heads,
                                                  device_score=score_devices)
@@ -1798,19 +1812,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 # when a nearby head dominates the settled frame.
                 view = pbox_edge if show.get("whole") else region_point_box(regions.get(region))
                 thing = None
-                if (view and not required_heads and not label_names and not number_names
-                        and not any("read" in intent for item in all_members for intent in item["say"])
+                label_boxes = list(region_bounds(asset, label_names, pbox_edge).values())
+                if (view and not required_heads and len(label_names) <= 1 and not number_names
                         and all(item["show"] == show and item["w0"] >= first_sentence_end
                                 and item["line"] not in cold_line_ids | closing_line_ids | outro_line_ids
                                 and not item.get("_detail_context") for item in all_members)
                         and start >= label_end):
                     subjects = {detail.subject_thing(item, view, regions, cast) for item in all_members}
+                    if (label_names or readings) and any(subjects):
+                        subjects.discard(None)
                     if len(subjects) == 1:
                         thing = next(iter(subjects))
                 if thing and thing not in annotated_heads(asset):
                     box = region_point_box(regions[thing])
                     locator = (moment.get("_locator") == thing and all(item.get("_locator") == thing for item in all_members)
-                               and end - start >= bundle.spec(detail.MAGNIFIER)["timing"]["min_s"] - 1e-6
+                               and end - start >= (reading_minimum if readings else bundle.spec(detail.MAGNIFIER)["timing"]["min_s"]) - 1e-6
                                and any(all(detail.wide_for_detail(box, k[1:4]) for k in resolve_camera(keys))
                                        for keys in (camera, camera_before_clearance)))
                     if not locator:
@@ -1818,7 +1834,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         settled = resolve_camera(camera)[-1][1:4]
                         pose = (previous_thing_view[1] if previous_thing_view and previous_thing_view[0] == signature
                                 and i and "_segment_end" not in entries[i - 1]
-                                else detail.reframe_thing(settled, asset, pbox_edge, view, box))
+                                and detail.labels_fit(label_boxes, previous_thing_view[1], pbox_edge)
+                                else detail.reframe_thing(settled, asset, pbox_edge, view, box, labels=label_boxes))
                         if pose:
                             camera = [camera_key(pose)]
                             prior_thing_view = (signature, pose)
@@ -1826,6 +1843,33 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             chosen_region = thing
                             notes.append({"moment": moment["id"], "rule": "C3",
                                           "what": "framed the thing in a head-free view; the planned view is shown in part"})
+                # The labelled parts need room on every side, including when
+                # their union was already used to fit the original view.
+                def labels_fit_path(keys):
+                    poses = [k[1:4] for k in resolve_camera(keys)]
+                    return (all(detail.labels_fit(label_boxes, p, pbox_edge) for p in poses)
+                            and all(_labels_fit_segment(label_boxes, a, b, pbox_edge) for a, b in zip(poses, poses[1:])))
+
+                if label_boxes and not labels_fit_path(camera):
+                    settled = resolve_camera(camera)[-1][1:4]
+                    devices = list(region_bounds(asset, [*point_names, *number_names, *readings], pbox_edge).values())
+                    pose = detail.reframe_region(settled, asset, pbox_edge, focus, devices, required_heads,
+                                                 labels=label_boxes)
+                    if pose is None:
+                        pose = detail.reframe_region(settled, asset, pbox_edge, [(b, 1) for b in label_boxes],
+                                                     devices, required_heads, labels=label_boxes)
+                    if pose:
+                        camera = [camera_key(pose)]
+                        repaired = True
+                        prior_thing_view = None
+                        if not fits_focus(pose):
+                            slots["image"].pop("region", None)
+                            chosen_region = None
+                        notes.append({"moment": moment["id"], "rule": "C3",
+                                      "what": "framed labelled parts with a five percent margin"})
+                    else:
+                        notes.append({"moment": moment["id"], "rule": "C3",
+                                      "what": "could not fit all labelled margins with intact heads"})
                 # C1 may leave two shots on the same planned view (for
                 # example when only one has a locator intent). A hold begins
                 # at the previous shot's actual end, not at a new push's start.
@@ -1834,6 +1878,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         and entries[i - 1]["show"] == show
                         and original_shows[max(members(entries[i - 1]), key=lambda item: item["w0"])["id"]]
                         == original_shows[moment["id"]]
+                        and detail.labels_fit(label_boxes, prev, pbox_edge)
+                        and all(box_inside_frame(head, *prev, tol=0)[0] for head in required_heads)
                         and (prior_thing_view is None or previous_thing_view == prior_thing_view)):
                     camera = [camera_key(prev)]
                     repaired = False
@@ -1846,7 +1892,41 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                   "what": "continued the preceding view from its last pose"})
                 poses = resolve_camera(camera)
                 held_seconds = end - start
-                if prior_thing_view is None and all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
+                if prior_thing_view is not None and held_seconds >= detail.CLOSE_HOLD_S:
+                    subject = region_point_box(regions[prior_thing_view[0][1]])
+                    origin = resolve_camera(camera)[0][1:4]
+                    # A drift must preserve the annotated parts the search
+                    # managed to keep whole in its selected crop.
+                    protected = [subject]
+                    protected.extend(b for r in regions.values() if (b := region_point_box(r))
+                                     and b != subject and view and box_inside_box(b, view)
+                                     and box_inside_frame(b, *origin, tol=0)[0])
+
+                    def keeps_thing(pose):
+                        # Screen extrema bound the whole interpolated drift,
+                        # including the slight bow caused by logarithmic zoom.
+                        def extent(edge, axis):
+                            return _screen_y_extrema(edge, origin[axis], origin[2], pose[axis], pose[2],
+                                                     midpoint=(W, H)[axis] / 2)
+
+                        for axis, span in enumerate((W, H)):
+                            middle = (subject[axis] + subject[axis+2]) / 2
+                            low, high = extent(middle, axis)
+                            start_centre = span / 2 + (middle - origin[axis]) * origin[2]
+                            if .1 * span < start_centre < .9 * span and (low <= .1 * span or high >= .9 * span):
+                                return False
+                            if any(extent(b[axis], axis)[0] < -1e-6 or extent(b[axis+2], axis)[1] > span + 1e-6
+                                   for b in protected):
+                                return False
+                            if extent(pbox_edge[axis], axis)[1] > 1e-6 or extent(pbox_edge[axis+2], axis)[0] < span - 1e-6:
+                                return False
+                        return _labels_fit_segment(label_boxes, origin, pose, pbox_edge) and all(any(extent(head[axis+2], axis)[1] <= 1e-6
+                                       or extent(head[axis], axis)[0] >= span - 1e-6
+                                       for axis, span in enumerate((W, H))) for head in known_heads)
+                    camera = _held_drift(camera[0], protected, held_seconds, keeps_thing)
+                    last = camera[-1]
+                    prior_thing_view = (prior_thing_view[0], (last["cx"], last["cy"], last["zoom"]))
+                elif prior_thing_view is None and all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
                     held = poses[-1][1:4]
                     if repaired and held_seconds >= detail.CLOSE_HOLD_S:
                         # Start just wider when the settled crop is already at its fit.
@@ -1865,6 +1945,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                 if (wider != held and not fixed and head_safe(clean)
                                         and not any(head_cut(box, wider, sliver=0) for box in known_heads)
                                         and fits_focus(wider)
+                                        and labels_fit_path(clean)
                                         and (near_whole(painted_frame(held, pbox_edge), pbox_edge)
                                              or not near_whole(painted_frame(wider, pbox_edge), pbox_edge))
                                         and devices_fit_path(resolve_camera(clean), held)):
@@ -1878,8 +1959,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
                                  if (box := region_point_box(regions.get(name))) and box_inside_frame(box, *held, tol=0)[0]]
                         boxes.extend(box for box in protected.values() if box_inside_frame(box, *held, tol=0)[0])
-                        candidate = _held_drift(camera[0], boxes, held_seconds)
-                        if all(k["zoom"] <= cap for k in candidate) and head_safe(candidate):
+                        candidate = _held_drift(camera[0], boxes, held_seconds,
+                                                lambda pose: detail.labels_fit(label_boxes, pose, pbox_edge))
+                        if all(k["zoom"] <= cap for k in candidate) and head_safe(candidate) and labels_fit_path(candidate):
                             camera = candidate
                 params["camera"] = camera
             last = params["camera"][-1]
@@ -2398,13 +2480,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 while labels:
                     edge_labels.clear()
                     missing, outside, far_labels = label_layout(cam_for_key, try_inside=False)
-                    if missing and not continues_view and not (close_pose and moment["line"] in closing_line_ids):
+                    if missing and not continues_view and prior_thing_view is None and not (close_pose and moment["line"] in closing_line_ids):
                         boxes = [region_point_box(main_regs_lbl[row["ref"]]) for row in labels]
                         boxes.extend(box for box, _, _, _ in point_windows)
                         chosen = None
                         for candidate in held_mark_views([box for box in boxes if box], cam_for_key):
                             pose = (candidate["cx"], candidate["cy"], candidate["zoom"])
-                            if (cuts_in_pose(pose, asset, head_regions, pbox_edge, required=required_heads)
+                            if (not detail.labels_fit(label_boxes, pose, pbox_edge)
+                                    or cuts_in_pose(pose, asset, head_regions, pbox_edge, required=required_heads)
                                     or (asset.get("heads") is not None and not fits_focus(pose))):
                                 continue
                             remaining, offscreen, far = label_layout([candidate], try_inside=False)
@@ -2717,7 +2800,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 max_ry = H / 2 * mark_height_cap / peak_zoom
                 ring_too_large = p["form"] == "ring" and p["radius"] > max_ry
                 spotlight_fills_frame = p["form"] == "dim" and mark_band(
-                    (0, 0, 2 * p["dim_rx"] * peak_zoom, 2 * p["dim_ry"] * peak_zoom), config) == "fills"
+                    (0, 0, (p["box"][2] - p["box"][0]) * peak_zoom,
+                     (p["box"][3] - p["box"][1]) * peak_zoom), config) == "fills"
                 if ring_too_large or spotlight_fills_frame:
                     notes.append({"moment": p["moment_id"], "rule": "C6", "what": "point " + p["region"] + " omitted: fills",
                                   "region": p["region"], "reason": "fills"})
