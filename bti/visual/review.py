@@ -867,8 +867,16 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
                 if intent.get('read', {}).get('region'):
                     names.append(intent['read']['region'])
             facts = measure_frame(storyboard, timing, main, regions, names, t, spans=spans)
-            facts['regions'] = [{'region': name, **measure_frame(storyboard, timing, main, regions, [name], t, spans=spans)}
-                                for name in dict.fromkeys(names)]
+            facts['regions'] = []
+            for name in dict.fromkeys(names):
+                region = measure_frame(storyboard, timing, main, regions, [name], t, spans=spans, include_position=True)
+                x, y = region['centre_x'], region['centre_y']
+                position = None
+                if x is not None and y is not None:
+                    position = f'centre {x:.0%} across, {y:.0%} down'
+                    if region['at_edge']:
+                        position += '; at the edge'
+                facts['regions'].append({'region': name, **region, 'position': position})
             shot_frames.append({'number': frame_no, 'moment': m_id, 'time': t, 'screen': facts,
                                 'words': f_words, 'thing': thing})
         covered_ids = [m['id'] for m in covered] or ([shot['moment']] if shot.get('moment') else [])
