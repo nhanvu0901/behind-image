@@ -29,7 +29,7 @@ from bti import identity as ID
 from bti.draft import retime as RT
 from bti.engine import registry as R
 
-from bti.identity import titles as T
+from bti.identity import titles as T, end_screen
 
 from .common import ApiError, compute_rev, read_json, strip_derived
 from .engine_adapter import ENGINE_LOCK
@@ -69,13 +69,16 @@ def make_router(root: Path, *, pdir: Callable, project: Callable, saved_storyboa
         cfg = ID.read(style)
         if cfg is None:
             return {"style": None, "default": None, "options": [], "video_title": ID.video_title_of(sb)}
-        return {"style": ID.chosen_style(sb, style), "default": cfg.default_style, "options": cfg.options(), "video_title": ID.video_title_of(sb)}
+        return {"style": ID.chosen_style(sb, style), "default": cfg.default_style, "options": cfg.options(), "video_title": ID.video_title_of(sb),
+                **({"end_screen": end_screen.settings(sb["end_screen"])} if "end_screen" in sb else {})}
 
     @router.put("")
     def put_identity(pid: str, body: dict = Body(...)):
         want = body.get("style") if isinstance(body, dict) else None
         base = body.get("base_rev") if isinstance(body, dict) else None
         has_title = isinstance(body, dict) and "video_title" in body
+        has_screen = "end_screen" in body
+        only_screen = has_screen and want is None and not has_title
         title = None
         if has_title:
             raw = body["video_title"]
@@ -86,7 +89,7 @@ def make_router(root: Path, *, pdir: Callable, project: Callable, saved_storyboa
                 raise ApiError(422, "video_title is %d characters; one line of at most %d is allowed" % (len(title), T.VIDEO_TITLE_MAX), code="video_title_too_long", field="video_title")
         if want is not None and (not isinstance(want, str) or not want):
             raise ApiError(422, "style (string) is required", code="identity_style_required")
-        if want is None and not has_title:
+        if want is None and not has_title and not has_screen:
             raise ApiError(422, "style (string) is required", code="identity_style_required")
         if not isinstance(base, str) or not base:
             raise ApiError(422, "base_rev (string) is required", code="invalid_request", field="base_rev")
@@ -122,7 +125,30 @@ def make_router(root: Path, *, pdir: Callable, project: Callable, saved_storyboa
                 bundle = None
             try:
                 source = ID.with_video_title(saved, title) if has_title else saved
-                new, report = ID.apply_identity(source, want, style, timing, meta, defaults=bundle.param_defaults if bundle else None, project_dir=d)
+                if has_screen:
+                    if "end_screen" not in saved or not isinstance(body["end_screen"], dict):
+                        raise ApiError(422, "end_screen needs a composed outro and an object of settings", code="invalid_request")
+                    try:
+                        screen_config = end_screen.settings({**saved["end_screen"], **body["end_screen"]})
+                    except ValueError as exc:
+                        raise ApiError(422, str(exc), code="invalid_request") from exc
+                    source = copy.deepcopy(end_screen.without_shot(source))
+                    source["end_screen"] = screen_config
+                    from bti.engine.timing import Timing
+                    tm = Timing(timing)
+                    if screen_config["enabled"] != end_screen.is_enabled(saved):
+                        source["end"] = {"t": end_screen.narration_end(tm) if screen_config["enabled"] else tm.duration}
+                if only_screen:
+                    new, report = source, {"changed": [], "skipped": []}
+                else:
+                    new, report = ID.apply_identity(source, want, style, timing, meta, defaults=bundle.param_defaults if bundle else None, project_dir=d)
+                if has_screen:
+                    end_screen.append(new, bundle, tm)
+                    if screen_config["enabled"] and end_screen.shot_of(new) is None:
+                        raise ApiError(422, "end_screen needs a closing image with a camera", code="invalid_request")
+                    if (end_screen.shot_of(saved) != end_screen.shot_of(new)
+                            or saved["end"] != new["end"] or saved["end_screen"] != new["end_screen"]):
+                        report["changed"].append(end_screen.SHOT_ID)
             except ID.IdentityError as e:
                 raise ApiError(422, e.message, code=e.code)
             doc = strip_derived(new)
@@ -131,6 +157,8 @@ def make_router(root: Path, *, pdir: Callable, project: Callable, saved_storyboa
         out = {"rev": done["rev"], "style": want, "changed": report["changed"], "skipped": report["skipped"]}
         if has_title:                       # the answer to a request that carried a title says what the title is now (the other answers keep their keys)
             out["video_title"] = ID.video_title_of(doc)
+        if has_screen:
+            out["end_screen"] = doc["end_screen"]
         return out
 
     return router

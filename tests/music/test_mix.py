@@ -137,3 +137,51 @@ def test_stereo_music_is_not_downmixed_away_by_mono_voice(tmp_path):
     with wave.open(str(decoded), 'rb') as audio:
         assert audio.getnchannels() == 2
     assert tone_level(decoded, 1, 5, 200) > 100
+
+
+def test_end_screen_uses_the_existing_recording_and_two_second_fade(tmp_path, monkeypatch):
+    import json
+    from bti.music import library
+    from bti.music.export import prepare
+    from bti.music.mix import _build_filters
+    from bti.identity.end_screen import SHOT_ID
+
+    voice, music, mixed, decoded = [tmp_path / name for name in ("voice.wav", "piece.wav", "mix.m4a", "decoded.wav")]
+    for path, freq, length in [(voice, 1000, 20), (music, 200, 60)]:
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=48000:duration={length}", "-y", str(path))
+    row = {"id": "one", "file": "piece.wav", "duration": 60, "title": "Piece", "license": "CC0"}
+    monkeypatch.setattr(library, "index", lambda: {"one": row})
+    monkeypatch.setattr(library, "directory", lambda: tmp_path)
+    cue = {"recording": "one", "start": {"t": 0}, "end": {"t": 20}, "offset": 0,
+           "level": "normal", "role": "ending", "fade_in": 1, "fade_out": 1, "why": "Quiet."}
+    (tmp_path / "music.json").write_text(json.dumps({"cues": [cue]}))
+    timing = {"duration": 20, "words": [{"w": "last", "s": 11, "e": 12}]}
+    storyboard = {"shots": [{"id": SHOT_ID, "start": {"t": 12}, "technique": "ID-BRAND-04"}], "end": {"t": 19},
+                  "end_screen": {"enabled": True, "duration_s": 7}}
+    paths = prepare(tmp_path, timing, storyboard, 19)["cues"]
+    assert paths[0][0] == music
+    assert paths[0][1]["end"] == 19
+    assert paths[0][1]["fade_out"] == 2
+    assert "afade=t=out:st=17.000000:d=2.000000" in _build_filters(paths, [-20], 19)
+    assert "atrim=duration=12.000000,apad=whole_dur=19.000000" in _build_filters(paths, [-20], 19)
+    run(*mix_command(["ffmpeg"], voice, paths, mixed, 19))
+    run("ffmpeg", "-v", "error", "-i", str(mixed), "-c:a", "pcm_s16le", "-y", str(decoded))
+    hold = tone_level(decoded, 14, 16, 200)
+    assert hold > 10
+    assert tone_level(decoded, 14, 16, 1000) < hold * 0.1
+    assert tone_level(decoded, 18.7, 18.9, 200) < hold * 0.2
+    # Switching off keeps the original cue's placement and fade through the eight-second tail.
+    from bti.engine.timing import Timing
+    from bti.music.export import placement_duration
+    old = {"shots": [], "end": {"t": 20}}
+    off = {**old, "end_screen": {"enabled": False, "duration_s": 7}}
+    assert placement_duration(off, Timing(timing)) == placement_duration(old, Timing(timing)) == 20
+    for anchor in ({"t": 20}, {"end": True}):
+        (tmp_path / "music.json").write_text(json.dumps({"cues": [{**cue, "end": anchor}]}))
+        # The frame-rounded export duration can differ from the placement duration.
+        duration = 20.033333
+        original = prepare(tmp_path, timing, old, duration)
+        disabled = prepare(tmp_path, timing, off, duration)
+        assert disabled == original
+        assert disabled["cues"][0][1]["fade_out"] == 1
+        assert _build_filters(disabled["cues"], [-20], duration) == _build_filters(original["cues"], [-20], duration)

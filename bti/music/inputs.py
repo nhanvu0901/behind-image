@@ -7,12 +7,13 @@ from pathlib import Path
 from bti.editor.common import read_json
 from bti.engine.errors import DataError
 from bti.engine.timing import Timing
+from bti.identity import end_screen
 from bti.picks import context
 from bti.script.store import DocumentCorrupt
 from bti.title.store import chosen_text
 from . import library, store
 from .document import MusicError, available_calm_recording, main_recording, recording_seconds, validate
-from .export import landmarks
+from .export import landmarks, placement_duration
 
 
 def pauses(words, minimum=1.2):
@@ -27,7 +28,7 @@ def pauses(words, minimum=1.2):
 def _timed_inputs(project):
     storyboard = read_json(project / "storyboard.json")
     timing = Timing.load(project / "timing.json")
-    return storyboard, timing, timing.resolve(storyboard["end"]), landmarks(storyboard, timing)
+    return storyboard, timing, placement_duration(storyboard, timing), landmarks(storyboard, timing)
 
 
 def earlier_videos(pdir, rows):
@@ -91,7 +92,10 @@ def load(pdir, *, need_library=True):
             role = {"role": chapter["role"]} if chapter.get("role") else {}
             chapters.append({**role, "id": ident, "title": chapter.get("name"), "start": chapter.get("start"), "end": chapter.get("end"),
                              "lines": [b for b in timing.beats if isinstance(b, dict) and b.get("chapter") == ident]})
-        return {"painting": identity, "narration": chapters, "timing": timing.data, "storyboard": sb, "duration": duration,
+        model_board = {k: v for k, v in end_screen.without_shot(sb).items() if k != "end_screen"}
+        if end_screen.is_enabled(sb):
+            model_board["end"] = {"t": duration}
+        return {"painting": identity, "narration": chapters, "timing": timing.data, "storyboard": model_board, "duration": duration,
                 "landmarks": marks, "pauses": pauses(timing.words), "library": rows,
                 "earlier_videos": earlier_videos(pdir, catalogue) if need_library else []}
     except MusicError:

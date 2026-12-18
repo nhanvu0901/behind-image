@@ -9,6 +9,8 @@
 #tbar:empty { display: none; }
 #tbar > .title-host { flex: 1 1 auto; min-width: 0; }
 #tbar > #retime-container { flex: 0 1 auto; min-width: 0; }
+.end-screen-setting { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.end-screen-setting[hidden] { display: none; }
 
 
 #main { display: grid; grid-template-columns: minmax(0, 1fr) 430px; min-height: 0; }

@@ -43,7 +43,7 @@ import json
 
 from bti import identity as ID
 from bti.engine.timing import AnchorError, Timing
-from bti.identity import config as IDC
+from bti.identity import config as IDC, end_screen
 
 from . import zones as Z
 from .inputs import normalize_timing
@@ -107,7 +107,7 @@ class _Fit:
         self.shots = sb.get("shots") if isinstance(sb.get("shots"), list) else []
         tim = normalized(timing)
         self.words = tim["words"]
-        self.duration = float(tim["duration"])
+        self.duration = (end_screen.narration_end(Timing(tim)) if end_screen.is_enabled(sb) else float(tim["duration"]))
         self.tm = Timing({"duration": self.duration, "words": self.words})
         self.cfg = ID.read(style)
         self.style_id = ID.chosen_style(sb, style) if self.cfg is not None else None
@@ -243,7 +243,18 @@ def off_voice(storyboard: dict, timing: dict, style, meta: dict | None = None) -
     style.json document; a storyboard without an identity style is judged by the old cards (the beat is `X-CARD-02`, the marks `X-CARD-01`)."""
     if not isinstance(storyboard, dict):
         return []
-    return _check(_Fit(storyboard, timing, style, meta))
+    narration = end_screen.without_shot(storyboard)
+    problems = _check(_Fit(narration, timing, style, meta))
+    if end_screen.is_enabled(storyboard):
+        cfg = end_screen.settings(storyboard["end_screen"])
+        tm = Timing(timing)
+        expected = end_screen.narration_end(tm) + cfg["duration_s"]
+        card = end_screen.shot_of(storyboard)
+        if (not card
+                or abs(tm.resolve(card["start"]) - end_screen.narration_end(tm)) > TOL
+                or abs(tm.resolve(storyboard["end"]) - expected) > TOL):
+            problems.append(_problem("end_off", None, None, "the end screen does not fit the current voice"))
+    return problems
 
 
 # --------------------------------------------------------------------------------------------------------------------- the repair
@@ -262,12 +273,12 @@ def retime(storyboard: dict, timing: dict, style, meta: dict | None = None, defa
     "end": {"from", "to"} | None, "left": [problems that are still there], "identity": {"style", "changed", "skipped"} | None, "before": [codes],
     "video_title": {"from", "to"} | None}` (`video_title`: the title the beat now shows when this call wrote another one, else None). `video_title` None or ""
     leaves the title the storyboard has."""
-    sb = copy.deepcopy(storyboard)
+    sb = copy.deepcopy(end_screen.without_shot(storyboard))
     if not isinstance(sb.get("shots"), list):
         return sb, {"inserted": [], "removed": [], "moved": [], "end": None, "left": [], "identity": None, "before": [], "video_title": None, "overlays": []}
     report: dict = {"inserted": [], "removed": [], "moved": [], "end": None, "left": [], "identity": None, "before": [], "video_title": None, "overlays": []}
     f = _Fit(sb, timing, style, meta)
-    report["before"] = [p["code"] for p in _check(f)]
+    report["before"] = [p["code"] for p in off_voice(storyboard, timing, style, meta)]
 
     def move(shot, what, frm, to):
         report["moved"].append({"shot": shot.get("id"), "what": what, "from": frm, "to": to})
@@ -327,7 +338,7 @@ def retime(storyboard: dict, timing: dict, style, meta: dict | None = None, defa
             before = copy.deepcopy(shots[ti].get("start"))
             shots[ti]["start"] = {"t": round(tc["title"]["start"], 3)}
             move(shots[ti], "start", before, shots[ti]["start"])
-    # 4. the end of the video is the end of the voice
+    # 4. fit the narrated end, then restore the generated end screen after the other repairs
     if f.end is not None and abs(f.end - f.duration) > TOL:
         before = copy.deepcopy(sb.get("end"))
         keep = {k: v for k, v in before.items() if k not in ("t", "w", "off", "text")} if isinstance(before, dict) else {}
@@ -398,8 +409,12 @@ def retime(storyboard: dict, timing: dict, style, meta: dict | None = None, defa
             report["overlays"].append({"shot": shot.get("id"), "overlay": old.get("id"), "what": what,
                                        "from": old, "to": copy.deepcopy(overlay) if what != "removed" else None})
         shot["overlays"] = kept
-    f = _Fit(sb, timing, style, meta)
-    report["left"] = _check(f)
+    if end_screen.is_enabled(sb):
+        from bti.engine import registry
+        end_screen.append(sb, registry.load_bundle(sb.get("style", "gae")), Timing(timing))
+        report["end"] = ({"from": storyboard["end"], "to": sb["end"]}
+                         if storyboard["end"] != sb["end"] else None)
+    report["left"] = off_voice(sb, timing, style, meta)
     return sb, report
 
 

@@ -142,6 +142,11 @@ def video_title_of(storyboard: dict, video_title: str | None = None) -> str:
 def build_description(storyboard: dict, timing: dict, project_meta: dict, *, duration: float, template: str | None = None, titles=None, video_title: str | None = None) -> dict:
     """`{description, chapters, credits, notes}`: the two texts and the lists they were made from. The first line is the video's title (`video_title_of`), then the painting,
     painter and year as before."""
+    from bti.identity import end_screen
+    from bti.engine.timing import Timing
+    if end_screen.shot_of(storyboard):
+        storyboard = end_screen.without_shot(storyboard)
+        duration = Timing(timing).resolve(storyboard["end"])
     template = template if template is not None else TEMPLATE.read_text(encoding="utf-8")
     marks = chapter_marks(timing.get("chapters"), duration)
     # The mux helper prettifies all-uppercase labels; retain prose chapter names.

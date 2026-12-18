@@ -6,6 +6,7 @@ import os
 
 from bti.draft.review import ReviewError, ISSUE_CODES, _validate, _incomplete_warning
 from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
+from bti.identity.end_screen import SHOT_ID as END_SCREEN_ID
 
 VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'main_painting_partial': 'review_main_painting_partial', 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless',
                       'mark_unneeded': 'review_mark_unneeded', 'mark_missing': 'review_mark_missing'}
@@ -769,7 +770,7 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
     for asset in assets.values():
         if isinstance(asset, dict) and isinstance(asset.get('regions'), dict):
             regions.update(asset['regions'])
-    resolved_shots = project.resolve().get('shots') or []
+    resolved_shots = [s for s in project.resolve().get('shots') or [] if s.get('id') != END_SCREEN_ID]
     shot_map, moments = _shot_moments(resolved_shots, visual, timing)
     from bti.scorecard.audit import frame_spans, measure_frame
     import json
@@ -993,7 +994,7 @@ def _rows(project, visual=None):
     timing = project.timing() or {}
     words = timing.get('words') or []
     resolved = project.resolve()
-    shots = resolved.get('shots') or []
+    shots = [s for s in resolved.get('shots') or [] if s.get('id') != END_SCREEN_ID]
     assets = resolved.get('assets') or {}
     shot_map, _ = _shot_moments(shots, visual, timing) if visual else ({}, {})
     by_moment = {m.get('id'): m for m in (visual or {}).get('moments', []) if isinstance(m, dict)}

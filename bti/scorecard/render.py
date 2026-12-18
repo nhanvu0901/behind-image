@@ -169,6 +169,8 @@ def scorecard_md(sc: dict, title: str = "") -> str:
         "| Chỉ số | Kết quả | Mục tiêu | Đánh giá |",
         "|---|---|---|---|",
     ]
+    if sc.get("excluded_seconds"):
+        L.insert(4, "- Màn hình kết thúc miễn tính %s giây." % words.num(sc["excluded_seconds"], 1))
     for m in sc.get("metrics") or []:
         label = METRIC_LABEL.get(m.get("key"), m.get("key"))
         L.append("| %s | %s | %s | %s |" % (

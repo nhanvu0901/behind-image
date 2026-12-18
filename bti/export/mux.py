@@ -60,13 +60,15 @@ def ffmetadata(chapters, title: str = "") -> str:
     return "\n".join(out) + "\n"
 
 
-def mux_command(ffmpeg: list[str], video, audio, meta, out, duration: float, *, audio_copy: bool = True, language: str = "eng") -> list[str]:
+def mux_command(ffmpeg: list[str], video, audio, meta, out, duration: float, *, audio_copy: bool = True, language: str = "eng", pad_audio: bool = False) -> list[str]:
     """Copy video, add audio and chapter marks, and enable fast start."""
     cmd = [*ffmpeg, "-y", "-v", "error", "-nostdin",
            "-i", str(video), "-i", str(audio), "-i", str(meta),
            "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "2", "-map_chapters", "2",
            "-c:v", "copy"]
-    cmd += ["-c:a", "copy"] if audio_copy else ["-c:a", "aac", "-b:a", "192k"]
+    cmd += ["-c:a", "copy"] if audio_copy and not pad_audio else ["-c:a", "aac", "-b:a", "192k"]
+    if pad_audio:
+        cmd += ["-af", "apad,afade=t=out:st=%.6f:d=2" % max(0.0, duration - 2)]
     cmd += ["-metadata:s:a:0", "language=" + language,
             "-movflags", "+faststart", "-t", "%.3f" % duration, str(out)]
     return cmd

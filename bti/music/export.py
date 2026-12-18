@@ -7,6 +7,7 @@ from pathlib import Path
 
 from bti.editor.common import file_signature
 from bti.engine.timing import Timing
+from bti.identity import end_screen
 from . import library, store
 from .document import MusicError, validate
 
@@ -51,10 +52,17 @@ def landmarks(storyboard, timing):
                 answer[role] = beat["start"]
     for shot in storyboard.get("shots", []):
         tech = str(shot.get("technique", ""))
-        if tech == "X-CARD-02" or tech.startswith("ID-BRAND-"):
+        if shot.get("id") != end_screen.SHOT_ID and (tech == "X-CARD-02" or tech.startswith("ID-BRAND-")):
             answer["ident"] = timing.resolve(shot.get("start"))
             break
     return answer
+
+
+def placement_duration(storyboard, timing):
+    """Use the voice timeline for the end screen and the storyboard end otherwise."""
+    if end_screen.is_enabled(storyboard):
+        return timing.duration
+    return timing.resolve(storyboard["end"])
 
 
 def prepare(project_dir, timing_data, storyboard, duration):
@@ -64,7 +72,30 @@ def prepare(project_dir, timing_data, storyboard, duration):
     rows = library.index()
     timing = Timing(timing_data)
     marks = landmarks(storyboard, timing)
-    cues = validate(doc, rows, timing, duration, marks)
+    enabled = end_screen.is_enabled(storyboard)
+    planned_end = placement_duration(storyboard, timing) if enabled else duration
+    cues = validate(doc, rows, timing, planned_end, marks)
+    # Absolute music anchors from an existing video can include its original silent tail.
+    # Trim at the actual export boundary before applying the existing cue fades.
+    if enabled:
+        cues = [cue for cue in cues if cue["start"] < duration]
+        for cue in cues:
+            if cue["end"] > duration:
+                cue["end"] = duration
+                length = cue["end"] - cue["start"]
+                cue["fade_in"] = min(cue["fade_in"], length)
+                cue["fade_out"] = min(cue["fade_out"], length - cue["fade_in"])
+    card = end_screen.shot_of(storyboard)
+    if card is not None and cues:
+        # Reuse the last recording and its existing placement; reserve the last two seconds for the fade.
+        final = max(cues, key=lambda cue: cue["end"])
+        length = duration - final["start"]
+        available = rows[final["recording"]]["duration"]
+        if length > available or final["fade_in"] + 2 > length:
+            raise MusicError("the final music recording is too short for the end screen; choose music again")
+        final["offset"] = min(final["offset"], available - length)
+        final["end"] = duration
+        final["fade_out"] = 2.0
     root = library.directory()
     from .inputs import pauses
     gaps = pauses(timing.words)
@@ -88,6 +119,8 @@ def prepare(project_dir, timing_data, storyboard, duration):
         if row.get("license") not in ("CC0", "Public domain"):
             raise MusicError("recording licence is not CC0 or public domain")
         quiet = {"outro_start": marks["outro"]} if "outro" in marks else {}
+        if card is not None:
+            quiet["voice_cutoff"] = timing.resolve(card["start"])
         paths.append((recording_path(root, row), {**cue, **quiet, "pauses": gaps, "voice_end": last_word, "speech": speech}))
         if cue["recording"] not in seen:
             seen.add(cue["recording"])

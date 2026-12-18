@@ -13,7 +13,7 @@ import { ctx } from './ctx.js';
 import { IDENTITY_LABELS as L } from './labels.js';
 import { selectorView, canChoose, chooseBody, skippedLines, resultLine } from './identitylogic.js';
 
-export function mountIdentityPick(container, { pid, scope = null, takeIn = null } = {}) {
+export function mountIdentityPick(container, { pid, scope = null, takeIn = null, screenHost = null } = {}) {
   let dead = false, busy = false, info = null, undo = null;
   const P = `/api/projects/${encodeURIComponent(pid)}`;
 
@@ -22,8 +22,12 @@ export function mountIdentityPick(container, { pid, scope = null, takeIn = null 
   const undoBtn = h('button', { type: 'button', class: 'small identity-undo', text: L.undo, title: L.undoHint, hidden: true, onclick: () => doUndo() });
   const note = h('span', { class: 'hint identity-note' });
   const skippedBox = h('div', { class: 'identity-skipped', role: 'status', hidden: true });
-  const root = h('div', { class: 'identity-pick', 'data-identity': '', hidden: true }, label, sel, undoBtn, note, skippedBox);
+  const screen = h('input', { type: 'checkbox', id: 'end-screen-enabled', onchange: () => saveScreen() });
+  const seconds = h('input', { type: 'number', min: 5, max: 20, step: 0.5, style: { width: '5em' }, 'aria-label': L.endScreen.duration, onchange: () => saveScreen() });
+  const screenBox = h('span', { class: 'end-screen-setting', hidden: true }, screen, h('label', { for: screen.id, text: L.endScreen.label }), seconds, h('span', { text: L.endScreen.unit }));
+  const root = h('div', { class: 'identity-pick', 'data-identity': '', hidden: true }, label, sel, screenHost ? null : screenBox, undoBtn, note, skippedBox);
   container.replaceChildren(root);
+  if (screenHost) screenHost.replaceChildren(screenBox);
 
   function paint() {
     if (dead) return;
@@ -34,6 +38,12 @@ export function mountIdentityPick(container, { pid, scope = null, takeIn = null 
     sel.disabled = v.disabled;
     note.textContent = busy ? L.busy : v.note;
     undoBtn.hidden = !undo || busy || ctx.store?.rev !== undo.rev;           // a save after the choice makes the saved revision another one: the button goes
+    screenBox.hidden = !info?.end_screen;
+    if (screenHost) screenHost.hidden = screenBox.hidden;
+    screen.checked = info?.end_screen?.enabled === true;
+    seconds.value = info?.end_screen?.duration_s ?? 7;
+    screen.disabled = busy;
+    seconds.disabled = busy || !screen.checked;
     root.dataset.style = info?.style || '';
   }
 
@@ -53,6 +63,26 @@ export function mountIdentityPick(container, { pid, scope = null, takeIn = null 
   }
 
   const takeInNow = async () => { if (takeIn) { try { await takeIn(); } catch { /* takeIn reports its own errors */ } } };
+
+  async function saveScreen() {
+    if (busy || !info?.end_screen || !ctx.store?.draft) { paint(); return; }
+    const duration_s = Number(seconds.value);
+    if (!Number.isFinite(duration_s) || duration_s < 5 || duration_s > 20) { paint(); return; }
+    const config = { enabled: screen.checked, duration_s };
+    busy = true;
+    const before = ctx.store.savedSnap ? JSON.parse(ctx.store.savedSnap) : null;
+    paint();
+    try {
+      const res = await api.put(`${P}/identity`, { base_rev: ctx.store.rev, end_screen: config });
+      await takeInNow();
+      if (before && res.changed?.length) undo = { before, rev: res.rev };
+      toast(L.endScreen.saved, 'ok', 2500);
+    } catch (e) {
+      errorToast(e, L.endScreen.fail, 8000);
+      if (e?.status === 409) await takeInNow();
+    } finally { busy = false; }
+    await refresh();
+  }
 
   async function choose(want) {
     if (!canChoose(info, want, { busy })) { paint(); return; }
@@ -94,7 +124,7 @@ export function mountIdentityPick(container, { pid, scope = null, takeIn = null 
     if (kind === 'load' && !busy) { undo = undo && ctx.store.rev === undo.rev ? undo : null; refresh(); }
     else if (kind === 'saved') paint();
   });
-  const unmount = () => { dead = true; off?.(); root.remove(); };
+  const unmount = () => { dead = true; off?.(); root.remove(); screenBox.remove(); };
   scope?.add?.(unmount);
   refresh();
   return unmount;

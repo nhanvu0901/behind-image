@@ -478,3 +478,13 @@ def test_small_painting_exempts_opening_identity_and_magnifier(tmp_path):
     timing["chapters"] = []
     ctx = _ctx_for(tmp_path, sb, timing, load_bundle("gae"))
     assert _metric_small_painting(ctx, "main", load_targets("gae")) == metric
+
+
+def test_scorecard_report_displays_excluded_end_screen_seconds():
+    from bti.scorecard.render import scorecard_md
+
+    card = {"project": "demo", "source": "visual", "shots": 10, "duration_s": 100,
+            "excluded_seconds": 7, "summary": {}, "metrics": []}
+    assert "Màn hình kết thúc miễn tính 7" in scorecard_md(card)
+    card["excluded_seconds"] = 0
+    assert "Màn hình kết thúc miễn tính" not in scorecard_md(card)

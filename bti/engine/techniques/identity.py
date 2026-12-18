@@ -38,6 +38,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from bti.media import contentbox as CB
+from bti.identity.end_screen import SHOT_ID, NAME_Y_PCT
 
 from .. import vfx
 from ..base import OverlayRenderer
@@ -1210,6 +1211,13 @@ class BrandRakingSweep(_IdBase):
         self.whole_painting = p.get("face_regions") is not None
         self.band = Band(ctx.w, ctx.h, p["band_width_pct"], p["feather"], p["angle_deg"], p["direction"])
 
+        if shot.get("id") == SHOT_ID:
+            name = p["text"].upper() if isinstance(p["text"], str) else ""
+            self.name_cut = _cut_ink_layer(ctx, name, "eb_medium", float(p["cap_pct"]),
+                                           float(p["tracking_pct"]), NAME_Y_PCT, shadow=bool(p["shadow"]))
+            self.unfitted_text = _unfitted_lines(p, ("text",), (self.name_cut,))
+            return
+
         # Compute rest-time screen bounding box once so all three texts stay visible (name dimmed) and clear of [r_top, r_bot].
         t_rest = self.t0 + 0.62 * max(self.t1 - self.t0, 0.1)
         v_rest = self.view(t_rest)
@@ -1395,6 +1403,23 @@ class BrandRakingSweep(_IdBase):
         return f
 
     def finish(self, f, t):
+        if self.shot.get("id") == SHOT_ID:
+            # A short reveal in the same cut-letter ink, followed by a stationary dim hold.
+            p = self.p
+            elapsed = t - self.t0
+            gain = 1.0 - (1.0 - float(p["wake"])) * ss01(elapsed, 0.0, 0.6)
+            q = ramp01(elapsed, 0.4, 1.6)
+            angle = math.radians(float(p["angle_deg"]))
+            if self.band.sign < 0:
+                angle += math.pi
+            if self.variant == "C":
+                f = vfx.gain_in_place(f, gain)
+                return _composite_cut_ink(f, self.name_cut, None, None, math.cos(angle), math.sin(angle),
+                                          face_env=q, bevel_env=q)
+            f = self.band.light(f, q, gain, gain, float(p["warm"]))
+            return _composite_cut_ink(f, self.name_cut,
+                                      lambda x0, y0, x1, y1: self.band.reveal_box(q, x0, y0, x1, y1),
+                                      None, math.cos(angle), math.sin(angle))
         W, H = self.ctx.w, self.ctx.h
         u = min(max(self.tau(t) / max(self.nominal, 0.1), 0.0), 1.0)
         if u >= 0.999:
