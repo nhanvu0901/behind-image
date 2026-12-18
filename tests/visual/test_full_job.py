@@ -135,14 +135,18 @@ def test_fake_agent_job_saves_script_and_projects_all_lines(tmp_path, monkeypatc
         assert doc.load(pdir)['beats'][beats[1]['id']]['items'][0]['role'] == 'map'
 
 
-@pytest.mark.parametrize(('broken_import', 'web_on', 'web_finds', 'by_run', 'restart'), [
-    (False, False, False, False, None), (True, False, False, False, None),
-    (False, True, False, False, None), (False, True, True, False, None),
-    (False, True, False, True, None), (False, False, False, True, None),
-    (False, True, True, False, 'resume'), (False, False, False, False, 'missing_thumb'),
-    (False, False, False, False, 'missing_import'),
+@pytest.mark.parametrize(('broken_import', 'web_on', 'web_finds', 'by_run', 'restart', 'part'), [
+    (False, False, False, False, None, None), (True, False, False, False, None, None),
+    (False, True, False, False, None, None), (False, True, True, False, None, None),
+    (False, True, False, True, None, None), (False, False, False, True, None, None),
+    (False, True, True, False, 'resume', None), (False, False, False, False, 'missing_thumb', None),
+    (False, False, False, False, 'missing_import', None),
+    (False, False, False, False, None, 'valid'),
+    (False, False, False, False, None, 'invalid'),
+    (False, False, False, False, None, 'portrait'),
+    (False, True, True, False, None, 'valid'),
 ])
-def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypatch, broken_import, web_on, web_finds, by_run, restart):
+def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypatch, broken_import, web_on, web_finds, by_run, restart, part):
     from auto_helpers import install_sources, FakeSource, fake_thumb
     from bti.picks import context, doc, websettings
     from bti.picks.auto import session
@@ -177,6 +181,10 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
                     moments[i + 1]['show'] = {'want': f'w{i}', 'else': {'whole': True}}
                 cast = [{'id': f's{i}', 'kind': 'idea', 'name': f'Subject {i}', 'also': [], 'strip': False, 'sub': '', 'shown_by': []} for i in range(2)]
                 wants = [{'id': f'w{i}', 'subject': f's{i}', 'kind': 'portrait', 'search': text, 'alt': (['missing city view'] if i == 1 else []), 'period': 'then', 'status': 'open', 'picture': None, 'tried': []} for i, text in enumerate(['portrait', 'nothing exists'])]
+                if part:
+                    wants[0].update(kind='portrait' if part == 'portrait' else 'document', must_show='a seal')
+                    if web_finds:
+                        wants[1].update(kind='object', must_show='a handle')
                 out = {'schema': 'bti.visual/1', 'made_from': ctx['made_from'], 'cast': cast, 'heads': [], 'wanted': wants, 'moments': moments}
                 (ws / 'out/visual.json').write_text(json.dumps(out), encoding='utf-8')
             else:
@@ -185,6 +193,10 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
                     out = {'w1': {'pick': 1, 'caption': 'Another historical portrait', 'shows': ['s1'], 'period': None}}
                 else:
                     out = {'w0': {'pick': 1, 'caption': 'A historical portrait', 'shows': ['s0'], 'period': 'then'}, 'w1': {'pick': None}}
+                if part and set(out) == {'w1'}:
+                    out['w1'].update(shows_it=True, box=[.5, .2, .9, .7])
+                if part and 'w0' in out:
+                    out['w0'].update(shows_it=True, box=[.1, .2, .5, .7] if part != 'invalid' else [0, 0, 2, 1])
                 (ws / 'out/choice.json').write_text(json.dumps(out), encoding='utf-8')
             assert check(1) is None
             return SimpleNamespace(status='ok', steps=1, turns=1, repairs=0, elapsed=0)
@@ -257,12 +269,30 @@ def test_fake_agent_finds_one_picture_and_records_missed_one(tmp_path, monkeypat
     if not broken_import:
         selected = doc.load(pdir)['assets'][visual['wanted'][0]['picture']]
         assert (pdir / selected['file']).is_file()
+        if part == 'valid':
+            name = visual['wanted'][0]['part_region']
+            region = selected['regions'][name]
+            assert region['x'] == pytest.approx(.3 * selected['width'])
+            assert region['y'] == pytest.approx(.45 * selected['height'])
+            assert region['rx'] == pytest.approx(.2 * selected['width'])
+            assert region['ry'] == pytest.approx(.25 * selected['height'])
+        else:
+            assert 'part_region' not in visual['wanted'][0]
+            assert not selected.get('regions')
+        if part == 'invalid':
+            assert any('Bỏ box không hợp lệ' in line for line in result['log_tail'])
     if web_finds:
         assert 'missing city view' in visual['wanted'][1]['tried']
         first_key, second_key = [w['picture'] for w in visual['wanted']]
         assert first_key == second_key
         assert set(doc.load(pdir)['assets'][first_key]['shows']) == {'s0', 's1'}
         assert doc.load(pdir)['assets'][first_key]['period'] == 'then'
+        if part == 'valid':
+            first_region, second_region = [w['part_region'] for w in visual['wanted']]
+            assert first_region != second_region
+            regions = doc.load(pdir)['assets'][first_key]['regions']
+            assert regions[second_region]['x'] == pytest.approx(.7 * selected['width'])
+            assert first_region in regions
         return
     assert 'missing city view' in visual['wanted'][1]['tried'] and any('nothing exists' in x for x in result['result']['missing'])
     from bti.editor.state_api import build_state

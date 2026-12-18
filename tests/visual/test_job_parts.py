@@ -191,3 +191,15 @@ def test_wants_of_the_same_subject_must_choose_distinct_source_pictures():
     assert len(choice_errors(choices, visual, search)) == 1
     search["wants"]["w2"]["candidates"][0]["source_id"] = "two"
     assert choice_errors(choices, visual, search) == []
+
+
+@pytest.mark.parametrize('box', [
+    None, [0, 0, 1], [0, 0, 1, 1, 1], [False, 0, 1, 1], ['0', 0, 1, 1],
+    [0, 0, float('nan'), 1], [0, 0, float('inf'), 1], [-.001, 0, 1, 1],
+    [0, 0, 1.001, 1], [.5, 0, .5, 1], [0, .7, 1, .2],
+])
+def test_choice_box_rejects_invalid_coordinates(box):
+    from bti.visual.validate import valid_choice_box
+    assert not valid_choice_box(box)
+    assert valid_choice_box([0, 0, 1, 1])
+    assert valid_choice_box([.5, .5, .50001, .50001])

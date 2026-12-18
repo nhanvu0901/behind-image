@@ -144,3 +144,82 @@ def test_saved_legacy_intro_compose_action_accepts_new_caption_rule(tmp_path, mo
     saved = json.loads((tmp_path / 'storyboard.json').read_text())
     shot = next(s for s in saved['shots'] if s['id'] == 's_m1')
     assert [o['technique'] for o in shot['overlays']] == ['X-ANN-02']
+
+
+@pytest.mark.parametrize('kind,box,final_pose,insufficient', [
+    ('work', (.65, .6, .95, .95), (2442.35, 2472.93, .61631), False),
+    ('object', (.65, .6, .95, .95), (2442.35, 2472.93, .61631), False),
+    ('document', (.65, .6, .95, .95), (2442.35, 2472.93, .61631), False),
+    ('place', (.65, .6, .95, .95), (2442.35, 2472.93, .61631), False),
+    ('work', (.05, .05, .30, .35), (1335.13, 748.23, .71903), False),
+    ('work', (.40, .35, .60, .60), (2000.0, 1548.52, .86284), False),
+    ('work', (.70, .60, .95, .90), (2664.87, 2398.23, .71903), False),
+    ('work', (.55, .80, .95, 1.0), (2933.33, 2639.07, .9), False),
+    ('work', (.75, .25, 1.0, .55), (2664.87, 1348.23, .71903), False),
+    ('portrait', (.65, .6, .95, .95), None, False),
+    ('work', (0, 0, .9, .9), None, False),
+    ('work', (.5, .5, .501, .501), None, True),
+])
+def test_wanted_part_camera_starts_whole_and_settles_above_caption(kind, box, final_pose, insufficient):
+    from bti.compose.composer import _strip_box
+    from bti.engine import registry
+    from bti.engine.viewchecks import camera_at
+    from bti.picks.auto.shapes import box_to_region
+
+    visual, timing, picks = case('place', mode='want')
+    visual['moments'][1]['say'] = []
+    want = visual['wanted'][0]
+    want.update(kind=kind, must_show='the relevant part')
+    asset = picks['assets']['B']
+    asset.update(width=4000, height=3000)
+    name = 'WANTPART_TEST'
+    asset['regions'] = {name: box_to_region(box, 4000, 3000)}
+    baseline, _ = compose(visual, timing, picks, 'gae')
+    original = next(s for s in baseline['shots'] if s['id'] == 's_m1')
+
+    want['part_region'] = name
+    storyboard, notes = compose(visual, timing, picks, 'gae')
+    shot = next(s for s in storyboard['shots'] if s['id'] == 's_m1')
+    assert shot['start'] == original['start']
+    caption, = shot['overlays']
+    assert caption['start'] == shot['start']
+    assert caption['dur'] == original['overlays'][0]['dur']
+    assert caption['params']['title'] == original['overlays'][0]['params']['title']
+    assert any(n.get('reason') == 'detail_insufficient_pixels' for n in notes) == insufficient
+    if final_pose is None:
+        assert shot == original
+        return
+    assert shot['slots']['image']['region'] == name
+    assert any(n['rule'] == 'C3' and 'framed region' in n['what'] for n in notes)
+    first, last = shot['params']['camera'][0], shot['params']['camera'][-1]
+    # The framing at both ends is the same as in the first round.
+    assert first == {'at': {'rel': 0.0}, 'cx': 2000.0, 'cy': 1870.57, 'zoom': .28761, 'ease': 'linear'}
+    assert last == dict(zip(('cx', 'cy', 'zoom'), final_pose), at={'rel': 1.0}, ease='linear')
+    assert last['zoom'] > first['zoom'] * 1.06
+    top = _strip_box(caption, registry.load_bundle('gae'))[1]
+    def projected(bounds, camera):
+        x0, y0, x1, y1 = bounds
+        return (960 + (x0 - camera['cx']) * camera['zoom'],
+                540 + (y0 - camera['cy']) * camera['zoom'],
+                960 + (x1 - camera['cx']) * camera['zoom'],
+                540 + (y1 - camera['cy']) * camera['zoom'])
+    whole = projected((0, 0, 4000, 3000), first)
+    assert 0 <= whole[0] < whole[2] <= 1920
+    assert 0 <= whole[1] < whole[3] <= top
+    bounds = tuple(v * dim for v, dim in zip(box, (4000, 3000, 4000, 3000)))
+    keys = [(k['at']['rel'], k['cx'], k['cy'], k['zoom'], k['ease']) for k in shot['params']['camera']]
+    assert all(k[-1] == 'linear' for k in keys)
+    previous_zoom = first['zoom']
+    for i in range(21):
+        cx, cy, zoom = camera_at(keys, i / 20)
+        assert zoom >= previous_zoom - 1e-9
+        previous_zoom = zoom
+        if i == 10:
+            assert zoom > first['zoom']
+        camera = {'cx': cx, 'cy': cy, 'zoom': zoom}
+        part = projected(bounds, camera)
+        assert 0 <= part[0] < part[2] <= 1920
+        assert 0 <= part[1] < part[3] <= top
+        picture = projected((0, 0, 4000, 3000), camera)
+        assert picture[0] <= whole[0] + 1 and picture[1] <= whole[1] + 1
+        assert picture[2] >= whole[2] - 1 and picture[3] >= whole[3] - 1

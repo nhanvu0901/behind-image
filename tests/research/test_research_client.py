@@ -1,11 +1,13 @@
 """The You.com calls of the research job (fake transport only: nothing leaves the machine) and its money accounting."""
 import io
 import json
+import os
 import urllib.error
 
 import pytest
 
 from bti.library.research import budget, settings
+from bti.library.research.client import Web
 from bti.media import youcom
 from bti.media.errors import RealModelsOff
 
@@ -100,6 +102,27 @@ def cfg(**over):
     c = settings.settings()
     c.update(over)
     return c
+
+
+@pytest.mark.parametrize("process_key,file_key,expected", [
+    (None, "test-file-key", "test-file-key"),
+    ("test-process-key", "test-file-key", "test-process-key"),
+    (None, None, ""),
+])
+def test_the_research_client_reads_the_key(process_key, file_key, expected, monkeypatch, tmp_path):
+    env_file = tmp_path / "research.env"
+    if file_key is not None:
+        env_file.write_text(f"YDC_API_KEY={file_key}\n")
+    monkeypatch.setenv("BTI_ENV_FILE", str(env_file))
+    monkeypatch.delenv("YDC_API_KEY", raising=False)
+    if process_key is not None:
+        monkeypatch.setenv("YDC_API_KEY", process_key)
+
+    conf = cfg()
+    web = Web(budget.Ledger(conf), conf, {}, ())
+    assert web.client.api_key == expected
+    assert web.client.timeout == 180
+    assert os.environ.get("YDC_API_KEY") == process_key
 
 
 def test_the_ledger_counts_prices_and_stops_at_the_counts_and_the_cap():

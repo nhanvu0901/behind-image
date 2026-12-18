@@ -50,6 +50,7 @@ from bti.visual.views import (
     painted_frame, person_figure, program_spans, region_bounds, region_fit, region_view_fits, region_zoom_limit,
     required_subject_heads, settled_head_cuts, view_heads,
 )
+from bti.visual.schema import PART_REGION_PREFIX, PART_VIEW_KINDS
 from bti.visual.validate import SUBTITLE_MAX_WORDS, label_exceeds_word_limit
 from bti.scorecard.targets import load_targets
 
@@ -427,10 +428,10 @@ def _drop_overlapping_captions(shot, tm, bundle, notes):
 PICTURE_PUSH = 0.06     # a borrowed picture's push when its plan has none (X-LAY-01's own default)
 
 
-def _fit_picture_above_strips(params, asset, strips, bundle):
-    """Fit the full source picture into the matte above the uppermost strip."""
+def _fit_picture_above_strips(params, asset, strips, bundle, part_box=None):
+    """Fit a borrowed picture and its optional wanted region above the caption."""
     w, h = asset.get("width"), asset.get("height")
-    if not w or not h or not strips:
+    if not w or not h or (not strips and part_box is None):
         return
     def clear_top(overlay):
         top = _strip_box(overlay, bundle)[1]
@@ -438,13 +439,47 @@ def _fit_picture_above_strips(params, asset, strips, bundle):
             top -= bundle.sv("caption", "clear_above_pct", 0) * H / 100
         return top
 
-    strip_top = min(clear_top(o) for o in strips)
+    strip_top = min((clear_top(o) for o in strips), default=H)
     if strip_top <= 4:
         return
     # Keep the image edge clear of the strip and pixel rounding at export.
     cap = min(1916 / w, (strip_top - 4) / h, sharp_limit(w, h))
     keys = params.get("camera") or []
     if not keys:
+        return
+    if part_box is not None:
+        x0, y0, x1, y1 = part_box
+        available_h = strip_top - 4
+        # Use the same 75% framing as X-LAY-01's existing region view.
+        z_end = max(cap, min(sharp_limit(w, h), 0.75 * W / (x1 - x0),
+                             0.75 * available_h / (y1 - y0)))
+        def centre(target, size, span):
+            return size / 2 if span >= size else max(span / 2, min(size - span / 2, target))
+
+        cx = centre((x0 + x1) / 2, w, W / z_end)
+        cy = centre((y0 + y1) / 2, h, available_h / z_end)
+        first = {**keys[0], "cx": w / 2, "cy": round(h / 2 + (H - strip_top) / 2 / cap, 2),
+                 "zoom": round(cap, 5)}
+        final = {**keys[-1], "cx": round(cx, 2), "cy": round(cy + (H - strip_top) / 2 / z_end, 2),
+                 "zoom": round(z_end, 5)}
+        # Keep the borrowed picture's linear ease and the engine's log-space zoom.
+        # At each intermediate key, interpolate the screen position with the
+        # change in scale, then convert back to the camera's pixel coordinates.
+        # This approximates a straight screen path for the part without sliding
+        # the whole picture across the matte before the zoom begins.
+        start_zoom, end_zoom = first["zoom"], final["zoom"]
+        middle = []
+        for rel in (0.25, 0.5, 0.75):
+            zoom = round(start_zoom * (end_zoom / start_zoom) ** rel, 5)
+            progress = (zoom - start_zoom) / (end_zoom - start_zoom) if end_zoom != start_zoom else rel
+            middle.append({
+                **first, "at": {"rel": rel}, "zoom": zoom,
+                "cx": round(((1 - progress) * first["cx"] * start_zoom
+                             + progress * final["cx"] * end_zoom) / zoom, 2),
+                "cy": round(((1 - progress) * first["cy"] * start_zoom
+                             + progress * final["cy"] * end_zoom) / zoom, 2),
+            })
+        keys[:] = [first, *middle, final]
         return
     # The picture keeps its gentle push: it ends at the largest zoom that fits (at most the planned one) and starts
     # below it by the planned push (else PICTURE_PUSH), every key centred in the space above the strip.
@@ -1023,10 +1058,36 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 "content_box": asset.get("content_box"),
             }
         }
+        part_box = None
         if tid == "X-LAY-01":
             asset_regs = asset.get("regions") or {}
             borrowed_region = region if (region and region in asset_regs) else None
-            if not borrowed_region and asset_regs:
+            # Preserve the chooser's exact want-to-region link across scheduling.
+            part_region = None
+            if key != main and not moment["_pair_fallback"]:
+                for item in members(moment):
+                    want = wanted.get(original_shows[item["id"]].get("want"), {})
+                    if (want.get("kind") in PART_VIEW_KINDS and want.get("must_show")
+                            and want.get("picture") == key and want.get("status") == "found"
+                            and want.get("part_region") in asset_regs):
+                        part_region = want["part_region"]
+                        break
+            if part_region:
+                box = region_point_box(asset_regs[part_region])
+                w, h = asset.get("width"), asset.get("height")
+                if box and w and h:
+                    # Pixel centre/radius arithmetic can round a boundary a hair outside.
+                    box = (max(0, box[0]), max(0, box[1]), min(w, box[2]), min(h, box[3]))
+                    area = (box[2] - box[0]) * (box[3] - box[1]) / (w * h)
+                    if 0 <= area <= 0.60 + 1e-9:
+                        if detail.enough_pixels(box):
+                            part_box = box
+                            borrowed_region = part_region
+                        else:
+                            notes.append({"moment": moment["id"], "rule": "C3", "region": part_region,
+                                          "reason": "detail_insufficient_pixels",
+                                          "what": "borrowed picture detail has insufficient pixels; used the whole picture"})
+            if not part_region and not borrowed_region and asset_regs:
                 terms: list[str] = []
                 for m_part in members(moment):
                     ab = m_part.get("about")
@@ -1042,10 +1103,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             cm = cast.get(iid)
                             if cm:
                                 terms.extend([cm.get("name", ""), *(cm.get("also") or [])])
-                borrowed_region = _match_asset_region(asset_regs, terms)
+                borrowed_region = _match_asset_region({n: r for n, r in asset_regs.items()
+                                                       if not n.startswith(PART_REGION_PREFIX)}, terms)
             if borrowed_region:
                 slots["image"]["region"] = borrowed_region
-                context["region"] = borrowed_region
+                if part_box is None:
+                    context["region"] = borrowed_region
                 notes.append({"moment": moment["id"], "rule": "C3", "what": "framed region %s on borrowed picture %s" % (borrowed_region, key)})
         if tid == "LAY-01":
             right = assets[slots["right"]["asset"]]
@@ -2669,7 +2732,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             else:
                 notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
             if tid == "X-LAY-01":
-                _fit_picture_above_strips(params, asset, strips, bundle)
+                _fit_picture_above_strips(params, asset, strips, bundle, part_box)
             if strips and strips[-1]["params"].get("look") == "plain" and params.get("camera"):
                 last = params["camera"][-1]
                 left = 50 - last["cx"] * last["zoom"] / W * 100

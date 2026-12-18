@@ -195,11 +195,13 @@ def test_validate_narration_warns_per_line(version, authors, talk):
     assert all(i["level"] == "warning" and i["chapter"] and i["beat"] and i["found"] for i in t)
     assert not validate.blocking(a + t)                          # a warning: it never blocks the approval by itself
     if version == 3:
+        listening = [i for i in iss if i["code"] == "ear_limits"]
+        assert len(listening) == 1 and listening[0]["args"] == {"years_said": {"count": 11, "limit": 10}}
         non_legacy = [
             i for i in iss
             if i["level"] in ("warning", "error")
             and not str(i.get("code") or "").startswith("cold_open_")
-            and i.get("code") not in ("hard_words", "bridge_generic", "attribution_phrase", "fact_said_too_often", "return_same_words", "sentence_repeated", "softener_density", "softener_stack", "ledger_words", "instruction_echo", "too_many_things", "opener_repeated", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "fact_untold")
+            and i.get("code") not in ("hard_words", "bridge_generic", "attribution_phrase", "fact_said_too_often", "return_same_words", "sentence_repeated", "softener_density", "softener_stack", "ledger_words", "instruction_echo", "too_many_things", "opener_repeated", "i_too_few", "closing_too_long", "answer_too_long", "ending_too_long", "i_without_view", "fact_untold", "ear_limits")
         ]
         assert non_legacy == []                                      # no source/error warnings on v3 (v3 predates cold-open and attribution rules)
         assert len([i for i in iss if i["code"] == "attribution_phrase"]) == 13

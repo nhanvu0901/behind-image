@@ -1,6 +1,7 @@
 from bti.evals.runner import briefing
 from bti.script import endcard, prompting, versions
 from bti.script.brief import build_brief
+from bti.script.measures import EAR_LIMITS
 from bti.script.parse import parse_outline
 from bti.script.store import Outline
 
@@ -22,6 +23,8 @@ def test_reading_prompts_are_byte_identical_and_case_blocks_expand(tmp_path):
     }
     for original in prompting.PROMPTS.glob("*.md"):
         text = original.read_text(encoding="utf-8")
+        if original.name == "rules_voice.md":
+            text += "\nListening targets: {{CASE_MAX_YEARS}} years and {{CASE_MAX_PEOPLE}} people.\n"
         (plain / original.name).write_text(text, encoding="utf-8")
         if name := tokens.get(original.name):
             text = text.rstrip("\n") + "\n{{" + name + "}}\n"
@@ -45,6 +48,10 @@ def test_reading_prompts_are_byte_identical_and_case_blocks_expand(tmp_path):
 
     assert prompts(plain, b) == prompts(blocks, b)
     assert prompts(plain, case) == prompts(blocks, case)  # missing fragments are empty
+    for brief in (b, case):
+        text = prompts(blocks, brief)["script"]["user"]
+        assert f"Listening targets: {EAR_LIMITS['years_said']} years and {EAR_LIMITS['people_named']} people." in text
+        assert "{{CASE_MAX_YEARS}}" not in text and "{{CASE_MAX_PEOPLE}}" not in text
     for token, filename in prompting.KIND_BLOCK_FILES.items():
         (blocks / filename).write_text(f"Fragment {token}. {{{{CASE_CLASSIFICATION}}}}", encoding="utf-8")
     assert prompts(plain, b) == prompts(blocks, b)

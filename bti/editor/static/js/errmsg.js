@@ -564,6 +564,11 @@ export function jobErrorText(job) {
 
 // ---------------------------------------------------------------- validation issues
 const w = (s) => (s ? s : '');
+function earLimitsText(i) {
+  const labels = { years_said: 'lượt đọc năm', people_named: 'người được nêu tên', steps_back: 'lần lùi về trước' };
+  const counts = Object.entries(i.args || {}).map(([key, { count, limit }]) => `${count} ${labels[key]} (mục tiêu tối đa ${limit})`);
+  return `Lời dẫn${i.code === 'case_ear_limits' ? ' về vụ việc' : ''} vượt mục tiêu dễ nghe với ${counts.join(', ')}.`;
+}
 const BUILD = {
   no_thesis: () => 'Câu hỏi chính (thesis) đang trống: hãy viết một câu hỏi mà video này trả lời.',
   no_chapters: () => 'Dàn ý chưa có chương nào.',
@@ -596,11 +601,8 @@ const BUILD = {
   /* worker dscript */
   borrowed_picture_returns: (i) => `Hình mượn ${i.args?.picture} hiện ${i.args?.count} lượt. Chọn hình khác hoặc chiếu chi tiết mà lời dẫn đang nói tới.`,
   wanted_same_source_picture: (i) => `Hai yêu cầu ${i.args?.previous} và ${i.args?.want} cùng chọn một hình cho cùng chủ thể. Hãy chọn hình khác.`,
-  case_ear_limits: (i) => {
-    const labels = { years_said: 'lượt đọc năm', people_named: 'người được nêu tên', steps_back: 'lần lùi về trước' };
-    const counts = Object.entries(i.args || {}).map(([key, { count, limit }]) => `${count} ${labels[key]} (mục tiêu tối đa ${limit})`);
-    return `Lời dẫn về vụ việc vượt mục tiêu dễ nghe với ${counts.join(', ')}.`;
-  },
+  case_ear_limits: earLimitsText,
+  ear_limits: earLimitsText,
   long_sentence: (i, r) => { const m = /with (\d+) words/i.exec(r), lim = /more than (\d+)/i.exec(r); return `Dòng ${w(i.beat)} có câu dài ${m ? m[1] + ' từ' : 'quá'} (trên ${lim ? lim[1] : 25} từ); nên tách ra.`; },
   no_show: (i) => `Dòng ${w(i.beat)} chưa có gợi ý hình sẽ hiện.`,
   words_under: (i, r) => { const m = /Only (\d+) words, under 70% of the target (\d+)/i.exec(r); return m ? `Mới có ${m[1]} từ, dưới 70% mục tiêu ${m[2]} từ.` : 'Lời dẫn quá ngắn so với mục tiêu.'; },

@@ -65,7 +65,7 @@ def _fits(step: int, w: int, h: int, longest: int = SCALED_LONGEST_SIDE, max_pix
     return max(step, rh) <= longest or step * rh <= max_pixels
 
 
-def rendition_target(w: int, h: int, size: int = 0) -> int | None:
+def rendition_target(w: int, h: int, size: int = 0, *, long_side_range: tuple[int, int] | None = None) -> int | None:
     """The standard width to download in place of the original of an image, or None when the original itself is taken.
 
     The rule (mediafix3): the largest standard width that is NOT wider than the original and keeps the picture within the
@@ -76,7 +76,17 @@ def rendition_target(w: int, h: int, size: int = 0) -> int | None:
         answers the original's own address for it;
       - the size is unknown and the file is not heavy.
     An original that is too big by the app's older rule (longest side over 6000 px AND over 25 MP, or over 40 MB) keeps getting
-    a rendition even when no width of at least 1920 fits: the largest standard width below it (`rendition_width`)."""
+    a rendition even when no width of at least 1920 fits: the largest standard width below it (`rendition_width`).
+
+    With `long_side_range`, prefer the largest standard rendition whose long side is in that range. Keep the original
+    when the available steps would make it too small."""
+    if long_side_range is not None:
+        minimum, maximum = long_side_range
+        target = rendition_width(w, h, longest=maximum, max_pixels=0)
+        if target is None:
+            return None
+        long_side = target * max(w, h) / w if w and h else target
+        return target if long_side >= minimum else None
     heavy = size > MAX_ORIGINAL_BYTES
     if not (w and h):
         return standard_width(SCALED_LONGEST_SIDE) if heavy else None
@@ -90,12 +100,12 @@ def rendition_target(w: int, h: int, size: int = 0) -> int | None:
     return rendition_width(w, h) if too_big else None
 
 
-def expected_size(meta: dict) -> tuple[int, int]:
+def expected_size(meta: dict, *, long_side_range: tuple[int, int] | None = None) -> tuple[int, int]:
     """The pixels of the file that `CommonsSource.download(meta, ...)` will store: the rendition's size (the height rounded
     from the original's proportions) when a rendition is taken, else the original's size from the metadata ((0, 0) unknown)."""
     w, h = int(meta.get("width") or 0), int(meta.get("height") or 0)
     kind = meta.get("kind") or kind_of(meta.get("mime", ""))
-    target = rendition_target(w, h, int(meta.get("size") or 0)) if kind == "image" else None
+    target = rendition_target(w, h, int(meta.get("size") or 0), long_side_range=long_side_range) if kind == "image" else None
     if target and w and h:
         return target, max(1, int(round(h * target / w)))
     return w, h
@@ -230,7 +240,8 @@ class CommonsSource:
         return None
 
     def download(self, meta: dict, dest: Path, *, min_short_side: int | None = None,
-                 max_bytes: int | None = None) -> Path:
+                 max_bytes: int | None = None, long_side_range: tuple[int, int] | None = None,
+                 fetch: Callable[[str, Path], Path] | None = None) -> Path:
         """Download the file and return the path it was written to (`dest`; see 4 below for the one case where it differs).
 
         1. An image at least 1920 px wide is downloaded as a RENDITION: the largest of Wikimedia's standard widths
@@ -246,20 +257,25 @@ class CommonsSource:
         4. A rendition can be another format than its original (Wikimedia answers a JPEG for a TIFF and a PNG for an SVG): it
            is written beside `dest` with the extension of its own address, and that path is returned.
         The size of the stored file therefore differs from `meta["width"]` x `meta["height"]` (the original's): whoever records
-        the asset measures the file (`api.stored_image_size`). Files over 60 MB (or max_bytes) are refused with FileTooLarge."""
+        the asset measures the file (`api.stored_image_size`). Files over 60 MB (or max_bytes) are refused with FileTooLarge.
+        Research can supply a `long_side_range` for the rendition and a `fetch(url, path)` that validates the image,
+        enforces its byte cap and returns the stored path."""
         dest = Path(dest)
         kind = meta.get("kind") or kind_of(meta.get("mime", ""))
         floor = self.min_short_side if min_short_side is None else min_short_side
         w, h = int(meta.get("width") or 0), int(meta.get("height") or 0)
         size = int(meta.get("size") or 0)
-        target = rendition_target(w, h, size) if kind == "image" else None
-        sw, sh = expected_size(meta) if kind == "image" else (w, h)
+        target = rendition_target(w, h, size, long_side_range=long_side_range) if kind == "image" else None
+        sw, sh = expected_size(meta, long_side_range=long_side_range) if kind == "image" else (w, h)
         if kind == "image" and sw and sh and min(sw, sh) < floor:
             raise ImageTooSmall(f"{meta.get('source_id')}: {sw}x{sh} px would be stored (the original is {w}x{h}), "
                                 f"short side below {floor}")
         if not meta.get("url"):
             raise NotFound(f"{meta.get('source_id')}: no download url")
         cap = max_bytes or (MAX_VIDEO_BYTES if kind == "video" else MAX_IMAGE_BYTES)
+        if fetch is None:
+            def fetch(url, path):
+                return http.download_file(url, path, max_bytes=cap, opener=self._opener, sleep=self._sleep)
         download_url = meta["url"]
         scaled = False
 
@@ -273,14 +289,16 @@ class CommonsSource:
             raise http.FileTooLarge(f"{meta.get('source_id')}: {meta['size']} bytes exceeds cap {cap}")
         if scaled:
             dest = _beside(dest, download_url)
-        way_round = (not scaled) and kind == "image" and self._fallback_width(meta, floor) is not None
+        fallback = None
+        if not scaled and kind == "image":
+            fallback = target if long_side_range is not None else self._fallback_width(meta, floor)
         try:
-            with (http.hasty() if way_round else nullcontext()):       # a refused original has a rendition to fall back on: do not wait for the original
-                http.download_file(download_url, dest, max_bytes=cap, opener=self._opener, sleep=self._sleep)
+            with (http.hasty() if fallback is not None else nullcontext()):  # a refused original has a rendition to fall back on
+                dest = fetch(download_url, dest)
         except http.MediaHTTPError as refused:
             if scaled or kind != "image" or not refused.rate_limited:
                 raise
-            dest = self._fallback_rendition(meta, dest, floor, cap, refused)
+            dest = self._fallback_rendition(meta, dest, fallback, fetch, refused)
         if kind == "image" and not (w and h):
             aw, ah = image_size(dest)
             if aw and ah and min(aw, ah) < floor:
@@ -298,11 +316,11 @@ class CommonsSource:
             return None
         return fb
 
-    def _fallback_rendition(self, meta: dict, dest: Path, floor: int, cap: int, refused: http.MediaHTTPError) -> Path:
+    def _fallback_rendition(self, meta: dict, dest: Path, fb: int | None, fetch: Callable[[str, Path], Path],
+                            refused: http.MediaHTTPError) -> Path:
         """The original was refused with "too many requests": take the largest standard width below it when that rendition
         still passes the size floor. Any other outcome (no size known, the floor, no rendition address, the rendition refused
         or failing too) raises the ORIGINAL refusal, so the caller sees the wait time the source asked for."""
-        fb = self._fallback_width(meta, floor)
         if not fb:
             raise refused
         try:
@@ -310,12 +328,11 @@ class CommonsSource:
             if not thumb or thumb == meta["url"]:
                 raise refused
             target = _beside(dest, thumb)
-            http.download_file(thumb, target, max_bytes=cap, opener=self._opener, sleep=self._sleep)
+            return fetch(thumb, target)
         except http.MediaHTTPError as other:
             if other is refused:
                 raise
             raise refused from other
-        return target
 
 
 def _beside(dest: Path, rendition_url: str) -> Path:
