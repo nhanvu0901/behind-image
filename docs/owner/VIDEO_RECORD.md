@@ -918,3 +918,16 @@ The December 6 decision supersedes the visual ending rule below. The closing cha
 - Faults seen on stills & scorecard: dark/low-contrast `"GHENT ALTARPIECE"` caption (~0:57), clip text entering late at `2:45` and `5:04`, missing Erwin Panofsky picture at `5:22`, unnecessary `"Coat"` spotlight/label at `9:03` (`mark_unneeded`), ~36 s closing whole-painting hold (9:00–9:36).
 - Title candidates: "A Wedding or a Husband in Mourning?", "The Bride Who Might Already Be Gone", "What the Mirror Behind the Couple Shows".
 - Owner comments: none yet (reminder noted: try another model for the next painting).
+
+## The Arnolfini Portrait v10 (project arnolfini-v10, 2026-12-17)
+
+- What went in: automatic run `20261217-084834-2d62` by `agent:gemini-4-neon-medium`, 18 steps, 08:48 to 10:30 server time; made by another session, recorded here from the project's own documents.
+- Video: 10:16 (616 s, 75 shots, 62 of them on the painting), `Claude Render/eyck-the-arnolfini-portrait/eyck-the-arnolfini-portrait-v10.mp4`. Clips: 3 asked, 2 found, 2 shown.
+- Review leftovers (4, accepted by the run): `camera_restless` at 2:49 (`s_m025`), 4:06 (`s_m038`), 8:09 (`s_m074`), 8:25 (`s_m077`). Narration warnings: `i_too_few`, `hard_words` x7.
+- Owner comments (2026-12-17):
+  - the caption of a borrowed picture must stand at the left, not in the middle as now;
+  - the scene with the many small paintings round the mirror (8:09 to 8:36) has no pointing;
+  - at the amber beads (2:41 to 2:58) the painting is zoomed but the beads are far in the left corner; of two mock frames the owner chose the closer one between the two heads.
+- Causes found: the caption started under the picture's left edge (33.7% for a narrow picture, 4% for footage); the review saw the mirror scenes but could file one finding per shot and chose `camera_restless`, whose repair adds no mark; the head rule reframed 35 of 62 painting shots and nothing looked at where the subject lay afterwards (beads at x 1–5% with a face filling the frame; also the signature, the single flame, the carved figure, Costanza's shoes); a hold after a push replayed the push (2:49, 4:06); "fills the view" was judged by the longer side alone, so tall thin things got no mark.
+- Other faults seen by the agent on one frame per shot: 27 shots with the same +4.5% push whatever the plan said; seven shots on clothes, fur and the red bed (about 60 s) showing the same headless slice at waist height; the name card over Giovanni's chin at 1:30; 4 of 13 captions without a second line; one caption with a catalogue title ("Cœnotaphiorum (4)").
+- Fixes: briefs 7 (caption at the left margin), 8 (planned hold continues; review order of two faults), 9 (the thing between the heads), 10 (labels, readings, "fills" by area, review position measure) in `~/Desktop/prompt/`.
