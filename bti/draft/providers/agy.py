@@ -165,10 +165,11 @@ def _cancel_fn(cancel):
     return cancel
 
 
-def acquire_agent_lock(wait_for_lock, cancelled, on_progress):
-    """Acquire the shared provider lock, returning False when a waiting job is cancelled."""
+def acquire_agent_lock(wait_for_lock, cancelled, on_progress, lock=None):
+    """Acquire the provider lock (default: shared `LOCK`), returning False when a waiting job is cancelled."""
+    target = LOCK if lock is None else lock
     if not wait_for_lock:
-        if LOCK.acquire(blocking=False):
+        if target.acquire(blocking=False):
             return True
         raise DraftError("agy_busy", "another agent run is in progress")
 
@@ -176,7 +177,7 @@ def acquire_agent_lock(wait_for_lock, cancelled, on_progress):
     deadline = started + LOCK_WAIT_LIMIT_S
     acquired = False
     while not cancelled() and time.monotonic() < deadline:
-        acquired = LOCK.acquire(blocking=False)
+        acquired = target.acquire(blocking=False)
         if acquired:
             break
         if on_progress is not None:
@@ -185,12 +186,12 @@ def acquire_agent_lock(wait_for_lock, cancelled, on_progress):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        acquired = LOCK.acquire(timeout=min(1.0, remaining))
+        acquired = target.acquire(timeout=min(1.0, remaining))
         if acquired:
             break
     if acquired:
         if cancelled():
-            LOCK.release()
+            target.release()
             return False
         return True
     if cancelled():
@@ -262,7 +263,7 @@ class DefaultRunner:
 def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max_repairs: int = 2, check=None, cancel=None,
         on_progress=None, transcript_path: Path | None = None, guard=None, prompt: str = PROMPT, python: str | None = None,
         agy: str | None = None, out_dir_name: str = "out", runner=None, conversation_id: str | None = None,
-        wait_for_lock: bool = False) -> AgyResult:
+        wait_for_lock: bool = False, lock=None) -> AgyResult:
     """Run the agent. `runner` is `ctx.run_process` of the long job (cancel, the part limit and the process-tree kill are then the
     job's); without it a `DefaultRunner` is used. Raises DraftError before the program starts (not installed, too old, another
     run in progress); once it has started, everything is reported in the returned AgyResult (never raised).
@@ -280,7 +281,8 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
     check_cli(agy, env)
     res = AgyResult()
     cancelled = _cancel_fn(cancel)
-    if not acquire_agent_lock(wait_for_lock, cancelled, on_progress):
+    target_lock = LOCK if lock is None else lock
+    if not acquire_agent_lock(wait_for_lock, cancelled, on_progress, lock=target_lock):
         res.status = "cancelled"
         return res
     runner = runner or DefaultRunner(cancelled).run_process
@@ -458,5 +460,5 @@ def run(ws_root: Path, *, model: str | None = None, timeout: float = 1800.0, max
                 if diffs:
                     res.status, res.tampered = "tampered", diffs[:50]
         finally:
-            LOCK.release()
+            target_lock.release()
     return res

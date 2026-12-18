@@ -143,3 +143,49 @@ def test_review_job_enables_wait_and_renews_part_window(tmp_path, visual):
         review.run_model_review(tmp_path, [], model="fake", provider=Provider(), ctx=ctx)
     assert ctx.windows == 1
     assert ctx.notes == ["Đang chờ agent khác kết thúc…"]
+
+
+@pytest.mark.parametrize("mod,binary,event", [
+    (claudecode, "claude", {"type": "result", "subtype": "success"}),
+    (codex, "codex", {"type": "turn.completed"}),
+], ids=["claude", "codex"])
+def test_custom_semaphore_lock_allows_parallel_runs_and_caps_concurrency(mod, binary, event, tmp_path, monkeypatch):
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    monkeypatch.setattr(mod, "check_cli", lambda *args: None)
+    monkeypatch.setattr(mod, "build_command", lambda *args, **kwargs: ["fake"])
+    if mod is claudecode:
+        monkeypatch.setattr(mod.cc, "session_env", lambda model, env: env)
+
+    sem = threading.BoundedSemaphore(2)
+    barrier = threading.Barrier(2, timeout=5)
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+    entered_first_two = 0
+
+    def run_one():
+        def runner(cmd, *, on_line, **kw):
+            nonlocal active, peak, entered_first_two
+            assert not agy.LOCK.locked()
+            with guard:
+                active += 1
+                peak = max(peak, active)
+                entered_first_two += 1
+                join_barrier = entered_first_two <= 2
+            try:
+                if join_barrier:
+                    barrier.wait()
+                else:
+                    time.sleep(0.05)
+                on_line(json.dumps(event))
+                return 0
+            finally:
+                with guard:
+                    active -= 1
+        return mod.run(tmp_path, **{binary: "fake"}, runner=runner, wait_for_lock=True, lock=sem)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = [f.result(timeout=5) for f in [pool.submit(run_one) for _ in range(3)]]
+    assert [r.status for r in results] == ["ok", "ok", "ok"]
+    assert peak == 2
+    assert not agy.LOCK.locked()
