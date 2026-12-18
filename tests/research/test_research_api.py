@@ -194,3 +194,50 @@ def test_every_research_code_has_a_hint():
                  "research_picture_download", "research_no_output", "research_tampered", "research_nudity", "interrupted", "busy",
                  "confirm_required", "gate_needs_human", "real_models_off"):
         assert code in hints.HINTS, code
+
+
+def test_three_researches_can_start_and_fourth_waits(api, monkeypatch):
+    from threading import Event
+    from bti.library.research import passes
+
+    release = {str(n): Event() for n in range(4)}
+    entered = {str(n): Event() for n in range(4)}
+
+    def look(run, env, ctx):
+        title = run["identity"]["title"]
+        entered[title].set()
+        assert release[title].wait(10)
+        raise passes.Stop("not_enough_material", "not_enough_material", "test")
+
+    monkeypatch.setitem(passes.RUNNERS, "look", look)
+    started = []
+    try:
+        for n in range(3):
+            response = api.post("/api/library/research", json={**BODY, "title": str(n)})
+            assert response.status_code == 200, response.text
+            started.append(response.json())
+            assert entered[str(n)].wait(5)
+        response = api.post("/api/library/research", json={**BODY, "title": "3"})
+        assert response.status_code == 409 and response.json()["code"] == "busy"
+        assert len(store.all_runs()) == 3
+        for item in started:
+            detail = api.get(f"/api/library/research/{item['run']['id']}").json()["run"]
+            assert detail["job"]["id"] == item["job"]["id"]
+        assert len(api.get("/api/library/research?status=running").json()["runs"]) == 3
+        release["0"].set()
+        assert api.manager.wait(started[0]["job"], 5)["state"] == "done"
+        response = api.post("/api/library/research", json={**BODY, "title": "3"})
+        assert response.status_code == 200, response.text
+        started.append(response.json())
+        assert entered["3"].wait(5)
+        rid = started[1]["run"]["id"]
+        assert api.post(f"/api/library/research/{rid}/cancel", json={}).json()["run"]["status"] == "cancelled"
+        release["1"].set()
+        assert api.manager.wait(started[1]["job"], 5)["state"] == "cancelled"
+        assert store.load(rid)["status"] == "cancelled"
+        assert api.get(f"/api/library/research/{started[2]['run']['id']}").json()["run"]["status"] == "running"
+    finally:
+        for event in release.values():
+            event.set()
+        for item in started:
+            api.manager.wait(item["job"], 5)

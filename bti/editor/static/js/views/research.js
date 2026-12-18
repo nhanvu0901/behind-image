@@ -30,6 +30,21 @@ export async function researchList(setMain, scope) {
     } catch (e) { errorInto(err, e); } finally { btn.disabled = false; }
   } });
   const rows = sortRuns(data.runs);
+  const renderRows = (items) => items.length ? runsTable(items) : h('div', { class: 'empty', text: 'Chưa có lần nghiên cứu nào.' });
+  const list = h('div', null, renderRows(rows));
+  // Refresh the runs without resetting the form for the next painting.
+  const poll = (items) => {
+    if (!items.some(stillWorking)) return;
+    scope.timeout(async () => {
+      if (!list.isConnected) return;
+      try {
+        const latest = sortRuns((await api.get(BASE)).runs);
+        if (!list.isConnected) return;
+        list.replaceChildren(renderRows(latest));
+        poll(latest);
+      } catch (e) { errorToast(e); poll(items); }
+    }, 4000);
+  };
   setMain(h('h1', { class: 'lib-h', text: 'Nghiên cứu tranh trên web' }),
     h('div', { class: 'muted', text: 'Cho một bức tranh không có trong sách: tìm trên web (You.com), mô hình xem tranh và viết, một mô hình khác kiểm tra lại. '
       + 'Anh duyệt bài trước khi nó vào thư viện.' }),
@@ -40,8 +55,8 @@ export async function researchList(setMain, scope) {
       h('label', { class: 'chk' }, paid, 'Tôi đồng ý chi phí: ' + costLine(data.estimate)),
       h('div', { class: 'row' }, btn), err),
     h('h2', { text: 'Các lần nghiên cứu' }),
-    rows.length ? runsTable(rows) : h('div', { class: 'empty', text: 'Chưa có lần nghiên cứu nào.' }));
-  if (rows.some(stillWorking)) scope.timeout(() => { if (location.hash.startsWith('#/library/research')) researchList(setMain, scope).catch(errorToast); }, 4000);
+    list);
+  poll(rows);
 }
 
 function runsTable(rows) {

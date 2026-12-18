@@ -1201,7 +1201,7 @@ stored narration. It records `judge_failed`, `second_version_failed`, `judge_pic
 ## 16. Researching a painting on the web into the library (brief 2, `/api/library/research`)
 
 For a painting that no book of the library covers, or covers thinly. A run is a long job of the library (scope `library`, kind
-`research`; `GET /api/projects/library/longjobs` lists it). Only one research runs at a time. A run goes through six passes:
+`research`; `GET /api/projects/library/longjobs` lists it). Up to `parallel` researches (default 3, set in `config/research.json`) run at a time; when all slots are busy, a new start returns 409 `busy`. A run goes through six passes:
 
 | pass | what it does | paid calls |
 |---|---|---|

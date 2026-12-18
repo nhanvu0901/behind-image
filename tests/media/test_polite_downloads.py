@@ -295,3 +295,18 @@ def test_a_download_with_nothing_wrong_costs_no_wait_beyond_the_pacing(clock, mo
     monkeypatch.setitem(api._SOURCES, "commons", CommonsSource(opener=wiki, sleep=clock.sleep))
     api.import_candidate(tmp_path / "p", "commons", TITLE)
     assert all(s <= 1.0 for s in clock.sleeps) and len(clock.sleeps) == 2     # fetch_meta, then the rendition address, then the file: two waits of a second
+
+
+def test_cooldown_extension_during_wait_is_preserved(clock):
+    url = "https://upload.example.org/picture.jpg"
+    http._limited(url, 429, 20)
+
+    def wait_with_concurrent_refusal(seconds):
+        clock.sleep(seconds)
+        if len(clock.sleeps) == 1:
+            http._limited(url, 429, 40)
+            http._limited(url, 429, 5)  # a shorter refusal must not erase the longer one
+
+    http._cooldown_check(url, wait_with_concurrent_refusal)
+    assert clock.sleeps == [20.0, 40.0]
+    assert not http._COOLDOWN
