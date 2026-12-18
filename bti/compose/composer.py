@@ -952,6 +952,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     named_events.sort(key=lambda event: event[1])
     shots = []
     prev, prev_region = None, None
+    prior_thing_view = None
     ring_counts = {}
     # Owner-locked shots survive recomposition, so their marks consume the
     # same per-region budget as new marks.
@@ -990,6 +991,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     for i, moment in enumerate(entries):
         head_regions, required_heads, pbox_edge = [], (), painting_box
         camera_before_clearance = None
+        previous_thing_view, prior_thing_view = prior_thing_view, None
         start = moment["start"]
         end = min(entries[i + 1]["start"] if i + 1 < len(entries) else timing["duration"],
                   moment.get("_segment_end", timing["duration"]))
@@ -1791,9 +1793,41 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         repaired = True
                         notes.append({"moment": moment["id"], "rule": "C3",
                                       "what": "reframed to favor the subject with intact heads"})
+                # A single thing can need a tighter crop of the planned view
+                # when a nearby head dominates the settled frame.
+                view = pbox_edge if show.get("whole") else region_point_box(regions.get(region))
+                thing = None
+                if (view and not required_heads and not label_names and not number_names
+                        and not any("read" in intent for item in all_members for intent in item["say"])
+                        and all(item["show"] == show and item["w0"] >= first_sentence_end
+                                and item["line"] not in cold_line_ids | closing_line_ids | outro_line_ids
+                                and not item.get("_detail_context") for item in all_members)
+                        and start >= label_end):
+                    subjects = {detail.subject_thing(item, view, regions, cast) for item in all_members}
+                    if len(subjects) == 1:
+                        thing = next(iter(subjects))
+                if thing and thing not in annotated_heads(asset):
+                    box = region_point_box(regions[thing])
+                    locator = (moment.get("_locator") == thing and all(item.get("_locator") == thing for item in all_members)
+                               and end - start >= bundle.spec(detail.MAGNIFIER)["timing"]["min_s"] - 1e-6
+                               and any(all(detail.wide_for_detail(box, k[1:4]) for k in resolve_camera(keys))
+                                       for keys in (camera, camera_before_clearance)))
+                    if not locator:
+                        signature = (region, thing)
+                        settled = resolve_camera(camera)[-1][1:4]
+                        pose = (previous_thing_view[1] if previous_thing_view and previous_thing_view[0] == signature
+                                and i and "_segment_end" not in entries[i - 1]
+                                else detail.reframe_thing(settled, asset, pbox_edge, view, box))
+                        if pose:
+                            camera = [camera_key(pose)]
+                            prior_thing_view = (signature, pose)
+                            slots["image"]["region"] = thing
+                            chosen_region = thing
+                            notes.append({"moment": moment["id"], "rule": "C3",
+                                          "what": "framed the thing in a head-free view; the planned view is shown in part"})
                 poses = resolve_camera(camera)
                 held_seconds = end - start
-                if all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
+                if prior_thing_view is None and all(edge_speed(a[1:4], b[1:4], b[0] - a[0]) < 1 for a, b in zip(poses, poses[1:])):
                     held = poses[-1][1:4]
                     if repaired and held_seconds >= detail.CLOSE_HOLD_S:
                         # Start just wider when the settled crop is already at its fit.

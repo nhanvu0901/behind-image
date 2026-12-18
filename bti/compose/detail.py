@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import re
+from itertools import combinations
+
+from bti.engine.camera_motion import frame_rect
+from bti.visual.helpers import point_is_person
 
 from bti.draft.camera import head_cut, strict_inside_or_matte
 from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER, LocatorMagnifier
@@ -98,6 +102,107 @@ def reframe_region(pose, asset, painting, focus, devices, required_heads, *, dev
             if best is None or score > best:
                 best = score
     return best[-1] if best else None
+
+
+def _contains(outer, inner):
+    return (outer[0] <= inner[0] < inner[2] <= outer[2]
+            and outer[1] <= inner[1] < inner[3] <= outer[3])
+
+
+def subject_thing(moment, view, regions, cast):
+    """The single pointed thing, or the smallest own thing region in the view."""
+    points = {p["region"] for intent in moment.get("say", []) for p in intent.get("point", [])}
+    if points:
+        if len(points) != 1:
+            return None
+        name = next(iter(points))
+        box = region_point_box(regions.get(name))
+        if box and _area(box) > 0 and not point_is_person(name, cast.values(), regions):
+            return name
+        return None
+    member = cast.get(moment.get("about"), {})
+    if member.get("kind") != "thing":
+        return None
+    choices = []
+    for where in member.get("shown_by", []):
+        name = where.get("region")
+        box = region_point_box(regions.get(name))
+        if box and _contains(view, box):
+            choices.append((_area(box), name))
+    return min(choices)[1] if choices else None
+
+
+def reframe_thing(pose, asset, painting, view, subject):
+    """Find a painted, head-free crop keeping the thing and as much context as possible."""
+    heads = list(annotated_heads(asset).values())
+    sx, sy = (subject[0] + subject[2]) / 2, (subject[1] + subject[3]) / 2
+
+    def distance(candidate):
+        x, y, z = candidate
+        return ((x - sx) * z / W)**2 + ((y - sy) * z / H)**2
+
+    has_head = any(box_inside_frame(head, *pose, tol=1)[0] for head in heads)
+    at_edge = abs(sx - pose[0]) * pose[2] / W >= .4 or abs(sy - pose[1]) * pose[2] / H >= .4
+    if not has_head and not at_edge:
+        return None
+
+    # Every head-free frame lies on at least one side of each head. Keep
+    # only the available rectangles that can still contain the subject.
+    spaces = {painting}
+    for head in heads:
+        next_spaces = set()
+        for l, t, r, b in spaces:
+            if not visible_area(head, (l, t, r, b)):
+                next_spaces.add((l, t, r, b))
+                continue
+            for space in ((l, t, min(r, head[0] - .05), b), (max(l, head[2] + .05), t, r, b),
+                          (l, t, r, min(b, head[1] - .05)), (l, max(t, head[3] + .05), r, b)):
+                if _contains(space, subject):
+                    next_spaces.add(space)
+        spaces = {space for space in next_spaces
+                  if not any(other != space and _contains(other, space) for other in next_spaces)}
+    others = {box for reg in asset.get("regions", {}).values()
+              if (box := region_point_box(reg)) and box not in (view, subject) and _contains(view, box)}
+    max_zoom = min(sharp_limit(asset["width"], asset["height"]), region_fit(subject))
+    best = None
+    for space in spaces:
+        min_zoom = max(W / (space[2] - space[0]), H / (space[3] - space[1]))
+        if min_zoom > max_zoom:
+            continue
+        # Visibility and slicing change at region edges. Include the zooms
+        # where two such edges can coincide with opposite frame edges.
+        local_regions = [box for box in others if visible_area(box, space)]
+        boxes = [space, view, subject, *local_regions]
+        edges = [sorted({edge for box in boxes for edge in (box[axis], box[axis+2])
+                         if space[axis] <= edge <= space[axis+2]}) for axis in (0, 1)]
+        zooms = {min_zoom, max_zoom}
+        for axis, span in enumerate((W, H)):
+            zooms.update(z for a, b in combinations(edges[axis], 2)
+                         if min_zoom <= (z := span / (b - a)) <= max_zoom)
+        for z in sorted(zooms):
+            centers = []
+            for axis, half, center in ((0, W / (2*z), sx), (1, H / (2*z), sy)):
+                lo = max(space[axis] + half, subject[axis+2] - half)
+                hi = min(space[axis+2] - half, subject[axis] + half)
+                if lo > hi + 1e-6:
+                    break
+                choices = {lo, hi, min(max(center, lo), hi)}
+                choices.update(value for edge in edges[axis] for value in (edge - half, edge + half)
+                               if lo <= value <= hi)
+                centers.append(choices)
+            if len(centers) != 2:
+                continue
+            for x in centers[0]:
+                for y in centers[1]:
+                    candidate = (x, y, z)
+                    crop = frame_rect(candidate)
+                    sliced = sum(1e-6 < visible_share(box, crop) < 1 - 1e-6 for box in local_regions)
+                    score = (-sliced, round(visible_area(view, crop), 6), -distance(candidate), candidate)
+                    if best is None or score > best:
+                        best = score
+    if best and (has_head or distance(best[-1]) < distance(pose)):
+        return best[-1]
+    return None
 
 
 def locator_target(moment, regions, painting):
