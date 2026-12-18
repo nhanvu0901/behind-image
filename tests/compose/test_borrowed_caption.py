@@ -94,6 +94,7 @@ def test_clip_gets_caption_and_cast_credit():
     caption, = shot['overlays']
     assert caption['technique'] == 'X-ANN-02'
     assert caption['start'] == shot['start']
+    assert caption['params']['x_pct'] == 4
     assert caption['params']['artist_year'] == 'merchant banker'
     assert any(n['what'] == "intro subject not drawn: the picture's caption names it" for n in notes)
 
@@ -146,6 +147,44 @@ def test_saved_legacy_intro_compose_action_accepts_new_caption_rule(tmp_path, mo
     assert [o['technique'] for o in shot['overlays']] == ['X-ANN-02']
 
 
+@pytest.mark.parametrize('width,height,part', [
+    (800, 1000, False),
+    (3000, 1000, False),
+    (4000, 3000, True),
+], ids=['narrow', 'wide', 'framed-part'])
+@pytest.mark.parametrize('x_pct', [4, 6.25])
+def test_plain_caption_uses_frame_margin_and_stays_below_picture(width, height, part, x_pct):
+    from bti.compose.composer import _screen_y_extrema, _strip_box
+    from bti.engine.registry import load_bundle
+    from bti.picks.auto.shapes import box_to_region
+
+    visual, timing, picks = case('place', mode='want')
+    asset = picks['assets']['B']
+    asset.update(width=width, height=height, caption_by='Recorded credit')
+    if part:
+        asset['regions'] = {'WANTPART_TEST': box_to_region((.65, .6, .95, .95), width, height)}
+        visual['wanted'][0].update(kind='work', must_show='the relevant part', part_region='WANTPART_TEST')
+
+    sb, _ = compose(visual, timing, picks, {'id': 'gae', 'caption': {'x_pct': x_pct}})
+    shot = next(s for s in sb['shots'] if s['id'] == 's_m1')
+    caption, = shot['overlays']
+    assert caption['technique'] == 'X-ANN-02'
+    assert caption['params']['look'] == 'plain'
+    assert caption['params']['x_pct'] == x_pct
+
+    keys = shot['params']['camera']
+    if part:
+        assert shot['slots']['image']['region'] == 'WANTPART_TEST'
+        assert keys[-1]['zoom'] > keys[0]['zoom'] * 1.06
+    assert len(keys) > 1
+    bundle = load_bundle('gae')
+    top = _strip_box(caption, bundle)[1]
+    clear_top = top - bundle.sv('caption', 'clear_above_pct') * 1080 / 100
+    for first, last in zip(keys, keys[1:]):
+        _, bottom = _screen_y_extrema(height, first['cy'], first['zoom'], last['cy'], last['zoom'])
+        assert bottom < clear_top
+
+
 @pytest.mark.parametrize('kind,box,final_pose,insufficient', [
     ('work', (.65, .6, .95, .95), (2442.35, 2472.93, .61631), False),
     ('object', (.65, .6, .95, .95), (2442.35, 2472.93, .61631), False),
@@ -185,6 +224,7 @@ def test_wanted_part_camera_starts_whole_and_settles_above_caption(kind, box, fi
     assert caption['start'] == shot['start']
     assert caption['dur'] == original['overlays'][0]['dur']
     assert caption['params']['title'] == original['overlays'][0]['params']['title']
+    assert caption['params']['x_pct'] == original['overlays'][0]['params']['x_pct'] == 4
     assert any(n.get('reason') == 'detail_insufficient_pixels' for n in notes) == insufficient
     if final_pose is None:
         assert shot == original
