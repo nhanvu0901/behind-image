@@ -1528,3 +1528,28 @@ def test_number_frame_edge_clears_name_card(tmp_path):
     assert all(row["value_pos"][1] + row["ar"]["value"].below <= bottom + 1 for row in number.lay)
     assert number.lay[-1]["value_pos"][1] > bottom - 0.05 * H
     assert np.any(gray(frame(project, 3))[int(bottom - 0.12 * H):int(bottom)] > GREY + 35)
+
+
+def test_key_uses_nearby_text_without_a_leader_when_group_edges_are_far():
+    from types import SimpleNamespace
+
+    art = SimpleNamespace(width=160, cap=26, below=7)
+    labels = [{"side": "auto", "at": 0, "ref": "part"}]
+    anchors = {0: (200, 90, 25, 25)}
+    group = (100, 50, 1800, 1000)
+    args = (labels, [art], [0], {}, anchors, group, [], 2)
+    inside, beside = set(), set()
+    positions, _ = X.key_label_layout(*args, min_share=.90, inside=inside, beside=beside)
+    assert set(positions) == {0}
+    left, base, _ = positions[0]
+    assert math.hypot(left + art.width / 2 - 200, base - art.cap / 2 - 90) < 360
+    assert inside == beside == {0}
+
+
+def test_long_leader_is_never_drawn():
+    # The same final drawing guard applies to normal and frame-edge leaders.
+    frame = np.zeros((H, W, 3), np.float32)
+    X.LabelsKey.draw_leader(frame, 100, 100, 100, 461, 1)
+    assert not frame.any()
+    X.LabelsKey.draw_leader(frame, 100, 100, 100, 459, 1)
+    assert frame.any()

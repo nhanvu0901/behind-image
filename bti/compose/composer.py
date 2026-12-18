@@ -2405,7 +2405,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 strips = [(o["start"]["t"], o["start"]["t"] + o["dur"], key_strip_box(bundle, o))
                           for o in shot["overlays"] if o["technique"] in ("X-ANN-01", "X-ANN-02")]
 
-                def label_layout(camera, rows=None, first=None, last=None, *, try_inside=True, edge=None):
+                def label_layout(camera, rows=None, first=None, last=None, *, try_inside=True, edge=None, beside=None):
                     """Check the same label positions and strip clearance that the renderer uses."""
                     rows = labels if rows is None else rows
                     first = ov_start if first is None else first
@@ -2429,7 +2429,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         positions, far_side = key_label_layout(
                             *layouts[pose][:-1], t - first + 1e-6, min_share=mark_visible_share, try_inside=try_inside,
                             obstacles=[box for lo, hi, box in strips if lo <= t < hi],
-                            edge_style=bundle.style.get("frame_edge") if edge is not None else None, edge=edge)
+                            edge_style=bundle.style.get("frame_edge") if edge is not None else None, edge=edge, beside=beside)
                         missing.update(i for i, row in enumerate(rows)
                                        if row["at"] <= t - first + 1e-6 and i not in positions)
                         far.update(far_side)
@@ -2537,6 +2537,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             stage_end = min(stage_end + key_leave, ov_end)
                         for idx in sorted(stage_far):
                             notes.append({"moment": moment["id"], "rule": "C7", "region": stage_rows[idx]["ref"], "reason": "far_side", "what": "label %s placed on far side because the near side and vertical sides had no safe space" % stage_rows[idx]["text"]})
+                        beside = set()
+                        label_layout(cam_for_key, stage_rows, stage_start, stage_end, beside=beside)
+                        for idx in sorted(beside):
+                            notes.append({"moment": moment["id"], "rule": "C7", "region": stage_rows[idx]["ref"],
+                                          "what": "label placed beside its part without a long leader"})
                         overlay("KEY-01", {
                             "labels": stage_rows,
                             "leader": "hairline",

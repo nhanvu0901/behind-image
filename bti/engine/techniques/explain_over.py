@@ -403,7 +403,7 @@ def _key_near_side(anchor, parent):
     return 'e' if abs(parent[2] - anchor[0]) <= abs(anchor[0] - parent[0]) else 'w'
 
 
-def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau, obstacles):
+def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau, obstacles, max_leader, long_leaders):
     m, pad = EDGE_MARGIN * H, BOX_PAD * H
     parent = avoids[0] if avoids else None
     # The first avoid is the shot's region. A tighter enclosing object (for
@@ -464,6 +464,9 @@ def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau, obstacles)
                         continue
                     if not inside(seg[0], seg[1]) and _key_segment_crosses_box(seg, parent):
                         continue
+                if math.dist(seg[:2], seg[2:]) > max_leader:
+                    long_leaders.add(i)
+                    continue
                 found = (x, y, box, seg, side)
                 break
             if found:
@@ -571,7 +574,7 @@ def _pack_key_edge_labels(arts, anchors, pending, placed, obstacles, config, *, 
 
 def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoids, tau,
                      leader_mode="hairline", *, min_share=None, obstacles=(), try_inside=True,
-                     inside=None, edge_style=None, edge=None):
+                     inside=None, edge_style=None, edge=None, beside=None):
     """Keep the existing outer and inner placements, then try the lower edge."""
     if min_share is None:
         return _key_outer_layout(labels, arts, order, sides, anchors, object_box, extra_avoids, tau, leader_mode)
@@ -579,8 +582,9 @@ def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoi
     parts = {i: clipped for i, anchor in anchors.items()
              if (clipped := visible_mark_box(_part_box(anchor), min_share)) is not None}
     visible = {i: _clipped_anchor(anchors[i], part) for i, part in parts.items()}
+    long_leaders = set()
     positions, far = _key_outer_layout(labels, arts, order, sides, visible, object_box, extra_avoids,
-                                       tau, leader_mode, obstacles)
+                                       tau, leader_mode, obstacles, max_leader=min(W, H) / 3, long_leaders=long_leaders)
     if not try_inside:
         return positions, far
     placed = [(x, y - arts[i].cap, x + arts[i].width, y + arts[i].below)
@@ -627,6 +631,31 @@ def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoi
             placed.append(box)
             if inside is not None:
                 inside.add(i)
+            if beside is not None and i in long_leaders:
+                beside.add(i)
+    # If the group has no nearby outer space, place the text beside its own
+    # part over the dimmed ground without a leader. Preserve clear labels and
+    # strips, and avoid covering any other labelled part.
+    for i in order:
+        if i in positions or i not in long_leaders or i not in visible or tau < labels[i]["at"]:
+            continue
+        a, anchor = arts[i], visible[i]
+        blocked = [*obstacles, *placed, *(part for j, part in parts.items() if j != i)]
+        near = _key_near_side(anchor, extra_avoids[0] if extra_avoids else None)
+        sides_near = [near, "n", "s", "w" if near == "e" else "e"]
+        for side in sides_near:
+            left, base, _ = _key_box_for(side, a, *anchor)
+            left = min(max(left, margin), W - margin - a.width)
+            base = min(max(base, margin + a.cap), H - margin - a.below)
+            box = (left, base - a.cap, left + a.width, base + a.below)
+            if not any(_hit(box, b, pad) for b in blocked):
+                positions[i] = (left, base, 1.0)
+                placed.append(box)
+                if inside is not None:
+                    inside.add(i)
+                if beside is not None:
+                    beside.add(i)
+                break
     if edge_style:
         pending = [i for i in order if i in visible and i not in positions and tau >= labels[i]["at"]]
         if pending:
@@ -638,9 +667,11 @@ def key_label_layout(labels, arts, order, sides, anchors, object_box, extra_avoi
 
 
 def _key_outer_layout(labels, arts, order, sides, anchors, object_box, extra_avoids, tau,
-                      leader_mode, obstacles=()):
+                      leader_mode, obstacles=(), max_leader=float("inf"), long_leaders=None):
+    if long_leaders is None:
+        long_leaders = set()
     if object_box is not None and leader_mode != "none" and all(lb["side"] == "auto" for lb in labels):
-        return _key_safe_outer(labels, arts, order, anchors, object_box, extra_avoids, tau, obstacles)
+        return _key_safe_outer(labels, arts, order, anchors, object_box, extra_avoids, tau, obstacles, max_leader, long_leaders)
     m, pad = EDGE_MARGIN * H, BOX_PAD * H
     multi_outer = object_box is not None
     out, boxes = {}, {}
@@ -769,6 +800,9 @@ def _key_outer_layout(labels, arts, order, sides, anchors, object_box, extra_avo
             seg = _key_leader_geometry(anchors[i], arts[i], left, base)
             if seg is None:
                 checked[i] = safe[i]
+                continue
+            if math.dist(seg[:2], seg[2:]) > max_leader:
+                long_leaders.add(i)
                 continue
             if leader_mode == "auto" and i not in col_labels:
                 sx, sy, rx, ry = anchors[i]
@@ -1158,7 +1192,7 @@ class LabelsKey(NeedsCamera, OverlayRenderer):
     @staticmethod
     def draw_leader(f, px, py, ex, ey, alpha):
         n = math.hypot(ex - px, ey - py)
-        if n < 6:
+        if n < 6 or n > min(W, H) / 3:
             return
         px, py = px + (ex - px) / n * 3.0, py + (ey - py) / n * 3.0               # a little air between the letters and the line
         x0, y0 = int(min(px, ex)) - 4, int(min(py, ey)) - 4
