@@ -169,12 +169,15 @@ def test_label_set_keeps_margin_on_every_part():
 
     data = scene()
     detail = data[0]["moments"][1]
+    thing = (1600, 1308, 1692, 1750)
+    other = (1632, 1290, 2256, 1838)
+    data[2]["assets"]["painting"]["regions"].update(THING=region(thing), OTHER=region(other))
     detail["say"] = [{"labels": [{"region": "THING", "word": 5, "text": "Part one"},
                                 {"region": "OTHER", "word": 6, "text": "Part two"}]}]
     shots, _ = run(data)
     shot = shots["detail"]
     for key in shot["params"]["camera"]:
-        assert labels_fit([BOXES["THING"], BOXES["OTHER"]], pose(key), (0, 0, 3840, 5253))
+        assert labels_fit([thing, other], pose(key), (0, 0, 3840, 5253))
     assert sum(len(o["params"]["labels"]) for o in shot["overlays"] if o["technique"] == "KEY-01") == 2
 
 
@@ -184,5 +187,61 @@ def test_label_margin_exempts_only_the_painted_edge():
     painting = (0, 0, 3840, 5253)
     camera = (960, 540, 1)
     assert labels_fit([(0, 100, 100, 200)], camera, painting)
-    assert not labels_fit([(0, 10, 100, 200)], camera, painting)
-    assert not labels_fit([(0, 100, 100, 200), (20, 300, 70, 350)], camera, painting)
+    assert labels_fit([(0, 10, 100, 200)], camera, painting)
+    assert labels_fit([(0, 100, 100, 200), (20, 300, 70, 350)], camera, painting)
+    assert not labels_fit([(10, 100, 100, 200)], (965, 540, 1), painting)
+
+
+@pytest.mark.parametrize("boxes, view, head_free", [
+    ([(2426, 932, 2514, 1148), (2284, 1118, 2484, 1528)], (1555, 919, 2669, 1545), True),
+    ([(4, 4504, 596, 5162), (1842, 3256, 2138, 3428)], (4, 3256, 2138, 5162), False),
+])
+def test_label_clearance_uses_available_space(boxes, view, head_free):
+    from bti.compose.detail import label_margin, labels_fit
+
+    data = scene()
+    moment = data[0]["moments"][1]
+    moment["say"] = [{"labels": [{"region": "THING", "word": 5, "text": "Part one"},
+                                 {"region": "OTHER", "word": 6, "text": "Part two"}]}]
+    data[2]["assets"]["painting"]["regions"].update({n: region(b) for n, b in zip(("THING", "OTHER", "VIEW"), (*boxes, view))})
+    shots, notes = run(data)
+    shot = shots["detail"]
+    painting = (0, 0, 3840, 5253)
+    for key in shot["params"]["camera"]:
+        p = pose(key)
+        frame = frame_rect(p)
+        assert all(visible_share(box, frame) == pytest.approx(1) for box in boxes)
+        assert all(visible_share(BOXES[name], frame) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
+        if head_free:
+            assert 1528 - 1e-6 <= frame[0] < frame[2] <= 2686 + 1e-6
+            assert label_margin(boxes, p, painting) == pytest.approx((1 - 596 / (1158 * 1080 / 1920)) / 2, abs=1e-5)
+        else:
+            assert labels_fit(boxes, p, painting)
+            assert frame[3] == pytest.approx(5253, abs=.01)
+            assert (3256 - frame[1]) / (frame[3] - frame[1]) >= .05 - 1e-6
+    assert sum(len(o["params"]["labels"]) for o in shot["overlays"] if o["technique"] == "KEY-01") == 2
+    assert any(("available head-free space" if head_free else "painted edge") in n["what"] for n in notes)
+
+
+def test_separate_hold_of_reframed_thing_does_not_reverse():
+    data = scene()
+    # A longer first shot reaches the tight side of the available crop.
+    cursor = 0
+    for i, seconds in enumerate((8, 12, 6, 8)):
+        for j in range(4):
+            word = data[1]["words"][4 * i + j]
+            word.update(s=cursor + seconds * j / 4, e=cursor + seconds * (j + 1) / 4 - .1)
+        cursor += seconds
+    data[1]["duration"] = cursor
+    shots, _ = run(data, {"id": "gae", "quality": {"painting_hold_max_s": 4}})
+    push = shots["detail"]["params"]["camera"]
+    hold = shots["held"]["params"]["camera"]
+    assert push[-1]["zoom"] > push[0]["zoom"]
+    assert pose(hold[0]) == pose(push[-1])
+    assert all(k["zoom"] >= hold[0]["zoom"] - 1e-9 for k in hold)
+    for axis in ("cx", "cy", "zoom"):
+        assert all((push[-1][axis] - push[0][axis]) * (k[axis] - hold[0][axis]) >= -1e-9 for k in hold)
+    for key in hold:
+        crop = frame_rect(pose(key))
+        assert all(visible_share(BOXES[name], crop) == pytest.approx(1) for name in ("THING", "OTHER"))
+        assert all(visible_share(BOXES[name], crop) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
