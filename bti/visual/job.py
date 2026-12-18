@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
 
 from bti.picks.doc import caption_fields, caption_value_valid
@@ -28,6 +29,9 @@ def apply_choices(visual: dict, choices: dict, search: dict) -> dict:
         found = result.get('status') == 'found' and result.get('picture') and not lacks_required_detail(w, result)
         w['status'] = 'found' if found else 'none'
         w['picture'] = result['picture'] if found else None
+        w.pop('part_region', None)
+        if found and result.get('part_region'):
+            w['part_region'] = result['part_region']
         w['tried'] = list(search.get('wants', {}).get(w['id'], {}).get('tried_queries') or [])
     wants = {w['id']: w for w in out['wanted']}
     cast = {c['id']: c for c in out.get('cast', [])}
@@ -59,6 +63,48 @@ def usable_choices(visual: dict, choices: dict) -> dict:
     wants = {want['id']: want for want in visual['wanted']}
     return {wid: {**row, 'pick': None} if lacks_required_detail(wants.get(wid, {}), row) else row
             for wid, row in choices.items()}
+
+
+def store_choice_region(writer, want, choice, key, asset, log):
+    """Store an optional chooser box through the picks region check and typed operations."""
+    from bti.picks import service
+    from bti.picks.auto.shapes import region_name
+    from bti.visual.schema import PART_REGION_PREFIX, PART_VIEW_KINDS
+
+    if 'box' not in choice:
+        return None
+    box = choice['box']
+    wid = want['id']
+    if (want.get('kind') not in PART_VIEW_KINDS or not want.get('must_show')
+            or choice.get('shows_it') is not True or asset.get('kind') == 'video'):
+        return None
+    width, height = asset.get('width'), asset.get('height')
+    if not width or not height:
+        log(f'{wid}: Bỏ box vì chưa biết kích thước ảnh.')
+        return None
+    x0, y0, x1, y1 = box
+    region = {'x': (x0 + x1) * width / 2, 'y': (y0 + y1) * height / 2,
+              'rx': (x1 - x0) * width / 2, 'ry': (y1 - y0) * height / 2, 'label': ''}
+    if not region['rx'] or not region['ry']:
+        log(f'{wid}: detail_insufficient_pixels; vùng ảnh quá nhỏ, dùng ảnh toàn cảnh.')
+        return None
+    # Include the geometry so a changed choice never overwrites a previous region.
+    digest = hashlib.sha256(repr((wid, region)).encode()).hexdigest()[:11].upper()
+    base = PART_REGION_PREFIX + digest
+    existing = asset.get('regions') or {}
+    name = next((n for n, value in existing.items()
+                 if (n == base or n.startswith(base + '_')) and value == region), None)
+    if name:
+        return name
+    name = region_name(base, set(existing))
+    try:
+        checked = service.check_regions({**existing, name: region}, asset)[name]
+    except service.PicksError:
+        log(f'{wid}: Bỏ box vì vùng ảnh không hợp lệ.')
+        return None
+    writer.send([{'op': 'set_region', 'asset': key, 'region': name, **checked}],
+                'Agent viết kịch bản hình: vùng trên ảnh mượn')
+    return name
 
 
 def _clip_choice_errors(wid: str, row: dict, candidates: list[dict]) -> list[str]:
@@ -476,8 +522,14 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         choices = {}
         clock = seams.get('clock') or time.time
         limited = state['search']['limited']
-        clip_ids = {want['id'] for want in visual['wanted'] if want['kind'] == 'clip'}
+        wants = {want['id']: want for want in visual['wanted']}
+        clip_ids = {wid for wid, want in wants.items() if want['kind'] == 'clip'}
         selected = usable_choices(visual, state['choice'])
+        from bti.visual.validate import valid_choice_box
+        for wid, row in selected.items():
+            if 'box' in row and not valid_choice_box(row['box']):
+                ctx.log(f'{wid}: Bỏ box không hợp lệ; cần bốn tọa độ từ 0 đến 1 theo thứ tự x0, y0, x1, y1.')
+                selected[wid] = {k: v for k, v in row.items() if k != 'box'}
         duplicates = duplicate_choices(visual, selected, state['search'])
         for wid, choice in selected.items():
             if wid in duplicates:
@@ -533,6 +585,9 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             period = choice['period'] if choice['period'] is not None else asset.get('period')
             writer.send([{'op': 'set_picture_info', 'asset': key, 'shows': shows, 'period': period}], 'Agent viết kịch bản hình: thông tin ảnh')
             choices[wid] = {'status': 'found', 'picture': key}
+            part_region = store_choice_region(writer, wants[wid], choice, key, asset, ctx.log)
+            if part_region:
+                choices[wid]['part_region'] = part_region
         if clip_ids:
             clips.clear_previews(pdir)
         visual = apply_choices(visual, choices, state['search'])
