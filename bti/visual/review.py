@@ -608,7 +608,7 @@ def _naming_word_for_moment(moment, words, cast, regions):
 SMALL_W, SMALL_H, BIG_W, BIG_H, SHEET_W, SHEET_MAX_SHOTS, SHEET_MAX_H = 426, 272, 640, 392, 1280, 6, 2600
 
 
-def camera_line(keys, previous=None, size=None):
+def camera_line(keys, previous=None, size=None, *, planned_hold=False):
     """One plain line saying how a shot's camera moves, from its keys in painting pixels."""
     from bti.engine.camera_motion import turn_backs, mean_pose, same_view
     keys = [k for k in keys if isinstance(k, dict) and all(isinstance(k.get(a), (int, float)) for a in ('cx', 'cy', 'zoom'))]
@@ -651,7 +651,9 @@ def camera_line(keys, previous=None, size=None):
     ok = lambda k: isinstance(k, dict) and all(isinstance(k.get(a), (int, float)) for a in ('cx', 'cy', 'zoom'))
     previous = [k for k in previous or [] if ok(k)]
     keys_ok = [k for k in keys if ok(k)]
-    if keys_ok and previous and size and size[0] and size[1]:
+    if planned_hold:
+        parts.append('continues the view of the shot before')
+    elif keys_ok and previous and size and size[0] and size[1]:
         similar, overlap = same_view(mean_pose(previous), mean_pose(keys_ok), size[0], size[1])
         if similar:
             parts.append(f'same view as the shot before (shares {overlap * 100:.0f}%)')
@@ -782,6 +784,7 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
     rows, sheets, paths, plans = [], [], [], []
     frame_no = 0
     previous_camera = None
+    previous_show = None
     spans = frame_spans(storyboard or {}, timing)
     for shot in resolved_shots:
         if cancelled():
@@ -791,6 +794,10 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
         asset_id = (((shot.get('slots') or {}).get('image') or {}).get('asset'))
         previous_keys = previous_camera[1] if previous_camera and previous_camera[0] == asset_id else None
         previous_camera = (asset_id, keys) if keys and asset_id else None
+        moment = moments.get(shot.get('moment'), {})
+        show = moment.get('show')
+        planned_hold = bool(show) and show == previous_show and moment.get('move') == 'hold'
+        previous_show = show
         if wanted is not None and sid not in wanted:
             continue
         t0, t1 = shot.get('_t0'), shot.get('_t1')
@@ -798,7 +805,6 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             raise ReviewError('invalid resolved shot')
         covered = shot_map.get(sid, [])
         spoken = ' '.join(w['w'] for w in words if t0 <= float(w['s']) < t1)
-        moment = moments.get(shot.get('moment'), {})
         about = cast.get(moment.get('about'), {})
         eps = min(0.05, (t1 - t0) * 0.1)
         # Three movement frames (start, middle, end), never on a cut.
@@ -838,10 +844,10 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             t = sample_time(shot, t0, t1)
             if all(abs(t - c[1]) > 0.4 for c in candidates):
                 candidates.append((shot.get('moment'), t, spoken, about.get('name')))
-        plans.append((shot, sid, t0, t1, covered, spoken, moment, about, candidates, asset_id, keys, previous_keys))
+        plans.append((shot, sid, t0, t1, covered, spoken, moment, about, candidates, asset_id, keys, previous_keys, planned_hold))
     # The frames are drawn in parallel (the scene draws frames from several threads, as draw_check does), then laid out in order.
     frames = iter(_render_frames(project, [c[1] for plan in plans for c in plan[8]], cancelled))
-    for shot, sid, t0, t1, covered, spoken, moment, about, candidates, asset_id, keys, previous_keys in plans:
+    for shot, sid, t0, t1, covered, spoken, moment, about, candidates, asset_id, keys, previous_keys, planned_hold in plans:
         shot_frames, shot_tiles = [], []
         for index, (m_id, t, f_words, thing) in enumerate(candidates):
             frame_no += 1
@@ -862,14 +868,22 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
                 if intent.get('read', {}).get('region'):
                     names.append(intent['read']['region'])
             facts = measure_frame(storyboard, timing, main, regions, names, t, spans=spans)
-            facts['regions'] = [{'region': name, **measure_frame(storyboard, timing, main, regions, [name], t, spans=spans)}
-                                for name in dict.fromkeys(names)]
+            facts['regions'] = []
+            for name in dict.fromkeys(names):
+                region = measure_frame(storyboard, timing, main, regions, [name], t, spans=spans, include_position=True)
+                x, y = region['centre_x'], region['centre_y']
+                position = None
+                if x is not None and y is not None:
+                    position = f'centre {x:.0%} across, {y:.0%} down'
+                    if region['at_edge']:
+                        position += '; at the edge'
+                facts['regions'].append({'region': name, **region, 'position': position})
             shot_frames.append({'number': frame_no, 'moment': m_id, 'time': t, 'screen': facts,
                                 'words': f_words, 'thing': thing})
         covered_ids = [m['id'] for m in covered] or ([shot['moment']] if shot.get('moment') else [])
         note_mids = set(covered_ids) | ({shot['moment']} if shot.get('moment') else set())
         asset = assets.get(asset_id) or {}
-        camera = camera_line(keys, previous_keys, (asset.get('width'), asset.get('height')))
+        camera = camera_line(keys, previous_keys, (asset.get('width'), asset.get('height')), planned_hold=planned_hold)
         # A shot's row holds its three movement frames and one named-moment frame; a sheet holds six rows and never splits a shot.
         height = SMALL_H + ((len(shot_tiles) - 3 + 1) // 2) * BIG_H
         if not sheets or sheets[-1]['shots'] >= SHEET_MAX_SHOTS or sheets[-1]['h'] + height > SHEET_MAX_H:

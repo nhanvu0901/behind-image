@@ -217,11 +217,13 @@ def frame_spans(sb, timing):
     return _spans(sb, timing)
 
 
-def measure_frame(sb, timing, main, regions, region_names, t, *, spans=None):
-    """Screen facts at the exact review frame; unknown measurements remain null."""
+def measure_frame(sb, timing, main, regions, region_names, t, *, spans=None, include_position=False):
+    """Screen facts at the exact review frame; optionally locate a single region."""
     tm, spans = spans if spans is not None else _spans(sb, timing)
     row = next((x for x in spans if x[0] <= t < x[1]), None)
     result = {"size_frame_height": None, "in_frame": None, "darkened": None}
+    if include_position:
+        result.update(centre_x=None, centre_y=None, at_edge=None)
     boxes = [region_point_box(regions.get(name)) for name in region_names]
     boxes = [box for box in boxes if box and box[2] > box[0] and box[3] > box[1]]
     if not row or not boxes:
@@ -237,12 +239,23 @@ def measure_frame(sb, timing, main, regions, region_names, t, *, spans=None):
     if not keys:
         return result
     cx, cy, z = camera_at(keys, t)
+    frame_w, frame_h = W / z, H / z
+    left, right = cx - frame_w / 2, cx + frame_w / 2
+    top, bottom = cy - frame_h / 2, cy + frame_h / 2
+
     def visible_size(box):
-        width = max(0.0, min(box[2], cx + 960 / z) - max(box[0], cx - 960 / z))
-        height = max(0.0, min(box[3], cy + 540 / z) - max(box[1], cy - 540 / z))
+        width = max(0.0, min(box[2], right) - max(box[0], left))
+        height = max(0.0, min(box[3], bottom) - max(box[1], top))
         return max(width, height) * z / 1080 if width and height else 0.0
     result.update(size_frame_height=round(max(map(visible_size, boxes)), 4),
                   in_frame=any(_visible(box, (cx, cy, z)) for box in boxes), darkened=False)
+    if include_position and len(boxes) == 1:
+        x0, y0, x1, y1 = boxes[0]
+        x = ((x0 + x1) / 2 - left) / frame_w
+        y = ((y0 + y1) / 2 - top) / frame_h
+        result.update(centre_x=round(x, 4), centre_y=round(y, 4),
+                      at_edge=x <= 0.1 or x >= 0.9 or y <= 0.1 or y >= 0.9
+                      or x0 <= left or x1 >= right or y0 <= top or y1 >= bottom)
     for ov in shot.get("overlays") or []:
         if ov.get("technique") not in ("HI-01", "X-HI-01", "KEY-01"):
             continue

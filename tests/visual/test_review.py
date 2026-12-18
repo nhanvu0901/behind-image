@@ -312,6 +312,64 @@ def test_review_frame_contains_measurements_for_named_region(tmp_path):
     assert screen['regions'][0]['region'] == 'CANDLE'
 
 
+def test_review_region_positions_and_edge_wording(tmp_path):
+    import numpy as np
+    from bti.visual.review import prepare_sheets, write_review_workspace
+
+    # The camera at zoom 2 shows x=520..1480 and y=730..1270.
+    regions = {
+        'R1': {'x': 568, 'y': 1000, 'rx': 10, 'ry': 10},
+        'R2': {'x': 1000, 'y': 757, 'rx': 10, 'ry': 10},
+        'R3': {'x': 1432, 'y': 1000, 'rx': 10, 'ry': 10},
+        'R4': {'x': 1000, 'y': 1243, 'rx': 10, 'ry': 10},
+        'R5': {'x': 760, 'y': 1000, 'rx': 240, 'ry': 20},
+        'R6': {'x': 1000, 'y': 865, 'rx': 20, 'ry': 135},
+        'R7': {'x': 1240, 'y': 1000, 'rx': 240, 'ry': 20},
+        'R8': {'x': 1000, 'y': 1135, 'rx': 20, 'ry': 135},
+        'R9': {'x': 1000, 'y': 1000, 'rx': 40, 'ry': 175},
+        'R10': {'x': 616, 'y': 1000, 'rx': 10, 'ry': 10},
+    }
+    assets = {'main': {'regions': regions}, 'other': {}}
+    (tmp_path / 'picks.json').write_text(json.dumps({'main_asset': 'main'}), encoding='utf-8')
+    timing = {'duration': 8, 'words': [{'w': 'detail', 's': 1, 'e': 2}, {'w': 'detail', 's': 5, 'e': 6}]}
+    shots = [
+        {'id': f's{i}', 'moment': f'm{i}', 'start': {'t': start},
+         'slots': {'image': {'asset': asset}},
+         'params': {'camera': [{'at': {'t': start}, 'cx': 1000, 'cy': 1000, 'zoom': 2}]}}
+        for i, start, asset in [(1, 0, 'main'), (2, 4, 'other')]
+    ]
+
+    class Project:
+        dir = tmp_path
+        def timing(self): return timing
+        def resolve(self):
+            return {'shots': [{**shot, '_t0': start, '_t1': start + 4}
+                              for shot, start in zip(shots, (0, 4))]}
+        def frame_at(self, t, width): return np.zeros((360, 640, 3), dtype=np.uint8)
+
+    visual = {
+        'moments': [{'id': 'm1', 'about': 'subject', 'w0': 0, 'w1': 1},
+                    {'id': 'm2', 'about': 'subject', 'w0': 1, 'w1': 2}],
+        'cast': [{'id': 'subject', 'name': 'detail', 'kind': 'thing',
+                  'shown_by': [{'region': name} for name in (*regions, 'missing')]}],
+    }
+    rows, _ = prepare_sheets(Project(), visual, {'assets': assets, 'shots': shots}, tmp_path / 'sheets')
+    workspace = write_review_workspace(tmp_path / 'review', rows)
+    saved = json.loads((workspace / 'shots.json').read_text(encoding='utf-8'))
+    measured = {r['region']: r for r in saved[0]['frames'][0]['screen']['regions']}
+    expected = [(0.05, 0.5, True), (0.5, 0.05, True), (0.95, 0.5, True), (0.5, 0.95, True),
+                (0.25, 0.5, True), (0.5, 0.25, True), (0.75, 0.5, True), (0.5, 0.75, True),
+                (0.5, 0.5, False), (0.1, 0.5, True)]
+    for name, (x, y, edge) in zip(regions, expected):
+        region = measured[name]
+        assert (region['centre_x'], region['centre_y'], region['at_edge']) == (x, y, edge)
+        assert region['in_frame'] is True
+        assert region['position'] == f'centre {x:.0%} across, {y:.0%} down' + ('; at the edge' if edge else '')
+    unknown = [measured['missing'], *saved[1]['frames'][0]['screen']['regions']]
+    for region in unknown:
+        assert region['centre_x'] is region['centre_y'] is region['at_edge'] is region['position'] is None
+
+
 def test_run_model_review_works_through_agy_runner_with_neon(tmp_path, monkeypatch):
     import os
     import stat
