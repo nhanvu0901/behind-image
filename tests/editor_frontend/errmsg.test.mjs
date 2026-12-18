@@ -4,6 +4,21 @@ import { describeHttp, describeError, issueText, jobErrorText, parseFailText, ra
 import { ApiError } from '../../bti/editor/static/js/errors.js';
 import { isQuota } from '../../bti/editor/static/js/agentlogic.js';
 import { turnView } from '../../bti/editor/static/js/editlogic.js';
+import { CODE } from '../../bti/editor/static/js/labels.js';
+
+test('a small region finding has a Vietnamese label and a repair sentence', () => {
+  assert.equal(CODE.region_small_in_frame, 'Chi tiết chiếm quá ít khung hình');
+  const result = issueText({ code: 'region_small_in_frame', moment: 'm2', args: { region: 'PART', pct: 13, w: 466, h: 2492 } });
+  assert.ok(!result.generic);
+  assert.match(result.text, /m2.*PART.*13%.*466 x 2492 px.*vùng mới/);
+});
+
+test('an out-and-back view finding has a Vietnamese label and a repair sentence', () => {
+  assert.equal(CODE.view_out_and_back, 'Kéo ra rồi lại đẩy vào cùng một vùng');
+  const result = issueText({ code: 'view_out_and_back', moment: 'm4', args: { region: 'PART' } });
+  assert.ok(!result.generic);
+  assert.match(result.text, /m4.*kéo ra.*PART.*đẩy trở vào/);
+});
 
 const noEnglish = (t) => !/\b(the|must|not found|already|required|failed|error|is|are)\b/i.test(t);
 

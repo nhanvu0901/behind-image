@@ -800,9 +800,13 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             head_findings = []
             framing_findings = []
             near_whole_findings = []
+            small_region_findings = []
+            out_and_back_findings = []
             geometric = predict_painting_visits(doc, timing, picks, style or style_id, facts,
                                                 head_findings=head_findings, framing_findings=framing_findings,
-                                                near_whole_findings=near_whole_findings)
+                                                near_whole_findings=near_whole_findings,
+                                                small_region_findings=small_region_findings,
+                                                out_and_back_findings=out_and_back_findings)
             for mid, region in dict.fromkeys(near_whole_findings):
                 fix = "Choose a smaller region that serves the narration."
                 issue("V9", mid, f"{mid}: region {region} produces a near-whole painting view. {fix}",
@@ -811,6 +815,17 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                 fix = "Keep enough of the named region visible to recognize the subject and keep heads whole."
                 issue("V9", mid, f"{mid}: the proposed camera crops the region {region}. {fix}",
                       code="region_out_of_frame", args={"region": region}, fix=fix)
+            for mid, region, pct, w, h in dict.fromkeys(small_region_findings):
+                fix = "Show a part that fits the frame (a new region), or a view that holds it with what the words name."
+                issue("V9", mid, f"{mid}: the view of {region} is mostly other things: the region fills {pct}% of the frame "
+                      f"({w} x {h} px, too tall or too narrow for it). Show a part of it that fits the frame, with a new region "
+                      "for that part, or a view that holds it together with what the words name.",
+                      code="region_small_in_frame", args={"region": region, "pct": pct, "w": w, "h": h}, fix=fix)
+            for mid, region in dict.fromkeys(out_and_back_findings):
+                fix = "Keep the wider view for this sentence, or keep the region through all three moments."
+                issue("V9", mid, f"{mid}: the camera pulls away from {region} and pushes back to it. "
+                      f"Keep the wider view for this sentence, or keep {region} through all three moments.",
+                      code="view_out_and_back", args={"region": region}, fix=fix)
             for mid, names in head_findings:
                 fix = "Reframe to show the whole heads, or keep the heads entirely outside a view of the thing."
                 issue("V9", mid, f"{mid}: the proposed view cuts or loses {', '.join(names)}. {fix}",

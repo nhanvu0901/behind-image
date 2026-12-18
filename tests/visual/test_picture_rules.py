@@ -220,3 +220,282 @@ def test_plan_and_repair_review_the_composed_region(tmp_path, monkeypatch, camer
     assert (code, level) in {(row.get("code"), row.get("level", "error")) for row in check.run_check(tmp_path)["issues"]}
     _, _, issues = repair.evaluate(tmp_path, visual, timing, picks, facts=None, sources="")
     assert (code, level) in {(row.get("code"), row.get("level", "error")) for row in issues}
+
+
+@pytest.mark.parametrize("width,height,frame_height,kind,say,scenario,expected", [
+    (466, 2492, 2492 * .76, "thing", [], "middle", 14),
+    (466, 2492, 1960, "thing", [], "middle", 13),
+    (340, 2020, 2200, "thing", [], "middle", 8),
+    (1800, 1600, 1960, "thing", [], "middle", None),  # more than 41% of the frame
+    (466, 2492, 1600, "thing", [], "middle", None),  # cropped
+    (466, 2492, 6000, "thing", [], "middle", None),  # near whole
+    (1000, 1800, 2100, "thing", [], "matte", None),  # 26% of the painted area, 20% of the canvas
+    (466, 2492, 1960, "person", [], "middle", None),
+    (466, 2492, 1960, "thing", [{"point": [{"region": "PART", "word": 5}]}], "middle", None),
+    (466, 2492, 1960, "thing", [{"labels": [{"region": "PART", "text": "part"}]}], "middle", None),
+    (466, 2492, 1960, "thing", [{"read": {"region": "PART", "text": "word"}}], "middle", None),
+    (466, 2492, 1960, "thing", [{"number": {"text": "2", "of": "parts"}}], "middle", None),
+    (466, 2492, 1960, "thing", [{"intro": "part", "word": 5}], "middle", None),
+    (466, 2492, 1960, "thing", [], "magnifier", None),
+    (466, 2492, 1960, "thing", [], "head", None),
+    (466, 2492, 1960, "thing", [], "opening", None),
+    (466, 2492, 1960, "thing", [], "closing", None),
+])
+def test_small_region_plan_and_repair(tmp_path, monkeypatch, width, height, frame_height, kind, say, scenario, expected):
+    import json
+
+    import bti.compose as composition
+    from bti.visual import check, repair
+    from test_validation import closing_example
+
+    visual, timing = closing_example()
+    visual["heads"] = []
+    timing["duration"] = 16
+    visual["cast"] = [{"id": "part", "kind": kind, "name": "part", "also": [], "strip": False,
+                       "sub": "", "shown_by": [{"region": "PART"}]}]
+    regions = {"PART": region(2500, 3000, width / 2, height / 2),
+               "CONTEXT": region(2500, 1200, 1000, 700)}
+    if scenario == "head":
+        regions["HEAD"] = region(2500, 2300, 100, 100)
+        visual["heads"] = ["HEAD"]
+        visual["cast"].append({"id": "subject", "kind": "person", "name": "subject", "also": [],
+                               "strip": False, "sub": "", "shown_by": [{"region": "PART"}]})
+    picks = {"main_asset": "A", "assets": {"A": {"width": 5000, "height": 6000, "regions": regions}}}
+    for moment in visual["moments"][-2:]:
+        moment["show"] = {"region": "CONTEXT"}
+    target_index = {"opening": 0, "closing": 2}.get(scenario, 1)
+    target = visual["moments"][target_index]
+    target.update(about="part", show={"region": "PART"}, say=say)
+    original_compose = composition.compose
+
+    def frame_region(*args, **kwargs):
+        board, notes = original_compose(*args, **kwargs)
+        shot = next(s for s in board["shots"] if s.get("moment") == target["id"])
+        shot["technique"] = detail.MAGNIFIER if scenario == "magnifier" else "STATIC-01"
+        shot["params"]["camera"] = [{"at": {"rel": 0}, "cx": 1000 if scenario == "matte" else 2500, "cy": 3000,
+                                      "zoom": 1080 / frame_height, "ease": "linear"}]
+        shot["slots"]["image"]["region"] = "PART"
+        return board, notes
+
+    monkeypatch.setattr(composition, "compose", frame_region)
+    for folder in ("inputs", "out"):
+        (tmp_path / folder).mkdir()
+    for file, content in (("inputs/picks.json", picks), ("inputs/timing.json", timing),
+                          ("inputs/context.json", {"require_heads": True}), ("out/visual.json", visual),
+                          ("out/regions.json", {"heads": visual["heads"]})):
+        (tmp_path / file).write_text(json.dumps(content))
+    _, _, repaired = repair.evaluate(tmp_path, visual, timing, picks, facts=None, sources="")
+    for issues in (check.run_check(tmp_path)["issues"], repaired):
+        small = [row for row in issues if row.get("code") == "region_small_in_frame"]
+        if expected is None:
+            assert not small
+            if scenario == "matte":
+                assert not any(row.get("code") == "region_out_of_frame" for row in issues)
+        else:
+            assert not any(row.get("code") == "region_out_of_frame" for row in issues)
+            assert small == [{"rule": "V9", "moment": "m2", "code": "region_small_in_frame",
+                              "args": {"region": "PART", "pct": expected, "w": width, "h": height},
+                              "message": f"m2: the view of PART is mostly other things: the region fills {expected}% of the frame ({width} x {height} px, too tall or too narrow for it). Show a part of it that fits the frame, with a new region for that part, or a view that holds it together with what the words name.",
+                              "fix": "Show a part that fits the frame (a new region), or a view that holds it with what the words name."}]
+
+
+def _out_and_back_fixture(spans, *, chapters=None, extra_assets=None, regions=None, moments_spec=None):
+    words, beats, t = [], [], 0.0
+    beat_words = {}
+    for bid, chapter, role, dur, gap in spans:
+        t = round(t + gap, 3)
+        w0 = len(words)
+        n = max(4, int(round(dur * 2)))
+        step = dur / n
+        for k in range(n):
+            words.append({"w": f"w{w0 + k}", "s": round(t + k * step, 3), "e": round(t + (k + 1) * step, 3)})
+        w1 = len(words)
+        beats.append({"id": bid, "chapter": chapter, "role": role, "w0": w0, "w1": w1})
+        beat_words[bid] = (w0, w1)
+        t = round(t + dur, 3)
+    timing = {"duration": t, "words": words, "beats": beats}
+    if chapters is not None:
+        timing["chapters"] = chapters
+    def box_region(x0, y0, x1, y1):
+        return region((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2)
+
+    default_regions = {
+        "REGION_P": box_region(395, 576, 3469, 2712),
+        "REGION_Q": box_region(2298, 891, 3438, 2385),
+        "REGION_WIDE": box_region(1200, 400, 3840, 2800),
+    }
+    if regions:
+        default_regions.update(regions)
+    assets = {"main": {"kind": "image", "width": 3840, "height": 5253, "caption": "Main", "regions": default_regions}}
+    if extra_assets:
+        assets.update(extra_assets)
+    picks = {"main_asset": "main", "assets": assets}
+    cast = [
+        {"id": "part_p", "kind": "thing", "name": "Region P", "also": [], "strip": False, "sub": "",
+         "shown_by": [{"region": "REGION_P"}]},
+        {"id": "part_q", "kind": "thing", "name": "Region Q", "also": [], "strip": False, "sub": "",
+         "shown_by": [{"region": "REGION_Q"}]},
+    ]
+    moments = []
+    for mid, bid, show, move, from_where, about in moments_spec:
+        w0, w1 = beat_words[bid]
+        moments.append({"id": mid, "line": bid, "w0": w0, "w1": w1, "show": show,
+                        "move": move, "from": from_where, "about": about, "say": [], "why": "Show the spoken view."})
+    visual = {"schema": "bti.visual/1", "made_from": {"timing": "t", "narration": "n"},
+              "cast": cast, "wanted": [], "moments": moments}
+    return visual, timing, picks
+
+
+def test_out_and_back_fires_in_opening_before_brand_card_and_in_repair(tmp_path):
+    import json
+    from bti.visual import check, repair
+
+    spans = [
+        ("b001", "c01", "cold_open", 8.4, 0.0),
+        ("b002", "c01", "cold_open", 6.8, 0.0),
+        ("b003", "c01", "cold_open", 8.8, 0.0),
+        ("b004", "c01", "cold_open", 4.0, 0.0),
+        ("b005", "c01", "cold_open", 4.5, 0.0),
+        ("b006", "c02", "body", 12.0, 9.1),
+    ]
+    chapters = [
+        {"id": "c01", "title": "Intro", "role": "cold_open", "w0": 0, "w1": 65},
+        {"id": "c02", "title": "Part One", "role": "body", "lead": {"kind": "title", "start": 32.5, "end": 41.6},
+         "w0": 65, "w1": 89},
+    ]
+    moments_spec = [
+        ("m1", "b001", {"whole": True}, "hold", "whole", None),
+        ("m2", "b002", {"region": "REGION_P"}, "push", "whole", "part_p"),
+        ("m3", "b003", {"whole": True}, "pull", "previous", None),
+        ("m4", "b004", {"region": "REGION_P"}, "push", "whole", "part_p"),
+        ("m5", "b005", {"region": "REGION_P"}, "hold", "previous", "part_p"),
+        ("m6", "b006", {"whole": True}, "hold", "previous", None),
+    ]
+    visual, timing, picks = _out_and_back_fixture(spans, chapters=chapters, moments_spec=moments_spec)
+    for folder in ("inputs", "out"):
+        (tmp_path / folder).mkdir()
+    for file, content in (("inputs/picks.json", picks), ("inputs/timing.json", timing),
+                          ("inputs/context.json", {"require_heads": False}), ("out/visual.json", visual),
+                          ("out/regions.json", {"heads": []})):
+        (tmp_path / file).write_text(json.dumps(content))
+    _, _, repaired = repair.evaluate(tmp_path, visual, timing, picks, facts=None, sources="")
+    expected = [{
+        "rule": "V9",
+        "moment": "m4",
+        "code": "view_out_and_back",
+        "args": {"region": "REGION_P"},
+        "message": "m4: the camera pulls away from REGION_P and pushes back to it. Keep the wider view for this sentence, or keep REGION_P through all three moments.",
+        "fix": "Keep the wider view for this sentence, or keep the region through all three moments.",
+    }]
+    for issues in (check.run_check(tmp_path)["issues"], repaired):
+        assert [row for row in issues if row.get("code") == "view_out_and_back"] == expected
+
+
+def test_out_and_back_fires_in_body_sequence():
+    from bti.visual.validate import validate
+
+    spans = [
+        ("b054", "c04", "body", 6.0, 0.0),
+        ("b055", "c04", "body", 6.3, 0.0),
+        ("b056", "c04", "body", 8.8, 0.0),
+        ("b057", "c04", "body", 7.9, 0.0),
+        ("b058", "c04", "body", 6.3, 0.0),
+    ]
+    moments_spec = [
+        ("m54", "b054", {"whole": True}, "hold", "whole", None),
+        ("m55", "b055", {"region": "REGION_Q"}, "travel", "previous", "part_q"),
+        ("m56", "b056", {"whole": True}, "pull", "previous", None),
+        ("m57", "b057", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+        ("m58", "b058", {"region": "REGION_Q"}, "hold", "previous", "part_q"),
+    ]
+    visual, timing, picks = _out_and_back_fixture(spans, moments_spec=moments_spec)
+    found = [row for row in validate(visual, timing, picks, style="gae") if row.get("code") == "view_out_and_back"]
+    assert found == [{
+        "rule": "V9",
+        "moment": "m57",
+        "code": "view_out_and_back",
+        "args": {"region": "REGION_Q"},
+        "message": "m57: the camera pulls away from REGION_Q and pushes back to it. Keep the wider view for this sentence, or keep REGION_Q through all three moments.",
+        "fix": "Keep the wider view for this sentence, or keep the region through all three moments.",
+    }]
+
+
+@pytest.mark.parametrize("case,expected_moment", [
+    ("wider_region_short", "m4"),
+    ("middle_exact_12s", None),
+    ("middle_over_12s", None),
+    ("middle_split_12s", None),
+    ("cutaway_between", None),
+    ("different_third_region", None),
+    ("reverse_wide_close_wide", None),
+])
+def test_out_and_back_boundaries_and_exemptions(case, expected_moment):
+    from bti.visual.validate import validate
+
+    extra = {"cut": {"kind": "image", "width": 1920, "height": 1080, "caption": "Borrowed"}}
+    if case == "wider_region_short":
+        spans = [("b1", "c1", "body", 5.0, 0.0), ("b2", "c1", "body", 6.0, 0.0),
+                 ("b3", "c1", "body", 8.0, 0.0), ("b4", "c1", "body", 6.0, 0.0)]
+        spec = [
+            ("m1", "b1", {"whole": True}, "hold", "whole", None),
+            ("m2", "b2", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+            ("m3", "b3", {"region": "REGION_WIDE"}, "pull", "previous", None),
+            ("m4", "b4", {"region": "REGION_Q"}, "push", "previous", "part_q"),
+        ]
+    elif case == "middle_exact_12s":
+        spans = [("b1", "c1", "body", 5.0, 0.0), ("b2", "c1", "body", 6.0, 0.0),
+                 ("b3", "c1", "body", 12.0, 0.0), ("b4", "c1", "body", 6.0, 0.0)]
+        spec = [
+            ("m1", "b1", {"whole": True}, "hold", "whole", None),
+            ("m2", "b2", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+            ("m3", "b3", {"whole": True}, "pull", "previous", None),
+            ("m4", "b4", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+        ]
+    elif case == "middle_over_12s":
+        spans = [("b1", "c1", "body", 5.0, 0.0), ("b2", "c1", "body", 6.0, 0.0),
+                 ("b3", "c1", "body", 13.5, 0.0), ("b4", "c1", "body", 6.0, 0.0)]
+        spec = [
+            ("m1", "b1", {"whole": True}, "hold", "whole", None),
+            ("m2", "b2", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+            ("m3", "b3", {"whole": True}, "pull", "previous", None),
+            ("m4", "b4", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+        ]
+    elif case == "middle_split_12s":
+        spans = [("b1", "c1", "body", 5.0, 0.0), ("b2", "c1", "body", 6.0, 0.0),
+                 ("b3", "c1", "body", 6.0, 0.0), ("b4", "c1", "body", 6.5, 0.0), ("b5", "c1", "body", 6.0, 0.0)]
+        spec = [
+            ("m1", "b1", {"whole": True}, "hold", "whole", None),
+            ("m2", "b2", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+            ("m3", "b3", {"whole": True}, "pull", "previous", None),
+            ("m4", "b4", {"whole": True}, "hold", "previous", None),
+            ("m5", "b5", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+        ]
+    elif case == "cutaway_between":
+        spans = [("b1", "c1", "body", 5.0, 0.0), ("b2", "c1", "body", 6.0, 0.0),
+                 ("b3", "c1", "body", 5.0, 0.0), ("b4", "c1", "body", 5.0, 0.0), ("b5", "c1", "body", 6.0, 0.0)]
+        spec = [
+            ("m1", "b1", {"whole": True}, "hold", "whole", None),
+            ("m2", "b2", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+            ("m3", "b3", {"whole": True}, "pull", "previous", None),
+            ("m4", "b4", {"picture": "cut"}, "hold", "whole", None),
+            ("m5", "b5", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+        ]
+    elif case == "different_third_region":
+        spans = [("b1", "c1", "body", 5.0, 0.0), ("b2", "c1", "body", 6.0, 0.0),
+                 ("b3", "c1", "body", 8.0, 0.0), ("b4", "c1", "body", 6.0, 0.0)]
+        spec = [
+            ("m1", "b1", {"whole": True}, "hold", "whole", None),
+            ("m2", "b2", {"region": "REGION_P"}, "push", "whole", "part_p"),
+            ("m3", "b3", {"whole": True}, "pull", "previous", None),
+            ("m4", "b4", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+        ]
+    else:
+        spans = [("b1", "c1", "body", 6.0, 0.0), ("b2", "c1", "body", 6.0, 0.0), ("b3", "c1", "body", 6.0, 0.0)]
+        spec = [
+            ("m1", "b1", {"whole": True}, "hold", "whole", None),
+            ("m2", "b2", {"region": "REGION_Q"}, "push", "whole", "part_q"),
+            ("m3", "b3", {"whole": True}, "pull", "previous", None),
+        ]
+    visual, timing, picks = _out_and_back_fixture(spans, extra_assets=extra, moments_spec=spec)
+    found = [row["moment"] for row in validate(visual, timing, picks, style="gae") if row.get("code") == "view_out_and_back"]
+    assert found == ([expected_moment] if expected_moment else [])
