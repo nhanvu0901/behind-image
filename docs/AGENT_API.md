@@ -729,6 +729,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `video_title_too_long` | after_fix | Shorten `video_title` to one line of at most 90 characters. |
 | `video_unreadable` | after_fix | The video cannot be read: send another file (mp4, webm, mov or m4v). |
 | `view_in_ground` | after_fix | Move the view out of the cold open or ground. |
+| `view_out_and_back` | after_fix | Keep the wider view for this sentence, or keep the region through all three moments. |
 | `view_unused` | after_fix | Say the listed view once in a beat of that chapter that cites it, or remove it from the chapter's FACTS. |
 | `views_none` | after_fix | Add an author's view from the sources if one exists; otherwise use no narrator I. |
 | `voice_align_failed` | later | The word timing could not be made: call POST /api/projects/{pid}/voice/generate again. |

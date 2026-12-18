@@ -13,6 +13,13 @@ test('a small region finding has a Vietnamese label and a repair sentence', () =
   assert.match(result.text, /m2.*PART.*13%.*466 x 2492 px.*vùng mới/);
 });
 
+test('an out-and-back view finding has a Vietnamese label and a repair sentence', () => {
+  assert.equal(CODE.view_out_and_back, 'Kéo ra rồi lại đẩy vào cùng một vùng');
+  const result = issueText({ code: 'view_out_and_back', moment: 'm4', args: { region: 'PART' } });
+  assert.ok(!result.generic);
+  assert.match(result.text, /m4.*kéo ra.*PART.*đẩy trở vào/);
+});
+
 const noEnglish = (t) => !/\b(the|must|not found|already|required|failed|error|is|are)\b/i.test(t);
 
 test('the errors the tester saw (U1-002) are Vietnamese, the raw text is kept under detail', () => {

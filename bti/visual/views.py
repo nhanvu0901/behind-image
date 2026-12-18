@@ -411,6 +411,7 @@ def group_of(start: float, spans) -> int:
 
 
 SETTLED_FRAME_IOU = 0.80
+OUT_AND_BACK_MAX_S = 12.0
 
 
 def frame_iou(first, second):
@@ -540,8 +541,76 @@ def painting_visits(frames):
     return [whole, *details]
 
 
+def view_out_and_back(ctx, main, painting, trace, doc=None, asset=None, wants=None):
+    """Find short diversions to a wider frame between visits to the same region view."""
+    from bti.compose.detail import PAINTING_CAMERAS
+    from bti.draft.camera import region_view_pose
+    from bti.engine.viewchecks import cover_zoom, sharp_limit
+    from bti.visual.helpers import resolve_want
+
+    moments = {m["id"]: m for m in (doc or {}).get("moments", [])}
+    members = {m["id"]: m for m in (doc or {}).get("cast", [])}
+    planned_wants = {w["id"]: w for w in (wants if wants is not None else (doc or {}).get("wanted", []))}
+    regions = (asset or {}).get("regions") or {}
+    w, h = (asset or {}).get("width"), (asset or {}).get("height")
+    cover = cover_zoom(w, h, painting) if w and h else 0.0
+    sharp = sharp_limit(w, h) if w and h else 0.0
+
+    def planned_frame(shot, keys, ids):
+        image = (shot.get("slots") or {}).get("image") or {}
+        region = image.get("region")
+        # Identity rewrites the shot before the channel card to hand off to the
+        # whole painting; recover the moment's planned region frame so the plan
+        # check still sees an out-and-back return before the card.
+        if shot.get("source") == "identity" and w and h:
+            moment = moments.get(ids[0])
+            show = moment.get("show") if moment else None
+            if isinstance(show, dict) and "pair" not in show:
+                resolved = resolve_want(show, planned_wants)
+                planned_region = resolved.get("region")
+                target = _box(regions, planned_region) if planned_region else None
+                if target:
+                    heads = cast_heads([members.get(moment.get("about"))], asset, painting)
+                    pose = region_view_pose(target, painting, sharp, cover, heads)
+                    return painted_frame(pose, painting), planned_region
+        return painted_frame(keys[-1][1:4], painting), region
+
+    runs = []
+    for i, shot in enumerate(ctx.shots):
+        span = ctx.spans[i]
+        image = (shot.get("slots") or {}).get("image") or {}
+        ids = trace.get(ctx.sid(i))
+        if (not span or not ids or image.get("asset") != main
+                or shot.get("technique") not in PAINTING_CAMERAS
+                or (ctx.specs[i] or {}).get("kind") == "card"):
+            runs.clear()
+            continue
+        keys = ctx.keys_of(i, span)
+        if not keys:
+            runs.clear()
+            continue
+        # The destination is the proposed view, including a push or pull
+        # that spends the shot travelling to that frame.
+        frame, region = planned_frame(shot, keys, ids)
+        if not visible_area(painting, frame):
+            runs.clear()
+            continue
+        if runs and frame_iou(runs[-1]["frame"], frame) >= SETTLED_FRAME_IOU:
+            runs[-1]["end"] = span[1]
+            continue
+        runs.append({"frame": frame, "region": region, "start": span[0], "end": span[1]})
+        if len(runs) < 3:
+            continue
+        first, wider, last = runs[-3:]
+        if (first["region"] and wider["end"] - wider["start"] < OUT_AND_BACK_MAX_S - 1e-6
+                and frame_iou(first["frame"], last["frame"]) >= SETTLED_FRAME_IOU
+                and visible_share(first["frame"], wider["frame"]) >= 1 - 1e-6):
+            yield ids[0], first["region"]
+        runs.pop(0)
+
+
 def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=None, framing_findings=None,
-                            near_whole_findings=None, small_region_findings=None):
+                            near_whole_findings=None, small_region_findings=None, out_and_back_findings=None):
     """Run the composer's own framing in memory before writing a storyboard."""
     from pathlib import Path
 
@@ -569,6 +638,9 @@ def predict_painting_visits(doc, timing, picks, style, facts, *, head_findings=N
     preview = dict(doc, wanted=wants)
     board, _ = compose(preview, timing, dict(picks, assets=assets), style, facts=facts, view_trace=trace)
     ctx = _ctx_for(Path("."), board, timing, load_bundle(board["style"]))
+    if out_and_back_findings is not None:
+        asset_with_heads = {**asset, "heads": doc["heads"]} if "heads" in doc else asset
+        out_and_back_findings.extend(view_out_and_back(ctx, main, paint, trace, doc, asset_with_heads, wants))
     if head_findings is not None and "heads" in doc:
         for row in _metric_head_cut_views(ctx, main, doc, trace=trace)["items"]:
             head_findings.append((row["shot"].removeprefix("s_"), row["heads"]))

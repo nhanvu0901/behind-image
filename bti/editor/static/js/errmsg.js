@@ -1161,6 +1161,12 @@ Object.assign(BUILD, {
       ? `${a.pct}% khung hình (${a.w} x ${a.h} px, quá cao hoặc quá hẹp)` : 'một phần quá nhỏ của khung hình';
     return `Đoạn ${where}: ${region} chỉ chiếm ${size}. Hãy tạo vùng mới cho một phần vừa khung hình, hoặc chọn góc nhìn cho thấy chi tiết cùng với điều lời dẫn gọi tên.`;
   },
+  view_out_and_back: (i) => {
+    const a = i.args || {};
+    const where = i.moment ?? a.moment ?? '?';
+    const region = a.region ? `vùng “${a.region}”` : 'vùng này';
+    return `Đoạn ${where}: máy quay kéo ra khỏi ${region} rồi lại đẩy trở vào. Hãy giữ góc nhìn rộng hơn cho câu này, hoặc giữ ${region} xuyên suốt cả ba đoạn.`;
+  },
 });
 // worker leftovers: the export waits for the owner's decision.
 export const LEFTOVERS_SENTENCES = {
