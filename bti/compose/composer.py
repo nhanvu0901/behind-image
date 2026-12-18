@@ -511,11 +511,10 @@ def picture_caption(key, records, captions):
     return caption_parts(_usable_caption(records.get(key, {}), captions.get(key), key))
 
 
-def plain_caption_params(style, picture_left_pct):
-    """X-ANN-02 geometry for a strip-less caption, aligned to the picture."""
-    x = style["x_pct"]
-    return {**{name: style[name] for name in ("bottom_pct", "title_cap_pct", "second_cap_pct", "shadow")},
-            "look": "plain", "x_pct": round(max(x, picture_left_pct), 4)}
+def plain_caption_params(style):
+    """X-ANN-02 geometry for a strip-less caption at the frame's left margin."""
+    return {**{name: style[name] for name in ("x_pct", "bottom_pct", "title_cap_pct", "second_cap_pct", "shadow")},
+            "look": "plain"}
 
 
 def compose(visual, timing, picks, style, current=None, *, project_dir=None, closing_line_ids=None, facts=None, view_trace=None):
@@ -2717,17 +2716,13 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             if not by:
                 caption_params["strip_y_top_pct"] = 82.0
             if title and plain_picture_caption(key):
-                caption_params.update(plain_caption_params(caption_style, 0))
+                caption_params.update(plain_caption_params(caption_style))
             if title and overlay("X-ANN-02", caption_params, start, end - start, allow_short=True):
                 strips.append(shot["overlays"][-1])
             else:
                 notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
             if tid == "X-LAY-01":
                 _fit_picture_above_strips(params, asset, strips, bundle, part_box)
-            if strips and strips[-1]["params"].get("look") == "plain" and params.get("camera"):
-                last = params["camera"][-1]
-                left = 50 - last["cx"] * last["zoom"] / W * 100
-                strips[-1]["params"].update(plain_caption_params(caption_style, left))
         # Composed strips are painted last, above any dimming overlay.
         shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
         if view_trace is not None:
