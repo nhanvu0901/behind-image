@@ -127,6 +127,27 @@ def test_scored_figure_keeps_head_and_body_while_trimming_the_hem():
     assert not near_whole(painted_frame(pose, painting), painting)
 
 
+def test_half_length_person_with_prop_keeps_its_full_region_below_the_chest():
+    from bti.visual.views import framing_region, region_bounds, region_view_fits
+
+    painting = (0, 0, 1920, 2206)
+    asset = {"width": 1920, "height": 2206, "heads": ["ELIGIUS_HEAD", "FIANCE_HEAD", "WOMAN_HEAD"], "regions": {
+        "ELIGIUS_HEAD": region(1108, 909, 154, 197),
+        "WOMAN_HEAD": region(281, 516, 259, 268),
+        "FIANCE_HEAD": region(753, 385, 264, 202),
+        "ELIGIUS_COUNTER": region(1181, 1332, 545, 626),
+        "SCALES": region(1112, 1645, 132, 226),
+    }}
+    bounds = region_bounds(asset, asset["regions"], painting)
+    box, head, scales = bounds["ELIGIUS_COUNTER"], bounds["ELIGIUS_HEAD"], bounds["SCALES"]
+    target, share = framing_region("ELIGIUS_COUNTER", box, asset, painting, [head])
+    assert target == box and share == 1.0
+    pose = detail.reframe_region((960, 1332, 0.8), asset, painting, [(target, share)], [], [head])
+    assert region_view_fits(head, pose)
+    assert region_view_fits(box, pose)
+    assert region_view_fits(scales, pose)
+
+
 def test_large_thing_retains_its_full_region_even_on_matte():
     from bti.visual.views import framing_region, region_bounds, region_view_fits
 

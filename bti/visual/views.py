@@ -100,6 +100,7 @@ REGION_FIT_TOLERANCE = 0.02  # Allow rounding near the limiting frame edge.
 THING_VISIBLE_SHARE = 0.75
 SMALL_REGION_FRAME_SHARE = 0.25
 FIGURE_HEIGHT_SHARE = 0.60
+FIGURE_TRIM_MIN_HEADS = 4.5  # Only full-length standing figures (4.5+ head heights) may trim legs/hem; half-length/counter regions keep hands and props.
 LARGE_THING_SPAN = 0.75
 
 
@@ -139,9 +140,12 @@ def framing_region(name, box, asset, painting, heads):
         from bti.draft.camera import heads_in_region
 
         own = heads_in_region(heads, box)
-        if own and max(h[3] for h in own) < top + .85 * (bottom - top):
-            # Keep a length of body below the chin. Required heads are
-            # fitted separately when they extend above this box.
+        tall_figure = (own and _is_figure_region(name, asset)
+                       and max(h[3] for h in own) < top + .85 * (bottom - top)
+                       and bottom - min(h[1] for h in own) >= FIGURE_TRIM_MIN_HEADS * max(h[3] - h[1] for h in own))
+        if tall_figure:
+            # Trim only the lower hem/legs of a full-length figure. Half-length
+            # and person-with-prop regions (e.g. a counter or hands) keep the full box.
             body = max(h[3] + (h[3] - h[1]) for h in own)
             bottom = min(bottom, max(body, top + FIGURE_HEIGHT_SHARE * (bottom - top)))
             return (left, top, right, bottom), 1.0
