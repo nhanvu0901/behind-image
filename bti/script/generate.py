@@ -498,7 +498,9 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         if problem:
             job.set_chapter(cid, state="done", message="giữ bản trước: bản viết lại không hợp lệ")
             return None
-        if over_budget(chapter_words(ch), outline, oc) and chapter_words(ch) > chapter_words(old):
+        from .limits import VIEWER_REWRITE_SLACK_WORDS
+        slack = VIEWER_REWRITE_SLACK_WORDS if viewer else 0
+        if over_budget(chapter_words(ch) - slack, outline, oc) and chapter_words(ch) > chapter_words(old) + slack:
             job.set_chapter(cid, state="done", message=(prior_message + "; " if prior_message else "") + "giữ bản trước: bản viết lại quá dài")
             return None
         with script_lock(pdir):

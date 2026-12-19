@@ -225,23 +225,24 @@ def test_ending_length_boundaries_and_year():
             b.text = ''
     def codes():
         return {i['code']: i for i in voice_issues(n)}
-    answer.beats[0].text = ' '.join(['word'] * 60)
+    answer.beats[0].text = ' '.join(['word'] * 80)
     close.beats[0].text = (' '.join(['Word'] * 20) + '. ') * 4
     assert not {'closing_too_long', 'answer_too_long', 'ending_too_long'} & codes().keys()
     assert codes()['ending_length']['level'] == 'info'
     answer.beats[0].text += ' extra'
     assert codes()['answer_too_long']['level'] == 'warning'
     assert codes()['ending_too_long']['level'] == 'warning'
-    answer.beats[0].text = ' '.join(['word'] * 60)
+    answer.beats[0].text = ' '.join(['word'] * 80)
     close.beats[0].text = 'Extra ' + close.beats[0].text
     assert 'closing_too_long' in codes()
     close.beats[0].text = 'One. Two. Three.'
     assert 'closing_too_long' not in codes()
-    close.beats[0].text = ' '.join(['word'] * 26) + '.'
+    close.beats[0].text = ' '.join(['word'] * 31) + '.'
     assert 'closing_too_long' in codes()
     close.beats[0].text = 'The year was 1434.'
     assert 'closing_too_long' in codes()
     close.beats[0].text = ' '.join(['Word'] * 15) + '. ' + ' '.join(['Word'] * 15) + '.'
+    answer.beats[0].text = ' '.join(['word'] * 60)
     assert codes()['ending_length']['words'] == 90
     answer.beats[0].text = ' '.join(['word'] * 59)
     assert 'ending_length' not in codes() and 'ending_too_long' not in codes()

@@ -89,29 +89,61 @@ def parse_reader(text: str, narration: Narration) -> dict:
         if type(value) is int and 1 <= value <= beat_count and value not in lost:
             lost.append(value)
     follows = data.get("follows")
-    return {"question": _text(data.get("question")), "answer": _text(data.get("answer")),
-            "follows": follows is True or _text(follows).lower() == "yes", "missing": _text(data.get("missing")),
-            "chapters": chapters, "lost": lost,
-            "unexplained": [s for value in _items(data.get("unexplained")) if (s := _text(value))],
-            "words": list(word_findings(data.get("words"), narration))}
+    unexplained: list[str] = []
+    unexplained_at: list[dict] = []
+    for value in _items(data.get("unexplained")):
+        if isinstance(value, dict):
+            what = _text(value.get("what"))
+            if not what:
+                continue
+            unexplained.append(what)
+            para = value.get("paragraph")
+            if isinstance(para, str) and re.fullmatch(r"[0-9]{1,9}", para.strip()):
+                para = int(para)
+            if type(para) is int and 1 <= para <= beat_count:
+                unexplained_at.append({"paragraph": para, "what": what})
+        elif (s := _text(value)):
+            unexplained.append(s)
+    out = {"question": _text(data.get("question")), "answer": _text(data.get("answer")),
+           "follows": follows is True or _text(follows).lower() == "yes", "missing": _text(data.get("missing")),
+           "chapters": chapters, "lost": lost,
+           "unexplained": unexplained,
+           "words": list(word_findings(data.get("words"), narration))}
+    if unexplained_at:
+        out["unexplained_at"] = unexplained_at
+    return out
 
 
 def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[str, str]:
+    from .prompting import answer_id
+
+    beats_by_num = {number: (chapter, beat) for number, (chapter, beat) in numbered_beats(narration)}
     first_lost = {}
-    lost = set(answer["lost"])
-    for number, (chapter, beat) in numbered_beats(narration):
+    lost = set(answer.get("lost") or [])
+    for number, (chapter, beat) in beats_by_num.items():
         if number in lost:
             first_lost.setdefault(chapter.id, " ".join(beat.text.split()[:8]))
+    unexplained_by_chapter: dict[str, list[tuple[str, str]]] = {}
+    for row in _items(answer.get("unexplained_at")):
+        if not isinstance(row, dict):
+            continue
+        para, what = row.get("paragraph"), _text(row.get("what"))
+        if type(para) is int and what and para in beats_by_num:
+            ch, beat = beats_by_num[para]
+            if ch.role != "outro":
+                unexplained_by_chapter.setdefault(ch.id, []).append((" ".join(beat.text.split()[:8]), what))
     words_by_chapter = {}
     for word, locations in word_findings(answer.get("words"), narration).items():
         for chapter in locations:
             words_by_chapter.setdefault(chapter, []).append(word)
+    ans_cid = answer_id(outline)
+    missing_answer = _text(answer.get("missing")) if answer.get("follows") is False else ""
     notes = {}
     for chapter in outline.chapters:
         finding = []
         parts = []
         has_lost = chapter.role not in ("cold_open", "outro") and chapter.id in first_lost
-        if chapter.role == "chapter" and answer["chapters"].get(chapter.id, "").lower() == "nothing":
+        if chapter.role == "chapter" and (answer.get("chapters") or {}).get(chapter.id, "").lower() == "nothing":
             finding.append("Of this chapter they said that it told them nothing the answer needs.")
         if has_lost:
             finding.append(f'At the paragraph that begins "{first_lost[chapter.id]}" they could not tell why they were being told this.')
@@ -119,11 +151,29 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
             keep = ("every fact marked step or other, the budget and the voice rules" if has_lost
                     else "every fact of the chapter's FACTS line, its budget and the voice rules")
             parts.append(
-                f"A first-time viewer read the whole narration without the outline. They took the video's question to be: {answer['question']} "
+                f"A first-time viewer read the whole narration without the outline. They took the video's question to be: {answer.get('question', '')} "
                 + " ".join(finding)
                 + " Write this chapter again so that it is a step toward the answer: build it on its facts marked step or other, tell for each "
                   f"the human fact that makes it bear on the question, and keep any aside to a sentence or two in the middle. Keep {keep}, "
                   "and do not announce the reasoning."
+            )
+        if chapter.id in unexplained_by_chapter:
+            items = "; ".join(f'at the paragraph that begins "{snip}" ({what})' for snip, what in unexplained_by_chapter[chapter.id])
+            note = (
+                f"A first-time viewer found these places unclear or unexplained: {items}. "
+                "Clarify each briefly in place using only what the sources say: restore any dropped context or contrast link between sentences, "
+                "or if the sources themselves do not tell it, say plainly that it is unknown or drop the loose mention rather than guessing. "
+                "Keep every fact, the order of the sentences, the budget and the voice rules."
+            )
+            if chapter.role == "cold_open":
+                note += " Keep the first sentence's names, the question and the bridge."
+            parts.append(note)
+        if chapter.id == ans_cid and missing_answer:
+            parts.append(
+                f"A first-time viewer felt the answer did not follow from the earlier chapters. What was missing: {missing_answer} "
+                "Revise this answer chapter so it rests only on what earlier chapters and the sources establish: "
+                "state the missing link briefly if the sources support it, or remove any unsupported assumption. "
+                "Add nothing outside the sources; keep the budget and the voice rules."
             )
         if chapter.id in words_by_chapter:
             words = ", ".join(words_by_chapter[chapter.id])

@@ -161,7 +161,7 @@ def test_three_questions_and_a_view_with_a_bad_id_are_refused(painted):
     assert ok.card is not None and {w["code"] for w in ok.warnings} >= {"card_close_off_subject", "card_kind_unknown"}
 
 
-@pytest.mark.parametrize(("words", "valid"), [(89, False), (90, True), (140, True), (141, False)])
+@pytest.mark.parametrize(("words", "valid"), [(89, False), (90, True), (160, True), (161, False)])
 def test_card_ending_length_range(painted, words, valid):
     ids = set(build_brief(painted)["paragraph_ids"])
     result = EC.parse_card(card_answer(painted, ending=" ".join(["word"] * words) + "."), ids)

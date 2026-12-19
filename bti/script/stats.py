@@ -53,18 +53,19 @@ def _pct(sorted_vals: list[int], p: float) -> float:
 def sentence_profile(texts: list[str]) -> dict:
     lens = sorted(count_words(s) for t in texts for s in sentences(t))
     n = len(lens)
+    over_key = f"share_over_{MAX_SENTENCE_WORDS}"
     if not n:
-        return {"sentences": 0, "median": 0, "mean": 0, "p90": 0, "max": 0, "share_over_25": 0.0,
+        return {"sentences": 0, "median": 0, "mean": 0, "p90": 0, "max": 0, over_key: 0.0,
                 "share_under_4": 0.0, "targets": STYLE_TARGETS, "notes": []}
     prof = {"sentences": n, "median": statistics.median(lens), "mean": round(sum(lens) / n, 1),
             "p90": round(_pct(lens, 0.9), 1), "max": lens[-1],
-            "share_over_25": round(sum(1 for x in lens if x > MAX_SENTENCE_WORDS) / n, 3),      # the share over THE limit (25: the key keeps its name)
+            over_key: round(sum(1 for x in lens if x > MAX_SENTENCE_WORDS) / n, 3),
             "share_under_4": round(sum(1 for x in lens if x < 4) / n, 3), "targets": STYLE_TARGETS}
     t, notes = STYLE_TARGETS, []
     if not (t["median"][0] <= prof["median"] <= t["median"][1]):
         notes.append(f"median sentence length {prof['median']} words is outside {t['median'][0]}-{t['median'][1]}")
-    if prof["share_over_25"] > 0:
-        notes.append(f"{prof['share_over_25']:.0%} of the sentences are longer than {MAX_SENTENCE_WORDS} words (the limit; each one is a warning of its line)")
+    if prof[over_key] > 0:
+        notes.append(f"{prof[over_key]:.0%} of the sentences are longer than {MAX_SENTENCE_WORDS} words (the limit; each one is a warning of its line)")
     if prof["share_under_4"] > t["share_under_4_max"]:
         notes.append(f"{prof['share_under_4']:.0%} of the sentences are shorter than 4 words (target {t['share_under_4_max']:.0%} at most)")
     if n >= 8 and prof["max"] - lens[0] < 6:

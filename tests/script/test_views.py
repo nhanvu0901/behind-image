@@ -122,7 +122,7 @@ def test_the_gate_stops_on_a_close_that_does_not_end_on_its_view_and_tolerates_t
     assert STOPS['narration']['closing_last_not_view'] == ('the close does not end on its reserved view', 'đoạn kết chưa khép lại bằng nhận định dành cho nó')
     assert 'closing_last_not_view' not in TOLERATED['narration']
     assert {'view_unused', 'fact_untold'} <= TOLERATED['narration'] and 'closing_extra_facts' in TOLERATED['outline']
-    assert '20%' in STOPS['narration']['words_off_target'][0] and 'lệch quá 20%' in STOPS['narration']['words_off_target'][1]
+    assert '30%' in STOPS['narration']['words_off_target'][0] and 'lệch quá 30%' in STOPS['narration']['words_off_target'][1]
 
 
 def test_a_listed_fact_and_view_left_untold_reach_the_repair_round(tproj):
@@ -191,9 +191,9 @@ def test_ending_outline_budgets_are_warnings_at_limits():
     o = make_outline()
     answer, close = o.chapters[-2:]
     close.role = 'closing'
-    answer.word_budget, close.word_budget = 60, 80
+    answer.word_budget, close.word_budget = 80, 80
     assert not {'answer_budget_high', 'closing_budget_high'} & {i['code'] for i in validate_outline(o)}
-    answer.word_budget, close.word_budget = 61, 81
+    answer.word_budget, close.word_budget = 81, 81
     issues = {i['code']: i for i in validate_outline(o)}
     assert issues['answer_budget_high']['chapter'] == answer.id
     assert issues['closing_budget_high']['chapter'] == close.id

@@ -106,7 +106,7 @@ def test_the_outline_prompt_keeps_exact_attributions_for_the_fact_table_and_keep
     assert "A conflict is never a remark to the owner or an instruction" in t and "a remark placed there gets spoken" in t
     assert "put it on a NOTE line" in t and "the narrator never sees them" in t and "do not build a fact on it" in t
     assert "never plan a chapter as a comparison of the books" in t
-    assert "A budget is your estimate, and the narration may run up to 20 percent under or over it" in t and "ceiling" not in t
+    assert "A budget is your estimate, and the narration may run up to 30 percent under or over it" in t and "ceiling" not in t
     fmt = (prompting.PROMPTS / "rules_format.md").read_text(encoding="utf-8")
     assert "NOTE: one sentence for the owner" in prompting._format_section("outline", None)
     assert "NOTE lines" in fmt and "note: one short sentence" in prompting._format_section("script", None)
@@ -115,18 +115,18 @@ def test_the_outline_prompt_keeps_exact_attributions_for_the_fact_table_and_keep
 def test_the_chapter_budget_is_a_window_in_the_task_and_in_the_rules(tproj):
     o = make_outline(approved=True)                                  # c01 cold open 100, c02 the answer 200 (right before the closing), c03 closing 100
     t = build_prompt("script", tproj, outline=o)["text"]
-    assert "- c01 COLD OPEN: about 100 words (80 to 90)" in t
-    assert "- c02 THE ROOM: at most 60 words" in t and "- c03 CLOSING: at most 80 words" in t
-    assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 20 percent under or over it" in t
+    assert "- c01 COLD OPEN: about 100 words (70 to 90)" in t
+    assert "- c02 THE ROOM: at most 80 words" in t and "- c03 CLOSING: at most 80 words" in t
+    assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 30 percent under or over it" in t
     assert "comes to about 400 words" in t and "{{" not in t and "aim for" not in t and "CEILING" not in t
     o.chapters[2].role = "chapter"                                   # no closing: c02 is a body chapter
     t = build_prompt("script", tproj, outline=o, chapters=["c02"])["text"]
-    assert "- c02 THE ROOM: about 200 words (160 to 240)" in t
+    assert "- c02 THE ROOM: about 200 words (140 to 260)" in t
 
 
 def test_the_budget_window_is_filled_in_both_prompts_and_no_placeholder_is_left(tproj):
     for t in (build_prompt("outline", tproj)["text"], build_prompt("script", tproj, outline=make_outline(approved=True))["text"]):
-        assert "{{" not in t and "}}" not in t and "20 percent under or over" in t
+        assert "{{" not in t and "}}" not in t and "30 percent under or over" in t
 
 
 def test_off_line_limit_is_in_the_outline_prompt(tproj):
@@ -141,22 +141,22 @@ def test_the_window_of_each_kind_of_chapter():
     from bti.script.prompting import word_range
     o = make_outline()
     cold, answer, closing = o.chapters
-    assert word_range(o, cold) == (80, 90)
+    assert word_range(o, cold) == (70, 90)
     cold.word_budget = 40
-    assert word_range(o, cold) == (35, 48)
+    assert word_range(o, cold) == (35, 52)
     cold.word_budget = 20
     assert word_range(o, cold) == (35, 35)                           # clipped to the cold open's own limits
     cold.word_budget = 200
     assert word_range(o, cold) == (90, 90)
-    assert word_range(o, answer) == (0, 60)                          # the answer: at most 60
+    assert word_range(o, answer) == (0, 80)                          # the answer: at most 80
     answer.word_budget = 30
-    assert word_range(o, answer) == (0, 36)
+    assert word_range(o, answer) == (0, 39)
     assert word_range(o, closing) == (0, 80)                         # the closing: at most 80
     closing.word_budget = 30
-    assert word_range(o, closing) == (0, 36)
+    assert word_range(o, closing) == (0, 39)
     closing.role = "chapter"
     answer.word_budget = 250
-    assert word_range(o, answer) == (200, 300) and word_range(o, closing) == (24, 36)
+    assert word_range(o, answer) == (175, 325) and word_range(o, closing) == (21, 39)
 
 
 def test_one_sentence_limit_in_the_prompts_and_the_checks(tproj):
@@ -266,9 +266,9 @@ def test_sentence_length_targets_and_split_examples(tproj):
     o = make_outline(approved=True)
     p = build_prompt("script", tproj, outline=o, narration=None)
     t = p["text"]
-    # Check target numbers: 8 to 18 words, none over the one limit (25), one idea per sentence
+    # Check target numbers: 8 to 18 words, none over the one limit (30), one idea per sentence
     assert "8 to 18" in t
-    assert "none over 25" in t
+    assert "none over 30" in t
     assert "one idea per sentence" in t.lower()
     # Check that examples of split sentences are present
     assert "split" in t.lower() or "splitting" in t.lower()

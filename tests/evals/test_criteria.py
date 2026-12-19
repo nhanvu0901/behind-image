@@ -140,11 +140,11 @@ def test_narration_beats_and_sentences():
     wordy["narration"] = O.narration(sentence=40)
     assert bad("narration.max_sentence_words", wordy, max=28)["value"][0][1] == 40
     from bti.script.stats import MAX_SENTENCE_WORDS
-    assert criteria.REGISTRY["narration.max_sentence_words"].params["max"]["default"] == MAX_SENTENCE_WORDS == 25          # the bench's default is the app's one limit
+    assert criteria.REGISTRY["narration.max_sentence_words"].params["max"]["default"] == MAX_SENTENCE_WORDS == 30          # the bench's default is the app's one limit
     good("narration.max_sentence_words", O.narration_outputs())
     just_over = O.narration_outputs()
-    just_over["narration"] = O.narration(sentence=26)                                                                          # the 26-word sentence that used to pass
-    assert bad("narration.max_sentence_words", just_over)["value"][0][1] == 26
+    just_over["narration"] = O.narration(sentence=31)
+    assert bad("narration.max_sentence_words", just_over)["value"][0][1] == 31
     assert good("narration.median_sentence_words", O.narration_outputs(), min=8, max=22)["value"] == 10
     assert bad("narration.median_sentence_words", wordy, min=8, max=22)["value"] == 40
     terse = O.narration_outputs()

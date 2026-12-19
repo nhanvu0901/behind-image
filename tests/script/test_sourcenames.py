@@ -228,7 +228,7 @@ def test_validate_outline_flags_the_remark_in_the_fact_and_shows_the_notes():
 
 def test_the_sentence_limit_is_one_number_everywhere():
     from bti.script.stats import MAX_SENTENCE_WORDS
-    assert MAX_SENTENCE_WORDS == 25
+    assert MAX_SENTENCE_WORDS == 30
     n, o = Narration.from_dict(load("narration_v3.json")), approved_outline()
     b = n.chapters[0].beats[0]
     b.text = " ".join(["word"] * MAX_SENTENCE_WORDS) + "."

@@ -255,3 +255,40 @@ def test_missing_fact_severity_uses_only_current_viewer_rewrite(mark):
         assert (missing["code"], missing["level"]) == ("fact_untold", "warning")
     n.chapters[1].beats[0].text += " The owner changed it."
     assert any(i["code"] == "fact_untold" and i.get("fact") == "f02" for i in validate_narration(n, o))
+
+
+def test_unexplained_with_paragraph_and_missing_answer_reach_rewrite_notes():
+    from script_helpers import make_outline
+
+    n = make_narration(sizes=(20, 20, 20), per_chapter=1)
+    o = make_outline()
+    n.chapters[0].beats[0].text = "First line in cold open."
+    n.chapters[1].beats[0].text = "A sudden detail without context appears here."
+    n.chapters[2].beats[0].text = "Closing sentence."
+    raw = json.dumps({
+        "question": "Why is it painted this way?",
+        "answer": "To suit an unnamed buyer.",
+        "follows": "no",
+        "missing": "Earlier chapters never explained who commissioned the panel.",
+        "chapters": [{"id": "c02", "adds": "Shows the detail."}],
+        "lost": [],
+        "unexplained": [
+            {"paragraph": 2, "what": "why the detail appears here"},
+            {"paragraph": 99, "what": "out of range still kept in unexplained"},
+            "legacy string entry",
+        ],
+        "words": [],
+    })
+    answer = reader.parse_reader(raw, n)
+    assert answer["unexplained"] == [
+        "why the detail appears here",
+        "out of range still kept in unexplained",
+        "legacy string entry",
+    ]
+    assert answer["unexplained_at"] == [{"paragraph": 2, "what": "why the detail appears here"}]
+    notes = reader.rewrite_notes(answer, n, o)
+    assert "c02" in notes and "c01" not in notes and "c03" not in notes
+    assert "A first-time viewer found these places unclear or unexplained:" in notes["c02"]
+    assert "why the detail appears here" in notes["c02"]
+    assert "A first-time viewer felt the answer did not follow from the earlier chapters." in notes["c02"]
+    assert "Earlier chapters never explained who commissioned the panel." in notes["c02"]

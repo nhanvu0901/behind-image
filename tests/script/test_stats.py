@@ -31,7 +31,7 @@ def test_narration_stats_per_chapter_budget():
 
 
 def test_the_sentence_limit_is_one_number():
-    assert stats.MAX_SENTENCE_WORDS == 25
+    assert stats.MAX_SENTENCE_WORDS == 30
     assert stats.STYLE_TARGETS["max"] == stats.MAX_SENTENCE_WORDS
     assert "p90_max" not in stats.STYLE_TARGETS and "share_over_25_max" not in stats.STYLE_TARGETS      # the old, vaguer limits (32 and a quarter over 25) are gone
     S = lambda k: " ".join(["Word"] * k) + "."
@@ -43,11 +43,11 @@ def test_the_sentence_limit_is_one_number():
 def test_sentence_profile_against_targets():
     S = lambda k: " ".join(["Word"] * k) + "."
     prof = stats.sentence_profile([f"{S(9)} {S(16)} {S(22)}"] * 4)
-    assert prof["sentences"] == 12 and prof["median"] == 16 and prof["share_over_25"] == 0 and prof["notes"] == []
-    one = stats.sentence_profile([f"{S(9)} {S(16)} {S(22)} {S(26)}"] * 4)           # one sentence of 26 in four is no longer inside a "quarter that may be long"
-    assert one["share_over_25"] == 0.25 and any("longer than 25 words" in x for x in one["notes"])
+    assert prof["sentences"] == 12 and prof["median"] == 16 and prof["share_over_30"] == 0 and prof["notes"] == []
+    one = stats.sentence_profile([f"{S(9)} {S(16)} {S(22)} {S(31)}"] * 4)
+    assert one["share_over_30"] == 0.25 and any("longer than 30 words" in x for x in one["notes"])
     flat = stats.sentence_profile([S(40)] * 10)
-    assert flat["share_over_25"] == 1.0 and flat["notes"]
+    assert flat["share_over_30"] == 1.0 and flat["notes"]
     frag = stats.sentence_profile(["No. Yes. Ok. " + S(15)] * 5)
     assert frag["share_under_4"] > 0.05 and any("shorter than 4" in x for x in frag["notes"])
     assert stats.sentence_profile([])["sentences"] == 0

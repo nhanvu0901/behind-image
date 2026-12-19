@@ -1,10 +1,10 @@
 """Shared narration targets and their validation tolerance. One number, one place: the checks import these and the prompt builder
 (`bti.script.prompting`) offers each as a `{{NAME}}` placeholder, so a prompt that names the number can take it from here."""
-MAX_SENTENCE_WORDS = 25
-ANSWER_MAX_WORDS = 60
+MAX_SENTENCE_WORDS = 30
+ANSWER_MAX_WORDS = 80
 CLOSING_MAX_WORDS = 80
 ENDING_MIN_WORDS = 90
-ENDING_MAX_WORDS = 140
+ENDING_MAX_WORDS = 160
 OUTRO_MIN_WORDS = 12
 OUTRO_MAX_WORDS = 28
 END_SCREEN_HOLD_S = 8.0
@@ -15,7 +15,8 @@ GROUND_TOLERANCE = (0.08, 0.18)
 SOFTENERS_PER_1000 = 9
 LOOK_INVITES_MAX = 5
 WORDS_PER_THING = 8
-BUDGET_WINDOW = 0.20              # a chapter may run this share under or over its outline budget (owner 2026-12-03)
+BUDGET_WINDOW = 0.30              # a chapter may run this share under or over its outline budget (owner 2026-12-19)
+VIEWER_REWRITE_SLACK_WORDS = 25   # extra words allowed when rewriting a chapter for first-time viewer clarifications
 OFF_LINE_MAX = 1 / 3              # owner 2026-12-04: "use 1/3"
 OFF_LINE_TOLERANCE = 0.10
 

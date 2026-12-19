@@ -95,8 +95,8 @@ def test_the_prompt_of_the_first_call_states_the_budget_and_its_window(approved)
     narrate(jobs, d, chapters=["c02"])
     u = script_calls()[0]["user"]
     b = budgets_of(d)["c02"]
-    assert f"- c02 THE GROUND: about {b} words ({round(b * 0.8)} to {round(b * 1.2)})" in u and "none over 25" in u
-    assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 20 percent under or over it" in u and "{{" not in u
+    assert f"- c02 THE GROUND: about {b} words ({round(b * 0.7)} to {round(b * 1.3)})" in u and "none over 30" in u
+    assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 30 percent under or over it" in u and "{{" not in u
 
 
 def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_how_many_words_to_cut(approved):
@@ -108,7 +108,7 @@ def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_h
     rec = j.result["shortened"]
     assert len(rec) == 1 and rec[0]["chapter"] == "c02" and rec[0]["kept"] == "rewrite"
     b = budgets_of(d)["c02"]
-    top = round(b * 1.2)
+    top = round(b * 1.3)
     assert rec[0]["budget"] == b and rec[0]["words"] > top and rec[0]["after"] <= b
     u = cuts[0]["user"]
     assert "Chapters to write now: c02" in u and CUT_MARK in u and RETRY_MARK not in u
@@ -126,15 +126,15 @@ def test_a_chapter_over_its_budget_is_written_again_once_with_a_note_that_says_h
 def test_only_the_chapters_over_the_top_of_their_window_are_retried_and_the_window_is_twenty_percent():
     from bti.script.limits import BUDGET_WINDOW
     from script_helpers import make_outline
-    assert not hasattr(generate, "CUT_OVER_SHARE") and BUDGET_WINDOW == 0.20
+    assert not hasattr(generate, "CUT_OVER_SHARE") and BUDGET_WINDOW == 0.30
     o = make_outline(True)
     answer, closing = o.chapters[1], o.chapters[2]                                            # the chapter right before the closing is the answer
     answer.word_budget = closing.word_budget = 100
-    assert generate.over_budget(61, o, answer) and not generate.over_budget(60, o, answer)    # the answer keeps its own limit: at most 60
+    assert generate.over_budget(81, o, answer) and not generate.over_budget(80, o, answer)    # the answer keeps its own limit: at most 80
     assert generate.over_budget(81, o, closing) and not generate.over_budget(80, o, closing)  # the closing: at most 80
     closing.role = "chapter"                                                                  # no closing: c02 and c03 are body chapters
     body = o.chapters[1]
-    assert not generate.over_budget(120, o, body) and generate.over_budget(121, o, body)
+    assert not generate.over_budget(130, o, body) and generate.over_budget(131, o, body)
     assert not generate.over_budget(50, o, body)                                              # under it: never (the warning says so)
     body.word_budget = 0
     assert not generate.over_budget(500, o, body)                                             # no budget: never
