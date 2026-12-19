@@ -1279,9 +1279,9 @@ def test_key_column_fallback_stacks_non_overlapping_beside_large_object(tmp_path
     r = renderer(p)
     view = view_at(p, 4.0)
     pos = r.layout(view, 4.0)
-    # Every target centre lies inside another labelled part, so no straight
-    # leader can reach any of them without crossing that other part.
-    assert pos == {}
+    # Outer leaders stop at each part's own edge, so the outer parts (P0, P2, P3, P4)
+    # can be reached cleanly without crossing a neighbour, while sandwiched P1 stays omitted.
+    assert set(pos) == {0, 2, 3, 4}
     m = X.EDGE_MARGIN * H
     boxes = [(pos[i][0], pos[i][1] - r.arts[i].cap, pos[i][0] + r.arts[i].width, pos[i][1] + r.arts[i].below) for i in pos]
     for b in boxes:
@@ -1289,6 +1289,28 @@ def test_key_column_fallback_stacks_non_overlapping_beside_large_object(tmp_path
     for i in range(len(boxes)):
         for j in range(i + 1, len(boxes)):
             assert not X._hit(boxes[i], boxes[j], 0.0)
+
+
+def test_key_overlapping_parts_keep_clean_outer_hairlines_without_edge_fallback():
+    from bti.engine.registry import load_bundle
+
+    bundle = load_bundle("gae")
+    asset = {"width": 1920, "height": 2206, "regions": {
+        "GOLDEN_BUCKLE": {"x": 1468, "y": 575, "rx": 66, "ry": 84},
+        "ROSARY_CLEAR": {"x": 1526, "y": 618, "rx": 262, "ry": 92},
+    }}
+    labels = [
+        {"text": "Golden buckle", "ref": "GOLDEN_BUCKLE", "side": "auto", "style": "italic", "at": 0.0},
+        {"text": "Rosary", "ref": "ROSARY_CLEAR", "side": "auto", "style": "italic", "at": 1.36},
+    ]
+    pose = (951.47, 705.83, 1.03284)
+    inp = X.key_layout_inputs(labels, asset, pose, bundle, 4.3, [])
+    edge = set()
+    pos, _ = X.key_label_layout(*inp[:-1], 2.0, min_share=0.15, try_inside=True,
+                                edge_style=bundle.style.get("frame_edge"), edge=edge)
+    assert set(pos) == {0, 1}
+    assert edge == set()
+    assert pos[0][1] < 500 and pos[1][1] < 600
 
 
 def test_num01_highlight_regions_keeps_counted_bright_and_places_text_outside(tmp_path):

@@ -364,7 +364,9 @@ def _key_leader_geometry(anchor, art, left, base):
     radius = 1.0 / math.sqrt((dx / length / rx) ** 2 + (dy / length / ry) ** 2)
     if length <= radius:
         return None
-    return (px, py, sx, sy)
+    # The drawn hairline ends on the part's outer edge, not at its centre;
+    # stopping the segment there avoids false crossings with overlapping parts.
+    return (px, py, sx - dx / length * radius, sy - dy / length * radius)
 
 
 def _key_segment_crosses_box(seg, box):
