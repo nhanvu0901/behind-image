@@ -282,8 +282,10 @@ def run_check(root: Path, *, edit_scope: tuple[dict, list[str]] | None = None) -
             issues = validate(doc, picks=picks, block_repeats=True,
                               require_heads=context_data.get('require_heads', False), **validation)
             # While planning, every want is still open: one that no moment shows would be searched for nothing, so the plan
-            # must use it or drop it (brief 9). After the search it stays a warning (repair, edits, the page).
-            issues = [{k: v for k, v in i.items() if k != 'level'} if i.get('code') == 'wanted_unused' else i for i in issues]
+            # must use it or drop it (brief 9). The video clip count (2 to 4) is also hard-enforced during planning; after the
+            # search these stay warnings (repair, edits, refuse-clip, the page).
+            plan_blocking = {'wanted_unused', 'clips_too_few', 'clips_too_many'}
+            issues = [{k: v for k, v in i.items() if k != 'level'} if i.get('code') in plan_blocking else i for i in issues]
         else:
             from bti.visual.edit import scope_issues, validate_edit
             before, ids = edit_scope

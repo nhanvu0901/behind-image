@@ -184,7 +184,39 @@ def test_the_trace_names_the_save_that_left_the_clip_unshown(tmp_path, capsys):
 
 # ------------------------------------------------------------------------------------------------ the clip rules of the plan
 def clip_codes(issues):
-    return sorted(i["code"] for i in issues if i.get("code") in ("clips_too_many", "clips_in_a_row", "clip_in_opening", "clip_in_close"))
+    return sorted(i["code"] for i in issues if i.get("code") in ("clips_too_few", "clips_too_many", "clips_in_a_row", "clip_in_opening", "clip_in_close"))
+
+
+def full_video_documents(clip_count=2, *, duration=180.0, middle_count=12):
+    """A full-length video (cold open + middle chapters + close) with `clip_count` spaced middle-chapter clips."""
+    total = middle_count + 2
+    step = duration / total
+    words, beats, moments, wanted = [], [], [], []
+    for i in range(total):
+        first = len(words)
+        tokens = f"Sentence number {i} talks about craft.".split()
+        t0, t1 = i * step, (i + 1) * step
+        wstep = (t1 - t0) / len(tokens)
+        words.extend({"w": w, "s": t0 + j * wstep, "e": t0 + (j + 1) * wstep} for j, w in enumerate(tokens))
+        chapter = "c0" if i == 0 else ("c2" if i == total - 1 else "c1")
+        beats.append({"id": f"b{i}", "chapter": chapter, "w0": first, "w1": len(words)})
+        moments.append({"id": f"m{i}", "line": f"b{i}", "w0": first, "w1": len(words), "about": None,
+                        "show": {"whole": True}, "move": "hold", "from": "whole", "say": [], "why": f"Line {i}."})
+    for k in range(clip_count):
+        wid = f"w{k + 1}"
+        wanted.append({"id": wid, "subject": "s1", "kind": "clip", "search": f"craft {k + 1}", "alt": [], "period": None,
+                       "status": "open", "picture": None, "tried": []})
+        moments[1 + 2 * k]["show"] = {"want": wid, "else": {"whole": True}}
+    timing = {"duration": duration,
+              "chapters": [{"id": "c0", "name": "Open", "role": "cold_open"},
+                           {"id": "c1", "name": "Middle"},
+                           {"id": "c2", "name": "Closing", "role": "closing"}],
+              "beats": beats, "words": words}
+    visual = {"schema": "bti.visual/1", "made_from": {"narration": "test", "timing": "test"},
+              "cast": [{"id": "s1", "kind": "work", "name": "Foundry", "also": [], "strip": False, "sub": "", "shown_by": []}],
+              "moments": moments, "wanted": wanted}
+    picks = {"main_asset": "main", "assets": {"main": {"file": "media/painting.png", "width": 320, "height": 180, "regions": {}}}}
+    return visual, timing, picks
 
 
 def test_one_clip_in_a_middle_line_breaks_no_clip_rule():
@@ -213,3 +245,50 @@ def test_more_than_four_clips_asked_is_a_warning_and_a_clip_with_no_footage_does
     assert issue["level"] == "warning" and issue["args"]["max"] == 4
     visual["wanted"][-1]["status"] = "none"
     assert "clips_too_many" not in clip_codes(validate(visual, timing, picks))
+
+
+def test_full_video_requires_two_to_four_clips_during_planning_and_warns_after(tmp_path):
+    def write_plan_workspace(root, visual, timing, picks):
+        (root / "inputs").mkdir(parents=True, exist_ok=True)
+        (root / "out").mkdir(parents=True, exist_ok=True)
+        (root / "inputs/context.json").write_text(json.dumps({"mode": "plan", "made_from": visual["made_from"]}))
+        (root / "inputs/timing.json").write_text(json.dumps(timing))
+        (root / "inputs/picks.json").write_text(json.dumps(picks))
+        (root / "out/visual.json").write_text(json.dumps(visual))
+
+    # 1 clip on a full video: warning in validate(), blocking ERROR in planning run_check().
+    visual, timing, picks = full_video_documents(clip_count=1)
+    issue, = [i for i in validate(visual, timing, picks) if i.get("code") == "clips_too_few"]
+    assert issue["level"] == "warning" and issue["args"] == {"clips": ["w1"], "min": 2, "max": 4}
+    assert not check.blocking_issues([issue])
+    ws1 = tmp_path / "one_clip"
+    write_plan_workspace(ws1, visual, timing, picks)
+    rep1 = check.run_check(ws1)
+    assert not rep1["ok"]
+    plan_issue, = [i for i in rep1["issues"] if i.get("code") == "clips_too_few"]
+    assert "level" not in plan_issue
+
+    # 2 to 4 clips on a full video: no clips_too_few / clips_too_many.
+    for count in (2, 3, 4):
+        v, t, p = full_video_documents(clip_count=count)
+        assert clip_codes(validate(v, t, p)) == []
+        ws_ok = tmp_path / f"ok_{count}"
+        write_plan_workspace(ws_ok, v, t, p)
+        rep_ok = check.run_check(ws_ok)
+        assert not [i for i in rep_ok["issues"] if i.get("code") in ("clips_too_few", "clips_too_many")]
+
+    # 5 clips on a full video: blocking ERROR during planning.
+    v5, t5, p5 = full_video_documents(clip_count=5)
+    ws5 = tmp_path / "five_clips"
+    write_plan_workspace(ws5, v5, t5, p5)
+    rep5 = check.run_check(ws5)
+    assert not rep5["ok"]
+    plan_many, = [i for i in rep5["issues"] if i.get("code") == "clips_too_many"]
+    assert "level" not in plan_many
+
+    # If one of two clips is not found after search (status == "none"), validate() warns without blocking repair/refuse-clip.
+    v2, t2, p2 = full_video_documents(clip_count=2)
+    v2["wanted"][1]["status"] = "none"
+    after_issue, = [i for i in validate(v2, t2, p2) if i.get("code") == "clips_too_few"]
+    assert after_issue["level"] == "warning"
+    assert not check.blocking_issues([after_issue])

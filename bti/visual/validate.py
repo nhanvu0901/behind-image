@@ -59,13 +59,15 @@ OPENING_REGION_FIX = ("In the opening use only the whole painting, the group of 
 # Explainers that take the painting off the screen or fill it with text (TIME-01, TREE-01, a NUM-01 comparison) stand only in the
 # middle of a video: never as the viewer arrives (the same second as viewchecks.EARLY_S), in the closing chapter or in the outro.
 EXPLAINER_EARLY_S = EL.EARLY_S                      # one rule with the storyboard check
-CLIPS_PER_VIDEO = (2, 4)            # the owner's choice (2026-12-14): two to four clips in a video, where the narration gives such sentences
+CLIPS_PER_VIDEO = (2, 4)            # the owner's choice (2026-12-18): two to four clips in a video (hard floor of 2 during planning)
+CLIPS_MIN_VIDEO_SECONDS = 120.0     # only full videos (at least 2 minutes and 12 middle moments) require the 2-clip minimum
+CLIPS_MIN_MIDDLE_MOMENTS = 12
 
 
-def _clip_rules(doc: dict, beats: dict, cold_ids: set, closing_line_ids: set, issue) -> None:
-    """The clip rules of the visual plan (skills/visual_plan/PLAN.template.md): at most CLIPS_PER_VIDEO[1] clips in a video, never two clips
-    in a row, none in the cold open or the close. Warnings: the model is told, a plan saved before these checks still composes. The lower
-    end is not checked, because the plan asks for clips only where the narration gives such sentences."""
+def _clip_rules(doc: dict, timing: dict, beats: dict, cold_ids: set, closing_line_ids: set, issue) -> None:
+    """The clip rules of the visual plan (skills/visual_plan/PLAN.template.md): CLIPS_PER_VIDEO[0] to CLIPS_PER_VIDEO[1] clips in a video,
+    never two clips in a row, none in the cold open or the close. Emitted as warnings here so saved plans, repairs, edits and refuse-clip
+    never break; `check.run_check` promotes `clips_too_few` and `clips_too_many` to blocking errors during planning."""
     clips = {w["id"]: w for w in doc["wanted"] if w.get("kind") == "clip"}
     by_picture = {w["picture"]: w["id"] for w in clips.values() if w.get("status") == "found" and w.get("picture")}
     def clip_of(moment):
@@ -79,7 +81,17 @@ def _clip_rules(doc: dict, beats: dict, cold_ids: set, closing_line_ids: set, is
                 return by_picture[part["picture"]]
         return None
     shown = [(m, clip_of(m)) for m in doc["moments"]]
+    words = timing.get("words") or []
+    duration = timing.get("duration") if isinstance(timing.get("duration"), (int, float)) else (words[-1]["e"] if words else 0.0)
+    middle = [m for m in doc["moments"]
+              if (beats.get(m["line"]) or {}).get("chapter") not in cold_ids and m["line"] not in closing_line_ids]
     asked = [w["id"] for w in clips.values() if w.get("status") != "none"]
+    if duration >= CLIPS_MIN_VIDEO_SECONDS and len(middle) >= CLIPS_MIN_MIDDLE_MOMENTS and len(asked) < CLIPS_PER_VIDEO[0]:
+        issue("V4", None, f"The plan asks for {len(asked)} clip(s); a video must have {CLIPS_PER_VIDEO[0]} to {CLIPS_PER_VIDEO[1]} clips. "
+              f"Ask for at least {CLIPS_PER_VIDEO[0]} clips on middle-chapter lines where moving footage shows a craft, place, custom or motion "
+              f"(prefer 3 to {CLIPS_PER_VIDEO[1]} so missing footage still leaves at least {CLIPS_PER_VIDEO[0]}).",
+              path="wanted", level="warning", code="clips_too_few",
+              args={"clips": asked, "min": CLIPS_PER_VIDEO[0], "max": CLIPS_PER_VIDEO[1]})
     if len(asked) > CLIPS_PER_VIDEO[1]:
         issue("V4", None, f"The plan asks for {len(asked)} clips ({', '.join(asked)}); a video has {CLIPS_PER_VIDEO[0]} to {CLIPS_PER_VIDEO[1]}. "
               f"Keep the clips whose footage shows the thing best and ask for stills for the rest.", path="wanted", level="warning",
@@ -331,7 +343,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                        f"{{\"want\": \"{w['id']}\", \"else\": <a region or the whole painting>}}, or remove it from wanted.")
         issue("V4", None, message, path="wanted", level="warning", code="wanted_unused",
               args={"want": w["id"], "kind": w.get("kind"), "status": w.get("status")})
-    _clip_rules(doc, beats, cold_ids, closing_line_ids, issue)
+    _clip_rules(doc, timing, beats, cold_ids, closing_line_ids, issue)
     if picks is not None:
         for member in cast:
             for place in member['shown_by']:
