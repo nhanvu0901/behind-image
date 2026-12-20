@@ -394,6 +394,32 @@ def _clean_spoken(s: str) -> str:
     return re.sub(r"(?<=\w)\s*[—–―]\s*(?=\w)", ", ", s)     # a dash inside a sentence is a pause
 
 
+_ELISION_APOS = frozenset({"'", "’"})
+
+
+def _norm_table_word(w: str) -> str:
+    """Normalize a token for pronunciation-table lookup (straighten curly apostrophes, lowercase)."""
+    return w.replace("’", "'").replace("‘", "'").lower()
+
+
+def _table_run_key(run: list[str]) -> tuple[tuple[str, ...], str, str] | None:
+    """Normalized key + (lead, trail) for a candidate run in `_apply_table`, or None if internal punctuation breaks it."""
+    parts = [_split(t) for t in run]
+    if any(not p[1] for p in parts):
+        return None
+    if any(p[0] for p in parts[1:]):
+        return None
+    cores: list[str] = []
+    for idx, (lead, core, trail) in enumerate(parts):
+        if idx < len(parts) - 1:
+            if trail and trail not in _ELISION_APOS:
+                return None
+            cores.append(_norm_table_word(core + ("'" if trail in _ELISION_APOS else "")))
+        else:
+            cores.append(_norm_table_word(core))
+    return tuple(cores), parts[0][0], parts[-1][2]
+
+
 def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | str]:
     """Replace runs of tokens that the pronunciation table names. Returns a list in which a handled run is a Unit and every
     other token is still a plain string."""
@@ -401,9 +427,19 @@ def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | s
         return list(toks)
     rules: dict[tuple[str, ...], str] = {}
     for k, v in table.items():
-        key = tuple(w.lower() for w in str(k).split())
-        if key and isinstance(v, str):
+        if not isinstance(v, str):
+            continue
+        raw_toks = str(k).split()
+        if not raw_toks:
+            continue
+        parsed = _table_run_key(raw_toks)
+        key = parsed[0] if parsed is not None else tuple(_norm_table_word(w) for w in raw_toks)
+        if key:
             rules[key] = v
+            # Also allow an elided key like "de' Benci" to match when stored without the apostrophe on "de".
+            stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in key)
+            if stripped != key and stripped not in rules:
+                rules[stripped] = v
     if not rules:
         return list(toks)
     longest = max(len(k) for k in rules)
@@ -413,16 +449,28 @@ def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | s
         hit = None
         for n in range(min(longest, len(toks) - i), 0, -1):
             run = toks[i:i + n]
-            cores = [_split(t)[1] for t in run]
-            if any(not c for c in cores):
+            parsed = _table_run_key(run)
+            if parsed is None:
                 continue
-            # punctuation is allowed only at the two ends of the run, so a comma inside a phrase breaks the match
-            if any(_split(t)[2] for t in run[:-1]) or any(_split(t)[0] for t in run[1:]):
-                continue
-            key = tuple(c.lower() for c in cores)
+            key, lead, trail = parsed
             if key in rules:
-                hit = (n, rules[key], _split(run[0])[0], _split(run[-1])[2])
+                hit = (n, rules[key], lead, trail)
                 break
+            # Match elided particle form in text (e.g. "Ginevra de’ Benci") against key without apostrophe.
+            stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in key)
+            if stripped != key and stripped in rules:
+                hit = (n, rules[stripped], lead, trail)
+                break
+            # Inherit base pronunciation for possessives (e.g. "Cézanne’s" -> "Say-zahn's" from "Cézanne").
+            if key[-1].endswith("'s") and len(key[-1]) > 2:
+                base = (*key[:-1], key[-1][:-2])
+                if base in rules:
+                    hit = (n, rules[base].strip() + "'s", lead, trail)
+                    break
+                base_stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in base)
+                if base_stripped != base and base_stripped in rules:
+                    hit = (n, rules[base_stripped].strip() + "'s", lead, trail)
+                    break
         if hit:
             n, said, lead, trail = hit
             out.append(Unit(list(toks[i:i + n]), _clean_spoken(lead + said.strip() + trail).strip()))

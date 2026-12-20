@@ -72,6 +72,39 @@ def test_parse_entries_rejects_non_ascii_or_ipa_spoken_values():
     assert pronounce.parse_entries(raw, text) == {"Bruges": "Broozh"}
 
 
+def test_curly_apostrophes_possessives_and_elided_particles_match_end_to_end():
+    from bti.voice import speak
+
+    text = (
+        "Cézanne’s retrospective and Les Demoiselles d’Avignon inspired painters, "
+        "while Karel van Mander’s book praised Bruegel’s work and Cosimo de’ Medici met Ginevra de’ Benci."
+    )
+    raw = json.dumps({
+        "Cézanne": "Say-zahn",
+        "Les Demoiselles d'Avignon": "Lay Dem-wahzel Dah-veenyohn",
+        "Karel van Mander": "Kah-rel vahn Mahnder",
+        "Bruegel": "Broy-gul",
+        "Cosimo de' Medici": "Koh-zeemo deh Meh-deechee",
+        "Ginevra de’ Benci": "Jee-nevrah deh Ben-chee",
+    })
+    table = pronounce.parse_entries(raw, text)
+    assert set(table) == {
+        "Cézanne",
+        "Les Demoiselles d'Avignon",
+        "Karel van Mander",
+        "Bruegel",
+        "Cosimo de' Medici",
+        "Ginevra de’ Benci",
+    }
+    spoken = speak.speak(text, table)
+    assert "Say-zahn's retrospective" in spoken
+    assert "Lay Dem-wahzel Dah-veenyohn" in spoken
+    assert "Kah-rel vahn Mahnder's book" in spoken
+    assert "Broy-gul's work" in spoken
+    assert "Koh-zeemo deh Meh-deechee" in spoken
+    assert "Jee-nevrah deh Ben-chee" in spoken
+
+
 def test_ensure_pronounce_caches_by_rev_and_preserves_manual_entries(tmp_path):
     pdir = write_project(tmp_path, "ft", FRENCH_TEXTS)
     narr = store.load_narration(pdir)

@@ -62,21 +62,33 @@ def narration_text(narration) -> str:
 
 
 def _spoken_tokens_runs(text: str, max_n: int) -> set[tuple[str, ...]]:
-    """All valid token runs in `text` that `speak._apply_table` can match (length 1..max_n)."""
+    """All valid normalized token runs in `text` that `speak._apply_table` can match (length 1..max_n).
+
+    Includes possessive base forms (so a key like `"Cézanne"` matches `"Cézanne’s"` in text)
+    and apostrophe-elided forms (so `"Ginevra de' Benci"` matches `"Ginevra de’ Benci"`).
+    """
     toks = str(text or "").split()
     if not toks or max_n <= 0:
         return set()
-    parts = [speak._split(t) for t in toks]
     runs: set[tuple[str, ...]] = set()
     total = len(toks)
     for i in range(total):
-        if not parts[i][1]:
-            continue
         limit = min(max_n, total - i)
         for n in range(1, limit + 1):
-            if n > 1 and (parts[i + n - 2][2] or parts[i + n - 1][0] or not parts[i + n - 1][1]):
+            parsed = speak._table_run_key(toks[i:i + n])
+            if parsed is None:
                 break
-            runs.add(tuple(parts[i + k][1].lower() for k in range(n)))
+            key = parsed[0]
+            runs.add(key)
+            stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in key)
+            if stripped != key:
+                runs.add(stripped)
+            if key[-1].endswith("'s") and len(key[-1]) > 2:
+                base = (*key[:-1], key[-1][:-2])
+                runs.add(base)
+                base_stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in base)
+                if base_stripped != base:
+                    runs.add(base_stripped)
     return runs
 
 
@@ -122,13 +134,10 @@ def parse_entries(raw: str, text: str) -> dict[str, str]:
             continue
         if len(spoken) > max(32, len(written) * 3):
             continue
-        key_tokens = tuple(speak._split(w)[1].lower() for w in written.split())
-        if not key_tokens or any(not tok for tok in key_tokens):
+        parsed = speak._table_run_key(written.split())
+        if parsed is None:
             continue
-        # Reject keys containing internal punctuation that `_apply_table` cannot match.
-        raw_parts = [speak._split(w) for w in written.split()]
-        if any(p[2] for p in raw_parts[:-1]) or any(p[0] for p in raw_parts[1:]):
-            continue
+        key_tokens = parsed[0]
         max_n = max(max_n, len(key_tokens))
         candidates.append((written, spoken, key_tokens))
     if not candidates:
