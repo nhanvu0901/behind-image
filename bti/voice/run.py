@@ -10,7 +10,7 @@ from pathlib import Path
 from bti.script import store
 
 from . import align as align_mod
-from . import files, planner
+from . import files, planner, pronounce
 from .assemble import assemble
 from .config import aligner_config, load_server_config, load_voice_config
 from .chunks import written_hash
@@ -66,9 +66,11 @@ def reseed(pdir: Path, plan: Plan, ids: list[str]) -> list[str]:
 
 
 def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids: set[str] | None, since: float,
-               cfg: dict, worker: dict | None = None) -> list:
+               cfg: dict, worker: dict | None = None, scope_all: bool = False, auto_pronounce: bool = False) -> list:
     from bti.longjob import Part
-    todo = planner.missing(pdir, plan.chunks, force_ids, since)
+    from bti.script.providers import ProviderError
+    force_box: list[set[str] | None] = [force_ids]
+    todo = planner.missing(pdir, plan.chunks, force_box[0], since)
     groups = planner.group_parts(todo, cfg)
     state = {"failed": {}, "tries": {}, "deferred": []}       # chunk id -> error ; chunk id -> attempts ; deferred ids
     by = plan.by_id()
@@ -77,13 +79,28 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
     clock_fn = getattr(provider, "clock", None) or cfg.get("clock") or time.monotonic
     part_stop_seconds = float(cfg.get("part_stop_seconds", 28 * 60))
 
+    def _row_of(part: Part) -> dict:
+        return {
+            "key": part.key,
+            "title": part.title,
+            "state": "queued",
+            "progress": 0.0,
+            "note": "",
+            "started": None,
+            "ended": None,
+            "error": None,
+            "heavy": bool(part.heavy),
+            "est_seconds": part.est_seconds,
+        }
+
     def synth_run(ids: list[str], last: bool):
         def run(ctx):
             t0 = clock_fn()
-            mine = [by[i] for i in ids]
+            cur_force = force_box[0]
+            mine = [by[i] for i in ids if i in by]
             retry = [by[i] for i in list(state["failed"]) if i in by and i not in ids and state["tries"].get(i, 0) < 2]
             deferred = [by[i] for i in state.pop("deferred", []) if i in by and i not in ids]
-            batch = [c for c in mine + retry + deferred if not planner.is_cached(pdir, c, since if (force_ids and c.id in force_ids) else None)]
+            batch = [c for c in mine + retry + deferred if not planner.is_cached(pdir, c, since if (cur_force and c.id in cur_force) else None)]
             if not batch and not (last and state["failed"]):
                 return None
             for c in batch:
@@ -159,19 +176,60 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
         return _guard(run)
 
     def synth_done(ids: list[str]):
-        return lambda ctx: all(planner.is_cached(pdir, by[i], since if (force_ids and i in force_ids) else None) for i in ids) \
-            and not state["failed"]
+        return lambda ctx: all(
+            i in by and planner.is_cached(pdir, by[i], since if (force_box[0] and i in force_box[0]) else None)
+            for i in ids
+        ) and not state["failed"]
 
-    n = len(groups)
-    for k, g in enumerate(groups):
-        ids = [c.id for c in g]
-        chars = sum(len(c.spoken) for c in g)
-        parts.append(Part(key=f"synth-{k + 1}", title=f"Đọc phần {k + 1}/{n}", run=synth_run(ids, False), heavy=True,
-                          est_seconds=planner.estimate_seconds(chars, cfg), is_done=synth_done(ids)))
-    if n:
-        # the last chance for sentences that failed in the last part
-        parts.append(Part(key="synth-retry", title="Đọc lại các câu bị lỗi", run=synth_run([], True), heavy=True,
-                          est_seconds=120, is_done=lambda ctx: not state["failed"]))
+    def _build_synth_parts(synth_groups: list) -> list:
+        built = []
+        total = len(synth_groups)
+        for k, g in enumerate(synth_groups):
+            ids = [c.id for c in g]
+            chars = sum(len(c.spoken) for c in g)
+            built.append(Part(key=f"synth-{k + 1}", title=f"Đọc phần {k + 1}/{total}", run=synth_run(ids, False), heavy=True,
+                              est_seconds=planner.estimate_seconds(chars, cfg), is_done=synth_done(ids)))
+        if total:
+            # the last chance for sentences that failed in the last part
+            built.append(Part(key="synth-retry", title="Đọc lại các câu bị lỗi", run=synth_run([], True), heavy=True,
+                              est_seconds=120, is_done=lambda ctx: not state["failed"]))
+        return built
+
+    if auto_pronounce:
+        def pronounce_run(ctx):
+            job = getattr(ctx, "_job", None)
+            cancel = getattr(job, "cancel", None)
+            try:
+                added = pronounce.ensure_pronounce(pdir, plan.narration, cfg=cfg, cancel=cancel, log=ctx.log)
+            except ProviderError as e:
+                if e.kind == "cancelled":
+                    return None
+                raise
+            if not added or ctx.cancelled():
+                return {"pronounce_added": 0}
+            new_plan = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
+            by.clear()
+            by.update(new_plan.by_id())
+            if scope_all:
+                force_box[0] = {c.id for c in new_plan.chunks}
+            new_todo = planner.missing(pdir, new_plan.chunks, force_box[0], since)
+            new_synth = _build_synth_parts(planner.group_parts(new_todo, cfg))
+            if job is not None:
+                with job.lock:
+                    start = ctx._i + 1
+                    end = next((idx for idx in range(start, len(job.parts)) if job.parts[idx].key == "assemble"), start)
+                    job.parts[start:end] = new_synth
+                    job.rows[start:end] = [_row_of(p) for p in new_synth]
+                    job._weights[start:end] = [float(p.est_seconds or 60.0) for p in new_synth]
+                    job.meta["chunks"] = len(new_plan.chunks)
+                    job._persist(job, True)
+            return {"pronounce_added": len(added)}
+
+        parts.append(Part(key="pronounce", title="Chuẩn bị cách đọc tên riêng", run=_guard(pronounce_run), heavy=False,
+                          est_seconds=15,
+                          is_done=lambda ctx: files.read_pronounce_meta(pdir).get("auto_narration_rev") == plan.narration.rev()))
+
+    parts.extend(_build_synth_parts(groups))
 
     def assemble_current() -> dict | None:
         cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
@@ -278,7 +336,9 @@ def start(pdir: Path, pid: str, *, scope="changed", reseed_ids: list[str] | None
         force = {c.id for c in plan.chunks}
     since = time.time()
     al = align_mod.choose(cfg, aligner_config(server), getattr(plan.narration, "language", "en"), aligner_force)
-    parts = make_parts(pdir, pid, plan, provider=provider, aligner=al, force_ids=force, since=since, cfg=cfg, worker=worker)
+    use_pronounce = pronounce.should_run(pdir, plan, cfg, scope=scope)
+    parts = make_parts(pdir, pid, plan, provider=provider, aligner=al, force_ids=force, since=since, cfg=cfg, worker=worker,
+                       scope_all=(scope == "all"), auto_pronounce=use_pronounce)
     return manager.start(kind="voice", pid=pid, project_dir=pdir, parts=parts,
                          meta={"scope": scope if isinstance(scope, str) else "chunks", "provider": name, "aligner": al.name,
                                "chunks": len(plan.chunks)})

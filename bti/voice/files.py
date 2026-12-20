@@ -55,14 +55,24 @@ def read_manifest(pdir: Path) -> dict | None:
     return store.read_object(manifest_path(pdir), "voice")
 
 
-def read_pronounce(pdir: Path) -> dict[str, str]:
+def read_pronounce_meta(pdir: Path) -> dict:
     d = store.read_object(pronounce_path(pdir), "voice")
-    t = (d or {}).get("table") if d else None
+    return d if isinstance(d, dict) else {}
+
+
+def read_pronounce(pdir: Path) -> dict[str, str]:
+    d = read_pronounce_meta(pdir)
+    t = d.get("table")
     return {str(k): str(v) for k, v in t.items()} if isinstance(t, dict) else {}
 
 
-def write_pronounce(pdir: Path, table: dict[str, str]) -> None:
-    store.write_json_atomic(pronounce_path(pdir), {"schema": "bti.pronounce/1", "table": table})
+def write_pronounce(pdir: Path, table: dict[str, str], *, meta: dict | None = None) -> None:
+    doc: dict = {"schema": "bti.pronounce/1", "table": table}
+    src = meta if meta is not None else read_pronounce_meta(pdir)
+    for k in ("auto_narration_rev", "auto_model", "auto_keys"):
+        if k in src:
+            doc[k] = src[k]
+    store.write_json_atomic(pronounce_path(pdir), doc)
 
 
 def read_settings(pdir: Path) -> dict:

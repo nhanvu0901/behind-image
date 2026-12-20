@@ -13,5 +13,6 @@
   "loudness": {"i": -15, "tp": -1.5, "lra": 11},
   "aac_bitrate": "192k",
   "provider": "chatterbox",
+  "pronounce": {"enabled": true, "model": "agy:gemini-4-neon-low", "timeout": 120},
   "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6}
 }

@@ -41,6 +41,7 @@ _BUILTIN = {
     "target_minutes": 18, "max_part_minutes": 25,
     "estimate": {"load_seconds": 120, "seconds_per_character": 0.55, "chars_per_audio_second": 15.0},
     "fade_ms": 8, "loudness": {"i": -15, "tp": -1.5, "lra": 11}, "aac_bitrate": "192k", "provider": "chatterbox",
+    "pronounce": {"enabled": True, "model": "agy:gemini-4-neon-low", "timeout": 120},
     "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6},
 }
 
