@@ -7,9 +7,9 @@ from itertools import combinations, product
 from bti.engine.camera_motion import frame_rect
 from bti.visual.helpers import point_is_person
 
-from bti.draft.camera import head_cut, strict_inside_or_matte
+from bti.draft.camera import head_cut, heads_in_region, strict_inside_or_matte
 from bti.engine.techniques.layout import LOCATOR_MAGNIFIER_ID as MAGNIFIER, LocatorMagnifier
-from bti.engine.viewchecks import box_inside_frame, region_point_box, sharp_limit, whole_painting_frame
+from bti.engine.viewchecks import HI_MARGIN, box_inside_frame, region_point_box, sharp_limit, whole_painting_frame
 from bti.engine.vfx import H, W
 from bti.visual.views import (
     annotated_heads, near_whole, painted_frame, region_fit, region_view_fits, region_zoom_limit, visible_area, visible_share,
@@ -296,6 +296,18 @@ def reframe_labels(pose, asset, painting, focus, devices, required_heads, labels
     return best[-1] if best else None
 
 
+def box_margin(box, pose, painting):
+    """Smallest clearance of `box` from frame edges as a frame share, exempting painted edges."""
+    frame = frame_rect(pose)
+    room = [1.0]
+    for axis, span in enumerate((W, H)):
+        if box[axis] > painting[axis] + 1e-6:
+            room.append((box[axis] - frame[axis]) * pose[2] / span)
+        if box[axis+2] < painting[axis+2] - 1e-6:
+            room.append((frame[axis+2] - box[axis+2]) * pose[2] / span)
+    return min(room)
+
+
 def centre_at_edge(subject, pose):
     return any(abs((subject[axis] + subject[axis+2]) / 2 - pose[axis]) * pose[2] / span >= .4
                for axis, span in enumerate((W, H)))
@@ -326,7 +338,7 @@ def subject_thing(moment, view, regions, cast):
     return min(choices)[1] if choices else None
 
 
-def reframe_thing(pose, asset, painting, view, subject, *, labels=()):
+def reframe_thing(pose, asset, painting, view, subject, *, labels=(), zoom_cap=None, device_score=None):
     """Find a painted, head-free crop keeping the thing and as much context as possible."""
     heads = list(annotated_heads(asset).values())
     sx, sy = (subject[0] + subject[2]) / 2, (subject[1] + subject[3]) / 2
@@ -335,10 +347,22 @@ def reframe_thing(pose, asset, painting, view, subject, *, labels=()):
         x, y, z = candidate
         return ((x - sx) * z / W)**2 + ((y - sy) * z / H)**2
 
+    def centre_clear(candidate):
+        x, y, z = candidate
+        return (abs(sx - x) * z / W <= .5 - HI_MARGIN + 1e-6
+                and abs(sy - y) * z / H <= .5 - HI_MARGIN + 1e-6)
+
     has_head = any(box_inside_frame(head, *pose, tol=1)[0] for head in heads)
     at_edge = centre_at_edge(subject, pose)
     if not has_head and not at_edge and labels_fit(labels, pose, painting):
         return None
+    old_margin = box_margin(subject, pose, painting)
+    min_margin = min(LABEL_MARGIN, old_margin)
+    old_devices = device_score(pose) if device_score else None
+    old_centre_clear = centre_clear(pose)
+    # A planned view that intentionally includes painted heads (such as a bust
+    # showing who wears a garment) should not be gutted to dodge those heads.
+    min_view_share = .5 if heads_in_region(heads, view) else 0.0
 
     # Every head-free frame lies on at least one side of each head. Keep
     # only the available rectangles that can still contain the subject.
@@ -358,6 +382,8 @@ def reframe_thing(pose, asset, painting, view, subject, *, labels=()):
     others = {box for reg in asset.get("regions", {}).values()
               if (box := region_point_box(reg)) and box not in (view, subject) and _contains(view, box)}
     max_zoom = min(sharp_limit(asset["width"], asset["height"]), region_fit(subject))
+    if zoom_cap is not None:
+        max_zoom = min(max_zoom, zoom_cap)
     best = None
     for space in spaces:
         min_zoom = max(W / (space[2] - space[0]), H / (space[3] - space[1]))
@@ -373,6 +399,16 @@ def reframe_thing(pose, asset, painting, view, subject, *, labels=()):
         margin_zoom = label_zoom_limit(labels, painting)
         if min_zoom <= margin_zoom <= max_zoom:
             zooms.add(margin_zoom)
+        # Include the zooms where the subject reaches its nominal edge margin
+        # against the head-free boundary.
+        if min_margin > 1e-6:
+            for axis, span in enumerate((W, H)):
+                for gap in (subject[axis] - space[axis], space[axis+2] - subject[axis+2]):
+                    if gap > 1e-6:
+                        z = span * min_margin / gap
+                        if min_zoom <= z <= max_zoom:
+                            zooms.add(z)
+                            zooms.add(min(max_zoom, z * (1 + 1e-7)))
         # The centre crossing the tenth of the frame is another critical
         # alignment, independently of the edges of the annotated boxes.
         for axis, span, center in ((0, W, sx), (1, H, sy)):
@@ -412,12 +448,21 @@ def reframe_thing(pose, asset, painting, view, subject, *, labels=()):
                     candidate = (x, y, z)
                     if not labels_fit(labels, candidate, painting):
                         continue
+                    if device_score is not None:
+                        if device_score(candidate) < old_devices:
+                            continue
+                        if old_centre_clear and not centre_clear(candidate):
+                            continue
+                    if box_margin(subject, candidate, painting) < min_margin - 1e-6:
+                        continue
                     crop = frame_rect(candidate)
+                    if min_view_share and visible_share(view, crop) < min_view_share - 1e-6:
+                        continue
                     sliced = sum(1e-6 < visible_share(box, crop) < 1 - 1e-6 for box in local_regions)
                     score = (not centre_at_edge(subject, candidate), -sliced, round(visible_area(view, crop), 6), -distance(candidate), candidate)
                     if best is None or score > best:
                         best = score
-    if best and (has_head or best[0] or not labels_fit(labels, pose, painting) or distance(best[-1]) < distance(pose)):
+    if best and (has_head or best[0] or not labels_fit(labels, pose, painting)):
         return best[-1]
     return None
 

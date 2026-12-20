@@ -380,3 +380,143 @@ def test_reframed_drift_followed_by_wanted_picture():
     assert shots["detail"]["start"]["t"] < shots["held"]["start"]["t"]
     assert shots["held"]["technique"] == "X-LAY-01"
     assert shots["held"]["slots"]["image"]["asset"] == "B"
+
+
+def test_worn_thing_in_bust_keeps_planned_view_and_margin():
+    """A worn garment directly under a head in a bust view keeps the bust rather than cramping to an edge."""
+    from bti.compose.detail import box_margin
+
+    boxes = {
+        "FAR_LEFT_HEAD": (0, 210, 175, 530),
+        "SECOND_GIRL_HEAD": (188, 156, 432, 554),
+        "YOUNG_MAN_HEAD": (555, 85, 865, 420),
+        "SECOND_GIRL_BUST": (6, 125, 458, 787),
+        "WOVEN_SCARF": (78, 560, 438, 686),
+    }
+    painting = (0, 0, 1920, 1588)
+    asset = dict(width=1920, height=1588, regions={n: region(b) for n, b in boxes.items()})
+    picks = {"main_asset": "painting", "assets": {"painting": asset}}
+    cast = [
+        {"id": "scarf", "kind": "thing", "shown_by": [{"region": "SECOND_GIRL_BUST"}, {"region": "WOVEN_SCARF"}]},
+    ]
+    words, beats, moments = [], [], []
+    specs = [
+        ("opening", {"whole": True}, "hold", None, []),
+        ("scarf_pointed", {"region": "SECOND_GIRL_BUST"}, "push", "scarf", [{"point": [{"region": "WOVEN_SCARF", "word": 5}]}]),
+        ("scarf_plain", {"region": "SECOND_GIRL_BUST"}, "travel", "scarf", []),
+        ("end", {"whole": True}, "hold", None, []),
+    ]
+    for i, (mid, show, move, about, say) in enumerate(specs):
+        w0 = len(words)
+        words.extend({"w": w, "s": 8 * i + 2 * j, "e": 8 * i + 2 * j + 1.9}
+                     for j, w in enumerate(("Look", "at", "the", "scarf.")))
+        beats.append(dict(id=mid, w0=w0, w1=len(words)))
+        moments.append(dict(id=mid, line=mid, w0=w0, w1=len(words), show=show, move=move,
+                            **{"from": "previous"}, about=about, say=say))
+    # Insert a different view between scarf_pointed and scarf_plain so scarf_plain runs independently.
+    moments[2]["show"] = {"region": "SECOND_GIRL_BUST"}
+    visual = {"cast": cast, "heads": ["FAR_LEFT_HEAD", "SECOND_GIRL_HEAD", "YOUNG_MAN_HEAD"], "moments": moments}
+    shots, notes = run((visual, {"words": words, "beats": beats, "duration": 32}, picks))
+    shot = shots["scarf_pointed"]
+    assert shot["slots"]["image"]["region"] == "SECOND_GIRL_BUST"
+    assert not any(n["moment"] == "scarf_pointed" and "planned view is shown in part" in n["what"] for n in notes)
+    end_pose = pose(shot["params"]["camera"][-1])
+    assert visible_share(boxes["SECOND_GIRL_HEAD"], frame_rect(end_pose)) == pytest.approx(1)
+    assert visible_share(boxes["WOVEN_SCARF"], frame_rect(end_pose)) == pytest.approx(1)
+    assert box_margin(boxes["WOVEN_SCARF"], end_pose, painting) >= 0.05 - 1e-6
+    assert any(o["technique"] == "X-HI-01" and o["params"]["at"] == "WOVEN_SCARF" for o in shot["overlays"])
+
+
+def test_reframe_region_protects_unpointed_subject_thing():
+    """Even without a point intent, reframe_region keeps the about-thing inside the planned view."""
+    boxes = {
+        "FAR_LEFT_HEAD": (0, 210, 175, 530),
+        "SECOND_GIRL_HEAD": (188, 156, 432, 554),
+        "YOUNG_MAN_HEAD": (555, 85, 865, 420),
+        "SECOND_GIRL_BUST": (6, 125, 458, 787),
+        "WOVEN_SCARF": (78, 560, 438, 686),
+    }
+    asset = dict(width=1920, height=1588, regions={n: region(b) for n, b in boxes.items()})
+    picks = {"main_asset": "painting", "assets": {"painting": asset}}
+    cast = [
+        {"id": "scarf", "kind": "thing", "shown_by": [{"region": "SECOND_GIRL_BUST"}, {"region": "WOVEN_SCARF"}]},
+    ]
+    words, beats, moments = [], [], []
+    for i, (mid, show, about) in enumerate([
+        ("opening", {"whole": True}, None),
+        ("plain", {"region": "SECOND_GIRL_BUST"}, "scarf"),
+        ("end", {"whole": True}, None),
+    ]):
+        w0 = len(words)
+        words.extend({"w": w, "s": 8 * i + 2 * j, "e": 8 * i + 2 * j + 1.9}
+                     for j, w in enumerate(("Look", "at", "the", "scarf.")))
+        beats.append(dict(id=mid, w0=w0, w1=len(words)))
+        moments.append(dict(id=mid, line=mid, w0=w0, w1=len(words), show=show,
+                            move="travel" if mid == "plain" else "hold", **{"from": "previous"},
+                            about=about, say=[]))
+    visual = {"cast": cast, "heads": ["FAR_LEFT_HEAD", "SECOND_GIRL_HEAD", "YOUNG_MAN_HEAD"], "moments": moments}
+    shots, _ = run((visual, {"words": words, "beats": beats, "duration": 24}, picks))
+    end_pose = pose(shots["plain"]["params"]["camera"][-1])
+    assert visible_share(boxes["WOVEN_SCARF"], frame_rect(end_pose)) == pytest.approx(1)
+
+
+@pytest.mark.parametrize("show,move", [
+    ({"whole": True}, "hold"),
+    ({"region": "VIEW"}, "pull"),
+])
+def test_reframe_thing_skips_whole_and_pull(show, move):
+    data = scene(pointed=True)
+    # Keep THING above the magnifier area threshold (2%) so it stays a normal painting shot,
+    # and put a distinct region before `detail` so a whole-painting `detail` is not joined into opening.
+    data[2]["assets"]["painting"]["regions"]["THING"] = region((1544, 1280, 2240, 1870))
+    if show.get("whole"):
+        data[0]["moments"][1]["show"] = {"region": "VIEW"}
+        target_id = "held"
+        moment = data[0]["moments"][2]
+        moment.update(show=show, move=move, say=[{"point": [{"region": "THING", "word": 9}]}])
+    else:
+        target_id = "detail"
+        moment = data[0]["moments"][1]
+        moment.update(show=show, move=move)
+    shots, notes = run(data)
+    assert not any(n["moment"] == target_id and "planned view is shown in part" in n["what"] for n in notes)
+    if show.get("whole"):
+        assert shots[target_id]["slots"]["image"].get("region") is None
+    else:
+        assert shots[target_id]["slots"]["image"]["region"] == "VIEW"
+
+
+def test_reframe_thing_respects_point_zoom_limit():
+    """reframe_thing must not zoom a pointed subject past its drawable limit and drop the pointer."""
+    data = scene(pointed=True)
+    # Use a wider planned view (not a close push) containing a pointed subject where
+    # cropping out flanking heads at full region_fit would exceed point_zoom_limits.
+    boxes = {
+        "HEAD_A": (648, 572, 1528, 1362),
+        "HEAD_B": (2686, 896, 3406, 1796),
+        "VIEW": (1540, 1020, 2660, 2400),
+        "THING": (1620, 1260, 2520, 1860),
+    }
+    data[2]["assets"]["painting"]["regions"] = {n: region(b) for n, b in boxes.items()}
+    data[0]["moments"][2]["show"] = {"whole": True}
+    shots, notes = run(data)
+    shot = shots["detail"]
+    assert not any(n["moment"] == "detail" and n.get("reason") == "fills" for n in notes)
+    assert any(o["technique"] in ("X-HI-01", "AN-01") and o["params"]["at"] == "THING" for o in shot["overlays"])
+
+
+def test_continues_view_checks_new_point_devices():
+    """A held follow-up shot must not blindly inherit a previous crop that hides its new pointer."""
+    data = scene(pointed=False)
+    # Keep OUTSIDE_DETAIL above the 2% magnifier threshold so it stays a painting shot
+    # and lies above the head-free crop used by the preceding shot.
+    outside = (1542, 1018, 2258, 1600)
+    data[2]["assets"]["painting"]["regions"]["OUTSIDE_DETAIL"] = region(outside)
+    data[0]["moments"][1]["say"] = [{"point": [{"region": "THING", "word": 5}]}]
+    data[0]["moments"][2]["say"] = [{"point": [{"region": "OUTSIDE_DETAIL", "word": 9}]}]
+    shots, notes = run(data)
+    assert "held" in shots
+    held = shots["held"]
+    end_pose = pose(held["params"]["camera"][-1])
+    assert visible_share(outside, frame_rect(end_pose)) == pytest.approx(1)
+    assert not any(n["moment"] == "held" and n.get("reason") == "outside" for n in notes)

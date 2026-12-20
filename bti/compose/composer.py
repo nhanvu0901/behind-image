@@ -1801,10 +1801,34 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         and all(_box_visible_during(b, keys, start, end, 1) for b in numbers)
                     )
 
-                if clipped or (asset.get("heads") is not None and too_wide) or unsafe:
+                view = None if show.get("whole") else region_point_box(regions.get(region))
+                thing = None
+                if (view and not required_heads and len(label_names) <= 1 and not number_names
+                        and all(item["show"] == show and item["w0"] >= first_sentence_end
+                                and item["line"] not in cold_line_ids | closing_line_ids | outro_line_ids
+                                and not item.get("_detail_context") for item in all_members)
+                        and start >= label_end):
+                    subjects = {detail.subject_thing(item, view, regions, cast) for item in all_members}
+                    if (label_names or readings) and any(subjects):
+                        subjects.discard(None)
+                    if len(subjects) == 1:
+                        thing = next(iter(subjects))
+                thing_box = (region_point_box(regions[thing])
+                             if thing and thing not in annotated_heads(asset) else None)
+                subject_protect = (thing_box if thing_box and thing != region and thing_box not in devices
+                                   else None)
+                thing_clipped = bool(subject_protect and not box_inside_frame(subject_protect, *desired, tol=0)[0])
+
+                if clipped or (asset.get("heads") is not None and too_wide) or unsafe or thing_clipped:
                     score_devices = device_score if points or numbers else None
-                    pose = detail.reframe_region(desired, asset, pbox_edge, focus, devices, required_heads,
-                                                 device_score=score_devices)
+                    base_pose = detail.reframe_region(desired, asset, pbox_edge, focus, devices, required_heads,
+                                                      device_score=score_devices)
+                    pose = (detail.reframe_region(desired, asset, pbox_edge, focus, [*devices, subject_protect],
+                                                  required_heads, device_score=score_devices)
+                            if subject_protect else None)
+                    if pose is None or (base_pose is not None and not near_whole(painted_frame(base_pose, pbox_edge), pbox_edge)
+                                        and near_whole(painted_frame(pose, pbox_edge), pbox_edge)):
+                        pose = base_pose
                     if pose and (pose != desired or unsafe):
                         end_key = dict(camera[-1], cx=pose[0], cy=pose[1], zoom=pose[2])
                         path = [*camera[:-1], end_key]
@@ -1819,32 +1843,30 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                       "what": "reframed to favor the subject with intact heads"})
                 # A single thing can need a tighter crop of the planned view
                 # when a nearby head dominates the settled frame.
-                view = pbox_edge if show.get("whole") else region_point_box(regions.get(region))
-                thing = None
                 label_boxes = list(region_bounds(asset, label_names, pbox_edge).values())
-                if (view and not required_heads and len(label_names) <= 1 and not number_names
-                        and all(item["show"] == show and item["w0"] >= first_sentence_end
-                                and item["line"] not in cold_line_ids | closing_line_ids | outro_line_ids
-                                and not item.get("_detail_context") for item in all_members)
-                        and start >= label_end):
-                    subjects = {detail.subject_thing(item, view, regions, cast) for item in all_members}
-                    if (label_names or readings) and any(subjects):
-                        subjects.discard(None)
-                    if len(subjects) == 1:
-                        thing = next(iter(subjects))
-                if thing and thing not in annotated_heads(asset):
-                    box = region_point_box(regions[thing])
+                region_before_thing = chosen_region
+                if thing_box and moment.get("move") != "pull":
                     locator = (moment.get("_locator") == thing and all(item.get("_locator") == thing for item in all_members)
                                and end - start >= (reading_minimum if readings else bundle.spec(detail.MAGNIFIER)["timing"]["min_s"]) - 1e-6
-                               and any(all(detail.wide_for_detail(box, k[1:4]) for k in resolve_camera(keys))
+                               and any(all(detail.wide_for_detail(thing_box, k[1:4]) for k in resolve_camera(keys))
                                        for keys in (camera, camera_before_clearance)))
                     if not locator:
                         signature = (region, thing)
                         settled = resolve_camera(camera)[-1][1:4]
-                        pose = (previous_thing_view[1] if previous_thing_view and previous_thing_view[0] == signature
-                                and i and "_segment_end" not in entries[i - 1]
-                                and detail.labels_fit(label_boxes, previous_thing_view[1], pbox_edge)
-                                else detail.reframe_thing(settled, asset, pbox_edge, view, box, labels=label_boxes))
+                        # When the planned view is wider than the pointed thing, keep the
+                        # pointer drawable. When the view is the thing itself, filling the
+                        # frame cleanly is preferred over retreating onto the matte.
+                        score_points = device_score if points and thing != region else None
+                        reuse_prev = (previous_thing_view and previous_thing_view[0] == signature
+                                      and i and "_segment_end" not in entries[i - 1]
+                                      and detail.labels_fit(label_boxes, previous_thing_view[1], pbox_edge)
+                                      and all(box_inside_frame(b, *previous_thing_view[1], tol=0)[0] for b in devices)
+                                      and (score_points is None or score_points(previous_thing_view[1]) >= score_points(settled)))
+                        pose = (previous_thing_view[1] if reuse_prev
+                                else detail.reframe_thing(settled, asset, pbox_edge, view, thing_box,
+                                                          labels=label_boxes,
+                                                          zoom_cap=point_zoom_limits.get(thing) if score_points else None,
+                                                          device_score=score_points))
                         if pose:
                             camera = [camera_key(pose)]
                             prior_thing_view = (signature, pose)
@@ -1881,6 +1903,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         if not fits_focus(pose):
                             slots["image"].pop("region", None)
                             chosen_region = None
+                        elif chosen_region != region_before_thing:
+                            chosen_region = region_before_thing
+                            if chosen_region:
+                                slots["image"]["region"] = chosen_region
+                            else:
+                                slots["image"].pop("region", None)
                         if label_margin < detail.LABEL_MARGIN - 1e-6:
                             room = "the available head-free space" if known_heads and label_head_limit == 0 else "the available space"
                             message = "framed labelled parts with %.2f percent margin in %s" % (100 * label_margin, room)
@@ -1903,12 +1931,22 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 # C1 may leave two shots on the same planned view (for
                 # example when only one has a locator intent). A hold begins
                 # at the previous shot's actual end, not at a new push's start.
+                settled_now = resolve_camera(camera)[-1][1:4]
+                devices_ok_in_prev = (
+                    prev is not None
+                    and all(box_inside_frame(box, *prev, tol=0)[0] for box in devices)
+                    and (not (points or numbers) or device_score(prev) >= device_score(settled_now))
+                    and all(detail.box_margin(box, prev, pbox_edge)
+                            >= min(detail.LABEL_MARGIN, detail.box_margin(box, settled_now, pbox_edge)) - 1e-6
+                            for box in points)
+                )
                 if (prev is not None and i and shots and moment.get("move") == "hold"
                         and "_segment_end" not in entries[i - 1]
                         and entries[i - 1]["show"] == show
                         and original_shows[max(members(entries[i - 1]), key=lambda item: item["w0"])["id"]]
                         == original_shows[moment["id"]]
                         and detail.labels_fit(label_boxes, prev, pbox_edge, label_margin)
+                        and devices_ok_in_prev
                         and extra_heads(prev) <= label_head_limit
                         and all(box_inside_frame(head, *prev, tol=0)[0] for head in required_heads)
                         and (prior_thing_view is None or previous_thing_view == prior_thing_view)):
@@ -1937,6 +1975,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if prior_thing_view is not None and held_seconds >= detail.CLOSE_HOLD_S:
                     subject = region_point_box(regions[prior_thing_view[0][1]])
                     origin = resolve_camera(camera)[0][1:4]
+                    origin_devices = device_score(origin) if points else None
                     # A drift must preserve the annotated parts the search
                     # managed to keep whole in its selected crop.
                     protected = [subject]
@@ -1951,6 +1990,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             return _screen_y_extrema(edge, origin[axis], origin[2], pose[axis], pose[2],
                                                      midpoint=(W, H)[axis] / 2)
 
+                        if origin_devices is not None and device_score(pose) < origin_devices:
+                            return False
                         for axis, span in enumerate((W, H)):
                             middle = (subject[axis] + subject[axis+2]) / 2
                             low, high = extent(middle, axis)
