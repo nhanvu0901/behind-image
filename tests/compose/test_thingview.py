@@ -110,6 +110,9 @@ def test_person_or_already_fitting_view_keeps_original_camera(person, fit, monke
 @pytest.mark.parametrize("long_hold", [False, True])
 def test_separate_planned_hold_starts_at_previous_push_end(long_hold):
     data = scene(fit=True)
+    # Keep THING near the locator threshold so scheduling leaves detail and held separate
+    # while the settled camera remains too close for the magnifier.
+    data[2]["assets"]["painting"]["regions"]["THING"] = region((1800, 1500, 1892, 1620))
     detail, held = data[0]["moments"][1:3]
     detail["about"] = held["about"] = None
     style = {"id": "gae", "quality": {"painting_hold_max_s": 4}} if long_hold else None
@@ -118,6 +121,7 @@ def test_separate_planned_hold_starts_at_previous_push_end(long_hold):
     hold_keys = shots["held"]["params"]["camera"]
     assert pose(push_keys[0]) != pose(push_keys[-1])
     assert pose(hold_keys[0]) == pose(push_keys[-1])
+    assert shots["held"]["transition_in"] is None
     if long_hold:
         assert pose(hold_keys[-1]) != pose(hold_keys[0])
     else:
@@ -225,6 +229,12 @@ def test_label_clearance_uses_available_space(boxes, view, head_free):
 
 def test_separate_hold_of_reframed_thing_does_not_reverse():
     data = scene()
+    # Keep THING near the locator boundary so detail and held are scheduled separately
+    # while the reframed view stays too tight to magnify.
+    thing_box = (1544, 1500, 1636, 1671)
+    other_box = (1632, 1400, 2256, 1770)
+    data[2]["assets"]["painting"]["regions"]["THING"] = region(thing_box)
+    data[2]["assets"]["painting"]["regions"]["OTHER"] = region(other_box)
     # A longer first shot reaches the tight side of the available crop.
     cursor = 0
     for i, seconds in enumerate((8, 12, 6, 8)):
@@ -238,12 +248,14 @@ def test_separate_hold_of_reframed_thing_does_not_reverse():
     hold = shots["held"]["params"]["camera"]
     assert push[-1]["zoom"] > push[0]["zoom"]
     assert pose(hold[0]) == pose(push[-1])
+    assert shots["held"]["transition_in"] is None
     assert all(k["zoom"] >= hold[0]["zoom"] - 1e-9 for k in hold)
     for axis in ("cx", "cy", "zoom"):
         assert all((push[-1][axis] - push[0][axis]) * (k[axis] - hold[0][axis]) >= -1e-9 for k in hold)
     for key in hold:
         crop = frame_rect(pose(key))
-        assert all(visible_share(BOXES[name], crop) == pytest.approx(1) for name in ("THING", "OTHER"))
+        assert visible_share(thing_box, crop) == pytest.approx(1)
+        assert visible_share(other_box, crop) == pytest.approx(1)
         assert all(visible_share(BOXES[name], crop) == pytest.approx(0) for name in ("HEAD_A", "HEAD_B"))
 
 
@@ -508,8 +520,9 @@ def test_reframe_thing_respects_point_zoom_limit():
 def test_continues_view_checks_new_point_devices():
     """A held follow-up shot must not blindly inherit a previous crop that hides its new pointer."""
     data = scene(pointed=False)
-    # Keep OUTSIDE_DETAIL above the 2% magnifier threshold so it stays a painting shot
-    # and lies above the head-free crop used by the preceding shot.
+    # Keep THING near the locator threshold so scheduling leaves detail and held separate,
+    # while OUTSIDE_DETAIL lies above the head-free crop used by the preceding shot.
+    data[2]["assets"]["painting"]["regions"]["THING"] = region((1544, 1500, 1636, 1660))
     outside = (1542, 1018, 2258, 1600)
     data[2]["assets"]["painting"]["regions"]["OUTSIDE_DETAIL"] = region(outside)
     data[0]["moments"][1]["say"] = [{"point": [{"region": "THING", "word": 5}]}]
@@ -520,3 +533,81 @@ def test_continues_view_checks_new_point_devices():
     end_pose = pose(held["params"]["camera"][-1])
     assert visible_share(outside, frame_rect(end_pose)) == pytest.approx(1)
     assert not any(n["moment"] == "held" and n.get("reason") == "outside" for n in notes)
+
+
+def test_unmagnifiable_point_joins_consecutive_same_view_moments():
+    """A point already large in its planned view does not split consecutive same-view moments."""
+    data = scene(pointed=True)
+    # THING is 442px tall inside VIEW (51% of frame), never eligible for X-LAY-02.
+    shots, notes = run(data)
+    assert "held" not in shots
+    assert any(n["moment"] == "held" and "joined into detail" in n["what"] for n in notes)
+
+
+def test_pull_to_whole_keeps_smooth_pull_drift_when_heads_repaired():
+    """A pull back to the whole painting stays alive with a head-safe pull instead of freezing."""
+    data = scene(pointed=False)
+    # Start on a close view, then pull back to whole painting (where a raw pull crosses heads).
+    data[0]["moments"][1].update(show={"region": "VIEW"}, move="push", about=None, say=[])
+    data[0]["moments"][2].update(show={"whole": True}, move="pull", about=None, say=[])
+    shots, _ = run(data)
+    pull_cam = shots["held"]["params"]["camera"]
+    assert len(pull_cam) >= 2
+    assert pull_cam[0]["zoom"] > pull_cam[-1]["zoom"]
+
+
+def test_reframed_shot_pushes_in_when_widening_is_blocked():
+    """When widening from a reframed crop is blocked by heads, drift gently pushes in instead of freezing."""
+    data = scene(pointed=False)
+    moment, following = data[0]["moments"][1:3]
+    moment.update(about=None, move="hold", say=[])
+    following.update(show={"whole": True}, about=None)
+    # Narrow gap between HEAD_A and HEAD_B so widening immediately clips heads, while
+    # held zoom (~1.66) still has headroom below sharp_limit (2.0) to push in gently.
+    boxes = {
+        "HEAD_A": (648, 572, 1528, 1362),
+        "HEAD_B": (2686, 896, 3406, 1796),
+        "VIEW": (1530, 1260, 2684, 1870),
+    }
+    data[2]["assets"]["painting"]["regions"] = {n: region(b) for n, b in boxes.items()}
+    shots, _ = run(data)
+    cam = shots["detail"]["params"]["camera"]
+    assert len(cam) >= 2
+    assert cam[-1]["zoom"] > cam[0]["zoom"]
+
+
+def test_joined_moments_with_contained_point_keep_planned_region():
+    """Joining two same-view moments where a point lies inside the view must never switch to an unrelated region."""
+    boxes = {
+        "FAR_LEFT_HEAD": (0, 210, 175, 530),
+        "SECOND_GIRL_HEAD": (188, 156, 432, 554),
+        "OLD_WOMAN_HEAD": (1379, 243, 1741, 635),
+        "SECOND_GIRL_BUST": (6, 125, 458, 787),
+        "WOVEN_SCARF": (78, 560, 438, 686),
+        "UNRELATED_CORNER": (1600, 15, 1900, 200),
+    }
+    asset = dict(width=1920, height=1588, regions={n: region(b) for n, b in boxes.items()})
+    picks = {"main_asset": "painting", "assets": {"painting": asset}}
+    cast = [
+        {"id": "scarf", "kind": "thing", "shown_by": [{"region": "SECOND_GIRL_BUST"}, {"region": "WOVEN_SCARF"}]},
+    ]
+    words, beats, moments = [], [], []
+    specs = [
+        ("opening", {"whole": True}, "hold", None, []),
+        ("right", {"region": "OLD_WOMAN_HEAD"}, "push", None, []),
+        ("m65", {"region": "SECOND_GIRL_BUST"}, "travel", "scarf", [{"point": [{"region": "WOVEN_SCARF", "word": 9}]}]),
+        ("m66", {"region": "SECOND_GIRL_BUST"}, "hold", "scarf", []),
+        ("end", {"whole": True}, "hold", None, []),
+    ]
+    for i, (mid, show, move, about, say) in enumerate(specs):
+        w0 = len(words)
+        words.extend({"w": w, "s": 8 * i + 2 * j, "e": 8 * i + 2 * j + 1.9}
+                     for j, w in enumerate(("Look", "at", "the", "scarf.")))
+        beats.append(dict(id=mid, w0=w0, w1=len(words)))
+        moments.append(dict(id=mid, line=mid, w0=w0, w1=len(words), show=show, move=move,
+                            **{"from": "previous"}, about=about, say=say))
+    visual = {"cast": cast, "heads": ["FAR_LEFT_HEAD", "SECOND_GIRL_HEAD", "OLD_WOMAN_HEAD"], "moments": moments}
+    shots, notes = run((visual, {"words": words, "beats": beats, "duration": 40}, picks))
+    assert "m66" not in shots
+    assert shots["m65"]["slots"]["image"]["region"] == "SECOND_GIRL_BUST"
+    assert not any("UNRELATED_CORNER" in n["what"] for n in notes)

@@ -167,3 +167,32 @@ def test_oversized_tall_region_travel_and_hold_clear_checks_while_misaimed_fires
     }]
     issues_counter = SB.validate(sb, tm, bundle, d)
     assert not [i for i in issues_counter if i["code"] in ("camera_off_region", "thing_arrives_late", "frame_off_painting")], issues_counter
+
+
+def test_modern_heads_project_respects_thing_visible_share_in_region_framing(tmp_path):
+    """When a project declares heads, _region_framing accepts 75% visible thing crops but still flags bad crops."""
+    d, sb, tm, bundle = _base_project(tmp_path)
+    asset = sb["assets"]["MAIN"]
+    asset["heads"] = ["HEAD"]
+    asset["regions"]["HEAD"] = {"x": 1200, "y": 800, "rx": 200, "ry": 250, "label": "Head"}
+    asset["regions"]["COAT"] = {"x": 1200, "y": 1550, "rx": 300, "ry": 500, "label": "Coat"}
+    # COAT is y=1050..2050 (1000px tall). Frame y=1200..2280 shows 85% of COAT (>= 75% THING_VISIBLE_SHARE).
+    sb["shots"] = [{
+        "id": "s0001", "start": {"t": 0.0}, "technique": "CAM-01", "intent": "point_at",
+        "slots": {"image": {"asset": "MAIN", "region": "COAT"}},
+        "params": {"camera": [
+            {"at": {"rel": 0.0}, "cx": 1200.0, "cy": 1740.0, "zoom": 1.0, "ease": "linear"},
+            {"at": {"rel": 1.0}, "cx": 1200.0, "cy": 1740.0, "zoom": 1.0, "ease": "linear"},
+        ]}, "overlays": [], "locked": False, "source": "agent", "note": "",
+    }]
+    issues_ok = SB.validate(sb, tm, bundle, d)
+    assert not [i for i in issues_ok if i["code"] in ("camera_off_region", "thing_arrives_late")], issues_ok
+
+    # Frame y=1600..2680 shows only 45% of COAT (< 75%) -> must still warn!
+    sb["shots"][0]["params"]["camera"] = [
+        {"at": {"rel": 0.0}, "cx": 1200.0, "cy": 2140.0, "zoom": 1.0, "ease": "linear"},
+        {"at": {"rel": 1.0}, "cx": 1200.0, "cy": 2140.0, "zoom": 1.0, "ease": "linear"},
+    ]
+    issues_bad = SB.validate(sb, tm, bundle, d)
+    assert [i["args"]["shot"] for i in issues_bad if i["code"] == "camera_off_region"] == ["s0001"]
+    assert [i["args"]["shot"] for i in issues_bad if i["code"] == "thing_arrives_late"] == ["s0001"]

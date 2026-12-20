@@ -16,6 +16,7 @@ within 0.6 on the 16..235 scale (docs/qa/FIX_draft_checks.md). A picture that ca
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 import threading
@@ -2458,6 +2459,7 @@ def _oversized_box_in_frame(rbox: tuple[float, float, float, float], axis: str,
 def _region_framing(c: _Ctx) -> list[dict]:
     """Viewer checks `camera_off_region` and `thing_arrives_late` on main-painting shots that point at a named region or a unique detail pick."""
     from bti.media import contentbox as CB
+    from bti.visual.views import framing_region, heads_of, region_view_fits, required_subject_heads
     main = _main_painting(c)
     asset = c.assets.get(main) if main else None
     regs = (asset.get("regions") if isinstance(asset, dict) else None) or {}
@@ -2465,6 +2467,23 @@ def _region_framing(c: _Ctx) -> list[dict]:
         return []
     size = c.size(main) if main else None
     pbox = _valid_box(CB.box_of(asset, c.project_dir), size[0], size[1]) if (isinstance(asset, dict) and size) else None
+    painting = pbox or ((0.0, 0.0, float(size[0]), float(size[1])) if size else None)
+    visual = None
+    if c.project_dir is not None:
+        vpath = Path(c.project_dir) / "visual.json"
+        if vpath.is_file():
+            try:
+                visual = json.loads(vpath.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                visual = None
+    head_asset = ({**asset, "heads": visual["heads"]}
+                  if isinstance(visual, dict) and "heads" in visual and asset.get("heads") is None
+                  else asset)
+    modern = isinstance(head_asset, dict) and head_asset.get("heads") is not None and painting is not None
+    cast_map = ({row["id"]: row for row in (visual.get("cast") or []) if isinstance(row, dict) and "id" in row}
+                if isinstance(visual, dict) else {})
+    moment_map = ({row["id"]: row for row in (visual.get("moments") or []) if isinstance(row, dict) and "id" in row}
+                  if isinstance(visual, dict) else {})
     rows = _beat_rows(c)
     out: list[dict] = []
     for i, shot in enumerate(c.shots):
@@ -2489,11 +2508,22 @@ def _region_framing(c: _Ctx) -> list[dict]:
             continue
         axis = region_oversized_axis(regs[rname], size[0], size[1], pbox) if size else None
         check_box = _clamp_rbox_to_pbox(rbox, pbox) if pbox else rbox
+        target_box, min_share = check_box, 1.0
+        if modern and check_box[0] < check_box[2] and check_box[1] < check_box[3]:
+            moment = moment_map.get(shot.get("moment")) or {}
+            req_heads = (required_subject_heads(cast_map.get(moment.get("about")), head_asset, {"region": rname},
+                                                cast=cast_map.values())
+                         if moment else heads_of(rname, regs, head_asset))
+            target_box, min_share = framing_region(rname, check_box, head_asset, painting, req_heads)
 
         def _in_frame(cx: float, cy: float, z: float) -> tuple[bool, float]:
             if axis is not None:
                 return _oversized_box_in_frame(check_box, axis, cx, cy, z)
-            return box_inside_frame(check_box, cx, cy, z)
+            if min_share < 1.0:
+                if region_view_fits(target_box, (cx, cy, z), min_share):
+                    return (True, 0.0)
+                return box_inside_frame(target_box, cx, cy, z)
+            return box_inside_frame(target_box, cx, cy, z)
 
         cx1, cy1, z1 = camera_at(keys, t1)
         ok_end, miss_px = _in_frame(cx1, cy1, z1)

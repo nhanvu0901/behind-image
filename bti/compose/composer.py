@@ -21,6 +21,7 @@ from bti.draft.camera import (
     keep_alive,
     head_cut,
     head_safe_pose,
+    region_view_pose,
     strict_inside_or_matte,
 )
 from bti.draft.inputs import canon_hash, normalize_timing
@@ -787,7 +788,18 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 target = detail.locator_target(item, painting_regions, painting_box)
                 if (target and detail.enough_pixels(region_point_box(painting_regions[target]))
                         and not _mark_is_person(target, cast.values(), painting_regions)):
-                    item["_locator"] = target
+                    # Only reserve a separate magnifier slot when the planned view is wide
+                    # enough that the detail could actually fall within MAGNIFY_MAX_FRAME_SPAN.
+                    tbox = region_point_box(painting_regions[target])
+                    w_m, h_m = main_asset.get("width"), main_asset.get("height")
+                    if show.get("whole") or not (focus and w_m and h_m):
+                        plausible = True
+                    else:
+                        est = region_view_pose(focus, painting_box, sharp_limit(w_m, h_m),
+                                               cover_zoom(w_m, h_m, painting_box))
+                        plausible = detail.wide_for_detail(tbox, (est[0], est[1], est[2] * 0.90))
+                    if plausible:
+                        item["_locator"] = target
             item["_last_word_end"] = words[item["w1"] - 1]["e"]
         scheduled, segment_notes = schedule(group, boundary, floor=config["shot_min_s"],
                                             borrowed_floor=config["borrowed_min_s"],
@@ -1406,6 +1418,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             if lb.get("region") in regions:
                                 check_times.setdefault(lb["region"], []).extend([m_mid, max(start, m_e)])
                 member_ids = ", ".join(m["id"] for m in all_members)
+                single_show_box = (region_point_box(regions.get(show_regions[0]))
+                                   if len(show_regions) == 1 and not any("whole" in item.get("show", {}) for item in all_members)
+                                   else None)
+                contained_in_show = bool(single_show_box and needed and all(
+                    (b := region_point_box(regions.get(rn))) and box_inside_box(b, single_show_box)
+                    for rn in needed))
                 if big_shown:
                     # A held big view: the camera itself keeps the joined moments' pointers and heads in it.
                     cam_reg = big_shown[0]
@@ -1414,7 +1432,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     cam_keys = build_main_camera(tid, cam_reg, moment.get("from"), asset, main_box, prev, start, end, overlays=_naming_hints(cam_reg), tm=tm, prev_region=prev_region, **_people(cam_reg))
                     params["camera"] = cam_keys
                     chosen_region = cam_reg
-                elif len(needed) > 1:
+                elif len(needed) > 1 and not contained_in_show:
                     boxes = [regions[name] for name in needed]
                     x0 = min(r["x"] - r.get("rx", 0) for r in boxes)
                     x1 = max(r["x"] + r.get("rx", 0) for r in boxes)
@@ -1440,14 +1458,11 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             return ((b[2] - b[0]) * (b[3] - b[1])) if b else float("inf")
                         union_box = (x0, y0, x1, y1)
                         candidates = sorted(
-                            (rn for rn in regions if rn not in needed),
-                            key=lambda rn: (
-                                0 if (region_point_box(regions[rn]) and region_point_box(regions[rn])[0] <= union_box[0] + 1e-6
-                                      and region_point_box(regions[rn])[1] <= union_box[1] + 1e-6
-                                      and region_point_box(regions[rn])[2] >= union_box[2] - 1e-6
-                                      and region_point_box(regions[rn])[3] >= union_box[3] - 1e-6) else 1,
-                                _area(rn),
-                            ),
+                            (rn for rn in regions if rn not in needed
+                             and (rb := region_point_box(regions[rn]))
+                             and rb[0] <= union_box[0] + 1e-6 and rb[1] <= union_box[1] + 1e-6
+                             and rb[2] >= union_box[2] - 1e-6 and rb[3] >= union_box[3] - 1e-6),
+                            key=_area,
                         )
                         for cand in candidates:
                             for try_prev in (prev, None):
@@ -2014,65 +2029,79 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     if repaired:
                         camera = [camera_key(held)]
                     if repaired and held_seconds >= detail.CLOSE_HOLD_S:
-                        # Start just wider when the settled crop is already at its fit.
-                        # This also avoids pushing across a head at the tight edge.
+                        # Start just wider when the settled crop is already at its fit
+                        # (or tighten gently when widening is blocked or the moment pulls out).
                         whole = whole_painting_frame(w, h, pbox_edge)
                         speed = config.get("reframe_drift_px_s", DEFAULT_STYLE["compose"]["reframe_drift_px_s"])
                         max_ratio = config.get("reframe_drift_max_ratio", DEFAULT_STYLE["compose"]["reframe_drift_max_ratio"])
                         minimum = 1.012
-                        wanted_ratio = max(minimum, min(max_ratio, 1 + speed * held_seconds / (W / 2)))
-                        wanted_ratio = min(wanted_ratio, held[2] / whole[2])
+                        base_wanted = max(minimum, min(max_ratio, 1 + speed * held_seconds / (W / 2)))
+                        zoom_cap_drift = min(sharp_limit(w, h), cap)
                         excluded_heads = [box for box in known_heads if not visible_area(box, frame_rect(held))]
                         protected_devices = [box for box in devices if box_inside_frame(box, *held, tol=0)[0]]
+                        protected_subject = (subject_protect if subject_protect
+                                             and box_inside_frame(subject_protect, *held, tol=0)[0] else None)
+                        is_pull = moment.get("move") == "pull"
 
-                        def keeps_excluded_heads(wider):
+                        def keeps_excluded_heads(other):
                             return all(any(
-                                _screen_y_extrema(box[axis+2], wider[axis], wider[2], held[axis], held[2],
+                                _screen_y_extrema(box[axis+2], other[axis], other[2], held[axis], held[2],
                                                   midpoint=span / 2)[1] <= 1e-6
-                                or _screen_y_extrema(box[axis], wider[axis], wider[2], held[axis], held[2],
+                                or _screen_y_extrema(box[axis], other[axis], other[2], held[axis], held[2],
                                                      midpoint=span / 2)[0] >= span - 1e-6
                                 for axis, span in enumerate((W, H))) for box in excluded_heads)
 
-                        def drift_at(ratio, anchor_x, anchor_y):
-                            zoom = max(whole[2], held[2] / ratio)
-                            if held[2] / zoom < minimum - 1e-9:
-                                return None
-                            dx = W / 2 * (1 / zoom - 1 / held[2])
-                            dy = H / 2 * (1 / zoom - 1 / held[2])
-                            wider = strict_inside_or_matte(held[0] + anchor_x * dx, held[1] + anchor_y * dy, zoom, pbox_edge)
-                            drift = [camera_key(wider), camera_key(held, 1.0)]
+                        def drift_at(ratio, anchor_x, anchor_y, *, tighten=False):
+                            if tighten:
+                                zoom = min(zoom_cap_drift, held[2] * ratio)
+                                if zoom / held[2] < minimum - 1e-9:
+                                    return None
+                                dx = W / 2 * (1 / held[2] - 1 / zoom)
+                                dy = H / 2 * (1 / held[2] - 1 / zoom)
+                            else:
+                                zoom = max(whole[2], held[2] / ratio)
+                                if held[2] / zoom < minimum - 1e-9:
+                                    return None
+                                dx = W / 2 * (1 / zoom - 1 / held[2])
+                                dy = H / 2 * (1 / zoom - 1 / held[2])
+                            other = strict_inside_or_matte(held[0] + anchor_x * dx, held[1] + anchor_y * dy, zoom, pbox_edge)
+                            drift = ([camera_key(other), camera_key(held, 1.0)] if (not tighten or is_pull)
+                                     else [camera_key(held), camera_key(other, 1.0)])
                             clean, fixed = ensure_no_one_sided_edge(drift, pbox_edge)
                             resolved_clean = resolve_camera(clean)
-                            if (wider != held and not fixed and head_safe(clean)
-                                    and not any(head_cut(box, wider, sliver=0) for box in known_heads)
-                                    and keeps_excluded_heads(wider)
-                                    and fits_focus(wider)
+                            if (other != held and not fixed and head_safe(clean)
+                                    and not any(head_cut(box, other, sliver=0) for box in known_heads)
+                                    and keeps_excluded_heads(other)
+                                    and fits_focus(other)
                                     and labels_fit_path(clean)
                                     and (near_whole(painted_frame(held, pbox_edge), pbox_edge)
-                                         or not near_whole(painted_frame(wider, pbox_edge), pbox_edge))
+                                         or not near_whole(painted_frame(other, pbox_edge), pbox_edge))
+                                    and (protected_subject is None
+                                         or box_inside_frame(protected_subject, *other, tol=0)[0])
                                     and all(_box_visible_during(box, resolved_clean, start, end, 1)
                                             for box in protected_devices)
                                     and devices_fit_path(resolved_clean, held)):
                                 return clean
                             return None
 
-                        # Widen around the centre or keep one edge steady.
                         anchors = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
-                        for anchor in anchors:
-                            candidate = drift_at(wanted_ratio, *anchor)
-                            if candidate:
-                                camera = candidate
-                                break
-                        else:
-                            # Probe the old fixed steps to establish a passing lower
-                            # bound, then refine the gap to the last failed ratio.
-                            best_ratio = 1.0
+
+                        def search_drift(*, tighten=False):
+                            limit_ratio = (zoom_cap_drift / held[2]) if tighten else (held[2] / whole[2])
+                            wanted_ratio = min(base_wanted, limit_ratio)
+                            if wanted_ratio < minimum - 1e-9:
+                                return None
+                            for anchor in anchors:
+                                candidate = drift_at(wanted_ratio, *anchor, tighten=tighten)
+                                if candidate:
+                                    return candidate
+                            best_ratio, found = 1.0, None
                             for anchor in anchors:
                                 upper = wanted_ratio
                                 for lower in (1.045, 1.025, minimum):
                                     if lower >= upper:
                                         continue
-                                    candidate = drift_at(lower, *anchor)
+                                    candidate = drift_at(lower, *anchor, tighten=tighten)
                                     if candidate:
                                         break
                                     upper = lower
@@ -2080,14 +2109,22 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                     continue
                                 while upper - lower > .0025:
                                     middle = (upper + lower) / 2
-                                    trial = drift_at(middle, *anchor)
+                                    trial = drift_at(middle, *anchor, tighten=tighten)
                                     if trial:
                                         lower, candidate = middle, trial
                                     else:
                                         upper = middle
-                                ratio = held[2] / candidate[0]["zoom"]
+                                ratio = (max(candidate[0]["zoom"], candidate[-1]["zoom"])
+                                         / min(candidate[0]["zoom"], candidate[-1]["zoom"]))
                                 if ratio > best_ratio:
-                                    best_ratio, camera = ratio, candidate
+                                    best_ratio, found = ratio, candidate
+                            return found
+
+                        for tighten in ((True, False) if is_pull else (False, True)):
+                            candidate = search_drift(tighten=tighten)
+                            if candidate:
+                                camera = candidate
+                                break
                     elif not repaired and held_seconds > targets["painting_hold_max_s"]:
                         protected = view_heads(asset, head_regions, pbox_edge, held)
                         boxes = [box for name in [chosen_region, *show_regions, *label_names, *point_names, *number_names]
@@ -3215,7 +3252,15 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 shot["params"]["camera"] = [{"cx": cx, "cy": cy, "zoom": zoom, "at": {"rel": 0.0}, "ease": "linear"}]
         if index and not shot.get("locked") and not shot.get("transition_in"):
             previous = doc["shots"][index - 1]
-            if shot["technique"] == detail.MAGNIFIER or (painting_view(previous) and painting_view(shot)):
+            prev_cam = (previous.get("params") or {}).get("camera") or []
+            cur_cam = (shot.get("params") or {}).get("camera") or []
+            seamless = (previous.get("technique") in detail.PAINTING_CAMERAS
+                        and shot.get("technique") in detail.PAINTING_CAMERAS
+                        and bool(prev_cam and cur_cam)
+                        and abs(float(prev_cam[-1]["cx"]) - float(cur_cam[0]["cx"])) <= 0.1
+                        and abs(float(prev_cam[-1]["cy"]) - float(cur_cam[0]["cy"])) <= 0.1
+                        and abs(float(prev_cam[-1]["zoom"]) - float(cur_cam[0]["zoom"])) <= 1e-4)
+            if shot["technique"] == detail.MAGNIFIER or (painting_view(previous) and painting_view(shot) and not seamless):
                 at = tm.resolve(shot["start"])
                 until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
                 if until - at + 1e-6 >= detail.PAINTING_DISSOLVE_S:
