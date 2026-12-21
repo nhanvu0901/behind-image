@@ -119,3 +119,51 @@ def test_paid_provider_uses_ticket_and_restricts_domains(tmp_path, monkeypatch):
     with web_source.ticket():
         inside = auto._paid_search("gilding", timeout=1)
     assert inside["items"][0]["is_video"]
+
+
+def test_search_round_two_skips_null_ytdlp_metadata_and_handles_none_first_pick(tmp_path, monkeypatch):
+    import json
+    from subprocess import CompletedProcess
+
+    bad_url = "https://www.youtube.com/watch?v=" + "a" * 11
+    good_url = "https://www.youtube.com/watch?v=" + "b" * 11
+    logs = []
+    previews = []
+
+    def fake_search(project, query, limit):
+        return {"items": [
+            {"url": bad_url, "is_video": True},
+            {"url": good_url, "is_video": True},
+        ]}
+
+    def fake_run(cmd, *, timeout):
+        if bad_url in cmd:
+            return CompletedProcess(cmd, 1, "null\n", "ERROR: Video unavailable")
+        payload = {"title": "Gilding", "duration": 20, "chapters": [
+            {"title": "Gilding", "start_time": 6, "end_time": 13}]}
+        return CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+    def fake_preview(project, url, start, end, **kw):
+        previews.append(url)
+        path = project / "cache/clips/preview" / f"{clips.video_id(url)}.jpg"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        return {"sheet": path, "info": kw["info"], "credit": {
+            "title": "Gilding", "author": "Studio", "licence": "Demo", "flag": "unknown"}}
+
+    monkeypatch.setattr(clips, "tool_status", lambda: {"available": True})
+    monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
+    monkeypatch.setattr(clips, "_run_capture", fake_run)
+    monkeypatch.setattr(clips, "fetch_section", fake_preview)
+    state = search.new_state()
+    state["wants"] = {"w1": {"candidates": [{"n": 1}]}}
+    reqs = [{"id": "w1", "type": "clip", "search": "gilding"}]
+    web = search.Web(on=True, max=10, spent=0)
+
+    auto.search_round_two(
+        tmp_path, reqs, state, {"w1": None},
+        web=web, cancelled=lambda: False, log=logs.append, paid_search=fake_search,
+    )
+    assert previews == [good_url]
+    assert any(bad_url in msg and "Video unavailable" in msg for msg in logs)
+    assert state["round2"]["wants"] == ["w1"]

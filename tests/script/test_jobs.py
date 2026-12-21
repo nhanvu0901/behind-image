@@ -314,8 +314,20 @@ def test_voice_warnings_join_the_single_repetition_repair(approved, monkeypatch)
     assert text.index('Repair repeated words first.') < text.index('Perhaps it could be true.')
     assert 'Use at most one softener.' in text
     assert 'c02/b2: borrowed words. Rewrite the borrowed instruction in fresh words.' in text
-    assert 'This I gives an opinion that is not in the fact table:' in text
+    assert 'This I gives an opinion that is not in the fact table:' not in text
     assert 'c02/b3: The ground is record: tell it plainly, without I.' in text
     assert 'c02/b3: Make the narrator’s I reach a conclusion.' in text
     assert 'Do not put pace warning into retry.' not in text
     assert 'Do not put thin beats into retry.' not in text
+
+
+def test_i_without_view_alone_does_not_trigger_chapter_rewrite(approved, monkeypatch):
+    monkeypatch.setattr(generate, 'repetition_repairs', lambda *args: {})
+    monkeypatch.setattr(generate, 'voice_issues', lambda *args: [
+        {'code': 'i_without_view', 'chapter': 'c02', 'message': 'What I find strange is the empty chair.'},
+    ])
+    jobs, d = approved
+    mock_mod.CALLS.clear()
+    j = run(jobs, 'narration', d, lambda job: generate.run_narration(job, d, MOCK))
+    assert j.state == 'done'
+    assert [c for c in mock_mod.CALLS if c['retry']] == []

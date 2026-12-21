@@ -44,7 +44,7 @@ def test_every_prompt_that_speaks_of_low_trust_also_gives_the_restored_rule(tpro
         assert "never in the author's name" in note and "named once" not in rule and "as the author's own" not in rule and "say whose" not in rule, name
 
 
-OLD_RULES = ("name them by author", "say whose they are", "with the author named when it matters", "who says what", "name both",
+OLD_RULES = ("name them by author", "say whose they are", "with the author named when it matters", "who says what", "name both authors",
              "with its owner and its weak point", "as the author's own", "none over 28", "within about 20 percent", "say \"{who} argues\"")
 
 
@@ -84,14 +84,14 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
                       "5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON.",
                       "6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT."):
         assert principle in v, principle
-    assert "every one you give is a fact the table marks `view`" in v
+    assert "Every art-historical interpretation or verdict still comes from a fact the table marks `view`" in v
     own_voice = v.split("2. ONE NARRATOR,", 1)[1].split("3. THE FIRST TIME", 1)[0]
     assert "NEVER speak the name of an author of a source" in own_voice
     assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
     assert 'THE CLOSE is your last word, at most {{CLOSING_MAX_WORDS}} words' in v   # the number comes from the code (REVIEW-main B4)
     assert 'as "I" or as a plain statement' in v and 'at most twenty-five words' in v
-    assert 'THE TURN BACK.' in v and 'WHAT THE WORK COMES TO.' in v and 'THE ENDING CARD.' in v
+    assert 'THE TURN BACK' in v and 'WHAT THE WORK COMES TO' in v and 'THE ENDING CARD.' in v
     assert '{{ENDING_MIN_WORDS}} to {{ENDING_MAX_WORDS}} words together' in v and 'not the two possibilities' in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v
     assert "Never quote a book about the painting" in v
@@ -292,7 +292,7 @@ def test_unified_cold_open_and_answer_rules_are_in_one_place():
     outline = (prompting.PROMPTS / "outline.md").read_text(encoding="utf-8")
     script = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
     card = (prompting.PROMPTS / "ending_card.md").read_text(encoding="utf-8")
-    assert "THE COLD OPEN ({{COLD_OPEN_MIN_WORDS}} to {{COLD_OPEN_MAX_WORDS}} words" in voice and "Then the turn" in voice and "open question" in voice
+    assert "THE COLD OPEN ({{COLD_OPEN_MIN_WORDS}} to {{COLD_OPEN_MAX_WORDS}} words" in voice and "NO artificial suspense" in voice and "core question" in voice
     assert "{{RULES_VOICE}}" in outline and "{{RULES_VOICE}}" in script
     assert "either-or" in voice and "why, a what or a who" in voice
     assert all("Then two strange things" not in text for text in (voice, outline, script, card))

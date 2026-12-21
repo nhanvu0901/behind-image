@@ -74,14 +74,14 @@ def test_real_texts_current_arnolfini_warns_and_study_rewrite_warns():
     bad_codes = set(_warn_codes(n_bad, o_bad))
     assert {
         "cold_open_missing_name",
-        "cold_open_first_sentence_names",
         "cold_open_bridge_length",
         "cold_open_word_count",
     } <= bad_codes
+    assert "cold_open_first_sentence_names" not in bad_codes
 
     n_ok, o_ok = _cold_doc(STUDY_REWRITE_C01)
     ok_codes = set(_warn_codes(n_ok, o_ok))
-    assert "cold_open_first_sentence_names" in ok_codes
+    assert "cold_open_first_sentence_names" not in ok_codes
     assert "cold_open_roadmap" not in ok_codes
 
 
@@ -156,7 +156,9 @@ def test_closing_question_check_with_and_without_a_turn():
         ("b0003", "Every object around them sharpens the tension between the ledger entry and the Latin writing above the convex mirror on the back wall."),
     ]
     n2, o2 = _cold_doc(no_q)
-    assert "cold_open_no_closing_question" in _warn_codes(n2, o2)
+    assert "cold_open_no_closing_question" not in _warn_codes(n2, o2)
+    assert "cold_open_bridge_missing" not in _warn_codes(n2, o2)
+    assert cold_open.inspect(n2.chapters[0], ARNOLFINI_BRIEF)["bridge"] == ""
 
 
 def test_roadmap_phrase_check():
@@ -209,7 +211,8 @@ def test_narration_api_surfaces_cold_open_issues(tmp_path):
     r = client.post("/api/projects/arn/narration/import", json={"text": bad_text})
     assert r.status_code == 200
     codes = {i["code"] for i in client.get("/api/projects/arn/narration").json()["issues"]}
-    assert {"cold_open_missing_name", "cold_open_roadmap", "cold_open_no_closing_question", "cold_open_word_count"} <= codes
+    assert {"cold_open_missing_name", "cold_open_roadmap", "cold_open_word_count"} <= codes
+    assert "cold_open_no_closing_question" not in codes
 
 
 def test_new_open_and_first_sentence_name_checks():
@@ -220,7 +223,27 @@ def test_new_open_and_first_sentence_name_checks():
     n, o = _cold_doc([("b0001", text)])
     assert _warn_codes(n, o) == []
     n, o = _cold_doc([("b0001", '"The Arnolfini Portrait, by Jan van Eyck." It shows two people, but what is their story?')])
-    assert "cold_open_first_sentence_names" in _warn_codes(n, o)
+    assert "cold_open_missing_name" in _warn_codes(n, o)
+    assert "cold_open_first_sentence_names" not in _warn_codes(n, o)
+
+
+def test_hook_first_cold_open_without_question_or_bridge_passes():
+    from bti.auto_run import checks
+
+    text = (
+        "Blue pigment ground from lapis lazuli once cost as much as gold. "
+        "Around 1658, Johannes Vermeer spent it on a kitchen maid's apron in The Milkmaid. "
+        "Nothing dramatic happens here: a woman pours milk from a clay jug into a bowl. "
+        "That precious blue turns a quiet chore into something unforgettable."
+    )
+    brief = {"painting": {"title": "The Milkmaid", "artist": "Johannes Vermeer", "year": "1658", "meta": {}}, "sources": []}
+    n, o = _cold_doc([("b0001", text)])
+    issues = validate.validate_narration(n, o, brief=brief)
+    cold_warnings = [i for i in issues if i["level"] == "warning" and i["code"].startswith("cold_open_")]
+    assert cold_warnings == []
+    assert cold_open.inspect(n.chapters[0], brief)["bridge"] == ""
+    verdict, stopping, _ = checks.vet("narration", cold_warnings)
+    assert verdict == "ok" and stopping == []
 
 
 def test_stock_phrases_and_prompt_list_agree():
@@ -257,7 +280,7 @@ def test_possessive_titles_and_painter_names():
     n, o = _cold_doc([("b0001", text)])
     assert _warn_codes(n, o, brief=belshazzar_brief) == []
 
-    # Unspoken title still fails both cold_open_missing_name and cold_open_first_sentence_names.
+    # Unspoken title still fails cold_open_missing_name.
     missing_text = (
         "Painted by Rembrandt van Rijn around 1635, this dark canvas shows a startled king at a crowded banquet table. "
         "Wine pours from a tipped gold vessel as glowing letters appear on the wall behind him. "
@@ -265,7 +288,8 @@ def test_possessive_titles_and_painter_names():
     )
     n_miss, o_miss = _cold_doc([("b0001", missing_text)])
     miss_codes = set(_warn_codes(n_miss, o_miss, brief=belshazzar_brief))
-    assert {"cold_open_missing_name", "cold_open_first_sentence_names"} <= miss_codes
+    assert "cold_open_missing_name" in miss_codes
+    assert "cold_open_first_sentence_names" not in miss_codes
 
     # No-possessive title ("The Ambassadors") and plural possessive ("The Ambassadors'").
     assert cold_open.title_tokens("The Ambassadors") == ["ambassadors"]
@@ -299,7 +323,7 @@ def test_possessive_titles_and_painter_names():
 ])
 def test_saint_titles_with_or_without_the_library_abbreviation(title, spoken):
     brief = {"painting": {"title": title, "artist": "Petrus Christus"}, "sources": []}
-    name_codes = {"cold_open_missing_name", "cold_open_first_sentence_names"}
+    name_codes = {"cold_open_missing_name"}
     n, o = _cold_doc([("b0001", f"This is {spoken}, painted by Petrus Christus in 1449.")])
     assert name_codes.isdisjoint(_warn_codes(n, o, brief=brief))
 

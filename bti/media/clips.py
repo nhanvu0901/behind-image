@@ -188,9 +188,12 @@ def video_metadata(url: str, *, timeout: int = META_TIMEOUT) -> dict:
     res = _run_capture(cmd, timeout=timeout)
     _check_rate_limit(res)
     try:
-        return json.loads(res.stdout or "")
+        data = json.loads(res.stdout or "")
     except ValueError:
-        raise MediaError(f"no metadata ({' '.join((res.stderr or '').split())[-160:] or 'private, removed or blocked?'})") from None
+        data = None
+    if not isinstance(data, dict):
+        raise MediaError(f"no metadata ({' '.join((res.stderr or '').split())[-160:] or 'private, removed or blocked?'})")
+    return data
 
 
 def video_metadata_with_cues(url: str, work_dir: Path | None = None, *, timeout: int = META_TIMEOUT) -> tuple[dict, list]:
@@ -313,7 +316,7 @@ def gather_candidates(queries: list[str], *, search=None, log=None) -> list[dict
             if log:
                 log(f"[moment] query failed ({exc}): {q}")
             continue
-        for rank, r in enumerate(r for r in rows if r.get("is_video")):
+        for rank, r in enumerate(r for r in rows if isinstance(r, dict) and r.get("is_video")):
             vid = video_id(r["url"])
             if not vid:
                 continue
@@ -390,6 +393,8 @@ def find_moments(desc: str, info: dict, cues: list | None = None, *, k: int = 3)
     dur = float(info.get("duration") or 0)
     out: list[dict] = []
     for ch in info.get("chapters") or []:
+        if not isinstance(ch, dict):
+            continue
         shared = hit(ch.get("title", ""))
         if shared:
             a = float(ch.get("start_time") or 0)
@@ -419,7 +424,7 @@ def score_video(desc: str, cand: dict, info: dict, moments: list[dict], n_querie
     q = _terms(desc) or {""}
     title = _terms(info.get("title") or cand.get("title", ""))
     body = _terms(" ".join([info.get("description") or cand.get("snippet", ""),
-                            " ".join(info.get("tags") or [])]))
+                            " ".join(str(t) for t in (info.get("tags") or []) if t)]))
     match = 0.7 * len(q & title) / len(q) + 0.3 * len(q & (title | body)) / len(q)
     consensus = cand.get("hits", 1) / max(1, n_queries)
     timing = min(1.0, max((m["strength"] for m in moments), default=0.0))

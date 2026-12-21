@@ -73,8 +73,6 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         # worker introrules: cold-open hook and naming rules
         "cold_open_missing_name": ("the cold open does not speak both the painting's name and the painter's name in ordinary speech outside quotations",
                                    "mở đầu chưa đọc tên bức tranh hoặc tên họa sĩ ngoài ngoặc kép"),
-        "cold_open_no_closing_question": ("the cold open is missing the open question before the bridge",
-                                          "mở đầu chưa kết bằng một câu hỏi mở"),
         "cold_open_roadmap": ("the cold open uses a plan-of-the-video phrase instead of opening inside the painting and puzzle",
                               "mở đầu nói câu giới thiệu kế hoạch video thay vì đi thẳng vào tranh"),
         # worker voiceplain (2026-11-22): literature-review attribution phrases read aloud by the voice
@@ -178,7 +176,7 @@ TOLERATED: dict[str, frozenset[str]] = {
                           "cold_open_too_many_facts", "cold_open_budget"}),
     "narration": frozenset({
         "spoken_chars", "beat_too_long", "long_sentence", "case_ear_limits", "ear_limits", "no_show", "chapter_off_budget",
-        "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_word_count",
+        "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_no_closing_question", "cold_open_word_count",
     }),
     # a flagged picture (size, licence or the like) is not a reason to stop: the owner said copyright is not a blocker, and a picture from the owner's own books always carries
     # the flag "unknown". The run goes on and writes the count into its log.

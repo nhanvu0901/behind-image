@@ -292,3 +292,132 @@ def test_unexplained_with_paragraph_and_missing_answer_reach_rewrite_notes():
     assert "why the detail appears here" in notes["c02"]
     assert "A first-time viewer felt the answer did not follow from the earlier chapters." in notes["c02"]
     assert "Earlier chapters never explained who commissioned the panel." in notes["c02"]
+
+
+def test_post_reader_repetition_repair_fixes_overlap_introduced_by_reader_rewrite(approved, monkeypatch):
+    from bti.script.validate import repetition_issues
+
+    original = mock._mock_script
+    overlap = "a quiet wooden stool beside the narrow window"
+    events = []
+
+    def add_line(text: str, line: str) -> str:
+        marker = "\nWORD COUNT: n/a"
+        assert marker in text
+        return text.replace(marker, f"\n{line}\n{marker}", 1)
+
+    def respond(user, retry, cut=False):
+        text = original(user, retry, cut)
+        if "Chapters to write now: c02" in user and not retry:
+            return add_line(text, f"There is {overlap} in this room.\n>> facts: f01 | show: the room\n")
+        if "Chapters to write now: c03" in user and retry and "A first-time viewer read" in user:
+            events.append("reader_rewrite")
+            return add_line(text, f"Another figure sits on {overlap} in silence.\n>> facts: f02 | show: the room\n")
+        if (
+            "Chapters to write now: c03" in user
+            and retry
+            and "Each point may be said at most twice" in user
+            and "quiet wooden stool" in user
+        ):
+            events.append("post_repeat_repair")
+            return add_line(text, "Another figure sits near the shuttered opening in silence.\n>> facts: f02 | show: the room\n")
+        return text
+
+    monkeypatch.setattr(mock, "_mock_script", respond)
+    mock.set_reader_canned(['{"follows":"yes","chapters":[{"id":"c03","adds":"nothing"}]}', '{"follows":"yes"}'])
+    try:
+        job = _read_job(approved)
+    finally:
+        mock.set_reader_canned([])
+    assert job.state == "done", job.error
+    assert events == ["reader_rewrite", "post_repeat_repair"]
+    assert "c03" in job.result["reader_repaired"]
+    assert "c03" in job.result["repetition_repaired"]
+    assert job.result["repetition_repaired"].count("c03") == 1
+    assert len(_reader_calls()) == 2
+    _, pdir = approved
+    n = store.load_narration(pdir)
+    o = store.load_outline(pdir)
+    assert not [i for i in repetition_issues(n, outline=o) if i["code"] == "sentence_repeated" and "quiet wooden stool" in i.get("words", "")]
+
+
+def test_post_reader_attribution_repair_removes_phrase_introduced_by_reader_rewrite(approved, monkeypatch):
+    from bti.script.sourcenames import find_attribution
+
+    original = mock._mock_script
+    events = []
+
+    def add_line(text: str, line: str) -> str:
+        marker = "\nWORD COUNT: n/a"
+        assert marker in text
+        return text.replace(marker, f"\n{line}\n{marker}", 1)
+
+    def respond(user, retry, cut=False):
+        text = original(user, retry, cut)
+        if "Chapters to write now: c03" in user and retry and "A first-time viewer read" in user:
+            events.append("reader_rewrite")
+            return add_line(text, "Historians argue that the light marks a quiet warning.\n>> facts: f02 | show: the room\n")
+        if (
+            "Chapters to write now: c03" in user
+            and retry
+            and "Drop these attribution phrase(s):" in user
+            and "Historians" in user
+        ):
+            events.append("post_attribution_repair")
+            return add_line(text, "The light marks a quiet warning.\n>> facts: f02 | show: the room\n")
+        return text
+
+    monkeypatch.setattr(mock, "_mock_script", respond)
+    mock.set_reader_canned(['{"follows":"yes","chapters":[{"id":"c03","adds":"nothing"}]}', '{"follows":"yes"}'])
+    try:
+        job = _read_job(approved)
+    finally:
+        mock.set_reader_canned([])
+    assert job.state == "done", job.error
+    assert events == ["reader_rewrite", "post_attribution_repair"]
+    assert "c03" in job.result["reader_repaired"]
+    assert "c03" in job.result["repetition_repaired"]
+    assert len(_reader_calls()) == 2
+    _, pdir = approved
+    n = store.load_narration(pdir)
+    assert not [b.id for c in n.chapters for b in c.beats if find_attribution(b.text)]
+
+
+def test_initial_attribution_repair_removes_phrase(approved, monkeypatch):
+    from bti.script.sourcenames import find_attribution
+
+    original = mock._mock_script
+    events = []
+
+    def add_line(text: str, line: str) -> str:
+        marker = "\nWORD COUNT: n/a"
+        assert marker in text
+        return text.replace(marker, f"\n{line}\n{marker}", 1)
+
+    def respond(user, retry, cut=False):
+        text = original(user, retry, cut)
+        if "Chapters to write now: c02" in user and not retry:
+            events.append("initial_write")
+            return add_line(text, "Historians argue that the mirror reflects a second guest.\n>> facts: f01 | show: the room\n")
+        if (
+            "Chapters to write now: c02" in user
+            and retry
+            and "Drop these attribution phrase(s):" in user
+            and "Historians" in user
+        ):
+            events.append("initial_attribution_repair")
+            return add_line(text, "The mirror reflects a second guest.\n>> facts: f01 | show: the room\n")
+        return text
+
+    monkeypatch.setattr(mock, "_mock_script", respond)
+    mock.set_reader_canned(['{"follows":"yes"}'])
+    try:
+        job = _read_job(approved)
+    finally:
+        mock.set_reader_canned([])
+    assert job.state == "done", job.error
+    assert events == ["initial_write", "initial_attribution_repair"]
+    assert "c02" in job.result["repetition_repaired"]
+    _, pdir = approved
+    n = store.load_narration(pdir)
+    assert not [b.id for c in n.chapters for b in c.beats if find_attribution(b.text)]
