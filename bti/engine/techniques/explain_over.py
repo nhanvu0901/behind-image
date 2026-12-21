@@ -405,6 +405,11 @@ def _key_near_side(anchor, parent):
     return 'e' if abs(parent[2] - anchor[0]) <= abs(anchor[0] - parent[0]) else 'w'
 
 
+def _box_encloses(outer, inner, eps=1e-6):
+    return (outer[0] <= inner[0] + eps and outer[1] <= inner[1] + eps
+            and outer[2] >= inner[2] - eps and outer[3] >= inner[3] - eps)
+
+
 def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau, obstacles, max_leader, long_leaders):
     m, pad = EDGE_MARGIN * H, BOX_PAD * H
     parent = avoids[0] if avoids else None
@@ -452,7 +457,8 @@ def _key_safe_outer(labels, arts, order, anchors, group, avoids, tau, obstacles,
                 seg = _key_leader_geometry(anchor, a, x, y)
                 if seg is None:
                     continue
-                if any(_key_segment_crosses_box(seg, b) for j,b in parts.items() if j != i and labels[j]['ref'] != labels[i]['ref']):
+                if any(_key_segment_crosses_box(seg, b) for j, b in parts.items()
+                       if j != i and labels[j]['ref'] != labels[i]['ref'] and not _box_encloses(b, parts[i])):
                     continue
                 if any(_key_segments_cross(seg, line) for _, line in lines):
                     continue
@@ -508,26 +514,34 @@ def key_strip_box(bundle, strip):
 
 
 def frame_edge_bounds(config, strips):
-    """Title-safe bounds, with the lower edge lifted above active lower strips."""
+    """Title-safe bounds, with the lower edge lifted above active lower strips
+    and the upper edge lowered below active upper strips."""
     mx = config["safe_x_pct"] * W / 100
     my = config["safe_y_pct"] * H / 100
     gap = config["gap_pct"] * H / 100
+    top = max([my, *(box[3] + gap for box in strips if box[3] <= H / 2)])
     bottom = min([H - my, *(box[1] - gap for box in strips if box[1] >= H / 2)])
-    return mx, my, W - mx, bottom
+    return mx, top, W - mx, bottom
 
 
 def _key_edge_layout(arts, anchors, pending, placed, obstacles, config):
     args = (arts, anchors, pending, placed, obstacles, config)
-    preferred = _pack_key_edge_labels(*args, label_gap_caps=config["label_gap_caps"])
-    if len(preferred) == len(pending):
-        return preferred
-    # A wide gap can force a second row where only one will fit. Retry with
-    # the base gap and keep the wider spacing when it fits as many labels.
-    compact = _pack_key_edge_labels(*args, label_gap_caps=0)
-    return compact if len(compact) > len(preferred) else preferred
+    best = _pack_key_edge_labels(*args, label_gap_caps=config["label_gap_caps"])
+    if len(best) == len(pending):
+        return best
+    # A wide gap can force a second row where only one will fit, and splitting
+    # upper- and lower-half labels can leave less combined room than one edge.
+    # Keep the earliest layout that fits as many labels.
+    for gap_caps, split_edges in ((0, True), (config["label_gap_caps"], False), (0, False)):
+        trial = _pack_key_edge_labels(*args, label_gap_caps=gap_caps, split_edges=split_edges)
+        if len(trial) > len(best):
+            best = trial
+        if len(best) == len(pending):
+            break
+    return best
 
 
-def _pack_key_edge_labels(arts, anchors, pending, placed, obstacles, config, *, label_gap_caps):
+def _pack_key_edge_labels(arts, anchors, pending, placed, obstacles, config, *, label_gap_caps, split_edges=True):
     left, top, right, bottom = frame_edge_bounds(config, obstacles)
     gap = config["gap_pct"] * H / 100
     blockers = [*obstacles, *placed]
@@ -535,22 +549,23 @@ def _pack_key_edge_labels(arts, anchors, pending, placed, obstacles, config, *, 
     def label_gap(i, j):
         return max(gap, label_gap_caps * max(arts[i].cap, arts[j].cap))
 
-    rows = [[]]
-    remaining = right - left
-    for i in sorted(pending, key=lambda i: (anchors[i][0], i)):
-        width = arts[i].width
-        if width > right - left:
-            continue
-        spacing = label_gap(rows[-1][-1], i) if rows[-1] else 0
-        if width + spacing > remaining:
-            rows.append([])
-            remaining = right - left
-            spacing = 0
-        rows[-1].append(i)
-        remaining -= width + spacing
-    out = {}
-    for row in filter(None, rows):
-        height = max(arts[i].cap + arts[i].below for i in row)
+    def pack_rows(items):
+        rows = [[]]
+        remaining = right - left
+        for i in sorted(items, key=lambda i: (anchors[i][0], i)):
+            width = arts[i].width
+            if width > right - left:
+                continue
+            spacing = label_gap(rows[-1][-1], i) if rows[-1] else 0
+            if width + spacing > remaining:
+                rows.append([])
+                remaining = right - left
+                spacing = 0
+            rows[-1].append(i)
+            remaining -= width + spacing
+        return [row for row in rows if row]
+
+    def row_boxes(row):
         spacings = [label_gap(i, j) for i, j in zip(row, row[1:])] + [0]
         last = right - sum(arts[i].width for i in row) - sum(spacings)
         first = left
@@ -561,6 +576,19 @@ def _pack_key_edge_labels(arts, anchors, pending, placed, obstacles, config, *, 
             boxes[i] = (x, x + a.width)
             first = x + a.width + spacing
             last += a.width + spacing
+        return boxes
+
+    if split_edges:
+        top_pending = [i for i in pending if anchors[i][1] + anchors[i][3] < H / 2]
+        top_set = set(top_pending)
+        bottom_pending = [i for i in pending if i not in top_set]
+    else:
+        top_pending, bottom_pending = [], list(pending)
+
+    out = {}
+    for row in pack_rows(bottom_pending):
+        height = max(arts[i].cap + arts[i].below for i in row)
+        boxes = row_boxes(row)
         # Lift the row as a unit, so earlier placements stay where they were.
         for y in sorted({bottom, *(b[1] - gap for b in blockers if b[1] - gap < bottom)}, reverse=True):
             if y - height < top:
@@ -569,7 +597,22 @@ def _pack_key_edge_labels(arts, anchors, pending, placed, obstacles, config, *, 
                    for x0, x1 in boxes.values() for b in blockers):
                 continue
             out.update({i: (x0, y - arts[i].below, 1.0) for i, (x0, _) in boxes.items()})
+            blockers.extend((x0, y - height, x1, y) for x0, x1 in boxes.values())
             bottom = y - height - gap
+            break
+    for row in pack_rows(top_pending):
+        height = max(arts[i].cap + arts[i].below for i in row)
+        boxes = row_boxes(row)
+        # Lower the row as a unit, clearing upper strips and any placed boxes.
+        for y in sorted({top, *(b[3] + gap for b in blockers if b[3] + gap > top)}):
+            if y + height > bottom:
+                break
+            if any(_hit((x0, y, x1, y + height), b, gap - 1e-6)
+                   for x0, x1 in boxes.values() for b in blockers):
+                continue
+            out.update({i: (x0, y + arts[i].cap, 1.0) for i, (x0, _) in boxes.items()})
+            blockers.extend((x0, y, x1, y + height) for x0, x1 in boxes.values())
+            top = y + height + gap
             break
     return out
 

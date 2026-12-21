@@ -1604,3 +1604,53 @@ def test_long_leader_is_never_drawn():
     assert not frame.any()
     X.LabelsKey.draw_leader(frame, 100, 100, 100, 459, 1)
     assert frame.any()
+
+
+def test_key_outer_allows_leader_through_enclosing_part_and_keeps_blocking_others():
+    from types import SimpleNamespace
+
+    outer_art = SimpleNamespace(width=180, cap=26, below=7)
+    inner_art = SimpleNamespace(width=180, cap=26, below=7)
+    # Part 1 encloses part 0 completely; a separate part 2 sits below both.
+    anchors = {
+        0: (850, 120, 65, 80),     # x: 785..915, y: 40..200 (inside part 1)
+        1: (930, 345, 405, 345),   # x: 525..1335, y: 0..690
+        2: (955, 640, 440, 285),   # x: 515..1395, y: 355..925
+    }
+    labels = [
+        {"side": "auto", "at": 0, "ref": "INNER"},
+        {"side": "auto", "at": 0, "ref": "OUTER"},
+        {"side": "auto", "at": 0, "ref": "LOWER"},
+    ]
+    group = (515, 0, 1395, 925)
+    inside, edge = set(), set()
+    positions, _ = X.key_label_layout(
+        labels, [inner_art, outer_art, outer_art], [2, 1, 0], {}, anchors, group, [], 2.0,
+        min_share=0.9, inside=inside, edge=edge,
+    )
+    assert set(positions) == {0, 1, 2}
+    assert 0 not in inside and 0 not in edge, "inner detail should place in Stage 1 outer column"
+    left, base, _ = positions[0]
+    assert left + inner_art.width < 525, "inner label stays outside the enclosing part"
+    seg = X._key_leader_geometry(anchors[0], inner_art, left, base)
+    assert seg is not None and math.dist(seg[:2], seg[2:]) <= min(W, H) / 3
+    assert not X._key_segment_crosses_box(seg, X._part_box(anchors[2]))
+
+    # Non-enclosing part between the label and target must still block the leader.
+    blocker_anchors = {
+        0: (960, 540, 40, 40),     # x: 920..1000, y: 500..580
+        1: (760, 540, 60, 200),    # x: 700..820, y: 340..740 (does NOT enclose 0)
+    }
+    blocker_labels = [
+        {"side": "auto", "at": 0, "ref": "TARGET"},
+        {"side": "auto", "at": 0, "ref": "BLOCKER"},
+    ]
+    b_group = (700, 340, 1000, 740)
+    b_pos, _ = X.key_label_layout(
+        blocker_labels, [inner_art, outer_art], [1, 0], {}, blocker_anchors, b_group, [], 2.0,
+        min_share=0.9, try_inside=False,
+    )
+    if 0 in b_pos:
+        b_seg = X._key_leader_geometry(blocker_anchors[0], inner_art, *b_pos[0][:2])
+        assert b_seg is not None
+        assert not X._key_segment_crosses_box(b_seg, X._part_box(blocker_anchors[1]))

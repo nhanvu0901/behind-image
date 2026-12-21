@@ -142,3 +142,39 @@ def test_shared_edge_draws_a_leader_for_each_label_even_when_centred(tmp_path, m
     assert len(lines) == 2
     assert {seg[2:] for seg in lines} == {(925, 400), (995, 400)}
     assert lines[0][0] == lines[0][2]
+
+
+@pytest.mark.parametrize("strip", [(), ((0, 0, W, H * 0.12),)])
+def test_top_half_edge_fallback_packs_at_top_edge_with_downward_leader(tmp_path, monkeypatch, strip):
+    from bti.engine.registry import load_bundle
+    from test_explain_over import frame, make_project, renderer
+
+    labels = [{"text": text, "ref": text, "side": "auto", "at": 0} for text in ("Right Detail", "Left Detail")]
+    arts = [art(label["text"]) for label in labels]
+    # Both parts sit wholly in the upper half (y1 = 470 < H/2 = 540) and overlap
+    # almost completely, forcing Stage 4 frame-edge fallback.
+    anchors = {0: (W / 2 + 20, 260, 880, 210), 1: (W / 2 - 20, 260, 880, 210)}
+    style = load_bundle("gae").style["frame_edge"]
+    edge = set()
+    positions, _ = X.key_label_layout(labels, arts, [0, 1], {}, anchors, (0, 0, W, H), [], 1,
+                                      min_share=SHARE, obstacles=strip, edge_style=style, edge=edge)
+    assert edge == {0, 1}
+    x0, top, x1, _ = X.frame_edge_bounds(style, strip)
+    if strip:
+        assert top > strip[0][3]
+    for i, (left, base, _) in positions.items():
+        box_y0, box_y1 = base - arts[i].cap, base + arts[i].below
+        assert x0 <= left and left + arts[i].width <= x1
+        assert box_y0 >= top - 1e-6 and box_y1 < H / 2
+    assert positions[1][0] < positions[0][0]
+
+    # Verify LabelsKey.edge_leader points downward from box bottom toward sy > y1.
+    regions = {"TOP": {"x": 1500, "y": 540, "rx": 1400, "ry": 360}}
+    project = make_project(tmp_path, "KEY-01", {"labels": [{"ref": "TOP", "text": "Top Detail", "at": 0}]}, regions=regions)
+    key = renderer(project)
+    drawn = []
+    monkeypatch.setattr(X.LabelsKey, "draw_leader", staticmethod(lambda f, px, py, sx, sy, alpha: drawn.append((px, py, sx, sy))))
+    canvas = frame(project, 0.0).astype("float32")
+    box = (860.0, 54.0, 1060.0, 91.0)
+    key.edge_leader(canvas, box, 960.0, 260.0, [], 1.0, always=False)
+    assert drawn == [(960.0, 91.0, 960.0, 260.0)]
