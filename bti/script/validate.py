@@ -54,7 +54,7 @@ NON_CONCLUSIONS = (
 )
 NON_CONCLUSION_RE = re.compile(r"\b(?:" + "|".join(NON_CONCLUSIONS) + r")\b", re.I)
 
-SPOKEN_CHARS = re.compile(r"[;:()—–…]|\.\.\.")
+SPOKEN_CHARS = re.compile(r"[;()…]|\.\.\.")
 OFF_LINE_MARKS = {"aside", "background"}
 
 
@@ -751,7 +751,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
             if m:
                 out.append(issue("error", "markup_in_text", f"Beat {b.id} in {c.id} has {m} in its text; the text must be spoken words only.", **where))
             elif SPOKEN_CHARS.search(b.text):
-                out.append(issue("warning", "spoken_chars", f"Beat {b.id} in {c.id} has punctuation the voice does not pause on (; : ( ) or a dash); use commas and full stops.", **where))
+                out.append(issue("warning", "spoken_chars", f"Beat {b.id} in {c.id} has punctuation the voice should avoid (; ( ) or ...); use commas, full stops, or an occasional colon.", **where))
             named = sourcenames.find_authors(b.text, authors)
             if named:
                 out.append(issue("warning", "source_author_named",

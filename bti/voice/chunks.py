@@ -93,7 +93,7 @@ def chunk_units(units: list[Unit], min_chars: int = 40, max_chars: int = 280) ->
         cur: list[Unit] = []
         for u in sent:
             cur.append(u)
-            if u.spoken.endswith(","):
+            if u.spoken.endswith((",", ":")):
                 parts.append(cur)
                 cur = []
         if cur:

@@ -10,11 +10,10 @@ from .store import Narration, Outline
 
 WPS_DEFAULT = 2.41          # words per second, measured for this voice
 
-# style targets for the sentence profile. They follow the writer's prompt (prompts/rules_voice.md, rule 4: "most sentences 8 to 18 words",
-# and LONG, THEN SHORT: about one sentence in ten is a short one of two to seven words), so the note the model reads back never pulls the
-# other way (until 2026-12-16 the median was 12-22 and 5% under 4, older research: corpus median 17, p90 36, 23% over 25). The longest
+# style targets for the sentence profile. They follow the writer's prompt (prompts/rules_voice.md, rule 4: "most sentences 8 to 15 words",
+# and LONG, THEN SHORT: aim for rhythmic variety with short beats of two to eight words breaking up longer explanations). The longest
 # sentence is not a target: it is the limit above, and every sentence over it is a `long_sentence` warning of its line.
-STYLE_TARGETS = {"median": (8, 18), "max": MAX_SENTENCE_WORDS, "share_under_4_max": 0.10}
+STYLE_TARGETS = {"median": (8, 15), "max": MAX_SENTENCE_WORDS, "share_under_4_max": 0.10}
 
 _ABBREV = {"mr", "mrs", "ms", "dr", "st", "vs", "c", "no", "vol", "fig", "ca", "jr", "sr", "prof", "e.g", "i.e"}
 _SPLIT = re.compile(r"(?<=[.!?])[\"”’')\]]*\s+(?=[\"“‘'(\[]*[A-Z0-9])")
@@ -51,16 +50,33 @@ def _pct(sorted_vals: list[int], p: float) -> float:
 
 
 def sentence_profile(texts: list[str]) -> dict:
-    lens = sorted(count_words(s) for t in texts for s in sentences(t))
+    all_sents = [s for t in texts for s in sentences(t)]
+    raw_lens = [count_words(s) for s in all_sents]
+    lens = sorted(raw_lens)
     n = len(lens)
     over_key = f"share_over_{MAX_SENTENCE_WORDS}"
     if not n:
         return {"sentences": 0, "median": 0, "mean": 0, "p90": 0, "max": 0, over_key: 0.0,
-                "share_under_4": 0.0, "targets": STYLE_TARGETS, "notes": []}
+                "share_under_4": 0.0, "share_short_8": 0.0, "share_long_20": 0.0, "max_run_over_8": 0, "questions": 0,
+                "targets": STYLE_TARGETS, "notes": []}
+    max_run = cur = 0
+    for w in raw_lens:
+        if w > 8:
+            cur += 1
+            if cur > max_run:
+                max_run = cur
+        else:
+            cur = 0
+    questions = sum(1 for s in all_sents if s.rstrip("\"'”’)]").endswith("?"))
     prof = {"sentences": n, "median": statistics.median(lens), "mean": round(sum(lens) / n, 1),
             "p90": round(_pct(lens, 0.9), 1), "max": lens[-1],
             over_key: round(sum(1 for x in lens if x > MAX_SENTENCE_WORDS) / n, 3),
-            "share_under_4": round(sum(1 for x in lens if x < 4) / n, 3), "targets": STYLE_TARGETS}
+            "share_under_4": round(sum(1 for x in lens if x < 4) / n, 3),
+            "share_short_8": round(sum(1 for x in lens if x <= 8) / n, 3),
+            "share_long_20": round(sum(1 for x in lens if x >= 20) / n, 3),
+            "max_run_over_8": max_run,
+            "questions": questions,
+            "targets": STYLE_TARGETS}
     t, notes = STYLE_TARGETS, []
     if not (t["median"][0] <= prof["median"] <= t["median"][1]):
         notes.append(f"median sentence length {prof['median']} words is outside {t['median'][0]}-{t['median'][1]}")
@@ -70,6 +86,10 @@ def sentence_profile(texts: list[str]) -> dict:
         notes.append(f"{prof['share_under_4']:.0%} of the sentences are shorter than 4 words (target {t['share_under_4_max']:.0%} at most)")
     if n >= 8 and prof["max"] - lens[0] < 6:
         notes.append("the sentences are almost all the same length; vary short and long")
+    if n >= 12 and prof["max_run_over_8"] >= 12:
+        notes.append(f"{prof['max_run_over_8']} sentences in a row are longer than 8 words; break long stretches with shorter beats")
+    if n >= 12 and prof["share_long_20"] > 0.30:
+        notes.append(f"{prof['share_long_20']:.0%} of the sentences are 20 words or longer; split dense multi-clause sentences")
     prof["notes"] = notes
     return prof
 

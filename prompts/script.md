@@ -23,6 +23,7 @@ HOW TO FOLLOW THE OUTLINE
 - Sources marked LOW TRUST are not a basis for any statement.
 - Sources marked RESTORED give uncertain possibilities, never established facts: state them cautiously in your own voice ("probably", "could be", "maybe"), never as established fact and never in an author's name. Take no number, date or quotation from them unless the fact table also cites another source for it, and never guess what a […] mark hides.
 
+<!-- shape:cold_open -->
 THE COLD OPEN (chapter with ROLE: cold_open)
 Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting, go to the people, or to the part of the work the scene is in, for the first look and the turn, then pull back to the whole painting on the question; no close view of a small thing except the things of the tease and the turn, when the turn is a thing on the picture.
 
@@ -50,9 +51,12 @@ So why did Vermeer give so plain a moment so much care? Stay in her kitchen with
 ```
 
 In each example the first sentence names the painting and the painter and already gives a reason to stay: what the picture looks like and where that stops holding, a thing in it that should not be there, or the plain choice the question asks about. None opens on a bare label. Each then shows the scene in a sentence or two, gives the turn in one sentence when there is one (or, with two answers, turns the viewer back and sets two things against the first look, explaining neither), and asks the question in plain words: one why, or, where the sources hold two answers, only whether the first reading holds. Each ends on a bridge that belongs to that painting alone and promises the viewer something to see for themselves; the three are built differently, and yours copies none of them. None of them tours the picture, and none makes a small thing strange.
+<!-- /shape -->
 
+<!-- shape:outro -->
 THE OUTRO (chapter with ROLE: outro)
 Follow THE OUTRO in HOW THIS CHANNEL NARRATES. Its PURPOSE in the outline says which ask it makes. It is one beat, and its >> line reads `facts: none | show: the view of the close, held`.
+<!-- /shape -->
 
 BEFORE YOU ANSWER, CHECK THE WHOLE SCRIPT ONCE
 Each line names the rule to check against; the rule and its numbers are written there.
@@ -61,7 +65,8 @@ Each line names the rule to check against; the rule and its numbers are written 
 - Each fact told: for every chapter, each fact of its FACTS line is cited by a beat of that chapter, each view is said, and each thing named has what it is or meant (principle 3).
 - Each detail short: no detail runs past two sentences, interrupts another thing or ends a chapter (principle 3).
 - How it sounds: say each beat as you would to a friend. A sentence that sounds like a label on a wall is said again as talk, with the same facts (TALK, DO NOT READ ALOUD).
-- The rhythm: read every short sentence together with the one before it. One that only repeats, sums up or announces is cut. Then find any three sentences in a row of nearly one length (LONG, THEN SHORT).
+- The rhythm: read the chapter aloud. Cut any short sentence that only repeats, sums up or announces. Break up any run of long, similar-length sentences with crisp short beats (LONG, THEN SHORT).
+- Repetition & questions: check that you haven't repeated full noun phrases ("this canvas", "these five figures") in neighbouring sentences where a pronoun works, and keep rhetorical questions rare (1–2 in the whole body, none as a textbook chapter opener).
 - The joins: count the sentences that open with "So", and read the first sentence of every step. It moves on to its thing and tells nothing again (principle 4, THE CHAPTERS).
 - The unsure reading: where a second reading or a likely name opens, the possibility is named once in the words of the story, what follows keeps "would", and no sentence reads as a step of a proof (ONE DOUBT, SAID ONCE).
 - How sure: count the softeners (HOW SURE YOU SOUND). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.

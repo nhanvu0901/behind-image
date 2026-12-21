@@ -95,7 +95,7 @@ def test_the_prompt_of_the_first_call_states_the_budget_and_its_window(approved)
     narrate(jobs, d, chapters=["c02"])
     u = script_calls()[0]["user"]
     b = budgets_of(d)["c02"]
-    assert f"- c02 THE GROUND: about {b} words ({round(b * 0.7)} to {round(b * 1.3)})" in u and "none over 30" in u
+    assert f"- c02 THE GROUND: about {b} words ({round(b * 0.7)} to {round(b * 1.3)})" in u and "none over 25" in u
     assert "Each chapter's budget is a guide, not a wall: a chapter may run up to 30 percent under or over it" in u and "{{" not in u
 
 

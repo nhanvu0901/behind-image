@@ -266,9 +266,9 @@ def test_sentence_length_targets_and_split_examples(tproj):
     o = make_outline(approved=True)
     p = build_prompt("script", tproj, outline=o, narration=None)
     t = p["text"]
-    # Check target numbers: 8 to 18 words, none over the one limit (30), one idea per sentence
-    assert "8 to 18" in t
-    assert "none over 30" in t
+    # Check target numbers: 8 to 15 words, none over the one limit (25), one idea per sentence
+    assert "8 to 15" in t
+    assert "none over 25" in t
     assert "one idea per sentence" in t.lower()
     # Check that examples of split sentences are present
     assert "split" in t.lower() or "splitting" in t.lower()
@@ -331,3 +331,108 @@ def test_requested_length_is_an_optional_outline_note(tproj):
     assert f"The whole narration comes to about {o.budget_total} words" in build_prompt("script", tproj, outline=o)["text"]
     save_options(tproj, {"target_words": None})
     assert "The owner asks for about" not in build_prompt("outline", tproj)["text"]
+
+
+def test_b1_role_scoped_shapes_for_single_chapter_and_full_for_whole_script(tproj):
+    o = store.Outline(
+        "Why does this room hold two visitors?",
+        [],
+        None,
+        [
+            store.OChapter("c01", "cold_open", "COLD OPEN", False, "Open.", 75, ["f01"]),
+            store.OChapter("c02", "ground", "THE GROUND", True, "Ground.", 180, ["f01"]),
+            store.OChapter("c03", "chapter", "THE MIRROR", True, "Step.", 200, ["f02"]),
+            store.OChapter("c04", "chapter", "THE ANSWER", False, "Answer.", 60, ["f02"]),
+            store.OChapter("c05", "closing", "THE CLOSE", False, "Close.", 70, ["f01"]),
+            store.OChapter("c06", "outro", "THE OUTRO", False, "Subscribe.", 20, []),
+        ],
+        [
+            store.Fact("f01", "Fact one.", ["PAY-01"], "ground", "established"),
+            store.Fact("f02", "Fact two.", ["HOD-01"], "step", "established"),
+        ],
+        605,
+    )
+    o.approval = {"approved": True, "sha1": o.rev(), "approved_at": "2026-12-20T00:00:00"}
+
+    # Whole-script prompt keeps every shape section
+    whole = build_prompt("script", tproj, outline=o)["text"]
+    for heading in ("THE COLD OPEN (", "Three worked cold opens", "THE GROUND comes straight",
+                    "THE CHAPTERS between the ground", "THE ANSWER is the chapter",
+                    "THE CLOSE is your last word", "THE OUTRO comes after the close", "THE ENDING CARD."):
+        assert heading in whole, heading
+    assert "<!--" not in whole
+
+    # Body step c03 keeps ONLY THE CHAPTERS and drops Cold Open, Ground, Answer, Close, Outro, Ending Card
+    body = build_prompt("script", tproj, outline=o, chapters=["c03"])["text"]
+    assert "THE CHAPTERS between the ground" in body
+    assert "<!--" not in body
+    for excluded in ("THE COLD OPEN (", "Three worked cold opens", "THE GROUND comes straight",
+                     "THE ANSWER is the chapter", "THE CLOSE is your last word",
+                     "THE OUTRO comes after the close", "THE ENDING CARD."):
+        assert excluded not in body, excluded
+
+    # Cold open c01 keeps Cold Open + worked examples only
+    cold = build_prompt("script", tproj, outline=o, chapters=["c01"])["text"]
+    assert "THE COLD OPEN (" in cold and "Three worked cold opens" in cold
+    assert "THE GROUND comes straight" not in cold and "THE CHAPTERS between the ground" not in cold and "THE CLOSE is your last word" not in cold
+
+    # Ground c02 keeps Ground only
+    ground = build_prompt("script", tproj, outline=o, chapters=["c02"])["text"]
+    assert "THE GROUND comes straight" in ground
+    assert "THE COLD OPEN (" not in ground and "THE CHAPTERS between the ground" not in ground
+
+    # Answer c04 keeps Answer + Ending Card, drops Close & Outro
+    ans = build_prompt("script", tproj, outline=o, chapters=["c04"])["text"]
+    assert "THE ANSWER is the chapter" in ans and "THE ANSWER AND THE CLOSE" in ans and "THE ENDING CARD." in ans
+    assert "THE CLOSE is your last word" not in ans and "THE OUTRO comes after the close" not in ans
+
+    # Closing c05 keeps Close + Ending Card, drops Answer & Outro
+    clo = build_prompt("script", tproj, outline=o, chapters=["c05"])["text"]
+    assert "THE CLOSE is your last word" in clo and "THE ANSWER AND THE CLOSE" in clo and "THE ENDING CARD." in clo
+    assert "THE ANSWER is the chapter" not in clo and "THE OUTRO comes after the close" not in clo
+
+    # Outro c06 keeps Outro only
+    outro = build_prompt("script", tproj, outline=o, chapters=["c06"])["text"]
+    assert "THE OUTRO comes after the close" in outro and "THE OUTRO (chapter with ROLE: outro)" in outro
+    assert "THE COLD OPEN (" not in outro and "THE CLOSE is your last word" not in outro
+
+
+def test_b2_chapter_scoped_brief_keeps_only_cited_paragraphs_and_preserves_metadata(tproj):
+    o = store.Outline(
+        "What is in the mirror?",
+        [],
+        None,
+        [
+            store.OChapter("c01", "cold_open", "COLD OPEN", False, "Open.", 75, ["f01"]),
+            store.OChapter("c02", "chapter", "THE MIRROR", True, "Step.", 200, ["f02"]),
+            store.OChapter("c03", "outro", "THE OUTRO", False, "Subscribe.", 20, []),
+        ],
+        [
+            store.Fact("f01", "Fact citing PAY-01.", ["PAY-01"], "ground", "established"),
+            store.Fact("f02", "Fact citing HOD-01.", ["HOD-01"], "step", "established"),
+        ],
+        295,
+    )
+    o.approval = {"approved": True, "sha1": o.rev(), "approved_at": "2026-12-20T00:00:00"}
+
+    # Whole script keeps all included paragraphs
+    whole = build_prompt("script", tproj, outline=o)["text"]
+    assert "[PAY-01]" in whole and "[PAY-02]" in whole and "[HOD-01]" in whole
+
+    # Single chapter c02 keeps HOD-01 only (and still keeps THE PAINTING, SOURCES, NAMED DETAILS)
+    c02 = build_prompt("script", tproj, outline=o, chapters=["c02"])["text"]
+    brief_part = c02.split("THE APPROVED OUTLINE")[0]
+    assert "THE PAINTING" in brief_part and "SOURCES (code = source work)" in brief_part
+    assert "[HOD-01]" in brief_part
+    assert "[PAY-01]" not in brief_part and "[PAY-02]" not in brief_part and "[HOD-02]" not in brief_part
+
+    # Outro has no facts -> zero source paragraph dumps, still has THE PAINTING header
+    outro = build_prompt("script", tproj, outline=o, chapters=["c03"])["text"]
+    outro_brief = outro.split("THE APPROVED OUTLINE")[0]
+    assert "THE PAINTING" in outro_brief
+    assert "[PAY-01]" not in outro_brief and "[HOD-01]" not in outro_brief and "=== SOURCE " not in outro_brief
+
+    # Fallback: a non-outro chapter whose facts cite no paragraphs still gets the full brief
+    o.facts[1].sources = []
+    c02_fallback = build_prompt("script", tproj, outline=o, chapters=["c02"])["text"]
+    assert "[PAY-01]" in c02_fallback.split("THE APPROVED OUTLINE")[0]

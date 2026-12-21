@@ -372,7 +372,7 @@ def _build_brief(pdir: Path, *, library_root: Path | None = None, include_low: l
                        "words": sum(s["words"] for s in sources if s["included"])}}
 
 
-def render_brief(brief: dict, *, include_bio: bool = True) -> str:
+def render_brief(brief: dict, *, include_bio: bool = True, only_paragraphs: set[str] | None = None) -> str:
     """The text block put into the prompts."""
     p = brief["painting"]
     L = ["THE PAINTING", f"Title: {p['title']}", f"Artist: {p['artist']}", f"Year: {p['year']}"]
@@ -402,16 +402,19 @@ def render_brief(brief: dict, *, include_bio: bool = True) -> str:
     for s in sources:
         if not s["included"]:
             continue
+        paras = [p for p in s["paragraphs"] if p["id"] in only_paragraphs] if only_paragraphs is not None else s["paragraphs"]
+        if only_paragraphs is not None and not paras:
+            continue
         if s.get("kind") == "painter_bio":
             L += ["", "=== SOURCE BIO: web lookup of the painter's life ==="]
-            L += [f"[{para['id']}] {para['text']} ({para['url']})" for para in s["paragraphs"]]
+            L += [f"[{para['id']}] {para['text']} ({para['url']})" for para in paras]
             continue
         if s.get("trust") == "research":
             L += ["", f"=== SOURCE {s['code']}: {s['book_title'][0].lower() + s['book_title'][1:]} ({s['work_id']}) ==="]
         else:
             L += ["", f"=== SOURCE {s['code']}: {s['book_title']} ({s['work_id']})" + (" [LOW TRUST]" if s["low_trust"] else " [RESTORED]" if s.get("trust") == "restored" else "") + " ==="]
         cur = None
-        for para in s["paragraphs"]:
+        for para in paras:
             if para["section"] != cur:
                 cur = para["section"]
                 if cur:

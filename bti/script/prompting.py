@@ -29,11 +29,59 @@ class PromptError(Exception):
     pass
 
 
-def _read(name: str, root: Path | None = None) -> str:
+_SHAPE_BLOCK = re.compile(r"<!--\s*shape:([a-z_,]+)\s*-->(.*?)<!--\s*/shape\s*-->", re.S)
+
+
+def _filter_shapes(text: str, active_roles: set[str] | None) -> str:
+    if active_roles is None:
+        return text
+
+    def keep(m: re.Match) -> str:
+        roles = {r.strip() for r in m.group(1).split(",") if r.strip()}
+        return m.group(2) if roles & active_roles else ""
+
+    return _SHAPE_BLOCK.sub(keep, text)
+
+
+def _read(name: str, root: Path | None = None, *, active_roles: set[str] | None = None) -> str:
     p = (root or PROMPTS) / name
     if not p.is_file():
         raise PromptError(f"missing template {name}")
-    return re.sub(r"<!--.*?-->\s*", "", p.read_text(encoding="utf-8"), flags=re.S).strip()
+    raw = _filter_shapes(p.read_text(encoding="utf-8"), active_roles)
+    return re.sub(r"<!--.*?-->\s*", "", raw, flags=re.S).strip()
+
+
+def _shape_roles(outline: Outline, want: list[str]) -> set[str] | None:
+    """Active shape roles for a subset of chapters; None when writing the whole script."""
+    if len(want) == len(outline.chapters):
+        return None
+    ans = answer_id(outline)
+    roles: set[str] = set()
+    for cid in want:
+        oc = outline.chapter(cid)
+        if oc is None:
+            continue
+        if oc.role in ("cold_open", "ground", "closing", "outro"):
+            roles.add(oc.role)
+        elif oc.id == ans:
+            roles.add("answer")
+        else:
+            roles.add("chapter")
+    return roles or None
+
+
+def _chapter_paragraphs(outline: Outline, want: list[str]) -> set[str] | None:
+    """Source paragraph IDs cited by the requested subset of chapters; None keeps the full brief."""
+    if len(want) == len(outline.chapters):
+        return None
+    selected = [oc for cid in want if (oc := outline.chapter(cid)) is not None]
+    if not selected:
+        return None
+    if all(oc.role == "outro" for oc in selected):
+        return set()
+    facts_by_id = {f.id: f for f in outline.facts}
+    pids = {pid for oc in selected for fid in oc.facts if (f := facts_by_id.get(fid)) for pid in f.sources}
+    return pids or None
 
 
 def _format_section(which: str, root: Path | None) -> str:
@@ -212,24 +260,33 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
     opts = load_options(pdir) if options is None else options
     if phase == "outline" and opts["target_words"] is not None:
         notes = f"The owner asks for about {opts['target_words']} words.\n{notes}"
-    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),
-              "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100)), "OFF_LINE_PERCENT": str(round(OFF_LINE_MAX * 100)),
-              "LOOK_INVITES_MAX": str(LOOK_INVITES_MAX), **number_placeholders()}
-    vals = {"BRIEF": render_brief(brief), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
-            "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": earlier_lines.render(earlier_lines.load(pdir)), "RULES_VOICE": _fill(fill_kind_blocks(_read("rules_voice.md", root), brief, root), limits)}
-    if phase == "outline":
-        vals["FORMAT_OUTLINE"] = _format_section("outline", root)
-        if ending_card:                     # worker endcard: "When an ENDING CARD is given below the sources" (prompts/outline.md, point 6)
-            from . import endcard
-            vals["BRIEF"] += "\n\n" + endcard.render_for_outline(ending_card)
-        text = _fill(fill_kind_blocks(_read("outline.md", root), brief, root), vals)
-    elif phase == "script":
+    want: list[str] = []
+    active_roles: set[str] | None = None
+    only_paragraphs: set[str] | None = None
+    if phase == "script":
         if outline is None:
             raise PromptError("the script prompt needs an outline")
         want = chapters or [c.id for c in outline.chapters]
         bad = [c for c in want if outline.chapter(c) is None]
         if bad:
             raise PromptError(f"unknown chapter(s): {', '.join(bad)}")
+        active_roles = _shape_roles(outline, want)
+        only_paragraphs = _chapter_paragraphs(outline, want)
+    elif phase != "outline":
+        raise PromptError(f"unknown phase {phase!r}")
+    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),
+              "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100)), "OFF_LINE_PERCENT": str(round(OFF_LINE_MAX * 100)),
+              "LOOK_INVITES_MAX": str(LOOK_INVITES_MAX), **number_placeholders()}
+    voice_raw = _read("rules_voice.md", root, active_roles=active_roles)
+    vals = {"BRIEF": render_brief(brief, only_paragraphs=only_paragraphs), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
+            "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": earlier_lines.render(earlier_lines.load(pdir)), "RULES_VOICE": _fill(fill_kind_blocks(voice_raw, brief, root), limits)}
+    if phase == "outline":
+        vals["FORMAT_OUTLINE"] = _format_section("outline", root)
+        if ending_card:                     # worker endcard: "When an ENDING CARD is given below the sources" (prompts/outline.md, point 6)
+            from . import endcard
+            vals["BRIEF"] += "\n\n" + endcard.render_for_outline(ending_card)
+        text = _fill(fill_kind_blocks(_read("outline.md", root), brief, root), vals)
+    else:
         rest = [c.id for c in outline.chapters if c.id not in want]
         prev = render_written(narration, rest) if narration else ""
         vals["OUTLINE"] = render_outline(outline, include_kind=brief.get("kind") == "case")
@@ -258,9 +315,7 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
             ans, clo = endcard.answer_and_closing(outline)
             if (ans and ans in want) or (clo and clo in want):
                 vals["TASK"] += "\n\n" + endcard.render_for_narration(ending_card, outline.thesis, ans if ans in want else None, clo if clo in want else None)
-        text = _fill(fill_kind_blocks(_read("script.md", root), brief, root), vals)
-    else:
-        raise PromptError(f"unknown phase {phase!r}")
+        text = _fill(fill_kind_blocks(_read("script.md", root, active_roles=active_roles), brief, root), vals)
     text = re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
     if retry_message:
         text += f"\n{RETRY_MARK} {retry_message}\nWrite the answer again, complete, in the exact layout above.\n"

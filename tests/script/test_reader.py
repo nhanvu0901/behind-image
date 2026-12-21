@@ -185,9 +185,9 @@ def test_word_notes_reach_every_chapter_and_merge_with_other_findings():
     notes = reader.rewrite_notes(answer, n, o)
     note = ("A listener whose English is at an upper-intermediate level (B2, about IELTS 6.5) did not understand "
             "these words at first hearing: leaflets. Say the same things with everyday words in their place. "
-            "When a thing has no everyday name, keep its name and say in the same sentence what it is. "
-            "Change only the sentences that hold these words; keep every fact, the order of the sentences, "
-            "the budget and the voice rules.")
+            "When a thing has no everyday name, keep its name and explain it in a brief phrase or short follow-up "
+            "sentence without bloating a long sentence. Change only the sentences that hold these words; "
+            "keep every fact, the order of the sentences, the budget and the voice rules.")
     assert notes["c01"] == note + " Keep the first sentence's names, the question and the bridge."
     assert notes["c03"] == note
     assert notes["c04"] == note + " Keep its one ask."

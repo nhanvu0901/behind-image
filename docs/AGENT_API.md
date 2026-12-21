@@ -391,7 +391,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `closing_extra_facts` | after_fix | Keep at most one view and 3 returning facts in the closing's FACTS. Each returning fact needs a home in an earlier chapter. |
 | `closing_last_not_view` | after_fix | End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it. |
 | `closing_no_view` | after_fix | Keep a view of the whole picture for the closing. |
-| `closing_too_long` | after_fix | Keep the close to at most 80 words and the last sentence to at most 30 words. Leave out recaps and new history. |
+| `closing_too_long` | after_fix | Keep the close to at most 80 words and the last sentence to at most 25 words. Leave out recaps and new history. |
 | `closing_view_outro_marks` | after_fix | Hold the closing view through the outro with no new marks or text. |
 | `codex_auth` | after_fix | Codex is not signed in on the server: the owner must run `codex login` there, then call again. |
 | `codex_config` | no | Codex on this machine cannot be used (too old or not running): choose another agent. |

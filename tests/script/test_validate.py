@@ -132,6 +132,12 @@ def test_warning_spoken_chars_is_a_warning_only():
     iss = validate.validate_narration(n, o)
     assert "spoken_chars" in codes(iss, "warning") and "markup_in_text" not in codes(iss, "error")
 
+    # Colons and em/en dashes are allowed for natural spoken pacing without triggering spoken_chars
+    n2, o2 = good()
+    n2.chapters[0].beats[0].text = "But one detail didn't fit: the clothes — and the weave."
+    iss2 = validate.validate_narration(n2, o2)
+    assert "spoken_chars" not in codes(iss2, "warning") and "markup_in_text" not in codes(iss2, "error")
+
 
 def test_info_source_share_and_overlap(tproj):
     b = build_brief(tproj)

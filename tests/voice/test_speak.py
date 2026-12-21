@@ -113,6 +113,8 @@ def test_dash_is_a_pause():
     u = speak_units("He left - quickly.")
     assert [x.written for x in u] == [["He"], ["left", "-"], ["quickly."]]
     assert u[1].spoken == "left,"
+    assert speak("One detail—the clothes—gave it away.") == "One detail, the clothes, gave it away."
+    assert speak("But one detail didn't fit: the clothes.") == "But one detail didn't fit: the clothes."
 
 
 def test_curly_quotes_and_markup():

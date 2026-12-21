@@ -1,6 +1,6 @@
 """Shared narration targets and their validation tolerance. One number, one place: the checks import these and the prompt builder
 (`bti.script.prompting`) offers each as a `{{NAME}}` placeholder, so a prompt that names the number can take it from here."""
-MAX_SENTENCE_WORDS = 30
+MAX_SENTENCE_WORDS = 25
 ANSWER_MAX_WORDS = 80
 CLOSING_MAX_WORDS = 80
 ENDING_MIN_WORDS = 90

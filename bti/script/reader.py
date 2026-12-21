@@ -163,6 +163,7 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
                 f"A first-time viewer found these places unclear or unexplained: {items}. "
                 "Clarify each briefly in place using only what the sources say: restore any dropped context or contrast link between sentences, "
                 "or if the sources themselves do not tell it, say plainly that it is unknown or drop the loose mention rather than guessing. "
+                "Keep sentences crisp and spoken — split into a short follow-up sentence instead of stuffing explanatory clauses into a long sentence. "
                 "Keep every fact, the order of the sentences, the budget and the voice rules."
             )
             if chapter.role == "cold_open":
@@ -179,9 +180,9 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
             words = ", ".join(words_by_chapter[chapter.id])
             note = (
                 "A listener whose English is at an upper-intermediate level (B2, about IELTS 6.5) did not understand these words at first hearing: "
-                f"{words}. Say the same things with everyday words in their place. When a thing has no everyday name, keep its name and say in the "
-                "same sentence what it is. Change only the sentences that hold these words; keep every fact, the order of the sentences, the budget "
-                "and the voice rules."
+                f"{words}. Say the same things with everyday words in their place. When a thing has no everyday name, keep its name and explain it "
+                "in a brief phrase or short follow-up sentence without bloating a long sentence. Change only the sentences that hold these words; "
+                "keep every fact, the order of the sentences, the budget and the voice rules."
             )
             if chapter.role == "cold_open":
                 note += " Keep the first sentence's names, the question and the bridge."
