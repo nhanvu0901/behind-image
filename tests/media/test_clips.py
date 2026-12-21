@@ -293,3 +293,36 @@ def test_prune_keeps_active_contact_sheets_before_video_downloads(tmp_path):
     assert sheet.read_bytes() == b"sheet"
     assert not raw.exists()
     assert clips.prune_clips_cache(tmp_path, max_bytes=1) == 5
+
+
+@pytest.mark.parametrize("stdout", ["null\n", "[]", "\"text\"", "not json"])
+def test_video_metadata_rejects_non_dict_json(monkeypatch, stdout):
+    from subprocess import CompletedProcess
+
+    monkeypatch.setattr(clips, "_ytdlp_cmd", lambda: ["yt-dlp"])
+    monkeypatch.setattr(
+        clips,
+        "_run_capture",
+        lambda cmd, *, timeout: CompletedProcess(cmd, 1, stdout, "ERROR: Video unavailable"),
+    )
+    with pytest.raises(clips.MediaError, match="Video unavailable"):
+        clips.video_metadata("https://www.youtube.com/watch?v=aaaaaaaaaaa")
+
+
+def test_metadata_helpers_ignore_null_entries():
+    info = {
+        "title": "Old Masters Documentary",
+        "duration": 180.0,
+        "height": 1080,
+        "chapters": [None, {"title": "Transparent glazing layer", "start_time": 40, "end_time": 65}],
+        "tags": [None, "glazing", "oil"],
+    }
+    moments = clips.find_moments("transparent oil glazing", info)
+    assert len(moments) == 1 and moments[0]["why"]["code"] == "chapter"
+    score = clips.score_video("transparent oil glazing", {"hits": 1}, info, moments, 1)
+    assert score["score"] > 0
+    cands = clips.gather_candidates(
+        ["q"],
+        search=lambda q: [None, {"url": "https://www.youtube.com/watch?v=abc12345678", "is_video": True}],
+    )
+    assert [c["id"] for c in cands] == ["abc12345678"]

@@ -107,7 +107,7 @@ def search_round_two(project, requests, state, first, *, web, clock=time.monoton
         return
     wants = state["wants"]
     todo = [req for req in requests if req["type"] == "clip" and
-            (not wants[req["id"]]["candidates"] or first.get(req["id"], {}).get("pick") is None)]
+            (not wants[req["id"]]["candidates"] or (first.get(req["id"]) or {}).get("pick") is None)]
     if not todo:
         return
     deadline = clock() + asearch.SEARCH_SECONDS
