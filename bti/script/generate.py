@@ -21,6 +21,7 @@ from .parse import parse_outline, parse_script
 from .prompting import build_prompt, cut_note, render_chapter, word_range
 from .providers import ProviderError, get_provider
 from .runner import Job, JobError
+from .sourcenames import find_attribution
 from .stats import WPS_DEFAULT, count_words, sentences
 from .store import (NARRATION_READER_FILE, DocumentCorrupt, NChapter, Narration, Outline, clear_versions, disk_rev, keep_paste, clear_paste, load_narration, load_outline,
                     now_iso, save_narration, save_outline, script_dir, script_lock, write_json_atomic)
@@ -291,6 +292,27 @@ def repetition_repairs(narr: Narration, brief: dict | None, outline: Outline | N
             for cid, items in plan.items()}
 
 
+def _attribution_repairs(narr: Narration) -> dict[str, str]:
+    """One repair request per chapter that contains literature-review attribution phrases."""
+    plan: dict[str, str] = {}
+    for ch in narr.chapters:
+        hits: list[str] = []
+        seen: set[str] = set()
+        for b in ch.beats:
+            for phrase in find_attribution(b.text):
+                key = phrase.lower()
+                if key not in seen:
+                    seen.add(key)
+                    hits.append(phrase)
+        if hits:
+            quoted = ", ".join(f'"{h}"' for h in hits)
+            plan[ch.id] = (
+                f"Drop these attribution phrase(s): {quoted}. "
+                "State the point in the narrator's own voice, or name the specific historical group or people instead."
+            )
+    return plan
+
+
 def _read_as_viewer(job: Job, pdir: Path, spec: dict, narr: Narration) -> dict:
     """Review this revision, or record that the optional check could not be completed."""
     rev = narr.rev()
@@ -454,8 +476,10 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
 
     # worker saytwice: one repair round after all selected chapters are written.
     repairs = repetition_repairs(narr, brief, outline)
+    for cid, note in _attribution_repairs(narr).items():
+        repairs[cid] = (repairs[cid] + " " + note) if cid in repairs else note
     for problem in voice_issues(narr, outline):
-        if problem.get('level', 'warning') != 'warning' or problem['code'] in ('too_many_things', 'beats_too_thin'):
+        if problem.get('level', 'warning') != 'warning' or problem['code'] in ('too_many_things', 'beats_too_thin', 'i_without_view'):
             continue
         cid = problem["chapter"]
         repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
@@ -556,6 +580,20 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
                 reviewed_rev = rev
                 reader_repaired.append(cid)
                 job.result = result_of(rev)
+        if reader_repaired and not job.stopped and narr.rev() == reviewed_rev:
+            post_repairs = repetition_repairs(narr, brief, outline)
+            for cid, note in _attribution_repairs(narr).items():
+                post_repairs[cid] = (post_repairs[cid] + " " + note) if cid in post_repairs else note
+            post_targets = [cid for cid in reader_repaired if cid in post_repairs and cid in want]
+            post_targets += [c.id for c in outline.chapters if c.id in post_repairs and c.id in want and c.id not in post_targets]
+            for cid in post_targets:
+                if job.stopped or narr.rev() != reviewed_rev:
+                    break
+                if (rev := repair_chapter(cid, post_repairs[cid])) is not None:
+                    reviewed_rev = rev
+                    if cid not in repaired:
+                        repaired.append(cid)
+                    job.result = result_of(rev)
         if reader_repaired and not job.stopped and narr.rev() == reviewed_rev and complete(narr):
             review = _read_as_viewer(job, pdir, spec, narr)
             review["rewritten"] = reader_repaired

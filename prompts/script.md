@@ -25,32 +25,32 @@ HOW TO FOLLOW THE OUTLINE
 
 <!-- shape:cold_open -->
 THE COLD OPEN (chapter with ROLE: cold_open)
-Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, start with the whole painting, go to the people, or to the part of the work the scene is in, for the first look and the turn, then pull back to the whole painting on the question; no close view of a small thing except the things of the tease and the turn, when the turn is a thing on the picture.
+Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES (the rules are written there, once). For its `show` hints, match the opening approach you chose: you may open on the whole painting or jump into a striking detail before pulling back to the whole scene. Never end with a `"… with me, and …"` invitation bridge, and never use generic artificial-suspense lines like `"Two details don't fit"`.
 
-Three worked cold opens (different kinds of paintings and of turns):
+Three worked cold opens (showing three genuinely different structures and tones — never copy one formula across every painting):
 
-Example 1 (landscape, a why question; the turn is a thing on the picture that does not fit, and the first sentence points at it — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
+Example 1 (atmosphere and human observation first — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
 ```
 ## c01 COLD OPEN
-In 1565, Pieter Bruegel the Elder painted Hunters in the Snow, and he put one thing in it that his country never had. It could be any winter evening at home. Three hunters and their dogs come back over a hill, above a village with skaters on its frozen ponds.
-But behind that village rise jagged, snowy peaks, and no mountain stands anywhere in Flanders. So why did he set a wall of Alps behind his own village? Walk down that hill with me, and keep watching those peaks.
+Three hunters trudge home through deep snow with a pack of dogs, and all they've brought back is a single fox. Below them, a whole village skates across frozen ponds under a cold grey sky.
+In 1565, Pieter Bruegel the Elder painted Hunters in the Snow for a merchant's home in Antwerp. But behind that flat Flemish valley rise jagged Alpine peaks where no mountain ever stood. Those mountains are real, just not here.
 ```
 
-Example 2 (crowded religious scene, two answers; no turn in the cold open, a tease of two things, and the first sentence stands on what the picture is taken for — *The Feast in the House of Levi*, Paolo Veronese, 1573):
+Example 2 (contradiction and scandal first — *The Feast in the House of Levi*, Paolo Veronese, 1573):
 ```
 ## c01 COLD OPEN
-The Feast in the House of Levi by Paolo Veronese looks like a feast from the Bible, until you meet the guests. Under a bright stone arcade, Christ sits at the centre of a long, crowded table.
-But two of his guests are hard to place there. By the stairs, a jester holds a parrot on his wrist. And across from him, two soldiers eat and drink. So is this really the feast its title names? Come along this table with me, and meet them one by one.
+In 1573, Paolo Veronese painted a massive Last Supper for a Venetian monastery, and ended up facing an Inquisition tribunal for it. Look at who he seated beside Christ: a jester with a parrot on his wrist, and armed soldiers drinking at the stairs.
+When the judges ordered him to paint them out, Veronese didn't change a single figure. He simply renamed the canvas The Feast in the House of Levi. How did a change of title save one of the boldest paintings in Venice?
 ```
 
-Example 3 (a quiet scene, a why question; the sources give no turn, and the first sentence stands on the painter's choice — *The Milkmaid*, Johannes Vermeer, about 1658):
+Example 3 (surprising detail / expectation flip first — *The Milkmaid*, Johannes Vermeer, about 1658):
 ```
 ## c01 COLD OPEN
-In The Milkmaid, painted around 1658, Johannes Vermeer gave a whole picture to a kitchen maid pouring milk. Nothing else happens. She stands alone by a window, and a thin stream of milk runs from her jug into a bowl.
-So why did Vermeer give so plain a moment so much care? Stay in her kitchen with me, and see what he does with it.
+Blue pigment ground from lapis lazuli once cost as much as gold. Around 1658, Johannes Vermeer spent it on a kitchen maid's apron.
+In The Milkmaid, nothing dramatic happens: a woman stands quietly by a window, pouring milk from a clay jug into a bowl. Why did Vermeer pour his most precious colour and patience into such an ordinary chore?
 ```
 
-In each example the first sentence names the painting and the painter and already gives a reason to stay: what the picture looks like and where that stops holding, a thing in it that should not be there, or the plain choice the question asks about. None opens on a bare label. Each then shows the scene in a sentence or two, gives the turn in one sentence when there is one (or, with two answers, turns the viewer back and sets two things against the first look, explaining neither), and asks the question in plain words: one why, or, where the sources hold two answers, only whether the first reading holds. Each ends on a bridge that belongs to that painting alone and promises the viewer something to see for themselves; the three are built differently, and yours copies none of them. None of them tours the picture, and none makes a small thing strange.
+Notice how each opening earns curiosity in a completely different way: Example 1 immerses you in the scene and ends on a vivid contrast without even needing a question; Example 2 leads with a real historical clash; Example 3 opens with a concrete material surprise before even naming the painting. None uses a generic "two details don't fit" teaser, and none ends with a formulaic "come with me" invitation.
 <!-- /shape -->
 
 <!-- shape:outro -->
@@ -66,7 +66,7 @@ Each line names the rule to check against; the rule and its numbers are written 
 - Each detail short: no detail runs past two sentences, interrupts another thing or ends a chapter (principle 3).
 - How it sounds: say each beat as you would to a friend. A sentence that sounds like a label on a wall is said again as talk, with the same facts (TALK, DO NOT READ ALOUD).
 - The rhythm: read the chapter aloud. Cut any short sentence that only repeats, sums up or announces. Break up any run of long, similar-length sentences with crisp short beats (LONG, THEN SHORT).
-- Repetition & questions: check that you haven't repeated full noun phrases ("this canvas", "these five figures") in neighbouring sentences where a pronoun works, and keep rhetorical questions rare (1–2 in the whole body, none as a textbook chapter opener).
+- Repetition, questions & naturalness: check that you haven't repeated full noun phrases ("this canvas", "these five figures") where a pronoun works, kept rhetorical questions rare (1–2 in the whole body), avoided GPS-style spatial openers ("High on the right...", "Down in the valley..."), avoided rough visual headcounts ("35 to 40 figures"), cut any artificial suspense ("Two details don't fit") or `"come with me"` bridges, and avoided repeating the same conclusion across answer, close and outro.
 - The joins: count the sentences that open with "So", and read the first sentence of every step. It moves on to its thing and tells nothing again (principle 4, THE CHAPTERS).
 - The unsure reading: where a second reading or a likely name opens, the possibility is named once in the words of the story, what follows keeps "would", and no sentence reads as a step of a proof (ONE DOUBT, SAID ONCE).
 - How sure: count the softeners (HOW SURE YOU SOUND). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.

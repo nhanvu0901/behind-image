@@ -258,6 +258,19 @@ _STORY_QUALIFIER = re.compile(
     r"\s+(?:of\s+(?-i:[A-Z][a-z]+)\b|who\s+(?:[a-z]{2,}ed|had|did|was|were|said|saw|wrote|thought|came|went|knew)\b)",
     re.I,
 )
+# Contemporary press / public scandal reactions belong to the historical story, not modern attribution.
+_CRITICS_RECEPTION_BEFORE = re.compile(
+    r"\b(?:press|salon|french|local|contemporary|newspaper|art[- ]world)\s+$",
+    re.I,
+)
+_CRITICS_RECEPTION_AFTER = re.compile(
+    r"\s+(?:(?:also|then|even|soon|immediately|quickly|promptly|fiercely|bitterly|openly|publicly|loudly|harshly|savagely|sharply|still|once|had|have|were|at\s+the\s+time)\s+)*"
+    r"(?:(?:accused|attacked|mocked|condemned|ridiculed|scorned|denounced|panned|rejected|dismissed|protested|objected|complained|outraged|charged|blamed|faulted|targeted|scandalized|offended|horrified|shocked|infuriated|angered)\b"
+    r"|(?:always\s+|ever\s+)?quick\s+to\s+(?:blame|pin|attack|accuse|condemn|fault)\b"
+    r"|judged\b[^.!?;]{0,60}\bon\s+political\b"
+    r"|called\b[^.!?;]{0,40}\b(?:unpatriotic|offensive|obscene|scandalous|indecent|immoral)\b)",
+    re.I,
+)
 
 # Familiarity and audience phrases take a person or thing as their object. Require the phrase
 # to end there so a following claim (even without "that") or a reading "as" something still counts.
@@ -286,11 +299,16 @@ def find_attribution(text: str) -> list[str]:
     hits: list[tuple[int, str]] = []
     for rx in _ATTRIBUTION:
         for m in rx.finditer(text):
-            if m.group(0).lower() in _PEOPLE_OF_THE_STORY and (
+            word = m.group(0).lower()
+            if word in _PEOPLE_OF_THE_STORY and (
                 _STORY_POSSESSIVE.search(text[:m.start()]) or _STORY_QUALIFIER.match(text, m.end())
             ):
                 continue
-            if (m.group(0).lower() in _PEOPLE_OF_THE_STORY or rx is _SINGULAR_ATTRIBUTION) and (
+            if word == "critics" and (
+                _CRITICS_RECEPTION_BEFORE.search(text[:m.start()]) or _CRITICS_RECEPTION_AFTER.match(text, m.end())
+            ):
+                continue
+            if (word in _PEOPLE_OF_THE_STORY or rx is _SINGULAR_ATTRIBUTION) and (
                 _FAMILIARITY_AFTER.match(text, m.end())
                 or (_FAMILIARITY_AT_END.match(text, m.end()) and _FAMILIARITY_BEFORE.search(text[:m.start()]))
             ):

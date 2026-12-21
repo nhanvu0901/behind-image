@@ -12,7 +12,7 @@ def checks(narration, outline=None, **kwargs):
 
 
 @pytest.mark.parametrize(("line", "expected"), [
-    ("", {"cold_open_bridge_missing"}),
+    ("", set()),
     ("Let's take a look.", {"cold_open_bridge_length", "bridge_generic"}),
     ("Let's find out.", {"cold_open_bridge_length", "bridge_generic", "cold_open_roadmap"}),
     ("Today, let's walk down that hill behind the hunters and look.", set()),
@@ -41,6 +41,7 @@ def test_bridge_uses_outline_and_named_details():
     ("Which face would you look at first in this quiet room? Tell me below.", ["f01"], "outro_tells_fact"),
     ("The answer comes later in f01. Which face would you look at first? Tell me below.", [], "outro_tells_fact"),
     ("Look here.", [], "outro_word_count"),
+    ("Which side convinces you? Let us know below.", [], None),
     ("Which face would you look at first in this quiet room? Tell me below.", [], None),
 ])
 def test_outro_content(text, facts, code):
@@ -82,7 +83,7 @@ Which face would you look at first in this quiet room? Tell me below.
     assert outline.chapters[-2].word_budget == 70
     assert not n.chapters[0].beats[0].facts
     assert "outro_missing" not in {i["code"] for i in validate.validate_outline(outline)}
-    assert prompting.word_range(outline, outline.chapters[-1]) == (12, 28)
+    assert prompting.word_range(outline, outline.chapters[-1]) == (8, 28)
     store.save_outline(tmp_path, outline)
     store.save_narration(tmp_path, n)
     assert store.load_outline(tmp_path).to_dict() == outline.to_dict()
