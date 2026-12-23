@@ -271,6 +271,9 @@ def test_projection_and_composer_continuous_foot01_and_fallback():
     assert len(foot_shots) == 1  # schedule joins consecutive identical animation moments
     assert foot_shots[0]["slots"] == {"footage": {"asset": "anim_vid"}}
     assert foot_shots[0]["params"]["source_in_s"] == 0
+    assert not any(o["technique"] == "X-ANN-02" for o in foot_shots[0]["overlays"])  # NO redundant white bottom-left caption on animations
+    from bti.engine.viewchecks import is_borrowed_shot
+    assert is_borrowed_shot(foot_shots[0], picks["main_asset"]) is True  # still counts for visual variety
 
     # Case 2: unmerged consecutive FOOT-01 shots (e.g. separated by a chapter mark) advance source_in_s continuously!
     split_timing = json.loads(json.dumps(timing))
@@ -344,6 +347,8 @@ def test_render_planned_animations_end_to_end_and_error_fallback(tmp_path: Path,
     asset = saved_picks["assets"][a1["picture"]]
     assert asset["kind"] == "video"
     assert asset["caption"] == "Early Studio Works"
+    assert asset["credit"]["source"] == "animation"
+    assert asset["credit"]["by"] == "Oil studies, 1433–1438"
     assert (tmp_path / asset["file"]).is_file()
 
     # On renderer error, gracefully mark status='none' and never raise
@@ -358,3 +363,85 @@ def test_render_planned_animations_end_to_end_and_error_fallback(tmp_path: Path,
     assert fallback_vis["animations"][0]["status"] == "none"
     assert fallback_vis["animations"][0]["picture"] is None
     assert any("anim1" in msg for msg in err_logs)
+
+
+def test_archival_print_never_renders_scene_prompt():
+    leaked_scene = "An unfolding fifteenth-century parchment register illuminated by candlelight."
+    for highlight in ("thirteen days at sea", ""):
+        for lines in (["Survivors reached the coast after thirteen days at sea."], []):
+            with_scene, targets_a, box_a = animate._build_archival_print_sheet({
+                "title": "The Shipwreck Account",
+                "subtitle": "London Gazette, September 1816",
+                "scene": leaked_scene,
+                "lines": lines,
+                "highlight": highlight,
+            })
+            without_scene, targets_b, box_b = animate._build_archival_print_sheet({
+                "title": "The Shipwreck Account",
+                "subtitle": "London Gazette, September 1816",
+                "scene": "",
+                "lines": lines,
+                "highlight": highlight,
+            })
+            assert np.array_equal(with_scene, without_scene), "spec['scene'] must never affect rendered archival_print pixels"
+            assert targets_a == targets_b
+            assert box_a == box_b
+            if highlight:
+                assert box_a is not None
+            else:
+                assert box_a is None
+
+
+def test_animation_no_caption_overlay_and_fallback_keeps_caption():
+    from bti.engine.viewchecks import is_borrowed_shot
+
+    visual, timing, picks = _base_docs()
+    picks["assets"]["anim_vid"] = {
+        "file": "media/anim_vid.mp4",
+        "kind": "video",
+        "width": 1920,
+        "height": 1080,
+        "duration": 18.0,
+        "title": "Early Studio Works",
+        "caption": "Early Studio Works",
+        "caption_by": "Oil studies, 1433-1438",
+        "credit": {"source": "animation", "title": "Early Studio Works", "by": "Oil studies, 1433-1438"},
+    }
+    picks["assets"]["fallback_img"] = {
+        "file": "media/fallback.jpg",
+        "kind": "image",
+        "width": 1200,
+        "height": 900,
+        "caption": "Archive Photograph",
+        "caption_by": "Paris, 1900",
+    }
+
+    # Ready animation -> FOOT-01, NO X-ANN-02 caption overlay, still recognized as borrowed variety
+    ready = json.loads(json.dumps(visual))
+    ready["animations"][0].update(status="ready", picture="anim_vid")
+    board, notes = compose(ready, timing, picks, {"id": "gae"})
+    foot_shots = [s for s in board["shots"] if s["technique"] == "FOOT-01"]
+    assert len(foot_shots) == 1
+    assert not any(o["technique"] == "X-ANN-02" for o in foot_shots[0]["overlays"])
+    assert is_borrowed_shot(foot_shots[0], picks["main_asset"]) is True
+    assert any("animation carries its own title" in n.get("what", "") for n in notes)
+
+    # Also verify asset credit alone suppresses X-ANN-02 even if anim_keys doesn't list it
+    no_anim_list = json.loads(json.dumps(ready))
+    no_anim_list["animations"] = []
+    no_anim_list["moments"][1]["show"] = {"picture": "anim_vid"}
+    no_anim_list["moments"][2]["show"] = {"picture": "anim_vid"}
+    board_credit, _ = compose(no_anim_list, timing, picks, {"id": "gae"})
+    foot_credit = [s for s in board_credit["shots"] if s["technique"] == "FOOT-01"]
+    assert len(foot_credit) == 1
+    assert not any(o["technique"] == "X-ANN-02" for o in foot_credit[0]["overlays"])
+
+    # Failed animation falling back to a real borrowed picture -> fallback MUST keep its caption overlay
+    failed = json.loads(json.dumps(visual))
+    failed["animations"][0].update(status="none", picture=None)
+    failed["moments"][1]["show"] = {"animation": "anim1", "else": {"picture": "fallback_img"}}
+    failed["moments"][2]["show"] = {"animation": "anim1", "else": {"picture": "fallback_img"}}
+    board_fb, _ = compose(failed, timing, picks, {"id": "gae"})
+    fb_shot = next(s for s in board_fb["shots"] if s["technique"] == "X-LAY-01")
+    assert any(o["technique"] == "X-ANN-02" for o in fb_shot["overlays"])
+

@@ -390,86 +390,78 @@ def _write_frames(out_path: Path, duration_s: float, frame_fn: Callable[[float, 
 # ---------------------------------------------------------------------------------------------
 # Style 1: archival_print (100% English antique newspaper / broadside with crimson ink sweep)
 # ---------------------------------------------------------------------------------------------
-def _render_archival_print(spec: dict, duration_s: float, out_path: Path) -> Path:
+def _build_archival_print_sheet(
+    spec: dict,
+) -> tuple[np.ndarray, list[tuple[tuple[int, int, int, int], float, float, float]], tuple[int, int, int, int] | None]:
+    """Build the 2200x1400 parchment broadside sheet without ever rendering `spec['scene']`."""
     PW, PH = 2200, 1400
     img = Image.fromarray(_make_paper(PW, PH, seed=11, grain_std=3.0)).convert("RGBA")
     d = ImageDraw.Draw(img)
 
     title = _clean_text(spec.get("title"), "Historical Record")
-    subtitle = _clean_text(spec.get("subtitle"), "Archival Account")
-    scene = _clean_text(spec.get("scene"), "")
-    raw_lines = [_clean_text(x) for x in (spec.get("lines") or []) if _clean_text(x)]
-    if not raw_lines:
-        raw_lines = [scene] if scene else [f"{title}.", f"Recorded in {subtitle}."]
-    raw_lines = raw_lines[:3]
+    subtitle = _clean_text(spec.get("subtitle"), "")
+    raw_lines = [_clean_text(x) for x in (spec.get("lines") or []) if _clean_text(x)][:3]
     highlight_phrase = _clean_text(spec.get("highlight"), "")
 
     # Fonts (EB Garamond only)
     f_mast = _font("med", 82 if len(title) <= 26 else 64 if len(title) <= 38 else 52)
     f_sub = _font("reg", 29)
-    f_head = _font("med", 48)
     f_deck = _font("ital", 34)
-    f_body = _font("reg", 30)
     f_label = _font("med", 24)
-    f_small = _font("ital", 25)
 
     # Outer antique double border
     m = 72
     d.rectangle([m, m, PW - m, PH - m], outline=(*INK, 195), width=3)
     d.rectangle([m + 10, m + 10, PW - m - 10, PH - m - 10], outline=(*INK, 115), width=1)
 
-    # Masthead (100% English!)
+    # Masthead (title)
     mast_text = title.upper()
     track = 9 if len(mast_text) <= 24 else 5 if len(mast_text) <= 36 else 2
     _centered_tracked(d, mast_text, f_mast, PW / 2.0, 108, (*INK, 242), track=track)
 
     d.line([(m + 42, 224), (PW - m - 42, 224)], fill=(*INK, 215), width=3)
     d.line([(m + 42, 232), (PW - m - 42, 232)], fill=(*INK, 120), width=1)
-    d.text((m + 54, 244), subtitle.upper(), font=f_sub, fill=(*INK_LIGHT, 235))
-    right_lbl = "ARCHIVE EDITION"
-    rw = d.textlength(right_lbl, font=f_sub)
-    d.text((PW - m - 54 - rw, 244), right_lbl, font=f_sub, fill=(*INK_LIGHT, 235))
-    d.line([(m + 42, 292), (PW - m - 42, 292)], fill=(*INK, 200), width=2)
+    if subtitle:
+        _centered_tracked(d, subtitle.upper(), f_sub, PW / 2.0, 246, (*INK_LIGHT, 235), track=3)
+        d.line([(m + 42, 294), (PW - m - 42, 294)], fill=(*INK, 200), width=2)
+        col_top = 344
+    else:
+        col_top = 292
+    col_bot = PH - m - 48
 
-    # Two-column balanced editorial broadside + right summary panel
-    col_top = 336
-    col_bot = PH - m - 44
-    left_x, left_w = m + 56, 1180
-    right_x, right_w = left_x + left_w + 74, PW - (m + 56) - (left_x + left_w + 74)
-    d.line([(left_x + left_w + 37, col_top), (left_x + left_w + 37, col_bot)], fill=(*INK, 115), width=1)
+    box_rect: tuple[int, int, int, int] | None = None
+    if highlight_phrase:
+        # Two-column balanced broadside: crisp body lines + restrained KEY EXCERPT callout
+        left_x, left_w = m + 56, 1210
+        right_x = left_x + left_w + 76
+        right_w = PW - (m + 56) - right_x
+        d.line([(left_x + left_w + 38, col_top), (left_x + left_w + 38, col_bot)], fill=(*INK, 115), width=1)
+        f_body = _font("reg", 34)
+        line_step = 56
+        para_gap = 36
+    else:
+        # Single clean centered broadside column spanning nicely across the parchment page
+        left_w = 1480
+        left_x = (PW - left_w) // 2
+        right_x, right_w = 0, 0
+        f_body = _font("reg", 36)
+        line_step = 58
+        para_gap = 40
 
-    # Headline & deck across left column
-    head_lines = _wrap_text(d, title, f_head, left_w - 20)[:2]
-    y = col_top + 12
-    headline_boxes: list[tuple[int, int, int, int]] = []
-    for hl in head_lines:
-        tw = d.textlength(hl, font=f_head)
-        d.text((left_x, y), hl, font=f_head, fill=(*INK, 245))
-        headline_boxes.append((int(left_x - 6), int(y - 2), int(left_x + tw + 10), int(y + 60)))
-        y += 64
-
-    deck_lines = _wrap_text(d, subtitle, f_deck, left_w - 20)[:2]
-    y += 6
-    for dl in deck_lines:
-        d.text((left_x, y), dl, font=f_deck, fill=(*INK_MID, 225))
-        y += 46
-    y += 12
-    d.line([(left_x, y), (left_x + left_w, y)], fill=(*INK, 145), width=2)
-    y += 38
-
-    # Main English body lines (record highlight target boxes accurately)
+    # Main historical text lines (record highlight target boxes accurately)
+    y = col_top + 24
     line_boxes: list[tuple[int, int, int, int]] = []
     highlight_boxes: list[tuple[int, int, int, int]] = []
     hp_low = highlight_phrase.casefold() if highlight_phrase else ""
 
-    for idx, sentence in enumerate(raw_lines):
+    for sentence in raw_lines:
         wrapped = _wrap_text(d, sentence, f_body, left_w - 16)
         for wl in wrapped:
-            if y > col_bot - 60:
+            if y > col_bot - 64:
                 break
             tw = d.textlength(wl, font=f_body)
             d.text((left_x, y), wl, font=f_body, fill=(*INK, 232))
-            box = (int(left_x - 6), int(y - 3), int(left_x + tw + 8), int(y + 40))
+            box = (int(left_x - 6), int(y - 3), int(left_x + tw + 8), int(y + int(line_step * 0.78)))
             line_boxes.append(box)
             if hp_low:
                 wl_low = wl.casefold()
@@ -477,50 +469,37 @@ def _render_archival_print(spec: dict, duration_s: float, out_path: Path) -> Pat
                 if pos >= 0:
                     px0 = left_x + d.textlength(wl[:pos], font=f_body)
                     px1 = left_x + d.textlength(wl[:pos + len(highlight_phrase)], font=f_body)
-                    highlight_boxes.append((int(px0 - 5), int(y - 3), int(px1 + 7), int(y + 40)))
-            y += 48
-        y += 30
+                    highlight_boxes.append((int(px0 - 5), int(y - 3), int(px1 + 7), int(y + int(line_step * 0.78))))
+            y += line_step
+        y += para_gap
 
-    # Right column: Historical Dispatch context + crimson framed summary callout
-    ry = col_top + 16
-    d.text((right_x, ry), "HISTORICAL RECORD", font=f_label, fill=(*CRIMSON, 235))
-    ry += 40
-    d.line([(right_x, ry), (right_x + 210, ry)], fill=(*CRIMSON, 190), width=2)
-    ry += 28
-    note_text = scene if scene and scene != raw_lines[0] else subtitle
-    for nl in _wrap_text(d, note_text, f_small, right_w - 16)[:6]:
-        d.text((right_x, ry), nl, font=f_small, fill=(*INK_MID, 225))
-        ry += 38
+    # Right column: ONLY the restrained KEY EXCERPT crimson-ruled callout quote when highlight is non-empty
+    if highlight_phrase:
+        call_lines = _wrap_text(d, highlight_phrase, f_deck, right_w - 60)[:5]
+        box_h = 112 + len(call_lines) * 46
+        box_y0 = col_top + max(24, (col_bot - col_top - box_h) // 2 - 40)
+        box_y1 = min(col_bot - 24, box_y0 + box_h)
+        box_rect = (int(right_x), int(box_y0), int(right_x + right_w - 8), int(box_y1))
+        d.line([(right_x + 26, box_y0 + 54), (right_x + 176, box_y0 + 54)], fill=(*CRIMSON, 185), width=2)
+        d.text((right_x + 26, box_y0 + 22), "KEY EXCERPT", font=f_label, fill=(*CRIMSON, 230))
+        cy_txt = box_y0 + 74
+        for cl in call_lines:
+            if cy_txt > box_y1 - 32:
+                break
+            d.text((right_x + 26, cy_txt), cl, font=f_deck, fill=(*INK, 240))
+            cy_txt += 46
 
-    # Callout box in lower-right column
-    call_text = highlight_phrase or raw_lines[0]
-    call_lines = _wrap_text(d, call_text, f_deck, right_w - 58)[:4]
-    box_y0 = max(ry + 36, col_top + 230)
-    box_h = 110 + len(call_lines) * 46
-    box_y1 = min(col_bot - 16, box_y0 + box_h)
-    box_rect = (int(right_x), int(box_y0), int(right_x + right_w - 8), int(box_y1))
-    d.text((right_x + 26, box_y0 + 24), "KEY EXCERPT", font=f_label, fill=(*CRIMSON, 230))
-    cy_txt = box_y0 + 70
-    for cl in call_lines:
-        if cy_txt > box_y1 - 36:
-            break
-        d.text((right_x + 26, cy_txt), cl, font=f_deck, fill=(*INK, 240))
-        cy_txt += 44
-
-    # Delicate rule at footer
-    d.line([(left_x, col_bot - 18), (left_x + left_w, col_bot - 18)], fill=(*INK, 90), width=1)
-    d.text((left_x, col_bot - 10), "Primary Historical Text", font=_font("ital", 20), fill=(*INK_LIGHT, 200))
+    # Delicate footer rule
+    d.line([(m + 42, col_bot), (PW - m - 42, col_bot)], fill=(*INK, 95), width=1)
 
     sheet_np = np.asarray(img.convert("RGB"), dtype=np.float32)
 
     # Targets to sweep with crimson ink highlighter
     sweep_targets: list[tuple[tuple[int, int, int, int], float, float, float]] = []
-    if headline_boxes:
-        sweep_targets.append((headline_boxes[0], 0.14, 0.28, 0.14))
     if highlight_boxes:
         for i, hb in enumerate(highlight_boxes[:3]):
-            a = 0.32 + i * 0.14
-            sweep_targets.append((hb, a, min(0.84, a + 0.16), 0.24))
+            a = 0.28 + i * 0.14
+            sweep_targets.append((hb, a, min(0.84, a + 0.18), 0.24))
     elif line_boxes:
         picks = [line_boxes[0]]
         if len(line_boxes) >= 3:
@@ -528,8 +507,15 @@ def _render_archival_print(spec: dict, duration_s: float, out_path: Path) -> Pat
         if len(line_boxes) >= 5:
             picks.append(line_boxes[-1])
         for i, lb in enumerate(picks):
-            a = 0.32 + i * 0.16
+            a = 0.28 + i * 0.16
             sweep_targets.append((lb, a, min(0.84, a + 0.16), 0.22))
+
+    return sheet_np, sweep_targets, box_rect
+
+
+def _render_archival_print(spec: dict, duration_s: float, out_path: Path) -> Path:
+    PW, PH = 2200, 1400
+    sheet_np, sweep_targets, box_rect = _build_archival_print_sheet(spec)
 
     # Precompute dark museum desk backdrop + vignette
     desk = np.full((H, W, 3), (38, 32, 27), dtype=np.float32)
@@ -554,7 +540,7 @@ def _render_archival_print(spec: dict, duration_s: float, out_path: Path) -> Pat
 
         # Animated crimson ink border tracing around the key excerpt callout box
         p_box = _ss01(u, 0.62, 0.86)
-        if p_box > 0.0:
+        if box_rect is not None and p_box > 0.0:
             bx0, by0, bx1, by1 = box_rect
             page_u8 = np.clip(page, 0, 255).astype(np.uint8)
             segs = [((bx0, by0), (bx1, by0)), ((bx1, by0), (bx1, by1)), ((bx1, by1), (bx0, by1)), ((bx0, by1), (bx0, by0))]
@@ -1221,7 +1207,6 @@ def _render_sketchbook_folio(
 
     title = _clean_folio_text(spec.get("title"))
     subtitle = _clean_folio_text(spec.get("subtitle"))
-    scene = _clean_folio_text(spec.get("scene"))
     extra_lines = [_clean_folio_text(x) for x in (spec.get("lines") or []) if _clean_folio_text(x)]
 
     spreads: list[tuple[np.ndarray, np.ndarray]] = []
@@ -1244,7 +1229,7 @@ def _render_sketchbook_folio(
     if n_spreads == 3:
         src2 = srcs[2 % len(srcs)]
         l2 = _make_book_page(PW, PH, seed=105, side="left")
-        _draw_minimal_text_page(l2, subtitle or title, "", extra_lines[1] if len(extra_lines) > 1 else scene)
+        _draw_minimal_text_page(l2, subtitle or title, "", extra_lines[1] if len(extra_lines) > 1 else "")
         r2 = _make_book_page(PW, PH, seed=106, side="right")
         _mount_minimal_artwork_page(r2, src2[0], src2[1], as_sketch=False, seed=106)
         spreads.append((np.asarray(l2, np.float32), np.asarray(r2, np.float32)))

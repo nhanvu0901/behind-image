@@ -400,7 +400,8 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
                 credit = {
                     'title': cap_title,
                     'author': 'Behind the Image Studio',
-                    'source': 'generated_animation',
+                    'source': 'animation',
+                    'by': cap_value['by'] if isinstance(cap_value, dict) else '',
                     'style': anim.get('style'),
                     'flag': None,
                 }

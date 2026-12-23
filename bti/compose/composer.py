@@ -547,6 +547,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
     words = timing["words"]
     wanted = {w["id"]: w for w in visual.get("wanted", [])}
     animations = {a["id"]: a for a in visual.get("animations", [])}
+    anim_keys = {a["picture"] for a in animations.values() if a.get("picture")}
     cast = {c["id"]: c for c in visual.get("cast", [])}
     captions = visual.get("captions") or {}
     original_shows = {m["id"]: m["show"] for m in visual["moments"]}
@@ -2282,7 +2283,20 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if round(end - at, 6) > 0:
                     overlay(teaser.TEASER_TECHNIQUE, {"at": region_name, "box": box}, at, end - at)
 
+        all_shot_members = list(members(moment))
         borrowed_shot = key != main and tid in ("X-LAY-01", "FOOT-01")
+        asset_credit = asset.get("credit") if isinstance(asset, dict) else None
+        is_animation_shot = borrowed_shot and (
+            key in anim_keys
+            or (isinstance(asset_credit, dict) and asset_credit.get("source") in ("animation", "generated_animation"))
+            or (isinstance(asset, dict) and asset.get("origin") == "animation")
+            or any(
+                isinstance(orig := original_shows.get(item["id"]), dict)
+                and "animation" in orig
+                and animations.get(orig["animation"], {}).get("picture") == key
+                for item in all_shot_members
+            )
+        )
         placed_cards = []
         for cont_params, cont_at, cont_dur, subject, minimum_end in pending_intro_continuations.pop(i, []):
             if not borrowed_shot and overlay("X-ANN-01", cont_params, cont_at, cont_dur, allow_short=True):
@@ -2290,7 +2304,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
 
         intro_cards = []
         raw_labels = []
-        all_shot_members = list(members(moment))
         first_word = min(item["w0"] for item in all_shot_members)
         main_view = key == main and tid not in (*OFF_PAINTING_TECHNIQUES, *EXPLAINER_TECHNIQUES.values())
         for item in all_shot_members:
@@ -2303,9 +2316,13 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     continue
                 if "intro" in intent:
                     if borrowed_shot:
-                        caption_introduced.add(intent["intro"])
-                        notes.append({"moment": item["id"], "rule": "C4",
-                                      "what": f"intro {intent['intro']} not drawn: the picture's caption names it"})
+                        if is_animation_shot:
+                            notes.append({"moment": item["id"], "rule": "C4",
+                                          "what": f"intro {intent['intro']} not drawn on animation shot"})
+                        else:
+                            caption_introduced.add(intent["intro"])
+                            notes.append({"moment": item["id"], "rule": "C4",
+                                          "what": f"intro {intent['intro']} not drawn: the picture's caption names it"})
                         continue
                     if intent["intro"] in caption_introduced and tid != "LAY-01":
                         continue
@@ -3072,7 +3089,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             if len(step) > 1 and fu > sent_end + 1e-6:
                 notes.append({"moment": step[-1]["moment_id"], "rule": "C6", "what": "list pointer group held past sentence to %.2fs so the last ring holds %.1fs" % (fu, POINTER_SHOWN_MIN_S)})
             cursor = max(cursor, fu)
-        if borrowed_shot:
+        if borrowed_shot and not is_animation_shot:
             strips = []
             title, by = picture_caption(key, caption_records, captions)
             record = caption_records.get(key, {})
@@ -3102,6 +3119,9 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
             if tid == "X-LAY-01":
                 _fit_picture_above_strips(params, asset, strips, bundle, part_box)
+        elif borrowed_shot and is_animation_shot:
+            notes.append({"moment": moment["id"], "rule": "C5",
+                          "what": "animation carries its own title; caption overlay omitted"})
         # Composed strips are painted last, above any dimming overlay.
         shot["overlays"].sort(key=lambda o: o["technique"] in ("X-ANN-01", "X-ANN-02"))
         if view_trace is not None:
