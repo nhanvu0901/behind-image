@@ -2151,6 +2151,7 @@ class BrandRakingSweep(_IdBase):
             return f
 
         floor = float(p["floor"])
+        wake = float(p["wake"])
         warm = float(p["warm"])
         angle_deg = float(p["angle_deg"])
         feather = float(p["feather"])
@@ -2162,99 +2163,130 @@ class BrandRakingSweep(_IdBase):
         xs = (np.arange(gw, dtype=np.float32) + 0.5) * qres
         ys = (np.arange(gh, dtype=np.float32) + 0.5) * qres
 
-        p_dim = ss01(u, 0.0, 0.08)
-        p_open = ss01(u, 0.78, 0.14)
-        amb_lvl = min(max(floor + 0.50, 0.56), 0.68)
-        peak_lvl = min(max(amb_lvl + 0.20, 0.78), 0.88)
-        matte_target = min(max(floor, 0.08), 0.16)
-        matte_gain = 1.0 - (1.0 - matte_target) * p_dim * (1.0 - p_open)
+        # Act 1 (u: 0.00 -> 0.32): classic dramatic dark-to-lit raking-light sweep (no plaque yet).
+        # Act 2 (u: 0.31 -> 0.94): canvas settles into a warm lit gallery glow behind the ornate plaque,
+        #                          then opens smoothly to 1.0 full unoccluded painting by u >= 0.999.
+        p_settle = ss01(u, 0.28, 0.14)
+        p_open = ss01(u, 0.83, 0.13)
+        amb_lvl = min(max(wake + 0.34, 0.58), 0.70)
+        peak_lvl = min(max(amb_lvl + 0.18, 0.78), 0.90)
+        matte_gain = floor + (1.0 - floor) * p_open
 
         if self.variant == "A":
-            q_band = _ss_sine(ramp01(u, 0.05, 0.40))
+            q_band = _ss_sine(ramp01(u, 0.02, 0.30))
             s = self.band.s_grid(q_band, xs, ys)
             b_band = self.band.profile(s)
             r_band = vfx.smoothstep(-s / self.band.half)
-            p_rest = ss01(u, 0.34, 0.16)
+            p_rest = ss01(u, 0.28, 0.16)
             pool_x, pool_y = _brand_region_radii(srx, sry, p["spot_scale"], 0.55) if self.whole_painting else (srx * 1.15, sry * 1.25)
             pool = _tilted_pool(xs, ys, rx_s, ry_s, pool_x, pool_y, 0.0 if self.whole_painting else angle_deg, 0.55)
             beam = np.maximum(b_band, p_rest * pool)
-            lit = amb_lvl + (peak_lvl - amb_lvl) * beam
-            gain_q = (1.0 + (lit - 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
-            warm_q = (warm * 0.55 * (0.28 + 0.72 * beam) * p_dim * (1.0 - p_open)).astype(np.float32)
-            rel_q = (np.clip(0.32 + 0.68 * np.maximum(r_band * 0.5, beam), 0.0, 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
+            bg_sweep = floor + (wake - floor) * r_band
+            gain_sweep = bg_sweep + (1.0 - bg_sweep) * beam
+            gain_hold = amb_lvl + (peak_lvl - amb_lvl) * beam
+            gain_q = gain_sweep + (gain_hold - gain_sweep) * p_settle
+            gain_q = (gain_q + (1.0 - gain_q) * p_open).astype(np.float32)
+            warm_sweep = warm * beam
+            warm_hold = warm * 0.55 * (0.28 + 0.72 * beam)
+            warm_q = ((warm_sweep + (warm_hold - warm_sweep) * p_settle) * (1.0 - p_open)).astype(np.float32)
+            rel_sweep = np.clip(0.32 * r_band + 0.95 * beam, 0.0, 1.0)
+            rel_hold = np.clip(0.32 + 0.68 * beam, 0.0, 1.0)
+            rel_q = ((rel_sweep + (rel_hold - rel_sweep) * p_settle) * (1.0 - p_open)).astype(np.float32)
             az_rad = math.radians(angle_deg) + (math.pi if self.band.sign < 0 else 0.0)
             el_deg = 14.0 + 76.0 * p_open
         elif self.variant == "B":
             vx0, vy0, vx1, vy1 = self._paint_rect_visible(view)
             vw, vh = vx1 - vx0, vy1 - vy0
-            x_left, x_right = vx0 + 0.05 * vw, vx1 - 0.05 * vw
+            x_left, x_right = vx0 + 0.02 * vw, vx1 - 0.02 * vw
             x_start, x_mid = (x_right, x_left) if self.band.sign < 0 else (x_left, x_right)
-            by1 = vy0 + 0.42 * vh
+            by1 = vy0 + 0.44 * vh
             beam_feather = max(feather, 0.52)
-            brx1, bry1 = max(0.24 * W, 0.38 * vw), max(0.32 * H, 0.44 * vh)
-            rest_rx, rest_ry = _brand_region_radii(srx, sry, p["spot_scale"], beam_feather) if self.whole_painting else (srx * 1.35, sry * 1.45)
+            brx1, bry1 = min(0.18 * W, 0.38 * vw), min(0.26 * H, 0.44 * vh)
+            rest_rx, rest_ry = _brand_region_radii(srx, sry, p["spot_scale"], beam_feather) if self.whole_painting else (srx * 1.25, sry * 1.35)
             az0 = math.radians(angle_deg) + (math.pi if self.band.sign < 0 else 0.0)
-            p1 = _ss_sine(ramp01(u, 0.04, 0.29))
-            p2 = ss01(u, 0.33, 0.20)
-            if u < 0.33:
+            p1 = _ss_sine(ramp01(u, 0.02, 0.30))
+            p2 = ss01(u, 0.32, 0.20)
+            p_beam_in = ss01(u, 0.01, 0.05)
+            q_reveal = _ss_sine(ramp01(u, 0.02, 0.30))
+            wake_q = self.band.reveal(self.band.s_grid(q_reveal, xs, ys))
+            if u < 0.32:
                 bx, by = x_start + (x_mid - x_start) * p1, by1
                 brx, bry = brx1, bry1
                 az_rad = az0
             else:
+                arc = min(0.05 * H, 0.08 * vh) * math.sin(math.pi * p2)
                 bx = min(max(x_mid + (rx_s - x_mid) * p2, vx0), vx1)
-                by = min(max(by1 + (ry_s - by1) * p2, vy0), vy1)
+                by = min(max(by1 + (ry_s - by1) * p2 + arc, vy0), vy1)
                 brx, bry = brx1 + (rest_rx - brx1) * p2, bry1 + (rest_ry - bry1) * p2
                 az_rad = az0 * (1.0 - p2) + math.atan2(ry_s - by1, rx_s - x_mid) * p2
             beam_angle = angle_deg * (1.0 - p2) if self.whole_painting else angle_deg
-            beam_q = _tilted_pool(xs, ys, bx, by, brx, bry, beam_angle, beam_feather)
-            lit = amb_lvl + (peak_lvl - amb_lvl) * beam_q
-            gain_q = (1.0 + (lit - 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
-            warm_q = (warm * 0.55 * (0.28 + 0.72 * beam_q) * p_dim * (1.0 - p_open)).astype(np.float32)
-            rel_q = (np.clip(0.32 + 0.68 * beam_q, 0.0, 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
+            beam_q = _tilted_pool(xs, ys, bx, by, brx, bry, beam_angle, beam_feather) * p_beam_in
+            bg_sweep = floor + (wake - floor) * wake_q * 0.85
+            gain_sweep = bg_sweep + (1.0 - bg_sweep) * beam_q
+            gain_hold = amb_lvl + (peak_lvl - amb_lvl) * beam_q
+            gain_q = gain_sweep + (gain_hold - gain_sweep) * p_settle
+            gain_q = (gain_q + (1.0 - gain_q) * p_open).astype(np.float32)
+            warm_sweep = warm * beam_q
+            warm_hold = warm * 0.55 * (0.28 + 0.72 * beam_q)
+            warm_q = ((warm_sweep + (warm_hold - warm_sweep) * p_settle) * (1.0 - p_open)).astype(np.float32)
+            rel_sweep = np.clip(0.18 * wake_q + 0.92 * beam_q, 0.0, 1.0)
+            rel_hold = np.clip(0.32 + 0.68 * beam_q, 0.0, 1.0)
+            rel_q = ((rel_sweep + (rel_hold - rel_sweep) * p_settle) * (1.0 - p_open)).astype(np.float32)
             el_deg = 14.0 + 76.0 * p_open
         else:
-            p_mid = _ss_sine(ramp01(u, 0.06, 0.30))
-            p_hold = ramp01(u, 0.36, 0.42)
-            p_rest = ss01(u, 0.30, 0.22)
+            p_mid = _ss_sine(ramp01(u, 0.02, 0.30))
+            p_hold = ramp01(u, 0.32, 0.50)
+            p_rest = ss01(u, 0.28, 0.20)
             el_deg = 10.0 + 11.0 * p_mid + 8.0 * p_hold + 61.0 * p_open
             el_rad = math.radians(min(el_deg, 90.0))
             nx = (xs[None, :] / W - 0.5) * 0.55 + (ys[:, None] / H - 0.5) * 0.25
-            falloff = np.clip(1.0 - nx * (0.30 * math.cos(el_rad)), 0.80, 1.18)
+            falloff = np.clip(1.0 - nx * (0.34 * math.cos(el_rad)), 0.74, 1.22)
             pool_x, pool_y = _brand_region_radii(srx, sry, p["spot_scale"], 0.58) if self.whole_painting else (srx * 1.25, sry * 1.35)
             pool = _tilted_pool(xs, ys, rx_s, ry_s, pool_x, pool_y, 0.0 if self.whole_painting else angle_deg, 0.58)
-            lit = np.clip(amb_lvl * falloff, 0.0, 1.0)
-            lit = lit + (peak_lvl - lit) * (p_rest * pool * 0.90)
-            gain_q = (1.0 + (lit - 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
-            warm_q = (warm * 0.55 * (0.30 + 0.70 * p_rest * pool) * p_dim * (1.0 - p_open)).astype(np.float32)
-            rel_q = ((0.65 + 0.35 * p_rest * pool) * p_dim * (1.0 - p_open)).astype(np.float32)
+            base_lvl = max(floor, 0.11) + 0.12 * p_mid + 0.05 * p_hold
+            gain_sweep = np.clip(base_lvl * falloff, 0.0, 1.0)
+            gain_sweep = gain_sweep + (1.0 - gain_sweep) * (p_rest * pool * 0.96)
+            gain_hold = np.clip(amb_lvl * falloff, 0.0, 1.0)
+            gain_hold = gain_hold + (peak_lvl - gain_hold) * (p_rest * pool * 0.90)
+            gain_q = gain_sweep + (gain_hold - gain_sweep) * p_settle
+            gain_q = (gain_q + (1.0 - gain_q) * p_open).astype(np.float32)
+            warm_sweep = warm * (0.28 + 0.72 * p_rest * pool)
+            warm_hold = warm * 0.55 * (0.30 + 0.70 * p_rest * pool)
+            warm_q = ((warm_sweep + (warm_hold - warm_sweep) * p_settle) * (1.0 - p_open)).astype(np.float32)
+            rel_sweep = 0.70 + 0.30 * p_rest * pool
+            rel_hold = 0.65 + 0.35 * p_rest * pool
+            rel_q = ((rel_sweep + (rel_hold - rel_sweep) * p_settle) * (1.0 - p_open)).astype(np.float32)
             az_rad = math.radians(angle_deg - 18.0)
 
         f = self._apply_surface(f, view, gain_q, warm_q, rel_q, az_rad, math.radians(min(el_deg, 90.0)), matte_gain=matte_gain)
 
-        # Phase 1 (0.04 -> 0.24): ornate frame trace + warm golden flame-glow halo
-        p_trace = _ss_sine(ramp01(u, 0.04, 0.20))
-        flame_in = ss01(u, 0.04, 0.05)
-        flame_out = 1.0 - ss01(u, 0.21, 0.11)
+        # Phase 1 (0.31 -> 0.45): golden candlelight/flame-glow traces ornate frame & 4 acanthus corner flourishes (transparent center)
+        p_trace = _ss_sine(ramp01(u, 0.31, 0.14))
+        flame_in = ss01(u, 0.31, 0.03)
+        flame_out = 1.0 - ss01(u, 0.42, 0.08)
         flame_env = flame_in * flame_out * 1.05
 
-        # Phase 2 (0.17 -> 0.34): full archival cotton-rag card unfurls inside the frame
-        p_unfurl = ss01(u, 0.17, 0.17)
+        # Phase 2 (0.41 -> 0.53): feathered cotton-rag archival paper & drop shadow unfurl smoothly left-to-right
+        p_unfurl = ss01(u, 0.41, 0.12)
 
-        # Phase 3 (0.25 -> 0.47): staggered crisp typography & center-outward divider expansion
-        a_brand = ss01(u, 0.25, 0.11)
-        a_rule = ss01(u, 0.29, 0.10)
-        a_title = ss01(u, 0.32, 0.11)
-        a_sub = ss01(u, 0.37, 0.10)
+        # Phase 3 (0.47 -> 0.62): staggered crisp black typography & center-outward diamond divider
+        a_brand = ss01(u, 0.47, 0.08)
+        a_rule = ss01(u, 0.50, 0.07)
+        a_title = ss01(u, 0.52, 0.07)
+        a_sub = ss01(u, 0.55, 0.07)
 
-        # Phase 4 (0.47 -> 0.78): calm majestic hold with whisper-subtle warm shimmer
-        shimmer_u = ramp01(u, 0.47, 0.31)
-        shimmer_env = math.sin(math.pi * shimmer_u) if (0.47 < u < 0.78) else 0.0
+        if max(p_trace, p_unfurl, a_brand, a_rule, a_title, a_sub) <= 0.001:
+            return f
+
+        # Phase 4 (0.62 -> 0.83): calm majestic hold (~1.9s @ 9.1s) with whisper-subtle warm shimmer
+        shimmer_u = ramp01(u, 0.62, 0.21)
+        shimmer_env = math.sin(math.pi * shimmer_u) if (0.62 < u < 0.83) else 0.0
         shimmer_pos = -0.25 + 1.50 * shimmer_u
 
-        # Phase 5 (0.78 -> 0.92): graceful fade-out back to unoccluded painting
-        fade_out = 1.0 - ss01(u, 0.78, 0.14)
+        # Phase 5 (0.83 -> 0.94): graceful fade-out back to unoccluded painting (u >= 0.999 == f)
+        fade_out = 1.0 - ss01(u, 0.83, 0.11)
 
-        dy = int(round((1.0 - ss01(u, 0.04, 0.30)) * settle_px))
+        dy = int(round((1.0 - ss01(u, 0.31, 0.22)) * settle_px))
         dy_brand = int(round((1.0 - a_brand) * 6.0 * scale))
         dy_title = int(round((1.0 - a_title) * 8.0 * scale))
         dy_sub = int(round((1.0 - a_sub) * 6.0 * scale))

@@ -204,8 +204,8 @@ class TestTitleCardStress:
                 "face_regions": [],
             }
             p = make_lab(tmp_path, [shot(1, 0.0, "ID-BRAND-04", params)], image=img, name=f"long_{len(sub)}", end=9.1)
-            brand = renderer(p, 4.5)
-            frame = p.frame_at(4.5, W)
+            brand = renderer(p, 6.5)
+            frame = p.frame_at(6.5, W)
             _assert_valid_rgb_frame(frame)
             px0, py0, px1, py1 = brand.plate_rect
             assert 0 <= px0 < px1 <= W
@@ -243,8 +243,8 @@ class TestTitleCardStress:
         params = {"variant": "B", "text": "BEHIND THE IMAGE", "title": title, "subtitle": subtitle}
         tag = f"t{len(title)}_s{len(subtitle)}"
         p = make_lab(tmp_path, [shot(1, 0.0, "ID-BRAND-04", params)], image=img, name=tag, end=9.1)
-        brand = renderer(p, 4.5)
-        frame = p.frame_at(4.5, W)
+        brand = renderer(p, 6.5)
+        frame = p.frame_at(6.5, W)
         _assert_valid_rgb_frame(frame)
         px0, py0, px1, py1 = brand.plate_rect
         assert 0 < px0 < px1 < W and 0 < py0 < py1 < H
@@ -269,8 +269,8 @@ class TestTitleCardStress:
                {"at": {"rel": 1.0}, "cx": w_im / 2.0, "cy": h_im / 2.0, "zoom": z_fit * 1.02, "ease": "linear"}]
         params = {"variant": "B", "text": "BEHIND THE IMAGE", "title": "Contrast Study", "subtitle": "Émilie Flöge · 1902"}
         p = make_lab(tmp_path, [shot(1, 0.0, "ID-BRAND-04", params, camera=cam)], image=img_arr, name=label, end=9.1)
-        brand = renderer(p, 4.5)
-        frame = p.frame_at(4.5, W)
+        brand = renderer(p, 6.5)
+        frame = p.frame_at(6.5, W)
         _assert_valid_rgb_frame(frame)
         px0, py0, px1, py1 = brand.plate_rect
         # Contrast inside plate: dark ink <= 35 vs light #F3EBD9 background >= 200
@@ -290,7 +290,7 @@ class TestTitleCardStress:
         params = {"variant": variant, "text": "BEHIND THE IMAGE", "title": "The Night Watch", "subtitle": "Rembrandt · 1642"}
         p_id = make_lab(tmp_path, [shot(1, 0.0, "ID-BRAND-04", params, camera=cam)], image=img, name=f"id_{variant}", end=9.1)
         p_cam = make_lab(tmp_path, [shot(1, 0.0, "CAM-01", camera=cam)], image=img, name=f"cam_{variant}", end=9.1)
-        for t in (0.0, 4.5, 9.095):
+        for t in (0.0, 6.5, 9.095):
             fr = p_id.frame_at(t, 640)
             _assert_valid_rgb_frame(fr, w=640, h=360)
         # u >= 0.999 MUST equal CAM-01 exactly

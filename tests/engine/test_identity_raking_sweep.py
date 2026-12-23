@@ -77,8 +77,8 @@ def test_channel_title_and_subtitle_move_independently_of_the_channel_name(tmp_p
     doc = p.storyboard()
     doc["shots"][0]["params"]["face_regions"] = ["FACE"]
     p.use_draft(doc)
-    brand = renderer(p, 5.0)
-    frame = p.frame_at(5.0, W)
+    brand = renderer(p, 6.5)
+    frame = p.frame_at(6.5, W)
     px0, py0, px1, py1 = brand.plate_rect
     assert 0.56 * W <= px1 - px0 <= 0.88 * W
     assert 0.34 * H <= py1 - py0 <= 0.60 * H
@@ -209,7 +209,7 @@ def test_texts_clear_of_rest_region_across_painting_shapes(tmp_path, shape_tag, 
     assert 0.34 * H <= py1 - py0 <= 0.60 * H, shape_tag
     assert rend.name_y_pct < rend.title_y_pct < rend.sub_y_pct, shape_tag
     assert rend.unfitted_text == [], shape_tag
-    rest = p.frame_at(5.0, 640)
+    rest = p.frame_at(6.5, 640)
     assert rest.shape == (360, 640, 3)
     # Channel name (`RAKING LIGHT`) must show deep black ink on light archival paper inside the plate.
     ny = int(round(rend.name_y_pct / 100.0 * 360))
@@ -223,7 +223,7 @@ def test_bright_painting_text_remains_legible_with_halo(tmp_path):
     p = make_lab(tmp_path, [shot(1, 0.0, TID, {"variant": "B", "wake": 0.85, "title": "Light Study", "subtitle": "White Ground · Painter, 1800"})],
                  image=bright, end=9.1)
     rend = p._scene().shots[0].base
-    frame = p.frame_at(5.0, W)
+    frame = p.frame_at(6.5, W)
     px0, py0, px1, py1 = rend.plate_rect
     # Clear cotton paper inside plate keeps high luminance >= 222; double hairline border is crisply darker than paper.
     mid_y = (py0 + py1) // 2
@@ -258,12 +258,12 @@ def test_variant_b_light_stays_on_painted_surface_and_matte_margins_stay_dark(tm
     )
     # At 960x540, painting occupies x in [345, 615] -> left margin x < 300, right margin x > 660.
     # Above/below the centered paper plate, matte margins stay strictly dark.
-    for t in (0.6, 1.5, 2.7, 5.0):
+    for t in (0.6, 1.5, 2.7, 6.5):
         fr = p.frame_at(t, 960)
         assert int(fr[:110, :300, :].max()) <= 8, (t, int(fr[:110, :300, :].max()))
         assert int(fr[430:, 660:, :].max()) <= 8, (t, int(fr[430:, 660:, :].max()))
     # Inside the visible painted surface above the plate, the painting is warmly illuminated.
-    f_hold = p.frame_at(5.0, 960)
+    f_hold = p.frame_at(6.5, 960)
     assert int(f_hold[20:100, 380:580, :].mean()) >= 45
 
 
@@ -280,7 +280,7 @@ def test_tiny_rest_region_enforces_phone_readable_spot_floor(tmp_path, variant):
         image=img, name=f"tiny_{variant}", end=9.1,
     )
     rend = p._scene().shots[0].base
-    fr = p.frame_at(4.5, W)
+    fr = p.frame_at(6.5, W)
     px0, py0, px1, py1 = rend.plate_rect
     # Clear cotton paper interior keeps high luminance >= 222; shadow below plate edge is darker than distant painting.
     mid_y = (py0 + py1) // 2
@@ -349,12 +349,11 @@ def test_plaque_auto_color_harmonization_and_animated_reveal(tmp_path):
     # Both harmonized plaques keep high-luminance cotton paper (>= 222) so black #141414 text stays sharp.
     for p_item, r_item in ((pg, rg), (pr, rr)):
         px0, py0, px1, py1 = r_item.plate_rect
-        fr_hold = p_item.frame_at(5.2, W)
+        fr_hold = p_item.frame_at(6.5, W)
         paper = fr_hold[(py0 + py1) // 2, px0 + 60].astype(np.float32)
         assert (0.114 * paper[0] + 0.587 * paper[1] + 0.299 * paper[2]) >= 222.0
 
-    # Animated reveal phases on a dark painting:
-    # Phase 1 (t=1.2s): frame traced with warm golden glow while center interior remains transparent (dark painting).
+    # Two-act choreography on a dark painting:
     dark = _textured_painting(1920, 1080)
     dark = (dark.astype(np.float32) * 0.45).astype(np.uint8)
     pa = make_lab(tmp_path, [shot(1, 0.0, TID, {"variant": "B", "title": "The Raft of the Medusa", "subtitle": "Théodore Géricault, 1818–1819"})],
@@ -363,23 +362,33 @@ def test_plaque_auto_color_harmonization_and_animated_reveal(tmp_path):
     px0, py0, px1, py1 = ra_s.plate_rect
     mid_x, mid_y = (px0 + px1) // 2, (py0 + py1) // 2
 
-    f1 = pa.frame_at(1.2, W)
-    # Center interior stays transparent during frame trace (still dark painting, not paper)
+    # Act 1 (u = 0.16, t = 1.45s): ONLY the classic raking light sweep on the darkened painting — NO plaque yet!
+    from unittest.mock import patch
+    with patch.object(ra_s, "_draw_plate_animated", wraps=ra_s._draw_plate_animated) as draw_spy:
+        f0 = pa.frame_at(1.45, W)
+        assert draw_spy.call_count == 0
+    assert f0[mid_y, mid_x].mean() < 150.0
+    # Dramatic darkened canvas (floor ~ 0.10) vs bright sweeping raking beam crest
+    assert float(f0[120, 120].mean()) < 25.0
+    assert float(f0[py0:py0 + 28, px0 + 80:px1 - 80].max()) > 100.0
+    assert abs(float(f0[mid_y, 960].mean()) - float(f0[120, 120].mean())) > 12.0
+
+    # Act 2 Phase 1 (u = 0.38, t = 3.5s): ornate frame traced with warm golden flame glow; center remains transparent.
+    f1 = pa.frame_at(3.5, W)
     assert f1[mid_y, mid_x].mean() < 110.0
-    # Top border near active frontier catches warm golden flame glow (R > G > B and much brighter than painting)
-    top_strip = f1[py0:py0 + 28, px0 + 80:px0 + 650].astype(np.float32)
+    top_strip = f1[py0:py0 + 28, px0 + 80:px1 - 80].astype(np.float32)
     assert top_strip.max() >= 180.0
     hot = top_strip[top_strip.mean(axis=2) > 150.0]
     assert len(hot) > 0 and float(hot[:, 2].mean()) >= float(hot[:, 0].mean())
 
-    # Phase 2 (t=2.3s): paper has unfurled on the left side while right side is still revealing
-    f2 = pa.frame_at(2.3, W)
+    # Act 2 Phase 2 (u = 0.47, t = 4.3s): cotton paper unfurls left-to-right inside the frame.
+    f2 = pa.frame_at(4.3, W)
     left_paper = f2[mid_y, px0 + 120].mean()
     right_interior = f2[mid_y, px1 - 120].mean()
     assert left_paper >= 210.0 and right_interior < left_paper - 80.0
 
-    # Phase 4 (t=5.2s): full card + crisp black ink typography
-    f3 = pa.frame_at(5.2, W)
+    # Act 2 Phase 4 (u = 0.71, t = 6.5s): full card hold + crisp black ink typography.
+    f3 = pa.frame_at(6.5, W)
     assert f3[mid_y, px0 + 120].mean() >= 215.0 and f3[mid_y, px1 - 120].mean() >= 215.0
     tl = ra_s.title_layer
     assert int(f3[tl.y0:tl.y0 + tl.a.shape[0], tl.x0:tl.x0 + tl.a.shape[1]].min()) <= 35
