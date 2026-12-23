@@ -830,30 +830,43 @@ class TestAnimationPipelineStress:
 
     def test_etching_cutout_edge_cases_and_agy_failure_fallback(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         spec = {"id": "ec", "style": "etching_cutout", "title": "Storm at Sea", "subtitle": "1816"}
-        # None / empty pool
-        out_none = animate.render_animation(spec, 1.5, tmp_path / "ec_none.mp4", project_dir=tmp_path,
-                                            main_image=None, pool_images=[], min_duration_s=1.5)
-        self._assert_mp4_ok(out_none)
-        # Grayscale, RGBA, tiny 80x60, wide 2400x400
-        gray = _make_rgb_image(tmp_path / "gray.png", np.full((240, 320), 128, dtype=np.uint8), mode="L")
-        rgba = _make_rgb_image(tmp_path / "rgba.png", np.full((240, 320, 4), (180, 120, 90, 200), dtype=np.uint8), mode="RGBA")
-        tiny = _make_rgb_image(tmp_path / "tiny.png", _make_textured_painting(80, 60))
-        wide = _make_rgb_image(tmp_path / "wide.png", _make_textured_painting(2400, 400))
-        for idx, pth in enumerate((gray, rgba, tiny, wide)):
+        # Missing plates with use_real_models=False MUST raise cleanly (no fake postcard fallback!)
+        with pytest.raises(RuntimeError, match="at least 2 generated plates"):
+            animate.render_animation(spec, 1.5, tmp_path / "ec_none.mp4", project_dir=tmp_path,
+                                     main_image=None, pool_images=[], min_duration_s=1.5)
+
+        # Varied valid 2-plate and 3-plate shapes/modes (grayscale, RGBA, tiny, wide on white)
+        bg = _make_rgb_image(tmp_path / "bg.png", _make_textured_painting(640, 360, seed=1))
+        gray_mid = _make_rgb_image(tmp_path / "gray_mid.png", np.pad(np.full((120, 180), 90, dtype=np.uint8), 30, constant_values=255), mode="L")
+        rgba_mid = _make_rgb_image(tmp_path / "rgba_mid.png", np.pad(np.full((120, 180, 4), (160, 110, 80, 255), dtype=np.uint8), ((30, 30), (30, 30), (0, 0)), constant_values=255), mode="RGBA")
+        tiny_bg = _make_rgb_image(tmp_path / "tiny_bg.png", _make_textured_painting(80, 60, seed=2))
+        wide_fg = _make_rgb_image(tmp_path / "wide_fg.png", np.pad(np.full((120, 1600, 3), (90, 118, 128), dtype=np.uint8), ((40, 0), (0, 0), (0, 0)), constant_values=255))
+        for idx, plate_set in enumerate(([bg, gray_mid], [bg, rgba_mid, wide_fg], [tiny_bg, rgba_mid, wide_fg])):
             out = animate.render_animation(spec, 1.5, tmp_path / f"ec_{idx}.mp4", project_dir=tmp_path,
-                                           main_image=pth, pool_images=[pth], min_duration_s=1.5)
+                                           plates=plate_set, min_duration_s=1.5)
             self._assert_mp4_ok(out)
 
-        # Mocked failing/timing-out agy with use_real_models=True -> must fall back cleanly
+        # Mocked failing/timing-out agy with use_real_models=True -> MUST raise cleanly & job falls back to status='none'
         monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
         from bti.draft.providers import agy as agy_mod
         monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/false")
         def boom_run(*a, **kw):
-            raise subprocess.TimeoutExpired(cmd="agy", timeout=90)
+            raise subprocess.TimeoutExpired(cmd="agy", timeout=270)
         monkeypatch.setattr(animate.subprocess, "run", boom_run)
-        out_fb = animate.render_animation(spec, 1.5, tmp_path / "ec_agy_fb.mp4", project_dir=tmp_path,
-                                          main_image=tiny, pool_images=[], use_real_models=True, min_duration_s=1.5)
-        self._assert_mp4_ok(out_fb)
+        with pytest.raises(RuntimeError, match="at least 2 generated plates"):
+            animate.render_animation(spec, 1.5, tmp_path / "ec_agy_fb.mp4", project_dir=tmp_path,
+                                     main_image=tiny_bg, pool_images=[], use_real_models=True, min_duration_s=1.5)
+
+        from bti.picks import doc as picks_doc
+        from bti.picks.auto import write as picks_write
+        visual, timing, picks = _base_visual_docs(n_sentences=3, seg_dur=7.0)
+        visual["animations"] = [{"id": "ec_fail", "style": "etching_cutout", "title": "Storm", "status": "open", "picture": None}]
+        visual["moments"][1]["show"] = {"animation": "ec_fail", "else": {"whole": True}}
+        picks_doc.save(tmp_path, picks)
+        writer = picks_write.Writer(tmp_path, "agent:stress", redo=True)
+        updated = job.render_planned_animations(tmp_path, visual, timing, "main", writer, use_real_models=True)
+        assert updated["animations"][0]["status"] == "none"
+        assert updated["animations"][0]["picture"] is None
 
     def test_gallery_wall_edge_cases_and_clean_placards(self, tmp_path: Path):
         # Ugly noisy filename must clean cleanly without "thumb" or numeric ID junk

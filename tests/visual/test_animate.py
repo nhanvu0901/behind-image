@@ -188,6 +188,39 @@ def test_clamp_duration_and_clean_folio_labels():
     assert "NO text" in animate.FIXED_STYLE_BLOCK
 
 
+def _make_etching_plates(base_dir: Path) -> list[Path]:
+    """Create 3 synthetic copperplate etching plates (bg, mid on #FFFFFF, fg band on #FFFFFF)."""
+    base_dir.mkdir(parents=True, exist_ok=True)
+    # bg: moody slate sky backdrop
+    yy, xx = np.mgrid[0:720, 0:1280].astype(np.float32)
+    bg = np.zeros((720, 1280, 3), dtype=np.float32)
+    bg[..., 0] = 75.0 + 95.0 * (yy / 720.0) + 18.0 * np.sin(xx / 90.0)
+    bg[..., 1] = 88.0 + 92.0 * (yy / 720.0) + 16.0 * np.cos(xx / 110.0)
+    bg[..., 2] = 98.0 + 82.0 * (yy / 720.0)
+    cv2.circle(bg, (560, 180), 90, (225, 218, 200), -1)
+    bg_path = base_dir / "bg.png"
+    cv2.imwrite(str(bg_path), cv2.cvtColor(np.clip(bg, 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR))
+
+    # mid: isolated subject on pure #FFFFFF
+    mid = np.full((720, 960, 3), 255, dtype=np.uint8)
+    cv2.rectangle(mid, (260, 380), (700, 520), (88, 66, 48), -1)
+    cv2.line(mid, (480, 130), (480, 400), (62, 46, 36), 14)
+    cv2.fillPoly(mid, [np.array([[480, 145], [640, 260], [480, 340]], np.int32)], (220, 206, 178))
+    cv2.fillPoly(mid, [np.array([[640, 355], [705, 325], [695, 380]], np.int32)], (146, 44, 34))
+    mid_path = base_dir / "mid.png"
+    cv2.imwrite(str(mid_path), cv2.cvtColor(mid, cv2.COLOR_RGB2BGR))
+
+    # fg: wide lower wave/framing band on pure #FFFFFF
+    fg = np.full((420, 1280, 3), 255, dtype=np.uint8)
+    xs = np.arange(0, 1280, 8, dtype=np.float32)
+    ys = 180.0 + 42.0 * np.sin(xs * 0.015) + 18.0 * np.cos(xs * 0.032)
+    pts = np.vstack([np.column_stack([xs, ys]), np.array([[1279, 419], [0, 419]], dtype=np.float32)]).astype(np.int32)
+    cv2.fillPoly(fg, [pts], (92, 118, 128))
+    fg_path = base_dir / "fg.png"
+    cv2.imwrite(str(fg_path), cv2.cvtColor(fg, cv2.COLOR_RGB2BGR))
+    return [bg_path, mid_path, fg_path]
+
+
 @pytest.mark.parametrize("style", animate.SUPPORTED_STYLES)
 def test_render_all_five_animation_styles_1080p(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, style: str):
     if shutil.which("ffmpeg") is None:
@@ -195,6 +228,7 @@ def test_render_all_five_animation_styles_1080p(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
     main_img = _make_sample_image(tmp_path / "main.png", (128, 92, 62), seed=10)
     pool_img = _make_sample_image(tmp_path / "study_one.png", (84, 112, 114), seed=20)
+    plates = _make_etching_plates(tmp_path / "plates") if style == "etching_cutout" else None
     spec = {
         "id": "anim1",
         "style": style,
@@ -217,7 +251,8 @@ def test_render_all_five_animation_styles_1080p(tmp_path: Path, monkeypatch: pyt
         project_dir=tmp_path,
         main_image=main_img,
         pool_images=[pool_img],
-        use_real_models=(style == "etching_cutout"),
+        use_real_models=False,
+        plates=plates,
         min_duration_s=2.0,
     )
     assert res == out_mp4 and out_mp4.is_file() and out_mp4.stat().st_size > 10_000
@@ -363,6 +398,73 @@ def test_render_planned_animations_end_to_end_and_error_fallback(tmp_path: Path,
     assert fallback_vis["animations"][0]["status"] == "none"
     assert fallback_vis["animations"][0]["picture"] is None
     assert any("anim1" in msg for msg in err_logs)
+
+
+def test_etching_cutout_missing_plates_raises_and_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    spec = {"id": "ec_miss", "style": "etching_cutout", "title": "Storm", "scene": "Stormy sea"}
+    with pytest.raises(RuntimeError, match="at least 2 generated plates"):
+        animate.render_animation(
+            spec, 2.0, tmp_path / "ec_no_plates.mp4",
+            project_dir=tmp_path, use_real_models=False, min_duration_s=2.0,
+        )
+
+    # Mocked failing agy call with use_real_models=True also raises cleanly (ZERO fake fallback!)
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    from bti.draft.providers import agy as agy_mod
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/false")
+
+    class FakeProc:
+        returncode = 1
+        stdout = "no plates created"
+        stderr = "subagent failed"
+
+    monkeypatch.setattr(animate.subprocess, "run", lambda *a, **kw: FakeProc())
+    with pytest.raises(RuntimeError, match="at least 2 generated plates"):
+        animate.render_animation(
+            spec, 2.0, tmp_path / "ec_agy_fail.mp4",
+            project_dir=tmp_path, use_real_models=True, min_duration_s=2.0,
+        )
+
+    # Verify render_planned_animations catches the error and falls back cleanly to status='none'
+    visual, timing, picks = _base_docs()
+    visual["animations"] = [{"id": "anim1", "style": "etching_cutout", "title": "Storm", "status": "open", "picture": None}]
+    picks_doc.save(tmp_path, picks)
+    writer = picks_write.Writer(tmp_path, "agent:test", redo=True)
+    updated = job.render_planned_animations(
+        tmp_path, visual, timing, "main", writer, use_real_models=False,
+    )
+    assert updated["animations"][0]["status"] == "none"
+    assert updated["animations"][0]["picture"] is None
+    proj = projection.project(updated, timing, "main")
+    assert proj["lines"][1]["items"] == [{"asset": "main", "region": None, "role": "main"}]
+
+
+def test_try_generate_agy_etching_plates_timestamped_and_stdout_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    from bti.draft.providers import agy as agy_mod
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/agy")
+
+    external_dir = tmp_path / "brain_out"
+    external_dir.mkdir()
+    fg_ext = external_dir / "fg_1798053099.jpg"
+
+    def fake_run(cmd, **kwargs):
+        assert "--dangerously-skip-permissions" in cmd
+        assert "--disable-slash-commands" in cmd
+        assert "--add-dir" in cmd
+        assert "--print-timeout" in cmd
+        plates_dir = tmp_path / "plates"
+        (plates_dir / "bg_1798053073.jpg").write_bytes(b"x" * 6000)
+        (tmp_path / "mid_1798053074.png").write_bytes(b"y" * 6000)
+        fg_ext.write_bytes(b"z" * 6000)
+        return type("P", (), {"returncode": 0, "stdout": f"Saved fg plate at {fg_ext}\n", "stderr": ""})()
+
+    monkeypatch.setattr(animate.subprocess, "run", fake_run)
+    found = animate._try_generate_agy_etching_plates({"scene": "Stormy harbor"}, tmp_path)
+    assert len(found) == 3
+    assert found[0].name.startswith("bg_")
+    assert found[1].name.startswith("mid_")
+    assert found[2] == fg_ext
 
 
 def test_archival_print_never_renders_scene_prompt():
