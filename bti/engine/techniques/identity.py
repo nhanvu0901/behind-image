@@ -853,6 +853,18 @@ def _ss_sine(p):
     return 0.5 * (1.0 - math.cos(math.pi * p))
 
 
+def _smootherstep(x):
+    """Quintic smootherstep 0 -> 1 with zero velocity and acceleration at both ends."""
+    x = min(max(float(x), 0.0), 1.0)
+    return x * x * x * (x * (6.0 * x - 15.0) + 10.0)
+
+
+def _smootherstep_arr(x):
+    """Vectorized quintic smootherstep 0 -> 1."""
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * x * (x * (6.0 * x - 15.0) + 10.0)
+
+
 def _relief_gradients(ctx, key, img, level_idx):
     """Cached normalized height-map gradients (H_lv x W_lv x 2, float32) from the painting's own luminance pyramid.
 
@@ -1394,22 +1406,57 @@ def _plate_slanted_axis(pw, ph, slant=0.09):
     return (s - lo) / max(hi - lo, 1e-6)
 
 
+def _plate_soft_wipe_mask(layer, progress, feather=0.35):
+    """Soft horizontal left-to-right feathered reveal mask using quintic smootherstep."""
+    p = min(max(float(progress), 0.0), 1.0)
+    if layer is None or p >= 0.999:
+        return None
+    w = layer.a.shape[1]
+    if p <= 0.0:
+        return np.zeros((1, w), dtype=np.float32)
+    xs = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+    fth = max(float(feather), 0.05)
+    frontier = -fth * 0.5 + (1.0 + fth) * p
+    return _smootherstep_arr((frontier - xs) / fth + 0.5)
+
+
+def _shift_mask_y(a, dy_f):
+    """Subpixel vertical shift of a 2D float32 mask by `dy_f` pixels (positive = down)."""
+    i0 = int(math.floor(dy_f))
+    frac = dy_f - i0
+    if frac < 1e-3:
+        return a, i0
+    if frac > 1.0 - 1e-3:
+        return a, i0 + 1
+    out = np.zeros((a.shape[0] + 1, a.shape[1]), dtype=np.float32)
+    out[:-1] += a * (1.0 - frac)
+    out[1:] += a * frac
+    return out, i0
+
+
 def _composite_plate_layer(frame, layer, alpha=1.0, dy=0, mask=None):
     if layer is None or alpha <= 0.001:
         return frame
-    lh, lw = layer.a.shape[:2]
-    x0, y0 = layer.x0, layer.y0 + int(dy)
+    src_a = layer.a
+    is_solid = not isinstance(layer.bgr, np.ndarray)
+    if is_solid and isinstance(dy, float) and abs(dy) > 1e-3:
+        src_a, dy_i = _shift_mask_y(src_a, dy)
+    else:
+        dy_i = int(round(dy))
+    lh, lw = src_a.shape[:2]
+    x0, y0 = layer.x0, layer.y0 + dy_i
     fx0, fy0 = max(x0, 0), max(y0, 0)
     fx1, fy1 = min(x0 + lw, frame.shape[1]), min(y0 + lh, frame.shape[0])
     if fx1 <= fx0 or fy1 <= fy0:
         return frame
     sl = (slice(fy0 - y0, fy1 - y0), slice(fx0 - x0, fx1 - x0))
-    a_raw = layer.a[sl] * float(alpha)
+    a_raw = src_a[sl] * float(alpha)
     if mask is not None:
-        a_raw = a_raw * mask[sl]
+        m_sl = mask[sl] if mask.shape[0] == lh else mask[:, fx0 - x0:fx1 - x0]
+        a_raw = a_raw * m_sl
     a = np.clip(a_raw, 0.0, 1.0)[:, :, None]
     reg = frame[fy0:fy1, fx0:fx1]
-    src = layer.bgr[sl] if isinstance(layer.bgr, np.ndarray) else np.asarray(layer.bgr, dtype=np.float32)
+    src = layer.bgr[sl] if not is_solid else np.asarray(layer.bgr, dtype=np.float32)
     reg[...] = reg * (1.0 - a) + src * a
     return frame
 
@@ -2033,8 +2080,12 @@ class BrandRakingSweep(_IdBase):
             reg += sheen * roi_gain[:, :, None] * (vfx._WARM_BGR * 255.0)
         return f
 
-    def _draw_plate_animated(self, f, *, p_trace, flame_env, p_unfurl, a_brand, a_rule, a_title, a_sub, fade_out, dy, dy_brand=0, dy_title=0, dy_sub=0, shimmer_pos=None, shimmer_env=0.0):
-        """Composite animated ornate plaque: frame-trace + warm golden flame-glow -> paper unfurl -> staggered crisp ink."""
+    def _draw_plate_animated(
+        self, f, *, p_trace, flame_env, p_unfurl, a_brand, a_rule, a_title, a_sub, fade_out, dy,
+        dy_brand=0.0, dy_title=0.0, dy_sub=0.0, brand_wipe=None, title_wipe=None,
+        shimmer_pos=None, shimmer_env=0.0,
+    ):
+        """Composite animated ornate plaque: frame-trace + warm golden flame-glow -> paper unfurl -> silky staggered ink."""
         pl = self._plate
         if fade_out <= 0.001:
             return f
@@ -2050,7 +2101,7 @@ class BrandRakingSweep(_IdBase):
             else:
                 frontier_p = -0.14 + 1.28 * float(p_unfurl)
                 t_p = np.clip((frontier_p - axis) / 0.20 + 0.5, 0.0, 1.0)
-                paper_mask = t_p * t_p * (3.0 - 2.0 * t_p)
+                paper_mask = _smootherstep_arr(t_p)
                 wipe_x = px0 + frontier_p * pw
                 _composite_plate_shadow(f, pl["shadow"], fade_out, dy, wipe_x=wipe_x, feather_px=max(16.0, 0.14 * pw))
             _composite_plate_layer(f, pl["card"], fade_out, dy, mask=paper_mask)
@@ -2088,7 +2139,7 @@ class BrandRakingSweep(_IdBase):
             else:
                 frontier_f = -0.10 + 1.20 * float(p_trace)
                 t_f = np.clip((frontier_f - axis) / 0.16 + 0.5, 0.0, 1.0)
-                frame_mask = t_f * t_f * (3.0 - 2.0 * t_f)
+                frame_mask = _smootherstep_arr(t_f)
             _composite_plate_layer(f, pl["frame"], frame_alpha, dy, mask=frame_mask)
 
             if flame_env > 0.005:
@@ -2097,9 +2148,10 @@ class BrandRakingSweep(_IdBase):
                 if glow is not None:
                     _composite_plate_screen(f, px0, py0, glow, dy=dy)
 
-        # 3. Staggered crisp typography + center-outward ornamental diamond divider (drawn above paper/shimmer)
-        if a_brand > 0.001:
-            _composite_plate_layer(f, pl["name"], a_brand * fade_out, dy + dy_brand)
+        # 3. Silky staggered crisp typography + center-outward diamond divider (drawn above paper/shimmer)
+        if a_brand > 0.001 and pl["name"] is not None:
+            bmask = _plate_soft_wipe_mask(pl["name"], brand_wipe, feather=0.35) if brand_wipe is not None else None
+            _composite_plate_layer(f, pl["name"], a_brand * fade_out, dy + dy_brand, mask=bmask)
         if a_rule > 0.001 and pl["rule"] is not None:
             rl = pl["rule"]
             if a_rule >= 0.999:
@@ -2107,11 +2159,12 @@ class BrandRakingSweep(_IdBase):
             else:
                 rw_l = rl.a.shape[1]
                 cx_norm = np.abs(np.linspace(-1.0, 1.0, rw_l, dtype=np.float32))[None, :]
-                rmask = np.clip((float(a_rule) * 1.15 - cx_norm) / 0.18, 0.0, 1.0)
-            _composite_plate_layer(f, rl, min(1.0, float(a_rule) * 1.15) * fade_out, dy, mask=rmask)
-        if a_title > 0.001:
-            _composite_plate_layer(f, pl["title"], a_title * fade_out, dy + dy_title)
-        if a_sub > 0.001:
+                rmask = _smootherstep_arr((float(a_rule) * 1.28 - cx_norm) / 0.28)
+            _composite_plate_layer(f, rl, float(a_rule) * fade_out, dy, mask=rmask)
+        if a_title > 0.001 and pl["title"] is not None:
+            tmask = _plate_soft_wipe_mask(pl["title"], title_wipe, feather=0.35) if title_wipe is not None else None
+            _composite_plate_layer(f, pl["title"], a_title * fade_out, dy + dy_title, mask=tmask)
+        if a_sub > 0.001 and pl["sub"] is not None:
             _composite_plate_layer(f, pl["sub"], a_sub * fade_out, dy + dy_sub)
         return f
 
@@ -2164,10 +2217,10 @@ class BrandRakingSweep(_IdBase):
         ys = (np.arange(gh, dtype=np.float32) + 0.5) * qres
 
         # Act 1 (u: 0.00 -> 0.32): classic dramatic dark-to-lit raking-light sweep (no plaque yet).
-        # Act 2 (u: 0.31 -> 0.94): canvas settles into a warm lit gallery glow behind the ornate plaque,
+        # Act 2 (u: 0.31 -> 0.95): canvas settles into a warm lit gallery glow behind the ornate plaque,
         #                          then opens smoothly to 1.0 full unoccluded painting by u >= 0.999.
-        p_settle = ss01(u, 0.28, 0.14)
-        p_open = ss01(u, 0.83, 0.13)
+        p_settle = _smootherstep(ramp01(u, 0.28, 0.14))
+        p_open = _smootherstep(ramp01(u, 0.84, 0.13))
         amb_lvl = min(max(wake + 0.34, 0.58), 0.70)
         peak_lvl = min(max(amb_lvl + 0.18, 0.78), 0.90)
         matte_gain = floor + (1.0 - floor) * p_open
@@ -2235,7 +2288,7 @@ class BrandRakingSweep(_IdBase):
             el_deg = 14.0 + 76.0 * p_open
         else:
             p_mid = _ss_sine(ramp01(u, 0.02, 0.30))
-            p_hold = ramp01(u, 0.32, 0.50)
+            p_hold = ramp01(u, 0.32, 0.52)
             p_rest = ss01(u, 0.28, 0.20)
             el_deg = 10.0 + 11.0 * p_mid + 8.0 * p_hold + 61.0 * p_open
             el_rad = math.radians(min(el_deg, 90.0))
@@ -2262,34 +2315,36 @@ class BrandRakingSweep(_IdBase):
 
         # Phase 1 (0.31 -> 0.45): golden candlelight/flame-glow traces ornate frame & 4 acanthus corner flourishes (transparent center)
         p_trace = _ss_sine(ramp01(u, 0.31, 0.14))
-        flame_in = ss01(u, 0.31, 0.03)
-        flame_out = 1.0 - ss01(u, 0.42, 0.08)
+        flame_in = _smootherstep(ramp01(u, 0.31, 0.03))
+        flame_out = 1.0 - _smootherstep(ramp01(u, 0.42, 0.08))
         flame_env = flame_in * flame_out * 1.05
 
         # Phase 2 (0.41 -> 0.53): feathered cotton-rag archival paper & drop shadow unfurl smoothly left-to-right
-        p_unfurl = ss01(u, 0.41, 0.12)
+        p_unfurl = _smootherstep(ramp01(u, 0.41, 0.12))
 
-        # Phase 3 (0.47 -> 0.62): staggered crisp black typography & center-outward diamond divider
-        a_brand = ss01(u, 0.47, 0.08)
-        a_rule = ss01(u, 0.50, 0.07)
-        a_title = ss01(u, 0.52, 0.07)
-        a_sub = ss01(u, 0.55, 0.07)
+        # Phase 3 (0.43 -> 0.69): generous overlapping silky reveals (~1.2-1.3s each) via quintic smootherstep
+        p_brand = ramp01(u, 0.43, 0.14)
+        a_brand = _smootherstep(p_brand)
+        a_rule = _smootherstep(ramp01(u, 0.48, 0.13))
+        p_title = ramp01(u, 0.51, 0.14)
+        a_title = _smootherstep(p_title)
+        a_sub = _smootherstep(ramp01(u, 0.56, 0.13))
 
         if max(p_trace, p_unfurl, a_brand, a_rule, a_title, a_sub) <= 0.001:
             return f
 
-        # Phase 4 (0.62 -> 0.83): calm majestic hold (~1.9s @ 9.1s) with whisper-subtle warm shimmer
-        shimmer_u = ramp01(u, 0.62, 0.21)
-        shimmer_env = math.sin(math.pi * shimmer_u) if (0.62 < u < 0.83) else 0.0
+        # Phase 4 (0.69 -> 0.84): calm full-card hold with whisper-subtle warm shimmer
+        shimmer_u = ramp01(u, 0.69, 0.15)
+        shimmer_env = math.sin(math.pi * shimmer_u) if (0.69 < u < 0.84) else 0.0
         shimmer_pos = -0.25 + 1.50 * shimmer_u
 
-        # Phase 5 (0.83 -> 0.94): graceful fade-out back to unoccluded painting (u >= 0.999 == f)
-        fade_out = 1.0 - ss01(u, 0.83, 0.11)
+        # Phase 5 (0.84 -> 0.95): graceful ~1.0s smootherstep dissolve back to unoccluded painting (u >= 0.999 == f)
+        fade_out = 1.0 - _smootherstep(ramp01(u, 0.84, 0.11))
 
-        dy = int(round((1.0 - ss01(u, 0.31, 0.22)) * settle_px))
-        dy_brand = int(round((1.0 - a_brand) * 6.0 * scale))
-        dy_title = int(round((1.0 - a_title) * 8.0 * scale))
-        dy_sub = int(round((1.0 - a_sub) * 6.0 * scale))
+        dy = int(round((1.0 - _smootherstep(ramp01(u, 0.31, 0.24))) * settle_px))
+        dy_brand = (1.0 - a_brand) * 5.0 * scale
+        dy_title = (1.0 - a_title) * 6.0 * scale
+        dy_sub = (1.0 - a_sub) * 4.0 * scale
 
         return self._draw_plate_animated(
             f,
@@ -2305,6 +2360,8 @@ class BrandRakingSweep(_IdBase):
             dy_brand=dy_brand,
             dy_title=dy_title,
             dy_sub=dy_sub,
+            brand_wipe=a_brand,
+            title_wipe=a_title,
             shimmer_pos=shimmer_pos,
             shimmer_env=shimmer_env,
         )
