@@ -72,6 +72,7 @@ Each line names the rule to check against; the rule and its numbers are written 
 - How sure: count the softeners (HOW SURE YOU SOUND). More than {{SOFTENERS_PER_1000}} in a thousand words, or two in one sentence: rewrite those sentences plainly.
 - The "I": every "I" sentence says a fact marked view, cited in its >> line, and is no surer than that fact; none rules on an either-or question (THE NARRATOR'S "I", THE ANSWER).
 - Silent reasoning and own voice: no word of weighing, and no statement handed to unnamed people (principles 2 and 6).
+- Plain sense & consistency: never contradict a date, fact, or judgment from an earlier chapter (keep public reception distinct from the artist's own intent). When sources disagree on a number or scale, note that accounts differ rather than tossing out a casual "either X or Y" and later stating one side as fact. Never use "then" or "next" for a spatial list if it puts real events out of chronological order, and never leave an eccentric action or obvious contradiction unexplained or hidden behind vague hedging like "isn't known".
 - The ending: count the words of the answer and the close against their limits, and run the test of THE CLOSE.
 - The bridge and the outro: each could belong to no other video, and neither tells a fact.
 - No sentence, image or phrase of yours appears twice anywhere in the script.
