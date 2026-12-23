@@ -161,8 +161,9 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
             items = "; ".join(f'at the paragraph that begins "{snip}" ({what})' for snip, what in unexplained_by_chapter[chapter.id])
             note = (
                 f"A first-time viewer found these places unclear or unexplained: {items}. "
-                "Clarify each briefly in place using only what the sources say: restore any dropped context or contrast link between sentences, "
-                "or if the sources themselves do not tell it, say plainly that it is unknown or drop the loose mention rather than guessing. "
+                "Clarify each briefly in place using only what the sources say: restore any dropped context or contrast link between sentences; "
+                "when a sentence is illogical, contradicts another, or frames an obvious mismatch as merely unknown, fix the faulty logic or state the mismatch directly from the sources rather than hiding behind vague passive hedging like \"is unknown\"; "
+                "only when the sources genuinely leave a detail out, note that plainly or drop the loose mention rather than guessing. "
                 "Keep sentences crisp and spoken — split into a short follow-up sentence instead of stuffing explanatory clauses into a long sentence. "
                 "Keep every fact, the order of the sentences, the budget and the voice rules."
             )
