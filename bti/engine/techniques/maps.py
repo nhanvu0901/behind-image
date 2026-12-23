@@ -59,7 +59,10 @@ SEA_CAP, SEA_TRACK = 1.9, 0.14                      # sea names: cap height, tra
 REGION_CAP = 1.37
 HALO_PX, HALO_A = 2.0, 0.85                         # a paper-coloured halo of 2 px around place labels (not in the mock-up: line work under a label no longer eats it)
 DOT_D, DOT_SPACING, DOT_LEAD = 6.0, 15.0, 13.0      # route dots (map space at scale 1): diameter, spacing, reveal lead
-HEAD_R, HALO_R, HALO_A = 7.5, 17.0, 0.22
+HEAD_R, HALO_R, HEAD_HALO_A = 7.5, 17.0, 0.22
+DASH_PX, GAP_PX = 12.0, 7.5                         # engraved route dash & gap (map space at scale 1)
+NEAT_OUT, NEAT_IN = 12, 18                          # subtle museum-atlas double hairline neatline margins (px)
+COMPASS_CX, COMPASS_CY, COMPASS_R = 104, H - 104, 52
 SEA_NAME_ALPHA, REGION_ALPHA = 0.70, 0.85
 GRAIN_COL = (0.45, 0.38, 0.30)                     # RGB of the paper-grain multiply layer of the mock-up
 GRAIN_MU, GRAIN_SIGMA = 0.0213, 0.0224             # alpha of the grain: max(0, mu + sigma * z), z unit noise
@@ -487,7 +490,154 @@ def grain_and_vignette(seed: int, grain: float, vignette: float):
     return gain, off
 
 
+# ----------------------------------------------------------------------------- atlas polish sprites (cached)
+def build_neatline_masks() -> tuple[np.ndarray, np.ndarray]:
+    """Subtle engraved double-hairline museum atlas neatline (outer, inner uint8 masks)."""
+    outer = np.zeros((H, W), np.uint8)
+    inner = np.zeros((H, W), np.uint8)
+    cv2.rectangle(outer, (NEAT_OUT, NEAT_OUT), (W - NEAT_OUT - 1, H - NEAT_OUT - 1), 255, 2, cv2.LINE_AA)
+    cv2.rectangle(inner, (NEAT_IN, NEAT_IN), (W - NEAT_IN - 1, H - NEAT_IN - 1), 255, 1, cv2.LINE_AA)
+    # Small corner mitre ticks for authentic plate look
+    for cx, cy in ((NEAT_OUT, NEAT_OUT), (W - NEAT_IN - 1, NEAT_OUT), (NEAT_OUT, H - NEAT_IN - 1), (W - NEAT_IN - 1, H - NEAT_IN - 1)):
+        cv2.rectangle(inner, (cx, cy), (cx + (NEAT_IN - NEAT_OUT), cy + (NEAT_IN - NEAT_OUT)), 255, 1, cv2.LINE_AA)
+    return outer, inner
+
+
+def build_compass_rose_sprite(radius: int = COMPASS_R) -> np.ndarray:
+    """Compact 2x SSAA 8-point engraved nautical compass rose RGBA (BGRA uint8)."""
+    ss = 2
+    pad = 24
+    side = (radius + pad) * 2
+    S = side * ss
+    c = S / 2.0
+    r = radius * ss
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    ink_rgb = tuple(int(INK[i:i + 2], 16) for i in (1, 3, 5))
+    acc_rgb = tuple(int(ACCENT[i:i + 2], 16) for i in (1, 3, 5))
+    land_rgb = (243, 235, 217)
+    ink_main = (*ink_rgb, 210)
+    ink_soft = (*ink_rgb, 135)
+    cream = (*land_rgb, 210)
+    acc_tip = (*acc_rgb, 230)
+
+    r_out, r_in = r * 0.94, r * 0.78
+    d.ellipse((c - r_out, c - r_out, c + r_out, c + r_out), outline=ink_soft, width=max(1, int(round(1.3 * ss))))
+    d.ellipse((c - r_in, c - r_in, c + r_in, c + r_in), outline=ink_soft, width=max(1, int(round(0.8 * ss))))
+
+    def draw_point(angle_deg: float, length: float, half_w: float, is_north: bool = False):
+        ang = math.radians(angle_deg - 90)
+        dx, dy = math.cos(ang), math.sin(ang)
+        px, py = -dy, dx
+        tip = (c + length * dx, c + length * dy)
+        bl = (c + half_w * px, c + half_w * py)
+        br = (c - half_w * px, c - half_w * py)
+        mid = (c, c)
+        d.polygon([mid, tip, bl], fill=acc_tip if is_north else ink_main, outline=ink_main)
+        d.polygon([mid, tip, br], fill=cream, outline=ink_main)
+        d.line([mid, tip], fill=ink_main, width=max(1, int(round(0.8 * ss))))
+
+    for deg in (45, 135, 225, 315):
+        draw_point(deg, r * 0.66, r * 0.11, False)
+    for deg in (90, 180, 270):
+        draw_point(deg, r * 0.88, r * 0.15, False)
+    draw_point(0, r * 0.92, r * 0.16, True)
+
+    rc = r * 0.09
+    d.ellipse((c - rc, c - rc, c + rc, c + rc), fill=cream, outline=ink_main, width=max(1, int(round(1.0 * ss))))
+    try:
+        ft_n = vfx.font("eb_regular", int(round(14 * ss)))
+        d.text((c, c - r * 1.18), "N", font=ft_n, fill=ink_main, anchor="mm")
+    except Exception:
+        pass
+    rgba = np.asarray(img.resize((side, side), Image.Resampling.LANCZOS), np.uint8)
+    return rgba[..., [2, 1, 0, 3]].copy()
+
+
+def build_ship_sprite() -> np.ndarray:
+    """Compact 2x SSAA copperplate sailing vessel silhouette (BGRA uint8) facing right (+x)."""
+    ss = 2
+    out_sz = 56
+    S = out_sz * ss
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    ink_rgb = tuple(int(INK[i:i + 2], 16) for i in (1, 3, 5))
+    acc_rgb = tuple(int(ACCENT[i:i + 2], 16) for i in (1, 3, 5))
+    land_rgb = (243, 235, 217)
+    ink = (*ink_rgb, 255)
+    sail = (*land_rgb, 250)
+    acc = (*acc_rgb, 240)
+
+    def P(x, y):
+        return (x * ss, y * ss)
+
+    # Bowsprit & hull
+    d.line([P(34, 32), P(44, 26)], fill=ink, width=max(1, int(round(1.1 * ss))))
+    hull = [P(12, 31), P(17, 32), P(36, 32), P(39, 30.5), P(36.5, 35.5), P(15, 35.5)]
+    d.polygon(hull, fill=ink)
+    # Three masts
+    for bx, ty in ((19, 17), (26.5, 11), (33.5, 15)):
+        d.line([P(bx, 32), P(bx - 1.2, ty)], fill=ink, width=max(1, int(round(1.1 * ss))))
+    # Square sails
+    for cx, y0, y1, hw in ((18.6, 20, 29, 3.3), (25.8, 15, 29, 4.6), (32.8, 18.5, 29, 3.7)):
+        mid = (y0 + y1) * 0.5
+        d.polygon([P(cx - hw, y0), P(cx + hw, y0), P(cx + hw + 1.6, mid), P(cx + hw - 0.3, y1), P(cx - hw + 0.3, y1), P(cx - hw + 1.0, mid)],
+                  fill=sail, outline=ink)
+    # Jib & pennant
+    d.polygon([P(33.2, 18.5), P(42.5, 27.5), P(35.0, 29.5)], fill=sail, outline=ink)
+    d.polygon([P(25.3, 11), P(31.2, 10.2), P(29.8, 12.2), P(25.3, 12.8)], fill=acc)
+
+    rgba = np.asarray(img.resize((out_sz, out_sz), Image.Resampling.LANCZOS), np.uint8)
+    a_mask = rgba[..., 3].astype(np.float32) / 255.0
+    halo = np.clip(cv2.GaussianBlur(cv2.dilate(a_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))), (0, 0), 1.6) * 0.85, 0, 1)
+    out = np.zeros((out_sz, out_sz, 4), np.float32)
+    out[..., :3] = np.array(land_rgb, np.float32)
+    out[..., 3] = halo * 210.0
+    sa = a_mask[..., None]
+    da = out[..., 3:4] / 255.0
+    oa = sa + da * (1.0 - sa)
+    out[..., :3] = np.where(oa > 1e-4, (rgba[..., :3].astype(np.float32) * sa + out[..., :3] * da * (1.0 - sa)) / np.maximum(oa, 1e-4), 0.0)
+    out[..., 3] = oa[..., 0] * 255.0
+    return np.clip(out + 0.5, 0, 255).astype(np.uint8)[..., [2, 1, 0, 3]].copy()
+
+
+def _blend_bgra(f: np.ndarray, bgra: np.ndarray, cx: float, cy: float, alpha: float = 1.0) -> None:
+    if alpha <= 0.002:
+        return
+    sh, sw = bgra.shape[:2]
+    x0 = int(round(cx - sw / 2.0))
+    y0 = int(round(cy - sh / 2.0))
+    fx0, fy0 = max(0, x0), max(0, y0)
+    fx1, fy1 = min(f.shape[1], x0 + sw), min(f.shape[0], y0 + sh)
+    if fx1 <= fx0 or fy1 <= fy0:
+        return
+    sub = bgra[fy0 - y0:fy1 - y0, fx0 - x0:fx1 - x0]
+    a = (sub[..., 3].astype(np.float32) * (alpha / 255.0))[..., None]
+    roi = f[fy0:fy1, fx0:fx1]
+    roi += (sub[..., :3].astype(np.float32) - roi) * a
+
+
 # ----------------------------------------------------------------------------- routes
+def _auto_arc_points(pts: np.ndarray, arch_ratio: float = 0.12) -> np.ndarray:
+    """Insert a graceful cartographic arched midpoint when a curved route has only 2 endpoints."""
+    if len(pts) != 2:
+        return pts
+    p0, p1 = pts[0], pts[1]
+    d = p1 - p0
+    chord = float(math.hypot(d[0], d[1]))
+    if chord < 1e-9:
+        return pts
+    nx, ny = -d[1] / chord, d[0] / chord
+    # Curve consistently northward (+y in Mercator), or eastward if strictly vertical
+    if abs(ny) >= 1e-6:
+        if ny < 0:
+            nx, ny = -nx, -ny
+    elif nx < 0:
+        nx, ny = -nx, -ny
+    mid = (p0 + p1) * 0.5 + arch_ratio * chord * np.array([nx, ny], np.float64)
+    return np.stack([p0, mid, p1], axis=0)
+
+
 def catmull_rom(pts: np.ndarray, per_seg: int = 48) -> np.ndarray:
     """The smooth curve through `pts` (n, 2) as the mock-up draws it (cubic Béziers with control points p1 + (p2 - p0) / 6)."""
     n = len(pts)
@@ -508,7 +658,12 @@ class RoutePath:
 
     def __init__(self, lonlat_pts, shape: str):
         pts = np.array([[math.radians(lo), float(geo.merc(la))] for lo, la in lonlat_pts], np.float64)
-        self.pts = catmull_rom(pts) if shape == "curve" else pts
+        if shape == "curve":
+            if len(pts) == 2:
+                pts = _auto_arc_points(pts)
+            self.pts = catmull_rom(pts)
+        else:
+            self.pts = pts
         seglen = np.hypot(*np.diff(self.pts, axis=0).T) if len(self.pts) > 1 else np.zeros(0)
         self.cum = np.concatenate([[0.0], np.cumsum(seglen)])
         self.length = float(self.cum[-1])
@@ -624,7 +779,8 @@ class AtlasMap(BaseRenderer):
                 continue                                             # `validate` refuses it; a draft that skips validation draws without it
             pts = [(a["lon"], a["lat"])] + (parse_pairs(rt.get("via", "")) or []) + [(b["lon"], b["lat"])]
             self.routes.append({"path": RoutePath(pts, rt.get("shape", "curve")), "at": R.at_seconds(rt.get("at"), self.t0, 0.0),
-                                "draw": max(0.05, float(rt.get("draw_s", 3.0))), "head": rt.get("head", "dot") == "dot"})
+                                "draw": max(0.05, float(rt.get("draw_s", 3.0))), "head": rt.get("head", "dot") == "dot",
+                                "is_sea": False})
         self.region = [str(c).strip().upper() for c in p["region_iso"]]
         # ---- views
         pts = [(pl["lon"], pl["lat"]) for pl in self.places] or [(0.0, 0.0)]
@@ -658,6 +814,39 @@ class AtlasMap(BaseRenderer):
         self.region_offset = self.place_region_label(views, fields, route_pts, marks)
         if p["sea_names"] and int(p["sea_names_max"]) > 0:
             self.sea_names = self.place_sea_names(views, fields, route_pts, marks)
+        # Detect sea routes once using the end view's land mask (interior samples only).
+        if fields and self.routes:
+            end_fd = fields[-1]
+            for rt in self.routes:
+                spts = rt["path"].samples(end_fd.view, 11)[1:-1]
+                inside = [(int(x), int(y)) for x, y in spts if 0 <= int(x) < W and 0 <= int(y) < H]
+                if inside:
+                    sea_hits = sum(1 for x, y in inside if end_fd.land[y, x] < 128)
+                    rt["is_sea"] = sea_hits >= max(1, len(inside) * 0.5)
+        self.show_frame = bool(p.get("frame", True))
+        self.show_compass = bool(p.get("compass", True))
+        self.neatline = ctx.cached(("map-neatline",), build_neatline_masks, sizeof=lambda m: m[0].nbytes + m[1].nbytes) if self.show_frame else None
+        self.compass_sprite = None
+        if self.show_compass and self._compass_is_clear(views, route_pts, marks):
+            self.compass_sprite = ctx.cached(("map-compass", COMPASS_R), build_compass_rose_sprite, sizeof=lambda a: a.nbytes)
+        self.ship_sprite = ctx.cached(("map-ship",), build_ship_sprite, sizeof=lambda a: a.nbytes) if any(r["is_sea"] for r in self.routes) else None
+
+    def _compass_is_clear(self, views, route_pts, marks) -> bool:
+        pad = COMPASS_R + 18
+        box = (COMPASS_CX - pad, COMPASS_CY - pad - 12, COMPASS_CX + pad, COMPASS_CY + pad)
+        r_mark = (MARK_R + 0.4) / 100.0 * H
+        for vi, v in enumerate(views):
+            if any(_box_near_points(box, rp, 8) for rp in route_pts[vi]):
+                return False
+            for n, (mx, my) in enumerate(marks[vi]):
+                if _box_hits(box, (mx - r_mark, my - r_mark, mx + r_mark, my + r_mark), 4):
+                    return False
+                if _box_hits(box, self.placed(self.places[n], mx, my)[2], 6):
+                    return False
+            rb = self.region_box(v)
+            if rb is not None and _box_hits(box, rb, 6):
+                return False
+        return True
 
     def patch(self, text, kind, cap_px, tracking=0.0, upper=False):
         key = ("mappatch", text, kind, round(cap_px, 2), tracking, upper)
@@ -910,6 +1099,12 @@ class AtlasMap(BaseRenderer):
         cv2.add(f, off, f)
         if self.p["sea_names"]:
             self.draw_sea_names(f, view)
+        if self.compass_sprite is not None:
+            _blend_bgra(f, self.compass_sprite, COMPASS_CX, COMPASS_CY, 0.36)
+        if self.neatline is not None:
+            outer, inner = self.neatline
+            blend_mask(f, outer, self.ink_bgr, 0.34)
+            blend_mask(f, inner, self.ink_bgr, 0.22)
         self.draw_places(f, view, tau)
         return f
 
@@ -948,31 +1143,98 @@ class AtlasMap(BaseRenderer):
             path = r["path"]
             if path.length <= 0:
                 continue
-            prog = seg(tau, r["at"], r["at"] + r["draw"])
-            if prog <= 0:
+            u = seg(tau, r["at"], r["at"] + r["draw"])
+            if u <= 0:
                 continue
-            spacing = DOT_SPACING / self.s_ref
-            n = int(path.length / spacing) + 1
-            if n > 500:
-                spacing, n = path.length / 500.0, 500
-            lead = DOT_LEAD / self.s_ref
-            d = np.arange(n) * spacing
-            d = d[d <= prog * path.length + lead]
-            if d.size:
-                x, y = path.at(d)
-                px, py = px_of(view, x, y)
-                mask = np.zeros((H, W), np.uint8)
-                rad = int(round(DOT_D / 2 * k * 16))
-                for a, b in zip(px, py):
-                    if -20 < a < W + 20 and -20 < b < H + 20:
-                        cv2.circle(mask, (int(round(a * 16)), int(round(b * 16))), rad, 255, -1, cv2.LINE_AA, 4)
-                blend_mask(f, mask, self.acc_bgr, 1.0)
+            # Symmetric smooth ease: 0 -> 0, 0.5 -> 0.5, 1 -> 1, always strictly increasing
+            prog = 0.5 * u + 0.5 * ease_inout(u)
+            drawn_len = prog * path.length
+
+            # Sample full revealed curve in screen space for parchment casing
+            n_curve = max(2, min(320, int(drawn_len * view.s / 6.0) + 2))
+            ds_curve = np.linspace(0.0, drawn_len, n_curve)
+            cx_r, cy_m = path.at(ds_curve)
+            spx, spy = px_of(view, cx_r, cy_m)
+            curve_pts = np.stack([spx, spy], axis=1)
+            if curve_pts[:, 0].max() > -24 and curve_pts[:, 0].min() < W + 24 and curve_pts[:, 1].max() > -24 and curve_pts[:, 1].min() < H + 24:
+                p16 = np.rint(curve_pts * 16.0).astype(np.int32)
+                casing = np.zeros((H, W), np.uint8)
+                casing_w = max(5, int(round(7.5 * k)))
+                cv2.polylines(casing, [p16], False, 255, casing_w, cv2.LINE_AA, 4)
+                blend_mask(f, casing, self.land_bgr, 0.55)
+
+            # Engraved crimson dashed ink segments anchored in map space (no swimming on zoom)
+            dash_len = DASH_PX / self.s_ref
+            gap_len = GAP_PX / self.s_ref
+            period = dash_len + gap_len
+            max_dashes = 400
+            if drawn_len / max(period, 1e-12) > max_dashes:
+                scale_up = (drawn_len / max_dashes) / period
+                dash_len *= scale_up
+                gap_len *= scale_up
+                period = dash_len + gap_len
+            dash_polys = []
+            d0 = 0.0
+            while d0 < drawn_len:
+                d1 = min(drawn_len, d0 + dash_len)
+                if d1 - d0 > 1e-9:
+                    sub_n = max(2, int(math.ceil((d1 - d0) * view.s / 5.0)) + 1)
+                    ds = np.linspace(d0, d1, sub_n)
+                    dx_r, dy_m = path.at(ds)
+                    dpx, dpy = px_of(view, dx_r, dy_m)
+                    if dpx.max() > -24 and dpx.min() < W + 24 and dpy.max() > -24 and dpy.min() < H + 24:
+                        dash_polys.append(np.rint(np.stack([dpx, dpy], axis=1) * 16.0).astype(np.int32))
+                d0 += period
+            if dash_polys:
+                dash_mask = np.zeros((H, W), np.uint8)
+                dash_w = max(2, int(round(3.4 * k)))
+                cv2.polylines(dash_mask, dash_polys, False, 255, dash_w, cv2.LINE_AA, 4)
+                blend_mask(f, dash_mask, self.acc_bgr, 0.96)
+
             if r["head"]:
-                ho = 1.0 - seg(tau, r["at"] + r["draw"], r["at"] + r["draw"] + 0.5)
-                hx, hy = path.at(prog * path.length)
+                ho = 1.0 - ease_inout(seg(tau, r["at"] + r["draw"], r["at"] + r["draw"] + 0.45))
+                if ho <= 0.002:
+                    continue
+                hx, hy = path.at(drawn_len)
                 px, py = px_of(view, float(hx), float(hy))
-                blend_disc(f, px, py, HALO_R * k, self.acc_bgr, HALO_A * ho)
-                blend_disc(f, px, py, HEAD_R * k, self.acc_bgr, ho)
+                # Tangent vector along route in screen space
+                eps_d = max(1e-6, min(path.length * 0.02, 12.0 / max(view.s, 1e-6)))
+                d_prev = max(0.0, drawn_len - eps_d)
+                d_next = min(path.length, drawn_len + eps_d * 0.25)
+                tx0, ty0 = px_of(view, *(float(v) for v in path.at(d_prev)))
+                tx1, ty1 = px_of(view, *(float(v) for v in path.at(d_next)))
+                vx, vy = tx1 - tx0, ty1 - ty0
+                vlen = math.hypot(vx, vy)
+                ux, uy = (vx / vlen, vy / vlen) if vlen > 1e-4 else (1.0, 0.0)
+
+                if r["is_sea"] and self.ship_sprite is not None:
+                    # Crisp crimson anchor dot under ship so route head stays exact
+                    blend_disc(f, px, py, HALO_R * k, self.acc_bgr, HEAD_HALO_A * ho)
+                    blend_disc(f, px, py, HEAD_R * k, self.acc_bgr, ho)
+                    # Gentle bobbing & horizontal tack flip matching travel direction
+                    spr = self.ship_sprite
+                    if ux < -0.05:
+                        spr = cv2.flip(spr, 1)
+                    sway = 2.2 * math.sin(tau * 2.4)
+                    M_rot = cv2.getRotationMatrix2D((spr.shape[1] / 2.0, spr.shape[0] * 0.62), sway, 1.0)
+                    spr_r = cv2.warpAffine(spr, M_rot, (spr.shape[1], spr.shape[0]), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+                    _blend_bgra(f, spr_r, px, py - 10.0 * k, 0.92 * ho)
+                else:
+                    # Double-ring crimson marker with soft halo + directional chevron
+                    blend_disc(f, px, py, HALO_R * k, self.acc_bgr, HEAD_HALO_A * ho)
+                    blend_disc(f, px, py, (HEAD_R + 2.2) * k, self.land_bgr, 0.78 * ho)
+                    blend_disc(f, px, py, HEAD_R * k, self.acc_bgr, ho)
+                    if vlen > 1e-4:
+                        nx, ny = -uy, ux
+                        chev_len = 13.0 * k
+                        chev_w = 5.5 * k
+                        tip = (px + ux * (HEAD_R * k + chev_len * 0.55), py + uy * (HEAD_R * k + chev_len * 0.55))
+                        left = (tip[0] - ux * chev_len + nx * chev_w, tip[1] - uy * chev_len + ny * chev_w)
+                        right = (tip[0] - ux * chev_len - nx * chev_w, tip[1] - uy * chev_len - ny * chev_w)
+                        cmask = np.zeros((H, W), np.uint8)
+                        cpts = np.rint(np.array([left, tip, right]) * 16.0).astype(np.int32)
+                        cv2.polylines(cmask, [cpts], False, 255, max(2, int(round(2.4 * k))), cv2.LINE_AA, 4)
+                        blend_mask(f, cmask, self.acc_bgr, 0.92 * ho)
 
     def visible_sea_names(self, view):
         """[(name entry, x, y, box)] of the sea names printed in `view`: up to `sea_names_max` of the names placed at the start (`place_sea_names`) whose

@@ -21,9 +21,28 @@ DATE_ITEM = obj({"date": YEAR, "label": STR, "word": INDEX, "accent": {"type": "
 PERSON = obj({"id": STR, "name": STR, "sub": {"type": "string"}, "word": INDEX, "strong": {"type": "boolean"}}, ["id", "name", "word"])
 TIE = obj({"from": STR, "to": STR, "kind": {"enum": ["descent", "marriage", "link"]}, "label": {"type": "string"}, "word": INDEX},
           ["from", "to", "kind"])
+ANIMATION_STYLES = ["archival_print", "etching_cutout", "gallery_wall", "ink_to_oil", "sketchbook_folio"]
+SIGNATURE_STYLES = ANIMATION_STYLES + ["cartographic_map"]
+VIA = {"oneOf": [
+    STR,
+    array({"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, 1),
+]}
+ANIMATION = obj({
+    "id": STR,
+    "style": {"enum": ANIMATION_STYLES},
+    "title": STR,
+    "subtitle": {"type": "string"},
+    "scene": {"type": "string"},
+    "lines": array(STR),
+    "highlight": {"type": "string"},
+    "picture_keys": array(STR),
+    "status": {"enum": ["open", "ready", "none"]},
+    "picture": {"type": ["string", "null"]},
+}, ["id", "style", "title", "status", "picture"])
 SHOW = {"oneOf": [REGION, PICTURE, WHOLE, obj({"want": STR, "else": FALLBACK}),
+                  obj({"animation": STR, "else": FALLBACK}),
                   obj({"pair": {"type": "array", "items": {"oneOf": [PICTURE, obj({"want": STR, "else": FALLBACK})]}, "minItems": 2, "maxItems": 2}}),
-                  obj({"map": obj({"places": array(STR, 1), "picture": STR}, ["places"]), "else": FALLBACK}),
+                  obj({"map": obj({"places": array(STR, 1), "picture": STR, "via": VIA}, ["places"]), "else": FALLBACK}),
                   # A time axis (TIME-01): 3 to 5 dated events the narration states, each grown on the word that says it.
                   obj({"dates": obj({"items": array(DATE_ITEM, 3) | {"maxItems": 5}}), "else": FALLBACK}),
                   # A relations tree (TREE-01): 3 or more people and the ties the narration states between them.
@@ -42,10 +61,21 @@ CAST = obj({"id": STR, "kind": {"enum": ["person", "place", "work", "thing", "id
            ["id", "kind", "name", "also", "strip", "sub", "shown_by"])
 PART_VIEW_KINDS = frozenset(("work", "object", "document", "place"))
 PART_REGION_PREFIX = "WANTPART_"
+WIDER_ENTRY = {"oneOf": [
+    STR,
+    {"type": "object", "properties": {
+        "search": STR,
+        "step": {"type": "integer", "enum": [2, 3]},
+        "kind": {"enum": ["portrait", "work", "place", "object", "document", "photo", "event", "other"]},
+        "what": {"type": "string"},
+    }, "required": ["search"], "additionalProperties": False},
+]}
 WANTED = obj({"id": STR, "subject": STR, "kind": {"enum": ["portrait", "work", "place", "object", "document", "clip"]},
               "search": STR, "alt": array(STR), "period": {"enum": ["then", "later", "today", None]},
               "status": {"enum": ["open", "found", "none"]}, "picture": {"type": ["string", "null"]}, "tried": array(STR),
-              "refused": array(STR), "must_show": STR, "part_region": STR}, ["id", "subject", "kind", "search", "alt", "period", "status", "picture", "tried"])
+              "refused": array(STR), "must_show": STR, "part_region": STR,
+              "wider": {"type": "array", "items": WIDER_ENTRY, "maxItems": 2}},
+             ["id", "subject", "kind", "search", "alt", "period", "status", "picture", "tried"])
 MOMENT = obj({"id": STR, "line": STR, "w0": INDEX, "w1": INDEX, "about": {"type": ["string", "null"]},
               "show": SHOW, "move": {"enum": ["hold", "push", "travel", "pull"]}, "from": STR,
               "say": array(INTENT), "why": STR, "about_not_shown": STR},
@@ -53,7 +83,10 @@ MOMENT = obj({"id": STR, "line": STR, "w0": INDEX, "w1": INDEX, "about": {"type"
 CAPTION_TITLE = STR | {"maxLength": CAPTION_MAX}
 CAPTION = {"oneOf": [CAPTION_TITLE, obj({"title": CAPTION_TITLE, "by": {"type": "string", "maxLength": CAPTION_BY_MAX}})]}
 SCHEMA = obj({"schema": {"const": "bti.visual/1"}, "made_from": obj({"narration": STR, "timing": STR}),
-              "cast": array(CAST), "heads": array(STR) | {"uniqueItems": True}, "wanted": array(WANTED), "moments": array(MOMENT),
+              "cast": array(CAST), "heads": array(STR) | {"uniqueItems": True}, "wanted": array(WANTED),
+              "visual_signature": {"type": "array", "items": {"enum": SIGNATURE_STYLES}, "minItems": 1, "maxItems": 2},
+              "animations": {"type": "array", "items": ANIMATION, "maxItems": 2},
+              "moments": array(MOMENT),
               "captions": {"type": "object", "additionalProperties": CAPTION}},
              ["schema", "made_from", "cast", "wanted", "moments"])
 VALIDATOR = Draft202012Validator(SCHEMA)

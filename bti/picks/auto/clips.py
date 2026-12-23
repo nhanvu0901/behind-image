@@ -51,7 +51,16 @@ def _preview_windows(info, moments):
         end = min(duration, start + length)
         if [start, end] not in windows:
             windows.append([start, end])
-    return windows or [[0, min(PREVIEW_SECONDS, duration)]]
+    if windows:
+        return windows
+    if duration >= 45:
+        for frac in (0.25, 0.55):
+            start = int(duration * frac)
+            end = min(duration, start + min(PREVIEW_SECONDS, duration - start))
+            if end - start >= MIN_SPAN and [start, end] not in windows:
+                windows.append([start, end])
+        return windows
+    return [[0, min(PREVIEW_SECONDS, duration)]]
 
 
 def _youtube_cards(project, query, ranked, query_count, *, stopped, time_left, log, limited, clock):
@@ -144,8 +153,10 @@ def search_round_two(project, requests, state, first, *, web, clock=time.monoton
         def eligible_candidates():
             return [c for c in clips.gather_candidates(list(replies), search=replies.__getitem__) if c["id"] not in refused]
 
-        for q in (query, f"{query} documentary"):
+        for idx, q in enumerate((query, f"{query} documentary", f"{query} art history")):
             if stopped():
+                break
+            if idx == 2 and len(eligible_candidates()) >= 2:
                 break
             with web_source.ticket():
                 n = asearch.web_ask(project, row, state, web, q, clock=clock, skipped={},

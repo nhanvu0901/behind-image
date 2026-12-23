@@ -1,0 +1,360 @@
+"""Comprehensive tests for Pillar 4: 6-Style Artistic Animation Pipeline."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from bti.compose import compose
+from bti.editor.hints import HINTS
+from bti.picks import doc as picks_doc
+from bti.picks.auto import write as picks_write
+from bti.visual import animate, job, projection, schema, validate
+
+
+def _make_sample_image(path: Path, color: tuple[int, int, int] = (140, 100, 68), seed: int = 1) -> Path:
+    rng = np.random.default_rng(seed)
+    h, w = 480, 640
+    arr = np.full((h, w, 3), color, dtype=np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    arr[..., 0] += 45.0 * np.sin(xx / 65.0)
+    arr[..., 1] += 38.0 * np.cos(yy / 58.0)
+    arr[..., 2] += 32.0 * np.sin((xx + yy) / 90.0)
+    arr += rng.normal(0.0, 8.0, (h, w, 3)).astype(np.float32)
+    cv2.circle(arr, (w // 2, h // 2), 110, (210, 178, 120), -1)
+    cv2.rectangle(arr, (90, 90), (220, 260), (65, 92, 95), -1)
+    img_u8 = np.clip(arr, 0, 255).astype(np.uint8)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), cv2.cvtColor(img_u8, cv2.COLOR_RGB2BGR))
+    return path
+
+
+def _base_docs():
+    sentences = [
+        ("Opening sentence here.", 0.0, 6.0, "c0", "cold_open"),
+        ("First history sentence plays now.", 6.0, 13.0, "c1", "step"),
+        ("Second history sentence continues.", 13.0, 20.0, "c1", "step"),
+        ("Closing sentence settles calmly.", 20.0, 27.0, "c2", "closing"),
+    ]
+    words, beats, chapters, moments = [], [], [], []
+    seen_ch = set()
+    for i, (text, start, end, cid, role) in enumerate(sentences):
+        if cid not in seen_ch:
+            seen_ch.add(cid)
+            chapters.append({"id": cid, "name": cid.upper(), "role": role})
+        w0 = len(words)
+        toks = text.split()
+        step = (end - start) / len(toks)
+        words.extend({"w": w, "s": start + j * step, "e": start + (j + 1) * step} for j, w in enumerate(toks))
+        bid = f"b{i:04d}"
+        beats.append({"id": bid, "chapter": cid, "w0": w0, "w1": len(words)})
+        moments.append({
+            "id": f"m{i}",
+            "line": bid,
+            "w0": w0,
+            "w1": len(words),
+            "about": None,
+            "show": {"whole": True},
+            "move": "hold",
+            "from": "whole" if i == 0 else "previous",
+            "say": [],
+            "why": "Minh họa.",
+        })
+    timing = {"duration": 27.0, "chapters": chapters, "beats": beats, "words": words}
+    visual = {
+        "schema": "bti.visual/1",
+        "made_from": {"narration": "h1", "timing": "h2"},
+        "cast": [],
+        "wanted": [],
+        "visual_signature": ["gallery_wall", "cartographic_map"],
+        "animations": [{
+            "id": "anim1",
+            "style": "gallery_wall",
+            "title": "Early Studio Works",
+            "subtitle": "Oil studies, 1433–1438",
+            "status": "open",
+            "picture": None,
+        }],
+        "moments": moments,
+    }
+    visual["moments"][1]["show"] = {"animation": "anim1", "else": {"whole": True}}
+    visual["moments"][2]["show"] = {"animation": "anim1", "else": {"whole": True}}
+    visual["moments"][3]["show"] = {"region": "SUBJECT"}
+    picks = {
+        "main_asset": "main",
+        "assets": {
+            "main": {
+                "file": "media/main.png",
+                "kind": "image",
+                "width": 640,
+                "height": 480,
+                "regions": {
+                    "FACE": {"x": 320, "y": 240, "rx": 90, "ry": 90, "label": "face"},
+                    "SUBJECT": {"x": 320, "y": 240, "rx": 210, "ry": 160, "label": "subject"},
+                },
+            },
+        },
+    }
+    return visual, timing, picks
+
+
+def test_schema_and_validation_for_animations_signature_and_map_via():
+    visual, timing, picks = _base_docs()
+    issues = validate.validate(visual, timing, picks)
+    errors = [i for i in issues if i.get("level") not in ("review", "warning")]
+    assert errors == [], errors
+
+    # map.via supports both coordinate pairs and string
+    visual_map = json.loads(json.dumps(visual))
+    visual_map["moments"][1]["show"] = {
+        "map": {"places": ["Paris, France", "Rome, Italy"], "via": [[2.35, 48.85], [7.26, 43.70]]},
+        "else": {"whole": True},
+    }
+    visual_map["moments"][2]["show"] = {
+        "map": {"places": ["Rome, Italy", "Naples, Italy"], "via": "13.0, 41.2"},
+        "else": {"whole": True},
+    }
+    map_shape_errors = [e for e in schema.VALIDATOR.iter_errors(visual_map)]
+    assert map_shape_errors == []
+
+    # Invalid signature (>2 items or unknown style)
+    bad_sig = json.loads(json.dumps(visual))
+    bad_sig["visual_signature"] = ["gallery_wall", "ink_to_oil", "archival_print"]
+    assert list(schema.VALIDATOR.iter_errors(bad_sig))
+
+    bad_sig2 = json.loads(json.dumps(visual))
+    bad_sig2["visual_signature"] = ["not_a_style"]
+    assert list(schema.VALIDATOR.iter_errors(bad_sig2))
+
+    # Unknown animation id
+    bad_ref = json.loads(json.dumps(visual))
+    bad_ref["moments"][1]["show"] = {"animation": "missing_anim", "else": {"whole": True}}
+    codes = {i.get("code") for i in validate.validate(bad_ref, timing, picks)}
+    assert "animation_unknown" in codes
+
+    # Unused animation warning
+    unused = json.loads(json.dumps(visual))
+    unused["moments"][1]["show"] = {"whole": True}
+    unused["moments"][2]["show"] = {"whole": True}
+    unused_issues = validate.validate(unused, timing, picks)
+    assert any(i.get("code") == "animation_unused" and i.get("level") == "warning" for i in unused_issues)
+
+    # Disallowed in cold open and closing chapter
+    in_open = json.loads(json.dumps(visual))
+    in_open["moments"][0]["show"] = {"animation": "anim1", "else": {"whole": True}}
+    open_codes = {i.get("code") for i in validate.validate(in_open, timing, picks)}
+    assert "animation_in_opening" in open_codes
+
+    in_close = json.loads(json.dumps(visual))
+    in_close["moments"][3]["show"] = {"animation": "anim1", "else": {"whole": True}}
+    close_codes = {i.get("code") for i in validate.validate(in_close, timing, picks)}
+    assert "animation_in_close" in close_codes
+
+    # Max 2 animations per video
+    too_many = json.loads(json.dumps(visual))
+    too_many["animations"] = [
+        {"id": f"a{i}", "style": "gallery_wall", "title": f"T{i}", "status": "open", "picture": None}
+        for i in range(3)
+    ]
+    assert list(schema.VALIDATOR.iter_errors(too_many))
+
+    # Hints updated four -> six
+    assert "six" in HINTS["clips_too_few"]["fix"].lower() or "2 to 6" in HINTS["clips_too_few"]["fix"]
+    assert "six" in HINTS["clips_too_many"]["fix"].lower()
+
+
+def test_clamp_duration_and_clean_folio_labels():
+    assert animate.clamp_duration(1.2) == 6.0
+    assert animate.clamp_duration(15.5) == 15.5
+    assert animate.clamp_duration(99.0) == 35.0
+    assert animate.clamp_duration(float("nan")) == 6.0
+
+    # Zero forbidden AI-document stamps allowed in sketchbook_folio
+    assert animate._clean_folio_text("Fig. 1 — Survivors on the raft") == "Survivors on the raft"
+    assert animate._clean_folio_text("STUDY PLATE II · INK & WASH") == "INK & WASH"
+    assert animate._clean_folio_text("FOLIO XV — Naval Testimony") == "Naval Testimony"
+    assert "Fig." not in animate._clean_folio_text("Fig. 2 - The Launch")
+    assert "STUDY PLATE" not in animate._clean_folio_text("STUDY PLATE I")
+
+    # Verify etching FIXED_STYLE_BLOCK is locked
+    assert "#F3EBD9" in animate.FIXED_STYLE_BLOCK
+    assert "#3B2F26" in animate.FIXED_STYLE_BLOCK
+    assert "#8C2F23" in animate.FIXED_STYLE_BLOCK
+    assert "NO text" in animate.FIXED_STYLE_BLOCK
+
+
+@pytest.mark.parametrize("style", animate.SUPPORTED_STYLES)
+def test_render_all_five_animation_styles_1080p(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, style: str):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required")
+    monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
+    main_img = _make_sample_image(tmp_path / "main.png", (128, 92, 62), seed=10)
+    pool_img = _make_sample_image(tmp_path / "study_one.png", (84, 112, 114), seed=20)
+    spec = {
+        "id": "anim1",
+        "style": style,
+        "title": "The Shipwreck Account",
+        "subtitle": "London Gazette, September 1816",
+        "scene": "A wooden raft adrift beneath muted storm clouds.",
+        "lines": [
+            "Survivors reached the coast after thirteen days at sea.",
+            "Their account contradicted the official naval report.",
+        ],
+        "highlight": "thirteen days at sea",
+        "status": "open",
+        "picture": None,
+    }
+    out_mp4 = tmp_path / f"{style}.mp4"
+    res = animate.render_animation(
+        spec,
+        2.0,
+        out_mp4,
+        project_dir=tmp_path,
+        main_image=main_img,
+        pool_images=[pool_img],
+        use_real_models=(style == "etching_cutout"),
+        min_duration_s=2.0,
+    )
+    assert res == out_mp4 and out_mp4.is_file() and out_mp4.stat().st_size > 10_000
+
+    cap = cv2.VideoCapture(str(out_mp4))
+    try:
+        assert int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) == 1920
+        assert int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) == 1080
+        assert round(cap.get(cv2.CAP_PROP_FPS)) == 30
+        n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        assert n_frames >= 55
+        cap.set(cv2.CAP_PROP_POS_FRAMES, n_frames // 2)
+        ok, frame = cap.read()
+        assert ok and frame is not None
+        assert frame.std() > 15.0  # non-blank frame
+
+        if style == "gallery_wall":
+            # Verify bright architectural plaster wall & non-flat wainscot/molding variance
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            upper_plaster = rgb[120:260, 120:360]
+            lower_wainscot = rgb[900:1030, 120:360]
+            assert upper_plaster.mean() > 140.0  # bright architectural plaster, NOT flat dark brown
+            assert upper_plaster.mean() - lower_wainscot.mean() > 45.0  # clear wainscot contrast
+            assert rgb.std() > 35.0
+    finally:
+        cap.release()
+
+
+def test_projection_and_composer_continuous_foot01_and_fallback():
+    visual, timing, picks = _base_docs()
+    picks["assets"]["anim_vid"] = {
+        "file": "media/anim_vid.mp4",
+        "kind": "video",
+        "width": 1920,
+        "height": 1080,
+        "duration": 18.0,
+        "title": "Early Studio Works",
+        "caption": "Early Studio Works",
+        "caption_by": "Oil studies, 1433-1438",
+    }
+
+    # Case 1: ready animation projects to context/outside and composes as FOOT-01 across consecutive moments
+    ready = json.loads(json.dumps(visual))
+    ready["animations"][0].update(status="ready", picture="anim_vid")
+    proj = projection.project(ready, timing, "main")
+    assert proj["lines"][1]["items"] == [{"asset": "anim_vid", "region": None, "role": "context"}]
+    assert "outside" in proj["lines"][1]["kinds"]
+
+    board, _ = compose(ready, timing, picks, {"id": "gae"})
+    foot_shots = [s for s in board["shots"] if s["technique"] == "FOOT-01"]
+    assert len(foot_shots) == 1  # schedule joins consecutive identical animation moments
+    assert foot_shots[0]["slots"] == {"footage": {"asset": "anim_vid"}}
+    assert foot_shots[0]["params"]["source_in_s"] == 0
+
+    # Case 2: unmerged consecutive FOOT-01 shots (e.g. separated by a chapter mark) advance source_in_s continuously!
+    split_timing = json.loads(json.dumps(timing))
+    split_timing["chapters"] = [
+        {"id": "c0", "name": "C0", "role": "cold_open"},
+        {"id": "c1", "name": "C1", "role": "step"},
+        {"id": "c1b", "name": "C1B", "role": "step", "lead": {"start": 12.0, "end": 14.0, "kind": "card"}},
+        {"id": "c2", "name": "C2", "role": "closing"},
+    ]
+    split_timing["beats"][2]["chapter"] = "c1b"
+    board_split, _ = compose(ready, split_timing, picks, {"id": "gae"})
+    split_foot = [s for s in board_split["shots"] if s["technique"] == "FOOT-01"]
+    assert len(split_foot) == 2
+    assert split_foot[0]["params"]["source_in_s"] == 0
+    assert split_foot[1]["params"]["source_in_s"] > 0.0
+    assert split_foot[1]["params"]["source_in_s"] == pytest.approx(
+        split_foot[1]["start"]["t"] - split_foot[0]["start"]["t"], abs=0.05
+    )
+
+    # Case 3: status == "none" falls back cleanly to show["else"]
+    none_vis = json.loads(json.dumps(visual))
+    none_vis["animations"][0].update(status="none", picture=None)
+    none_proj = projection.project(none_vis, timing, "main")
+    assert none_proj["lines"][1]["items"] == [{"asset": "main", "region": None, "role": "main"}]
+    none_board, _ = compose(none_vis, timing, picks, {"id": "gae"})
+    assert all(s["technique"] != "FOOT-01" for s in none_board["shots"])
+
+
+def test_render_planned_animations_end_to_end_and_error_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required")
+    monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
+    media = tmp_path / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    main_img = _make_sample_image(media / "main.png", (120, 88, 60), seed=3)
+    visual, timing, picks = _base_docs()
+    visual["animations"].append({
+        "id": "anim_unused",
+        "style": "ink_to_oil",
+        "title": "Unused Study",
+        "status": "open",
+        "picture": None,
+    })
+    picks_doc.save(tmp_path, picks)
+    writer = picks_write.Writer(tmp_path, "agent:test", redo=True)
+
+    # Fast synthetic renderer seam producing a valid tiny MP4 so test completes in <1s
+    def fake_renderer(spec, dur, out_path, **kwargs):
+        assert spec["id"] == "anim1"
+        assert dur == pytest.approx(14.0, abs=0.05)
+        assert kwargs["main_image"] == main_img
+        assert kwargs["use_real_models"] is False
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0xF3EBD9:s=320x180:r=30:d=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out_path),
+        ], check=True)
+        return out_path
+
+    logs = []
+    updated = job.render_planned_animations(
+        tmp_path, visual, timing, "main", writer,
+        log=logs.append, renderer=fake_renderer,
+    )
+    a1, a_unused = updated["animations"]
+    assert a1["status"] == "ready"
+    assert a1["picture"]
+    assert a_unused["status"] == "open" and a_unused["picture"] is None
+
+    saved_picks = picks_doc.load_or_new(tmp_path)
+    asset = saved_picks["assets"][a1["picture"]]
+    assert asset["kind"] == "video"
+    assert asset["caption"] == "Early Studio Works"
+    assert (tmp_path / asset["file"]).is_file()
+
+    # On renderer error, gracefully mark status='none' and never raise
+    def failing_renderer(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    err_logs = []
+    fallback_vis = job.render_planned_animations(
+        tmp_path, visual, timing, "main", writer,
+        log=err_logs.append, renderer=failing_renderer,
+    )
+    assert fallback_vis["animations"][0]["status"] == "none"
+    assert fallback_vis["animations"][0]["picture"] is None
+    assert any("anim1" in msg for msg in err_logs)

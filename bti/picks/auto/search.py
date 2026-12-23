@@ -93,6 +93,50 @@ _RETRY_BROAD_SUFFIXES = {
     "object": ("museum", "historical"),
     "event": ("engraving", "illustration"),
 }
+_CLIP_DROP_WORDS = _RETRY_DROP_WORDS | frozenset({
+    "and", "or", "to", "for", "as", "is", "are", "was", "were", "it", "its", "into", "over", "under",
+    "between", "through", "during", "about", "after", "before", "while", "where", "when", "how",
+    "very", "more", "most", "some", "many", "such", "like",
+    "museum", "gallery", "collection", "exhibition", "archive", "archives", "library", "manuscript",
+    "catalog", "catalogue", "plate", "folio", "study", "sketch", "depiction", "representation",
+    "illustration", "reproduction", "documentary", "footage", "film", "clip", "video", "scene", "view",
+    "era", "age", "style", "school", "master", "masters", "artist", "artists", "painter", "painters",
+    "sculptor", "technique", "method", "tradition", "ritual", "ceremony", "practice", "custom",
+    "history", "background", "context", "painting", "paintings", "portrait", "portraits",
+    "drawing", "drawings", "engraving", "engravings", "print", "prints", "artwork", "work", "works",
+    "ca", "bc", "ad", "bce", "ce", "naval",
+    "french", "italian", "dutch", "flemish", "spanish", "german", "english", "british", "american",
+    "greek", "roman", "persian", "ottoman", "venetian", "florentine", "parisian", "european",
+    "asian", "african", "chinese", "japanese", "russian", "indian", "egyptian", "nordic",
+    "mediterranean", "atlantic", "pacific",
+})
+
+
+def compact_clip_query(query: str) -> str:
+    """Shorten an academic/historical clip query to 2-4 concrete visual keywords for stock video search."""
+    tokens = [t.strip(".,;:()\"'[]") for t in str(query or "").split()]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return ""
+    kept: list[str] = []
+    seen_cf: set[str] = set()
+    for t in tokens:
+        low = t.lower()
+        if _RETRY_YEAR_RE.fullmatch(t) or low in _CLIP_DROP_WORDS or low in seen_cf:
+            continue
+        seen_cf.add(low)
+        kept.append(t)
+    if not kept:
+        non_year: list[str] = []
+        seen_ny: set[str] = set()
+        for t in tokens:
+            low = t.lower()
+            if _RETRY_YEAR_RE.fullmatch(t) or low in seen_ny:
+                continue
+            seen_ny.add(low)
+            non_year.append(t)
+        kept = non_year[-2:] if non_year else tokens[-2:]
+    return " ".join(kept[-4:]).strip()
 
 
 def retry_query_for(want: dict, tried: list[str] | None = None) -> tuple[str | None, bool]:
@@ -103,6 +147,11 @@ def retry_query_for(want: dict, tried: list[str] | None = None) -> tuple[str | N
         return None, False
     tried_cf = {" ".join(q.split()).casefold() for q in (tried or []) if isinstance(q, str) and q.strip()}
     tried_cf.add(base.casefold())
+    if want.get("type") == "clip":
+        compact_q = compact_clip_query(base)
+        if compact_q and compact_q.casefold() not in tried_cf:
+            return compact_q, False
+        return None, False
     if want.get("type") == "map":
         if "," in base:
             city = base.split(",")[0].strip()
@@ -457,6 +506,20 @@ def search_want(pdir: Path, want: dict, state: dict, *, main_key: str, search, f
             if cancelled():
                 return
             ask(src, q, FIRST_LIMIT if qi == 0 else MORE_LIMIT)
+    if (want["type"] == "clip" and not any(by_source.values()) and not (skipped and not by_source)
+            and not (failed and not by_source) and not cancelled()):
+        tried_cf = {" ".join(q.split()).casefold() for q in (w.get("tried_queries") or w["queries"]) if isinstance(q, str) and q.strip()}
+        for q in w["queries"]:
+            compact_q = compact_clip_query(q)
+            if compact_q and compact_q.casefold() not in tried_cf:
+                w["retried"] = True
+                w["retry_query"] = compact_q
+                w["tried_queries"] = list(dict.fromkeys([*(w.get("tried_queries") or []), compact_q]))
+                for src in sources_for(want):
+                    if cancelled():
+                        return
+                    ask(src, compact_q, FIRST_LIMIT)
+                break
     kinds = set(want.get("kinds") or w.get("kinds") or [])
     is_outside_or_compare = bool(kinds & {"outside", "compare"})
     needs_web = is_outside_or_compare or (sum(len(v) for v in by_source.values()) < ENOUGH)

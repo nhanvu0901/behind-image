@@ -8,17 +8,72 @@ import math
 from bti.picks.doc import caption_fields, caption_value_valid
 
 
+_HISTORICAL_CONTEXT_KINDS = frozenset(('portrait', 'work', 'place', 'object', 'document'))
+
+
+def _normalize_wider(w: dict, subject_name: str) -> list[dict]:
+    """Normalize optional `wider` entries into webround's `{step, search, kind, what}` shape."""
+    raw = w.get('wider')
+    out: list[dict] = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if len(out) >= 2:
+                break
+            if isinstance(entry, str):
+                q = ' '.join(entry.split())
+                step = 2 + len(out)
+                kind = w['kind']
+                what = subject_name
+            elif isinstance(entry, dict):
+                q = ' '.join(str(entry.get('search') or '').split())
+                step = int(entry.get('step') or (2 + len(out)))
+                if step not in (2, 3):
+                    step = 2 + len(out)
+                kind = entry.get('kind') or w['kind']
+                what = str(entry.get('what') or subject_name)
+            else:
+                continue
+            if not q or q.casefold() in {x['search'].casefold() for x in out}:
+                continue
+            out.append({'step': step, 'search': q, 'kind': kind, 'what': what})
+        return out
+    # No explicit `wider`: for historical context wants, synthesize a clean step-2 fallback
+    # from a second alt query or a distinct concise subject name (avoiding duplicates with search/alt[0]).
+    if w.get('kind') in _HISTORICAL_CONTEXT_KINDS and w.get('period', 'then') == 'then':
+        alt = [' '.join(str(q or '').split()) for q in (w.get('alt') or []) if str(q or '').strip()]
+        cand_queries = []
+        if len(alt) >= 2:
+            cand_queries.append(alt[1])
+        subj = ' '.join(str(subject_name or '').split())
+        if subj and len(subj.split()) <= 6:
+            cand_queries.append(subj)
+        primary_cf = {' '.join(str(w.get('search') or '').split()).casefold()}
+        if alt:
+            primary_cf.add(alt[0].casefold())
+        for q in cand_queries:
+            if len(out) >= 2:
+                break
+            if q.casefold() not in primary_cf and q.casefold() not in {x['search'].casefold() for x in out}:
+                out.append({'step': 2 + len(out), 'search': q, 'kind': w['kind'], 'what': subject_name})
+    return out
+
+
 def search_requests(visual: dict) -> list[dict]:
     """Translate each wanted picture once to the existing search vocabulary."""
     members = {c['id']: c for c in visual['cast']}
     out = []
     for n, w in enumerate(visual['wanted'], 1):
         line = next((m['line'] for m in visual['moments'] if any(part.get('want') == w['id'] for part in [m['show'], *m['show'].get('pair', [])])), '')
-        out.append({'id': w['id'], 'beat': line, 'n': n, 'type': 'clip' if w['kind'] == 'clip' else 'context', 'kind': w['kind'],
-                    'what': members[w['subject']]['name'], 'entity': members[w['subject']]['name'],
-                    'search': w['search'], 'alt': w['alt'], 'period': w['period'], 'kinds': ['outside']})
+        subject_name = members[w['subject']]['name']
+        row = {'id': w['id'], 'beat': line, 'n': n, 'type': 'clip' if w['kind'] == 'clip' else 'context', 'kind': w['kind'],
+               'what': subject_name, 'entity': subject_name,
+               'search': w['search'], 'alt': w['alt'], 'period': w['period'], 'kinds': ['outside']}
+        wider = _normalize_wider(w, subject_name)
+        if wider:
+            row['wider'] = wider
         if w['kind'] == 'clip' and w.get('refused'):
-            out[-1]['refused'] = list(w['refused'])
+            row['refused'] = list(w['refused'])
+        out.append(row)
     return out
 
 
@@ -202,6 +257,167 @@ def apply_maps(visual: dict, keys: dict) -> dict:
     return out
 
 
+def _trim_caption_line(text: str, limit: int) -> str:
+    clean = ' '.join(str(text or '').split()).strip()
+    if len(clean) <= limit:
+        return clean
+    cut = clean[:limit].rsplit(' ', 1)[0].strip()
+    return (cut or clean[:limit]).rstrip(' ,;:-—–')
+
+
+def _animation_caption(anim: dict) -> dict | str:
+    """Build a short English caption dict/string for an imported generated animation."""
+    from bti.compose.text_guard import has_vietnamese
+    from bti.picks.doc import CAPTION_BY_MAX, CAPTION_MAX, caption_valid, caption_value_valid
+
+    title = _trim_caption_line(anim.get('title') or '', CAPTION_MAX)
+    if not title or has_vietnamese(title) or not caption_valid(title):
+        return ''
+    sub = _trim_caption_line(anim.get('subtitle') or '', CAPTION_BY_MAX)
+    if sub and not has_vietnamese(sub) and caption_value_valid({'title': title, 'by': sub}):
+        return {'title': title, 'by': sub}
+    return title
+
+
+def animation_duration(visual: dict, timing: dict, anim_id: str) -> float:
+    """Sum exact spoken duration across all moments referencing an animation id."""
+    from bti.visual.validate import _moment_span
+
+    words = timing.get('words') or []
+    total = 0.0
+    for moment in visual.get('moments') or []:
+        show = moment.get('show') or {}
+        if not isinstance(show, dict) or show.get('animation') != anim_id:
+            continue
+        w0, w1 = moment.get('w0'), moment.get('w1')
+        if isinstance(w0, int) and isinstance(w1, int) and not isinstance(w0, bool) and not isinstance(w1, bool) and 0 <= w0 < w1 <= len(words):
+            total += _moment_span(moment, timing)
+    return total
+
+
+def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, writer, *, log=None, cancelled=None, use_real_models=None, renderer=None) -> dict:
+    """Render every used animation explicitly planned in `visual['animations']` (Cách A).
+
+    Never invents fallback animations for failed single-image `wanted` searches.
+    On any render/import failure, marks the entry `status='none'` and `picture=None`
+    so moments cleanly fall back to `show['else']`.
+    """
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+    from bti.media import clips as media_clips
+    from bti.picks import doc
+    from bti.visual import animate, repair
+
+    animations = visual.get('animations') or []
+    if not animations:
+        return visual
+    pdir = Path(pdir)
+    out = copy.deepcopy(visual)
+    log_fn = log or (lambda _msg: None)
+    cancel_fn = cancelled or (lambda: False)
+    if use_real_models is None:
+        use_real_models = os.environ.get('BTI_NO_REAL_MODELS') != '1'
+    render_fn = renderer or animate.render_animation
+
+    wants_by_id = {w['id']: w for w in out.get('wanted') or [] if isinstance(w, dict) and w.get('id')}
+    cache_root = pdir / 'cache' / 'animations'
+
+    for anim in out['animations']:
+        if cancel_fn():
+            break
+        aid = anim.get('id')
+        if not aid:
+            continue
+        duration_s = animation_duration(out, timing, aid)
+        if duration_s <= 0.0:
+            continue
+        current = doc.load_or_new(pdir)
+        assets = current.get('assets') or {}
+        main_asset = assets.get(main_key) or {}
+        main_rel = main_asset.get('file')
+        main_image = (pdir / main_rel) if main_rel and (pdir / main_rel).is_file() else None
+
+        pool_images: list[Path] = []
+        seen_paths: set[str] = set()
+
+        def add_image(asset_key: str) -> None:
+            rec = assets.get(asset_key) or {}
+            if rec.get('kind') == 'video':
+                return
+            rel = rec.get('file')
+            if not rel:
+                return
+            cand = pdir / rel
+            if not cand.is_file():
+                return
+            norm = str(cand.resolve())
+            if norm not in seen_paths:
+                seen_paths.add(norm)
+                pool_images.append(cand)
+
+        for ref in anim.get('picture_keys') or []:
+            if ref in wants_by_id:
+                w = wants_by_id[ref]
+                if w.get('status') == 'found' and w.get('picture'):
+                    add_image(w['picture'])
+            elif ref in assets:
+                add_image(ref)
+
+        if anim.get('style') in ('gallery_wall', 'sketchbook_folio') and len(pool_images) < 2:
+            for k in assets:
+                if k == main_key:
+                    continue
+                add_image(k)
+                if len(pool_images) >= 4:
+                    break
+
+        try:
+            cache_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=f'{aid}-', dir=cache_root) as td:
+                tmp_mp4 = Path(td) / f'{aid}.mp4'
+                render_fn(
+                    anim,
+                    duration_s,
+                    tmp_mp4,
+                    project_dir=pdir,
+                    main_image=main_image,
+                    pool_images=pool_images,
+                    use_real_models=bool(use_real_models),
+                )
+                sig_payload = json.dumps({'id': aid, 'style': anim.get('style'), 'title': anim.get('title'), 'dur': round(duration_s, 1)}, sort_keys=True)
+                ident = f'anim:{aid}:{hashlib.sha256(sig_payload.encode()).hexdigest()[:12]}'
+                cap_value = _animation_caption(anim)
+                cap_title = cap_value['title'] if isinstance(cap_value, dict) else (cap_value or str(anim.get('title') or aid))
+                credit = {
+                    'title': cap_title,
+                    'author': 'Behind the Image Studio',
+                    'source': 'generated_animation',
+                    'style': anim.get('style'),
+                    'flag': None,
+                }
+                stored = media_clips.store_clip(pdir, ident, tmp_mp4, credit, require_root=False)
+            ops = [{'op': 'import', 'source': 'web', 'source_id': ident, 'ref': 'anim'}]
+            if cap_value:
+                ops.append({'op': 'set_caption', 'asset': '$anim', **caption_fields(cap_value)})
+            res = repair.send_caption_batch(
+                writer,
+                ops,
+                f'Agent viết kịch bản hình: hoạt họa {aid}',
+                prefetched={0: stored},
+                refused=lambda _: log_fn(f'{aid}: Bỏ chú thích hoạt họa không hợp lệ.'),
+            )
+            asset_key = res['created']['refs']['anim']
+            anim['status'] = 'ready'
+            anim['picture'] = asset_key
+        except Exception as exc:
+            log_fn(f'{aid}: Không thể dựng hoạt họa ({exc}); dùng hình dự phòng.')
+            anim['status'] = 'none'
+            anim['picture'] = None
+    return out
+
+
 def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **seams):
     """Start a visual-script job using the project's picks agent."""
     import json
@@ -374,20 +590,43 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
         visual, found = state['visual'], state['search']
         requests = search_requests(visual)
         clock = seams.get('clock') or time.time
-        deadline = clock() + search.SEARCH_SECONDS
         first = {'wants': {wid: {'pick': row.get('pick')} for wid, row in state['choice'].items()}}
-        found = webround.search_round_two(pdir, requests, found, first, main_key=inp.painting.key,
-                     web=web, fetch_thumb=seams.get('fetch_thumb') or search.default_fetch_thumb,
-                     clock=clock, cancelled=ctx.cancelled, progress=ctx.progress,
-                     save=lambda _: None, search=seams.get('search'), wiki_search=seams.get('wiki_search'))
+        open_image_wants = [
+            req for req in requests
+            if req['type'] == 'context' and (
+                not found['wants'].get(req['id'], {}).get('candidates')
+                or (first['wants'].get(req['id']) or {}).get('pick') is None
+            )
+        ]
+        open_clip_wants = [
+            req for req in requests
+            if req['type'] == 'clip' and (
+                not found['wants'].get(req['id'], {}).get('candidates')
+                or (state['choice'].get(req['id']) or {}).get('pick') is None
+            )
+        ]
+        saved_max = web.max
+        reserve = min(6, 2 * len(open_clip_wants), web.left() - 1) if (open_image_wants and open_clip_wants and web.left() > 4) else 0
+        if reserve:
+            web.max = max(web.spent, saved_max - reserve)
+        try:
+            found = webround.search_round_two(pdir, requests, found, first, main_key=inp.painting.key,
+                         web=web, fetch_thumb=seams.get('fetch_thumb') or search.default_fetch_thumb,
+                         clock=clock, cancelled=ctx.cancelled, progress=ctx.progress,
+                         save=lambda _: None, search=seams.get('search'), wiki_search=seams.get('wiki_search'))
+        finally:
+            if reserve:
+                web.max = saved_max
+                found['web'] = web.public()
         def save_budget():
             # A paid request can finish just after cancellation. Keep its count for a resumed job.
             cache['web'] = web.public()
             checkpoint.save(pdir, cache, cancelled=lambda: False)
 
+        clip_deadline = clock() + search.SEARCH_SECONDS
         clips.search_round_two(pdir, requests, found, state['choice'], web=web, clock=clock,
                                cancelled=ctx.cancelled, log=ctx.log, paid_search=seams.get('clip_search'),
-                               time_left=lambda: deadline - clock(), progress=ctx.progress, save_budget=save_budget)
+                               time_left=lambda: clip_deadline - clock(), progress=ctx.progress, save_budget=save_budget)
         for row in found['wants'].values():
             row['tried_queries'] = list(dict.fromkeys(row.get('tried_queries', []) + (row.get('web') or {}).get('queries', [])))
         state['search'] = found
@@ -604,6 +843,12 @@ def start(pid, pdir, *, model=None, manager=None, by_run=False, afresh=False, **
             if key:
                 maps[req['id']] = key
         visual = apply_maps(visual, maps)
+        visual = render_planned_animations(
+            pdir, visual, timing, inp.painting.key, writer,
+            log=ctx.log, cancelled=ctx.cancelled,
+            use_real_models=seams.get('use_real_models'),
+            renderer=seams.get('render_animation'),
+        )
         current = doc.load_or_new(pdir)
         from bti.ops.log import ChangeLog
         from bti.visual import regions as region_cleanup

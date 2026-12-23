@@ -91,13 +91,17 @@ def build_workspace(inp, timing, visual, picks, issues, *, sources, style, root=
 
 
 def settled_shows(visual: dict) -> dict:
-    from bti.visual.helpers import resolve_want, visible_pair_parts
+    from bti.visual.helpers import resolve_animation, resolve_want, visible_pair_parts
 
     wanted = {entry['id']: entry for entry in visual['wanted']}
+    animations = {entry['id']: entry for entry in visual.get('animations') or []}
     changed = {}
     for moment in visual['moments']:
         show = moment['show']
-        resolved = resolve_want(show, wanted)
+        if 'animation' in show:
+            resolved = resolve_animation(show, animations)
+        else:
+            resolved = resolve_want(show, wanted)
         if 'pair' in show:
             parts = [view for _, view in visible_pair_parts(show['pair'], wanted)]
             resolved = {'pair': parts} if len(parts) == 2 else parts[0]

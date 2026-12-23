@@ -237,17 +237,17 @@ def test_two_clips_in_a_row_and_a_clip_in_the_close_are_warnings():
     assert not check.blocking_issues([i for i in issues if i.get("code") in codes])
 
 
-def test_more_than_four_clips_asked_is_a_warning_and_a_clip_with_no_footage_does_not_count():
+def test_more_than_six_clips_asked_is_a_warning_and_a_clip_with_no_footage_does_not_count():
     visual, timing, picks = clip_documents()
-    for n in range(2, 6):
+    for n in range(2, 8):
         visual["wanted"].append(dict(visual["wanted"][0], id=f"w{n}", status="open", picture=None))
     issue, = [i for i in validate(visual, timing, picks) if i.get("code") == "clips_too_many"]
-    assert issue["level"] == "warning" and issue["args"]["max"] == 4
+    assert issue["level"] == "warning" and issue["args"]["max"] == 6
     visual["wanted"][-1]["status"] = "none"
     assert "clips_too_many" not in clip_codes(validate(visual, timing, picks))
 
 
-def test_full_video_requires_two_to_four_clips_during_planning_and_warns_after(tmp_path):
+def test_full_video_requires_two_to_six_clips_during_planning_and_warns_after(tmp_path):
     def write_plan_workspace(root, visual, timing, picks):
         (root / "inputs").mkdir(parents=True, exist_ok=True)
         (root / "out").mkdir(parents=True, exist_ok=True)
@@ -259,7 +259,7 @@ def test_full_video_requires_two_to_four_clips_during_planning_and_warns_after(t
     # 1 clip on a full video: warning in validate(), blocking ERROR in planning run_check().
     visual, timing, picks = full_video_documents(clip_count=1)
     issue, = [i for i in validate(visual, timing, picks) if i.get("code") == "clips_too_few"]
-    assert issue["level"] == "warning" and issue["args"] == {"clips": ["w1"], "min": 2, "max": 4}
+    assert issue["level"] == "warning" and issue["args"] == {"clips": ["w1"], "min": 2, "max": 6}
     assert not check.blocking_issues([issue])
     ws1 = tmp_path / "one_clip"
     write_plan_workspace(ws1, visual, timing, picks)
@@ -268,22 +268,22 @@ def test_full_video_requires_two_to_four_clips_during_planning_and_warns_after(t
     plan_issue, = [i for i in rep1["issues"] if i.get("code") == "clips_too_few"]
     assert "level" not in plan_issue
 
-    # 2 to 4 clips on a full video: no clips_too_few / clips_too_many.
-    for count in (2, 3, 4):
-        v, t, p = full_video_documents(clip_count=count)
+    # 2 to 6 clips on a full video: no clips_too_few / clips_too_many.
+    for count in (2, 3, 4, 5, 6):
+        v, t, p = full_video_documents(clip_count=count, middle_count=max(12, count * 2))
         assert clip_codes(validate(v, t, p)) == []
         ws_ok = tmp_path / f"ok_{count}"
         write_plan_workspace(ws_ok, v, t, p)
         rep_ok = check.run_check(ws_ok)
         assert not [i for i in rep_ok["issues"] if i.get("code") in ("clips_too_few", "clips_too_many")]
 
-    # 5 clips on a full video: blocking ERROR during planning.
-    v5, t5, p5 = full_video_documents(clip_count=5)
-    ws5 = tmp_path / "five_clips"
-    write_plan_workspace(ws5, v5, t5, p5)
-    rep5 = check.run_check(ws5)
-    assert not rep5["ok"]
-    plan_many, = [i for i in rep5["issues"] if i.get("code") == "clips_too_many"]
+    # 7 clips on a full video: blocking ERROR during planning.
+    v7, t7, p7 = full_video_documents(clip_count=7, middle_count=15)
+    ws7 = tmp_path / "seven_clips"
+    write_plan_workspace(ws7, v7, t7, p7)
+    rep7 = check.run_check(ws7)
+    assert not rep7["ok"]
+    plan_many, = [i for i in rep7["issues"] if i.get("code") == "clips_too_many"]
     assert "level" not in plan_many
 
     # If one of two clips is not found after search (status == "none"), validate() warns without blocking repair/refuse-clip.

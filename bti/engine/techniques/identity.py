@@ -1116,17 +1116,359 @@ def _brand_region_radii(rx, ry, scale, feather):
     return rx * radius, ry * radius
 
 
+_PLATE_PAPER_BGR = (217, 235, 243)       # #F3EBD9 archival paper (RGB 243, 235, 217)
+_PLATE_PAPER_ALPHA = 0.96
+_PLATE_SHADOW_ALPHA = 0.34
+_PLATE_INK_BGR = (20, 20, 20)            # #141414 pure black / deep charcoal
+_PLATE_SUB_BGR = (30, 36, 42)            # #2A241E deep warm charcoal
+_PLATE_RULE_BGR = (35, 47, 140)          # #8C2F23 crimson hairline
+_PLATE_BORDER_BGR = (38, 47, 59)         # #3B2F26 dark sepia hairline
+_PLATE_OUTER_BORDER_ALPHA = 0.25
+_PLATE_INNER_BORDER_ALPHA = 0.45
+
+
+class _PlateLayer:
+    """Lightweight BGR+alpha canvas-positioned layer for the ID-BRAND-04 gallery paper plate."""
+
+    def __init__(self, x0, y0, a, bgr):
+        self.x0, self.y0 = int(x0), int(y0)
+        self.a = a                                    # float32 (H_l, W_l) in [0, 1]
+        self.bgr = bgr                                # 3-tuple or float32 (H_l, W_l, 3)
+
+
+def _composite_plate_layer(frame, layer, alpha=1.0, dy=0):
+    if layer is None or alpha <= 0.001:
+        return frame
+    lh, lw = layer.a.shape[:2]
+    x0, y0 = layer.x0, layer.y0 + int(dy)
+    fx0, fy0 = max(x0, 0), max(y0, 0)
+    fx1, fy1 = min(x0 + lw, frame.shape[1]), min(y0 + lh, frame.shape[0])
+    if fx1 <= fx0 or fy1 <= fy0:
+        return frame
+    sl = (slice(fy0 - y0, fy1 - y0), slice(fx0 - x0, fx1 - x0))
+    a = (layer.a[sl] * float(alpha))[:, :, None]
+    reg = frame[fy0:fy1, fx0:fx1]
+    if isinstance(layer.bgr, np.ndarray):
+        src = layer.bgr[sl]
+    else:
+        src = np.asarray(layer.bgr, dtype=np.float32)
+    reg[...] = reg * (1.0 - a) + src * a
+    return frame
+
+
+def _composite_plate_shadow(frame, layer, alpha=1.0, dy=0):
+    if layer is None or alpha <= 0.001:
+        return frame
+    lh, lw = layer.a.shape[:2]
+    x0, y0 = layer.x0, layer.y0 + int(dy)
+    fx0, fy0 = max(x0, 0), max(y0, 0)
+    fx1, fy1 = min(x0 + lw, frame.shape[1]), min(y0 + lh, frame.shape[0])
+    if fx1 <= fx0 or fy1 <= fy0:
+        return frame
+    sl = (slice(fy0 - y0, fy1 - y0), slice(fx0 - x0, fx1 - x0))
+    sh = (layer.a[sl] * float(alpha))[:, :, None]
+    frame[fy0:fy1, fx0:fx1] *= (1.0 - sh)
+    return frame
+
+
+def _plate_measure(text, kind, size, tracking_pct, *, kern=True):
+    ft = vfx.font(kind, size)
+    trk = tracking_pct / 100.0 * size
+    if trk > 0:
+        adv = [ft.getlength(c) for c in text]
+        return ft, trk, adv, sum(adv) + trk * max(0, len(text) - 1)
+    if kern:
+        k = _kerning(kind)
+        if k is not None:
+            adv = [ft.getlength(c) for c in text]
+            for i in range(len(text) - 1):
+                adv[i] += k.pair(text[i], text[i + 1]) * size / k.upem
+            return ft, 0.0, adv, sum(adv)
+    return ft, 0.0, None, ft.getlength(text)
+
+
+def _plate_fit_line(text, kind, cap_pct, tracking_pct, max_w, H, *, kern=True, floor_px=6):
+    if not text:
+        return None
+    ratio = vfx.cap_ratio(kind)
+    size = max(floor_px, int(round(cap_pct / 100.0 * H / ratio)))
+    ft, trk, adv, width = _plate_measure(text, kind, size, tracking_pct, kern=kern)
+    if width > max_w > 0:
+        size = max(floor_px, min(size - 1, int(size * max_w / width)))
+        ft, trk, adv, width = _plate_measure(text, kind, size, tracking_pct, kern=kern)
+        while width > max_w and size > floor_px:
+            size -= 1
+            ft, trk, adv, width = _plate_measure(text, kind, size, tracking_pct, kern=kern)
+    return (text, ft, trk, adv, float(width), size, ratio, size * ratio)
+
+
+def _plate_fit_title(title, kind, cap_pct, max_w, H, *, kern=True, floor_px=6):
+    """Fit the title on 1 line when comfortable, or cleanly wrap into 2 balanced lines with auto-shrink so it never overflows."""
+    if not title:
+        return []
+    ratio = vfx.cap_ratio(kind)
+    size = max(floor_px, int(round(cap_pct / 100.0 * H / ratio)))
+    ft, trk, adv, width = _plate_measure(title, kind, size, 0.0, kern=kern)
+    if width <= max_w:
+        return [(title, ft, trk, adv, float(width), size, ratio, size * ratio)]
+    words = title.split()
+    if len(words) < 2:
+        one = _plate_fit_line(title, kind, cap_pct, 0.0, max_w, H, kern=kern, floor_px=floor_px)
+        return [one] if one is not None else []
+    # Choose the 2-line word split minimizing (max line width, balance diff) at target cap height.
+    best_split = None
+    best_score = None
+    for i in range(1, len(words)):
+        l1, l2 = " ".join(words[:i]), " ".join(words[i:])
+        w1 = _plate_measure(l1, kind, size, 0.0, kern=kern)[3]
+        w2 = _plate_measure(l2, kind, size, 0.0, kern=kern)[3]
+        score = (max(w1, w2), abs(w1 - w2))
+        if best_score is None or score < best_score:
+            best_score = score
+            best_split = (l1, l2)
+    l1, l2 = best_split
+    m1 = _plate_measure(l1, kind, size, 0.0, kern=kern)
+    m2 = _plate_measure(l2, kind, size, 0.0, kern=kern)
+    max_lw = max(m1[3], m2[3])
+    if max_lw > max_w > 0:
+        size = max(floor_px, min(size - 1, int(size * max_w / max_lw)))
+        m1 = _plate_measure(l1, kind, size, 0.0, kern=kern)
+        m2 = _plate_measure(l2, kind, size, 0.0, kern=kern)
+        while max(m1[3], m2[3]) > max_w and size > floor_px:
+            size -= 1
+            m1 = _plate_measure(l1, kind, size, 0.0, kern=kern)
+            m2 = _plate_measure(l2, kind, size, 0.0, kern=kern)
+    return [
+        (l1, m1[0], m1[1], m1[2], float(m1[3]), size, ratio, size * ratio),
+        (l2, m2[0], m2[1], m2[2], float(m2[3]), size, ratio, size * ratio),
+    ]
+
+
+def _plate_render_text(W, fitted_lines, bgr_color, line_centres_y):
+    """Render 1 or 2 horizontally centered crisp ink lines (no shadow halo) into a single `_PlateLayer`."""
+    if not fitted_lines:
+        return None
+    pad_x = max(6, int(max(item[5] for item in fitted_lines) * 0.22))
+    max_w = max(item[4] for item in fitted_lines)
+    cw = int(math.ceil(max_w)) + 2 * pad_x
+    x0 = int(round(W / 2.0 - cw / 2.0))
+
+    spans = []
+    for (txt, ft, trk, adv, w, sz, _ratio, cap_px), cy in zip(fitted_lines, line_centres_y):
+        asc, desc = ft.getmetrics()
+        baseline = int(round(cy + cap_px / 2.0))
+        spans.append((txt, ft, trk, adv, w, baseline, baseline - asc - 3, baseline + desc + 3))
+    y0 = min(s[6] for s in spans)
+    y1 = max(s[7] for s in spans)
+    ch = max(1, y1 - y0)
+    img = Image.new("L", (cw, ch), 0)
+    d = ImageDraw.Draw(img)
+    for txt, ft, trk, adv, w, baseline, _t, _b in spans:
+        by = baseline - y0
+        left = cw / 2.0 - w / 2.0
+        if adv is None:
+            d.text((left, by), txt, font=ft, fill=255, anchor="ls")
+        else:
+            x = float(left)
+            for c, a in zip(txt, adv):
+                d.text((x, by), c, font=ft, fill=255, anchor="ls")
+                x += a + trk
+    a = np.asarray(img, np.float32) / 255.0
+    return _PlateLayer(x0, y0, a, bgr_color)
+
+
+def _plate_build_shadow(px0, py0, px1, py1, H):
+    pw, ph = px1 - px0, py1 - py0
+    sigma = max(4.0, 0.015 * H)
+    m = int(math.ceil(3.5 * sigma)) + 2
+    dy = max(1, int(round(0.005 * H)))
+    mask = np.zeros((ph + 2 * m, pw + 2 * m), np.float32)
+    mask[m:m + ph, m:m + pw] = 1.0
+    blur = cv2.GaussianBlur(mask, (0, 0), sigma) * _PLATE_SHADOW_ALPHA
+    return _PlateLayer(px0 - m, py0 - m + dy, blur, (0.0, 0.0, 0.0))
+
+
+def _plate_build_card(px0, py0, px1, py1, H):
+    pw, ph = px1 - px0, py1 - py0
+    scale = H / 1080.0
+    bgr = np.empty((ph, pw, 3), np.float32)
+    bgr[:, :, 0] = _PLATE_PAPER_BGR[0]
+    bgr[:, :, 1] = _PLATE_PAPER_BGR[1]
+    bgr[:, :, 2] = _PLATE_PAPER_BGR[2]
+    border = np.asarray(_PLATE_BORDER_BGR, np.float32)
+
+    def draw_hairline(inset, thickness, alpha):
+        x0, y0 = inset, inset
+        x1, y1 = pw - inset, ph - inset
+        if x1 - x0 <= 2 * thickness or y1 - y0 <= 2 * thickness:
+            return
+        t = thickness
+        for sl in (
+            (slice(y0, y0 + t), slice(x0, x1)),
+            (slice(y1 - t, y1), slice(x0, x1)),
+            (slice(y0 + t, y1 - t), slice(x0, x0 + t)),
+            (slice(y0 + t, y1 - t), slice(x1 - t, x1)),
+        ):
+            bgr[sl] = bgr[sl] * (1.0 - alpha) + border * alpha
+
+    outer_t = max(1, int(round(1.4 * scale)))
+    inner_t = max(1, int(round(1.4 * scale)))
+    inset = max(4, int(round(12.0 * scale)))
+    draw_hairline(0, outer_t, _PLATE_OUTER_BORDER_ALPHA)
+    draw_hairline(inset, inner_t, _PLATE_INNER_BORDER_ALPHA)
+    a = np.full((ph, pw), _PLATE_PAPER_ALPHA, np.float32)
+    return _PlateLayer(px0, py0, a, bgr)
+
+
+def _plate_build_rule(W, H, plate_w, cy_px):
+    rw = max(12, int(round(0.16 * plate_w)))
+    rh = max(1, int(round(2.0 * H / 1080.0)))
+    x0 = int(round(W / 2.0 - rw / 2.0))
+    y0 = int(round(cy_px - rh / 2.0))
+    return _PlateLayer(x0, y0, np.ones((rh, rw), np.float32), _PLATE_RULE_BGR)
+
+
+def _build_plate_layout(ctx, p, *, compact=False):
+    """Build the approved Gallery Paper Plate (Mẫu 1A) layers & geometry, cached cleanly per frame size/text."""
+    W, H = ctx.w, ctx.h
+    brand_text = p["text"].upper() if isinstance(p.get("text"), str) else ""
+    title_text = p["title"].strip() if (not compact and isinstance(p.get("title"), str)) else ""
+    sub_text = p["subtitle"].strip().upper() if (not compact and isinstance(p.get("subtitle"), str)) else ""
+    is_compact = compact or not (title_text or sub_text)
+
+    max_plate_w = int(round(0.88 * W))
+    min_plate_w = int(round((0.40 if is_compact else 0.56) * W))
+    max_plate_h = int(round((0.25 if compact else (0.34 if is_compact else 0.60)) * H))
+    min_plate_h = int(round((0.20 if is_compact else 0.34) * H))
+    pad_x = (0.062 if is_compact else 0.064) * W
+    max_text_w = max(20.0, max_plate_w - 2.0 * pad_x)
+
+    brand_cap = min(float(p["cap_pct"]), 5.2 if is_compact else 5.6)
+    brand_fit = _plate_fit_line(brand_text, "eb_medium", brand_cap, float(p["tracking_pct"]), max_text_w, H, kern=False)
+    title_fits = _plate_fit_title(title_text, "eb_italic", float(p["title_cap_pct"]), max_text_w, H, kern=True)
+    sub_fit = _plate_fit_line(sub_text, "eb_regular", float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]), max_text_w, H, kern=False)
+
+    widths = []
+    if brand_fit is not None:
+        widths.append(brand_fit[4])
+    widths.extend(item[4] for item in title_fits)
+    if sub_fit is not None:
+        widths.append(sub_fit[4])
+    content_w = max(widths) if widths else 0.30 * W
+    plate_w = int(round(min(max_plate_w, max(min_plate_w, content_w + 2.0 * pad_x))))
+    px0 = (W - plate_w) // 2
+    px1 = px0 + plate_w
+
+    rule_h = max(1.0, round(2.0 * H / 1080.0))
+    gap_br = (0.028 if is_compact else 0.035) * H
+    gap_rt = 0.042 * H
+    gap_ts = (0.044 if len(title_fits) == 2 else 0.034) * H
+    title_line_gap = (0.50 * title_fits[0][7]) if len(title_fits) == 2 else 0.0
+
+    content_h = 0.0
+    if brand_fit is not None:
+        content_h += brand_fit[7]
+        if is_compact or title_fits or sub_fit is not None:
+            content_h += gap_br + rule_h
+        if title_fits or sub_fit is not None:
+            content_h += gap_rt
+    if title_fits:
+        content_h += sum(item[7] for item in title_fits) + title_line_gap
+        if sub_fit is not None:
+            content_h += gap_ts
+    if sub_fit is not None:
+        content_h += sub_fit[7]
+
+    pad_y = (0.056 if is_compact else (0.060 if len(title_fits) == 2 else 0.076)) * H
+    plate_h = int(round(min(max_plate_h, max(min_plate_h, content_h + 2.0 * pad_y))))
+    if compact:
+        cy_plate = NAME_Y_PCT / 100.0 * H
+        py0 = max(int(round(0.05 * H)), int(round(cy_plate - plate_h / 2.0)))
+    else:
+        py0 = (H - plate_h) // 2
+    py1 = py0 + plate_h
+
+    # Center content block vertically inside the plate.
+    if content_h > plate_h - 0.06 * H:
+        scale_g = max(0.35, (plate_h - 0.06 * H - (
+            (brand_fit[7] if brand_fit else 0.0)
+            + sum(item[7] for item in title_fits)
+            + (sub_fit[7] if sub_fit else 0.0)
+            + rule_h
+        )) / max(1.0, gap_br + gap_rt + gap_ts + title_line_gap))
+        gap_br *= scale_g
+        gap_rt *= scale_g
+        gap_ts *= scale_g
+        title_line_gap *= scale_g
+        content_h = (
+            (brand_fit[7] + gap_br + rule_h if brand_fit is not None else 0.0)
+            + (gap_rt if brand_fit is not None and (title_fits or sub_fit is not None) else 0.0)
+            + (sum(item[7] for item in title_fits) + title_line_gap if title_fits else 0.0)
+            + (gap_ts if title_fits and sub_fit is not None else 0.0)
+            + (sub_fit[7] if sub_fit is not None else 0.0)
+        )
+
+    cur_y = (py0 + py1) / 2.0 - content_h / 2.0
+    name_layer = rule_layer = title_layer = sub_layer = None
+    name_y_pct = title_y_pct = sub_y_pct = 50.0
+
+    if brand_fit is not None:
+        brand_cy = cur_y + brand_fit[7] / 2.0
+        name_layer = _plate_render_text(W, [brand_fit], _PLATE_INK_BGR, [brand_cy])
+        name_y_pct = 100.0 * brand_cy / H
+        cur_y += brand_fit[7]
+        if is_compact or title_fits or sub_fit is not None:
+            cur_y += gap_br
+            rule_cy = cur_y + rule_h / 2.0
+            rule_layer = _plate_build_rule(W, H, plate_w, rule_cy)
+            cur_y += rule_h
+        if title_fits or sub_fit is not None:
+            cur_y += gap_rt
+
+    if title_fits:
+        t_centres = []
+        for idx, item in enumerate(title_fits):
+            if idx > 0:
+                cur_y += title_line_gap
+            t_centres.append(cur_y + item[7] / 2.0)
+            cur_y += item[7]
+        title_layer = _plate_render_text(W, title_fits, _PLATE_INK_BGR, t_centres)
+        title_y_pct = 100.0 * (sum(t_centres) / len(t_centres)) / H
+        if sub_fit is not None:
+            cur_y += gap_ts
+
+    if sub_fit is not None:
+        sub_cy = cur_y + sub_fit[7] / 2.0
+        sub_layer = _plate_render_text(W, [sub_fit], _PLATE_SUB_BGR, [sub_cy])
+        sub_y_pct = 100.0 * sub_cy / H
+
+    shadow_layer = _plate_build_shadow(px0, py0, px1, py1, H)
+    card_layer = _plate_build_card(px0, py0, px1, py1, H)
+    return {
+        "rect": (px0, py0, px1, py1),
+        "shadow": shadow_layer,
+        "card": card_layer,
+        "rule": rule_layer,
+        "name": name_layer,
+        "title": title_layer,
+        "sub": sub_layer,
+        "title_lines": [item[0] for item in title_fits],
+        "name_y_pct": name_y_pct,
+        "title_y_pct": title_y_pct,
+        "sub_y_pct": sub_y_pct,
+        "unfitted": _unfitted_lines(p, ("text", "title", "subtitle") if not compact else ("text",),
+                                    (name_layer, title_layer, sub_layer) if not compact else (name_layer,)),
+    }
+
+
 @technique("ID-BRAND-04", "base")
 class BrandRakingSweep(_IdBase):
-    """The raking light sweep ident (variants A, B, C), acting out a museum lamp examining the painting surface.
+    """The channel ident (Mẫu 1A — Gallery Paper Plate) framed over the warmly lit, grazing-relief painting.
 
-    Variant A: one slanted raking band sweeps across the darkened painting, revealing surface relief and catching the
-    cut-edge contours of the channel name, then settles onto `region` where the video title fades in and the museum label
-    line slides up before the light opens to the plain painting.
-    Variant B: a focused slanted lamp beam follows a two-move path (across the upper canvas/name, then pivoting onto
-    `region`) under a continuous slow camera push-in; the title wipes in with light and the label slides up before opening.
-    Variant C: no sweeping band; a studio lamp's elevation angle opens from extreme grazing (7 deg, strong impasto relief)
-    to frontal (90 deg, normal picture), with bevel-first channel name emergence and a soft focus on `region`.
+    Variants A, B, and C keep the painting's raking-light relief & matte-margin physics beneath the centered archival
+    paper plate (`#F3EBD9`, double dark-sepia hairline border `#3B2F26`, crimson divider rule `#8C2F23`, crisp black
+    letterpress typography `#141414` / `#2A241E`). The plate settles in with staggered text reveals, holds cleanly, and
+    fades out smoothly to reveal the full unoccluded painting (`u >= 0.999` returns the exact `CAM-01` frame).
     """
 
     def nominal_s(self):
@@ -1185,146 +1527,48 @@ class BrandRakingSweep(_IdBase):
         sry = min(max(rry * view.z * 1.55 * scale, min_ry), 0.185 * H)
         return sx, sy, srx, sry
 
-    def _text_exclusions(self, start, end, *, heads_only):
-        from bti.engine.viewchecks import head_boxes, region_point_box
-
-        asset = self.ctx.asset(self.key) or {}
-        regions = asset.get("regions") or {}
-        named = {name: region_point_box(regions.get(name)) for name in self.p["face_regions"]}
-        boxes = list((head_boxes(named) if heads_only else named).values())
-        x, y, rx, ry = self._resolve_region(start.img)
-        boxes.append((x - rx, y - ry, x + rx, y - ry / 3.0))
-        exclusions = []
-        for box in boxes:
-            if box is None:
-                continue
-            lt0, lt1 = start.to_screen(*box[:2]), end.to_screen(*box[:2])
-            rb0, rb1 = start.to_screen(*box[2:]), end.to_screen(*box[2:])
-            exclusions.append((min(lt0[0], lt1[0]), min(lt0[1], lt1[1]),
-                               max(rb0[0], rb1[0]), max(rb0[1], rb1[1])))
-        return exclusions
-
     def __init__(self, tid, shot, ctx):
         super().__init__(tid, shot, ctx)
         p = self.p
         self.variant = str(p.get("variant") or "B")
         self.whole_painting = p.get("face_regions") is not None
         self.band = Band(ctx.w, ctx.h, p["band_width_pct"], p["feather"], p["angle_deg"], p["direction"])
+        self.is_end_screen = shot.get("id") == SHOT_ID
 
-        if shot.get("id") == SHOT_ID:
-            name = p["text"].upper() if isinstance(p["text"], str) else ""
-            self.name_cut = _cut_ink_layer(ctx, name, "eb_medium", float(p["cap_pct"]),
-                                           float(p["tracking_pct"]), NAME_Y_PCT, shadow=bool(p["shadow"]))
-            self.unfitted_text = _unfitted_lines(p, ("text",), (self.name_cut,))
+        layout_key = (
+            "idplate_1a", ctx.w, ctx.h, self.is_end_screen,
+            str(p.get("text") or ""), str(p.get("title") or ""), str(p.get("subtitle") or ""),
+            float(p["cap_pct"]), float(p["tracking_pct"]),
+            float(p["title_cap_pct"]), float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]),
+        )
+        plate = ctx.cached(layout_key, lambda: _build_plate_layout(ctx, p, compact=self.is_end_screen),
+                           sizeof=lambda d: sum(
+                               l.a.nbytes * (4 if isinstance(l.bgr, np.ndarray) else 1)
+                               for l in (d["shadow"], d["card"], d["rule"], d["name"], d["title"], d["sub"])
+                               if l is not None
+                           ) + 256)
+        self._plate = plate
+        self.plate_rect = plate["rect"]
+        self.title_lines = plate["title_lines"]
+        self.name_cut = plate["name"]
+        self.title_layer = plate["title"]
+        self.sub_layer = plate["sub"]
+        self.name_y_pct = plate["name_y_pct"]
+        self.title_y_pct = plate["title_y_pct"]
+        self.sub_y_pct = plate["sub_y_pct"]
+        self.unfitted_text = plate["unfitted"]
+        self.fade_name_at_rest = False
+
+        if self.is_end_screen:
+            self.rest_box_pct = (100.0 * self.plate_rect[1] / ctx.h, 100.0 * self.plate_rect[3] / ctx.h)
             return
 
-        # Compute rest-time screen bounding box once so all three texts stay visible (name dimmed) and clear of [r_top, r_bot].
         t_rest = self.t0 + 0.62 * max(self.t1 - self.t0, 0.1)
         v_rest = self.view(t_rest)
         _, ry_rest, _, sry_rest = self._region_screen(v_rest)
         ry_pct = 100.0 * ry_rest / ctx.h
         sry_pct = 100.0 * sry_rest / ctx.h
-        r_top = ry_pct - sry_pct
-        r_bot = ry_pct + sry_pct
-        self.rest_box_pct = (r_top, r_bot)
-
-        self.fade_name_at_rest = False
-        if self.whole_painting:
-            name_y, title_y, sub_y = (20.0, 60.0, 68.5)
-        elif r_top >= 17.5 and r_bot <= 73.0:
-            name_y = min(21.0, max(10.5, r_top - 7.8))
-            title_y = max(60.0, r_bot + 6.8)
-            sub_y = min(87.5, title_y + 8.5)
-            title_y = sub_y - 8.5
-        elif r_top < 17.5:
-            name_y = min(65.0, max(50.0, r_bot + 8.0))
-            title_y = name_y + 13.5
-            sub_y = title_y + 8.5
-        else:
-            sub_y = min(72.0, r_top - 5.5)
-            title_y = sub_y - 8.5
-            name_y = max(10.5, min(21.0, title_y - 12.5))
-
-        name = p["text"].upper() if isinstance(p["text"], str) else ""
-        title = p["title"].strip() if isinstance(p["title"], str) else ""
-        sub = p["subtitle"].strip().upper() if isinstance(p["subtitle"], str) else ""
-
-        shadow = bool(p["shadow"])
-        title_cap, sub_cap = float(p["title_cap_pct"]), float(p["sub_cap_pct"])
-
-        def name_layer(offset):
-            return _cut_ink_layer(ctx, name, "eb_medium", float(p["cap_pct"]), float(p["tracking_pct"]),
-                                  name_y + offset, shadow=shadow)
-
-        def detail_positions(offset, scale):
-            gap_reduction = (sub_y - title_y) * (1.0 - max(0.65, scale))
-            return title_y + offset, sub_y + offset - gap_reduction
-
-        def details(offset, scale=1.0):
-            # Do not enlarge a line when the requested cap is already below the floor.
-            title_size = max(title_cap * scale, min(title_cap, TITLE_CAP_FLOOR))
-            sub_size = max(sub_cap * scale, min(sub_cap, SUB_CAP_FLOOR))
-            title_at, sub_at = detail_positions(offset, scale)
-            return (
-                _raking_ink_layer(ctx, title, "eb_italic", title_size, 0.0, title_at,
-                                  shadow=shadow, min_cap_pct=TITLE_CAP_FLOOR),
-                _raking_ink_layer(ctx, sub, "eb_regular", sub_size, float(p["sub_tracking_pct"]),
-                                  sub_at, shadow=shadow, kern=False, min_cap_pct=SUB_CAP_FLOOR),
-            )
-
-        name_cut, detail_layers = name_layer(0), details(0)
-        name_offset = detail_offset = 0.0
-        detail_scale = 1.0
-        if self.whole_painting:
-            start, end = self.view(self.t0), self.view(self.t1)
-            name_bounds = _brand_ink_bounds(name_cut)
-            bounds = [r for r in (name_bounds, *map(_brand_ink_bounds, detail_layers)) if r is not None]
-
-            def place(boxes, *, allow_overlap):
-                shift = _brand_text_offset(bounds, boxes, ctx.h)
-                if shift is not None:
-                    offset = 100.0 * shift / ctx.h
-                    return (name_layer(offset), details(offset), offset, offset, 1.0) if shift else (name_cut, detail_layers, 0.0, 0.0, 1.0)
-
-                # The channel name and the artwork lines can occupy separate parts of the painting.
-                placed_name, name_shift = name_cut, 0.0
-                if name_bounds is not None:
-                    shift = _brand_text_offset([name_bounds], boxes, ctx.h)
-                    if shift is None:
-                        if not allow_overlap:
-                            return None
-                        shift = _brand_least_cover_offset([name_bounds], boxes, ctx.h)
-                    if shift:
-                        name_shift = 100.0 * shift / ctx.h
-                        placed_name = name_layer(name_shift)
-                if (placed_bounds := _brand_ink_bounds(placed_name)) is not None:
-                    x0, _, x1, y1 = placed_bounds
-                    boxes = [*boxes, (x0, 0, x1, y1 + 0.02 * ctx.h)]
-
-                for scale in (1.0, 0.85, 0.7, 0.0):
-                    candidates = detail_layers if scale == 1.0 else details(0, scale)
-                    detail_bounds = list(map(_brand_ink_bounds, candidates))
-                    shift = _brand_text_offset([r for r in detail_bounds if r is not None], boxes, ctx.h)
-                    if shift is not None:
-                        offset = 100.0 * shift / ctx.h
-                        placed_details = details(offset, scale) if shift else candidates
-                        return placed_name, placed_details, name_shift, offset, scale
-                if allow_overlap:
-                    placed_details = tuple(layer if rect is not None and _brand_text_clear(rect, boxes, 0) else None
-                                           for layer, rect in zip(candidates, detail_bounds))
-                    return placed_name, placed_details, name_shift, 0.0, scale
-                return None
-
-            # Keep a complete placement from the storyboard's original face list.
-            placement = place(self._text_exclusions(start, end, heads_only=False), allow_overlap=False)
-            if placement is None:
-                placement = place(self._text_exclusions(start, end, heads_only=True), allow_overlap=True)
-            name_cut, detail_layers, name_offset, detail_offset, detail_scale = placement
-
-        self.name_y_pct = name_y + name_offset
-        self.title_y_pct, self.sub_y_pct = detail_positions(detail_offset, detail_scale)
-        self.name_cut, self.title_layer, self.sub_layer = (name_cut, *detail_layers)
-        self.unfitted_text = _unfitted_lines(p, ("text", "title", "subtitle"), (name_cut, *detail_layers))
+        self.rest_box_pct = (ry_pct - sry_pct, ry_pct + sry_pct)
 
     def _apply_surface(self, f, view, gain_q, warm_q, rel_q, az_rad, el_rad, matte_gain=None):
         """Apply lamp gain, warm tint, and grazing surface relief inside the painted surface only, keeping the matte neutral."""
@@ -1402,32 +1646,40 @@ class BrandRakingSweep(_IdBase):
             reg += sheen * roi_gain[:, :, None] * (vfx._WARM_BGR * 255.0)
         return f
 
+    def _draw_plate(self, f, a_plate, a_brand, a_title, a_sub, dy):
+        pl = self._plate
+        if a_plate > 0.001:
+            _composite_plate_shadow(f, pl["shadow"], a_plate, dy)
+            _composite_plate_layer(f, pl["card"], a_plate, dy)
+        if a_brand > 0.001:
+            _composite_plate_layer(f, pl["name"], a_brand, dy)
+            _composite_plate_layer(f, pl["rule"], a_brand, dy)
+        if a_title > 0.001:
+            _composite_plate_layer(f, pl["title"], a_title, dy)
+        if a_sub > 0.001:
+            _composite_plate_layer(f, pl["sub"], a_sub, dy)
+        return f
+
     def finish(self, f, t):
-        if self.shot.get("id") == SHOT_ID:
-            # A short reveal in the same cut-letter ink, followed by a stationary dim hold.
-            p = self.p
-            elapsed = t - self.t0
-            gain = 1.0 - (1.0 - float(p["wake"])) * ss01(elapsed, 0.0, 0.6)
-            q = ramp01(elapsed, 0.4, 1.6)
-            angle = math.radians(float(p["angle_deg"]))
-            if self.band.sign < 0:
-                angle += math.pi
-            if self.variant == "C":
-                f = vfx.gain_in_place(f, gain)
-                return _composite_cut_ink(f, self.name_cut, None, None, math.cos(angle), math.sin(angle),
-                                          face_env=q, bevel_env=q)
-            f = self.band.light(f, q, gain, gain, float(p["warm"]))
-            return _composite_cut_ink(f, self.name_cut,
-                                      lambda x0, y0, x1, y1: self.band.reveal_box(q, x0, y0, x1, y1),
-                                      None, math.cos(angle), math.sin(angle))
         W, H = self.ctx.w, self.ctx.h
+        p = self.p
+        settle_px = 10.0 * H / 1080.0
+
+        if self.is_end_screen:
+            elapsed = max(0.0, t - self.t0)
+            p_dim = ss01(elapsed, 0.0, 0.6)
+            gain = 1.0 - (1.0 - float(p["wake"])) * p_dim
+            f = vfx.gain_in_place(f, gain)
+            p_in = ss01(elapsed, 0.4, 1.2)
+            p_brand = ss01(elapsed, 0.5, 1.1)
+            dy = int(round((1.0 - p_in) * settle_px))
+            return self._draw_plate(f, p_in, p_brand, 0.0, 0.0, dy)
+
         u = min(max(self.tau(t) / max(self.nominal, 0.1), 0.0), 1.0)
         if u >= 0.999:
             return f
 
-        p = self.p
         floor = float(p["floor"])
-        wake = float(p["wake"])
         warm = float(p["warm"])
         angle_deg = float(p["angle_deg"])
         feather = float(p["feather"])
@@ -1439,177 +1691,90 @@ class BrandRakingSweep(_IdBase):
         xs = (np.arange(gw, dtype=np.float32) + 0.5) * qres
         ys = (np.arange(gh, dtype=np.float32) + 0.5) * qres
 
+        p_dim = ss01(u, 0.0, 0.08)
+        p_open = ss01(u, 0.78, 0.14)
+        # Keep the artwork warmly visible behind and framing the centered paper plate.
+        amb_lvl = min(max(floor + 0.50, 0.56), 0.68)
+        peak_lvl = min(max(amb_lvl + 0.20, 0.78), 0.88)
+        matte_target = min(max(floor, 0.08), 0.16)
+        matte_gain = 1.0 - (1.0 - matte_target) * p_dim * (1.0 - p_open)
+
         if self.variant == "A":
             q_band = _ss_sine(ramp01(u, 0.05, 0.40))
             s = self.band.s_grid(q_band, xs, ys)
             b_band = self.band.profile(s)
             r_band = vfx.smoothstep(-s / self.band.half)
             p_rest = ss01(u, 0.34, 0.16)
-            p_open = ss01(u, 0.80, 0.18)
-
-            if self.whole_painting:
-                pool_x, pool_y = _brand_region_radii(srx, sry, p["spot_scale"], 0.55)
-                pool = _tilted_pool(xs, ys, rx_s, ry_s, pool_x, pool_y, 0.0, 0.55)
-            else:
-                pool = _tilted_pool(xs, ys, rx_s, ry_s, srx * 1.15, sry * 1.25, angle_deg, 0.55)
+            pool_x, pool_y = _brand_region_radii(srx, sry, p["spot_scale"], 0.55) if self.whole_painting else (srx * 1.15, sry * 1.25)
+            pool = _tilted_pool(xs, ys, rx_s, ry_s, pool_x, pool_y, 0.0 if self.whole_painting else angle_deg, 0.55)
             beam = np.maximum(b_band, p_rest * pool)
-            bg = floor + (wake - floor) * r_band
-            gain_q = bg + (1.0 - bg) * beam
-            gain_q = (gain_q + (1.0 - gain_q) * p_open).astype(np.float32)
-            warm_q = (warm * beam * (1.0 - p_open)).astype(np.float32)
-            rel_q = (np.clip(0.20 * r_band + 0.88 * beam, 0.0, 1.0) * (1.0 - p_open)).astype(np.float32)
-
-            az_rad = math.radians(angle_deg)
-            if self.band.sign < 0:
-                az_rad += math.pi
+            lit = amb_lvl + (peak_lvl - amb_lvl) * beam
+            gain_q = (1.0 + (lit - 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
+            warm_q = (warm * 0.55 * (0.28 + 0.72 * beam) * p_dim * (1.0 - p_open)).astype(np.float32)
+            rel_q = (np.clip(0.32 + 0.68 * np.maximum(r_band * 0.5, beam), 0.0, 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
+            az_rad = math.radians(angle_deg) + (math.pi if self.band.sign < 0 else 0.0)
             el_deg = 14.0 + 76.0 * p_open
-            matte_gain = floor + (1.0 - floor) * p_open
-            f = self._apply_surface(f, view, gain_q, warm_q, rel_q, az_rad, math.radians(el_deg), matte_gain=matte_gain)
-
-            name_out = 1.0 - ramp01(u, 0.80, 0.09)
-            name_rest = (1.0 - ss01(u, 0.46, 0.10)) if self.fade_name_at_rest else (1.0 - 0.22 * ss01(u, 0.46, 0.10))
-            face_env = name_rest * name_out
-            if q_band > 0.0 and face_env > 0.001:
-                _composite_cut_ink(
-                    f, self.name_cut,
-                    lambda x0, y0, x1, y1: self.band.reveal_box(q_band, x0, y0, x1, y1),
-                    lambda x0, y0, x1, y1: self.band.profile(self.band.s_grid(
-                        q_band, np.arange(x0, x1, dtype=np.float32) + 0.5, np.arange(y0, y1, dtype=np.float32) + 0.5)),
-                    math.cos(az_rad), math.sin(az_rad), face_env=face_env, bevel_env=face_env,
-                )
-
-            txt_out = 1.0 - ramp01(u, 0.80, 0.09)
-            title_env = ss01(u, 0.48, 0.10) * txt_out
-            if self.title_layer is not None and title_env > 0.001:
-                composite_layer_masked(f, self.title_layer, None, title_env)
-            sub_p = ramp01(u, 0.52, 0.08)
-            if self.sub_layer is not None and sub_p > 0.001 and txt_out > 0.001:
-                _composite_slide_up(f, self.sub_layer, sub_p, fade_out=txt_out)
-
         elif self.variant == "B":
-            # Two-move handheld lamp path confined to the painted surface: Move 1 sweeps across the painted width; Move 2 pivots to rest on `region`.
-            name_y = self.name_y_pct / 100.0 * H
             vx0, vy0, vx1, vy1 = self._paint_rect_visible(view)
             vw, vh = vx1 - vx0, vy1 - vy0
-            x_left = vx0 + 0.02 * vw
-            x_right = vx1 - 0.02 * vw
-            if self.band.sign < 0:
-                x_start, x_mid = x_right, x_left
-            else:
-                x_start, x_mid = x_left, x_right
-            by1 = min(max(name_y, vy0 + 0.14 * vh), vy1 - 0.14 * vh)
+            x_left, x_right = vx0 + 0.05 * vw, vx1 - 0.05 * vw
+            x_start, x_mid = (x_right, x_left) if self.band.sign < 0 else (x_left, x_right)
+            by1 = vy0 + 0.42 * vh
             beam_feather = max(feather, 0.52)
-            rest_rx, rest_ry = srx * 1.15, sry * 1.25
-            brx1, bry1 = min(0.16 * W, 0.38 * vw), min(0.24 * H, 0.42 * vh)
-            if self.whole_painting:
-                rest_rx, rest_ry = _brand_region_radii(srx, sry, p["spot_scale"], beam_feather)
-            else:
-                brx1, bry1 = max(rest_rx, brx1), max(rest_ry, bry1)
+            brx1, bry1 = max(0.24 * W, 0.38 * vw), max(0.32 * H, 0.44 * vh)
+            rest_rx, rest_ry = _brand_region_radii(srx, sry, p["spot_scale"], beam_feather) if self.whole_painting else (srx * 1.35, sry * 1.45)
             az0 = math.radians(angle_deg) + (math.pi if self.band.sign < 0 else 0.0)
-
             p1 = _ss_sine(ramp01(u, 0.04, 0.29))
             p2 = ss01(u, 0.33, 0.20)
-            p_in = ss01(u, 0.01, 0.07)
-            p_open = ss01(u, 0.85, 0.13)
-
             if u < 0.33:
-                bx = x_start + (x_mid - x_start) * p1
-                by = by1
+                bx, by = x_start + (x_mid - x_start) * p1, by1
                 brx, bry = brx1, bry1
                 az_rad = az0
             else:
-                arc = min(0.06 * H, 0.10 * vh) * math.sin(math.pi * p2)
                 bx = min(max(x_mid + (rx_s - x_mid) * p2, vx0), vx1)
-                by = min(max(by1 + (ry_s - by1) * p2 + arc, vy0), vy1)
-                brx = brx1 + (rest_rx - brx1) * p2
-                bry = bry1 + (rest_ry - bry1) * p2
+                by = min(max(by1 + (ry_s - by1) * p2, vy0), vy1)
+                brx, bry = brx1 + (rest_rx - brx1) * p2, bry1 + (rest_ry - bry1) * p2
                 az_rad = az0 * (1.0 - p2) + math.atan2(ry_s - by1, rx_s - x_mid) * p2
-
             beam_angle = angle_deg * (1.0 - p2) if self.whole_painting else angle_deg
-            beam_q = _tilted_pool(xs, ys, bx, by, brx, bry, beam_angle, beam_feather) * p_in
-            # Behind Move 1, upper painting retains a subtle wake so the frame holds sculptural context.
-            q_reveal = _ss_sine(ramp01(u, 0.05, 0.27))
-            wake_q = self.band.reveal(self.band.s_grid(q_reveal, xs, ys))
-            bg = floor + (wake - floor) * wake_q * 0.85
-            gain_q = bg + (1.0 - bg) * beam_q
-            gain_q = (gain_q + (1.0 - gain_q) * p_open).astype(np.float32)
-            warm_q = (warm * beam_q * (1.0 - p_open)).astype(np.float32)
-            rel_q = (np.clip(0.18 * wake_q + 0.90 * beam_q, 0.0, 1.0) * (1.0 - p_open)).astype(np.float32)
-
+            beam_q = _tilted_pool(xs, ys, bx, by, brx, bry, beam_angle, beam_feather)
+            lit = amb_lvl + (peak_lvl - amb_lvl) * beam_q
+            gain_q = (1.0 + (lit - 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
+            warm_q = (warm * 0.55 * (0.28 + 0.72 * beam_q) * p_dim * (1.0 - p_open)).astype(np.float32)
+            rel_q = (np.clip(0.32 + 0.68 * beam_q, 0.0, 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
             el_deg = 14.0 + 76.0 * p_open
-            matte_gain = floor + (1.0 - floor) * p_open
-            f = self._apply_surface(f, view, gain_q, warm_q, rel_q, az_rad, math.radians(el_deg), matte_gain=matte_gain)
-
-            name_out = 1.0 - ramp01(u, 0.85, 0.08)
-            name_rest = (1.0 - ss01(u, 0.48, 0.10)) if self.fade_name_at_rest else (1.0 - 0.30 * ss01(u, 0.48, 0.10))
-            face_env = name_rest * name_out
-            if q_reveal > 0.0 and face_env > 0.001:
-                _composite_cut_ink(
-                    f, self.name_cut,
-                    lambda x0, y0, x1, y1: self.band.reveal_box(q_reveal, x0, y0, x1, y1),
-                    lambda x0, y0, x1, y1: _tilted_pool(
-                        np.arange(x0, x1, dtype=np.float32) + 0.5, np.arange(y0, y1, dtype=np.float32) + 0.5,
-                        bx, by, brx, bry, beam_angle, beam_feather),
-                    math.cos(az_rad), math.sin(az_rad), face_env=face_env, bevel_env=face_env,
-                )
-
-            txt_out = 1.0 - ramp01(u, 0.85, 0.08)
-            q_title = ramp01(u, 0.48, 0.10)
-            if self.title_layer is not None and q_title > 0.0 and txt_out > 0.001:
-                mask = None if q_title >= 1.0 else (lambda x0, y0, x1, y1: self.band.reveal_box(q_title, x0, y0, x1, y1))
-                composite_layer_masked(f, self.title_layer, mask, txt_out)
-            sub_p = ramp01(u, 0.53, 0.08)
-            if self.sub_layer is not None and sub_p > 0.001 and txt_out > 0.001:
-                _composite_slide_up(f, self.sub_layer, sub_p, fade_out=txt_out)
-
         else:
-            # Variant C: Lamp elevation opens from low grazing (10 deg) to frontal (90 deg); no sweeping band.
             p_mid = _ss_sine(ramp01(u, 0.06, 0.30))
             p_hold = ramp01(u, 0.36, 0.42)
             p_rest = ss01(u, 0.30, 0.22)
-            p_open = ss01(u, 0.78, 0.20)
             el_deg = 10.0 + 11.0 * p_mid + 8.0 * p_hold + 61.0 * p_open
             el_rad = math.radians(min(el_deg, 90.0))
-
-            # Directional raking falloff across the painting from the lamp side, levelling out as elevation reaches 90 deg.
             nx = (xs[None, :] / W - 0.5) * 0.55 + (ys[:, None] / H - 0.5) * 0.25
-            falloff = np.clip(1.0 - nx * (0.34 * math.cos(el_rad)), 0.74, 1.22)
-            base_lvl = max(floor, 0.11) + 0.12 * p_mid + 0.05 * p_hold
-            if self.whole_painting:
-                pool_x, pool_y = _brand_region_radii(srx, sry, p["spot_scale"], 0.58)
-                pool = _tilted_pool(xs, ys, rx_s, ry_s, pool_x, pool_y, 0.0, 0.58)
-            else:
-                pool = _tilted_pool(xs, ys, rx_s, ry_s, srx * 1.22, sry * 1.32, angle_deg, 0.58)
-            gain_q = np.clip(base_lvl * falloff, 0.0, 1.0)
-            gain_q = gain_q + (1.0 - gain_q) * (p_rest * pool * 0.96)
-            gain_q = (gain_q + (1.0 - gain_q) * p_open).astype(np.float32)
-
-            warm_q = (warm * (0.28 + 0.72 * p_rest * pool) * (1.0 - p_open)).astype(np.float32)
-            rel_q = ((0.68 + 0.32 * p_rest * pool) * (1.0 - p_open)).astype(np.float32)
+            falloff = np.clip(1.0 - nx * (0.30 * math.cos(el_rad)), 0.80, 1.18)
+            pool_x, pool_y = _brand_region_radii(srx, sry, p["spot_scale"], 0.58) if self.whole_painting else (srx * 1.25, sry * 1.35)
+            pool = _tilted_pool(xs, ys, rx_s, ry_s, pool_x, pool_y, 0.0 if self.whole_painting else angle_deg, 0.58)
+            lit = np.clip(amb_lvl * falloff, 0.0, 1.0)
+            lit = lit + (peak_lvl - lit) * (p_rest * pool * 0.90)
+            gain_q = (1.0 + (lit - 1.0) * p_dim * (1.0 - p_open)).astype(np.float32)
+            warm_q = (warm * 0.55 * (0.30 + 0.70 * p_rest * pool) * p_dim * (1.0 - p_open)).astype(np.float32)
+            rel_q = ((0.65 + 0.35 * p_rest * pool) * p_dim * (1.0 - p_open)).astype(np.float32)
             az_rad = math.radians(angle_deg - 18.0)
-            matte_gain = floor + (1.0 - floor) * p_open
-            f = self._apply_surface(f, view, gain_q, warm_q, rel_q, az_rad, el_rad, matte_gain=matte_gain)
 
-            name_out = 1.0 - ramp01(u, 0.78, 0.09)
-            bevel_env = ss01(u, 0.08, 0.14) * name_out
-            face_base = ss01(u, 0.14, 0.18)
-            face_rest = (1.0 - ss01(u, 0.36, 0.12)) if self.fade_name_at_rest else (1.0 - 0.20 * ss01(u, 0.42, 0.12))
-            face_env = face_base * face_rest * name_out
-            if bevel_env > 0.001 or face_env > 0.001:
-                _composite_cut_ink(
-                    f, self.name_cut, None, None,
-                    math.cos(az_rad), math.sin(az_rad), face_env=face_env, bevel_env=bevel_env,
-                )
+        f = self._apply_surface(f, view, gain_q, warm_q, rel_q, az_rad, math.radians(min(el_deg, 90.0)), matte_gain=matte_gain)
 
-            txt_out = 1.0 - ramp01(u, 0.78, 0.09)
-            title_env = ss01(u, 0.37, 0.11) * txt_out
-            if self.title_layer is not None and title_env > 0.001:
-                composite_layer_masked(f, self.title_layer, None, title_env)
-            sub_p = ramp01(u, 0.42, 0.08)
-            if self.sub_layer is not None and sub_p > 0.001 and txt_out > 0.001:
-                _composite_slide_up(f, self.sub_layer, sub_p, fade_out=txt_out)
-
-        return f
+        p_plate_in = ss01(u, 0.05, 0.11)
+        p_brand_in = ss01(u, 0.09, 0.12)
+        p_title_in = ss01(u, 0.18, 0.13)
+        p_sub_in = ss01(u, 0.26, 0.12)
+        fade_out = 1.0 - ss01(u, 0.78, 0.13)
+        dy = int(round((1.0 - p_plate_in) * settle_px))
+        return self._draw_plate(
+            f,
+            p_plate_in * fade_out,
+            p_brand_in * fade_out,
+            p_title_in * fade_out,
+            p_sub_in * fade_out,
+            dy,
+        )
 
     @classmethod
     def default_params(cls, tid, spec, context, bundle):

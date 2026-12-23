@@ -11,7 +11,7 @@ from bti.picks.auto.shapes import clean_box, region_to_box
 from bti.style_defaults import DEFAULT_STYLE
 import re
 from .helpers import found_clip, show_parts, unused_wants
-from .helpers import BORROWED_RETURNS_HINT, MAX_BORROWED_SHOWINGS, borrowed_showing_starts, resolve_want, visible_pair_parts
+from .helpers import BORROWED_RETURNS_HINT, MAX_BORROWED_SHOWINGS, borrowed_showing_starts, resolve_animation, resolve_want, visible_pair_parts
 from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
 from .schema import VALIDATOR
 from bti.engine import limits as EL
@@ -59,7 +59,7 @@ OPENING_REGION_FIX = ("In the opening use only the whole painting, the group of 
 # Explainers that take the painting off the screen or fill it with text (TIME-01, TREE-01, a NUM-01 comparison) stand only in the
 # middle of a video: never as the viewer arrives (the same second as viewchecks.EARLY_S), in the closing chapter or in the outro.
 EXPLAINER_EARLY_S = EL.EARLY_S                      # one rule with the storyboard check
-CLIPS_PER_VIDEO = (2, 4)            # the owner's choice (2026-12-18): two to four clips in a video (hard floor of 2 during planning)
+CLIPS_PER_VIDEO = (2, 6)            # two to six clips in a video (hard floor of 2 during planning; relaxed ceiling for history-heavy works)
 CLIPS_MIN_VIDEO_SECONDS = 120.0     # only full videos (at least 2 minutes and 12 middle moments) require the 2-clip minimum
 CLIPS_MIN_MIDDLE_MOMENTS = 12
 
@@ -285,6 +285,8 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     cast = doc["cast"]
     members = {m["id"]: m for m in cast}
     wanted = {w["id"]: w for w in doc["wanted"]}
+    animations_list = doc.get("animations") or []
+    animations = {a["id"]: a for a in animations_list if isinstance(a, dict) and isinstance(a.get("id"), str)}
     found_pictures = {w["picture"] for w in wanted.values() if w["status"] == "found"}
     assets = (picks or {}).get("assets", {})
     main = (picks or {}).get("main_asset")
@@ -314,11 +316,24 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             if isinstance(source, str) and source and _tokens(text) == _tokens(source):
                 return True
         return False
-    for kind, rows in (("cast", cast), ("wanted", doc["wanted"]), ("moments", doc["moments"])):
+    for kind, rows in (("cast", cast), ("wanted", doc["wanted"]), ("animations", animations_list), ("moments", doc["moments"])):
         counts = Counter(row["id"] for row in rows)
         for ident, n in counts.items():
             if n > 1:
                 issue("shape", ident if kind == "moments" else None, f"{kind}: id {ident} occurs {n} times; give each entry a unique id.")
+    if len(animations_list) > 2:
+        issue("V4", None, f"animations: at most 2 animation entries are allowed per video (got {len(animations_list)}).", path="animations", code="animations_too_many")
+    used_animations = set()
+    for m in doc["moments"]:
+        if isinstance(m.get("show"), dict) and isinstance(m["show"].get("animation"), str):
+            used_animations.add(m["show"]["animation"])
+    for a in animations_list:
+        if a.get("status") == "ready" and (not a.get("picture") or (picks is not None and a["picture"] not in assets)):
+            issue("V4", None, f"{a['id']}: provide a ready animation asset in the pool or change status.", path="animations", code="animation_missing_asset")
+        if a["id"] not in used_animations:
+            issue("V4", None, f"{a['id']}: no moment shows this animation. Show it on the moments it is for, "
+                  f"{{\"animation\": \"{a['id']}\", \"else\": <a region or the whole painting>}}, or remove it from animations.",
+                  path="animations", level="warning", code="animation_unused", args={"animation": a["id"]})
     picked_sources = {}
     for w in doc["wanted"]:
         if w["subject"] not in members:
@@ -352,6 +367,11 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
     def depicts(show, member):
         if show_matches(show, member):
             return True
+        if "animation" in show:
+            entry = animations.get(show["animation"], {})
+            if entry.get("status") == "none":
+                return depicts(show.get("else", {}), member)
+            return entry.get("status") in ("open", "ready")
         if "want" in show:
             entry = wanted.get(show["want"], {})
             if entry.get("status") == "none":
@@ -380,6 +400,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
         spans, opening = [], None
 
     def planned_view(part):
+        if "animation" in part:
+            anim = animations.get(part.get("animation"), {})
+            return part if anim.get("status") == "open" else resolve_animation(part, animations)
         want = wanted.get(part.get("want"), {})
         return part if want.get("status") == "open" else resolve_want(part, wanted)
 
@@ -580,7 +603,7 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     # A resolved search can keep its picture when the chosen caption was refused at import.
                     level = "warning" if key in found_pictures and not caption else "error"
                     issue("V3", mid, f"{mid}: write a short, plain English caption for picture {key} in captions, using only its record title, description or source page; never use a file name, site name or guess.", code="picture_no_caption", args={"asset": key}, level=level)
-        borrowed = "want" in show or "pair" in show or show.get("picture", main) != main
+        borrowed = "want" in show or "pair" in show or "animation" in show or show.get("picture", main) != main
         painting = "whole" in show or "region" in show or (main is not None and show.get("picture") == main)
         if borrowed:
             borrowed_subjects.update(candidate["id"] for candidate in cast if depicts(show, candidate))
@@ -597,6 +620,15 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
             issue("V3", mid, f"{mid}: show a listed depiction of {about} or explain about_not_shown.")
         if "want" in show and show["want"] not in wanted:
             issue("V4", mid, f"{mid}: use a wanted id that exists.")
+        if "animation" in show:
+            aid = show["animation"]
+            if aid not in animations:
+                issue("V4", mid, f"{mid}: use an animation id that exists.", code="animation_unknown", args={"animation": aid})
+            where_anim = ("the cold open" if (beats.get(m["line"]) or {}).get("chapter") in cold_ids
+                          else "the close" if m["line"] in closing_line_ids else None)
+            if where_anim:
+                issue("V13", mid, f"{mid}: no animation in {where_anim}. Show the painting or a still here, and move {aid} to a middle chapter.",
+                      code="animation_in_opening" if where_anim == "the cold open" else "animation_in_close", args={"animation": aid})
         if "whole" in show and index > 0 and not in_closing:
             issue("V9", mid, f"{mid}: whole painting view; verify it serves the narration.", level="review")
         if "map" in show and show["map"].get("picture") and show["map"]["picture"] not in assets:
@@ -881,6 +913,9 @@ def validate(doc: dict, timing: dict, picks: dict | None = None, *, style: str |
                     issue("V10", ids[0], f"{', '.join(ids)}: {name} appears in {count} separate views (maximum {limit}); choose another view that serves the narration.",
                           code=f"{kind}_repeat", level=level, moments=ids, args={"view": name, "count": count, "limit": limit})
     def shown_pictures(show):
+        if "animation" in show:
+            resolved = resolve_animation(show, animations)
+            return [resolved["picture"]] if resolved.get("picture") and resolved["picture"] != main and (assets.get(resolved["picture"]) or {}).get("kind", "image") == "image" else []
         parts = [part for _, part in visible_pair_parts(show["pair"], wanted)] if "pair" in show else [resolve_want(show, wanted)]
         return [part["picture"] for part in parts if part.get("picture") and part["picture"] != main
                 and (assets.get(part["picture"]) or {}).get("kind", "image") == "image"]

@@ -149,6 +149,17 @@ def resolve_want(show: dict, wanted: dict[str, dict]) -> dict:
     return fallback if isinstance(fallback, dict) else {}
 
 
+def resolve_animation(show: dict, animations: dict[str, dict]) -> dict:
+    """Resolve an animation reference to its rendered MP4 asset key or recorded fallback."""
+    if not isinstance(show, dict) or "animation" not in show:
+        return show
+    row = animations.get(show["animation"], {})
+    if row.get("status") == "ready" and row.get("picture"):
+        return {"picture": row["picture"]}
+    fallback = show.get("else")
+    return fallback if isinstance(fallback, dict) else {"whole": True}
+
+
 def visible_pair_parts(pair: list[dict], wanted: dict[str, dict]) -> list[tuple[dict, dict]]:
     """Return the original and resolved parts kept by the composer for a pair."""
     parts = [(part, resolve_want(part, wanted)) for part in pair]

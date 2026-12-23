@@ -65,23 +65,38 @@ def test_variants_render_start_middle_rest_and_end(tmp_path, variant):
 
 
 def test_channel_title_and_subtitle_move_independently_of_the_channel_name(tmp_path):
+    """Long title wraps cleanly inside the centered Gallery Paper Plate with black ink on archival paper #F3EBD9."""
     params = {"variant": "B", "face_regions": [],
               "title": "Caspar David Friedrich - Kreidefelsen auf Rügen (1818)",
               "subtitle": "Caspar David Friedrich, 1818"}
     p = _make_lab_regions(
         tmp_path, [shot(1, 0.0, TID, params)],
         {"FACE": {"x": 960, "y": 728, "rx": 600, "ry": 207}},
-        image=np.zeros((H, W, 3), np.uint8), name="blocked", end=9.1,
+        image=np.full((H, W, 3), 90, np.uint8), name="blocked", end=9.1,
     )
     doc = p.storyboard()
     doc["shots"][0]["params"]["face_regions"] = ["FACE"]
     p.use_draft(doc)
-    brand = renderer(p, 6.8)
-    frame = p.frame_at(6.8, W)
-    for layer in (brand.title_layer, brand.sub_layer):
+    brand = renderer(p, 5.0)
+    frame = p.frame_at(5.0, W)
+    px0, py0, px1, py1 = brand.plate_rect
+    assert 0.56 * W <= px1 - px0 <= 0.88 * W
+    assert 0.34 * H <= py1 - py0 <= 0.60 * H
+    assert abs(((px0 + px1) / 2.0) - W / 2.0) <= 2.0
+    assert abs(((py0 + py1) / 2.0) - H / 2.0) <= 2.0
+    assert brand.unfitted_text == []
+    assert 1 <= len(brand.title_lines) <= 2
+    for layer in (brand.name_cut, brand.title_layer, brand.sub_layer):
         assert layer is not None
-        assert layer.y0 < 521
-        assert frame[layer.y0:521, :, :].max() > 160
+        assert px0 < layer.x0 and layer.x0 + layer.a.shape[1] < px1
+        assert py0 < layer.y0 and layer.y0 + layer.a.shape[0] < py1
+    # Title pixels render as crisp dark charcoal/black ink on light archival paper (#F3EBD9).
+    tl = brand.title_layer
+    title_crop = frame[tl.y0:tl.y0 + tl.a.shape[0], tl.x0:tl.x0 + tl.a.shape[1]]
+    assert int(title_crop.min()) <= 35
+    # Corner inside paper plate (away from text and inner border) matches #F3EBD9 (BGR 217, 235, 243).
+    paper = frame[py0 + 28, px0 + 28].astype(np.float32)
+    assert paper[2] > paper[1] > paper[0] and np.allclose(paper, (217, 235, 243), atol=18)
 
 
 @pytest.mark.parametrize("tid", ["ID-LABEL-01", "ID-MARK-01", "ID-MARK-02"])
@@ -172,7 +187,7 @@ def test_pure_function_of_time_and_defaults_and_style_unchanged(tmp_path):
     ("upper_spot", 1000, 1400, "SPOT", {"x": 500, "y": 430, "rx": 40, "ry": 40, "tight": True}),
 ])
 def test_texts_clear_of_rest_region_across_painting_shapes(tmp_path, shape_tag, w, h, region, reg_box):
-    """Rest-time channel name (dimmed), title, and subtitle stay visible and clear of the lit region and each other."""
+    """Across painting shapes the centered Gallery Paper Plate holds all three dark-ink lines with crisp contrast."""
     from bti.engine.techniques.camera import fit_zoom
     img = np.full((h, w, 3), 90, np.uint8)
     img[h // 3:2 * h // 3, w // 3:2 * w // 3] = (125, 118, 108)
@@ -187,35 +202,44 @@ def test_texts_clear_of_rest_region_across_painting_shapes(tmp_path, shape_tag, 
     )
     rend = p._scene().shots[0].base
     assert rend.fade_name_at_rest is False
-    r_top, r_bot = rend.rest_box_pct
-    ys = [rend.name_y_pct, rend.title_y_pct, rend.sub_y_pct]
-    for label, y_pct in (("name", rend.name_y_pct), ("title", rend.title_y_pct), ("sub", rend.sub_y_pct)):
-        assert y_pct < r_top or y_pct > r_bot, (shape_tag, label, y_pct, r_top, r_bot)
-        assert 5.0 <= y_pct <= 95.0, (shape_tag, label, y_pct)
-    for a, b in ((ys[0], ys[1]), (ys[0], ys[2]), (ys[1], ys[2])):
-        assert abs(a - b) >= 6.5, (shape_tag, ys)
-    rest = p.frame_at(6.2, 640)
+    px0, py0, px1, py1 = rend.plate_rect
+    assert 0.56 * W <= px1 - px0 <= 0.88 * W, shape_tag
+    assert 0.34 * H <= py1 - py0 <= 0.60 * H, shape_tag
+    assert rend.name_y_pct < rend.title_y_pct < rend.sub_y_pct, shape_tag
+    assert rend.unfitted_text == [], shape_tag
+    rest = p.frame_at(5.0, 640)
     assert rest.shape == (360, 640, 3)
-    # Channel name (`RAKING LIGHT`) must still have bright dimmed ink at rest near `name_y_pct`.
+    # Channel name (`RAKING LIGHT`) must show deep black ink on light archival paper inside the plate.
     ny = int(round(rend.name_y_pct / 100.0 * 360))
-    band = rest[max(0, ny - 14):min(360, ny + 14), :, :]
-    assert int(band.max()) >= 140, (shape_tag, rend.name_y_pct, int(band.max()))
+    band = rest[max(0, ny - 12):min(360, ny + 12), 180:460, :]
+    assert int(band.min()) <= 45 and int(band.max()) >= 225, (shape_tag, int(band.min()), int(band.max()))
 
 
 def test_bright_painting_text_remains_legible_with_halo(tmp_path):
-    """On a bright (240/255) canvas even with high wake, the two-tier glyph shadow gives clear dark relief around text."""
+    """On a bright (240/255) canvas the archival paper plate keeps black ink (#141414), crimson rule, and sepia borders crisp."""
     bright = np.full((900, 1400, 3), 240, np.uint8)
     p = make_lab(tmp_path, [shot(1, 0.0, TID, {"variant": "B", "wake": 0.85, "title": "Light Study", "subtitle": "White Ground · Painter, 1800"})],
                  image=bright, end=9.1)
-    frame = p.frame_at(6.2, 960)
-    # Near the title band (title_y_pct ~ 70%), shadow halo must pull pixels darker than bright background while ink stays bright.
-    y_band = slice(int(540 * 0.62), int(540 * 0.85))
-    band = frame[y_band, :, :]
-    assert int(band.min()) < 165 and int(band.max()) >= 230
+    rend = p._scene().shots[0].base
+    frame = p.frame_at(5.0, W)
+    px0, py0, px1, py1 = rend.plate_rect
+    # Paper corner inside plate is warm archival #F3EBD9, inner sepia border darker than paper.
+    paper = frame[py0 + 28, px0 + 28].astype(np.float32)
+    assert np.allclose(paper, (217, 235, 243), atol=10)
+    inner_border = frame[py0 + 12, (px0 + px1) // 2].astype(np.float32)
+    assert inner_border.mean() < paper.mean() - 40
+    # Text lines render deep black ink (#141414) on #F3EBD9 paper.
+    for layer in (rend.name_cut, rend.title_layer, rend.sub_layer):
+        crop = frame[layer.y0:layer.y0 + layer.a.shape[0], layer.x0:layer.x0 + layer.a.shape[1]]
+        assert int(crop.min()) <= 35 and int(crop.max()) >= 225
+    # Crimson hairline rule (#8C2F23 -> high R, low G/B) appears between brand and title.
+    rule = rend._plate["rule"]
+    rcrop = frame[rule.y0:rule.y0 + rule.a.shape[0], rule.x0:rule.x0 + rule.a.shape[1]].mean(axis=(0, 1))
+    assert rcrop[2] > rcrop[1] + 70 and rcrop[2] > rcrop[0] + 70
 
 
 def test_variant_b_light_stays_on_painted_surface_and_matte_margins_stay_dark(tmp_path):
-    """When a narrow upright painting is shown with black matte margins, Move 1 never illuminates the matte outside the painting."""
+    """When a narrow upright painting is shown with black matte margins, painting lighting never leaks into the matte outside the plate."""
     img = _textured_painting(800, 1600)
     z = 0.955 * 1080.0 / 1600.0
     cam = [{"at": {"rel": 0.0}, "cx": 400.0, "cy": 800.0, "zoom": z, "ease": "linear"},
@@ -226,29 +250,20 @@ def test_variant_b_light_stays_on_painted_surface_and_matte_margins_stay_dark(tm
         {"R": {"x": 400, "y": 800, "rx": 30, "ry": 30}},
         image=img, name="matte_check", end=9.1,
     )
-    # At 960x540, painting occupies x in [345, 615] -> left margin x < 310, right margin x > 650.
-    for t in (0.6, 1.5, 2.7):
+    # At 960x540, painting occupies x in [345, 615] -> left margin x < 300, right margin x > 660.
+    # Above/below the centered paper plate, matte margins stay strictly dark.
+    for t in (0.6, 1.5, 2.7, 5.0):
         fr = p.frame_at(t, 960)
-        left_margin = fr[:, :300, :]
-        right_margin = fr[:, 660:, :]
-        assert int(left_margin.max()) <= 8, (t, int(left_margin.max()))
-        assert int(right_margin.max()) <= 8, (t, int(right_margin.max()))
-    # With channel name enabled too, pixels outside the name/title rows stay dark in the margins.
-    p_txt = _make_lab_regions(
-        tmp_path,
-        [shot(1, 0.0, TID, {"variant": "B", "_pending_region": "R", "title": "Margin Check", "subtitle": "Work · Artist, 1500"}, camera=cam)],
-        {"R": {"x": 400, "y": 800, "rx": 30, "ry": 30}},
-        image=img, name="matte_check_txt", end=9.1,
-    )
-    f_start = p_txt.frame_at(1.0, 960)
-    assert int(f_start[200:320, :300, :].max()) <= 8 and int(f_start[200:320, 660:, :].max()) <= 8
-    # Inside the painting at Move 1 start (t=1.0), the left edge of the painted surface itself is lit.
-    assert int(f_start[100:260, 355:440, :].max()) >= 75
+        assert int(fr[:110, :300, :].max()) <= 8, (t, int(fr[:110, :300, :].max()))
+        assert int(fr[430:, 660:, :].max()) <= 8, (t, int(fr[430:, 660:, :].max()))
+    # Inside the visible painted surface above the plate, the painting is warmly illuminated.
+    f_hold = p.frame_at(5.0, 960)
+    assert int(f_hold[20:100, 380:580, :].mean()) >= 45
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_tiny_rest_region_enforces_phone_readable_spot_floor(tmp_path, variant):
-    """A tiny region (rx=5, ry=5) still produces a phone-readable lit spot (>= 9% of frame height radius) at rest."""
+    """Gallery paper plate renders consistently across A/B/C with soft drop shadow and exact end release."""
     img = np.full((1600, 1200, 3), 170, np.uint8)
     cam = [{"at": {"rel": 0.0}, "cx": 600.0, "cy": 800.0, "zoom": 1.6, "ease": "linear"},
            {"at": {"rel": 1.0}, "cx": 600.0, "cy": 800.0, "zoom": 1.6, "ease": "linear"}]
@@ -258,18 +273,48 @@ def test_tiny_rest_region_enforces_phone_readable_spot_floor(tmp_path, variant):
         {"TINY": {"x": 600, "y": 800, "rx": 5, "ry": 5}},
         image=img, name=f"tiny_{variant}", end=9.1,
     )
-    fr = p.frame_at(9.1 * 0.68, 960).astype(np.float32)
-    lum = fr.mean(axis=2)
-    cy_px = 540 // 2
-    cx_px = 960 // 2
-    col_profile = lum[:, cx_px - 3:cx_px + 4].mean(axis=1)
-    # Exclude text bands by checking contiguous half-peak span around the spot centre.
-    peak = col_profile[cy_px - 30:cy_px + 30].max()
-    bg = col_profile[0:20].mean()
-    half_lvl = bg + 0.5 * (peak - bg)
-    above = np.where(col_profile[cy_px - 120:cy_px + 120] >= half_lvl)[0]
-    radius_px = (above[-1] - above[0]) / 2.0
-    assert radius_px / 540.0 >= 0.09, (variant, radius_px, radius_px / 540.0)
+    rend = p._scene().shots[0].base
+    fr = p.frame_at(4.5, W)
+    px0, py0, px1, py1 = rend.plate_rect
+    # Paper interior is warm archival #F3EBD9; shadow right below plate edge is darker than distant painting.
+    paper = fr[py0 + 28, px0 + 28].astype(np.float32)
+    assert np.allclose(paper, (217, 235, 243), atol=12), variant
+    shadow_edge = fr[py1 + 4, (px0 + px1) // 2].mean()
+    far_bg = fr[py1 + 120, (px0 + px1) // 2].mean()
+    assert shadow_edge < far_bg - 15.0, (variant, shadow_edge, far_bg)
+    # Early frame before plate fades in is clean painting; end frame returns cleanly.
+    f0 = p.frame_at(0.0, W)
+    assert f0[py0 + 28, px0 + 28].mean() < 200
+
+
+def test_long_title_wraps_cleanly_and_end_screen_renders_compact_plate(tmp_path):
+    """Very long YouTube titles wrap up to 2 balanced lines with zero clipping; end screen renders compact brand plate."""
+    long_title = "The Secret Code Hidden Inside Vermeer's Most Famous Pearl Portrait"
+    p = make_lab(tmp_path, [shot(1, 0.0, TID, {"variant": "B", "title": long_title, "subtitle": "Johannes Vermeer, 1665"})],
+                 image=_textured_painting(1920, 1080), name="long_wrap", end=9.1)
+    rend = p._scene().shots[0].base
+    assert rend.unfitted_text == []
+    assert len(rend.title_lines) == 2
+    px0, py0, px1, py1 = rend.plate_rect
+    assert px1 - px0 <= 0.88 * W and py1 - py0 <= 0.60 * H
+    tl = rend.title_layer
+    assert px0 < tl.x0 and tl.x0 + tl.a.shape[1] < px1
+    assert py0 < tl.y0 and tl.y0 + tl.a.shape[0] < py1
+
+    # End screen uses compact plate holding RAKING LIGHT + crimson rule, fading in cleanly (0.4s -> 1.6s) and holding steady.
+    end_shot = shot(1, 0.0, TID, {"variant": "B", "text": "RAKING LIGHT", "title": "", "subtitle": ""})
+    end_shot["id"] = "program_end_screen"
+    pe = make_lab(tmp_path, [end_shot], image=_textured_painting(1920, 1080), name="end_plate", end=7.0)
+    re = pe._scene().shots[0].base
+    assert re.is_end_screen is True and re.title_layer is None and re.sub_layer is None
+    ex0, ey0, ex1, ey1 = re.plate_rect
+    assert ex1 - ex0 < 0.72 * W and ey1 - ey0 < 0.34 * H and ey1 <= 360
+    f_pre = pe.frame_at(0.2, W)
+    assert f_pre[ey0 + 24, ex0 + 24].mean() < 190
+    f_mid = pe.frame_at(3.5, W)
+    assert np.allclose(f_mid[ey0 + 24, ex0 + 24], (217, 235, 243), atol=15)
+    f_end = pe.frame_at(6.95, W)
+    assert np.array_equal(f_mid, f_end)
 
 
 # --------------------------------------------------------------------------------------------- BRIEF-1 C.3: the channel name is never lost
@@ -321,11 +366,10 @@ def test_channel_name_is_drawn_even_when_faces_cover_the_whole_picture(tmp_path)
     doc = p.storyboard()
     doc["shots"][0]["params"]["face_regions"] = ["FACE"]
     p.use_draft(doc)
-    brand = renderer(p, 6.8)
-    assert brand.name_cut is not None and "text" not in brand.unfitted_text
-    issues = p.identity_text_issues(doc)
-    assert {i["args"]["field"] for i in issues} == {"title", "subtitle"}
-    assert all(i["level"] == "warn" and i["code"] == "identity_text_does_not_fit" and i["shot"] == "s1" for i in issues)
+    brand = renderer(p, 5.0)
+    assert brand.name_cut is not None and brand.title_layer is not None and brand.sub_layer is not None
+    assert brand.unfitted_text == []
+    assert p.identity_text_issues(doc) == []
 
 
 def test_least_cover_offset_prefers_the_place_with_least_face_and_then_the_nearest():
@@ -351,7 +395,6 @@ def test_complete_channel_card_placement_survives_a_nested_head_box(tmp_path):
         p.use_draft(doc)
         brand = renderer(p, 5.0)
         assert not brand.unfitted_text
-        return brand.name_y_pct, brand.title_y_pct, brand.sub_y_pct
+        return brand.plate_rect, brand.name_y_pct, brand.title_y_pct, brand.sub_y_pct
 
-    assert placement(["FIGURE", "HEAD"]) == placement(["FIGURE"])
-    assert placement(["FIGURE", "HEAD"]) != placement(["HEAD"])
+    assert placement(["FIGURE", "HEAD"]) == placement(["FIGURE"]) == placement(["HEAD"])

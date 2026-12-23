@@ -75,6 +75,7 @@ def sample():
 def wiki(monkeypatch):
     w = Wiki()
     monkeypatch.setitem(api._SOURCES, "wikipedia", w)
+    monkeypatch.setitem(api._SOURCES, "commons", OneMeta())
     return w
 
 
@@ -100,7 +101,7 @@ def test_the_real_answer_gives_the_lead_pictures_and_the_resolved_wikipedia_page
     assert wiki.calls == [("Arnolfini Portrait", "en", 8)]                                      # the Wikipedia page was handed to the Wikipedia source
     assert [m["source_id"] for m in by_page["Arnolfini Portrait"]] == ["File:Van Eyck - Arnolfini Portrait.jpg"] and by_page["Arnolfini Portrait"][0]["source"] == "commons"
     web = [m for m in got if m["source"] == "web"]
-    assert {m["site"] for m in web} == {"nationalgallery.org.uk", "smarthistory.org", "canon.codart.nl", "thecollector.com"}      # the best FIVE pages only (britannica is the 8th)
+    assert {m["site"] for m in web} == {"nationalgallery.org.uk", "smarthistory.org", "canon.codart.nl", "thecollector.com", "arnolfinimystery.com", "britannica.com"}      # the best EIGHT pages (pages 2 and 6 resolve via wikipedia/commons)
     lead = {m["site"]: m for m in web if "ArnolfiniPortraitThumb" in m["url"] or "featured-1" in m["url"]}
     assert lead["smarthistory.org"]["url"] == "https://smarthistory.org/wp-content/uploads/2025/01/ArnolfiniPortraitThumb.jpg"       # the page's lead picture
     assert lead["thecollector.com"]["url"].startswith("https://cdn.thecollector.com/")
@@ -148,7 +149,7 @@ def test_data_addresses_vector_and_furniture_pictures_are_dropped_and_the_others
     got = WebSource(require_ticket=False, client=FakeClient()).candidates_from(results(pg("https://s.example.org/page", md=md)), limit=40, report=rep)
     urls = [m["url"] for m in got]
     assert urls == ["https://cdn.example.org/pics/the-portrait.jpg?w=1200&fm=jpg", "https://s.example.org/media/relative-view.jpg", "https://s.example.org/x/five.jpg",
-                    "https://s.example.org/x/six.jpg"]                                          # entities read, relative and "//" addresses made absolute, at most four from the markdown
+                    "https://s.example.org/x/six.jpg", "https://s.example.org/x/seven.jpg"]      # entities read, relative and "//" addresses made absolute, at most six from the markdown
     whys = [r["why"] for r in rep]
     assert any("data or relative" in w for w in whys) and any("furniture" in w for w in whys) and sum("(.svg)" in w or "(.gif)" in w for w in whys) == 2
     assert any("small thumbnail" in w for w in whys) and any("private or local" in w for w in whys)
@@ -352,3 +353,8 @@ def test_no_other_door_to_the_paid_search_the_media_search_route_and_the_cli_fin
     assert made == []
     from bti.picks import service
     assert "web" not in [s for s in service.SOURCES if s not in service.PAID_SOURCES] and "wikipedia" not in service.SOURCES                 # not in a default search, not an import source
+
+
+def test_web_scraping_depth_constants():
+    assert W.PAGES == 8
+    assert W.MARKDOWN_PICTURES == 6

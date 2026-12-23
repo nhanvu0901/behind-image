@@ -167,3 +167,34 @@ def test_search_round_two_skips_null_ytdlp_metadata_and_handles_none_first_pick(
     assert previews == [good_url]
     assert any(bad_url in msg and "Video unavailable" in msg for msg in logs)
     assert state["round2"]["wants"] == ["w1"]
+
+
+def test_preview_windows_sample_mid_video_when_no_moments():
+    assert auto._preview_windows({"duration": 100}, []) == [[25, 37], [55, 67]]
+    assert auto._preview_windows({"duration": 45}, []) == [[11, 23], [24, 36]]
+    assert auto._preview_windows({"duration": 44}, []) == [[0, 12]]
+    assert auto._preview_windows({"duration": 10}, []) == [[0, 10]]
+    assert auto._preview_windows({"duration": 3}, []) == []
+
+
+def test_search_round_two_adds_art_history_variant_when_fewer_than_two_eligible(tmp_path, monkeypatch):
+    queries = []
+
+    def fake_search(project, query, limit):
+        queries.append(query)
+        if query == "gilding":
+            return {"items": [{"url": "https://youtu.be/" + "a" * 11, "is_video": True}]}
+        if query == "gilding documentary":
+            return {"items": []}
+        return {"items": [{"url": "https://youtu.be/" + "b" * 11, "is_video": True}]}
+
+    monkeypatch.setattr(clips, "tool_status", lambda: {"available": True})
+    monkeypatch.setattr(clips, "video_metadata_with_cues", lambda url, *, timeout: ({"title": "G", "duration": 20}, []))
+    monkeypatch.setattr(clips, "fetch_section", lambda *a, **kw: {"sheet": tmp_path / "missing.jpg", "info": kw["info"], "credit": {"title": "G", "author": "A", "licence": "D", "flag": "unknown"}})
+    state = search.new_state()
+    state["wants"] = {"w1": {"candidates": []}}
+    reqs = [{"id": "w1", "type": "clip", "search": "gilding"}]
+    web = search.Web(on=True, max=10, spent=0)
+    auto.search_round_two(tmp_path, reqs, state, {}, web=web, cancelled=lambda: False, log=lambda _: None, paid_search=fake_search)
+    assert queries == ["gilding", "gilding documentary", "gilding art history"]
+    assert web.spent == 3

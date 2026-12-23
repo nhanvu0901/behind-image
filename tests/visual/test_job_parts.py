@@ -203,3 +203,36 @@ def test_choice_box_rejects_invalid_coordinates(box):
     assert not valid_choice_box(box)
     assert valid_choice_box([0, 0, 1, 1])
     assert valid_choice_box([.5, .5, .50001, .50001])
+
+
+def test_search_requests_normalizes_and_synthesizes_wider():
+    from bti.visual.schema import VALIDATOR
+
+    doc = {
+        'schema': 'bti.visual/1',
+        'made_from': {'narration': 'n', 'timing': 't'},
+        'cast': [
+            {'id': 's1', 'kind': 'thing', 'name': 'Charter', 'also': [], 'strip': False, 'sub': '', 'shown_by': []},
+            {'id': 's2', 'kind': 'place', 'name': 'Bruges', 'also': [], 'strip': False, 'sub': '', 'shown_by': []},
+            {'id': 's3', 'kind': 'work', 'name': 'Foundry', 'also': [], 'strip': False, 'sub': '', 'shown_by': []},
+        ],
+        'wanted': [
+            {'id': 'w1', 'subject': 's1', 'kind': 'document', 'search': 'guild statutes', 'alt': [], 'period': 'then',
+             'status': 'open', 'picture': None, 'tried': [], 'wider': ['medieval charter manuscript', {'step': 3, 'search': 'guild seal museum', 'kind': 'object'}]},
+            {'id': 'w2', 'subject': 's2', 'kind': 'place', 'search': 'Bruges old canal view', 'alt': ['Bruges canal engraving'], 'period': 'then',
+             'status': 'open', 'picture': None, 'tried': []},
+            {'id': 'w3', 'subject': 's3', 'kind': 'clip', 'search': 'casting metal', 'alt': [], 'period': None,
+             'status': 'open', 'picture': None, 'tried': []},
+        ],
+        'moments': [],
+    }
+    assert list(VALIDATOR.iter_errors(doc)) == []
+    reqs = {r['id']: r for r in search_requests(doc)}
+    assert reqs['w1']['wider'] == [
+        {'step': 2, 'search': 'medieval charter manuscript', 'kind': 'document', 'what': 'Charter'},
+        {'step': 3, 'search': 'guild seal museum', 'kind': 'object', 'what': 'Charter'},
+    ]
+    assert reqs['w2']['wider'] == [
+        {'step': 2, 'search': 'Bruges', 'kind': 'place', 'what': 'Bruges'},
+    ]
+    assert 'wider' not in reqs['w3']

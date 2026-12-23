@@ -9,8 +9,10 @@ from bti.visual.helpers import CLOSING_VIEW_GUIDANCE
 from bti.identity.end_screen import SHOT_ID as END_SCREEN_ID
 
 VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'main_painting_partial': 'review_main_painting_partial', 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless',
-                      'mark_unneeded': 'review_mark_unneeded', 'mark_missing': 'review_mark_missing'}
+                      'mark_unneeded': 'review_mark_unneeded', 'mark_missing': 'review_mark_missing',
+                      'map_timing_clipped': 'review_map_timing_clipped', 'key_label_far': 'review_key_label_far'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
+TIER1_WARN_CODES = frozenset({'map_timing_clipped', 'key_label_far'})
 MARK_OPPOSITES = {'mark_unneeded': 'mark_missing', 'mark_missing': 'mark_unneeded'}
 # A review-driven edit fixes what was flagged with pictures already in the pool: it never starts a picture
 # search, so it gets a shorter agent budget that fits inside one job window with room to spare.
@@ -29,7 +31,9 @@ LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
           'picture_repeated': 'Hình lặp lại không có lý do',
           'camera_restless': 'Máy quay chuyển động không hợp lý',
           'mark_unneeded': 'Dấu chỉ không cần thiết',
-          'mark_missing': 'Thiếu dấu chỉ hoặc chữ đọc'}
+          'mark_missing': 'Thiếu dấu chỉ hoặc chữ đọc',
+          'map_timing_clipped': 'Nhãn hoặc đường đi trên bản đồ bị cắt trước khi kết thúc cảnh',
+          'key_label_far': 'Nhãn chú thích nằm quá xa chi tiết được gọi tên'}
 
 
 def _ignore_unknown(shot, code):
@@ -163,7 +167,7 @@ def needs_mismatch_repair(report):
     )
 
 
-def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_run_id=None, checkpoint=None, repair_mismatches=False):
+def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_run_id=None, checkpoint=None, repair_mismatches=False, tier1_findings=None):
     """Review, allow two ordinary repairs, then one automatic pass for picture mismatches."""
     from bti.longjob import PartError
     from .leftovers import partial_main_finding
@@ -220,6 +224,7 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
     refused_moments = set(resume.get('refused_moments', []))
     missing_by_shot = {}
     fallback_codes = {"picture_mismatch", "context_missing"}
+    t1_list = list(tier1_findings) if tier1_findings is not None else list(resume.get('tier1_findings', []))
 
     def snapshot():
         pictures_not_found = []
@@ -286,9 +291,17 @@ def review_and_repair(rows_now, review, edit, *, previous_report=None, evidence_
                                      if sid in verified and 'fingerprint' in row}
         else:
             verified_fingerprints = {}
+        for finding in t1_list:
+            code = finding.get('code')
+            if code in TIER1_WARN_CODES and code in VISUAL_ISSUE_CODES:
+                sid = finding.get('shot', '')
+                row = current.get(sid, {})
+                report_warnings.append({'level': 'warn', 'code': VISUAL_ISSUE_CODES[code], 'shot': sid,
+                                        'words': row.get('words', ''), 'message': f"{LABELS[code]}: {finding.get('detail', '')}"})
         return {'rounds': rounds, 'mismatch_repair_done': mismatch_repair_done, 'warnings': report_warnings, 'history': history, 'cannot_fix': remaining_notes,
                 'standing': standing, 'repairs': repairs, 'edit_notes': edit_notes,
                 'pictures_not_found': pictures_not_found, 'carried_over_shots': len(carried),
+                'tier1_findings': t1_list,
                 'shot_order': list(current), 'shot_fingerprints': verified_fingerprints}
 
     def save_progress(*, repair_next=True):
@@ -775,11 +788,16 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
     resolved_shots = [s for s in project.resolve().get('shots') or [] if s.get('id') != END_SCREEN_ID]
     shot_map, moments = _shot_moments(resolved_shots, visual, timing)
     from bti.scorecard.audit import frame_spans, measure_frame
+    from bti.visual.tier1 import run_tier1_checks, _rel_seconds
     import json
     try:
         picks = json.loads((project.dir / 'picks.json').read_text(encoding='utf-8'))
     except (AttributeError, OSError, ValueError):
         picks = {}
+    tier1_findings = run_tier1_checks({**(storyboard or {}), 'shots': resolved_shots}, picks=picks, visual=visual)
+    tier1_by_shot = {}
+    for item in tier1_findings:
+        tier1_by_shot.setdefault(item.get('shot'), []).append(item)
     main = picks.get('main_asset')
     rows, sheets, paths, plans = [], [], [], []
     frame_no = 0
@@ -900,12 +918,27 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             shot_frames[i]['box'] = [x, y + 32, tile.width, tile.height - 32]
         sheet['h'] += height
         sheet['shots'] += 1
-        rows.append({'camera': camera, 'id': sid, 'number': shot_frames[0]['number'], 'moment': shot.get('moment'),
-                     'moments': covered_ids, 'start': t0, 'end': t1,
-                     'words': spoken, 'about': about.get('name'), 'why': moment.get('why'),
-                     'marks': _shot_marks(shot, covered, words),
-                     'pictures_not_found': _missing_fallbacks(visual, covered), 'compose_notes': [n for n in notes if n.get('moment') in note_mids],
-                     'frames': shot_frames})
+        row = {'camera': camera, 'id': sid, 'number': shot_frames[0]['number'], 'moment': shot.get('moment'),
+               'moments': covered_ids, 'start': t0, 'end': t1,
+               'words': spoken, 'about': about.get('name'), 'why': moment.get('why'),
+               'marks': _shot_marks(shot, covered, words),
+               'pictures_not_found': _missing_fallbacks(visual, covered), 'compose_notes': [n for n in notes if n.get('moment') in note_mids],
+               'frames': shot_frames}
+        if shot.get('technique') == 'MAP-01':
+            mp = shot.get('params') or {}
+            row['map'] = {
+                'places': [{'id': p.get('id'), 'name': p.get('name'), 'at': _rel_seconds(p.get('at'), t0)}
+                           for p in mp.get('places') or [] if isinstance(p, dict)],
+                'routes': [{'from': r.get('from'), 'to': r.get('to'), 'at': _rel_seconds(r.get('at'), t0),
+                            'draw_s': r.get('draw_s'), **({'via': r['via']} if r.get('via') else {})}
+                           for r in mp.get('route') or [] if isinstance(r, dict)],
+                'push_s': mp.get('push_s'),
+                'fade_s': mp.get('fade_s'),
+                'dur': round(t1 - t0, 3),
+            }
+        if tier1_by_shot.get(sid):
+            row['tier1_checks'] = tier1_by_shot[sid]
+        rows.append(row)
     for number, held in enumerate(sheets, start=1):
         sheet = Image.new('RGB', (SHEET_W, held['h']), 'black')
         for tile, x, y in held['placed']:
@@ -1166,8 +1199,20 @@ def run_job(pid, project_dir, model, ctx, *, edit_model=None, review_round=None,
         return {'changed': changed, 'changes': changes, 'missing': result.get('missing_moments', {}),
                 'kept_pictures': result.get('kept_pictures', []), 'issues': result.get('issues', []),
                 'cannot_fix': result.get('cannot_fix', []), 'cannot_fix_note': result.get('cannot_fix_note')}
+    def _current_tier1():
+        from bti.visual.tier1 import run_tier1_checks
+        try:
+            resolved_sb = open_project(pdir).resolve()
+        except Exception:
+            resolved_sb = json.loads((pdir / 'storyboard.json').read_text(encoding='utf-8'))
+        try:
+            picks_doc = json.loads((pdir / 'picks.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            picks_doc = {}
+        return run_tier1_checks(resolved_sb, picks=picks_doc, visual=store.load(pdir))
     result = review_and_repair(current_rows, review_shots, edit_moments, previous_report=previous,
-                               evidence_run_id=root.name, checkpoint=save_progress, repair_mismatches=repair_mismatches)
+                               evidence_run_id=root.name, checkpoint=save_progress, repair_mismatches=repair_mismatches,
+                               tier1_findings=_current_tier1())
     snapshot = {key: result.pop(key) for key in ('shot_order', 'shot_fingerprints')}
     result['web'] = web_budget.public()
     save_progress({**result, **snapshot})

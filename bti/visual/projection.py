@@ -7,6 +7,7 @@ DEVICE_LINE_KINDS = ('dates', 'relations', 'figure', 'inscription')   # kinds a 
 
 def project(visual: dict, timing: dict, main_asset: str) -> dict:
     wants = {w['id']: w for w in visual['wanted']}
+    animations = {a['id']: a for a in visual.get('animations') or []}
     subjects = []
     for c in visual['cast']:
         places = [{'asset': p['picture']} if 'picture' in p else dict(p) for p in c['shown_by']]
@@ -18,6 +19,9 @@ def project(visual: dict, timing: dict, main_asset: str) -> dict:
                          'strip': c['strip'], 'sub': c['sub'], 'where': places or None})
     lines = {}
     def resolve(show):
+        if 'animation' in show:
+            anim = animations.get(show['animation'], {})
+            return {'picture': anim['picture']} if anim.get('status') == 'ready' and anim.get('picture') else show.get('else', {'whole': True})
         if 'want' in show:
             want = wants[show['want']]
             return {'picture': want['picture']} if want['status'] == 'found' and want.get('picture') else show.get('else', {'whole': True})

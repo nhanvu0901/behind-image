@@ -43,8 +43,8 @@ from ..imageinfo import image_size
 
 MAX_BYTES = 25 * 1024 * 1024
 TIMEOUT = 30
-PAGES = 5                           # the best pages of an answer
-MARKDOWN_PICTURES = 4               # pictures taken from one page's markdown (besides its lead picture)
+PAGES = 8                           # the best pages of an answer
+MARKDOWN_PICTURES = 6               # pictures taken from one page's markdown (besides its lead picture)
 MIN_LONG_SIDE = 600                 # px; checked after the download (the search does it with the thumbnail)
 ID_MAX = 300                        # the longest `source_id` an import accepts
 SNIPPET_CHARS = 200

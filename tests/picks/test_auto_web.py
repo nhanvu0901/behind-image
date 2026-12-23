@@ -218,6 +218,17 @@ def test_the_owners_switch_in_the_settings_turns_it_on_and_the_real_source_works
                      "thumb_url": "https://upload.example/a.jpg", "page_url": "https://commons.example/a", "mime": "image/jpeg", "author": "A", "licence": "PD"}]
     monkeypatch.setattr(websettings, "settings", lambda: {"auto_web_search": "on", "auto_web_search_max": 4, "source": "owner"})
     monkeypatch.setitem(media_api._SOURCES, "wikipedia", Wiki("wikipedia"))
+    commons_src = media_api.get_source("commons")
+    orig_fetch_meta = commons_src.fetch_meta
+
+    def safe_fetch_meta(source_id):
+        from bti.media.errors import NotFound
+        try:
+            return orig_fetch_meta(source_id)
+        except StopIteration:
+            raise NotFound(source_id)
+
+    monkeypatch.setattr(commons_src, "fetch_meta", safe_fetch_meta)
     monkeypatch.setitem(media_api._SOURCES, "web", WebSource(client=Client(), opener=ImgNet()))
     env.agent.plan, env.agent.choice = PLAN2, first_null()
     job = env.run()

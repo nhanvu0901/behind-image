@@ -43,7 +43,7 @@ from bti.engine.vfx import H, W, layout_label_strip
 from bti.visual.helpers import (
     EXPLAINER_SHOWS, EXPLAINER_TECHNIQUES, NUMBER_LAST_ROW_S, NUMBER_ROW_GAP_S, NUMBER_ROWS_MIN_S, OFF_PAINTING_SHOWS,
     OFF_PAINTING_TECHNIQUES, borrowed_show, explainer_show, closing_lines, lines_in_role, number_rows,
-    opening_bridge_start, point_is_person, resolve_want, sentence_for_word, thing_repeated_later,
+    opening_bridge_start, point_is_person, resolve_animation, resolve_want, sentence_for_word, thing_repeated_later,
     thing_shown, timing_with_chapter_roles,
 )
 from bti.visual.views import (
@@ -546,6 +546,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         targets.update(style.get("quality") or {})
     words = timing["words"]
     wanted = {w["id"]: w for w in visual.get("wanted", [])}
+    animations = {a["id"]: a for a in visual.get("animations", [])}
     cast = {c["id"]: c for c in visual.get("cast", [])}
     captions = visual.get("captions") or {}
     original_shows = {m["id"]: m["show"] for m in visual["moments"]}
@@ -639,6 +640,14 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         spoken = " ".join(word["w"] for word in words[left:right])
 
         def resolve_picture(part):
+            if "animation" in part:
+                resolved = resolve_animation(part, animations)
+                key = resolved.get("picture")
+                if key and key in assets:
+                    return resolved
+                if key and key not in assets:
+                    initial_notes.append({"moment": m["id"], "rule": "C1", "what": "animation asset missing; used its recorded fallback"})
+                return deepcopy(part.get("else") or {"whole": True})
             resolved = resolve_want(part, wanted)
             key = resolved.get("picture")
             if not key or not reproductions.blocked(key, pool, spoken):
@@ -1023,6 +1032,8 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         narration = load_narration(project_dir)
         if narration:
             beat_facts.update((b.id, b.facts) for c in narration.chapters for b in c.beats)
+    prev_foot_asset: str | None = None
+    prev_foot_run_start: float = 0.0
     for i, moment in enumerate(entries):
         head_regions, required_heads, pbox_edge = [], (), painting_box
         camera_before_clearance = None
@@ -1146,9 +1157,21 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
         entry = registry.RENDERERS.get(tid)
         params = deepcopy(entry[0].default_params(tid, bundle.spec(tid), context, bundle) if entry else bundle.param_defaults(tid))
         if tid == "FOOT-01":
+            if prev_foot_asset == key:
+                cont_in = max(0.0, start - prev_foot_run_start)
+                asset_dur = asset.get("duration")
+                if isinstance(asset_dur, (int, float)) and asset_dur > 0.2:
+                    cont_in = min(cont_in, float(asset_dur) - 0.1)
+                source_in_s = round(cont_in, 3)
+            else:
+                prev_foot_asset = key
+                prev_foot_run_start = start
+                source_in_s = 0
             params.update(fit=clip_style.get("fit", "cover"), contain_pct=clip_style.get("contain_pct", params["contain_pct"]),
-                          contain_bg="matte", source_in_s=0, end_behavior="hold",
+                          contain_bg="matte", source_in_s=source_in_s, end_behavior="hold",
                           push_zoom=1 + PICTURE_PUSH if moment.get("move") == "push" else 1.0)
+        else:
+            prev_foot_asset = None
         if tid == "X-LAY-01" and moment["_pair_fallback"] and params.get("camera"):
             params["camera"] = params["camera"][:1]
         if tid == "LAY-01":
@@ -1171,6 +1194,16 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                     notes.append({"moment": moment["id"], "rule": "C5", "what": "pair picture has no caption"})
         if tid == "MAP-01":
             places = deepcopy(show["map"]["resolved_places"])
+            dur = max(0.5, end - start)
+            dwell_s = min(1.4, max(0.75, dur * 0.22))
+            if dur >= 1.6:
+                dwell_s = min(dwell_s, dur - 0.8)
+            else:
+                dwell_s = max(0.2, min(dwell_s, dur * 0.35))
+            usable_end = max(0.0, dur - dwell_s)
+            push_s = round(max(0.8 if dur >= 1.0 else 0.0, min(dur * 0.70, usable_end)), 2)
+            label_deadline = max(0.0, dur - max(0.6, dwell_s * 0.7) - 0.3)
+            first_cap = min(0.35, dur * 0.12)
             tokens = [re.findall(r"\w+", str(w.get("w", "")).casefold()) for w in words]
             tokens = [parts[0] if parts else "" for parts in tokens]
             spoken_times = []
@@ -1179,26 +1212,57 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 spoken_times.append(next((words[k]["s"] - start for k in range(moment["w0"], moment["w1"] - len(phrase) + 1)
                                           if phrase and tokens[k:k + len(phrase)] == phrase and start <= words[k]["s"] < end), None))
             last_at = 0.0
+            n_places = len(places)
             for j, place in enumerate(places):
                 spoken = spoken_times[j]
                 later = [t for t in spoken_times[j + 1:] if t is not None]
-                if spoken is None or spoken < last_at or (later and spoken > min(later)):
-                    at = max(last_at, (end - start) * j / max(1, len(places)))
-                    if later:
-                        at = min(at, min(later))
-                    if spoken is not None:
+                max_here = label_deadline
+                if later:
+                    max_here = min(max_here, min(later))
+                if spoken is None or spoken < last_at or spoken > max_here:
+                    if n_places <= 1 or j == 0:
+                        at = min(first_cap, max_here)
+                    else:
+                        span_hi = max(last_at, label_deadline)
+                        base_lo = min(first_cap, span_hi)
+                        frac = j / max(1, n_places - 1)
+                        at = max(last_at, base_lo + (span_hi - base_lo) * frac)
+                    at = min(at, max_here)
+                    if spoken is not None and (spoken < last_at or (later and spoken > min(later))):
                         notes.append({"moment": moment["id"], "rule": "C7", "what": "map label spread to preserve journey order"})
                 else:
                     at = spoken
-                place["at"] = round(max(0, at), 3)
+                place["at"] = round(max(0.0, at), 3)
                 last_at = place["at"]
-            route = [{"from": a["id"], "to": b["id"], "at": b["at"], "draw_s": max(0.2, min(1.0, end - start - b["at"]))} for a, b in zip(places[:3], places[1:4])]
+            raw_via = show["map"].get("via")
+            custom_via = ""
+            if isinstance(raw_via, str):
+                custom_via = raw_via.strip()
+            elif isinstance(raw_via, (list, tuple)):
+                parts_via = []
+                for pt in raw_via:
+                    if isinstance(pt, (list, tuple)) and len(pt) == 2:
+                        parts_via.append("%s, %s" % (pt[0], pt[1]))
+                    elif isinstance(pt, str) and pt.strip():
+                        parts_via.append(pt.strip())
+                custom_via = "; ".join(parts_via)
+            max_route_end = max(0.0, dur - 0.48)
+            def _make_leg(a, b, via_str=""):
+                r_start = round(max(0.0, min(a["at"] + 0.15, max(a["at"], b["at"] - 0.6))), 3)
+                raw_end = max(b["at"], r_start + 0.6)
+                target_end = min(raw_end, max_route_end) if max_route_end >= r_start + 0.2 else max(r_start + 0.2, min(dur, raw_end))
+                leg = {"from": a["id"], "to": b["id"], "at": r_start, "draw_s": round(max(0.2, target_end - r_start), 3)}
+                if via_str:
+                    leg["via"] = via_str
+                return leg
+            route = []
+            for idx_r, (a, b) in enumerate(zip(places[:3], places[1:4])):
+                v_str = custom_via if (custom_via and len(places) <= 4 and idx_r == min(len(places) - 2, 2)) else ""
+                route.append(_make_leg(a, b, v_str))
             if len(places) > 4:
-                last = places[-1]
-                route.append({"from": places[3]["id"], "to": last["id"],
-                              "via": "; ".join("%s, %s" % tuple(p["lonlat"]) for p in places[4:-1]),
-                              "at": last["at"], "draw_s": max(0.2, min(1.0, end - start - last["at"]))})
-            params.update(places=places, route=route, region_iso=[], region_label="", sea_names=False)
+                via_pts = "; ".join("%s, %s" % tuple(p["lonlat"]) for p in places[4:-1])
+                route.append(_make_leg(places[3], places[-1], via_pts))
+            params.update(places=places, route=route, push_s=push_s, region_iso=[], region_label="", sea_names=False)
         if tid in EXPLAINER_TECHNIQUES.values():
             params.update(_explainer_params(show, words, start, end))
             if slots:

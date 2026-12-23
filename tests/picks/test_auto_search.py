@@ -627,3 +627,41 @@ def test_retry_after_rejection_runs_once_for_agent_none_on_free_sources(env, mon
     retry_again = asearch.retry_after_rejection(env.pdir, [w], st, selection, main_key="A", cancelled=lambda: False,
                                                   fetch_thumb=fake_thumb, clock=time.time)
     assert retry_again["wants"] == {} and commons.searches == []
+
+
+def test_compact_clip_query_strips_academic_and_period_words():
+    assert asearch.compact_clip_query("19th century French naval storm waves Atlantic ocean historical") == "storm waves ocean"
+    assert asearch.compact_clip_query("medieval goldsmith guild workshop hammering gold leaf archival footage") == "workshop hammering gold leaf"
+    assert asearch.compact_clip_query("canal") == "canal"
+    assert asearch.compact_clip_query("") == ""
+
+
+def test_clip_search_retries_once_with_compact_query_when_initial_returns_nothing(env, monkeypatch):
+    class ExactVideoSource(FakeSource):
+        def search(self, query, kind="image", limit=24):
+            self.searches.append((query, kind, limit))
+            return [{k: v for k, v in m.items() if k != "_q"}
+                    for m in self.items if m.get("_q", "") == query.lower() and m.get("kind", "image") == kind][:limit]
+
+    commons = ExactVideoSource("commons", [meta("commons", "File:waves.mp4", "Storm Waves", "storm waves ocean", kind="video")])
+    install_sources(monkeypatch, {"commons": commons}, keys=())
+    w = want(type="clip", search="19th century French naval storm waves Atlantic ocean historical", alt=[])
+    st, _ = run_search(env, [w])
+    row = st["wants"]["b0001.1"]
+    assert row["status"] == "found" and row["retried"] is True
+    assert [q for q, k, _ in commons.searches] == [
+        "19th century French naval storm waves Atlantic ocean historical",
+        "storm waves ocean",
+    ]
+    assert row["tried_queries"] == [
+        "19th century French naval storm waves Atlantic ocean historical",
+        "storm waves ocean",
+    ]
+
+    # Simple query whose compact form matches original is not retried redundantly.
+    commons2 = ExactVideoSource("commons", [])
+    install_sources(monkeypatch, {"commons": commons2}, keys=())
+    w2 = want(type="clip", search="canal", alt=[])
+    st2, _ = run_search(env, [w2])
+    assert [q for q, _, _ in commons2.searches] == ["canal"]
+    assert st2["wants"]["b0001.1"]["status"] == "none"
