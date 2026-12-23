@@ -225,12 +225,13 @@ class TestTitleCardStress:
                 assert py0 <= layer.y0 and layer.y0 + layer.a.shape[0] <= py1, (
                     f"layer vertical overflow: plate=[{py0},{py1}] layer=[{layer.y0},{layer.y0 + layer.a.shape[0]}]"
                 )
-            # Check crisp black ink on #F3EBD9 paper plate
+            # Check crisp black ink on bright harmonized cotton paper plate
             tl = brand.title_layer
             crop = frame[tl.y0:tl.y0 + tl.a.shape[0], tl.x0:tl.x0 + tl.a.shape[1]]
             assert int(crop.min()) <= 35
-            paper_px = frame[py0 + 26, px0 + 26].astype(np.float32)
-            assert np.allclose(paper_px, (217, 235, 243), atol=20)
+            paper_px = frame[(py0 + py1) // 2, px0 + 60].astype(np.float32)
+            paper_lum = 0.114 * paper_px[0] + 0.587 * paper_px[1] + 0.299 * paper_px[2]
+            assert paper_lum >= 218.0
 
     @pytest.mark.parametrize(("title", "subtitle"), [
         ("", "Théodore Géricault · 1819"),
@@ -251,8 +252,9 @@ class TestTitleCardStress:
         assert brand.name_cut is not None
         if not title and not subtitle:
             assert brand.title_layer is None and brand.sub_layer is None
-        paper_px = frame[py0 + 26, px0 + 26].astype(np.float32)
-        assert np.allclose(paper_px, (217, 235, 243), atol=20)
+        paper_px = frame[(py0 + py1) // 2, px0 + 60].astype(np.float32)
+        paper_lum = 0.114 * paper_px[0] + 0.587 * paper_px[1] + 0.299 * paper_px[2]
+        assert paper_lum >= 218.0
 
     @pytest.mark.parametrize(("label", "img_arr", "expect_dark_margin"), [
         ("tall_portrait", _make_textured_painting(400, 1000, seed=2), True),

@@ -1116,19 +1116,23 @@ def _brand_region_radii(rx, ry, scale, feather):
     return rx * radius, ry * radius
 
 
-_PLATE_PAPER_BGR = (217, 235, 243)       # #F3EBD9 archival paper (RGB 243, 235, 217)
-_PLATE_PAPER_ALPHA = 0.96
-_PLATE_SHADOW_ALPHA = 0.34
+_PLATE_PAPER_BGR = (217, 235, 243)       # #F3EBD9 archival paper fallback (RGB 243, 235, 217)
+_PLATE_PAPER_ALPHA = 0.985
+_PLATE_SHADOW_ALPHA = 0.48
 _PLATE_INK_BGR = (20, 20, 20)            # #141414 pure black / deep charcoal
 _PLATE_SUB_BGR = (30, 36, 42)            # #2A241E deep warm charcoal
-_PLATE_RULE_BGR = (35, 47, 140)          # #8C2F23 crimson hairline
-_PLATE_BORDER_BGR = (38, 47, 59)         # #3B2F26 dark sepia hairline
+_PLATE_RULE_BGR = (35, 47, 140)          # #8C2F23 crimson hairline fallback
+_PLATE_BORDER_BGR = (38, 47, 59)         # #3B2F26 dark sepia hairline fallback
 _PLATE_OUTER_BORDER_ALPHA = 0.25
 _PLATE_INNER_BORDER_ALPHA = 0.45
+_PLAQUE_CORNER_SLICE = 118               # px at master 1068x503 resolution covering entire corner acanthus flourish
+_PLAQUE_FLAME_BGR = (128.0, 206.0, 255.0)  # warm golden-amber candlelight/flame glow RGB(255, 206, 128)
+_PLAQUE_MASTER_CACHE = {}
+_PLAQUE_MASTER_LOCK = threading.Lock()
 
 
 class _PlateLayer:
-    """Lightweight BGR+alpha canvas-positioned layer for the ID-BRAND-04 gallery paper plate."""
+    """Lightweight BGR+alpha canvas-positioned layer for the ID-BRAND-04 museum plaque."""
 
     def __init__(self, x0, y0, a, bgr):
         self.x0, self.y0 = int(x0), int(y0)
@@ -1136,7 +1140,261 @@ class _PlateLayer:
         self.bgr = bgr                                # 3-tuple or float32 (H_l, W_l, 3)
 
 
-def _composite_plate_layer(frame, layer, alpha=1.0, dy=0):
+def _plate_load_master():
+    """Load bundled Nano Banana museum plaque PNG (`style/gae/plaque_master.png`) as float32 BGR, or None if missing."""
+    from .. import registry as _registry
+    path = _registry.STYLE_ROOT / "gae" / "plaque_master.png"
+    try:
+        mt = os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+    key = (str(path), mt)
+    with _PLAQUE_MASTER_LOCK:
+        if key not in _PLAQUE_MASTER_CACHE:
+            try:
+                rgb = np.asarray(Image.open(path).convert("RGB"), dtype=np.float32)
+                _PLAQUE_MASTER_CACHE[key] = (rgb[:, :, ::-1].copy(), mt)
+            except Exception:  # noqa: BLE001 - fall back to procedural plate if custom asset cannot be read
+                _PLAQUE_MASTER_CACHE[key] = None
+        return _PLAQUE_MASTER_CACHE[key]
+
+
+def _plate_hsv_to_rgb_f(h, s, v):
+    """Scalar HSV [0..1] -> RGB float32 [0..255]."""
+    h = float(h) % 1.0
+    s = min(max(float(s), 0.0), 1.0)
+    v = min(max(float(v), 0.0), 1.0)
+    i = int(h * 6.0)
+    f = h * 6.0 - i
+    p, q, t = v * (1.0 - s), v * (1.0 - f * s), v * (1.0 - (1.0 - f) * s)
+    r, g, b = ((v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q))[i % 6]
+    return np.array([r * 255.0, g * 255.0, b * 255.0], dtype=np.float32)
+
+
+def _plate_default_palette():
+    """Warm #8C2F23 crimson-sepia museum fallback palette for solid black/white/flat canvases."""
+    return {
+        "dominant_accent_rgb": (0x8C, 0x2F, 0x23),
+        "dominant_accent_bgr": (0x23, 0x2F, 0x8C),
+        "engraving_ink_rgb": (0x4A, 0x33, 0x28),
+        "paper_tint_rgb": (244, 232, 212),
+        "bevel_tint_rgb": (188, 166, 138),
+    }
+
+
+def _plate_extract_palette(img, content_box=None):
+    """Extract dominant museum jewel/earth accent & engraving palette once from the painting's painted surface."""
+    if img is None or not img.levels:
+        return _plate_default_palette()
+    lv = img.levels[-1]
+    lh, lw = lv.shape[:2]
+    if content_box is not None:
+        sx = lw / max(float(img.w), 1.0)
+        sy = lh / max(float(img.h), 1.0)
+        x0 = max(0, min(lw - 1, int(round(content_box[0] * sx))))
+        y0 = max(0, min(lh - 1, int(round(content_box[1] * sy))))
+        x1 = max(x0 + 1, min(lw, int(round(content_box[2] * sx))))
+        y1 = max(y0 + 1, min(lh, int(round(content_box[3] * sy))))
+        lv = lv[y0:y1, x0:x1]
+    sh, sw = lv.shape[:2]
+    max_dim = max(sh, sw)
+    if max_dim > 280:
+        scale = 280.0 / max_dim
+        lv = cv2.resize(lv, (max(1, int(round(sw * scale))), max(1, int(round(sh * scale)))), interpolation=cv2.INTER_AREA)
+
+    # BGR -> RGB float32 [0, 1]
+    rgb = lv[:, :, ::-1].astype(np.float32) * (1.0 / 255.0)
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+    cmax = np.maximum(np.maximum(r, g), b)
+    cmin = np.minimum(np.minimum(r, g), b)
+    delta = cmax - cmin
+    v = cmax
+    s = np.where(cmax > 1e-6, delta / np.maximum(cmax, 1e-6), 0.0)
+
+    valid = (v >= 0.14) & (v <= 0.90) & (s >= 0.18)
+    if int(np.count_nonzero(valid)) < 200:
+        valid = (v >= 0.10) & (v <= 0.94) & (s >= 0.10)
+    if int(np.count_nonzero(valid)) < 200:
+        return _plate_default_palette()
+
+    h = np.zeros_like(cmax)
+    nz = delta > 1e-6
+    rm = nz & (cmax == r)
+    gm = nz & (cmax == g)
+    bm = nz & (cmax == b)
+    h[rm] = ((g[rm] - b[rm]) / delta[rm]) % 6.0
+    h[gm] = ((b[gm] - r[gm]) / delta[gm]) + 2.0
+    h[bm] = ((r[bm] - g[bm]) / delta[bm]) + 4.0
+    h = (h / 6.0) % 1.0
+
+    hv, sv, vv = h[valid], s[valid], v[valid]
+    mid_pref = np.clip(1.0 - np.abs(vv - 0.46) * 1.15, 0.15, 1.0)
+    weights = (sv ** 1.25) * mid_pref
+
+    nbins = 72
+    hist, _ = np.histogram(hv, bins=nbins, range=(0.0, 1.0), weights=weights)
+    kernel = np.array([0.1, 0.2, 0.4, 0.2, 0.1], dtype=np.float64)
+    padded = np.concatenate([hist[-2:], hist, hist[:2]])
+    smooth = np.convolve(padded, kernel, mode="valid")
+    peak_hue = (int(np.argmax(smooth)) + 0.5) / nbins
+
+    dist = np.abs(hv - peak_hue)
+    dist = np.minimum(dist, 1.0 - dist)
+    near = dist <= (20.0 / 360.0)
+    if int(np.count_nonzero(near)) < 20:
+        near = dist <= (35.0 / 360.0)
+
+    w_near = weights[near]
+    w_sum = float(np.sum(w_near))
+    if w_sum <= 1e-6:
+        return _plate_default_palette()
+    ang = hv[near] * 2.0 * np.pi
+    dom_h = (float(np.arctan2(np.sum(np.sin(ang) * w_near), np.sum(np.cos(ang) * w_near))) / (2.0 * np.pi)) % 1.0
+    dom_s = float(np.sum(sv[near] * w_near) / w_sum)
+    dom_v = float(np.sum(vv[near] * w_near) / w_sum)
+
+    accent_s = float(np.clip(dom_s * 0.96, 0.42, 0.64))
+    accent_v = float(np.clip(dom_v * 1.02, 0.42, 0.56))
+    accent_rgb_f = _plate_hsv_to_rgb_f(dom_h, accent_s, accent_v)
+    accent_rgb = tuple(int(round(c)) for c in accent_rgb_f)
+
+    sepia_ink = np.array([0x2B, 0x22, 0x1B], dtype=np.float32)
+    dark_accent = _plate_hsv_to_rgb_f(dom_h, min(0.60, accent_s * 1.02), min(0.40, accent_v * 0.78))
+    engraving_rgb = tuple(int(round(c)) for c in (0.78 * dark_accent + 0.22 * sepia_ink))
+    paper_tint_rgb = tuple(int(round(c)) for c in _plate_hsv_to_rgb_f(dom_h, min(0.50, max(0.32, dom_s * 0.78)), 0.97))
+    bevel_tint_rgb = tuple(int(round(c)) for c in _plate_hsv_to_rgb_f(dom_h, min(0.48, accent_s * 0.85), 0.72))
+
+    return {
+        "dominant_accent_rgb": accent_rgb,
+        "dominant_accent_bgr": (accent_rgb[2], accent_rgb[1], accent_rgb[0]),
+        "engraving_ink_rgb": engraving_rgb,
+        "paper_tint_rgb": paper_tint_rgb,
+        "bevel_tint_rgb": bevel_tint_rgb,
+    }
+
+
+def _plate_harmonize_master(master_bgr, palette, paper_blend=0.13):
+    """Harmonize master plaque cotton paper + engraved border/flourishes and extract transparent-center frame mask.
+
+    Returns `(harmonized_bgr, frame_bgr, frame_alpha)` at master resolution.
+    """
+    rgb = master_bgr[:, :, ::-1]
+    mh, mw, _ = rgb.shape
+    lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+
+    c_lum = lum[int(mh * 0.24):int(mh * 0.76), int(mw * 0.24):int(mw * 0.76)]
+    c_rgb = rgb[int(mh * 0.24):int(mh * 0.76), int(mw * 0.24):int(mw * 0.76)]
+    base_paper_lum = float(np.median(c_lum))
+    base_paper_rgb = np.median(c_rgb.reshape(-1, 3), axis=0).astype(np.float32)
+
+    paper_tint_f = np.asarray(palette["paper_tint_rgb"], dtype=np.float32)
+    engraving_f = np.asarray(palette["engraving_ink_rgb"], dtype=np.float32)
+    bevel_f = np.asarray(palette["bevel_tint_rgb"], dtype=np.float32)
+
+    neutral_ivory = np.array([base_paper_lum * 1.01, base_paper_lum * 1.005, base_paper_lum * 0.99], dtype=np.float32)
+    harmonized_base = (
+        base_paper_rgb * (1.0 - paper_blend - 0.14)
+        + neutral_ivory * 0.14
+        + paper_tint_f * paper_blend
+    )
+    h_base_lum = float(0.299 * harmonized_base[0] + 0.587 * harmonized_base[1] + 0.114 * harmonized_base[2])
+    # Keep paper high-luminance (>= 228 base -> >= 222 after fibers) so #141414 black text stays razor-sharp.
+    if h_base_lum < 228.0:
+        harmonized_base *= 232.0 / max(h_base_lum, 1.0)
+    harmonized_base = np.clip(harmonized_base, 0.0, 250.0)
+
+    fiber_ratio = np.clip(lum / max(base_paper_lum, 1.0), 0.0, 1.08)
+    paper_field = harmonized_base[None, None, :] * fiber_ratio[:, :, None]
+
+    grain_noise = max(8.0, base_paper_lum - float(np.percentile(c_lum, 0.5)))
+    dead_zone = grain_noise + 6.0
+    rel_dark = np.clip((base_paper_lum - dead_zone - lum) / max(base_paper_lum * 0.50, 1.0), 0.0, 1.0)
+    ink_strength = np.power(rel_dark, 0.82)
+
+    yy, xx = np.mgrid[0:mh, 0:mw]
+    edge_dist = np.minimum(np.minimum(xx, mw - 1 - xx), np.minimum(yy, mh - 1 - yy)).astype(np.float32)
+    bevel_zone = np.clip(1.0 - (edge_dist - 2.0) / 14.0, 0.0, 1.0)
+
+    ink_shade = np.clip(lum / max(base_paper_lum, 1.0), 0.12, 1.0)[:, :, None]
+    ink_target = engraving_f[None, None, :] * (0.68 + 0.44 * ink_shade)
+    bevel_target = (0.54 * bevel_f[None, None, :] + 0.46 * engraving_f[None, None, :]) * (0.56 + 0.56 * ink_shade)
+    stroke_color = ink_target * (1.0 - bevel_zone[:, :, None] * 0.55) + bevel_target * (bevel_zone[:, :, None] * 0.55)
+
+    blend_alpha = np.clip(ink_strength * 1.18, 0.0, 1.0)[:, :, None]
+    out_rgb = np.clip(paper_field * (1.0 - blend_alpha) + stroke_color * blend_alpha, 0.0, 255.0)
+
+    # Frame layer: outer beveled rim + double hairline rules + 4 acanthus corner flourishes (transparent interior).
+    rim_mask = np.clip(1.0 - (edge_dist - 4.0) / 4.0, 0.0, 1.0)
+    ink_mask = np.clip((ink_strength - 0.04) / 0.24, 0.0, 1.0)
+    frame_alpha = np.clip(np.maximum(rim_mask * 0.92, np.power(ink_mask, 0.85)), 0.0, 1.0).astype(np.float32)
+
+    # Give the traced engraved strokes a luminous antique parchment-gold sheen so they read clearly over dark canvases.
+    warm_gilt = np.array([234.0, 212.0, 174.0], dtype=np.float32)
+    frame_rgb = np.clip(
+        out_rgb * 0.42 + (0.62 * warm_gilt[None, None, :] + 0.38 * bevel_f[None, None, :]) * 0.58,
+        0.0, 255.0,
+    )
+    # Keep outer bevel crisp bright ivory-tinted rim.
+    rim_boost = (rim_mask * 0.55)[:, :, None]
+    frame_rgb = np.clip(frame_rgb * (1.0 - rim_boost) + np.clip(out_rgb * 1.04, 0.0, 255.0) * rim_boost, 0.0, 255.0)
+
+    return out_rgb[:, :, ::-1].astype(np.float32), frame_rgb[:, :, ::-1].astype(np.float32), frame_alpha
+
+
+def _plate_nine_slice(arr, out_w, out_h, canvas_w):
+    """9-slice resize preserving exact 1:1 corner flourishes & straight border thickness across all aspect ratios."""
+    mh, mw = arr.shape[:2]
+    s = min(_PLAQUE_CORNER_SLICE, mh // 3, mw // 3)
+    ref_scale = (0.635 * float(canvas_w)) / max(float(mw), 1.0)
+    c_scale = min(ref_scale, (0.42 * float(out_h)) / max(float(s), 1.0), (0.42 * float(out_w)) / max(float(s), 1.0))
+    cs = max(6, int(round(s * c_scale)))
+    cs = min(cs, max(1, (out_w - 2) // 2), max(1, (out_h - 2) // 2))
+    mid_w = max(1, out_w - 2 * cs)
+    mid_h = max(1, out_h - 2 * cs)
+
+    def rs(patch, tw, th):
+        ph_p, pw_p = patch.shape[:2]
+        interp = cv2.INTER_AREA if (tw < pw_p or th < ph_p) else cv2.INTER_CUBIC
+        return cv2.resize(patch, (tw, th), interpolation=interp)
+
+    out_shape = (out_h, out_w) + arr.shape[2:]
+    out = np.empty(out_shape, dtype=np.float32)
+
+    # 4 corners (exact square cs x cs -> zero flourish stretch)
+    out[:cs, :cs] = rs(arr[:s, :s], cs, cs)
+    out[:cs, cs + mid_w:] = rs(arr[:s, mw - s:], cs, cs)
+    out[cs + mid_h:, :cs] = rs(arr[mh - s:, :s], cs, cs)
+    out[cs + mid_h:, cs + mid_w:] = rs(arr[mh - s:, mw - s:], cs, cs)
+
+    # 4 edges (stretched along straight axis only)
+    out[:cs, cs:cs + mid_w] = rs(arr[:s, s:mw - s], mid_w, cs)
+    out[cs + mid_h:, cs:cs + mid_w] = rs(arr[mh - s:, s:mw - s], mid_w, cs)
+    out[cs:cs + mid_h, :cs] = rs(arr[s:mh - s, :s], cs, mid_h)
+    out[cs:cs + mid_h, cs + mid_w:] = rs(arr[s:mh - s, mw - s:], cs, mid_h)
+
+    # Interior cotton-rag paper center
+    out[cs:cs + mid_h, cs:cs + mid_w] = rs(arr[s:mh - s, s:mw - s], mid_w, mid_h)
+    return out
+
+
+def _plate_rounded_mask(pw, ph, H):
+    scale = 4
+    rad = max(2, int(round(4.0 * H / 1080.0)))
+    hi = Image.new("L", (pw * scale, ph * scale), 0)
+    ImageDraw.Draw(hi).rounded_rectangle([0, 0, pw * scale - 1, ph * scale - 1], radius=rad * scale, fill=255)
+    return np.asarray(hi.resize((pw, ph), Image.Resampling.LANCZOS), dtype=np.float32) * (1.0 / 255.0)
+
+
+def _plate_slanted_axis(pw, ph, slant=0.09):
+    """Normalized [0, 1] left-to-right slanted coordinate grid matching raking light sweep direction."""
+    xs = np.linspace(0.0, 1.0, pw, dtype=np.float32)[None, :]
+    ys = np.linspace(-0.5, 0.5, ph, dtype=np.float32)[:, None]
+    s = xs + ys * float(slant)
+    lo, hi = float(s.min()), float(s.max())
+    return (s - lo) / max(hi - lo, 1e-6)
+
+
+def _composite_plate_layer(frame, layer, alpha=1.0, dy=0, mask=None):
     if layer is None or alpha <= 0.001:
         return frame
     lh, lw = layer.a.shape[:2]
@@ -1146,17 +1404,17 @@ def _composite_plate_layer(frame, layer, alpha=1.0, dy=0):
     if fx1 <= fx0 or fy1 <= fy0:
         return frame
     sl = (slice(fy0 - y0, fy1 - y0), slice(fx0 - x0, fx1 - x0))
-    a = (layer.a[sl] * float(alpha))[:, :, None]
+    a_raw = layer.a[sl] * float(alpha)
+    if mask is not None:
+        a_raw = a_raw * mask[sl]
+    a = np.clip(a_raw, 0.0, 1.0)[:, :, None]
     reg = frame[fy0:fy1, fx0:fx1]
-    if isinstance(layer.bgr, np.ndarray):
-        src = layer.bgr[sl]
-    else:
-        src = np.asarray(layer.bgr, dtype=np.float32)
+    src = layer.bgr[sl] if isinstance(layer.bgr, np.ndarray) else np.asarray(layer.bgr, dtype=np.float32)
     reg[...] = reg * (1.0 - a) + src * a
     return frame
 
 
-def _composite_plate_shadow(frame, layer, alpha=1.0, dy=0):
+def _composite_plate_shadow(frame, layer, alpha=1.0, dy=0, wipe_x=None, feather_px=24.0):
     if layer is None or alpha <= 0.001:
         return frame
     lh, lw = layer.a.shape[:2]
@@ -1166,8 +1424,28 @@ def _composite_plate_shadow(frame, layer, alpha=1.0, dy=0):
     if fx1 <= fx0 or fy1 <= fy0:
         return frame
     sl = (slice(fy0 - y0, fy1 - y0), slice(fx0 - x0, fx1 - x0))
-    sh = (layer.a[sl] * float(alpha))[:, :, None]
-    frame[fy0:fy1, fx0:fx1] *= (1.0 - sh)
+    sh = layer.a[sl] * float(alpha)
+    if wipe_x is not None:
+        xs = np.arange(fx0, fx1, dtype=np.float32)[None, :]
+        wmask = np.clip((float(wipe_x) - xs) / max(float(feather_px), 1.0) + 0.5, 0.0, 1.0)
+        sh = sh * (wmask * wmask * (3.0 - 2.0 * wmask))
+    frame[fy0:fy1, fx0:fx1] *= (1.0 - sh[:, :, None])
+    return frame
+
+
+def _composite_plate_screen(frame, x0, y0, bgr_add, dy=0):
+    """Add soft warm golden flame/raking glow using screen-like blend (never clips harshly)."""
+    lh, lw = bgr_add.shape[:2]
+    y0_s = int(y0) + int(dy)
+    fx0, fy0 = max(int(x0), 0), max(y0_s, 0)
+    fx1, fy1 = min(int(x0) + lw, frame.shape[1]), min(y0_s + lh, frame.shape[0])
+    if fx1 <= fx0 or fy1 <= fy0:
+        return frame
+    sl = (slice(fy0 - y0_s, fy1 - y0_s), slice(fx0 - int(x0), fx1 - int(x0)))
+    reg = frame[fy0:fy1, fx0:fx1]
+    glow = bgr_add[sl]
+    # Screen blend keeps highlights silky golden instead of blowing out to flat white.
+    reg[...] = reg + glow * (1.0 - np.clip(reg * (1.0 / 255.0), 0.0, 1.0)) * 0.85 + glow * 0.22
     return frame
 
 
@@ -1215,7 +1493,6 @@ def _plate_fit_title(title, kind, cap_pct, max_w, H, *, kern=True, floor_px=6):
     if len(words) < 2:
         one = _plate_fit_line(title, kind, cap_pct, 0.0, max_w, H, kern=kern, floor_px=floor_px)
         return [one] if one is not None else []
-    # Choose the 2-line word split minimizing (max line width, balance diff) at target cap height.
     best_split = None
     best_score = None
     for i in range(1, len(words)):
@@ -1279,23 +1556,38 @@ def _plate_render_text(W, fitted_lines, bgr_color, line_centres_y):
 
 def _plate_build_shadow(px0, py0, px1, py1, H):
     pw, ph = px1 - px0, py1 - py0
-    sigma = max(4.0, 0.015 * H)
-    m = int(math.ceil(3.5 * sigma)) + 2
-    dy = max(1, int(round(0.005 * H)))
-    mask = np.zeros((ph + 2 * m, pw + 2 * m), np.float32)
-    mask[m:m + ph, m:m + pw] = 1.0
-    blur = cv2.GaussianBlur(mask, (0, 0), sigma) * _PLATE_SHADOW_ALPHA
-    return _PlateLayer(px0 - m, py0 - m + dy, blur, (0.0, 0.0, 0.0))
+    sigma_wide = max(5.0, 0.022 * H)
+    sigma_tight = max(2.0, 0.007 * H)
+    m = int(math.ceil(3.2 * sigma_wide)) + 2
+    dy_wide = max(2, int(round(0.015 * H)))
+    dy_tight = max(1, int(round(0.005 * H)))
+    mask_wide = np.zeros((ph + 2 * m, pw + 2 * m), np.float32)
+    mask_tight = np.zeros((ph + 2 * m, pw + 2 * m), np.float32)
+    y_dw = min(m + dy_wide, mask_wide.shape[0] - ph)
+    y_dt = min(m + dy_tight, mask_tight.shape[0] - ph)
+    mask_wide[y_dw:y_dw + ph, m:m + pw] = 1.0
+    mask_tight[y_dt:y_dt + ph, m:m + pw] = 1.0
+    sh_wide = cv2.GaussianBlur(mask_wide, (0, 0), sigma_wide) * 0.42
+    sh_tight = cv2.GaussianBlur(mask_tight, (0, 0), sigma_tight) * 0.34
+    blur = np.clip(1.0 - (1.0 - sh_wide) * (1.0 - sh_tight), 0.0, 0.68).astype(np.float32)
+    return _PlateLayer(px0 - m, py0 - m, blur, (0.0, 0.0, 0.0))
 
 
-def _plate_build_card(px0, py0, px1, py1, H):
+def _plate_build_procedural_card(px0, py0, px1, py1, H, palette):
+    """Graceful procedural cotton-rag fallback when `style/gae/plaque_master.png` is missing in custom styles."""
     pw, ph = px1 - px0, py1 - py0
     scale = H / 1080.0
-    bgr = np.empty((ph, pw, 3), np.float32)
-    bgr[:, :, 0] = _PLATE_PAPER_BGR[0]
-    bgr[:, :, 1] = _PLATE_PAPER_BGR[1]
-    bgr[:, :, 2] = _PLATE_PAPER_BGR[2]
-    border = np.asarray(_PLATE_BORDER_BGR, np.float32)
+    base_rgb = np.array([243.0, 235.0, 217.0], dtype=np.float32)
+    tint_rgb = np.asarray(palette["paper_tint_rgb"], dtype=np.float32)
+    paper_rgb = base_rgb * 0.87 + tint_rgb * 0.13
+    lum = 0.299 * paper_rgb[0] + 0.587 * paper_rgb[1] + 0.114 * paper_rgb[2]
+    if lum < 228.0:
+        paper_rgb = np.clip(paper_rgb * (232.0 / max(lum, 1.0)), 0.0, 250.0)
+    paper_bgr = paper_rgb[::-1]
+    eng_bgr = np.asarray(palette["engraving_ink_rgb"], dtype=np.float32)[::-1]
+
+    bgr = np.broadcast_to(paper_bgr[None, None, :], (ph, pw, 3)).copy()
+    frame_a = np.zeros((ph, pw), np.float32)
 
     def draw_hairline(inset, thickness, alpha):
         x0, y0 = inset, inset
@@ -1309,41 +1601,112 @@ def _plate_build_card(px0, py0, px1, py1, H):
             (slice(y0 + t, y1 - t), slice(x0, x0 + t)),
             (slice(y0 + t, y1 - t), slice(x1 - t, x1)),
         ):
-            bgr[sl] = bgr[sl] * (1.0 - alpha) + border * alpha
+            bgr[sl] = bgr[sl] * (1.0 - alpha) + eng_bgr * alpha
+            frame_a[sl] = np.maximum(frame_a[sl], alpha)
 
-    outer_t = max(1, int(round(1.4 * scale)))
-    inner_t = max(1, int(round(1.4 * scale)))
-    inset = max(4, int(round(12.0 * scale)))
-    draw_hairline(0, outer_t, _PLATE_OUTER_BORDER_ALPHA)
-    draw_hairline(inset, inner_t, _PLATE_INNER_BORDER_ALPHA)
-    a = np.full((ph, pw), _PLATE_PAPER_ALPHA, np.float32)
-    return _PlateLayer(px0, py0, a, bgr)
+    outer_t = max(1, int(round(1.6 * scale)))
+    inner_t = max(1, int(round(1.6 * scale)))
+    inset = max(4, int(round(14.0 * scale)))
+    draw_hairline(0, outer_t, 0.55)
+    draw_hairline(inset, inner_t, 0.78)
+    rmask = _plate_rounded_mask(pw, ph, H)
+    paper_layer = _PlateLayer(px0, py0, rmask * _PLATE_PAPER_ALPHA, bgr)
+    frame_layer = _PlateLayer(px0, py0, frame_a * rmask, np.broadcast_to(eng_bgr[None, None, :], (ph, pw, 3)).copy())
+    return paper_layer, frame_layer
 
 
-def _plate_build_rule(W, H, plate_w, cy_px):
-    rw = max(12, int(round(0.16 * plate_w)))
-    rh = max(1, int(round(2.0 * H / 1080.0)))
+def _plate_build_surfaces(px0, py0, px1, py1, W, H, palette):
+    """Build harmonized 9-sliced `paper_layer` and transparent-center `frame_layer` from bundled master plaque."""
+    pw, ph = px1 - px0, py1 - py0
+    master = _plate_load_master()
+    if master is None:
+        return _plate_build_procedural_card(px0, py0, px1, py1, H, palette)
+
+    master_bgr, _mt = master
+    harm_bgr, frame_bgr, frame_alpha_m = _plate_harmonize_master(master_bgr, palette, paper_blend=0.13)
+    sliced_paper = _plate_nine_slice(harm_bgr, pw, ph, W)
+    sliced_frame_bgr = _plate_nine_slice(frame_bgr, pw, ph, W)
+    sliced_frame_a = np.clip(_plate_nine_slice(frame_alpha_m, pw, ph, W), 0.0, 1.0)
+    rmask = _plate_rounded_mask(pw, ph, H)
+    paper_layer = _PlateLayer(px0, py0, rmask * _PLATE_PAPER_ALPHA, np.clip(sliced_paper, 0.0, 255.0))
+    frame_layer = _PlateLayer(px0, py0, sliced_frame_a * rmask, np.clip(sliced_frame_bgr, 0.0, 255.0))
+    return paper_layer, frame_layer
+
+
+def _plate_build_rule(W, H, plate_w, cy_px, accent_bgr):
+    """2x supersampled ornamental horizontal divider rule with flanking dots & central diamond in dominant_accent."""
+    scale = H / 1080.0
+    half_line = max(24.0, 0.112 * plate_w)
+    d_r = max(2.2, 5.4 * scale)
+    gap_d = max(4.0, 12.0 * scale)
+    dot_r = max(0.9, 1.8 * scale)
+    line_w = max(1.0, 1.7 * scale)
+
+    ss = 2
+    rw = int(math.ceil((half_line + dot_r + 3.0) * 2.0))
+    rh = max(4, int(math.ceil((d_r + 2.5) * 2.0)))
+    hi = Image.new("L", (rw * ss, rh * ss), 0)
+    td = ImageDraw.Draw(hi)
+    cx = (rw * ss) / 2.0
+    cy = (rh * ss) / 2.0
+    hl = half_line * ss
+    dr = d_r * ss
+    gd = gap_d * ss
+    tr = dot_r * ss
+    lw = max(2, int(round(line_w * ss)))
+
+    td.line([(cx - hl, cy), (cx - dr - gd, cy)], fill=255, width=lw)
+    td.line([(cx + dr + gd, cy), (cx + hl, cy)], fill=255, width=lw)
+    td.ellipse([cx - hl - tr, cy - tr, cx - hl + tr, cy + tr], fill=255)
+    td.ellipse([cx + hl - tr, cy - tr, cx + hl + tr, cy + tr], fill=255)
+    td.polygon([(cx, cy - dr), (cx + dr, cy), (cx, cy + dr), (cx - dr, cy)], fill=255)
+
+    mask = np.asarray(hi.resize((rw, rh), Image.Resampling.LANCZOS), dtype=np.float32) * (1.0 / 255.0)
     x0 = int(round(W / 2.0 - rw / 2.0))
     y0 = int(round(cy_px - rh / 2.0))
-    return _PlateLayer(x0, y0, np.ones((rh, rw), np.float32), _PLATE_RULE_BGR)
+    return _PlateLayer(x0, y0, mask, accent_bgr)
 
 
-def _build_plate_layout(ctx, p, *, compact=False):
-    """Build the approved Gallery Paper Plate (Mẫu 1A) layers & geometry, cached cleanly per frame size/text."""
+def _plate_flame_halo(frame_layer, frontier, width, dy, intensity):
+    """Build luminous warm golden-amber candlelight/flame halo riding along the active frame-trace frontier."""
+    if intensity <= 0.005 or frame_layer is None:
+        return None
+    fh, fw = frame_layer.a.shape[:2]
+    axis = _plate_slanted_axis(fw, fh, slant=0.09)
+    # Sharp leading spark right along the traced frontier + broader soft warm raking halo
+    d = axis - float(frontier)
+    tight = np.exp(-(d * d) / max(2.0 * (width * 0.42) ** 2, 1e-5))
+    broad = np.exp(-(d * d) / max(2.0 * (width * 1.45) ** 2, 1e-5))
+    # Concentrate glow warmly onto the border/corners so the interior stays crisp & clear over the painting
+    sigma = max(4.0, 0.018 * max(fw, fh))
+    edge_aura = cv2.GaussianBlur(frame_layer.a, (0, 0), sigma)
+    edge_weight = np.clip(frame_layer.a * 1.35 + edge_aura * 1.65, 0.0, 1.4)
+    halo = np.clip((tight * 1.15 + broad * 0.52) * edge_weight * float(intensity), 0.0, 1.35)
+    if float(halo.max()) < 0.005:
+        return None
+    flame = np.asarray(_PLAQUE_FLAME_BGR, dtype=np.float32)[None, None, :]
+    # Slightly whiter-hot core along the leading spark edge
+    core = np.clip(tight * frame_layer.a * float(intensity) * 0.55, 0.0, 0.65)[:, :, None]
+    glow = halo[:, :, None] * flame + core * np.array([210.0, 240.0, 255.0], dtype=np.float32)[None, None, :]
+    return np.clip(glow, 0.0, 255.0).astype(np.float32)
+
+
+def _build_plate_layout(ctx, p, palette, *, compact=False):
+    """Build the approved Nano Banana Ornate Museum Plaque layers & geometry, cached per frame size/text/palette."""
     W, H = ctx.w, ctx.h
     brand_text = p["text"].upper() if isinstance(p.get("text"), str) else ""
     title_text = p["title"].strip() if (not compact and isinstance(p.get("title"), str)) else ""
     sub_text = p["subtitle"].strip().upper() if (not compact and isinstance(p.get("subtitle"), str)) else ""
     is_compact = compact or not (title_text or sub_text)
 
-    max_plate_w = int(round(0.88 * W))
-    min_plate_w = int(round((0.40 if is_compact else 0.56) * W))
-    max_plate_h = int(round((0.25 if compact else (0.34 if is_compact else 0.60)) * H))
-    min_plate_h = int(round((0.20 if is_compact else 0.34) * H))
-    pad_x = (0.062 if is_compact else 0.064) * W
+    max_plate_w = int(round(0.86 * W))
+    min_plate_w = int(round((0.46 if is_compact else 0.62) * W))
+    max_plate_h = int(round((0.24 if compact else (0.34 if is_compact else 0.52)) * H))
+    min_plate_h = int(round((0.20 if is_compact else 0.40) * H))
+    pad_x = (0.072 if is_compact else 0.088) * W
     max_text_w = max(20.0, max_plate_w - 2.0 * pad_x)
 
-    brand_cap = min(float(p["cap_pct"]), 5.2 if is_compact else 5.6)
+    brand_cap = min(float(p["cap_pct"]), 4.6 if is_compact else 5.2)
     brand_fit = _plate_fit_line(brand_text, "eb_medium", brand_cap, float(p["tracking_pct"]), max_text_w, H, kern=False)
     title_fits = _plate_fit_title(title_text, "eb_italic", float(p["title_cap_pct"]), max_text_w, H, kern=True)
     sub_fit = _plate_fit_line(sub_text, "eb_regular", float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]), max_text_w, H, kern=False)
@@ -1359,10 +1722,11 @@ def _build_plate_layout(ctx, p, *, compact=False):
     px0 = (W - plate_w) // 2
     px1 = px0 + plate_w
 
-    rule_h = max(1.0, round(2.0 * H / 1080.0))
-    gap_br = (0.028 if is_compact else 0.035) * H
-    gap_rt = 0.042 * H
-    gap_ts = (0.044 if len(title_fits) == 2 else 0.034) * H
+    scale = H / 1080.0
+    rule_h = max(6.0, round(13.0 * scale))
+    gap_br = (0.024 if is_compact else 0.030) * H
+    gap_rt = 0.035 * H
+    gap_ts = (0.040 if len(title_fits) == 2 else 0.034) * H
     title_line_gap = (0.50 * title_fits[0][7]) if len(title_fits) == 2 else 0.0
 
     content_h = 0.0
@@ -1379,7 +1743,7 @@ def _build_plate_layout(ctx, p, *, compact=False):
     if sub_fit is not None:
         content_h += sub_fit[7]
 
-    pad_y = (0.056 if is_compact else (0.060 if len(title_fits) == 2 else 0.076)) * H
+    pad_y = (0.056 if is_compact else (0.068 if len(title_fits) == 2 else 0.082)) * H
     plate_h = int(round(min(max_plate_h, max(min_plate_h, content_h + 2.0 * pad_y))))
     if compact:
         cy_plate = NAME_Y_PCT / 100.0 * H
@@ -1388,14 +1752,14 @@ def _build_plate_layout(ctx, p, *, compact=False):
         py0 = (H - plate_h) // 2
     py1 = py0 + plate_h
 
-    # Center content block vertically inside the plate.
-    if content_h > plate_h - 0.06 * H:
-        scale_g = max(0.35, (plate_h - 0.06 * H - (
+    if content_h > plate_h - 0.09 * H:
+        fixed_h = (
             (brand_fit[7] if brand_fit else 0.0)
             + sum(item[7] for item in title_fits)
             + (sub_fit[7] if sub_fit else 0.0)
             + rule_h
-        )) / max(1.0, gap_br + gap_rt + gap_ts + title_line_gap))
+        )
+        scale_g = max(0.35, (plate_h - 0.09 * H - fixed_h) / max(1.0, gap_br + gap_rt + gap_ts + title_line_gap))
         gap_br *= scale_g
         gap_rt *= scale_g
         gap_ts *= scale_g
@@ -1411,6 +1775,7 @@ def _build_plate_layout(ctx, p, *, compact=False):
     cur_y = (py0 + py1) / 2.0 - content_h / 2.0
     name_layer = rule_layer = title_layer = sub_layer = None
     name_y_pct = title_y_pct = sub_y_pct = 50.0
+    accent_bgr = palette["dominant_accent_bgr"]
 
     if brand_fit is not None:
         brand_cy = cur_y + brand_fit[7] / 2.0
@@ -1420,7 +1785,7 @@ def _build_plate_layout(ctx, p, *, compact=False):
         if is_compact or title_fits or sub_fit is not None:
             cur_y += gap_br
             rule_cy = cur_y + rule_h / 2.0
-            rule_layer = _plate_build_rule(W, H, plate_w, rule_cy)
+            rule_layer = _plate_build_rule(W, H, plate_w, rule_cy, accent_bgr)
             cur_y += rule_h
         if title_fits or sub_fit is not None:
             cur_y += gap_rt
@@ -1443,15 +1808,19 @@ def _build_plate_layout(ctx, p, *, compact=False):
         sub_y_pct = 100.0 * sub_cy / H
 
     shadow_layer = _plate_build_shadow(px0, py0, px1, py1, H)
-    card_layer = _plate_build_card(px0, py0, px1, py1, H)
+    paper_layer, frame_layer = _plate_build_surfaces(px0, py0, px1, py1, W, H, palette)
+    axis = _plate_slanted_axis(plate_w, plate_h, slant=0.09)
     return {
         "rect": (px0, py0, px1, py1),
         "shadow": shadow_layer,
-        "card": card_layer,
+        "card": paper_layer,
+        "frame": frame_layer,
+        "axis": axis,
         "rule": rule_layer,
         "name": name_layer,
         "title": title_layer,
         "sub": sub_layer,
+        "palette": palette,
         "title_lines": [item[0] for item in title_fits],
         "name_y_pct": name_y_pct,
         "title_y_pct": title_y_pct,
@@ -1463,12 +1832,13 @@ def _build_plate_layout(ctx, p, *, compact=False):
 
 @technique("ID-BRAND-04", "base")
 class BrandRakingSweep(_IdBase):
-    """The channel ident (Mẫu 1A — Gallery Paper Plate) framed over the warmly lit, grazing-relief painting.
+    """The channel ident (Nano Banana Ornate Museum Plaque + painting-color harmonization) over grazing-relief painting.
 
-    Variants A, B, and C keep the painting's raking-light relief & matte-margin physics beneath the centered archival
-    paper plate (`#F3EBD9`, double dark-sepia hairline border `#3B2F26`, crimson divider rule `#8C2F23`, crisp black
-    letterpress typography `#141414` / `#2A241E`). The plate settles in with staggered text reveals, holds cleanly, and
-    fades out smoothly to reveal the full unoccluded painting (`u >= 0.999` returns the exact `CAM-01` frame).
+    Extracts the painting's dominant museum accent once to harmonize the bundled 9-sliced cotton-rag plaque
+    (`style/gae/plaque_master.png`), engraved double border, corner acanthus flourishes, and diamond divider rule.
+    Animation traces the ornate frame with warm golden candlelight glow, unfurls the full archival card behind it,
+    reveals staggered crisp black typography (`#141414` / `#2A241E`), holds with a whisper-subtle warm shimmer, and
+    fades out cleanly to the exact unoccluded `CAM-01` painting frame.
     """
 
     def nominal_s(self):
@@ -1535,18 +1905,35 @@ class BrandRakingSweep(_IdBase):
         self.band = Band(ctx.w, ctx.h, p["band_width_pct"], p["feather"], p["angle_deg"], p["direction"])
         self.is_end_screen = shot.get("id") == SHOT_ID
 
+        self.base_img = ctx.image(self.key)
+        asset_path = ctx.asset_path(self.key)
+        try:
+            asset_mt = os.stat(asset_path).st_mtime_ns
+        except OSError:
+            asset_mt = id(self.base_img)
+        cb = CB.clean((ctx.asset(self.key) or {}).get("content_box"), self.base_img.w, self.base_img.h)
+        pal_key = ("idplaque_pal", asset_path, asset_mt, cb)
+        self.palette = ctx.cached(pal_key, lambda: _plate_extract_palette(self.base_img, content_box=cb), sizeof=lambda _: 256)
+
+        master = _plate_load_master()
+        master_mt = master[1] if master is not None else None
         layout_key = (
-            "idplate_1a", ctx.w, ctx.h, self.is_end_screen,
+            "idplaque_v2", ctx.w, ctx.h, self.is_end_screen, master_mt,
+            self.palette["dominant_accent_rgb"], self.palette["engraving_ink_rgb"],
+            self.palette["paper_tint_rgb"], self.palette["bevel_tint_rgb"],
             str(p.get("text") or ""), str(p.get("title") or ""), str(p.get("subtitle") or ""),
             float(p["cap_pct"]), float(p["tracking_pct"]),
             float(p["title_cap_pct"]), float(p["sub_cap_pct"]), float(p["sub_tracking_pct"]),
         )
-        plate = ctx.cached(layout_key, lambda: _build_plate_layout(ctx, p, compact=self.is_end_screen),
-                           sizeof=lambda d: sum(
-                               l.a.nbytes * (4 if isinstance(l.bgr, np.ndarray) else 1)
-                               for l in (d["shadow"], d["card"], d["rule"], d["name"], d["title"], d["sub"])
-                               if l is not None
-                           ) + 256)
+        plate = ctx.cached(
+            layout_key,
+            lambda: _build_plate_layout(ctx, p, self.palette, compact=self.is_end_screen),
+            sizeof=lambda d: sum(
+                l.a.nbytes * (4 if isinstance(l.bgr, np.ndarray) else 1)
+                for l in (d["shadow"], d["card"], d["frame"], d["rule"], d["name"], d["title"], d["sub"])
+                if l is not None
+            ) + d["axis"].nbytes + 256,
+        )
         self._plate = plate
         self.plate_rect = plate["rect"]
         self.title_lines = plate["title_lines"]
@@ -1646,34 +2033,118 @@ class BrandRakingSweep(_IdBase):
             reg += sheen * roi_gain[:, :, None] * (vfx._WARM_BGR * 255.0)
         return f
 
-    def _draw_plate(self, f, a_plate, a_brand, a_title, a_sub, dy):
+    def _draw_plate_animated(self, f, *, p_trace, flame_env, p_unfurl, a_brand, a_rule, a_title, a_sub, fade_out, dy, dy_brand=0, dy_title=0, dy_sub=0, shimmer_pos=None, shimmer_env=0.0):
+        """Composite animated ornate plaque: frame-trace + warm golden flame-glow -> paper unfurl -> staggered crisp ink."""
         pl = self._plate
-        if a_plate > 0.001:
-            _composite_plate_shadow(f, pl["shadow"], a_plate, dy)
-            _composite_plate_layer(f, pl["card"], a_plate, dy)
+        if fade_out <= 0.001:
+            return f
+        px0, py0, px1, py1 = pl["rect"]
+        pw = max(1, px1 - px0)
+        axis = pl["axis"]
+
+        # 1. Paper unfurl wipe + soft museum drop shadow (Phase 2 -> Hold)
+        if p_unfurl > 0.001:
+            if p_unfurl >= 0.999:
+                paper_mask = None
+                _composite_plate_shadow(f, pl["shadow"], fade_out, dy)
+            else:
+                frontier_p = -0.14 + 1.28 * float(p_unfurl)
+                t_p = np.clip((frontier_p - axis) / 0.20 + 0.5, 0.0, 1.0)
+                paper_mask = t_p * t_p * (3.0 - 2.0 * t_p)
+                wipe_x = px0 + frontier_p * pw
+                _composite_plate_shadow(f, pl["shadow"], fade_out, dy, wipe_x=wipe_x, feather_px=max(16.0, 0.14 * pw))
+            _composite_plate_layer(f, pl["card"], fade_out, dy, mask=paper_mask)
+
+            # Soft leading warm-gold light sheen along the unfurling paper frontier.
+            if 0.01 < p_unfurl < 0.99:
+                frontier_p = -0.14 + 1.28 * float(p_unfurl)
+                dp = axis - frontier_p
+                edge_sheen = np.exp(-(dp * dp) / (2.0 * 0.065 * 0.065)) * pl["card"].a * float(fade_out) * 0.32
+                if float(edge_sheen.max()) > 0.003:
+                    flame = np.asarray(_PLAQUE_FLAME_BGR, dtype=np.float32)[None, None, :]
+                    _composite_plate_screen(f, px0, py0, edge_sheen[:, :, None] * flame, dy=dy)
+
+            # Whisper-subtle warm raking shimmer drifting gently across the cotton paper during hold (under crisp ink).
+            if shimmer_env > 0.002 and shimmer_pos is not None:
+                ds = axis - float(shimmer_pos)
+                sh_band = np.exp(-(ds * ds) / (2.0 * 0.16 * 0.16)) * pl["card"].a * float(shimmer_env) * float(fade_out)
+                if float(sh_band.max()) > 0.002:
+                    sh_tint = np.array([225.0, 240.0, 255.0], dtype=np.float32)[None, None, :]
+                    y0_s = int(py0) + int(dy)
+                    fx0, fy0 = max(px0, 0), max(y0_s, 0)
+                    fx1, fy1 = min(px1, f.shape[1]), min(y0_s + pl["card"].a.shape[0], f.shape[0])
+                    if fx1 > fx0 and fy1 > fy0:
+                        sl = (slice(fy0 - y0_s, fy1 - y0_s), slice(fx0 - px0, fx1 - px0))
+                        reg = f[fy0:fy1, fx0:fx1]
+                        reg[...] = np.clip(reg + sh_band[sl][:, :, None] * 0.055 * sh_tint, 0.0, 255.0)
+
+        # 2. Ornate engraved frame + beveled rim trace (Phase 1, seamlessly locked with paper card)
+        if p_trace > 0.001 and p_unfurl < 0.999:
+            frame_vis = (1.0 - float(p_unfurl)) if p_unfurl > 0.001 else 1.0
+            # Keep frame solidly visible until paper completely covers it (no dip during handoff).
+            frame_alpha = float(fade_out) * min(1.0, max(frame_vis, 1.0 - max(0.0, p_unfurl - 0.72) / 0.28))
+            if p_trace >= 0.999:
+                frame_mask = None
+            else:
+                frontier_f = -0.10 + 1.20 * float(p_trace)
+                t_f = np.clip((frontier_f - axis) / 0.16 + 0.5, 0.0, 1.0)
+                frame_mask = t_f * t_f * (3.0 - 2.0 * t_f)
+            _composite_plate_layer(f, pl["frame"], frame_alpha, dy, mask=frame_mask)
+
+            if flame_env > 0.005:
+                frontier_f = -0.10 + 1.20 * float(p_trace)
+                glow = _plate_flame_halo(pl["frame"], frontier_f, width=0.105, dy=dy, intensity=float(flame_env) * float(fade_out))
+                if glow is not None:
+                    _composite_plate_screen(f, px0, py0, glow, dy=dy)
+
+        # 3. Staggered crisp typography + center-outward ornamental diamond divider (drawn above paper/shimmer)
         if a_brand > 0.001:
-            _composite_plate_layer(f, pl["name"], a_brand, dy)
-            _composite_plate_layer(f, pl["rule"], a_brand, dy)
+            _composite_plate_layer(f, pl["name"], a_brand * fade_out, dy + dy_brand)
+        if a_rule > 0.001 and pl["rule"] is not None:
+            rl = pl["rule"]
+            if a_rule >= 0.999:
+                rmask = None
+            else:
+                rw_l = rl.a.shape[1]
+                cx_norm = np.abs(np.linspace(-1.0, 1.0, rw_l, dtype=np.float32))[None, :]
+                rmask = np.clip((float(a_rule) * 1.15 - cx_norm) / 0.18, 0.0, 1.0)
+            _composite_plate_layer(f, rl, min(1.0, float(a_rule) * 1.15) * fade_out, dy, mask=rmask)
         if a_title > 0.001:
-            _composite_plate_layer(f, pl["title"], a_title, dy)
+            _composite_plate_layer(f, pl["title"], a_title * fade_out, dy + dy_title)
         if a_sub > 0.001:
-            _composite_plate_layer(f, pl["sub"], a_sub, dy)
+            _composite_plate_layer(f, pl["sub"], a_sub * fade_out, dy + dy_sub)
         return f
 
     def finish(self, f, t):
         W, H = self.ctx.w, self.ctx.h
         p = self.p
-        settle_px = 10.0 * H / 1080.0
+        scale = H / 1080.0
+        settle_px = 8.0 * scale
 
         if self.is_end_screen:
             elapsed = max(0.0, t - self.t0)
             p_dim = ss01(elapsed, 0.0, 0.6)
             gain = 1.0 - (1.0 - float(p["wake"])) * p_dim
             f = vfx.gain_in_place(f, gain)
-            p_in = ss01(elapsed, 0.4, 1.2)
-            p_brand = ss01(elapsed, 0.5, 1.1)
-            dy = int(round((1.0 - p_in) * settle_px))
-            return self._draw_plate(f, p_in, p_brand, 0.0, 0.0, dy)
+            # Trace frame + unfurl compact plaque over 0.4s -> 1.6s, then hold 100% pixel-steady for elapsed >= 1.6s.
+            p_trace = _ss_sine(ramp01(elapsed, 0.4, 0.65))
+            flame_env = math.sin(math.pi * ramp01(elapsed, 0.4, 0.80)) if elapsed < 1.2 else 0.0
+            p_unfurl = ss01(elapsed, 0.65, 0.70)
+            a_brand = ss01(elapsed, 0.90, 0.70)
+            a_rule = ss01(elapsed, 0.95, 0.65)
+            dy = int(round((1.0 - ss01(elapsed, 0.4, 1.2)) * settle_px))
+            return self._draw_plate_animated(
+                f,
+                p_trace=p_trace,
+                flame_env=flame_env * 0.92,
+                p_unfurl=p_unfurl,
+                a_brand=a_brand,
+                a_rule=a_rule,
+                a_title=0.0,
+                a_sub=0.0,
+                fade_out=1.0,
+                dy=dy,
+            )
 
         u = min(max(self.tau(t) / max(self.nominal, 0.1), 0.0), 1.0)
         if u >= 0.999:
@@ -1693,7 +2164,6 @@ class BrandRakingSweep(_IdBase):
 
         p_dim = ss01(u, 0.0, 0.08)
         p_open = ss01(u, 0.78, 0.14)
-        # Keep the artwork warmly visible behind and framing the centered paper plate.
         amb_lvl = min(max(floor + 0.50, 0.56), 0.68)
         peak_lvl = min(max(amb_lvl + 0.20, 0.78), 0.88)
         matte_target = min(max(floor, 0.08), 0.16)
@@ -1761,19 +2231,50 @@ class BrandRakingSweep(_IdBase):
 
         f = self._apply_surface(f, view, gain_q, warm_q, rel_q, az_rad, math.radians(min(el_deg, 90.0)), matte_gain=matte_gain)
 
-        p_plate_in = ss01(u, 0.05, 0.11)
-        p_brand_in = ss01(u, 0.09, 0.12)
-        p_title_in = ss01(u, 0.18, 0.13)
-        p_sub_in = ss01(u, 0.26, 0.12)
-        fade_out = 1.0 - ss01(u, 0.78, 0.13)
-        dy = int(round((1.0 - p_plate_in) * settle_px))
-        return self._draw_plate(
+        # Phase 1 (0.04 -> 0.24): ornate frame trace + warm golden flame-glow halo
+        p_trace = _ss_sine(ramp01(u, 0.04, 0.20))
+        flame_in = ss01(u, 0.04, 0.05)
+        flame_out = 1.0 - ss01(u, 0.21, 0.11)
+        flame_env = flame_in * flame_out * 1.05
+
+        # Phase 2 (0.17 -> 0.34): full archival cotton-rag card unfurls inside the frame
+        p_unfurl = ss01(u, 0.17, 0.17)
+
+        # Phase 3 (0.25 -> 0.47): staggered crisp typography & center-outward divider expansion
+        a_brand = ss01(u, 0.25, 0.11)
+        a_rule = ss01(u, 0.29, 0.10)
+        a_title = ss01(u, 0.32, 0.11)
+        a_sub = ss01(u, 0.37, 0.10)
+
+        # Phase 4 (0.47 -> 0.78): calm majestic hold with whisper-subtle warm shimmer
+        shimmer_u = ramp01(u, 0.47, 0.31)
+        shimmer_env = math.sin(math.pi * shimmer_u) if (0.47 < u < 0.78) else 0.0
+        shimmer_pos = -0.25 + 1.50 * shimmer_u
+
+        # Phase 5 (0.78 -> 0.92): graceful fade-out back to unoccluded painting
+        fade_out = 1.0 - ss01(u, 0.78, 0.14)
+
+        dy = int(round((1.0 - ss01(u, 0.04, 0.30)) * settle_px))
+        dy_brand = int(round((1.0 - a_brand) * 6.0 * scale))
+        dy_title = int(round((1.0 - a_title) * 8.0 * scale))
+        dy_sub = int(round((1.0 - a_sub) * 6.0 * scale))
+
+        return self._draw_plate_animated(
             f,
-            p_plate_in * fade_out,
-            p_brand_in * fade_out,
-            p_title_in * fade_out,
-            p_sub_in * fade_out,
-            dy,
+            p_trace=p_trace,
+            flame_env=flame_env,
+            p_unfurl=p_unfurl,
+            a_brand=a_brand,
+            a_rule=a_rule,
+            a_title=a_title,
+            a_sub=a_sub,
+            fade_out=fade_out,
+            dy=dy,
+            dy_brand=dy_brand,
+            dy_title=dy_title,
+            dy_sub=dy_sub,
+            shimmer_pos=shimmer_pos,
+            shimmer_env=shimmer_env,
         )
 
     @classmethod

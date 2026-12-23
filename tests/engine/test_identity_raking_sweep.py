@@ -94,9 +94,11 @@ def test_channel_title_and_subtitle_move_independently_of_the_channel_name(tmp_p
     tl = brand.title_layer
     title_crop = frame[tl.y0:tl.y0 + tl.a.shape[0], tl.x0:tl.x0 + tl.a.shape[1]]
     assert int(title_crop.min()) <= 35
-    # Corner inside paper plate (away from text and inner border) matches #F3EBD9 (BGR 217, 235, 243).
-    paper = frame[py0 + 28, px0 + 28].astype(np.float32)
-    assert paper[2] > paper[1] > paper[0] and np.allclose(paper, (217, 235, 243), atol=18)
+    # Clean cotton paper inside plate (away from corner flourishes & centered text) keeps high luminance >= 222.
+    mid_y = (py0 + py1) // 2
+    paper = frame[mid_y, px0 + 60].astype(np.float32)
+    paper_lum = 0.114 * paper[0] + 0.587 * paper[1] + 0.299 * paper[2]
+    assert paper_lum >= 222.0 and paper[2] > paper[1] > paper[0]
 
 
 @pytest.mark.parametrize("tid", ["ID-LABEL-01", "ID-MARK-01", "ID-MARK-02"])
@@ -223,19 +225,23 @@ def test_bright_painting_text_remains_legible_with_halo(tmp_path):
     rend = p._scene().shots[0].base
     frame = p.frame_at(5.0, W)
     px0, py0, px1, py1 = rend.plate_rect
-    # Paper corner inside plate is warm archival #F3EBD9, inner sepia border darker than paper.
-    paper = frame[py0 + 28, px0 + 28].astype(np.float32)
-    assert np.allclose(paper, (217, 235, 243), atol=10)
-    inner_border = frame[py0 + 12, (px0 + px1) // 2].astype(np.float32)
-    assert inner_border.mean() < paper.mean() - 40
-    # Text lines render deep black ink (#141414) on #F3EBD9 paper.
+    # Clear cotton paper inside plate keeps high luminance >= 222; double hairline border is crisply darker than paper.
+    mid_y = (py0 + py1) // 2
+    paper = frame[mid_y, px0 + 60].astype(np.float32)
+    paper_lum = 0.114 * paper[0] + 0.587 * paper[1] + 0.299 * paper[2]
+    assert paper_lum >= 222.0
+    inner_strip = frame[py0 + 10:py0 + 48, (px0 + px1) // 2].astype(np.float32)
+    inner_min_lum = float((0.114 * inner_strip[:, 0] + 0.587 * inner_strip[:, 1] + 0.299 * inner_strip[:, 2]).min())
+    assert inner_min_lum < paper_lum - 40
+    # Text lines render deep black ink (#141414) on bright cotton paper.
     for layer in (rend.name_cut, rend.title_layer, rend.sub_layer):
         crop = frame[layer.y0:layer.y0 + layer.a.shape[0], layer.x0:layer.x0 + layer.a.shape[1]]
-        assert int(crop.min()) <= 35 and int(crop.max()) >= 225
-    # Crimson hairline rule (#8C2F23 -> high R, low G/B) appears between brand and title.
+        assert int(crop.min()) <= 35 and int(crop.max()) >= 220
+    # Solid white ground falls back to crimson accent (#8C2F23) on the ornamental diamond divider.
     rule = rend._plate["rule"]
-    rcrop = frame[rule.y0:rule.y0 + rule.a.shape[0], rule.x0:rule.x0 + rule.a.shape[1]].mean(axis=(0, 1))
-    assert rcrop[2] > rcrop[1] + 70 and rcrop[2] > rcrop[0] + 70
+    rmask = rule.a > 0.7
+    rcrop = frame[rule.y0:rule.y0 + rule.a.shape[0], rule.x0:rule.x0 + rule.a.shape[1]][rmask].mean(axis=0)
+    assert rcrop[2] > rcrop[1] + 55 and rcrop[2] > rcrop[0] + 55
 
 
 def test_variant_b_light_stays_on_painted_surface_and_matte_margins_stay_dark(tmp_path):
@@ -276,15 +282,17 @@ def test_tiny_rest_region_enforces_phone_readable_spot_floor(tmp_path, variant):
     rend = p._scene().shots[0].base
     fr = p.frame_at(4.5, W)
     px0, py0, px1, py1 = rend.plate_rect
-    # Paper interior is warm archival #F3EBD9; shadow right below plate edge is darker than distant painting.
-    paper = fr[py0 + 28, px0 + 28].astype(np.float32)
-    assert np.allclose(paper, (217, 235, 243), atol=12), variant
+    # Clear cotton paper interior keeps high luminance >= 222; shadow below plate edge is darker than distant painting.
+    mid_y = (py0 + py1) // 2
+    paper = fr[mid_y, px0 + 60].astype(np.float32)
+    paper_lum = 0.114 * paper[0] + 0.587 * paper[1] + 0.299 * paper[2]
+    assert paper_lum >= 222.0, variant
     shadow_edge = fr[py1 + 4, (px0 + px1) // 2].mean()
     far_bg = fr[py1 + 120, (px0 + px1) // 2].mean()
     assert shadow_edge < far_bg - 15.0, (variant, shadow_edge, far_bg)
-    # Early frame before plate fades in is clean painting; end frame returns cleanly.
+    # Early frame before plate reveal is clean painting.
     f0 = p.frame_at(0.0, W)
-    assert f0[py0 + 28, px0 + 28].mean() < 200
+    assert f0[mid_y, px0 + 60].mean() < 200
 
 
 def test_long_title_wraps_cleanly_and_end_screen_renders_compact_plate(tmp_path):
@@ -309,12 +317,84 @@ def test_long_title_wraps_cleanly_and_end_screen_renders_compact_plate(tmp_path)
     assert re.is_end_screen is True and re.title_layer is None and re.sub_layer is None
     ex0, ey0, ex1, ey1 = re.plate_rect
     assert ex1 - ex0 < 0.72 * W and ey1 - ey0 < 0.34 * H and ey1 <= 360
+    end_mid_y = (ey0 + ey1) // 2
     f_pre = pe.frame_at(0.2, W)
-    assert f_pre[ey0 + 24, ex0 + 24].mean() < 190
+    assert f_pre[end_mid_y, ex0 + 60].mean() < 190
     f_mid = pe.frame_at(3.5, W)
-    assert np.allclose(f_mid[ey0 + 24, ex0 + 24], (217, 235, 243), atol=15)
+    ep = f_mid[end_mid_y, ex0 + 60].astype(np.float32)
+    assert (0.114 * ep[0] + 0.587 * ep[1] + 0.299 * ep[2]) >= 220.0
     f_end = pe.frame_at(6.95, W)
     assert np.array_equal(f_mid, f_end)
+
+
+def test_plaque_auto_color_harmonization_and_animated_reveal(tmp_path):
+    """Master plaque adapts accent/engraving colors to the painting while keeping bright paper & animated flame-trace reveal."""
+    # Emerald-green canvas vs crimson canvas vs flat neutral gray fallback
+    green = np.full((900, 1400, 3), (65, 132, 46), np.uint8)
+    crimson = np.full((900, 1400, 3), (42, 46, 152), np.uint8)
+    gray = np.full((900, 1400, 3), 110, np.uint8)
+
+    pg = make_lab(tmp_path, [shot(1, 0.0, TID, {"variant": "B", "title": "Green Study", "subtitle": "Painter, 1500"})], image=green, name="harm_g", end=9.1)
+    pr = make_lab(tmp_path, [shot(1, 0.0, TID, {"variant": "B", "title": "Crimson Study", "subtitle": "Painter, 1500"})], image=crimson, name="harm_r", end=9.1)
+    pn = make_lab(tmp_path, [shot(1, 0.0, TID, {"variant": "B", "title": "Gray Study", "subtitle": "Painter, 1500"})], image=gray, name="harm_n", end=9.1)
+
+    rg, rr, rn = pg._scene().shots[0].base, pr._scene().shots[0].base, pn._scene().shots[0].base
+    # Green painting -> green-dominant accent; crimson -> red-dominant; flat gray -> #8C2F23 fallback
+    ga = rg.palette["dominant_accent_rgb"]
+    ra = rr.palette["dominant_accent_rgb"]
+    assert ga[1] > ga[0] and ga[1] > ga[2]
+    assert ra[0] > ra[1] and ra[0] > ra[2]
+    assert rn.palette["dominant_accent_rgb"] == (0x8C, 0x2F, 0x23)
+
+    # Both harmonized plaques keep high-luminance cotton paper (>= 222) so black #141414 text stays sharp.
+    for p_item, r_item in ((pg, rg), (pr, rr)):
+        px0, py0, px1, py1 = r_item.plate_rect
+        fr_hold = p_item.frame_at(5.2, W)
+        paper = fr_hold[(py0 + py1) // 2, px0 + 60].astype(np.float32)
+        assert (0.114 * paper[0] + 0.587 * paper[1] + 0.299 * paper[2]) >= 222.0
+
+    # Animated reveal phases on a dark painting:
+    # Phase 1 (t=1.2s): frame traced with warm golden glow while center interior remains transparent (dark painting).
+    dark = _textured_painting(1920, 1080)
+    dark = (dark.astype(np.float32) * 0.45).astype(np.uint8)
+    pa = make_lab(tmp_path, [shot(1, 0.0, TID, {"variant": "B", "title": "The Raft of the Medusa", "subtitle": "Théodore Géricault, 1818–1819"})],
+                  image=dark, name="anim_check", end=9.1)
+    ra_s = pa._scene().shots[0].base
+    px0, py0, px1, py1 = ra_s.plate_rect
+    mid_x, mid_y = (px0 + px1) // 2, (py0 + py1) // 2
+
+    f1 = pa.frame_at(1.2, W)
+    # Center interior stays transparent during frame trace (still dark painting, not paper)
+    assert f1[mid_y, mid_x].mean() < 110.0
+    # Top border near active frontier catches warm golden flame glow (R > G > B and much brighter than painting)
+    top_strip = f1[py0:py0 + 28, px0 + 80:px0 + 650].astype(np.float32)
+    assert top_strip.max() >= 180.0
+    hot = top_strip[top_strip.mean(axis=2) > 150.0]
+    assert len(hot) > 0 and float(hot[:, 2].mean()) >= float(hot[:, 0].mean())
+
+    # Phase 2 (t=2.3s): paper has unfurled on the left side while right side is still revealing
+    f2 = pa.frame_at(2.3, W)
+    left_paper = f2[mid_y, px0 + 120].mean()
+    right_interior = f2[mid_y, px1 - 120].mean()
+    assert left_paper >= 210.0 and right_interior < left_paper - 80.0
+
+    # Phase 4 (t=5.2s): full card + crisp black ink typography
+    f3 = pa.frame_at(5.2, W)
+    assert f3[mid_y, px0 + 120].mean() >= 215.0 and f3[mid_y, px1 - 120].mean() >= 215.0
+    tl = ra_s.title_layer
+    assert int(f3[tl.y0:tl.y0 + tl.a.shape[0], tl.x0:tl.x0 + tl.a.shape[1]].min()) <= 35
+
+    # Clean procedural fallback if plaque_master.png is missing in a custom style root
+    from bti.engine import registry as _reg
+    assert ID._plate_load_master() is not None
+    orig_root = _reg.STYLE_ROOT
+    try:
+        _reg.STYLE_ROOT = tmp_path / "missing_style"
+        assert ID._plate_load_master() is None
+        pl_fb, fr_fb = ID._plate_build_surfaces(px0, py0, px1, py1, W, H, ID._plate_default_palette())
+        assert pl_fb.a.shape == (py1 - py0, px1 - px0) and fr_fb.a.shape == (py1 - py0, px1 - px0)
+    finally:
+        _reg.STYLE_ROOT = orig_root
 
 
 # --------------------------------------------------------------------------------------------- BRIEF-1 C.3: the channel name is never lost
