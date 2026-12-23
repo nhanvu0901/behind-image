@@ -114,8 +114,8 @@ _CLIP_DROP_WORDS = _RETRY_DROP_WORDS | frozenset({
 
 def compact_clip_query(query: str) -> str:
     """Shorten an academic/historical clip query to 2-4 concrete visual keywords for stock video search."""
-    tokens = [t.strip(".,;:()\"'[]") for t in str(query or "").split()]
-    tokens = [t for t in tokens if t]
+    tokens = [t.strip(".,;:()\"'[]?!-–—·/\\") for t in str(query or "").split()]
+    tokens = [t for t in tokens if t and any(ch.isalnum() for ch in t)]
     if not tokens:
         return ""
     kept: list[str] = []

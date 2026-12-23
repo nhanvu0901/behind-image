@@ -41,15 +41,28 @@ def _paid_search(query, *, timeout):
 
 
 def _preview_windows(info, moments):
-    duration = float(info.get("duration") or 0)
+    if not isinstance(info, dict):
+        return []
+    try:
+        duration = float(info.get("duration") or 0)
+    except (TypeError, ValueError):
+        return []
     if not math.isfinite(duration) or duration < MIN_SPAN:
         return []
     windows = []
-    for moment in moments:
-        length = min(PREVIEW_SECONDS, max(6, moment["end"] - moment["start"]), duration)
-        start = round(max(0, min(moment["start"], duration - length)), 3)
+    for moment in moments or []:
+        if not isinstance(moment, dict):
+            continue
+        ms, me = moment.get("start"), moment.get("end")
+        if isinstance(ms, bool) or isinstance(me, bool) or not isinstance(ms, (int, float)) or not isinstance(me, (int, float)):
+            continue
+        ms, me = float(ms), float(me)
+        if not (math.isfinite(ms) and math.isfinite(me)) or me <= ms or me <= 0 or ms >= duration:
+            continue
+        length = min(PREVIEW_SECONDS, max(6, me - ms), duration)
+        start = round(max(0, min(ms, duration - length)), 3)
         end = min(duration, start + length)
-        if [start, end] not in windows:
+        if end > start and [start, end] not in windows:
             windows.append([start, end])
     if windows:
         return windows

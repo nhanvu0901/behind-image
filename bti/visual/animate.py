@@ -237,7 +237,7 @@ def _human_title_from_path(path: Path | None, fallback: str) -> str:
         return fallback
     stem = path.stem
     stem = re.sub(r"[_-]+", " ", stem)
-    stem = re.sub(r"\b(?:[0-9a-f]{6,}|commons|wikimedia|wiki|img|photo|raw|crop|copy|final)\b", "", stem, flags=re.IGNORECASE)
+    stem = re.sub(r"\b(?:[0-9a-f]{6,}|\d+|commons|wikimedia|wiki|thumb|thumbnail|resized|scaled|img|photo|raw|crop|copy|final)\b", "", stem, flags=re.IGNORECASE)
     stem = " ".join(stem.split()).strip()
     if not stem or stem.isdigit() or len(stem) < 3:
         return fallback
@@ -312,11 +312,12 @@ def _make_copperplate_sketch(rgb: np.ndarray, *, seed: int = 19, crosshatch: boo
     h, w = rgb.shape[:2]
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
 
-    # Pencil-dodge soft contours
-    inv = 255 - gray
+    # Pencil-dodge soft contours (float32 avoids uint8 wrap-around on solid white and mixed-dtype cv2.divide errors)
+    gray_f = gray.astype(np.float32)
+    inv = 255.0 - gray_f
     blur = cv2.GaussianBlur(inv, (25, 25), 0)
-    dodge = cv2.divide(gray, 255 - blur + 1, scale=256.0).astype(np.float32) / 255.0
-    dodge = np.clip(dodge ** 1.65, 0.0, 1.0)
+    dodge = np.clip((gray_f * (256.0 / np.maximum(1.0, 256.0 - blur))) / 255.0, 0.0, 1.0)
+    dodge = dodge ** 1.65
 
     # Multi-scale Difference-of-Gaussians fine engraved linework
     g1 = cv2.GaussianBlur(gray.astype(np.float32), (3, 3), 0.7)

@@ -15,6 +15,10 @@ def _normalize_wider(w: dict, subject_name: str) -> list[dict]:
     """Normalize optional `wider` entries into webround's `{step, search, kind, what}` shape."""
     raw = w.get('wider')
     out: list[dict] = []
+    alt = [' '.join(q.split()) for q in (w.get('alt') or []) if isinstance(q, str) and q.strip()]
+    primary_cf = {' '.join(str(w.get('search') or '').split()).casefold()}
+    if alt:
+        primary_cf.add(alt[0].casefold())
     if isinstance(raw, list):
         for entry in raw:
             if len(out) >= 2:
@@ -25,31 +29,34 @@ def _normalize_wider(w: dict, subject_name: str) -> list[dict]:
                 kind = w['kind']
                 what = subject_name
             elif isinstance(entry, dict):
-                q = ' '.join(str(entry.get('search') or '').split())
-                step = int(entry.get('step') or (2 + len(out)))
+                raw_search = entry.get('search')
+                if not isinstance(raw_search, str):
+                    continue
+                q = ' '.join(raw_search.split())
+                raw_step = entry.get('step')
+                try:
+                    step = int(raw_step) if raw_step is not None and not isinstance(raw_step, bool) else (2 + len(out))
+                except (TypeError, ValueError):
+                    step = 2 + len(out)
                 if step not in (2, 3):
                     step = 2 + len(out)
-                kind = entry.get('kind') or w['kind']
-                what = str(entry.get('what') or subject_name)
+                kind = entry.get('kind') if isinstance(entry.get('kind'), str) else w['kind']
+                what = entry.get('what') if isinstance(entry.get('what'), str) and entry.get('what').strip() else subject_name
             else:
                 continue
-            if not q or q.casefold() in {x['search'].casefold() for x in out}:
+            if not q or q.casefold() in primary_cf or q.casefold() in {x['search'].casefold() for x in out}:
                 continue
             out.append({'step': step, 'search': q, 'kind': kind, 'what': what})
         return out
     # No explicit `wider`: for historical context wants, synthesize a clean step-2 fallback
     # from a second alt query or a distinct concise subject name (avoiding duplicates with search/alt[0]).
     if w.get('kind') in _HISTORICAL_CONTEXT_KINDS and w.get('period', 'then') == 'then':
-        alt = [' '.join(str(q or '').split()) for q in (w.get('alt') or []) if str(q or '').strip()]
         cand_queries = []
         if len(alt) >= 2:
             cand_queries.append(alt[1])
         subj = ' '.join(str(subject_name or '').split())
         if subj and len(subj.split()) <= 6:
             cand_queries.append(subj)
-        primary_cf = {' '.join(str(w.get('search') or '').split()).casefold()}
-        if alt:
-            primary_cf.add(alt[0].casefold())
         for q in cand_queries:
             if len(out) >= 2:
                 break

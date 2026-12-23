@@ -57,12 +57,20 @@ def _rel_seconds(value, shot_start: float) -> float | None:
     return None
 
 
+def _safe_float(value, default: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    v = float(value)
+    return v if math.isfinite(v) else default
+
+
 def _check_map_timing(shot: dict, t0: float, t1: float) -> dict | None:
     dur = t1 - t0
     if dur <= 0:
         return None
-    params = shot.get("params") or {}
-    fade_s = float(params.get("fade_s", 0.3))
+    raw_params = shot.get("params")
+    params = raw_params if isinstance(raw_params, dict) else {}
+    fade_s = max(0.0, _safe_float(params.get("fade_s"), 0.3))
     push_s = params.get("push_s", 6.0)
     reasons = []
     for pl in params.get("places") or []:
@@ -77,7 +85,7 @@ def _check_map_timing(shot: dict, t0: float, t1: float) -> dict | None:
             continue
         at = _rel_seconds(rt.get("at"), t0)
         draw_s = rt.get("draw_s", 3.0)
-        if at is not None and isinstance(draw_s, (int, float)) and at + float(draw_s) > dur - MAP_DWELL_MIN_S:
+        if at is not None and isinstance(draw_s, (int, float)) and not isinstance(draw_s, bool) and at + float(draw_s) > dur - MAP_DWELL_MIN_S:
             reasons.append(
                 f"đường đi {rt.get('from', '?')}->{rt.get('to', '?')} vẽ xong ở {at + float(draw_s):.2f}s (quá sát cuối cảnh {dur:.2f}s)"
             )
@@ -173,22 +181,25 @@ def _check_key_labels(shot: dict, assets: dict) -> dict | None:
     overlays = [ov for ov in shot.get("overlays") or [] if isinstance(ov, dict) and ov.get("technique") == "KEY-01"]
     if not overlays:
         return None
-    asset_key = ((shot.get("slots") or {}).get("image") or {}).get("asset")
+    raw_slots = shot.get("slots")
+    img_slot = raw_slots.get("image") if isinstance(raw_slots, dict) else None
+    asset_key = img_slot.get("asset") if isinstance(img_slot, dict) else None
     asset = assets.get(asset_key) or {}
-    aw = float(asset.get("width") or W)
-    ah = float(asset.get("height") or H)
-    regions = asset.get("regions") or {}
-    cam_keys = (shot.get("params") or {}).get("camera") or []
+    aw = _safe_float(asset.get("width"), W)
+    ah = _safe_float(asset.get("height"), H)
+    regions = asset.get("regions") if isinstance(asset.get("regions"), dict) else {}
+    raw_params = shot.get("params")
+    cam_keys = raw_params.get("camera") if isinstance(raw_params, dict) and isinstance(raw_params.get("camera"), list) else []
     cam = next((k for k in cam_keys if isinstance(k, dict) and all(isinstance(k.get(a), (int, float)) for a in ("cx", "cy", "zoom"))), None)
     far_items = []
     limit_px = KEY_FAR_SHARE * H
 
     for ov in overlays:
-        params = ov.get("params") or {}
-        labels = [lb for lb in params.get("labels") or [] if isinstance(lb, dict)]
+        ov_params = ov.get("params") if isinstance(ov.get("params"), dict) else {}
+        labels = [lb for lb in ov_params.get("labels") or [] if isinstance(lb, dict)]
         if not labels:
             continue
-        cap_pct = float(params.get("cap_pct", 2.4))
+        cap_pct = _safe_float(ov_params.get("cap_pct"), 2.4)
         boxes = []
         for lb in labels:
             tb = _norm_box(lb.get("target_box")) or _anchor_box(lb.get("ref"), regions, cam, aw, ah)
@@ -245,7 +256,9 @@ def _check_main_painting_gap(shots: list[dict], storyboard: dict, picks: dict | 
             continue
         dur = max(0.0, span[1] - span[0])
         tech = shot.get("technique")
-        img_asset = ((shot.get("slots") or {}).get("image") or {}).get("asset")
+        raw_slots = shot.get("slots")
+        img_slot = raw_slots.get("image") if isinstance(raw_slots, dict) else None
+        img_asset = img_slot.get("asset") if isinstance(img_slot, dict) else None
         is_main_only = tech not in NON_MAIN_TECHNIQUES and img_asset == main
         if is_main_only:
             if not cur_shot:
