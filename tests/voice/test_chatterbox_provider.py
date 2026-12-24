@@ -65,7 +65,7 @@ def test_bundled_worker_imports_chatterbox_from_the_voice_environment(tmp_path):
     chatterbox.mkdir(parents=True)
     (packages / "torch.py").touch()
     (chatterbox / "__init__.py").touch()
-    (chatterbox / "tts.py").write_text("raise SystemExit('fake Chatterbox reached')\n", encoding="utf-8")
+    (chatterbox / "mtl_tts.py").write_text("raise SystemExit('fake Chatterbox reached')\n", encoding="utf-8")
     job = tmp_path / "job.json"
     job.write_text(json.dumps({"chunks": [], "out_dir": str(tmp_path / "out")}), encoding="utf-8")
 
@@ -216,3 +216,311 @@ def test_parallel_stopped_worker_does_not_cache_truncated_wav(tmp_path):
     assert res[cs[0].id]["ok"]
     assert not res[cs[1].id]["ok"]
     assert not (tmp_path / "dest" / f"{cs[1].id}.wav").exists()
+
+
+def _load_worker_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("_test_bti_chatterbox_worker", BUNDLED_WORKER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_enable_windows_pread_loader_patches_safetensors_and_load_file(monkeypatch):
+    from types import SimpleNamespace
+
+    worker = _load_worker_module()
+    calls = []
+
+    def fake_load(filename, device="cpu", backend="mmap"):
+        calls.append((filename, device, backend))
+        return {"w": 1}
+
+    monkeypatch.setattr(worker.sys, "platform", "win32")
+
+    mtl = SimpleNamespace(load_safetensors=fake_load)
+    worker.enable_windows_pread_loader(mtl, fake_load)
+    assert not hasattr(mtl, "load_file")
+    assert mtl.load_safetensors("t3.safetensors", device="cpu") == {"w": 1}
+    assert calls[-1] == ("t3.safetensors", "cpu", "pread")
+
+    legacy = SimpleNamespace(load_file=fake_load)
+    worker.enable_windows_pread_loader(legacy, fake_load)
+    assert not hasattr(legacy, "load_safetensors")
+    legacy.load_file("t3.safetensors", device="cuda")
+    assert calls[-1] == ("t3.safetensors", "cuda", "pread")
+
+    both = SimpleNamespace(load_safetensors=fake_load, load_file=fake_load)
+    worker.enable_windows_pread_loader(both, fake_load)
+    both.load_safetensors("a.safetensors")
+    both.load_file("b.safetensors")
+    assert calls[-2:] == [("a.safetensors", "cpu", "pread"), ("b.safetensors", "cpu", "pread")]
+
+    empty = SimpleNamespace()
+    worker.enable_windows_pread_loader(empty, fake_load)
+    empty.load_file("c.safetensors")
+    assert calls[-1] == ("c.safetensors", "cpu", "pread")
+
+    monkeypatch.setattr(worker.sys, "platform", "darwin")
+    unchanged = SimpleNamespace(load_safetensors=fake_load)
+    worker.enable_windows_pread_loader(unchanged, fake_load)
+    assert unchanged.load_safetensors is fake_load
+
+
+def test_enable_windows_pread_loader_requires_backend_param(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+
+    worker = _load_worker_module()
+    monkeypatch.setattr(worker.sys, "platform", "win32")
+
+    def old_load(filename, device="cpu"):
+        return {}
+
+    with pytest.raises(RuntimeError, match="safetensors >= 0.8"):
+        worker.enable_windows_pread_loader(SimpleNamespace(load_safetensors=old_load), old_load)
+
+
+def test_load_multilingual_v3_uses_upstream_t3_model_when_supported(monkeypatch):
+    import types
+
+    worker = _load_worker_module()
+    seen = {}
+
+    def fake_safetensors_load(filename, device="cpu", backend="mmap"):
+        seen["backend"] = backend
+        return {}
+
+    class FakeModel:
+        @classmethod
+        def from_pretrained(cls, device="cpu", t3_model="v2"):
+            seen["from_pretrained"] = (device, t3_model, fake_mtl.load_safetensors("x.safetensors"))
+            return "upstream-v3"
+
+    fake_mtl = types.ModuleType("chatterbox.mtl_tts")
+    fake_mtl.ChatterboxMultilingualTTS = FakeModel
+    fake_mtl.load_safetensors = fake_safetensors_load
+
+    fake_chatterbox = types.ModuleType("chatterbox")
+    fake_chatterbox.mtl_tts = fake_mtl
+    fake_safetensors_torch = types.ModuleType("safetensors.torch")
+    fake_safetensors_torch.load_file = fake_safetensors_load
+    fake_safetensors = types.ModuleType("safetensors")
+    fake_safetensors.torch = fake_safetensors_torch
+
+    monkeypatch.setattr(worker.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "chatterbox", fake_chatterbox)
+    monkeypatch.setitem(sys.modules, "chatterbox.mtl_tts", fake_mtl)
+    monkeypatch.setitem(sys.modules, "safetensors", fake_safetensors)
+    monkeypatch.setitem(sys.modules, "safetensors.torch", fake_safetensors_torch)
+
+    assert worker.load_multilingual_v3("cpu") == "upstream-v3"
+    assert seen["from_pretrained"] == ("cpu", "v3", {})
+    assert seen["backend"] == "pread"
+
+
+def test_load_multilingual_v3_falls_back_for_legacy_017_with_pread(monkeypatch, tmp_path):
+    import types
+
+    worker = _load_worker_module()
+    ckpt = tmp_path / "ckpt"
+    ckpt.mkdir()
+    (ckpt / "conds.pt").write_bytes(b"conds")
+
+    calls = []
+
+    class FakeComponent:
+        def __init__(self, kind, *args):
+            self.kind = kind
+            self.args = args
+            self.state = None
+            self.device = None
+            self.eval_called = False
+
+        def load_state_dict(self, state):
+            self.state = state
+
+        def to(self, device):
+            self.device = device
+            return self
+
+        def eval(self):
+            self.eval_called = True
+            return self
+
+    class FakeConds:
+        def __init__(self, path, map_location):
+            self.path = path
+            self.map_location = map_location
+            self.device = None
+
+        @classmethod
+        def load(cls, path, map_location=None):
+            return cls(path, map_location)
+
+        def to(self, device):
+            self.device = device
+            return self
+
+    class FakeLegacyModel:
+        @classmethod
+        def from_pretrained(cls, device="cpu"):
+            raise AssertionError("legacy from_pretrained must not be called")
+
+        def __init__(self, t3, s3gen, ve, tokenizer, device, conds=None):
+            self.parts = (t3, s3gen, ve, tokenizer, device, conds)
+
+    def fake_safetensors_load(filename, device="cpu", backend="mmap"):
+        calls.append(("load_safetensors", filename, device, backend))
+        return {"model": [{"t3_weight": 1}]}
+
+    fake_mtl = types.ModuleType("chatterbox.mtl_tts")
+    fake_mtl.REPO_ID = "ResembleAI/chatterbox"
+    fake_mtl.ChatterboxMultilingualTTS = FakeLegacyModel
+    fake_mtl.load_safetensors = fake_safetensors_load
+    fake_mtl.VoiceEncoder = lambda: FakeComponent("ve")
+    fake_mtl.T3 = lambda cfg: FakeComponent("t3", cfg)
+    fake_mtl.T3Config = types.SimpleNamespace(multilingual=lambda: "mtl-cfg")
+    fake_mtl.S3Gen = lambda: FakeComponent("s3gen")
+    fake_mtl.MTLTokenizer = lambda path: ("tok", path)
+    fake_mtl.Conditionals = FakeConds
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.device = lambda name: f"dev:{name}"
+    fake_torch.load = lambda path, map_location=None, weights_only=False: (
+        calls.append(("torch.load", Path(path).name, map_location, weights_only)) or {"pt": Path(path).name}
+    )
+
+    fake_hf = types.ModuleType("huggingface_hub")
+    fake_hf.snapshot_download = lambda repo_id, allow_patterns: (
+        calls.append(("snapshot_download", repo_id, allow_patterns)) or str(ckpt)
+    )
+
+    fake_chatterbox = types.ModuleType("chatterbox")
+    fake_chatterbox.mtl_tts = fake_mtl
+    fake_safetensors_torch = types.ModuleType("safetensors.torch")
+    fake_safetensors_torch.load_file = fake_safetensors_load
+    fake_safetensors = types.ModuleType("safetensors")
+    fake_safetensors.torch = fake_safetensors_torch
+
+    monkeypatch.setattr(worker.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "chatterbox", fake_chatterbox)
+    monkeypatch.setitem(sys.modules, "chatterbox.mtl_tts", fake_mtl)
+    monkeypatch.setitem(sys.modules, "safetensors", fake_safetensors)
+    monkeypatch.setitem(sys.modules, "safetensors.torch", fake_safetensors_torch)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
+
+    model = worker.load_multilingual_v3("cpu")
+    t3, s3gen, ve, tokenizer, device, conds = model.parts
+    assert device == "cpu"
+    assert calls[0] == (
+        "snapshot_download",
+        "ResembleAI/chatterbox",
+        ["ve.pt", "t3_mtl23ls_v3.safetensors", "s3gen.pt", "grapheme_mtl_merged_expanded_v1.json", "conds.pt", "Cangjie5_TC.json"],
+    )
+    assert ("load_safetensors", str(ckpt / "t3_mtl23ls_v3.safetensors"), "cpu", "pread") in calls
+    assert ("torch.load", "ve.pt", "dev:cpu", True) in calls
+    assert ("torch.load", "s3gen.pt", "dev:cpu", True) in calls
+    assert t3.args == ("mtl-cfg",) and t3.state == {"t3_weight": 1} and t3.eval_called and t3.device == "cpu"
+    assert s3gen.state == {"pt": "s3gen.pt"} and s3gen.eval_called and s3gen.device == "cpu"
+    assert ve.state == {"pt": "ve.pt"} and ve.eval_called and ve.device == "cpu"
+    assert tokenizer == ("tok", str(ckpt / "grapheme_mtl_merged_expanded_v1.json"))
+    assert conds.path == ckpt / "conds.pt" and conds.map_location == "dev:cpu" and conds.device == "cpu"
+
+
+def test_worker_main_passes_language_id_to_generate(monkeypatch, tmp_path):
+    import types
+
+    worker = _load_worker_module()
+    gen_calls = []
+
+    class FakeWav:
+        shape = (1, 4)
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            return self
+
+        def reshape(self, *args):
+            return self
+
+        def clamp(self, *args):
+            return self
+
+        def __mul__(self, other):
+            return self
+
+        def round(self):
+            return self
+
+        def to(self, dtype):
+            return self
+
+        def numpy(self):
+            return self
+
+        def tobytes(self):
+            return b"\x00\x00" * 4
+
+    class FakeModel:
+        sr = 24000
+
+        def generate(self, text, **kwargs):
+            gen_calls.append((text, kwargs))
+            return FakeWav()
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.int16 = "int16"
+    fake_torch.set_num_threads = lambda n: None
+    fake_torch.backends = types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: False))
+    fake_numpy = types.ModuleType("numpy")
+    fake_chatterbox = types.ModuleType("chatterbox")
+    fake_chatterbox.mtl_tts = types.ModuleType("chatterbox.mtl_tts")
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "numpy", fake_numpy)
+    monkeypatch.setitem(sys.modules, "chatterbox", fake_chatterbox)
+    monkeypatch.setitem(sys.modules, "chatterbox.mtl_tts", fake_chatterbox.mtl_tts)
+    monkeypatch.setattr(worker, "load_multilingual_v3", lambda device: FakeModel())
+
+    job_file = tmp_path / "job.json"
+    out_dir = tmp_path / "out"
+    job_file.write_text(
+        json.dumps(
+            {
+                "device": "cpu",
+                "out_dir": str(out_dir),
+                "temperature": 0.7,
+                "chunks": [
+                    {"text": "first", "exaggeration": 0.4, "cfg_weight": 0.5},
+                    {"text": "second", "exaggeration": 0.4, "cfg_weight": 0.5, "language_id": "fr"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", [str(BUNDLED_WORKER), str(job_file)])
+    assert worker.main() == 0
+    assert gen_calls == [
+        ("first", {"language_id": "en", "exaggeration": 0.4, "cfg_weight": 0.5, "temperature": 0.7}),
+        ("second", {"language_id": "fr", "exaggeration": 0.4, "cfg_weight": 0.5, "temperature": 0.7}),
+    ]
+
+    gen_calls.clear()
+    job_file.write_text(
+        json.dumps(
+            {
+                "device": "cpu",
+                "out_dir": str(out_dir),
+                "language_id": "vi",
+                "chunks": [{"text": "third"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert worker.main() == 0
+    assert gen_calls[0][1]["language_id"] == "vi"
