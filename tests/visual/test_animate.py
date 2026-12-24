@@ -547,3 +547,215 @@ def test_animation_no_caption_overlay_and_fallback_keeps_caption():
     fb_shot = next(s for s in board_fb["shots"] if s["technique"] == "X-LAY-01")
     assert any(o["technique"] == "X-ANN-02" for o in fb_shot["overlays"])
 
+
+def _make_portrait_with_head_markers(w: int = 384, h: int = 525) -> tuple[np.ndarray, list[tuple[float, float, float, float]]]:
+    """Build an Arnolfini-proportioned portrait with distinct bright head markers at y=0.11..0.34."""
+    img = np.full((h, w, 3), (38, 30, 24), dtype=np.uint8)
+    # Giovanni head: y=573..1333 / 5253 -> 0.109..0.254, left-center
+    g_box = (0.28, 573.0 / 5253.0, 0.44, 1333.0 / 5253.0)
+    # Costanza head: y=901..1799 / 5253 -> 0.172..0.342, right-center
+    c_box = (0.56, 901.0 / 5253.0, 0.72, 1799.0 / 5253.0)
+    for (x0, y0, x1, y1), col in ((g_box, (255, 220, 40)), (c_box, (40, 245, 220))):
+        cv2.rectangle(img, (int(x0 * w), int(y0 * h)), (int(x1 * w), int(y1 * h)), col, -1)
+    # Distinct dark lower interior
+    cv2.rectangle(img, (0, int(0.65 * h)), (w, h), (22, 18, 15), -1)
+    return img, [g_box, c_box]
+
+
+def test_head_safe_cover_resize_preserves_portrait_heads_and_fallbacks():
+    img, heads = _make_portrait_with_head_markers(384, 525)
+
+    # 1. Landscape 1.74:1 crop with explicit heads keeps BOTH Giovanni (yellow) and Costanza (cyan)
+    land = animate._head_safe_cover_resize(img, 348, 200, heads=heads)
+    assert land.shape == (200, 348, 3)
+    yellow_px = ((land[..., 0] > 200) & (land[..., 1] > 180) & (land[..., 2] < 100)).sum()
+    cyan_px = ((land[..., 0] < 100) & (land[..., 1] > 200) & (land[..., 2] > 180)).sum()
+    assert yellow_px > 1200, f"Giovanni head clipped in landscape crop (yellow_px={yellow_px})"
+    assert cyan_px > 1400, f"Costanza head clipped in landscape crop (cyan_px={cyan_px})"
+    # Verify headroom above top of Giovanni's head (top row must NOT be inside the yellow marker)
+    top_row_yellow = ((land[0, :, 0] > 200) & (land[0, :, 1] > 180) & (land[0, :, 2] < 100)).sum()
+    assert top_row_yellow == 0, "head pressed flush against top border with zero headroom"
+
+    # 2. Portrait 0.72:1 crop keeps practically the entire portrait and both heads cleanly
+    port = animate._head_safe_cover_resize(img, 180, 250, heads=heads)
+    assert port.shape == (250, 180, 3)
+    assert ((port[..., 0] > 200) & (port[..., 1] > 180) & (port[..., 2] < 100)).sum() > 800
+    assert ((port[..., 0] < 100) & (port[..., 1] > 200) & (port[..., 2] > 180)).sum() > 900
+
+    # 3. No heads annotated on portrait -> portrait_focus_y=0.18 still preserves upper-third head markers
+    land_no_heads = animate._head_safe_cover_resize(img, 348, 200, heads=None, portrait_focus_y=0.18)
+    assert ((land_no_heads[..., 0] > 200) & (land_no_heads[..., 1] > 180) & (land_no_heads[..., 2] < 100)).sum() > 1000
+    assert ((land_no_heads[..., 0] < 100) & (land_no_heads[..., 1] > 200) & (land_no_heads[..., 2] > 180)).sum() > 1200
+
+    # 4. Horizontal centering when target is narrower than source (landscape -> portrait)
+    wide = np.full((300, 900, 3), (30, 30, 30), dtype=np.uint8)
+    head_right = (0.78, 0.15, 0.90, 0.45)
+    cv2.rectangle(wide, (int(0.78 * 900), int(0.15 * 300)), (int(0.90 * 900), int(0.45 * 300)), (255, 60, 60), -1)
+    narrow = animate._head_safe_cover_resize(wide, 200, 300, heads=[head_right])
+    red_px = ((narrow[..., 0] > 200) & (narrow[..., 1] < 120) & (narrow[..., 2] < 120)).sum()
+    assert red_px > 5000, f"horizontal head-safe crop missed right-side head (red_px={red_px})"
+
+
+def test_archival_print_adaptive_portrait_and_landscape_layouts(tmp_path: Path):
+    spec = {
+        "id": "ap_adapt",
+        "style": "archival_print",
+        "title": "The Bruges Ledger",
+        "subtitle": "Bruges, 1434",
+        "lines": [
+            "Two figures stand inside a shadowed room lit by one window.",
+            "The broadsheet engraves the entire panel clearly.",
+        ],
+        "highlight": "shadowed room",
+    }
+
+    # Portrait hero (Arnolfini proportions 384x525, aspect 0.731 < 0.92)
+    port_img, heads = _make_portrait_with_head_markers(384, 525)
+    port_path = tmp_path / "arnolfini.png"
+    cv2.imwrite(str(port_path), cv2.cvtColor(port_img, cv2.COLOR_RGB2BGR))
+
+    p_sheet, _pa, _psweep, _pbox, p_meta = animate._build_archival_print_layout(
+        spec, main_image=port_path, main_heads=heads,
+    )
+    assert p_meta["is_portrait_hero"] is True
+    hx0, hy0, hx1, hy1 = p_meta["hero_box"]
+    # Column 2 stately portrait frame (width ~702, height ~972, aspect ~0.72)
+    assert 878 <= hx0 < hx1 <= 1602
+    assert 304 <= hy0 < hy1 <= 1298
+    assert 0.68 <= (hx1 - hx0) / (hy1 - hy0) <= 0.76
+    # Bright head markers must remain clearly lighter than the dark interior in the engraving
+    hero_roi = p_sheet[hy0:hy1, hx0:hx1].mean(axis=2)
+    g_y0, g_y1 = int(heads[0][1] * (hy1 - hy0)), int(heads[0][3] * (hy1 - hy0))
+    c_y0, c_y1 = int(heads[1][1] * (hy1 - hy0)), int(heads[1][3] * (hy1 - hy0))
+    g_x0, g_x1 = int(heads[0][0] * (hx1 - hx0)), int(heads[0][2] * (hx1 - hx0))
+    c_x0, c_x1 = int(heads[1][0] * (hx1 - hx0)), int(heads[1][2] * (hx1 - hx0))
+    dark_ref = float(hero_roi[int(0.70 * (hy1 - hy0)):int(0.85 * (hy1 - hy0)), 80:200].mean())
+    assert float(hero_roi[g_y0:g_y1, g_x0:g_x1].mean()) > dark_ref + 45.0
+    assert float(hero_roi[c_y0:c_y1, c_x0:c_x1].mean()) > dark_ref + 45.0
+    # Secondary vignette (single source) must frame the bright primary head medallion inside the inset
+    vx0, vy0, vx1, vy1 = p_meta["vig_box"]
+    vig_roi = p_sheet[vy0:vy1, vx0:vx1].mean(axis=2)
+    vh, vw = vig_roi.shape
+    vig_center = float(vig_roi[vh // 4:(3 * vh) // 4, vw // 3:(2 * vw) // 3].mean())
+    vig_corner = float(vig_roi[:vh // 5, :vw // 5].mean())
+    assert vig_center > 180.0, f"primary head medallion missing from inset center ({vig_center:.1f})"
+    assert vig_center - vig_corner > 55.0, f"inset lacks head-vs-surround contrast ({vig_center:.1f} vs {vig_corner:.1f})"
+
+    # Landscape hero (640x400, aspect 1.60 >= 0.92) keeps classic 2-column wide frame
+    land_path = _make_sample_image(tmp_path / "landscape.png", (120, 90, 68), seed=4)
+    l_sheet, _la, _lsweep, _lbox, l_meta = animate._build_archival_print_layout(
+        spec, main_image=land_path, main_heads=None,
+    )
+    assert l_meta["is_portrait_hero"] is False
+    lx0, ly0, lx1, ly1 = l_meta["hero_box"]
+    assert 878 <= lx0 < lx1 <= 2372
+    assert (lx1 - lx0) > 1400
+    assert 304 <= ly0 < ly1 <= 1170
+    assert l_sheet.shape == p_sheet.shape == (animate._AP_SHEET_H, animate._AP_SHEET_W, 3)
+
+    # Render full portrait MP4 to verify camera choreography runs cleanly
+    if shutil.which("ffmpeg") is not None:
+        out_mp4 = tmp_path / "ap_portrait.mp4"
+        animate.render_animation(
+            spec, 2.0, out_mp4,
+            project_dir=tmp_path, main_image=port_path, main_heads=heads, min_duration_s=2.0,
+        )
+        assert out_mp4.is_file() and out_mp4.stat().st_size > 10_000
+
+
+def test_woodcut_engraving_lifts_dark_oil_painting_detail():
+    # Simulated dark oil interior (Van Eyck / Rembrandt) with subtle face tones
+    dark_oil = np.full((520, 380, 3), (28, 22, 18), dtype=np.uint8)
+    cv2.ellipse(dark_oil, (190, 140), (48, 62), 0, 0, 360, (118, 92, 72), -1)
+    cv2.circle(dark_oil, (174, 130), 6, (35, 25, 20), -1)
+    cv2.circle(dark_oil, (206, 130), 6, (35, 25, 20), -1)
+    engr = animate._make_woodcut_engraving(dark_oil, 380, 520, line_period=4.0)
+    # Ink density: lower means clearer/brighter paper; face must be markedly clearer than dark robe/bg
+    face_ink = float(engr[110:170, 160:220].mean())
+    bg_ink = float(engr[320:420, 40:120].mean())
+    assert face_ink < 0.45, f"dark oil face got crushed into heavy ink ({face_ink:.3f})"
+    assert bg_ink - face_ink > 0.15, f"insufficient figure/ground contrast ({bg_ink:.3f} vs {face_ink:.3f})"
+
+
+def test_render_planned_animations_extracts_and_forwards_main_heads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required")
+    monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
+    media = tmp_path / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    port_img, _ = _make_portrait_with_head_markers(384, 525)
+    cv2.imwrite(str(media / "main.png"), cv2.cvtColor(port_img, cv2.COLOR_RGB2BGR))
+
+    visual, timing, picks = _base_docs()
+    visual["heads"] = ["GIOVANNI_HEAD", "BAD_REGION", "MISSING_HEAD"]
+    picks["assets"]["main"].update(
+        width=384,
+        height=525,
+        regions={
+            "GIOVANNI_HEAD": {"x": 140, "y": 95, "rx": 30, "ry": 38, "label": "Giovanni"},
+            "BAD_REGION": {"x": "oops", "y": 100, "rx": 50, "ry": 50},
+            "COSTANZA_HEAD": {"x": 240, "y": 135, "rx": 30, "ry": 45, "label": "Costanza"},
+        },
+    )
+    picks_doc.save(tmp_path, picks)
+    writer = picks_write.Writer(tmp_path, "agent:test", redo=True)
+
+    seen_heads = []
+
+    def spy_renderer(spec, dur, out_path, **kwargs):
+        seen_heads.append(kwargs.get("main_heads"))
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0xF3EBD9:s=320x180:r=30:d=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out_path),
+        ], check=True)
+        return out_path
+
+    job.render_planned_animations(tmp_path, visual, timing, "main", writer, renderer=spy_renderer)
+    assert len(seen_heads) == 1
+    assert len(seen_heads[0]) == 1
+    hx0, hy0, hx1, hy1 = seen_heads[0][0]
+    assert hx0 == pytest.approx(110 / 384, abs=1e-4)
+    assert hy0 == pytest.approx(57 / 525, abs=1e-4)
+    assert hx1 == pytest.approx(170 / 384, abs=1e-4)
+    assert hy1 == pytest.approx(133 / 525, abs=1e-4)
+
+    # Fallback: omit visual["heads"] and omit width/height on picks asset -> uses annotated_heads + PIL size
+    visual_fb = json.loads(json.dumps(visual))
+    visual_fb.pop("heads", None)
+    main_asset_fb = {"file": "media/main.png", "kind": "image", "regions": {
+        "MAN_HEAD": {"x": 140, "y": 95, "rx": 30, "ry": 38, "label": "head"},
+    }}
+    fb_heads = job._extract_main_heads(visual_fb, main_asset_fb, media / "main.png")
+    assert len(fb_heads) == 1
+    assert fb_heads[0][1] == pytest.approx(57 / 525, abs=1e-3)
+    assert fb_heads[0][3] == pytest.approx(133 / 525, abs=1e-3)
+
+
+def test_ink_to_oil_preserves_portrait_head_markers(tmp_path: Path):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required")
+    port_img, heads = _make_portrait_with_head_markers(384, 525)
+    port_path = tmp_path / "port_main.png"
+    cv2.imwrite(str(port_path), cv2.cvtColor(port_img, cv2.COLOR_RGB2BGR))
+
+    out_mp4 = tmp_path / "io_portrait.mp4"
+    animate.render_animation(
+        {"id": "io_p", "style": "ink_to_oil", "title": "Portrait Underdrawing"},
+        2.0, out_mp4,
+        project_dir=tmp_path, main_image=port_path, main_heads=heads, min_duration_s=2.0,
+    )
+    cap = cv2.VideoCapture(str(out_mp4))
+    try:
+        n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(n_frames * 0.85))
+        ok, frame_bgr = cap.read()
+        assert ok and frame_bgr is not None
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        yellow_px = ((rgb[..., 0] > 170) & (rgb[..., 1] > 150) & (rgb[..., 2] < 100)).sum()
+        cyan_px = ((rgb[..., 0] < 110) & (rgb[..., 1] > 160) & (rgb[..., 2] > 150)).sum()
+        assert yellow_px > 5000, f"ink_to_oil clipped Giovanni head (yellow_px={yellow_px})"
+        assert cyan_px > 6000, f"ink_to_oil clipped Costanza head (cyan_px={cyan_px})"
+    finally:
+        cap.release()
+

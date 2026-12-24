@@ -302,6 +302,77 @@ def animation_duration(visual: dict, timing: dict, anim_id: str) -> float:
     return total
 
 
+def _pixel_box_from_region(reg: object) -> tuple[float, float, float, float] | None:
+    """Convert a picks.json ellipse region {x, y, rx, ry} into a pixel bbox (x0, y0, x1, y1)."""
+    if not isinstance(reg, dict):
+        return None
+    x, y, rx, ry = reg.get('x'), reg.get('y'), reg.get('rx'), reg.get('ry')
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (x, y, rx, ry)):
+        return None
+    fx, fy, frx, fry = float(x), float(y), float(rx), float(ry)
+    if not all(math.isfinite(v) for v in (fx, fy, frx, fry)) or frx <= 0.0 or fry <= 0.0:
+        return None
+    return (fx - frx, fy - fry, fx + frx, fy + fry)
+
+
+def _extract_main_heads(visual: dict, main_asset: dict, main_image) -> list[tuple[float, float, float, float]]:
+    """Extract normalized [0..1] head boxes for the main painting from visual.json and picks.json."""
+    from PIL import Image
+    from bti.visual.views import annotated_heads
+
+    if not isinstance(main_asset, dict):
+        return []
+    w, h = main_asset.get('width'), main_asset.get('height')
+    valid_dims = (
+        not isinstance(w, bool) and isinstance(w, (int, float)) and math.isfinite(w) and w > 0
+        and not isinstance(h, bool) and isinstance(h, (int, float)) and math.isfinite(h) and h > 0
+    )
+    if not valid_dims:
+        if main_image is None:
+            return []
+        try:
+            with Image.open(main_image) as im:
+                w, h = im.size
+        except Exception:
+            return []
+        if not w or not h:
+            return []
+    img_w, img_h = float(w), float(h)
+
+    regions = main_asset.get('regions')
+    if not isinstance(regions, dict):
+        regions = {}
+
+    raw_boxes: list[tuple[float, float, float, float]] = []
+    vis_heads = visual.get('heads') if isinstance(visual, dict) else None
+    if isinstance(vis_heads, (list, tuple)) and vis_heads:
+        for name in vis_heads:
+            if isinstance(name, str) and name in regions:
+                box = _pixel_box_from_region(regions[name])
+                if box is not None:
+                    raw_boxes.append(box)
+    if not raw_boxes:
+        for box in annotated_heads(main_asset).values():
+            if isinstance(box, (tuple, list)) and len(box) == 4:
+                if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in box):
+                    continue
+                vals = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+                if all(math.isfinite(v) for v in vals) and vals[2] > vals[0] and vals[3] > vals[1]:
+                    raw_boxes.append(vals)
+
+    out: list[tuple[float, float, float, float]] = []
+    for x0, y0, x1, y1 in raw_boxes:
+        nx0 = max(0.0, min(1.0, x0 / img_w))
+        ny0 = max(0.0, min(1.0, y0 / img_h))
+        nx1 = max(0.0, min(1.0, x1 / img_w))
+        ny1 = max(0.0, min(1.0, y1 / img_h))
+        if nx1 > nx0 and ny1 > ny0:
+            norm = (nx0, ny0, nx1, ny1)
+            if norm not in out:
+                out.append(norm)
+    return out
+
+
 def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, writer, *, log=None, cancelled=None, use_real_models=None, renderer=None) -> dict:
     """Render every used animation explicitly planned in `visual['animations']` (Cách A).
 
@@ -345,6 +416,7 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
         main_asset = assets.get(main_key) or {}
         main_rel = main_asset.get('file')
         main_image = (pdir / main_rel) if main_rel and (pdir / main_rel).is_file() else None
+        main_heads = _extract_main_heads(out, main_asset, main_image)
 
         pool_images: list[Path] = []
         seen_paths: set[str] = set()
@@ -391,6 +463,7 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
                     project_dir=pdir,
                     main_image=main_image,
                     pool_images=pool_images,
+                    main_heads=main_heads,
                     use_real_models=bool(use_real_models),
                 )
                 sig_payload = json.dumps({'id': aid, 'style': anim.get('style'), 'title': anim.get('title'), 'dur': round(duration_s, 1)}, sort_keys=True)

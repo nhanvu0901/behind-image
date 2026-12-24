@@ -20,7 +20,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Sequence
 
 import cv2
 import numpy as np
@@ -652,39 +652,188 @@ def _build_laid_paper_sheet(w: int, h: int) -> tuple[np.ndarray, np.ndarray, np.
     return np.clip(paper_rgb, 0.0, 1.0), fold_shade, alpha_mask
 
 
+def _normalize_head_boxes(
+    heads: Sequence[tuple[float, float, float, float]] | None,
+) -> list[tuple[float, float, float, float]]:
+    if not heads:
+        return []
+    out: list[tuple[float, float, float, float]] = []
+    for h in heads:
+        if not isinstance(h, (tuple, list)) or len(h) != 4:
+            continue
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in h):
+            continue
+        x0, y0, x1, y1 = float(h[0]), float(h[1]), float(h[2]), float(h[3])
+        if not all(math.isfinite(v) for v in (x0, y0, x1, y1)):
+            continue
+        x0 = max(0.0, min(1.0, x0))
+        y0 = max(0.0, min(1.0, y0))
+        x1 = max(0.0, min(1.0, x1))
+        y1 = max(0.0, min(1.0, y1))
+        if x1 > x0 and y1 > y0:
+            out.append((x0, y0, x1, y1))
+    return out
+
+
+def _head_safe_cover_resize(
+    rgb: np.ndarray,
+    tw: int,
+    th: int,
+    *,
+    heads: Sequence[tuple[float, float, float, float]] | None = None,
+    focus_x: float = 0.5,
+    default_focus_y: float = 0.42,
+    portrait_focus_y: float = 0.18,
+) -> np.ndarray:
+    """Cover-resize RGB image to (tw, th) while keeping annotated heads inside frame with headroom."""
+    sh, sw = rgb.shape[:2]
+    if sh < 1 or sw < 1 or tw < 1 or th < 1:
+        return np.full((max(1, th), max(1, tw), 3), PAPER, dtype=np.uint8)
+    scale = max(tw / sw, th / sh)
+    nw, nh = max(tw, int(round(sw * scale))), max(th, int(round(sh * scale)))
+    resized = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC)
+
+    valid_heads = _normalize_head_boxes(heads)
+    if valid_heads:
+        top_y = min(h[1] for h in valid_heads)
+        bot_y = max(h[3] for h in valid_heads)
+        pad = max(0.05, 0.25 * max(0.05, bot_y - top_y))
+        want_top_px = int(round(max(0.0, top_y - pad) * nh))
+        head_top_px = int(round(top_y * nh))
+        head_bot_px = int(round(bot_y * nh))
+        if head_bot_px - head_top_px <= th:
+            # Prefer slight headroom above top_y while keeping every head inside [y0, y0 + th]
+            y0 = max(want_top_px, head_bot_px - th)
+            y0 = min(y0, head_top_px)
+        else:
+            y0 = want_top_px
+        y0 = max(0, min(nh - th, y0))
+
+        if nw > tw:
+            min_x = min(h[0] for h in valid_heads)
+            max_x = max(h[2] for h in valid_heads)
+            cx_px = 0.5 * (min_x + max_x) * nw
+            x0 = int(round(cx_px - tw * 0.5))
+            x0 = max(0, min(nw - tw, x0))
+        else:
+            x0 = 0
+    else:
+        is_taller = (sh / sw) > (th / tw) * 1.15
+        fy = portrait_focus_y if is_taller else default_focus_y
+        x0 = int(round((nw - tw) * max(0.0, min(1.0, focus_x))))
+        y0 = int(round((nh - th) * max(0.0, min(1.0, fy))))
+        x0 = max(0, min(nw - tw, x0))
+        y0 = max(0, min(nh - th, y0))
+
+    return resized[y0:y0 + th, x0:x0 + tw]
+
+
+def _detail_crop_for_head(
+    head: tuple[float, float, float, float],
+    src_w: int,
+    src_h: int,
+    target_w: int,
+    target_h: int,
+    *,
+    pad: float = 0.35,
+) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float]]:
+    """Compute a normalized crop rect matching target aspect around a primary head, plus remapped head bbox."""
+    hx0, hy0, hx1, hy1 = head
+    hcx = 0.5 * (hx0 + hx1) * src_w
+    hcy = 0.5 * (hy0 + hy1) * src_h
+    hw_px = max(1.0, (hx1 - hx0) * src_w)
+    hh_px = max(1.0, (hy1 - hy0) * src_h)
+    want_w = max(hw_px * (1.0 + 2.0 * pad), src_w * 0.22)
+    want_h = max(hh_px * (1.0 + 2.0 * pad), src_h * 0.16)
+    target_aspect = max(0.1, target_w / max(1.0, target_h))
+    if want_w / want_h < target_aspect:
+        box_h = want_h
+        box_w = box_h * target_aspect
+    else:
+        box_w = want_w
+        box_h = box_w / target_aspect
+    if box_w > src_w:
+        scale = src_w / box_w
+        box_w *= scale
+        box_h *= scale
+    if box_h > src_h:
+        scale = src_h / box_h
+        box_w *= scale
+        box_h *= scale
+    x0 = max(0.0, min(src_w - box_w, hcx - box_w * 0.5))
+    y0 = max(0.0, min(src_h - box_h, hcy - box_h * 0.5))
+    x1 = min(float(src_w), x0 + box_w)
+    y1 = min(float(src_h), y0 + box_h)
+    crop_norm = (x0 / src_w, y0 / src_h, x1 / src_w, y1 / src_h)
+    cw = max(1.0, x1 - x0)
+    ch = max(1.0, y1 - y0)
+    remapped = (
+        max(0.0, min(1.0, (hx0 * src_w - x0) / cw)),
+        max(0.0, min(1.0, (hy0 * src_h - y0) / ch)),
+        max(0.0, min(1.0, (hx1 * src_w - x0) / cw)),
+        max(0.0, min(1.0, (hy1 * src_h - y0) / ch)),
+    )
+    return crop_norm, remapped
+
+
 def _make_woodcut_engraving(
     src_rgb: np.ndarray,
     out_w: int,
     out_h: int,
     *,
     crop_norm: tuple[float, float, float, float] | None = None,
+    heads: Sequence[tuple[float, float, float, float]] | None = None,
+    default_focus_y: float = 0.42,
+    portrait_focus_y: float = 0.18,
     line_period: float = 4.3,
     is_inset: bool = False,
 ) -> np.ndarray:
-    """Convert any artwork RGB image into a 19th-century woodcut / copperplate engraving ink-density map [0..1]."""
+    """Convert any artwork RGB image into a crisp, legible 19th-century sepia woodcut engraving map [0..1]."""
     sh, sw = src_rgb.shape[:2]
+    adj_heads = _normalize_head_boxes(heads)
     if crop_norm is not None:
-        x0 = max(0, min(sw - 1, int(crop_norm[0] * sw)))
-        y0 = max(0, min(sh - 1, int(crop_norm[1] * sh)))
-        x1 = max(x0 + 1, min(sw, int(crop_norm[2] * sw)))
-        y1 = max(y0 + 1, min(sh, int(crop_norm[3] * sh)))
+        x0 = max(0, min(sw - 1, int(round(crop_norm[0] * sw))))
+        y0 = max(0, min(sh - 1, int(round(crop_norm[1] * sh))))
+        x1 = max(x0 + 1, min(sw, int(round(crop_norm[2] * sw))))
+        y1 = max(y0 + 1, min(sh, int(round(crop_norm[3] * sh))))
         crop = src_rgb[y0:y1, x0:x1]
+        if adj_heads:
+            cw_f = float(max(1, x1 - x0))
+            ch_f = float(max(1, y1 - y0))
+            remapped: list[tuple[float, float, float, float]] = []
+            for hx0, hy0, hx1, hy1 in adj_heads:
+                rx0 = max(0.0, min(1.0, (hx0 * sw - x0) / cw_f))
+                ry0 = max(0.0, min(1.0, (hy0 * sh - y0) / ch_f))
+                rx1 = max(0.0, min(1.0, (hx1 * sw - x0) / cw_f))
+                ry1 = max(0.0, min(1.0, (hy1 * sh - y0) / ch_f))
+                if rx1 > rx0 and ry1 > ry0:
+                    remapped.append((rx0, ry0, rx1, ry1))
+            adj_heads = remapped
     else:
         crop = src_rgb
-    resized = _cover_resize(crop, out_w, out_h, focus_x=0.5, focus_y=0.45).astype(np.float32) / 255.0
+
+    resized = _head_safe_cover_resize(
+        crop, out_w, out_h,
+        heads=adj_heads if adj_heads else None,
+        focus_x=0.5,
+        default_focus_y=default_focus_y,
+        portrait_focus_y=portrait_focus_y,
+    ).astype(np.float32) / 255.0
 
     r, g, b = resized[..., 0], resized[..., 1], resized[..., 2]
-    lum = 0.34 * r + 0.54 * g + 0.12 * b
+    lum = np.clip(0.34 * r + 0.54 * g + 0.12 * b, 0.0, 1.0)
 
+    # Lift deep oil-painting shadows gently (e.g. Van Eyck / Rembrandt) before local contrast
+    lum = np.power(lum, 0.80)
     lum_u8 = np.clip(lum * 255.0, 0, 255).astype(np.uint8)
-    clahe = cv2.createCLAHE(clipLimit=2.8 if not is_inset else 3.2, tileGridSize=(8, 8))
+    clahe = cv2.createCLAHE(clipLimit=2.0 if not is_inset else 2.2, tileGridSize=(8, 8))
     lum_eq = clahe.apply(lum_u8).astype(np.float32) / 255.0
-    lum = 0.45 * lum + 0.55 * lum_eq
+    lum = 0.62 * lum + 0.38 * lum_eq
 
-    blur_s = cv2.GaussianBlur(lum, (0, 0), sigmaX=1.35)
-    lum = np.clip(lum + (lum - blur_s) * 0.92, 0.0, 1.0)
-    lum = 0.15 + 0.85 * (lum ** 0.82)
-    lum = np.clip((lum - 0.14) / 0.82, 0.0, 1.0)
+    # Mild unsharp mask so eyes, facial features, hands, and interior details stay crisp
+    blur_s = cv2.GaussianBlur(lum, (0, 0), sigmaX=1.15)
+    lum = np.clip(lum + (lum - blur_s) * 0.72, 0.0, 1.0)
+    lum = np.clip(0.03 + 0.97 * np.power(lum, 0.88), 0.0, 1.0)
     dark = 1.0 - lum
 
     wobble = _fbm_noise(out_h, out_w, [(110, 1.0), (42, 0.4)], seed=77 if not is_inset else 88)
@@ -692,31 +841,32 @@ def _make_woodcut_engraving(
 
     phase_h = (y_grid + (wobble - 0.5) * 2.2 + np.sin(x_grid * 0.011) * 0.85) * (2.0 * math.pi / line_period)
     wave_h = 0.5 + 0.5 * np.sin(phase_h)
-    engr_h = np.clip((np.clip(dark * 1.18 - 0.05, 0.0, 1.0) - wave_h + 0.09) / 0.18, 0.0, 1.0)
+    engr_h = np.clip((np.clip((dark - 0.22) * 1.38, 0.0, 1.0) - wave_h + 0.09) / 0.18, 0.0, 1.0)
 
+    # Reserve diagonal cross-hatching for firmer shadows and deep folds so skin/face midtones stay clear
     u_d1 = x_grid * math.cos(math.radians(39)) + y_grid * math.sin(math.radians(39))
     wave_d1 = 0.5 + 0.5 * np.sin((u_d1 + (wobble - 0.5) * 1.8) * (2.0 * math.pi / (line_period * 1.12)))
-    engr_d1 = np.clip((np.clip((dark - 0.40) * 1.65, 0.0, 1.0) - wave_d1 + 0.08) / 0.16, 0.0, 1.0)
+    engr_d1 = np.clip((np.clip((dark - 0.56) * 2.0, 0.0, 1.0) - wave_d1 + 0.09) / 0.18, 0.0, 1.0)
 
     u_d2 = x_grid * math.cos(math.radians(-37)) + y_grid * math.sin(math.radians(-37))
     wave_d2 = 0.5 + 0.5 * np.sin((u_d2 + (wobble - 0.5) * 1.5) * (2.0 * math.pi / (line_period * 1.25)))
-    engr_d2 = np.clip((np.clip((dark - 0.66) * 2.05, 0.0, 1.0) - wave_d2 + 0.08) / 0.16, 0.0, 1.0)
+    engr_d2 = np.clip((np.clip((dark - 0.76) * 2.6, 0.0, 1.0) - wave_d2 + 0.09) / 0.18, 0.0, 1.0)
 
-    hatching = np.maximum(engr_h, np.maximum(engr_d1 * 0.88, engr_d2 * 0.82))
-    base_tone = np.clip((dark - 0.10) * 0.56, 0.0, 0.52)
+    hatching = np.maximum(engr_h, np.maximum(engr_d1 * 0.86, engr_d2 * 0.80))
+    base_tone = np.clip((dark - 0.36) * 0.78, 0.0, 0.48)
 
     g_smooth = cv2.GaussianBlur(dark, (0, 0), 0.7)
     gx = cv2.Sobel(g_smooth, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(g_smooth, cv2.CV_32F, 0, 1, ksize=3)
-    edge_ink = np.clip((np.sqrt(gx * gx + gy * gy) - 0.08) * 1.45, 0.0, 0.85)
+    edge_ink = np.clip((np.sqrt(gx * gx + gy * gy) - 0.07) * 1.55, 0.0, 0.88)
 
-    ink = np.clip(0.68 * hatching + 0.34 * base_tone + 0.30 * edge_ink, 0.0, 0.94)
-    bright_cut = np.clip((lum - 0.78) / 0.20, 0.0, 1.0)
-    ink *= (1.0 - 0.62 * bright_cut)
+    ink = np.clip(0.58 * hatching + 0.38 * base_tone + 0.32 * edge_ink, 0.0, 0.90)
+    bright_cut = np.clip((lum - 0.72) / 0.22, 0.0, 1.0)
+    ink *= (1.0 - 0.72 * bright_cut)
 
     rng = np.random.default_rng(505 if not is_inset else 606)
     speck = cv2.GaussianBlur(rng.standard_normal((out_h, out_w)).astype(np.float32), (0, 0), 0.55)
-    return np.clip(ink * (0.95 + speck * 0.045), 0.0, 0.93).astype(np.float32)
+    return np.clip(ink * (0.95 + speck * 0.045), 0.0, 0.90).astype(np.float32)
 
 
 def _make_decorative_cartouche_ink(out_w: int, out_h: int) -> np.ndarray:
@@ -970,14 +1120,52 @@ def _wrap_lead_with_dropcap(
     return lines
 
 
-def _build_archival_print_assets(
+def _resolve_archival_sources(
+    main_image: Path | None,
+    pool_images: list[Path] | None,
+) -> list[tuple[np.ndarray, bool]]:
+    """Load up to 2 archival print source images, tracking whether each is `main_image`."""
+    loaded_sources: list[tuple[np.ndarray, bool]] = []
+    main_resolved: str | None = None
+    if main_image is not None:
+        try:
+            main_resolved = str(Path(main_image).resolve())
+        except OSError:
+            main_resolved = str(main_image)
+    for p in list(pool_images or []):
+        rgb = _load_rgb(p)
+        if rgb is not None:
+            try:
+                is_m = main_resolved is not None and str(Path(p).resolve()) == main_resolved
+            except OSError:
+                is_m = False
+            loaded_sources.append((rgb, is_m))
+            if len(loaded_sources) >= 2:
+                break
+    if main_image is not None and len(loaded_sources) < 2:
+        mrgb = _load_rgb(main_image)
+        if mrgb is not None and not any(is_m for _, is_m in loaded_sources):
+            loaded_sources.append((mrgb, True))
+    return loaded_sources
+
+
+def _build_archival_print_layout(
     spec: dict,
     *,
     main_image: Path | None = None,
     pool_images: list[Path] | None = None,
-) -> tuple[np.ndarray, np.ndarray, list[tuple[tuple[int, int, int, int], float, float, float]], tuple[int, int, int, int] | None]:
-    """Build the 2480x1760 authentic 19th-century illustrated broadsheet WITHOUT ever reading `spec['scene']`."""
+    main_heads: Sequence[tuple[float, float, float, float]] | None = None,
+) -> tuple[np.ndarray, np.ndarray, list[tuple[tuple[int, int, int, int], float, float, float]], tuple[int, int, int, int] | None, dict]:
+    """Build the 2480x1760 adaptive 19th-century illustrated broadsheet WITHOUT ever reading `spec['scene']`."""
     paper_rgb, fold_shade, alpha_mask = _build_laid_paper_sheet(_AP_SHEET_W, _AP_SHEET_H)
+    loaded_sources = _resolve_archival_sources(main_image, pool_images)
+    norm_main_heads = _normalize_head_boxes(main_heads)
+
+    is_portrait_hero = False
+    if loaded_sources:
+        sh0, sw0 = loaded_sources[0][0].shape[:2]
+        if sh0 > 0 and sw0 > 0 and (sw0 / sh0) < 0.92:
+            is_portrait_hero = True
 
     ink_img = Image.new("RGBA", (_AP_SHEET_W, _AP_SHEET_H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ink_img)
@@ -1055,7 +1243,7 @@ def _build_archival_print_assets(
     draw.line([(M_L, 282), (_AP_SHEET_W - M_R, 282)], fill=ink_rule_strong, width=2)
 
     draw.line([(RULE1_X, 302), (RULE1_X, 1656)], fill=ink_rule_col, width=2)
-    draw.line([(RULE2_X, 1244), (RULE2_X, 1656)], fill=ink_rule_col, width=2)
+    draw.line([(RULE2_X, 302 if is_portrait_hero else 1244), (RULE2_X, 1656)], fill=ink_rule_col, width=2)
 
     # 2. Left Column — Featured Lead Story (Drop-Cap + crisp wrapped spec["lines"])
     c1_pad = 14
@@ -1222,67 +1410,158 @@ def _build_archival_print_assets(
         f_sec_body, 25, ink_sec, first_indent=18, max_y=1648,
     )
 
-    # 4. Cols 2 + 3 Hero Woodcut Engraving Frame
-    hero_box_x0 = COL2_X
-    hero_box_x1 = COL3_X + COL_W
-    hero_box_y0 = 304
-    hero_box_y1 = 1170
-    draw.rectangle([hero_box_x0, hero_box_y0, hero_box_x1, hero_box_y1], outline=ink_rule_strong, width=3)
-    draw.rectangle([hero_box_x0 + 8, hero_box_y0 + 8, hero_box_x1 - 8, hero_box_y1 - 8], outline=ink_dark, width=1)
-    _draw_ornament_rule_ap(draw, (hero_box_x0 + hero_box_x1) / 2.0, 1198, 280, ink_rule_soft, thickness=1)
-    draw.line([(COL2_X, 1228), (COL3_X + COL_W, 1228)], fill=ink_rule_strong, width=2)
-
-    # 5. Col 2 — Lower: Ruled Pull-Quote (when highlight exists — ZERO AI "KEY EXCERPT" stamp!) + neutral filler
     c2_x = COL2_X + 12
     c2_w = COL_W - 24
     c2_cx = COL2_X + COL_W / 2.0
-    box_rect: tuple[int, int, int, int] | None = None
-
-    y_c2 = 1252
-    if highlight_phrase:
-        pq_lines = _wrap_lead_with_dropcap(f"\u201c{highlight_phrase}\u201d", f_pull, c2_w - 56, c2_w - 56, drop_lines=0)[:3]
-        pq_y0 = y_c2
-        draw.line([(c2_x + 14, pq_y0), (c2_x + c2_w - 14, pq_y0)], fill=ink_rule_strong, width=2)
-        draw.line([(c2_x + 14, pq_y0 + 5), (c2_x + c2_w - 14, pq_y0 + 5)], fill=ink_rule_soft, width=1)
-        pq_cy = pq_y0 + 20
-        for pl in pq_lines:
-            _draw_tracked_text_ap(draw, (c2_cx, pq_cy), pl, f_pull, ink_dark, tracking=0.2, align="center")
-            pq_cy += 38
-        pq_y1 = pq_cy + 14
-        draw.line([(c2_x + 14, pq_y1), (c2_x + c2_w - 14, pq_y1)], fill=ink_rule_strong, width=2)
-        box_rect = (int(c2_x + 8), int(pq_y0 - 4), int(c2_x + c2_w - 8), int(pq_y1 + 4))
-        y_c2 = pq_y1 + 22
-
-    _draw_tracked_text_ap(draw, (c2_cx, y_c2), "LITERARY & ARTS NOTICES", f_sec_head, ink_sec, tracking=1.9, align="center")
-    y_c2 += 34
-    y_c2 = _draw_justified_paragraph_ap(
-        draw, c2_x, y_c2, c2_w,
-        "Booksellers announce several new octavo volumes on natural history, architecture, and ancient topography, together with engraved folio maps prepared from recent coastal and inland surveys.",
-        f_sec_body, 26, ink_sec, first_indent=24, max_y=1652,
-    )
-    _draw_justified_paragraph_ap(
-        draw, c2_x, y_c2 + 12, c2_w,
-        "Lectures on perspective, drafting, and printmaking continue each Tuesday and Friday at the public hall. Catalogues and subscription lists remain open at the clerk's desk until the end of the month.",
-        f_sec_body, 26, ink_sec, first_indent=24, max_y=1652,
-    )
-
-    # 6. Col 3 — Lower: Secondary Engraved Vignette + Neutral Broadsheet Filler
     c3_x = COL3_X + 12
     c3_w = COL_W - 24
     c3_cx = COL3_X + COL_W / 2.0
+    box_rect: tuple[int, int, int, int] | None = None
 
-    _draw_tracked_text_ap(draw, (c3_cx, 1252), "FOREIGN CORRESPONDENCE", f_sec_head, ink_sec, tracking=1.9, align="center")
-    y_c3 = 1288
+    if is_portrait_hero:
+        # 4A. Portrait Broadsheet Plate in Column 2 (aspect ~0.722:1 matches classic portrait paintings)
+        hero_box_x0 = COL2_X
+        hero_box_x1 = COL2_X + COL_W
+        hero_box_y0 = 304
+        hero_box_y1 = 1298
+        draw.rectangle([hero_box_x0, hero_box_y0, hero_box_x1, hero_box_y1], outline=ink_rule_strong, width=3)
+        draw.rectangle([hero_box_x0 + 8, hero_box_y0 + 8, hero_box_x1 - 8, hero_box_y1 - 8], outline=ink_dark, width=1)
 
-    vig_x0, vig_y0 = c3_x, y_c3 + 4
-    vig_w, vig_h = 336, 206
+        cap_text = subtitle if subtitle else title
+        if len(cap_text) > 58:
+            cap_text = cap_text[:55].rsplit(" ", 1)[0].rstrip(" ,;:-—–") + "…"
+        _draw_tracked_text_ap(draw, (c2_cx, 1312), cap_text, _font("ital", 22), ink_cap, tracking=0.5, align="center")
+        _draw_ornament_rule_ap(draw, c2_cx, 1350, 150, ink_rule_soft, thickness=1)
+
+        y_c2 = 1368
+        if highlight_phrase:
+            pq_lines = _wrap_lead_with_dropcap(f"\u201c{highlight_phrase}\u201d", _font("ital", 26), c2_w - 48, c2_w - 48, drop_lines=0)[:2]
+            pq_y0 = y_c2
+            draw.line([(c2_x + 14, pq_y0), (c2_x + c2_w - 14, pq_y0)], fill=ink_rule_strong, width=2)
+            draw.line([(c2_x + 14, pq_y0 + 5), (c2_x + c2_w - 14, pq_y0 + 5)], fill=ink_rule_soft, width=1)
+            pq_cy = pq_y0 + 16
+            f_pq_s = _font("ital", 26)
+            for pl in pq_lines:
+                _draw_tracked_text_ap(draw, (c2_cx, pq_cy), pl, f_pq_s, ink_dark, tracking=0.2, align="center")
+                pq_cy += 34
+            pq_y1 = pq_cy + 10
+            draw.line([(c2_x + 14, pq_y1), (c2_x + c2_w - 14, pq_y1)], fill=ink_rule_strong, width=2)
+            box_rect = (int(c2_x + 8), int(pq_y0 - 4), int(c2_x + c2_w - 8), int(pq_y1 + 4))
+            y_c2 = pq_y1 + 18
+
+        _draw_justified_paragraph_ap(
+            draw, c2_x, y_c2, c2_w,
+            "From the folio record deposited with the public gallery. Enquiries concerning copies, framing, and descriptive catalogues may be addressed to the keeper during morning hours at the north reading room, where bound registers remain open to subscribers.",
+            f_sec_body, 25, ink_sec, first_indent=22, max_y=1648,
+        )
+
+        # 5A. Column 3 Upper — Clean Historical Editorial Copy (y=304..1260)
+        _draw_ornament_rule_ap(draw, c3_cx, 326, 175, ink_rule_soft, thickness=2)
+        y_e = 350
+        _draw_tracked_text_ap(draw, (c3_cx, y_e), "CHRONICLE & NOTES", f_sec_head, ink_sec, tracking=2.2, align="center")
+        y_e += 34
+        _draw_tracked_text_ap(draw, (c3_cx, y_e), "General Correspondence", f_sec_ita, ink_sec, tracking=0.6, align="center")
+        y_e += 32
+        draw.line([(c3_x + 16, y_e), (c3_x + c3_w - 16, y_e)], fill=ink_rule_soft, width=1)
+        y_e += 18
+
+        y_e = _draw_justified_paragraph_ap(
+            draw, c3_x, y_e, c3_w,
+            "Correspondence received from the provincial capitals confirms that public assemblies, guild registers, and mercantile exchanges continue upon their customary footing. Packet-boats departing at the turn of the tide carry both private letters and official dispatches for the coastal offices.",
+            f_sec_body, 28, ink_sec, first_indent=24, max_y=760,
+        )
+        y_e = _draw_justified_paragraph_ap(
+            draw, c3_x, y_e + 16, c3_w,
+            "In the workshops along the canal, engravers and printers remain steadily occupied with octavo editions, town plans, and architectural elevations commissioned for the autumn lists. Suppliers report fair stocks of linen rag paper and tempered lampblack.",
+            f_sec_body, 28, ink_sec, first_indent=24, max_y=820,
+        )
+        y_e += 22
+        draw.line([(c3_x + 48, y_e), (c3_x + c3_w - 48, y_e)], fill=ink_rule_soft, width=1)
+        y_e += 18
+        _draw_tracked_text_ap(draw, (c3_cx, y_e), "LITERARY & ARTS NOTICES", f_sec_head, ink_sec, tracking=1.9, align="center")
+        y_e += 38
+        y_e = _draw_justified_paragraph_ap(
+            draw, c3_x, y_e, c3_w,
+            "Booksellers announce several new octavo volumes on natural history, architecture, and ancient topography, together with engraved folio maps prepared from recent coastal and inland surveys.",
+            f_sec_body, 28, ink_sec, first_indent=24, max_y=1080,
+        )
+        y_e = _draw_justified_paragraph_ap(
+            draw, c3_x, y_e + 16, c3_w,
+            "Lectures on perspective, drafting, and printmaking continue each Tuesday and Friday at the public hall. Catalogues and subscription lists remain open at the clerk's desk until the close of the month.",
+            f_sec_body, 28, ink_sec, first_indent=24, max_y=1220,
+        )
+        y_e += 22
+        draw.line([(c3_x + 48, y_e), (c3_x + c3_w - 48, y_e)], fill=ink_rule_soft, width=1)
+        y_e += 18
+        _draw_tracked_text_ap(draw, (c3_cx, y_e), "GALLERY & STUDIO NOTES", f_sec_head, ink_sec, tracking=1.9, align="center")
+        y_e += 38
+        y_e = _draw_justified_paragraph_ap(
+            draw, c3_x, y_e, c3_w,
+            "Cabinet-makers, gilders, and panel joiners in the older quarter report brisk seasonal trade in seasoned oak boards prepared for archival mounting and framed cabinet works. Fine varnish gums and prepared grounds are entered weekly at the quay.",
+            f_sec_body, 28, ink_sec, first_indent=24, max_y=1225,
+        )
+        y_e = _draw_justified_paragraph_ap(
+            draw, c3_x, y_e + 16, c3_w,
+            "Collectors and keepers wishing to deposit descriptive inventories or inspect earlier engraved folios may apply to the secretary each Wednesday morning between nine and twelve. Bound sale catalogues and ledger extracts remain open for reference throughout the season.",
+            f_sec_body, 28, ink_sec, first_indent=24, max_y=1228,
+        )
+        draw.line([(c3_x, 1242), (c3_x + c3_w, 1242)], fill=ink_rule_strong, width=2)
+        draw.line([(c3_x, 1247), (c3_x + c3_w, 1247)], fill=ink_rule_soft, width=1)
+        _draw_tracked_text_ap(draw, (c3_cx, 1256), "FOREIGN CORRESPONDENCE", f_sec_head, ink_sec, tracking=1.9, align="center")
+        vig_x0, vig_y0 = c3_x, 1292
+        vig_w, vig_h = 336, 206
+    else:
+        # 4B. Cols 2 + 3 Landscape / Near-Square Hero Woodcut Engraving Frame
+        hero_box_x0 = COL2_X
+        hero_box_x1 = COL3_X + COL_W
+        hero_box_y0 = 304
+        hero_box_y1 = 1170
+        draw.rectangle([hero_box_x0, hero_box_y0, hero_box_x1, hero_box_y1], outline=ink_rule_strong, width=3)
+        draw.rectangle([hero_box_x0 + 8, hero_box_y0 + 8, hero_box_x1 - 8, hero_box_y1 - 8], outline=ink_dark, width=1)
+        _draw_ornament_rule_ap(draw, (hero_box_x0 + hero_box_x1) / 2.0, 1198, 280, ink_rule_soft, thickness=1)
+        draw.line([(COL2_X, 1228), (COL3_X + COL_W, 1228)], fill=ink_rule_strong, width=2)
+
+        # 5B. Col 2 — Lower: Ruled Pull-Quote + neutral filler
+        y_c2 = 1252
+        if highlight_phrase:
+            pq_lines = _wrap_lead_with_dropcap(f"\u201c{highlight_phrase}\u201d", f_pull, c2_w - 56, c2_w - 56, drop_lines=0)[:3]
+            pq_y0 = y_c2
+            draw.line([(c2_x + 14, pq_y0), (c2_x + c2_w - 14, pq_y0)], fill=ink_rule_strong, width=2)
+            draw.line([(c2_x + 14, pq_y0 + 5), (c2_x + c2_w - 14, pq_y0 + 5)], fill=ink_rule_soft, width=1)
+            pq_cy = pq_y0 + 20
+            for pl in pq_lines:
+                _draw_tracked_text_ap(draw, (c2_cx, pq_cy), pl, f_pull, ink_dark, tracking=0.2, align="center")
+                pq_cy += 38
+            pq_y1 = pq_cy + 14
+            draw.line([(c2_x + 14, pq_y1), (c2_x + c2_w - 14, pq_y1)], fill=ink_rule_strong, width=2)
+            box_rect = (int(c2_x + 8), int(pq_y0 - 4), int(c2_x + c2_w - 8), int(pq_y1 + 4))
+            y_c2 = pq_y1 + 22
+
+        _draw_tracked_text_ap(draw, (c2_cx, y_c2), "LITERARY & ARTS NOTICES", f_sec_head, ink_sec, tracking=1.9, align="center")
+        y_c2 += 34
+        y_c2 = _draw_justified_paragraph_ap(
+            draw, c2_x, y_c2, c2_w,
+            "Booksellers announce several new octavo volumes on natural history, architecture, and ancient topography, together with engraved folio maps prepared from recent coastal and inland surveys.",
+            f_sec_body, 26, ink_sec, first_indent=24, max_y=1652,
+        )
+        _draw_justified_paragraph_ap(
+            draw, c2_x, y_c2 + 12, c2_w,
+            "Lectures on perspective, drafting, and printmaking continue each Tuesday and Friday at the public hall. Catalogues and subscription lists remain open at the clerk's desk until the end of the month.",
+            f_sec_body, 26, ink_sec, first_indent=24, max_y=1652,
+        )
+
+        # 6B. Col 3 — Lower: Secondary Engraved Vignette + Neutral Broadsheet Filler
+        _draw_tracked_text_ap(draw, (c3_cx, 1252), "FOREIGN CORRESPONDENCE", f_sec_head, ink_sec, tracking=1.9, align="center")
+        vig_x0, vig_y0 = c3_x, 1292
+        vig_w, vig_h = 336, 206
+
     draw.rectangle([vig_x0, vig_y0, vig_x0 + vig_w, vig_y0 + vig_h], outline=ink_rule_strong, width=2)
     draw.rectangle([vig_x0 + 5, vig_y0 + 5, vig_x0 + vig_w - 5, vig_y0 + vig_h - 5], outline=ink_dark, width=1)
 
     side_x = vig_x0 + vig_w + 22
     side_w = c3_w - vig_w - 22
     _draw_justified_paragraph_ap(
-        draw, side_x, y_c3, side_w,
+        draw, side_x, vig_y0 - 4, side_w,
         "Packet letters received from the southern ports note tranquil seas and regular arrival of the courier brigs. Warehouses report steady consignments of linens, spice, and timber.",
         f_sec_body, 26, ink_sec, first_indent=18, max_y=vig_y0 + vig_h + 18,
     )
@@ -1301,36 +1580,58 @@ def _build_archival_print_assets(
     ink_a *= (0.90 + _fbm_noise(_AP_SHEET_H, _AP_SHEET_W, [(90, 0.6), (26, 0.4)], seed=909) * 0.12)
     sheet = paper_rgb * (1.0 - ink_a[:, :, None] * (1.0 - ink_arr[:, :, :3]))
 
-    # Resolve best source images for hero woodcut & secondary inset vignette
-    loaded_sources: list[np.ndarray] = []
-    for p in list(pool_images or []):
-        rgb = _load_rgb(p)
-        if rgb is not None:
-            loaded_sources.append(rgb)
-            if len(loaded_sources) >= 2:
-                break
-    if main_image is not None:
-        mrgb = _load_rgb(main_image)
-        if mrgb is not None and not loaded_sources:
-            loaded_sources.append(mrgb)
-        elif mrgb is not None and len(loaded_sources) == 1:
-            loaded_sources.append(mrgb)
-
     wood_col = np.array(_AP_INK_WOOD, dtype=np.float32) / 255.0
     hx0, hy0, hx1, hy1 = hero_box_x0 + 11, hero_box_y0 + 11, hero_box_x1 - 11, hero_box_y1 - 11
     vx0, vy0, vx1, vy1 = vig_x0 + 8, vig_y0 + 8, vig_x0 + vig_w - 8, vig_y0 + vig_h - 8
 
     if loaded_sources:
+        hero_rgb, hero_is_main = loaded_sources[0]
+        hero_heads = norm_main_heads if hero_is_main else None
+        hero_crop_norm = None if is_portrait_hero else (0.005, 0.0, 0.995, 0.99)
         hero_ink = _make_woodcut_engraving(
-            loaded_sources[0], hx1 - hx0, hy1 - hy0,
-            crop_norm=(0.015, 0.035, 0.985, 0.94), line_period=4.35, is_inset=False,
+            hero_rgb, hx1 - hx0, hy1 - hy0,
+            crop_norm=hero_crop_norm,
+            heads=hero_heads,
+            default_focus_y=0.42,
+            portrait_focus_y=0.18,
+            line_period=4.35,
+            is_inset=False,
         )
-        inset_src = loaded_sources[1] if len(loaded_sources) >= 2 else loaded_sources[0]
-        inset_crop = (0.04, 0.04, 0.96, 0.94) if len(loaded_sources) >= 2 else (0.58, 0.14, 0.98, 0.62)
-        inset_ink = _make_woodcut_engraving(
-            inset_src, vx1 - vx0, vy1 - vy0,
-            crop_norm=inset_crop, line_period=3.75, is_inset=True,
-        )
+        if len(loaded_sources) >= 2:
+            inset_rgb, inset_is_main = loaded_sources[1]
+            inset_heads = norm_main_heads if inset_is_main else None
+            inset_ink = _make_woodcut_engraving(
+                inset_rgb, vx1 - vx0, vy1 - vy0,
+                crop_norm=(0.02, 0.0, 0.98, 0.98),
+                heads=inset_heads,
+                default_focus_y=0.42,
+                portrait_focus_y=0.18,
+                line_period=3.75,
+                is_inset=True,
+            )
+        else:
+            if hero_heads:
+                ish, isw = hero_rgb.shape[:2]
+                detail_crop, remapped_head = _detail_crop_for_head(
+                    hero_heads[0], isw, ish, vx1 - vx0, vy1 - vy0, pad=0.35,
+                )
+                inset_ink = _make_woodcut_engraving(
+                    hero_rgb, vx1 - vx0, vy1 - vy0,
+                    crop_norm=detail_crop,
+                    heads=[remapped_head],
+                    portrait_focus_y=0.18,
+                    line_period=3.75,
+                    is_inset=True,
+                )
+            else:
+                inset_ink = _make_woodcut_engraving(
+                    hero_rgb, vx1 - vx0, vy1 - vy0,
+                    crop_norm=(0.22, 0.06, 0.78, 0.56),
+                    heads=None,
+                    portrait_focus_y=0.20,
+                    line_period=3.75,
+                    is_inset=True,
+                )
     else:
         hero_ink = _make_decorative_cartouche_ink(hx1 - hx0, hy1 - hy0)
         inset_ink = cv2.resize(_make_decorative_cartouche_ink(420, 260), (vx1 - vx0, vy1 - vy0), interpolation=cv2.INTER_AREA)
@@ -1357,6 +1658,25 @@ def _build_archival_print_assets(
             a = 0.24 + i * 0.16
             sweep_targets.append((lb, a, min(0.82, a + 0.16), 0.28))
 
+    meta = {
+        "is_portrait_hero": is_portrait_hero,
+        "hero_box": (hx0, hy0, hx1, hy1),
+        "vig_box": (vx0, vy0, vx1, vy1),
+    }
+    return sheet_u8, alpha_mask, sweep_targets, box_rect, meta
+
+
+def _build_archival_print_assets(
+    spec: dict,
+    *,
+    main_image: Path | None = None,
+    pool_images: list[Path] | None = None,
+    main_heads: Sequence[tuple[float, float, float, float]] | None = None,
+) -> tuple[np.ndarray, np.ndarray, list[tuple[tuple[int, int, int, int], float, float, float]], tuple[int, int, int, int] | None]:
+    """Build the 2480x1760 authentic 19th-century illustrated broadsheet WITHOUT ever reading `spec['scene']`."""
+    sheet_u8, alpha_mask, sweep_targets, box_rect, _meta = _build_archival_print_layout(
+        spec, main_image=main_image, pool_images=pool_images, main_heads=main_heads,
+    )
     return sheet_u8, alpha_mask, sweep_targets, box_rect
 
 
@@ -1365,10 +1685,11 @@ def _build_archival_print_sheet(
     *,
     main_image: Path | None = None,
     pool_images: list[Path] | None = None,
+    main_heads: Sequence[tuple[float, float, float, float]] | None = None,
 ) -> tuple[np.ndarray, list[tuple[tuple[int, int, int, int], float, float, float]], tuple[int, int, int, int] | None]:
     """Build the broadsheet image, highlight sweep targets, and optional pull-quote bbox (never reads `spec['scene']`)."""
     sheet_u8, _alpha_mask, sweep_targets, box_rect = _build_archival_print_assets(
-        spec, main_image=main_image, pool_images=pool_images,
+        spec, main_image=main_image, pool_images=pool_images, main_heads=main_heads,
     )
     return sheet_u8.astype(np.float32), sweep_targets, box_rect
 
@@ -1380,10 +1701,11 @@ def _render_archival_print(
     *,
     main_image: Path | None = None,
     pool_images: list[Path] | None = None,
+    main_heads: Sequence[tuple[float, float, float, float]] | None = None,
 ) -> Path:
     table_rgb = _build_walnut_desk(_AP_TABLE_W, _AP_TABLE_H)
-    sheet_base, sheet_alpha, sweep_targets, _box_rect = _build_archival_print_assets(
-        spec, main_image=main_image, pool_images=pool_images,
+    sheet_base, sheet_alpha, sweep_targets, _box_rect, layout_meta = _build_archival_print_layout(
+        spec, main_image=main_image, pool_images=pool_images, main_heads=main_heads,
     )
     sheet_base_f = sheet_base.astype(np.float32)
 
@@ -1431,9 +1753,14 @@ def _render_archival_print(
     #   0 -> 20%: slightly angled unfolded newspaper resting on dark walnut desk
     #   20% -> 72%: push in across woodcut engraving to readable lead story + engraving
     #   72% -> 100%: gentle steady hold with subtle drift
-    cx_keys = [(0.0, 1240.0), (0.20, 1245.0), (0.42, 1168.0), (0.58, 1112.0), (0.72, 1086.0), (1.0, 1068.0)]
-    cy_keys = [(0.0, 880.0),  (0.20, 856.0),  (0.42, 768.0),  (0.58, 738.0),  (0.72, 728.0),  (1.0, 720.0)]
-    vw_keys = [(0.0, 3440.0), (0.20, 3060.0), (0.42, 2280.0), (0.58, 2080.0), (0.72, 2036.0), (1.0, 1984.0)]
+    if layout_meta.get("is_portrait_hero"):
+        cx_keys = [(0.0, 1240.0), (0.20, 1236.0), (0.42, 1214.0), (0.58, 1204.0), (0.72, 1199.0), (1.0, 1195.0)]
+        cy_keys = [(0.0, 880.0),  (0.20, 845.0),  (0.42, 774.0),  (0.58, 752.0),  (0.72, 742.0),  (1.0, 735.0)]
+        vw_keys = [(0.0, 3440.0), (0.20, 3180.0), (0.42, 2660.0), (0.58, 2540.0), (0.72, 2490.0), (1.0, 2460.0)]
+    else:
+        cx_keys = [(0.0, 1240.0), (0.20, 1245.0), (0.42, 1168.0), (0.58, 1112.0), (0.72, 1086.0), (1.0, 1068.0)]
+        cy_keys = [(0.0, 880.0),  (0.20, 856.0),  (0.42, 768.0),  (0.58, 738.0),  (0.72, 728.0),  (1.0, 720.0)]
+        vw_keys = [(0.0, 3440.0), (0.20, 3060.0), (0.42, 2280.0), (0.58, 2080.0), (0.72, 2036.0), (1.0, 1984.0)]
     ang_keys = [(0.0, -1.90), (0.20, -1.32),  (0.46, -0.55),  (0.72, -0.22),  (1.0, -0.06)]
 
     sheet_work = sheet_base_f.copy()
@@ -2330,10 +2657,37 @@ def _render_ink_to_oil(
     *,
     main_image: Path | None,
     pool_images: list[Path] | None,
+    main_heads: Sequence[tuple[float, float, float, float]] | None = None,
 ) -> Path:
     srcs = _resolve_artwork_sources(spec, main_image, pool_images, min_count=1, max_count=1)
+    is_main = False
+    if pool_images:
+        main_resolved = None
+        if main_image is not None:
+            try:
+                main_resolved = str(Path(main_image).resolve())
+            except OSError:
+                main_resolved = str(main_image)
+        for p in pool_images:
+            if _load_rgb(p) is not None:
+                try:
+                    is_main = main_resolved is not None and str(Path(p).resolve()) == main_resolved
+                except OSError:
+                    is_main = False
+                break
+        else:
+            is_main = main_image is not None and _load_rgb(main_image) is not None
+    elif main_image is not None:
+        is_main = _load_rgb(main_image) is not None
+
     CW, CH = 2120, 1192
-    oil = _cover_resize(srcs[0][0], CW, CH, focus_x=0.5, focus_y=0.38).astype(np.float32)
+    oil = _head_safe_cover_resize(
+        srcs[0][0], CW, CH,
+        heads=main_heads if is_main else None,
+        focus_x=0.5,
+        default_focus_y=0.38,
+        portrait_focus_y=0.18,
+    ).astype(np.float32)
     sketch = _make_copperplate_sketch(oil, seed=19, crosshatch=True)
 
     # Organic diagonal brush-wash field with multi-frequency paper noise
@@ -2608,6 +2962,7 @@ def render_animation(
     project_dir: Path,
     main_image: Path | None = None,
     pool_images: list[Path] | None = None,
+    main_heads: Sequence[tuple[float, float, float, float]] | None = None,
     use_real_models: bool = False,
     plates: list[Path] | None = None,
     min_duration_s: float = MIN_DURATION_S,
@@ -2619,7 +2974,10 @@ def render_animation(
     out_path = Path(out_path)
 
     if style == "archival_print":
-        return _render_archival_print(spec, dur, out_path, main_image=main_image, pool_images=pool_images)
+        return _render_archival_print(
+            spec, dur, out_path,
+            main_image=main_image, pool_images=pool_images, main_heads=main_heads,
+        )
     if style == "etching_cutout":
         return _render_etching_cutout(
             spec, dur, out_path,
@@ -2629,7 +2987,10 @@ def render_animation(
     if style == "gallery_wall":
         return _render_gallery_wall(spec, dur, out_path, main_image=main_image, pool_images=pool_images)
     if style == "ink_to_oil":
-        return _render_ink_to_oil(spec, dur, out_path, main_image=main_image, pool_images=pool_images)
+        return _render_ink_to_oil(
+            spec, dur, out_path,
+            main_image=main_image, pool_images=pool_images, main_heads=main_heads,
+        )
     if style == "sketchbook_folio":
         return _render_sketchbook_folio(spec, dur, out_path, main_image=main_image, pool_images=pool_images)
     raise ValueError(f"Unsupported animation style: {style!r} (expected one of {', '.join(SUPPORTED_STYLES)})")
