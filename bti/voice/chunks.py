@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass, field
 
 from .speak import Unit, speak_units
+from .ssml import DEFAULT_IPA_VOICE, DEFAULT_VOICE, build_chunk_ssml_info
 
 _END = re.compile(r"[.!?][\"”')]*$")
 _QUESTION_END = re.compile(r"\?[\"”')]*$")
@@ -35,6 +36,7 @@ class Chunk:
     gap_kind: str = "sentence"    # lead | sentence | beat | chapter | card | title
     first_in_beat: bool = False
     written: list[str] = field(default_factory=list)
+    ssml: str = ""
 
     @property
     def spoken_words(self) -> list[str]:
@@ -136,6 +138,10 @@ def build_chunks(narration, table: dict | None, cfg: dict, settings_sig: str, se
     """All chunks of an approved narration, in order, with the silence before each. `narration` is a `bti.script.store.Narration`."""
     sil = cfg["silence"]
     lo, hi = int(cfg["chunk"]["min_chars"]), int(cfg["chunk"]["max_chars"])
+    az_cfg = cfg.get("azure") if isinstance(cfg.get("azure"), dict) else {}
+    ssml_voice = str(az_cfg.get("voice") or DEFAULT_VOICE)
+    ssml_ipa_voice = str(az_cfg.get("ipa_voice") or DEFAULT_IPA_VOICE)
+    ssml_rate = str(az_cfg.get("rate") or "0%")
     seeds = seeds or {}
     out: list[Chunk] = []
     cold = bool(narration.chapters) and narration.chapters[0].role == "cold_open"
@@ -150,11 +156,17 @@ def build_chunks(narration, table: dict | None, cfg: dict, settings_sig: str, se
             units = speak_units(beat.text, table)
             for gi, group in enumerate(chunk_units(units, lo, hi)):
                 spoken = _text(group)
-                th = text_hash(spoken)
+                written = [w for u in group for w in u.written]
+                raw_text = " ".join(written)
+                chunk_ssml, has_directives = build_chunk_ssml_info(
+                    raw_text, table, voice=ssml_voice, ipa_voice=ssml_ipa_voice, rate=ssml_rate,
+                )
+                key_text = f"{spoken}|ssml:{chunk_ssml}" if has_directives else spoken
+                th = text_hash(key_text)
                 seed = int(seeds[th]) if th in seeds else default_seed(th)
-                c = Chunk(index=len(out), id=chunk_id(spoken, settings_sig, seed), th=th, seed=seed, spoken=spoken, units=group,
+                c = Chunk(index=len(out), id=chunk_id(key_text, settings_sig, seed), th=th, seed=seed, spoken=spoken, units=group,
                           beat=beat.id, chapter=ch.id, first_in_beat=(gi == 0),
-                          written=[w for u in group for w in u.written])
+                          written=written, ssml=chunk_ssml)
                 extra = float(sil["card"]) if ch.card else 0.0
                 if first_of_chapter and ci == title_at:
                     # the title card: before the first chapter after a cold open, or at the very start without one

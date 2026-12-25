@@ -395,6 +395,45 @@ def _clean_spoken(s: str) -> str:
 
 
 _ELISION_APOS = frozenset({"'", "’"})
+_SPOKEN_OK = re.compile(r"^[A-Za-z][A-Za-z \-']*$")
+_LANG_LOCALE_RE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}$")
+
+
+def parse_pronounce_value(val: str) -> tuple[str, str, str] | None:
+    """Classify and validate a pronunciation-table value.
+
+    Returns `(kind, payload, fallback)`:
+      - `("lang", locale, "")` for `lang:<bcp47>` (e.g. `lang:fr-FR`)
+      - `("ipa", ipa, fallback)` for `ipa:<ipa>` or `ipa:<ipa>|<ascii_fallback>`
+      - `("ascii", spoken, "")` for legacy ASCII phonetic respellings
+      - `None` if invalid.
+    """
+    if not isinstance(val, str):
+        return None
+    s = " ".join(val.split()).strip()
+    if not s or len(s) > 240:
+        return None
+    if s.startswith("lang:"):
+        loc = s[5:].strip()
+        if not _LANG_LOCALE_RE.fullmatch(loc):
+            return None
+        return ("lang", loc, "")
+    if s.startswith("ipa:"):
+        raw_ipa, sep, raw_fb = s[4:].partition("|")
+        ipa = " ".join(raw_ipa.split()).strip()
+        if not (1 <= len(ipa) <= 160):
+            return None
+        if any(ord(c) < 32 or ord(c) == 127 or c in '<>"|' for c in ipa):
+            return None
+        if sep:
+            fb = " ".join(raw_fb.split()).strip()
+            if not fb or len(fb) > 160 or not _SPOKEN_OK.fullmatch(fb):
+                return None
+            return ("ipa", ipa, fb)
+        return ("ipa", ipa, "")
+    if _SPOKEN_OK.fullmatch(s):
+        return ("ascii", s, "")
+    return None
 
 
 def _norm_table_word(w: str) -> str:
@@ -420,12 +459,10 @@ def _table_run_key(run: list[str]) -> tuple[tuple[str, ...], str, str] | None:
     return tuple(cores), parts[0][0], parts[-1][2]
 
 
-def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | str]:
-    """Replace runs of tokens that the pronunciation table names. Returns a list in which a handled run is a Unit and every
-    other token is still a plain string."""
-    if not table:
-        return list(toks)
+def _table_rules(table: dict[str, str] | None) -> dict[tuple[str, ...], str]:
     rules: dict[tuple[str, ...], str] = {}
+    if not table:
+        return rules
     for k, v in table.items():
         if not isinstance(v, str):
             continue
@@ -440,10 +477,19 @@ def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | s
             stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in key)
             if stripped != key and stripped not in rules:
                 rules[stripped] = v
+    return rules
+
+
+def _match_table(toks: list[str], table: dict[str, str] | None) -> list[tuple[list[str], str, str, str, bool] | str]:
+    """Match runs of tokens against `table` (longest-match-first).
+
+    Returns items that are either a plain token `str` or a tuple `(run, raw_val, lead, trail, is_possessive)`.
+    """
+    rules = _table_rules(table)
     if not rules:
         return list(toks)
     longest = max(len(k) for k in rules)
-    out: list[Unit | str] = []
+    out: list[tuple[list[str], str, str, str, bool] | str] = []
     i = 0
     while i < len(toks):
         hit = None
@@ -454,31 +500,177 @@ def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | s
                 continue
             key, lead, trail = parsed
             if key in rules:
-                hit = (n, rules[key], lead, trail)
+                hit = (n, rules[key], lead, trail, False)
                 break
             # Match elided particle form in text (e.g. "Ginevra de’ Benci") against key without apostrophe.
             stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in key)
             if stripped != key and stripped in rules:
-                hit = (n, rules[stripped], lead, trail)
+                hit = (n, rules[stripped], lead, trail, False)
                 break
             # Inherit base pronunciation for possessives (e.g. "Cézanne’s" -> "Say-zahn's" from "Cézanne").
             if key[-1].endswith("'s") and len(key[-1]) > 2:
                 base = (*key[:-1], key[-1][:-2])
                 if base in rules:
-                    hit = (n, rules[base].strip() + "'s", lead, trail)
+                    hit = (n, rules[base], lead, trail, True)
                     break
                 base_stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in base)
                 if base_stripped != base and base_stripped in rules:
-                    hit = (n, rules[base_stripped].strip() + "'s", lead, trail)
+                    hit = (n, rules[base_stripped], lead, trail, True)
                     break
         if hit:
-            n, said, lead, trail = hit
-            out.append(Unit(list(toks[i:i + n]), _clean_spoken(lead + said.strip() + trail).strip()))
+            n, raw_val, lead, trail, is_poss = hit
+            out.append((list(toks[i:i + n]), raw_val, lead, trail, is_poss))
             i += n
         else:
             out.append(toks[i])
             i += 1
     return out
+
+
+def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | str]:
+    """Replace runs of tokens that the pronunciation table names. Returns a list in which a handled run is a Unit and every
+    other token is still a plain string."""
+    matched = _match_table(toks, table)
+    out: list[Unit | str] = []
+    for item in matched:
+        if isinstance(item, str):
+            out.append(item)
+            continue
+        run, raw_val, lead, trail, is_poss = item
+        val = raw_val.strip()
+        if val.startswith("lang:"):
+            # Keep the original written text verbatim for Whisper alignment and Chatterbox fallback.
+            spoken = _clean_spoken(" ".join(run)).strip()
+        elif val.startswith("ipa:"):
+            _, sep, raw_fb = val[4:].partition("|")
+            fb = " ".join(raw_fb.split()).strip()
+            if sep and fb:
+                said = fb + ("'s" if is_poss else "")
+                spoken = _clean_spoken(lead + said + trail).strip()
+            else:
+                spoken = _clean_spoken(" ".join(run)).strip()
+        else:
+            said = val + ("'s" if is_poss else "")
+            spoken = _clean_spoken(lead + said + trail).strip()
+        out.append(Unit(run, spoken))
+    return out
+
+
+def _split_matched_affixes(run: list[str], lead: str, trail: str, is_poss: bool) -> tuple[str, str, str, str]:
+    """Return `(lead, inner, possessive_suffix, trail)` with punctuation and possessive `'s` kept outside tags."""
+    joined = " ".join(run)
+    end = len(joined) - len(trail) if trail else len(joined)
+    inner = joined[len(lead):end]
+    poss = ""
+    if is_poss and len(inner) >= 2 and inner[-2:].lower() in ("'s", "’s"):
+        poss = _clean_spoken(inner[-2:])
+        inner = inner[:-2]
+    return _clean_spoken(lead), _clean_spoken(inner), poss, _clean_spoken(trail)
+
+
+def speak_ssml_parts(text: str, table: dict[str, str] | None = None) -> list[tuple[str, str, str]]:
+    """Expand numbers/abbreviations/dashes like `speak()` while preserving `lang:` and `ipa:` spans.
+
+    Returns a list of `(kind, payload, text)` tuples where `kind` is:
+      - `"text"`: plain text (`payload` is `""`)
+      - `"lang"`: `<lang xml:lang="{payload}">{text}</lang>`
+      - `"ipa"`: `<phoneme alphabet="ipa" ph="{payload}">{text}</phoneme>`
+    """
+    toks = str(text or "").split()
+    matched = _match_table(toks, table)
+    unit_parts: list[list[tuple[str, str, str]]] = []
+    prev_core = ""
+    i = 0
+    while i < len(matched):
+        it = matched[i]
+        if not isinstance(it, str):
+            run, raw_val, lead, trail, is_poss = it
+            val = raw_val.strip()
+            parsed = parse_pronounce_value(val) if val.startswith(("lang:", "ipa:")) else None
+            if parsed is not None and parsed[0] in ("lang", "ipa"):
+                kind, payload, _ = parsed
+                lead_c, inner_c, poss_c, trail_c = _split_matched_affixes(run, lead, trail, is_poss)
+                segs: list[tuple[str, str, str]] = []
+                if lead_c:
+                    segs.append(("text", "", lead_c))
+                if inner_c:
+                    segs.append((kind, payload, inner_c))
+                if poss_c or trail_c:
+                    segs.append(("text", "", poss_c + trail_c))
+                if segs:
+                    unit_parts.append(segs)
+            elif val.startswith(("lang:", "ipa:")):
+                # Never leak a malformed `lang:`/`ipa:` directive into SSML output.
+                spoken = _clean_spoken(" ".join(run)).strip()
+                if spoken:
+                    unit_parts.append([("text", "", spoken)])
+            else:
+                said = val + ("'s" if is_poss else "")
+                spoken = _clean_spoken(lead + said + trail).strip()
+                if spoken:
+                    unit_parts.append([("text", "", spoken)])
+            prev_core = _split(run[-1])[1]
+            i += 1
+            continue
+        plain: list[str] = []
+        j = i
+        while j < len(matched) and isinstance(matched[j], str):
+            plain.append(matched[j])
+            j += 1
+        k = 0
+        while k < len(plain):
+            tok = plain[k]
+            lead, core, trail = _split(tok)
+            if core in DASHES and not lead:
+                if unit_parts:
+                    last_segs = unit_parts[-1]
+                    last_kind, last_pay, last_txt = last_segs[-1]
+                    if last_txt and last_txt[-1] not in ",.;:!?":
+                        if last_kind == "text":
+                            last_segs[-1] = ("text", "", last_txt + ",")
+                        else:
+                            last_segs.append(("text", "", ","))
+                k += 1
+                continue
+            used, said = _convert(plain, k, prev_core)
+            last_tok = plain[k + used - 1]
+            end_trail = _split(last_tok)[2]
+            spoken = lead + said + end_trail
+            if used == 1 and said == core and not (lead or end_trail):
+                spoken = tok
+            low = core.lower()
+            if said != core and low in ABBR and end_trail.startswith(".") and low not in KEEP_PERIOD:
+                spoken = lead + said + end_trail[1:]
+            elif low in KEEP_PERIOD and said != core and end_trail.startswith("."):
+                nxt = plain[k + used] if k + used < len(plain) else ""
+                if nxt and not re.match(r"^[\"“(\[]?[A-Z0-9]", nxt):
+                    spoken = lead + said + end_trail[1:]
+            if low in ("c", "ca") and said == "circa":
+                spoken = lead + said + end_trail[1:]
+            if low == "no" and said == "number":
+                spoken = lead + said + end_trail[1:]
+            if low == "al" and said == "alia":
+                spoken = lead + said + end_trail
+            cleaned = _clean_spoken(spoken).strip()
+            if cleaned:
+                unit_parts.append([("text", "", cleaned)])
+            prev_core = _split(last_tok)[1]
+            k += used
+        i = j
+
+    flat: list[tuple[str, str, str]] = []
+    for idx, segs in enumerate(unit_parts):
+        if idx > 0:
+            if flat and flat[-1][0] == "text":
+                flat[-1] = ("text", "", flat[-1][2] + " ")
+            else:
+                flat.append(("text", "", " "))
+        for kind, payload, txt in segs:
+            if kind == "text" and flat and flat[-1][0] == "text":
+                flat[-1] = ("text", "", flat[-1][2] + txt)
+            else:
+                flat.append((kind, payload, txt))
+    return flat
 
 
 def speak_units(text: str, table: dict[str, str] | None = None) -> list[Unit]:

@@ -31,7 +31,12 @@ from __future__ import annotations
 import json
 import inspect
 import math
+import os
+import ssl
 import sys
+import time
+import urllib.error
+import urllib.request
 import wave
 from array import array
 from pathlib import Path
@@ -262,24 +267,156 @@ def load_multilingual_v3(device: str, *, t3_model: str = "t3_mtl23ls_v3.safetens
     return chatterbox_mtl.ChatterboxMultilingualTTS(t3, s3gen, ve, tokenizer, device, conds=conds)
 
 
+def _azure_synth_wav(ssml: str, *, key: str, region: str, out_wav: Path, timeout: float = 30.0) -> None:
+    """Synthesize SSML via Azure Neural Speech REST API into `out_wav` and validate WAV framing."""
+    url = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"
+    headers = {
+        "Ocp-Apim-Subscription-Key": key,
+        "Content-Type": "application/ssml+xml",
+        "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm",
+        "User-Agent": "bti-voice",
+    }
+    data = ssml.encode("utf-8")
+    ctx = ssl.create_default_context()
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                wav_bytes = resp.read()
+            out_wav.write_bytes(wav_bytes)
+            with wave.open(str(out_wav), "rb") as wf:
+                if wf.getnframes() <= 0 or wf.getframerate() <= 0:
+                    raise RuntimeError("azure returned empty wav")
+            return
+        except urllib.error.HTTPError as exc:
+            code = getattr(exc, "code", 0)
+            body = ""
+            try:
+                body = exc.read(160).decode("utf-8", errors="replace").strip()
+            except Exception:
+                body = ""
+            if key and body:
+                body = body.replace(key, "***")
+            msg = f"azure HTTP {code}" + (f": {body}" if body else "")
+            last_exc = RuntimeError(msg)
+            if attempt == 0 and (code == 429 or 500 <= code < 600):
+                time.sleep(1.5)
+                continue
+            raise last_exc from None
+        except Exception as exc:
+            err = f"{type(exc).__name__}: {exc}"
+            if key:
+                err = err.replace(key, "***")
+            last_exc = RuntimeError(err)
+            raise last_exc from None
+    if last_exc is not None:
+        raise last_exc
+
+
+def load_chatterbox_vc(device: str):
+    """Load ChatterboxVC with the Windows safetensors pread guard."""
+    import chatterbox.vc as vc_mod
+    from safetensors.torch import load_file as safetensors_load_file
+
+    enable_windows_pread_loader(vc_mod, safetensors_load_file)
+    return vc_mod.ChatterboxVC.from_pretrained(device=device)
+
+
+def _synth_chatterbox_chunk(
+    model,
+    ch: dict,
+    i: int,
+    *,
+    job: dict,
+    out_dir: Path,
+    prompt_state: dict,
+    temperature: float,
+    max_retries: int,
+    torch_mod,
+    np_mod,
+    set_seed,
+) -> dict:
+    """Run one chunk through Chatterbox Multilingual v3 with telemetry, hook cleanup, and auto-reseed."""
+    global _ACTIVE_TELEMETRY
+    raw_seed = ch.get("seed")
+    if raw_seed is None and job.get("seed") is not None:
+        raw_seed = int(job["seed"]) + i * 1000
+    cur_seed = int(raw_seed) if raw_seed is not None else None
+    text = ch["text"]
+    language_id = str(ch.get("language_id") or job.get("language_id") or "en")
+    exaggeration = float(ch.get("exaggeration", 0.5))
+    cfg_weight = float(ch.get("cfg_weight", 0.5))
+    best = None  # (score, reason, pcm, sec)
+    retries_used = 0
+    for attempt in range(max_retries + 1):
+        if attempt > 0:
+            cur_seed = _next_seed(cur_seed if cur_seed is not None else (42 + i * 1000))
+        if cur_seed is not None:
+            set_seed(cur_seed)
+        if prompt_state["path"] is not None:
+            model.prepare_conditionals(prompt_state["path"], exaggeration=exaggeration)
+            prompt_state["path"] = None  # A successful preparation supplies the reference for the rest of the job.
+        tel = _new_telemetry()
+        _ACTIVE_TELEMETRY = tel
+        try:
+            # Chatterbox updates the cached emotion tensor for each chunk's exaggeration.
+            wav = model.generate(
+                text,
+                language_id=language_id,
+                exaggeration=exaggeration,
+                cfg_weight=cfg_weight,
+                temperature=temperature,
+            )
+        finally:
+            _ACTIVE_TELEMETRY = None
+            _clear_attention_hooks(model)
+        pcm, samples = _wav_to_pcm_and_samples(wav, torch_mod, np_mod)
+        sec = wav.shape[-1] / float(model.sr)
+        reason, score = _check_chunk_audio(samples, int(model.sr), text, tel)
+        retries_used = attempt
+        if reason is None:
+            best = (0.0, None, pcm, sec)
+            break
+        if best is None or score < best[0]:
+            best = (score, reason, pcm, sec)
+    _, best_reason, best_pcm, best_sec = best
+    path = out_dir / f"chunk_{i:05d}.wav"
+    _write_pcm_wav(path, best_pcm, int(model.sr))
+    msg = {"i": i, "sec": round(best_sec, 4), "sr": int(model.sr)}
+    if retries_used > 0:
+        msg["retries"] = retries_used
+    if best_reason is not None:
+        msg["warning"] = best_reason
+    return msg
+
+
+def _redact_key(msg: str, key: str) -> str:
+    return msg.replace(key, "***") if key and msg else msg
+
+
 def main() -> int:
-    job = json.loads(Path(sys.argv[1]).read_text())
+    job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     out_dir = Path(job["out_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
 
     import torch
     if int(job.get("threads") or 0) > 0:
         torch.set_num_threads(int(job["threads"]))
-    import chatterbox.mtl_tts  # noqa: F401 - fail before probing torch.backends if unavailable
+
+    azure_cfg = job.get("azure") or {}
+    azure_key = os.environ.get("AZURE_SPEECH_KEY") or ""
+    azure_region = str(azure_cfg.get("region") or os.environ.get("AZURE_SPEECH_REGION") or "").strip()
+    prompt = job.get("audio_prompt") or None
+    use_azure_vc = bool(azure_cfg.get("enabled") and azure_key and azure_region and prompt)
+
+    if not use_azure_vc:
+        import chatterbox.mtl_tts  # noqa: F401 - fail before probing torch.backends if unavailable
 
     device = job.get("device") or ("mps" if torch.backends.mps.is_available() else "cpu")
-    model = load_multilingual_v3(device=device)
-    print(json.dumps({"ready": True, "device": device, "sr": int(model.sr)}), flush=True)
 
     import random
     import numpy as np
-
-    global _ACTIVE_TELEMETRY
 
     def _set_seed(seed_val: int) -> None:
         torch.manual_seed(seed_val)
@@ -288,62 +425,104 @@ def main() -> int:
         np.random.seed(seed_val)
         random.seed(seed_val)
 
-    _install_alignment_telemetry()
-
-    prompt = job.get("audio_prompt") or None
+    prompt_state = {"path": prompt}
     temperature = float(job.get("temperature", 0.8))
     max_retries = max(0, int(job.get("max_retries", 3)))
-    for i, ch in enumerate(job["chunks"]):
-        raw_seed = ch.get("seed")
-        if raw_seed is None and job.get("seed") is not None:
-            raw_seed = int(job["seed"]) + i * 1000
-        cur_seed = int(raw_seed) if raw_seed is not None else None
+
+    if use_azure_vc:
+        vc_model = None
+        tts_model = None
+        startup_fallback = None
         try:
-            text = ch["text"]
-            language_id = str(ch.get("language_id") or job.get("language_id") or "en")
-            exaggeration = float(ch.get("exaggeration", 0.5))
-            cfg_weight = float(ch.get("cfg_weight", 0.5))
-            best = None  # (score, reason, pcm, sec)
-            retries_used = 0
-            for attempt in range(max_retries + 1):
-                if attempt > 0:
-                    cur_seed = _next_seed(cur_seed if cur_seed is not None else (42 + i * 1000))
-                if cur_seed is not None:
-                    _set_seed(cur_seed)
-                if prompt is not None:
-                    model.prepare_conditionals(prompt, exaggeration=exaggeration)
-                    prompt = None  # A successful preparation supplies the reference for the rest of the job.
-                tel = _new_telemetry()
-                _ACTIVE_TELEMETRY = tel
+            vc_model = load_chatterbox_vc(device=device)
+            vc_model.set_target_voice(prompt)
+            print(json.dumps({"ready": True, "device": device, "sr": int(vc_model.sr), "engine": "azure_vc"}), flush=True)
+        except Exception as exc:
+            startup_fallback = f"vc_init: {_redact_key(repr(exc), azure_key)[:180]}"
+            tts_model = load_multilingual_v3(device=device)
+            _install_alignment_telemetry()
+            print(json.dumps({
+                "ready": True,
+                "device": device,
+                "sr": int(tts_model.sr),
+                "engine": "chatterbox_fallback",
+                "fallback": startup_fallback,
+            }), flush=True)
+
+        az_timeout = float(azure_cfg.get("timeout") or 30.0)
+        for i, ch in enumerate(job["chunks"]):
+            ssml_text = ch.get("ssml") or ""
+            fallback_reason = None
+            if vc_model is not None and ssml_text:
+                tmp_wav = out_dir / f".azure_tmp_{i:05d}.wav"
                 try:
-                    # Chatterbox updates the cached emotion tensor for each chunk's exaggeration.
-                    wav = model.generate(
-                        text,
-                        language_id=language_id,
-                        exaggeration=exaggeration,
-                        cfg_weight=cfg_weight,
-                        temperature=temperature,
+                    _azure_synth_wav(
+                        ssml_text,
+                        key=azure_key,
+                        region=azure_region,
+                        out_wav=tmp_wav,
+                        timeout=az_timeout,
                     )
+                    wav = vc_model.generate(audio=str(tmp_wav))
+                    pcm, _ = _wav_to_pcm_and_samples(wav, torch, np)
+                    sec = wav.shape[-1] / float(vc_model.sr)
+                    _write_pcm_wav(out_dir / f"chunk_{i:05d}.wav", pcm, int(vc_model.sr))
+                    print(json.dumps({"i": i, "sec": round(sec, 4), "sr": int(vc_model.sr), "engine": "azure_vc"}), flush=True)
+                    continue
+                except Exception as exc:
+                    fallback_reason = _redact_key(repr(exc), azure_key)[:200]
                 finally:
-                    _ACTIVE_TELEMETRY = None
-                    _clear_attention_hooks(model)
-                pcm, samples = _wav_to_pcm_and_samples(wav, torch, np)
-                sec = wav.shape[-1] / float(model.sr)
-                reason, score = _check_chunk_audio(samples, int(model.sr), text, tel)
-                retries_used = attempt
-                if reason is None:
-                    best = (0.0, None, pcm, sec)
-                    break
-                if best is None or score < best[0]:
-                    best = (score, reason, pcm, sec)
-            _, best_reason, best_pcm, best_sec = best
-            path = out_dir / f"chunk_{i:05d}.wav"
-            _write_pcm_wav(path, best_pcm, int(model.sr))
-            msg = {"i": i, "sec": round(best_sec, 4), "sr": int(model.sr)}
-            if retries_used > 0:
-                msg["retries"] = retries_used
-            if best_reason is not None:
-                msg["warning"] = best_reason
+                    try:
+                        if tmp_wav.exists():
+                            tmp_wav.unlink()
+                    except OSError:
+                        pass
+            else:
+                fallback_reason = startup_fallback or "missing_ssml"
+
+            try:
+                if tts_model is None:
+                    tts_model = load_multilingual_v3(device=device)
+                    _install_alignment_telemetry()
+                msg = _synth_chatterbox_chunk(
+                    tts_model,
+                    ch,
+                    i,
+                    job=job,
+                    out_dir=out_dir,
+                    prompt_state=prompt_state,
+                    temperature=temperature,
+                    max_retries=max_retries,
+                    torch_mod=torch,
+                    np_mod=np,
+                    set_seed=_set_seed,
+                )
+                msg["engine"] = "chatterbox_fallback"
+                msg["fallback"] = fallback_reason
+                print(json.dumps(msg), flush=True)
+            except Exception as exc:
+                print(json.dumps({"i": i, "error": _redact_key(repr(exc), azure_key)}), flush=True)
+        return 0
+
+    model = load_multilingual_v3(device=device)
+    print(json.dumps({"ready": True, "device": device, "sr": int(model.sr)}), flush=True)
+    _install_alignment_telemetry()
+
+    for i, ch in enumerate(job["chunks"]):
+        try:
+            msg = _synth_chatterbox_chunk(
+                model,
+                ch,
+                i,
+                job=job,
+                out_dir=out_dir,
+                prompt_state=prompt_state,
+                temperature=temperature,
+                max_retries=max_retries,
+                torch_mod=torch,
+                np_mod=np,
+                set_seed=_set_seed,
+            )
             print(json.dumps(msg), flush=True)
         except Exception as exc:                      # one bad chunk must not lose the run
             print(json.dumps({"i": i, "error": repr(exc)}), flush=True)

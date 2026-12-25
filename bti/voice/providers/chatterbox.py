@@ -41,14 +41,51 @@ class ChatterboxProvider:
 
     def job(self, chunks, out_dir: Path) -> dict:
         w = self.w
-        job = {"chunks": [{"text": c.spoken, "exaggeration": float(w["exaggeration"]), "cfg_weight": float(w["cfg_weight"]),
-                            "seed": int(c.seed)} for c in chunks],
+        rows = []
+        for c in chunks:
+            row = {
+                "text": c.spoken,
+                "exaggeration": float(w["exaggeration"]),
+                "cfg_weight": float(w["cfg_weight"]),
+                "seed": int(c.seed),
+            }
+            ssml_text = getattr(c, "ssml", "")
+            if ssml_text:
+                row["ssml"] = ssml_text
+            rows.append(row)
+        job = {"chunks": rows,
                 "out_dir": str(out_dir), "audio_prompt": w["reference"], "temperature": float(w["temperature"]),
                 "device": w["device"], "seed": 42}
         threads = int(w.get("threads_per_worker") or 0)
         if threads > 0:
             job["threads"] = threads
+        az = w.get("azure")
+        if isinstance(az, dict) and az.get("enabled") and az.get("region"):
+            # Copy only non-secret fields; AZURE_SPEECH_KEY is passed solely via subprocess env.
+            job["azure"] = {
+                "enabled": True,
+                "region": str(az["region"]),
+                "voice": str(az.get("voice") or "en-US-BrianMultilingualNeural"),
+                "ipa_voice": str(az.get("ipa_voice") or "en-US-GuyNeural"),
+                "rate": str(az.get("rate") or "0%"),
+                "timeout": float(az.get("timeout") or 30),
+            }
         return job
+
+    def _worker_env(self, threads: int = 0) -> dict[str, str]:
+        from bti.script.env import get_key
+        env = dict(os.environ)
+        if threads > 0:
+            env.update(OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
+        az = self.w.get("azure")
+        if isinstance(az, dict) and az.get("enabled"):
+            key = get_key("AZURE_SPEECH_KEY")
+            region = str(az.get("region") or get_key("AZURE_SPEECH_REGION") or "")
+            if key:
+                env["AZURE_SPEECH_KEY"] = key
+            if region:
+                env["AZURE_SPEECH_REGION"] = region
+        return env
 
     def synth(self, chunks, dest_dir: Path, ctx, workdir: Path | None = None) -> dict:
         dest_dir = Path(dest_dir)
@@ -86,8 +123,14 @@ class ChatterboxProvider:
                 return
             if d.get("ready"):
                 self.timing["load_s"] = round(time.monotonic() - t0, 1)
-                ctx.log("voice model ready after %.1f s" % self.timing["load_s"])
+                engine = d.get("engine")
+                if engine:
+                    ctx.log("voice model (%s) ready after %.1f s" % (engine, self.timing["load_s"]))
+                else:
+                    ctx.log("voice model ready after %.1f s" % self.timing["load_s"])
                 return
+            if d.get("fallback"):
+                ctx.log("chunk %s fell back to chatterbox: %s" % (d.get("i"), str(d["fallback"])[:200]))
             if "error" in d and isinstance(d.get("i"), int):
                 errors[d["i"]] = str(d["error"])[:300]
                 done["n"] += 1
@@ -102,7 +145,8 @@ class ChatterboxProvider:
                 return
             ctx.progress(min(done["n"] / max(len(chunks), 1), 1.0), f"{done['n']}/{len(chunks)}")
 
-        rc = ctx.run_process(self.command(job_file), cwd=str(work), on_line=on_line)
+        env = self._worker_env(threads)
+        rc = ctx.run_process(self.command(job_file), cwd=str(work), env=env, on_line=on_line)
         self.timing["total_s"] = round(time.monotonic() - t0, 1)
         self.timing["chunks"] = done["n"]
         ctx.log("voice part: %s" % json.dumps(self.timing))
@@ -128,9 +172,7 @@ class ChatterboxProvider:
     def _parallel(self, chunks, dest_dir, ctx, work, workers, threads):
         n = min(workers, len(chunks))
         buckets = [chunks[wi::n] for wi in range(n)]
-        env = dict(os.environ)
-        if threads > 0:
-            env.update(OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
+        env = self._worker_env(threads)
         lock = threading.Lock()
         done = {"n": 0}
         errors = {}
@@ -164,8 +206,14 @@ class ChatterboxProvider:
                 with lock:
                     if d.get("ready"):
                         load_times.append(round(time.monotonic() - t0, 1))
-                        ctx.log("voice model ready after %.1f s" % load_times[-1])
+                        engine = d.get("engine")
+                        if engine:
+                            ctx.log("voice model (%s) ready after %.1f s" % (engine, load_times[-1]))
+                        else:
+                            ctx.log("voice model ready after %.1f s" % load_times[-1])
                         return
+                    if d.get("fallback"):
+                        ctx.log("chunk %s fell back to chatterbox: %s" % (d.get("i"), str(d["fallback"])[:200]))
                     i = d.get("i")
                     if not isinstance(i, int) or not 0 <= i < len(bucket):
                         return

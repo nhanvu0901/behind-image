@@ -123,8 +123,8 @@ def make_router(projects_root: Path | None = None, *, cfg: dict | None = None, s
                     raise ApiError(422, "pronounce must be an object of at most %d entries" % MAX_TABLE, code="bad_pronounce")
                 clean = {}
                 for k, v in tab.items():
-                    if not isinstance(k, str) or not isinstance(v, str) or not k.strip() or len(k) > 80 or len(v) > 160:
-                        raise ApiError(422, "each pronunciation needs a written form (up to 80 characters) and a spoken form (up to 160)", code="bad_pronounce")
+                    if not isinstance(k, str) or not isinstance(v, str) or not k.strip() or len(k) > 80 or len(v) > 240:
+                        raise ApiError(422, "each pronunciation needs a written form (up to 80 characters) and a spoken form (up to 240)", code="bad_pronounce")
                     clean[" ".join(k.split())] = " ".join(v.split())
                 files.write_pronounce(d, clean)
         return describe(d, pid, cfg=c, server=server, provider_name=provider, manager=manager)

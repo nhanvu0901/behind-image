@@ -10,15 +10,15 @@ from __future__ import annotations
 from ..errors import VoiceError
 
 
-def resolve(name: str, server: dict | None):
+def resolve(name: str, server: dict | None, cfg: dict | None = None):
     """The provider called `name`. `chatterbox` needs a configured worker, else VoiceError `voice_not_configured`."""
     if name == "fake":
         from .fake import FakeProvider
         return FakeProvider()
     if name == "chatterbox":
         from .chatterbox import ChatterboxProvider
-        from ..config import voice_worker
-        w = voice_worker(server or {})
+        from ..config import load_voice_config, voice_worker
+        w = voice_worker(server or {}, cfg=cfg if cfg is not None else load_voice_config())
         if w is None:
             raise VoiceError("voice_not_configured", "no voice worker is configured on this machine (config/server.json)")
         return ChatterboxProvider(w)

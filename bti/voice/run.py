@@ -339,6 +339,11 @@ def start(pdir: Path, pid: str, *, scope="changed", reseed_ids: list[str] | None
     server = load_server_config() if server is None else server
     name = provider_name or cfg["provider"]
     provider = resolve(name, server)
+    if name == "chatterbox" and isinstance(getattr(provider, "w", None), dict) and "azure" not in provider.w:
+        from .config import azure_config
+        az = azure_config(cfg)
+        if az is not None:
+            provider.w = {**provider.w, "azure": az}
     worker = getattr(provider, "w", None)
     plan = make_plan(pdir, cfg=cfg, provider=name, worker=worker)
     if reseed_ids:

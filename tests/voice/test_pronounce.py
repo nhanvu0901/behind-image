@@ -220,3 +220,115 @@ def test_voice_job_runs_pronounce_before_synth_and_updates_spoken_chunks(tmp_pat
     assert "Fecit" in written_words
     assert "Luneuilla" in written_words
     assert "Lothar," in written_words
+
+
+def test_parse_entries_accepts_lang_ipa_and_legacy_and_rejects_invalid():
+    text = (
+        "Théodore Géricault painted the Raft, while Johannes van Eyck fuit hic "
+        "and Delobre worked on Bruges in Paris. Also Lunéville and Medici and Vermeer."
+    )
+    raw = json.dumps({
+        "Théodore Géricault": "lang:fr-FR",
+        "Johannes van Eyck fuit hic": "ipa:joːˈɦɑnəs vɑn ˈɛik ˈfyɪt ˈhɪk|Yo-hahnes vahn Ike fweet hik",
+        "Delobre": "ipa:də.lɔbʁ",
+        "Bruges": "Broozh",
+        "Lunéville": "lang:xx-yy",
+        "Medici": "lang:it",
+        "Vermeer": "ipa:vərˈmeːr|bad123",
+        "Paris": "lang:fr-FR",
+    })
+    parsed = pronounce.parse_entries(raw, text)
+    assert parsed == {
+        "Théodore Géricault": "lang:fr-FR",
+        "Johannes van Eyck fuit hic": "ipa:joːˈɦɑnəs vɑn ˈɛik ˈfyɪt ˈhɪk|Yo-hahnes vahn Ike fweet hik",
+        "Delobre": "ipa:də.lɔbʁ",
+        "Bruges": "Broozh",
+    }
+
+
+def test_speak_preserves_text_for_lang_and_uses_fallback_for_ipa():
+    from bti.voice import speak
+
+    text = "Théodore Géricault’s study near Johannes van Eyck fuit hic and Delobre’s note in Bruges."
+    table = {
+        "Théodore Géricault": "lang:fr-FR",
+        "Johannes van Eyck fuit hic": "ipa:joːˈɦɑnəs vɑn ˈɛik ˈfyɪt ˈhɪk|Yo-hahnes vahn Ike fweet hik",
+        "Delobre": "ipa:də.lɔbʁ",
+        "Bruges": "Broozh",
+    }
+    spoken = speak.speak(text, table)
+    assert "lang:" not in spoken
+    assert "ipa:" not in spoken
+    assert "Théodore Géricault's study" in spoken
+    assert "Yo-hahnes vahn Ike fweet hik" in spoken
+    assert "Delobre's note" in spoken
+    assert "Broozh." in spoken
+
+
+def test_chunks_invalidate_and_mark_pronounce_changed_on_lang_and_ipa(tmp_path):
+    from bti.voice import status
+    from bti.voice.chunks import written_hash
+
+    texts = {
+        "c1": [
+            ("b0001", "Théodore Géricault painted a massive canvas in Paris during eighteen nineteen."),
+            ("b0002", "A completely unrelated second sentence sits calmly in another beat here."),
+        ],
+    }
+    pdir = write_project(tmp_path, "ssml_inv", texts)
+    cfg = load_voice_config()
+    base_plan = make_plan(pdir, cfg=cfg, provider="fake")
+    prior = [{"id": c.id, "th": c.th, "wh": written_hash(c)} for c in base_plan.chunks]
+
+    files.write_pronounce(pdir, {"Théodore Géricault": "lang:fr-FR"})
+    lang_plan = make_plan(pdir, cfg=cfg, provider="fake")
+    assert lang_plan.chunks[0].spoken == base_plan.chunks[0].spoken
+    assert lang_plan.chunks[0].th != base_plan.chunks[0].th
+    assert lang_plan.chunks[0].id != base_plan.chunks[0].id
+    assert '<lang xml:lang="fr-FR">Théodore Géricault</lang>' in lang_plan.chunks[0].ssml
+    assert lang_plan.chunks[1].id == base_plan.chunks[1].id
+    changed = [c for c in lang_plan.chunks if c.id != base_plan.chunks[c.index].id]
+    assert status.classify_changed(changed, prior) == {"pronounce_changed": 1}
+
+    # Changing from lang: to ipa: invalidates the same chunk again
+    files.write_pronounce(pdir, {"Théodore Géricault": "ipa:te.ɔ.dɔʁ ʒe.ʁi.ko"})
+    ipa_plan = make_plan(pdir, cfg=cfg, provider="fake")
+    assert ipa_plan.chunks[0].id != lang_plan.chunks[0].id
+    assert ipa_plan.chunks[0].th != lang_plan.chunks[0].th
+    assert '<phoneme alphabet="ipa" ph="te.ɔ.dɔʁ ʒe.ʁi.ko">Théodore Géricault</phoneme>' in ipa_plan.chunks[0].ssml
+    assert ipa_plan.chunks[1].id == base_plan.chunks[1].id
+
+
+def test_voice_api_accepts_ipa_values_up_to_240_chars(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from bti.editor.common import ApiError
+    from bti.editor.voice_api import make_router
+    from bti.longjob.config import ServerConfig
+    from bti.longjob.fakes import FakeProbes
+    from bti.longjob.heavy import HeavySlot
+    from bti.longjob.manager import LongJobManager
+
+    write_project(tmp_path, "vipa")
+    mgr = LongJobManager(heavy=HeavySlot(ServerConfig(), probes=FakeProbes()))
+    mgr.configure(projects_root=tmp_path)
+    app = FastAPI()
+
+    @app.exception_handler(ApiError)
+    async def _e(_, e):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": e.detail, **e.extra}, status_code=e.status)
+
+    cfg = load_voice_config(override={"provider": "fake", "aligner": {"provider": "even"}})
+    app.include_router(make_router(tmp_path, cfg=cfg, server={}, provider="fake", manager=mgr))
+    client = TestClient(app)
+
+    val_200 = "ipa:" + ("ə" * 150) + "|" + ("a" * 45)
+    assert 160 < len(val_200) <= 240
+    r = client.put("/api/projects/vipa/voice/settings", json={"pronounce": {"Inscription": val_200}})
+    assert r.status_code == 200
+    assert r.json()["pronounce"]["Inscription"] == val_200
+
+    too_long = "ipa:" + ("ə" * 240)
+    r2 = client.put("/api/projects/vipa/voice/settings", json={"pronounce": {"Inscription": too_long}})
+    assert r2.status_code == 422 and r2.json()["code"] == "bad_pronounce"
