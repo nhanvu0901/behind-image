@@ -524,3 +524,228 @@ def test_worker_main_passes_language_id_to_generate(monkeypatch, tmp_path):
     )
     assert worker.main() == 0
     assert gen_calls[0][1]["language_id"] == "vi"
+
+
+def test_clear_attention_hooks_clears_all_layers_and_tolerates_mocks():
+    from types import SimpleNamespace
+
+    worker = _load_worker_module()
+    hooks_a = {0: lambda: None, 1: lambda: None}
+    hooks_b = {2: lambda: None}
+    model = SimpleNamespace(
+        t3=SimpleNamespace(
+            tfmr=SimpleNamespace(
+                layers=[
+                    SimpleNamespace(self_attn=SimpleNamespace(_forward_hooks=hooks_a)),
+                    SimpleNamespace(self_attn=SimpleNamespace(_forward_hooks=hooks_b)),
+                    SimpleNamespace(),
+                ]
+            )
+        )
+    )
+    worker._clear_attention_hooks(model)
+    assert hooks_a == {} and hooks_b == {}
+    # Mock models without t3.tfmr.layers do not raise
+    worker._clear_attention_hooks(SimpleNamespace())
+    worker._clear_attention_hooks(SimpleNamespace(t3=SimpleNamespace()))
+
+
+def test_check_chunk_audio_cases():
+    worker = _load_worker_module()
+    sr = 24000
+    text_30 = "a" * 30
+    silence = [0.0] * (sr * 2)
+    loud = [0.2] * (sr * 2)
+
+    # Clean normal chunk (2.0s for 30 chars => 15 cps)
+    assert worker._check_chunk_audio(silence, sr, text_30, {"steps": 40, "completed_at": 28, "forced_step": None}) == (None, 0.0)
+    # Empty telemetry (non-multilingual mock) stays clean
+    assert worker._check_chunk_audio(silence, sr, text_30, {}) == (None, 0.0)
+
+    # Early abort
+    reason, score = worker._check_chunk_audio([0.1] * int(sr * 0.5), sr, text_30, {"steps": 12, "completed_at": None})
+    assert reason == "early_abort" and score == 100.0
+
+    # Truncated fast
+    reason, score = worker._check_chunk_audio([0.1] * int(sr * 0.5), sr, text_30, {})
+    assert reason == "truncated_fast" and score == 100.0
+
+    # Slow outlier (4.0s for 30 chars => 7.5 cps)
+    reason, score = worker._check_chunk_audio([0.05] * (sr * 4), sr, text_30, {})
+    assert reason == "slow_outlier" and score > 0.0
+
+    # Tail hallucination: steps - completed_at >= 26 AND loud tail after (completed_at + 16)/25 s
+    wav_tail = [0.0] * int(sr * 2.0) + [0.2] * int(sr * 1.5)  # 3.5s total; completed_at=40 -> tail_start=(56/25)=2.24s
+    reason, score = worker._check_chunk_audio(wav_tail, sr, "a" * 40, {"steps": 70, "completed_at": 40, "forced_step": None})
+    assert reason == "tail_hallucination" and score == 30.0
+    # Same step gap but silent tail -> NOT flagged as tail hallucination
+    wav_silent_tail = [0.0] * int(sr * 3.5)
+    reason, _ = worker._check_chunk_audio(wav_silent_tail, sr, "a" * 40, {"steps": 70, "completed_at": 40, "forced_step": None})
+    assert reason is None
+
+    # Forced tail: forced_step set, steps - completed_at >= 20, loud tail after (completed_at + 14)/25 s
+    wav_forced = [0.0] * int(sr * 1.8) + [0.05] * int(sr * 1.2)  # 3.0s; completed_at=38 -> tail_start=2.08s
+    reason, score = worker._check_chunk_audio(wav_forced, sr, "a" * 35, {"steps": 60, "completed_at": 38, "forced_step": 60})
+    assert reason == "forced_tail" and score == 22.0
+
+
+def test_worker_retry_reseed_clears_hooks_and_picks_clean_take(monkeypatch, tmp_path, capsys):
+    import struct
+    import types
+
+    worker = _load_worker_module()
+
+    class PcmWav:
+        def __init__(self, samples):
+            self._pcm = struct.pack(f"<{len(samples)}h", *[max(-32767, min(32767, int(round(s * 32767)))) for s in samples])
+            self.shape = (1, len(samples))
+
+        def detach(self): return self
+        def cpu(self): return self
+        def reshape(self, *args): return self
+        def clamp(self, *args): return self
+        def __mul__(self, other): return self
+        def round(self): return self
+        def to(self, dtype): return self
+        def numpy(self): return self
+        def tobytes(self): return self._pcm
+
+    hooks = {}
+    hook_sizes_on_enter = []
+    seeds_seen = []
+    attempts = {"n": 0}
+    text = "The chandelier hangs high above the couple."
+
+    class FakeModel:
+        sr = 24000
+
+        def __init__(self):
+            self.t3 = types.SimpleNamespace(
+                tfmr=types.SimpleNamespace(
+                    layers=[types.SimpleNamespace(self_attn=types.SimpleNamespace(_forward_hooks=hooks))]
+                )
+            )
+
+        def generate(self, txt, **kwargs):
+            hook_sizes_on_enter.append(len(hooks))
+            hooks[len(hooks)] = lambda: None  # simulate leaked hook
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                # First take: too fast / truncated (0.5s for 43 chars)
+                return PcmWav([0.1] * 12000)
+            # Second take: clean 2.5s
+            return PcmWav([0.05] * 60000)
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.int16 = "int16"
+    fake_torch.set_num_threads = lambda n: None
+    fake_torch.manual_seed = lambda s: seeds_seen.append(s)
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+    fake_torch.backends = types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: False))
+    fake_numpy = types.ModuleType("numpy")
+    fake_numpy.random = types.SimpleNamespace(seed=lambda s: None)
+    fake_chatterbox = types.ModuleType("chatterbox")
+    fake_chatterbox.mtl_tts = types.ModuleType("chatterbox.mtl_tts")
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "numpy", fake_numpy)
+    monkeypatch.setitem(sys.modules, "chatterbox", fake_chatterbox)
+    monkeypatch.setitem(sys.modules, "chatterbox.mtl_tts", fake_chatterbox.mtl_tts)
+    monkeypatch.setattr(worker, "load_multilingual_v3", lambda device: FakeModel())
+
+    job_file = tmp_path / "job.json"
+    out_dir = tmp_path / "out"
+    job_file.write_text(
+        json.dumps({
+            "device": "cpu",
+            "out_dir": str(out_dir),
+            "temperature": 0.7,
+            "max_retries": 3,
+            "chunks": [{"text": text, "seed": 123}],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", [str(BUNDLED_WORKER), str(job_file)])
+    assert worker.main() == 0
+    assert attempts["n"] == 2
+    assert hook_sizes_on_enter == [0, 0] and hooks == {}
+    assert seeds_seen == [123, worker._next_seed(123)]
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    assert lines[-1]["i"] == 0 and lines[-1]["retries"] == 1 and "warning" not in lines[-1]
+    assert abs(lines[-1]["sec"] - 2.5) < 0.01
+
+    # All retries still flagged: emits warning and saves least-bad candidate
+    attempts["n"] = 0
+    seeds_seen.clear()
+
+    class AlwaysBadModel(FakeModel):
+        def generate(self, txt, **kwargs):
+            attempts["n"] += 1
+            if attempts["n"] == 2:
+                # slow_outlier (badness ~9.0) beats truncated_fast (badness 100.0)
+                return PcmWav([0.05] * (24000 * 8))
+            return PcmWav([0.1] * 12000)
+
+    monkeypatch.setattr(worker, "load_multilingual_v3", lambda device: AlwaysBadModel())
+    assert worker.main() == 0
+    assert attempts["n"] == 4
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    assert lines[-1]["retries"] == 3 and lines[-1]["warning"] == "slow_outlier"
+    assert abs(lines[-1]["sec"] - 8.0) < 0.01
+
+
+def test_alignment_stream_analyzer_telemetry_capture(monkeypatch):
+    import types
+
+    worker = _load_worker_module()
+
+    class FakeScalar:
+        def __init__(self, val): self._val = val
+        def item(self): return self._val
+
+    class FakeLogits:
+        def __init__(self, eos_val): self._eos_val = eos_val
+        def __getitem__(self, idx): return self
+        def max(self): return FakeScalar(self._eos_val)
+
+    class FakeAnalyzer:
+        eos_idx = 2
+
+        def __init__(self):
+            self.completed_at = None
+            self.complete = False
+            self.long_tail = False
+            self.alignment_repetition = False
+            self.token_repetition = False
+
+        def step(self, logits, next_token=None):
+            return logits
+
+    mod_name = "chatterbox.models.t3.inference.alignment_stream_analyzer"
+    fake_mod = types.ModuleType(mod_name)
+    fake_mod.AlignmentStreamAnalyzer = FakeAnalyzer
+    monkeypatch.setitem(sys.modules, mod_name, fake_mod)
+
+    worker._install_alignment_telemetry()
+    worker._install_alignment_telemetry()  # idempotent guard
+    tel = worker._new_telemetry()
+    worker._ACTIVE_TELEMETRY = tel
+    try:
+        az = FakeAnalyzer()
+        az.step(FakeLogits(1.0))
+        az.completed_at = 2
+        az.complete = True
+        az.step(FakeLogits(1.0))
+        az.long_tail = True
+        az.step(FakeLogits(15000.0))
+    finally:
+        worker._ACTIVE_TELEMETRY = None
+
+    assert tel == {
+        "steps": 3,
+        "completed_at": 2,
+        "forced_step": 3,
+        "forced_long_tail": True,
+        "forced_alignment_rep": False,
+        "forced_token_rep": False,
+    }

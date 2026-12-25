@@ -22,7 +22,8 @@ SERVER_CONFIG = REPO_ROOT / "config" / "server.json"
 DEFAULT_VOICE_WORKER = Path(__file__).resolve().parent / "providers" / "_bti_chatterbox_worker.py"
 
 TEMPO_KEYS = ("tempo",)
-DEFAULT_TEMPO = 1.08
+DEFAULT_TEMPO = 0.95
+DEFAULT_TEMPO_RANGE = [0.85, 1.2]
 # The two silences a project may set for itself (`voice/settings.json`, keys `lead` and `title`), in seconds: the silence before the first
 # word and the silence that holds the channel-name beat. A project without its own value uses `silence.lead` / `silence.title`.
 LEAD_RANGE = (0.2, 15.0)
@@ -35,7 +36,7 @@ _BUILTIN = {
     "silence": {"sentence": 0.50, "beat": 0.80, "chapter": 1.0, "card": 3.2, "card_length": 2.8, "title": 6.2, "lead": 0.35, "tail": 2.5},
     "intro": {"lead": 2.0, "title": 10.2},
     "new_project_tempo": DEFAULT_TEMPO,
-    "tempo": DEFAULT_TEMPO, "tempo_range": [1.0, 1.2],
+    "tempo": DEFAULT_TEMPO, "tempo_range": list(DEFAULT_TEMPO_RANGE),
     "pad": {"enabled": True, "level_db": -24, "duck": 0.37, "chord_seconds": 10},
     "chunk": {"min_chars": 40, "max_chars": 280},
     "target_minutes": 18, "max_part_minutes": 25,
@@ -125,7 +126,7 @@ def aligner_config(server: dict) -> dict | None:
 
 # ---------------------------------------------------------------- per-project settings
 def clamp_tempo(v, cfg: dict) -> float:
-    lo, hi = cfg.get("tempo_range", [1.0, 1.2])
+    lo, hi = cfg.get("tempo_range", DEFAULT_TEMPO_RANGE)
     try:
         x = float(v)
     except (TypeError, ValueError):

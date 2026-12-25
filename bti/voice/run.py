@@ -279,10 +279,24 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
         files.write_timing(pdir, timing)
         rate = round(st["matched"] / st["total"], 4) if st["total"] else 0.0
         quality = aligner.quality
+        tail_warnings = (
+            align_mod.detect_tail_warnings(cur.chunks, spans, heard, files.dry_path(pdir))
+            if quality == "aligned"
+            else []
+        )
+        if tail_warnings:
+            summary = ", ".join(
+                f"{w['id']}@{w['start']:.2f}-{w['end']:.2f}s (tail={w['trailing_sec']:.2f}s, {w['tail_rms_db']:.1f}dB)"
+                for w in tail_warnings
+            )
+            ctx.log(f"tail warnings ({len(tail_warnings)}): {summary}")
 
         def go(doc):
-            doc["timing"] = {"sig": cur.assemble_sig, "quality": quality, "match_rate": rate if quality == "aligned" else None,
-                             "words": len(words), "aligner": aligner.name, "at": store.now_iso()}
+            t_info = {"sig": cur.assemble_sig, "quality": quality, "match_rate": rate if quality == "aligned" else None,
+                      "words": len(words), "aligner": aligner.name, "at": store.now_iso()}
+            if tail_warnings:
+                t_info["tail_warnings"] = tail_warnings
+            doc["timing"] = t_info
             doc["timing_quality"] = quality
             doc["plan"] = {"assemble_sig": cur.assemble_sig, "text_hash": cur.text_hash, "chunk_ids": [c.id for c in cur.chunks],
                            "provider": cur.provider, "settings": cur.settings, "settings_sig": cur.settings_sig}
@@ -294,7 +308,8 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
             doc["finished_at"] = store.now_iso()
         files.update_manifest(pdir, go)
         floor = float(cfg["aligner"]["match_floor"])
-        return {"timing_quality": quality, "match_rate": rate, "low_match": bool(quality == "aligned" and rate < floor)}
+        return {"timing_quality": quality, "match_rate": rate, "low_match": bool(quality == "aligned" and rate < floor),
+                "tail_warnings": len(tail_warnings)}
 
     ac = int(sum(len(c.spoken) for c in plan.chunks))
     est_align = int(planner.estimate_audio_seconds(ac, cfg) * 0.4 + 60) if aligner.name == "whisper" else 10

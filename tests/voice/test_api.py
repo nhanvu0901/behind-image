@@ -50,15 +50,27 @@ def test_unknown_and_unapproved(client):
 
 
 def test_settings_validation_and_save(client):
+    r = client.put("/api/projects/vtest/voice/settings", json={"tempo": 0.95, "pad": False})
+    assert r.status_code == 200 and r.json()["settings"] == {"tempo": 0.95, "pad": False}
     r = client.put("/api/projects/vtest/voice/settings", json={"tempo": 1.1, "pad": False})
     assert r.status_code == 200 and r.json()["settings"] == {"tempo": 1.1, "pad": False}
-    for bad in ({"tempo": 2.0}, {"tempo": "fast"}, {"tempo": True}, {"pad": "yes"}, {"pronounce": []}, {"pronounce": {"": "x"}}, {"pronounce": {"a": 3}}):
+    for bad in ({"tempo": 0.5}, {"tempo": 2.0}, {"tempo": "fast"}, {"tempo": True}, {"pad": "yes"}, {"pronounce": []}, {"pronounce": {"": "x"}}, {"pronounce": {"a": 3}}):
         r = client.put("/api/projects/vtest/voice/settings", json=bad)
         assert r.status_code == 422 and r.json()["code"].startswith("bad_"), bad
     r = client.put("/api/projects/vtest/voice/settings", json={"pronounce": {"  mirror ": "mir ror"}})
     assert r.json()["pronounce"] == {"mirror": "mir ror"}
     assert files.read_pronounce(client.dir) == {"mirror": "mir ror"}
     assert files.read_settings(client.dir)["tempo"] == 1.1          # untouched by the second save
+
+
+def test_clamp_tempo_accepts_095_and_clamps_extremes():
+    from bti.voice.config import clamp_tempo, load_voice_config
+
+    cfg = load_voice_config()
+    assert cfg["tempo_range"] == [0.85, 1.2]
+    assert clamp_tempo(0.95, cfg) == 0.95
+    assert clamp_tempo(0.5, cfg) == 0.85
+    assert clamp_tempo(2.0, cfg) == 1.2
 
 
 def test_generate_validation(client):

@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
 import re
+import sys
+import wave
+from array import array
 from pathlib import Path
 
 from bti.textfold import squash
@@ -125,6 +129,87 @@ def build_words(chunks, spans: list[dict], heard: dict | None) -> tuple[list[dic
         words.extend(written_times(c.units, times, sp["start"], sp["end"]))
         ranges.append((w0, len(words)))
     return words, {"matched": matched, "total": total, "ranges": ranges}
+
+
+def detect_tail_warnings(
+    chunks,
+    spans: list[dict],
+    heard: dict | None,
+    dry_wav: Path,
+    *,
+    min_trailing_sec: float = 0.75,
+    min_tail_rms_db: float = -38.0,
+    margin_sec: float = 0.20,
+) -> list[dict]:
+    """Detect chunks with loud audio remaining after Whisper's last heard word."""
+    wav_path = Path(dry_wav)
+    if not heard or not wav_path.is_file():
+        return []
+    candidates = []
+    for c, sp in zip(chunks, spans):
+        h = heard.get(c.index)
+        if not h:
+            continue
+        last_e = max(float(w["e"]) for w in h)
+        sp_start = float(sp["start"])
+        sp_end = float(sp["end"])
+        trailing_sec = sp_end - last_e
+        if trailing_sec < min_trailing_sec:
+            continue
+        t_start = last_e + margin_sec
+        t_end = sp_end
+        if t_end - t_start < 0.10:
+            continue
+        candidates.append((c, sp_start, sp_end, trailing_sec, t_start, t_end))
+    if not candidates:
+        return []
+    warnings: list[dict] = []
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            nch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            sr = wf.getframerate()
+            nframes = wf.getnframes()
+            if sw != 2 or sr <= 0 or nch < 1 or nframes <= 0:
+                return []
+            for c, sp_start, sp_end, trailing_sec, t_start, t_end in candidates:
+                f0 = max(0, min(nframes, int(round(t_start * sr))))
+                f1 = max(0, min(nframes, int(round(t_end * sr))))
+                count = f1 - f0
+                if count <= 0:
+                    continue
+                wf.setpos(f0)
+                raw = wf.readframes(count)
+                pcm = array("h")
+                pcm.frombytes(raw)
+                if sys.byteorder == "big":
+                    pcm.byteswap()
+                frames = len(pcm) // nch
+                if frames <= 0:
+                    continue
+                if nch == 1:
+                    sum_sq = sum((s / 32768.0) ** 2 for s in pcm[:frames])
+                else:
+                    sum_sq = 0.0
+                    for fi in range(frames):
+                        base = fi * nch
+                        mono = sum(pcm[base:base + nch]) / (nch * 32768.0)
+                        sum_sq += mono * mono
+                rms = math.sqrt(sum_sq / frames)
+                tail_rms_db = 20.0 * math.log10(max(rms, 1e-6))
+                if tail_rms_db > min_tail_rms_db:
+                    warnings.append({
+                        "id": c.id,
+                        "index": c.index,
+                        "start": round(sp_start, 2),
+                        "end": round(sp_end, 2),
+                        "trailing_sec": round(trailing_sec, 2),
+                        "tail_rms_db": round(tail_rms_db, 1),
+                        "spoken": c.spoken[:80],
+                    })
+    except (OSError, EOFError, wave.Error):
+        return []
+    return warnings
 
 
 # ---------------------------------------------------------------- providers
