@@ -5,7 +5,9 @@ Each finding is a dict: {"shot": str, "code": str, "detail": str, "tier": 1}.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import math
+from typing import Callable, Sequence
 
 from bti.engine.camera_motion import turn_backs
 from bti.engine.limits import CANVAS_H, CANVAS_W
@@ -16,10 +18,23 @@ MAP_DWELL_MIN_S = 0.45
 MAP_PUSH_OVER_S = 0.25
 KEY_FAR_SHARE = 0.45
 MAIN_GAP_MAX_S = 95.0
+CLIP_SHORT_TOLERANCE_S = 0.5
 
 NON_MAIN_TECHNIQUES = frozenset({
     "MAP-01", "TIME-01", "TREE-01", "NUM-01", "DOC-01", "FOOT-01", "LAY-01", "X-LAY-01",
 })
+
+
+@dataclass(frozen=True)
+class CheckContext:
+    storyboard: dict
+    raw_shots: list[dict]
+    assets: dict
+    picks: dict | None = None
+    visual: dict | None = None
+
+
+Tier1Strategy = Callable[[CheckContext], list[dict]]
 
 
 def _shot_span(shots: list[dict], idx: int, storyboard: dict) -> tuple[float, float] | None:
@@ -280,7 +295,98 @@ def _check_main_painting_gap(shots: list[dict], storyboard: dict, picks: dict | 
     }
 
 
-def run_tier1_checks(storyboard: dict | None, picks: dict | None = None, visual: dict | None = None) -> list[dict]:
+def check_map_timing(ctx: CheckContext) -> list[dict]:
+    findings: list[dict] = []
+    for idx, shot in enumerate(ctx.raw_shots):
+        if shot.get("technique") != "MAP-01":
+            continue
+        span = _shot_span(ctx.raw_shots, idx, ctx.storyboard)
+        if span is None:
+            continue
+        hit = _check_map_timing(shot, span[0], span[1])
+        if hit:
+            findings.append(hit)
+    return findings
+
+
+def check_key_labels(ctx: CheckContext) -> list[dict]:
+    findings: list[dict] = []
+    for shot in ctx.raw_shots:
+        hit = _check_key_labels(shot, ctx.assets)
+        if hit:
+            findings.append(hit)
+    return findings
+
+
+def check_camera_restless(ctx: CheckContext) -> list[dict]:
+    findings: list[dict] = []
+    for shot in ctx.raw_shots:
+        hit = _check_camera_restless(shot)
+        if hit:
+            findings.append(hit)
+    return findings
+
+
+def check_main_painting_gap(ctx: CheckContext) -> list[dict]:
+    gap = _check_main_painting_gap(ctx.raw_shots, ctx.storyboard, ctx.picks, ctx.visual)
+    return [gap] if gap else []
+
+
+def check_clip_duration(ctx: CheckContext) -> list[dict]:
+    findings: list[dict] = []
+    for idx, shot in enumerate(ctx.raw_shots):
+        if shot.get("technique") != "FOOT-01":
+            continue
+        raw_slots = shot.get("slots")
+        footage = raw_slots.get("footage") if isinstance(raw_slots, dict) else None
+        asset_key = footage.get("asset") if isinstance(footage, dict) else None
+        asset = ctx.assets.get(asset_key) if isinstance(asset_key, str) else None
+        if not isinstance(asset, dict):
+            continue
+        asset_dur = asset.get("duration")
+        if isinstance(asset_dur, bool) or not isinstance(asset_dur, (int, float)):
+            continue
+        asset_dur_f = float(asset_dur)
+        if not math.isfinite(asset_dur_f) or asset_dur_f <= 0.0:
+            continue
+        span = _shot_span(ctx.raw_shots, idx, ctx.storyboard)
+        if span is None:
+            continue
+        raw_params = shot.get("params")
+        params = raw_params if isinstance(raw_params, dict) else {}
+        source_in_s = max(0.0, _safe_float(params.get("source_in_s"), 0.0))
+        speed = max(0.1, _safe_float(params.get("speed"), 1.0))
+        available_s = max(0.0, (asset_dur_f - source_in_s) / speed)
+        shot_dur = max(0.0, span[1] - span[0])
+        if shot_dur > available_s + CLIP_SHORT_TOLERANCE_S:
+            findings.append({
+                "shot": shot.get("id", ""),
+                "code": "clip_shorter_than_shot",
+                "detail": (
+                    f"clip/hoạt họa chỉ dài {available_s:.1f}s nhưng cảnh kéo dài "
+                    f"{shot_dur:.1f}s (hụt {shot_dur - available_s:.1f}s)"
+                ),
+                "tier": 1,
+            })
+    return findings
+
+
+TIER1_STRATEGIES: tuple[Tier1Strategy, ...] = (
+    check_map_timing,
+    check_key_labels,
+    check_camera_restless,
+    check_main_painting_gap,
+    check_clip_duration,
+)
+
+
+def run_tier1_checks(
+    storyboard: dict | None,
+    picks: dict | None = None,
+    visual: dict | None = None,
+    *,
+    strategies: Sequence[Tier1Strategy] = TIER1_STRATEGIES,
+) -> list[dict]:
     """Run deterministic Tier 1 visual checks on a storyboard.
 
     Returns a list of finding dicts: {"shot", "code", "detail", "tier": 1}.
@@ -290,7 +396,7 @@ def run_tier1_checks(storyboard: dict | None, picks: dict | None = None, visual:
     raw_shots = [s for s in storyboard.get("shots") or [] if isinstance(s, dict) and s.get("id") != END_SCREEN_ID]
     if not raw_shots:
         return []
-    assets = {}
+    assets: dict = {}
     if isinstance((picks or {}).get("assets"), dict):
         assets.update(picks["assets"])
     if isinstance(storyboard.get("assets"), dict):
@@ -298,21 +404,11 @@ def run_tier1_checks(storyboard: dict | None, picks: dict | None = None, visual:
             if isinstance(v, dict):
                 assets[k] = {**(assets.get(k) or {}), **v}
 
-    findings: list[dict] = []
-    for idx, shot in enumerate(raw_shots):
-        span = _shot_span(raw_shots, idx, storyboard)
-        if span is not None and shot.get("technique") == "MAP-01":
-            hit = _check_map_timing(shot, span[0], span[1])
-            if hit:
-                findings.append(hit)
-        hit = _check_key_labels(shot, assets)
-        if hit:
-            findings.append(hit)
-        hit = _check_camera_restless(shot)
-        if hit:
-            findings.append(hit)
-
-    gap = _check_main_painting_gap(raw_shots, storyboard, picks, visual)
-    if gap:
-        findings.append(gap)
-    return findings
+    ctx = CheckContext(
+        storyboard=storyboard,
+        raw_shots=raw_shots,
+        assets=assets,
+        picks=picks,
+        visual=visual,
+    )
+    return [hit for strategy in strategies for hit in strategy(ctx)]

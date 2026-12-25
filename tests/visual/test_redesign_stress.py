@@ -533,6 +533,60 @@ class TestTier1AndReviewStress:
         }
         assert tier1.run_tier1_checks(cleared_sb, picks=picks) == []
 
+    def test_strategy_registry_and_clip_shorter_than_shot(self):
+        assert tier1.check_clip_duration in tier1.TIER1_STRATEGIES
+        assets = {"anim2": {"kind": "video", "duration": 28.5}}
+        medusa_sb = {
+            "assets": assets,
+            "shots": [{
+                "id": "s_m030", "technique": "FOOT-01", "_t0": 247.0, "_t1": 281.33,
+                "slots": {"footage": {"asset": "anim2"}},
+                "params": {"source_in_s": 0.0, "speed": 1.0, "end_behavior": "hold"},
+            }],
+        }
+        findings = tier1.run_tier1_checks(medusa_sb, strategies=(tier1.check_clip_duration,))
+        assert len(findings) == 1
+        f = findings[0]
+        assert f["shot"] == "s_m030"
+        assert f["code"] == "clip_shorter_than_shot"
+        assert f["tier"] == 1
+        assert "28.5s" in f["detail"] and "34.3s" in f["detail"]
+        assert "clip_shorter_than_shot" in review.VISUAL_ISSUE_CODES
+        assert "clip_shorter_than_shot" in review.TIER1_WARN_CODES
+
+        # Exact fit or within +0.5s tolerance passes cleanly
+        ok_sb = {
+            "assets": {"anim2": {"kind": "video", "duration": 34.0}},
+            "shots": [{
+                "id": "s_ok", "technique": "FOOT-01", "_t0": 247.0, "_t1": 281.33,
+                "slots": {"footage": {"asset": "anim2"}},
+                "params": {"source_in_s": 0.0, "speed": 1.0},
+            }],
+        }
+        assert tier1.run_tier1_checks(ok_sb, strategies=(tier1.check_clip_duration,)) == []
+
+        # source_in_s reduces available duration; speed < 1.0 stretches it
+        in_sb = {
+            "assets": {"anim2": {"kind": "video", "duration": 35.0}},
+            "shots": [{
+                "id": "s_in", "technique": "FOOT-01", "_t0": 0.0, "_t1": 26.0,
+                "slots": {"footage": {"asset": "anim2"}},
+                "params": {"source_in_s": 10.0, "speed": 1.0},
+            }],
+        }
+        in_hits = tier1.run_tier1_checks(in_sb, strategies=(tier1.check_clip_duration,))
+        assert len(in_hits) == 1 and "25.0s" in in_hits[0]["detail"]
+
+        slow_sb = {
+            "assets": {"anim2": {"kind": "video", "duration": 20.0}},
+            "shots": [{
+                "id": "s_slow", "technique": "FOOT-01", "_t0": 0.0, "_t1": 35.0,
+                "slots": {"footage": {"asset": "anim2"}},
+                "params": {"source_in_s": 0.0, "speed": 0.5},
+            }],
+        }
+        assert tier1.run_tier1_checks(slow_sb, strategies=(tier1.check_clip_duration,)) == []
+
     def test_malformed_empty_storyboard_and_shots_json_roundtrip(self, tmp_path: Path):
         assert tier1.run_tier1_checks(None) == []
         assert tier1.run_tier1_checks({}) == []
@@ -806,7 +860,7 @@ class TestAnimationPipelineStress:
 
     def test_archival_print_edge_cases_and_duration_clamping(self, tmp_path: Path):
         assert animate.clamp_duration(1.0) == 6.0
-        assert animate.clamp_duration(120.0) == 35.0
+        assert animate.clamp_duration(120.0) == 60.0
         spec = {
             "id": "ap1",
             "style": "archival_print",

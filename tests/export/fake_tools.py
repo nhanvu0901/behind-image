@@ -80,6 +80,11 @@ def mux(argv):
 
 def ffmpeg(argv):
     log("ffmpeg", argv)
+    if any("blackdetect" in a for a in argv):
+        seg = os.environ.get("FAKE_BLACK_SEG")
+        if seg:
+            print(seg, file=sys.stderr)
+        return 0
     if "ebur128=peak=true" in argv:
         if not os.environ.get("FAKE_NO_LOUD"):
             print("[Parsed_ebur128_0 @ 0x1] Summary:\n\n  Integrated loudness:\n    I:         -15.1 LUFS\n    Threshold: -25.2 LUFS\n\n"

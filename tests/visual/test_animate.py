@@ -171,7 +171,7 @@ def test_schema_and_validation_for_animations_signature_and_map_via():
 def test_clamp_duration_and_clean_folio_labels():
     assert animate.clamp_duration(1.2) == 6.0
     assert animate.clamp_duration(15.5) == 15.5
-    assert animate.clamp_duration(99.0) == 35.0
+    assert animate.clamp_duration(99.0) == 60.0
     assert animate.clamp_duration(float("nan")) == 6.0
 
     # Zero forbidden AI-document stamps allowed in sketchbook_folio
@@ -277,8 +277,55 @@ def test_render_all_five_animation_styles_1080p(tmp_path: Path, monkeypatch: pyt
             assert upper_plaster.mean() > 140.0  # bright architectural plaster, NOT flat dark brown
             assert upper_plaster.mean() - lower_wainscot.mean() > 45.0  # clear wainscot contrast
             assert rgb.std() > 35.0
+
+        # Final frame must NOT fade to pitch black (even if FOOT-01 holds past clip end).
+        cap.set(cv2.CAP_PROP_POS_FRAMES, n_frames - 1)
+        ok_last, last_frame = cap.read()
+        assert ok_last and last_frame is not None
+        assert float(last_frame.mean()) > 30.0, f"{style} final frame faded dark: mean={last_frame.mean():.2f}"
     finally:
         cap.release()
+
+
+def test_animation_duration_includes_inter_moment_pauses_and_cushion():
+    words = [
+        {"w": "intro", "s": 0.0, "e": 4.0},
+        # Contiguous run m030..m032 with silence gaps between every moment
+        {"w": "a", "s": 247.0, "e": 255.0},   # 8.0s spoken, 2.0s pause -> next 257.0
+        {"w": "b", "s": 257.0, "e": 265.0},   # 8.0s spoken, 3.0s pause -> next 268.0
+        {"w": "c", "s": 268.0, "e": 280.5},   # 12.5s spoken, 0.83s pause -> next 281.33
+        # Next moment after the animation
+        {"w": "after", "s": 281.33, "e": 286.0},
+        # Second non-contiguous run at the very end of the video
+        {"w": "late", "s": 300.0, "e": 304.0},
+    ]
+    visual = {
+        "moments": [
+            {"id": "m029", "w0": 0, "w1": 1, "show": {"whole": True}},
+            {"id": "m030", "w0": 1, "w1": 2, "show": {"animation": "anim2"}},
+            {"id": "m031", "w0": 2, "w1": 3, "show": {"animation": "anim2"}},
+            {"id": "m032", "w0": 3, "w1": 4, "show": {"animation": "anim2"}},
+            {"id": "m033", "w0": 4, "w1": 5, "show": {"whole": True}},
+        ]
+    }
+    timing = {"words": words, "chapters": []}
+    # True span: 281.33 - 247.0 = 34.33s (vs old 28.5s sum of spoken spans!) + 0.6s cushion = 34.93s
+    assert job.animation_duration(visual, timing, "anim2") == pytest.approx(34.93, abs=1e-3)
+    assert job.animation_duration(visual, timing, "missing") == 0.0
+
+    # Non-contiguous runs sum their true spans + one cushion; last moment ends at words[-1]["e"]
+    visual_split = {
+        "moments": [
+            *visual["moments"],
+            {"id": "m034", "w0": 5, "w1": 6, "show": {"animation": "anim2"}},
+        ]
+    }
+    # (281.33 - 247.0) + (304.0 - 300.0) + 0.6 = 38.93s
+    assert job.animation_duration(visual_split, timing, "anim2") == pytest.approx(38.93, abs=1e-3)
+
+    # Chapter lead card between speech_end and next moment caps the slot_end cleanly
+    timing_lead = {"words": words, "chapters": [{"id": "c3", "lead": {"start": 280.9, "end": 281.33}}]}
+    assert job.animation_duration(visual, timing_lead, "anim2") == pytest.approx(280.9 - 247.0 + 0.6, abs=1e-3)
 
 
 def test_projection_and_composer_continuous_foot01_and_fallback():
@@ -358,7 +405,7 @@ def test_render_planned_animations_end_to_end_and_error_fallback(tmp_path: Path,
     # Fast synthetic renderer seam producing a valid tiny MP4 so test completes in <1s
     def fake_renderer(spec, dur, out_path, **kwargs):
         assert spec["id"] == "anim1"
-        assert dur == pytest.approx(14.0, abs=0.05)
+        assert dur == pytest.approx(14.6, abs=0.05)
         assert kwargs["main_image"] == main_img
         assert kwargs["use_real_models"] is False
         subprocess.run([

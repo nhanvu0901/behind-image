@@ -12,6 +12,13 @@ from pathlib import Path
 LOUDNESS_TARGET = -15.0          # integrated, LUFS (the voice stage's target)
 LOUDNESS_TOLERANCE = 1.5
 PEAK_LIMIT = -1.0                # dBTP; the voice stage aims for -1.5
+BLACK_MIN_DUR_S = 1.5
+BLACK_PIX_TH = 0.10
+BLACK_EDGE_MARGIN_S = 2.0
+
+_BLACK_RE = re.compile(
+    r"black_start:(?P<start>[\d.]+)\s+black_end:(?P<end>[\d.]+)\s+black_duration:(?P<duration>[\d.]+)"
+)
 
 
 class ToolError(Exception):
@@ -87,14 +94,70 @@ def measure_loudness(ffmpeg: list[str], path, timeout: float = 600) -> dict:
     return m
 
 
+def parse_black_segments(
+    text: str,
+    *,
+    total_dur: float | None = None,
+    edge_margin_s: float = BLACK_EDGE_MARGIN_S,
+) -> list[dict]:
+    """Parse ffmpeg `blackdetect` stderr output and ignore segments touching the outer edge margin."""
+    margin = max(0.0, float(edge_margin_s))
+    segments: list[dict] = []
+    for m in _BLACK_RE.finditer(text or ""):
+        start = float(m.group("start"))
+        end = float(m.group("end"))
+        duration = float(m.group("duration"))
+        if start < margin:
+            continue
+        if total_dur is not None and end > float(total_dur) - margin:
+            continue
+        segments.append({
+            "start": round(start, 3),
+            "end": round(end, 3),
+            "duration": round(duration, 3),
+        })
+    return segments
+
+
+def detect_black_segments(
+    mp4_path,
+    *,
+    min_dur_s: float = BLACK_MIN_DUR_S,
+    pix_th: float = BLACK_PIX_TH,
+    edge_margin_s: float = BLACK_EDGE_MARGIN_S,
+    ffmpeg: list[str] | str | None = None,
+    total_dur: float | None = None,
+    timeout: float = 600,
+) -> list[dict]:
+    """Run ffmpeg `blackdetect` on an MP4 and return mid-video black segments.
+
+    Fail-safe: returns [] if ffmpeg is unavailable or exits with an error.
+    """
+    exe = [ffmpeg] if isinstance(ffmpeg, str) else list(ffmpeg) if ffmpeg else ["ffmpeg"]
+    vf = f"blackdetect=d={min_dur_s}:pix_th={pix_th}"
+    cmd = [*exe, "-hide_banner", "-i", str(mp4_path), "-vf", vf, "-an", "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if r.returncode != 0:
+        return []
+    text = r.stderr.decode("utf-8", "replace")
+    if total_dur is None:
+        dur_match = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", text)
+        if dur_match:
+            total_dur = int(dur_match.group(1)) * 3600 + int(dur_match.group(2)) * 60 + float(dur_match.group(3))
+    return parse_black_segments(text, total_dur=total_dur, edge_margin_s=edge_margin_s)
+
+
 def _item(key, ok, value, expected=None, level="fail", note=""):
     return {"key": key, "status": "ok" if ok else level, "value": value, "expected": expected, "note": note}
 
 
-def report_card(info: dict, loud: dict | None, *, expected_frames: int, expected_duration: float, fps: int = 30, audio_duration: float | None = None, merged_chapters: int = 0) -> list[dict]:
+def report_card(info: dict, loud: dict | None, *, expected_frames: int, expected_duration: float, fps: int = 30, audio_duration: float | None = None, merged_chapters: int = 0, black_segments: list[dict] | None = None) -> list[dict]:
     """The report card: a list of `{key, status: ok|warn|fail, value, expected, note}`.
 
-    Keys: audio_length (the mix against the video, 0.5 s allowed), chapters_merged, duration, frames, loudness, true_peak, audio, chapters, size, video."""
+    Keys: audio_length (the mix against the video, 0.5 s allowed), black_segments, chapters_merged, duration, frames, loudness, true_peak, audio, chapters, size, video."""
     v, a = info.get("video"), info.get("audio")
     items = []
     items.append(_item("video", bool(v and v.get("codec") == "h264"), (v or {}).get("codec"), "h264"))
@@ -114,6 +177,9 @@ def report_card(info: dict, loud: dict | None, *, expected_frames: int, expected
         lu, tp = loud.get("lufs"), loud.get("true_peak")
         items.append(_item("loudness", lu is not None and abs(lu - LOUDNESS_TARGET) <= LOUDNESS_TOLERANCE, lu, LOUDNESS_TARGET, "warn"))
         items.append(_item("true_peak", tp is not None and tp <= PEAK_LIMIT, tp, PEAK_LIMIT, "warn"))
+    if black_segments is not None:
+        note = "; ".join(f"{seg['start']:.1f}–{seg['end']:.1f}s ({seg['duration']:.1f}s)" for seg in black_segments)
+        items.append(_item("black_segments", not black_segments, len(black_segments), 0, "warn", note=note))
     ch = info.get("chapters") or []
     items.append(_item("chapters", len(ch) >= 2, len(ch), None, "warn"))
     items.append(_item("chapters_merged", merged_chapters == 0, merged_chapters, 0, "warn"))

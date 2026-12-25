@@ -10,9 +10,10 @@ from bti.identity.end_screen import SHOT_ID as END_SCREEN_ID
 
 VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'main_painting_partial': 'review_main_painting_partial', 'named_not_seen': 'review_named_not_seen', 'camera_restless': 'review_camera_restless',
                       'mark_unneeded': 'review_mark_unneeded', 'mark_missing': 'review_mark_missing',
-                      'map_timing_clipped': 'review_map_timing_clipped', 'key_label_far': 'review_key_label_far'}
+                      'map_timing_clipped': 'review_map_timing_clipped', 'key_label_far': 'review_key_label_far',
+                      'clip_shorter_than_shot': 'review_clip_shorter_than_shot'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
-TIER1_WARN_CODES = frozenset({'map_timing_clipped', 'key_label_far'})
+TIER1_WARN_CODES = frozenset({'map_timing_clipped', 'key_label_far', 'clip_shorter_than_shot'})
 MARK_OPPOSITES = {'mark_unneeded': 'mark_missing', 'mark_missing': 'mark_unneeded'}
 # A review-driven edit fixes what was flagged with pictures already in the pool: it never starts a picture
 # search, so it gets a shorter agent budget that fits inside one job window with room to spare.
@@ -33,7 +34,8 @@ LABELS = {'picture_mismatch': 'Hình không đúng nội dung lời dẫn',
           'mark_unneeded': 'Dấu chỉ không cần thiết',
           'mark_missing': 'Thiếu dấu chỉ hoặc chữ đọc',
           'map_timing_clipped': 'Nhãn hoặc đường đi trên bản đồ bị cắt trước khi kết thúc cảnh',
-          'key_label_far': 'Nhãn chú thích nằm quá xa chi tiết được gọi tên'}
+          'key_label_far': 'Nhãn chú thích nằm quá xa chi tiết được gọi tên',
+          'clip_shorter_than_shot': 'Clip hoặc hoạt họa ngắn hơn thời lượng cảnh'}
 
 
 def _ignore_unknown(shot, code):

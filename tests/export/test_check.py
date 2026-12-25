@@ -65,3 +65,40 @@ def test_audio_length_and_merged_chapters():
 def test_worst():
     assert check.worst([{"status": "ok"}, {"status": "warn"}]) == "warn"
     assert check.worst([{"status": "warn"}, {"status": "fail"}]) == "fail"
+
+
+BLACK_LOG = """  Duration: 00:05:00.00, start: 0.000000, bitrate: 3500 kb/s
+[blackdetect @ 0x1] black_start:0.0 black_end:0.4 black_duration:0.4
+[blackdetect @ 0x1] black_start:275.4 black_end:281.33 black_duration:5.93
+[blackdetect @ 0x1] black_start:298.2 black_end:300.0 black_duration:1.8
+"""
+
+
+def test_parse_black_segments_filters_outer_margins():
+    segs = check.parse_black_segments(BLACK_LOG, total_dur=300.0, edge_margin_s=2.0)
+    assert segs == [{"start": 275.4, "end": 281.33, "duration": 5.93}]
+    assert check.parse_black_segments("no black here", total_dur=300.0) == []
+
+
+def test_detect_black_segments_fail_safe_and_report_card(monkeypatch):
+    class FakeProc:
+        returncode = 0
+        stderr = BLACK_LOG.encode("utf-8")
+
+    monkeypatch.setattr(check.subprocess, "run", lambda *a, **kw: FakeProc())
+    segs = check.detect_black_segments("video.mp4", min_dur_s=1.5, pix_th=0.10, edge_margin_s=2.0)
+    assert segs == [{"start": 275.4, "end": 281.33, "duration": 5.93}]
+
+    c = card(loud={"lufs": -15.0, "true_peak": -1.7}, black_segments=segs)
+    assert c["black_segments"]["status"] == "warn"
+    assert c["black_segments"]["value"] == 1
+    assert "275.4–281.3s (5.9s)" in c["black_segments"]["note"]
+
+    c_clean = card(loud={"lufs": -15.0, "true_peak": -1.7}, black_segments=[])
+    assert c_clean["black_segments"]["status"] == "ok" and c_clean["black_segments"]["value"] == 0
+
+    def boom(*a, **kw):
+        raise FileNotFoundError("ffmpeg missing")
+
+    monkeypatch.setattr(check.subprocess, "run", boom)
+    assert check.detect_black_segments("video.mp4") == []

@@ -448,8 +448,14 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
         audio_duration = st.get("audio_duration")
         if end_screen.is_enabled(inp.storyboard):
             audio_duration = (info.get("audio") or {}).get("duration")
+        black_segments = check.detect_black_segments(
+            final,
+            ffmpeg=tools.ffmpeg,
+            total_dur=info.get("duration") or end,
+        )
         card = check.report_card(info, loud, expected_frames=frames, expected_duration=end, fps=settings.fps,
-                                  audio_duration=audio_duration, merged_chapters=st.get("merged", 0))
+                                  audio_duration=audio_duration, merged_chapters=st.get("merged", 0),
+                                  black_segments=black_segments)
         ctx.progress(0.7, "Lưu tệp")
         d = st["desc"]
         parts_info = st["parts_info"]

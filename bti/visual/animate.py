@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 W, H = 1920, 1080
 FPS = 30
 MIN_DURATION_S = 6.0
-MAX_DURATION_S = 35.0
+MAX_DURATION_S = 60.0
 
 # Locked Raking Light Style Bible palette (RGB)
 PAPER = (243, 235, 217)       # #F3EBD9
@@ -101,6 +101,11 @@ def _ss01(t: float, a: float, b: float) -> float:
         return 1.0
     x = (t - a) / (b - a)
     return x * x * (3.0 - 2.0 * x)
+
+
+def _fade_in(t: float, duration_s: float, max_fade_s: float = 0.45, share: float = 0.15) -> float:
+    """Smooth fade-in at clip start; keeps the final frame at full brightness (no fade-to-black)."""
+    return _ss01(t, 0.0, min(max_fade_s, duration_s * share))
 
 
 def _font(kind: str, size: int) -> ImageFont.FreeTypeFont:
@@ -1836,7 +1841,7 @@ def _render_archival_print(
 
         frame *= lamp_gain
         frame += rng_grain.uniform(-0.85, 0.85, size=(H, W, 1)).astype(np.float32)
-        fade = _ss01(t, 0.0, min(0.42, duration_s * 0.14)) * (1.0 - _ss01(t, duration_s - min(0.42, duration_s * 0.14), duration_s))
+        fade = _fade_in(t, duration_s, 0.42, 0.14)
         return np.clip(frame * fade, 0.0, 255.0).astype(np.uint8)
 
     return _write_frames(out_path, duration_s, frame_fn)
@@ -2411,7 +2416,7 @@ def _render_etching_cutout(
 
         # Archival rag-paper grain + vignette + smooth fades (ZERO text boxes, ZERO vector waves!)
         frame = frame * vignette + grain_bank[fi % len(grain_bank)]
-        fade = _ss01(t, 0.0, min(0.42, duration_s * 0.14)) * (1.0 - _ss01(t, duration_s - min(0.42, duration_s * 0.14), duration_s))
+        fade = _fade_in(t, duration_s, 0.42, 0.14)
         return np.clip(frame * fade * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
 
     return _write_frames(out_path, duration_s, frame_fn)
@@ -2641,7 +2646,7 @@ def _render_gallery_wall(
         M = np.array([[zoom, 0.0, W / 2.0 - cam_x * zoom], [0.0, zoom, H / 2.0 - cam_y * zoom]], dtype=np.float32)
         frame = cv2.warpAffine(wall, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
         frame *= vig
-        fade = _ss01(t, 0.0, min(0.45, duration_s * 0.15)) * (1.0 - _ss01(t, duration_s - min(0.45, duration_s * 0.15), duration_s))
+        fade = _fade_in(t, duration_s, 0.45, 0.15)
         return np.clip(frame * fade, 0, 255).astype(np.uint8)
 
     return _write_frames(out_path, duration_s, frame_fn)
@@ -2715,7 +2720,7 @@ def _render_ink_to_oil(
         frame = cv2.warpAffine(np.clip(blended, 0, 255).astype(np.uint8), M, (W, H),
                                flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
         frame *= vig
-        fade = _ss01(t, 0.0, min(0.45, duration_s * 0.15)) * (1.0 - _ss01(t, duration_s - min(0.45, duration_s * 0.15), duration_s))
+        fade = _fade_in(t, duration_s, 0.45, 0.15)
         return np.clip(frame * fade, 0, 255).astype(np.uint8)
 
     return _write_frames(out_path, duration_s, frame_fn)
@@ -2945,7 +2950,7 @@ def _render_sketchbook_folio(
         M = cv2.getRotationMatrix2D((W / 2.0, H / 2.0), 0.0, zoom)
         frame = cv2.warpAffine(frame, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         frame *= vig
-        fade = _ss01(t, 0.0, min(0.45, duration_s * 0.15)) * (1.0 - _ss01(t, duration_s - min(0.45, duration_s * 0.15), duration_s))
+        fade = _fade_in(t, duration_s, 0.45, 0.15)
         return np.clip(frame * fade, 0, 255).astype(np.uint8)
 
     return _write_frames(out_path, duration_s, frame_fn)

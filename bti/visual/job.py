@@ -286,20 +286,80 @@ def _animation_caption(anim: dict) -> dict | str:
     return title
 
 
-def animation_duration(visual: dict, timing: dict, anim_id: str) -> float:
-    """Sum exact spoken duration across all moments referencing an animation id."""
-    from bti.visual.validate import _moment_span
+ANIMATION_DURATION_CUSHION_S = 0.6
 
+
+def _valid_word_span(moment: object, n_words: int) -> tuple[int, int] | None:
+    if not isinstance(moment, dict):
+        return None
+    w0, w1 = moment.get('w0'), moment.get('w1')
+    if (
+        isinstance(w0, int) and isinstance(w1, int)
+        and not isinstance(w0, bool) and not isinstance(w1, bool)
+        and 0 <= w0 < w1 <= n_words
+    ):
+        return w0, w1
+    return None
+
+
+def animation_duration(visual: dict, timing: dict, anim_id: str) -> float:
+    """Compute true timeline duration across contiguous runs referencing `anim_id`.
+
+    For each contiguous run `[start_idx .. end_idx]`, spans from the start of
+    `moments[start_idx]` to the start of the next moment `moments[end_idx + 1]`
+    (respecting any chapter lead mark in between), or the final word end when
+    `end_idx` is the last moment. Includes inter-moment silence pauses plus a
+    small safety cushion so slight rounding/retimes never under-render.
+    """
     words = timing.get('words') or []
+    moments = visual.get('moments') or []
+    n_words = len(words)
+    lead_starts = sorted(
+        float(ch['lead']['start'])
+        for ch in (timing.get('chapters') or [])
+        if isinstance(ch, dict)
+        and isinstance(ch.get('lead'), dict)
+        and isinstance(ch['lead'].get('start'), (int, float))
+        and not isinstance(ch['lead'].get('start'), bool)
+    )
+
+    def _matches(moment: object) -> bool:
+        if not isinstance(moment, dict):
+            return False
+        show = moment.get('show')
+        return isinstance(show, dict) and show.get('animation') == anim_id
+
     total = 0.0
-    for moment in visual.get('moments') or []:
-        show = moment.get('show') or {}
-        if not isinstance(show, dict) or show.get('animation') != anim_id:
+    idx = 0
+    while idx < len(moments):
+        if not _matches(moments[idx]):
+            idx += 1
             continue
-        w0, w1 = moment.get('w0'), moment.get('w1')
-        if isinstance(w0, int) and isinstance(w1, int) and not isinstance(w0, bool) and not isinstance(w1, bool) and 0 <= w0 < w1 <= len(words):
-            total += _moment_span(moment, timing)
-    return total
+        start_idx = idx
+        while idx + 1 < len(moments) and _matches(moments[idx + 1]):
+            idx += 1
+        end_idx = idx
+        idx += 1
+
+        spans = [sp for m in moments[start_idx:end_idx + 1] if (sp := _valid_word_span(m, n_words)) is not None]
+        if not spans:
+            continue
+        run_start = float(words[spans[0][0]]['s'])
+        speech_end = float(words[spans[-1][1] - 1]['e'])
+        slot_end = speech_end
+        if end_idx + 1 < len(moments):
+            nxt_span = _valid_word_span(moments[end_idx + 1], n_words)
+            if nxt_span is not None:
+                slot_end = max(speech_end, float(words[nxt_span[0]]['s']))
+        for ls in lead_starts:
+            if speech_end <= ls < slot_end:
+                slot_end = ls
+                break
+        total += max(0.0, slot_end - run_start)
+
+    if total <= 0.0:
+        return 0.0
+    return total + ANIMATION_DURATION_CUSHION_S
 
 
 def _pixel_box_from_region(reg: object) -> tuple[float, float, float, float] | None:

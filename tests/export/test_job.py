@@ -70,6 +70,8 @@ def test_the_mux_command_has_no_video_filter_or_subtitle_track(patch_run, projec
     cmds = [c["argv"] for c in fake_tools.calls("ffmpeg")]
     assert cmds
     for argv in cmds:
+        if any("blackdetect" in a for a in argv):
+            continue
         s = " ".join(argv)
         assert "-vf" not in s and "subtitles=" not in s and "-filter_complex" not in s and "ass=" not in s
     mux = next(a for a in cmds if "-map_chapters" in a)
