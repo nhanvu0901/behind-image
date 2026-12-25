@@ -806,3 +806,84 @@ def test_ink_to_oil_preserves_portrait_head_markers(tmp_path: Path):
     finally:
         cap.release()
 
+
+def test_style_renderers_registry_and_custom_di(tmp_path: Path):
+    assert tuple(animate.STYLE_RENDERERS) == animate.SUPPORTED_STYLES
+    assert set(animate.SUPPORTED_STYLES) == {
+        "archival_print",
+        "etching_cutout",
+        "gallery_wall",
+        "ink_to_oil",
+        "sketchbook_folio",
+    }
+    for renderer in animate.STYLE_RENDERERS.values():
+        assert callable(renderer)
+
+    seen_ctx: list[animate.AnimationContext] = []
+
+    def fake_renderer(ctx: animate.AnimationContext) -> Path:
+        seen_ctx.append(ctx)
+        ctx.out_path.write_bytes(b"ok")
+        return ctx.out_path
+
+    out = animate.render_animation(
+        {"style": "custom_style", "title": "DI Check"},
+        1.5,
+        tmp_path / "custom.mp4",
+        project_dir=tmp_path,
+        renderers={"custom_style": fake_renderer},
+    )
+    assert out == tmp_path / "custom.mp4"
+    assert len(seen_ctx) == 1
+    assert isinstance(seen_ctx[0], animate.AnimationContext)
+    assert seen_ctx[0].duration_s == animate.MIN_DURATION_S
+    assert seen_ctx[0].spec["style"] == "custom_style"
+
+    with pytest.raises(ValueError, match="custom_style"):
+        animate.render_animation(
+            {"style": "missing_style"},
+            6.0,
+            tmp_path / "miss.mp4",
+            project_dir=tmp_path,
+            renderers={"custom_style": fake_renderer},
+        )
+
+
+def test_render_clip_applies_vignette_fade_and_keeps_final_frame(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    captured: list[tuple[float, np.ndarray]] = []
+
+    def fake_write_frames(out_path: Path, duration_s: float, frame_fn):
+        for fi, t in enumerate((0.0, 0.2, duration_s)):
+            u = t / duration_s
+            captured.append((t, frame_fn(t, u, fi)))
+        return Path(out_path)
+
+    from bti.visual.animations import common as anim_common
+
+    monkeypatch.setattr(anim_common, "_write_frames", fake_write_frames)
+
+    ctx = animate.AnimationContext(
+        spec={"style": "test"},
+        duration_s=6.0,
+        out_path=tmp_path / "clip.mp4",
+        project_dir=tmp_path,
+    )
+    vig = np.full((2, 2, 1), 0.5, dtype=np.float32)
+
+    res = animate.render_clip(
+        ctx,
+        lambda _t, _u, _fi: np.full((2, 2, 3), 260.0, dtype=np.float32),
+        vignette=vig,
+        fade_max_s=0.4,
+        fade_share=0.15,
+    )
+    assert res == tmp_path / "clip.mp4"
+    # t=0 fades from black
+    assert int(captured[0][1].max()) == 0
+    # t=0.2 is midpoint of 0.4s smoothstep fade-in with 0.5 vignette -> 260 * 0.5 * 0.5 = 65
+    assert captured[1][1].dtype == np.uint8
+    assert int(captured[1][1].mean()) == 65
+    # final frame keeps full brightness (260 * 0.5 * 1.0 = 130, no fade-to-black)
+    assert int(captured[2][1].mean()) == 130
+
+

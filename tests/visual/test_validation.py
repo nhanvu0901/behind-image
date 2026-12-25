@@ -823,3 +823,29 @@ def test_borrowed_picture_returns_counts_views_instead_of_moments_and_rejects_du
     finding, = [i for i in issues if i.get("code") == "borrowed_picture_returns"]
     assert finding["level"] == "review" and finding["hint"]
     assert finding["args"] == {"picture": "study", "count": 3, "moments": ["m0", "m3", "m5"]}
+
+
+def test_validation_rules_registry_and_dependency_injection():
+    from bti.visual.validate import VALIDATION_RULES, ValidationContext, check_heads_v9
+
+    assert VALIDATION_RULES
+    assert all(callable(rule) for rule in VALIDATION_RULES)
+
+    # A doc with multiple issues (V1, V2, V3) but missing heads when require_heads=True:
+    # passing rules=(check_heads_v9,) must emit ONLY the heads issue.
+    doc = sample()
+    doc["moments"][0].update(w1=1, show={"region": "SKY"})
+    tm = {"words": [{"w": "A", "s": 0, "e": .2}, {"w": "river.", "s": .2, "e": 2}], "beats": [{"id": "b1", "w0": 0, "w1": 2}]}
+    only_heads = validate(doc, tm, require_heads=True, rules=(check_heads_v9,))
+    assert [i.get("code") for i in only_heads] == ["heads_required"]
+
+    # Injecting a single custom fake rule executes only that rule.
+    seen = []
+
+    def fake_rule(ctx: ValidationContext) -> None:
+        seen.append(ctx.doc["schema"])
+        ctx.issue("CUSTOM", None, "fake finding", code="fake_code")
+
+    custom = validate(valid(), timing(), rules=(fake_rule,))
+    assert seen == ["bti.visual/1"]
+    assert custom == [{"rule": "CUSTOM", "moment": None, "message": "fake finding", "code": "fake_code"}]
