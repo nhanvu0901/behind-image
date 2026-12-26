@@ -1,8 +1,12 @@
 """Automatic pronunciation table for non-English words and proper names.
 
 Calls a lightweight single-turn model (default `agy:gemini-4-neon-low`) once per narration revision
-to fill `voice/pronounce.json` with English phonetic respellings for ChatterboxTTS. Existing manual
-entries are never overwritten, and model failures degrade gracefully without blocking voice synthesis.
+to fill `voice/pronounce.json`:
+  - `chatterbox`: English phonetic respellings (`prompts/pronounce.md`), tracked via `auto_narration_rev`.
+  - `azure_omni_vc`: BCP-47 `lang:<locale>` tags (`prompts/pronounce_azure.md`), tracked via `auto_azure_narration_rev`.
+
+Existing manual entries are never overwritten (for `azure_omni_vc`, existing `lang:` entries are
+never overwritten), and model failures degrade gracefully without blocking voice synthesis.
 """
 from __future__ import annotations
 
@@ -15,14 +19,18 @@ from typing import Callable
 from bti.script import models as script_models
 from bti.script.providers import ProviderError, get_provider
 
-from . import files, speak
+from . import files, speak, ssml
+from .lexicon import parse_lang_locale
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROMPT_FILE = REPO_ROOT / "prompts" / "pronounce.md"
+AZURE_PROMPT_FILE = REPO_ROOT / "prompts" / "pronounce_azure.md"
 DEFAULT_MODEL = "agy:gemini-4-neon-low"
 DEFAULT_TIMEOUT = 120.0
 MAX_AUTO_ENTRIES = 60
 MAX_TABLE = 500
+ALLOWED_AZURE_LOCALES = frozenset({"fr-FR", "it-IT", "nl-NL", "de-DE", "es-ES", "pt-PT", "ja-JP"})
+SUPPORTED_PROVIDERS = frozenset({"chatterbox", "azure_omni_vc"})
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
 _SPOKEN_OK = re.compile(r"^[A-Za-z][A-Za-z \-']*$")
@@ -36,6 +44,11 @@ _PLAIN_ENGLISH = frozenset({
 })
 
 
+def rev_key(provider: str = "chatterbox") -> str:
+    """Return the `voice/pronounce.json` revision metadata key for `provider`."""
+    return "auto_azure_narration_rev" if provider == "azure_omni_vc" else "auto_narration_rev"
+
+
 def pronounce_config(cfg: dict | None) -> dict:
     raw = (cfg or {}).get("pronounce")
     d = raw if isinstance(raw, dict) else {}
@@ -46,8 +59,10 @@ def pronounce_config(cfg: dict | None) -> dict:
     }
 
 
-def load_prompt(path: Path | None = None) -> str:
-    p = Path(path) if path else PROMPT_FILE
+def load_prompt(path: Path | None = None, *, mode: str = "chatterbox") -> str:
+    if path is not None:
+        return Path(path).read_text(encoding="utf-8").strip()
+    p = AZURE_PROMPT_FILE if mode == "azure_omni_vc" else PROMPT_FILE
     return p.read_text(encoding="utf-8").strip()
 
 
@@ -112,11 +127,50 @@ def _extract_json_object(raw: str) -> dict | None:
     return None
 
 
-def parse_entries(raw: str, text: str) -> dict[str, str]:
-    """Extract and validate a clean `{written: spoken}` table matching actual runs in `text`."""
+def _parse_azure_entries(obj: dict, text: str) -> dict[str, str]:
+    latin_spans = ssml.find_latin_spans(text)
+    out: dict[str, str] = {}
+    seen_lower: set[str] = set()
+    for k, v in obj.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            continue
+        written = " ".join(k.split()).strip(" \t\r\n.,;:!?\"“”‘’()[]{}")
+        if len(written) < 2 or len(written) > 80:
+            continue
+        if written.lower() in _PLAIN_ENGLISH:
+            continue
+        locale = parse_lang_locale(v)
+        if locale is None or locale not in ALLOWED_AZURE_LOCALES:
+            continue
+        low = " ".join(written.replace("’", "'").split()).lower()
+        if low in seen_lower:
+            continue
+        pat = re.compile(ssml._phrase_pattern(written), re.IGNORECASE)
+        is_single_ascii = ssml._is_single_ascii_word(written)
+        valid_match = False
+        for m in pat.finditer(text):
+            if ssml._overlaps_any(m.start(), m.end(), latin_spans):
+                continue
+            if is_single_ascii and not m.group(0)[:1].isupper():
+                continue
+            valid_match = True
+            break
+        if not valid_match:
+            continue
+        seen_lower.add(low)
+        out[written] = f"lang:{locale}"
+        if len(out) >= MAX_AUTO_ENTRIES:
+            break
+    return out
+
+
+def parse_entries(raw: str, text: str, *, mode: str = "chatterbox") -> dict[str, str]:
+    """Extract and validate a clean `{written: spoken_or_lang}` table matching actual runs in `text`."""
     obj = _extract_json_object(raw)
     if not obj:
         return {}
+    if mode == "azure_omni_vc":
+        return _parse_azure_entries(obj, text)
     candidates: list[tuple[str, str, tuple[str, ...]]] = []
     max_n = 0
     for k, v in obj.items():
@@ -174,7 +228,8 @@ def should_run(pdir: Path, plan, cfg: dict | None = None, *, scope="changed") ->
     pc = pronounce_config(cfg)
     if not pc["enabled"]:
         return False
-    if getattr(plan, "provider", None) != "chatterbox":
+    provider = getattr(plan, "provider", None)
+    if provider not in SUPPORTED_PROVIDERS:
         return False
     if isinstance(scope, list):
         return False
@@ -184,15 +239,16 @@ def should_run(pdir: Path, plan, cfg: dict | None = None, *, scope="changed") ->
     if not rev:
         return False
     meta = files.read_pronounce_meta(pdir)
-    return meta.get("auto_narration_rev") != rev
+    return meta.get(rev_key(provider)) != rev
 
 
 def generate_pronunciations(text: str, *, model_id: str = DEFAULT_MODEL, timeout: float = DEFAULT_TIMEOUT,
-                            cancel=None, complete_fn: Callable[..., str] | None = None) -> dict[str, str]:
-    """Run one single-turn model call and return validated `{written: spoken}` entries."""
+                            cancel=None, complete_fn: Callable[..., str] | None = None,
+                            mode: str = "chatterbox") -> dict[str, str]:
+    """Run one single-turn model call and return validated entries for `mode`."""
     if not (text or "").strip():
         return {}
-    system = load_prompt()
+    system = load_prompt(mode=mode)
     user = f"NARRATION:\n\n{text.strip()}"
     if complete_fn is not None:
         raw = complete_fn(system, user, timeout=timeout, cancel=cancel)
@@ -202,63 +258,93 @@ def generate_pronunciations(text: str, *, model_id: str = DEFAULT_MODEL, timeout
             raise ProviderError(spec.get("unavailable_kind") or "config", str(spec["unavailable"]))
         complete = get_provider(spec["provider"])
         raw = complete(spec, system, user, timeout=timeout, cancel=cancel)
-    return parse_entries(raw, text)
+    return parse_entries(raw, text, mode=mode)
 
 
 def ensure_pronounce(pdir: Path, narration, *, cfg: dict | None = None, cancel=None, log=None,
-                     complete_fn: Callable[..., str] | None = None) -> dict[str, str]:
-    """Populate `voice/pronounce.json` for `narration` once per narration revision.
+                     complete_fn: Callable[..., str] | None = None,
+                     provider: str = "chatterbox") -> dict[str, str]:
+    """Populate `voice/pronounce.json` for `narration` once per narration revision and provider mode.
 
-    Existing manual entries always win. Any non-cancellation model/network error is logged and
-    ignored so voice synthesis is never blocked by the pronunciation helper.
-    Returns the dict of newly added entries.
+    Existing manual entries always win for `chatterbox`; for `azure_omni_vc`, existing `lang:` entries
+    are never overwritten and missing/non-`lang:` entries are safely added/upgraded without deleting
+    unrelated entries. Any non-cancellation model/network error is logged and ignored.
+    Returns the dict of newly added/upgraded entries.
     """
     pc = pronounce_config(cfg)
     if not pc["enabled"]:
         return {}
+    mode = "azure_omni_vc" if provider == "azure_omni_vc" else "chatterbox"
+    rk = rev_key(mode)
     rev = narration.rev()
     meta = files.read_pronounce_meta(pdir)
-    if meta.get("auto_narration_rev") == rev:
+    if meta.get(rk) == rev:
         return {}
     text = narration_text(narration)
     if not text:
         return {}
     try:
         generated = generate_pronunciations(
-            text, model_id=pc["model"], timeout=pc["timeout"], cancel=cancel, complete_fn=complete_fn,
+            text, model_id=pc["model"], timeout=pc["timeout"], cancel=cancel,
+            complete_fn=complete_fn, mode=mode,
         )
     except ProviderError as e:
         if e.kind == "cancelled":
             raise
         if log:
-            log(f"auto-pronounce skipped ({e.kind}): {e.message}")
+            log(f"auto-pronounce ({mode}) skipped ({e.kind}): {e.message}")
         return {}
     except Exception as e:  # noqa: BLE001 - pronunciation helper never blocks voice synthesis
         if log:
-            log(f"auto-pronounce skipped ({type(e).__name__}): {e}")
+            log(f"auto-pronounce ({mode}) skipped ({type(e).__name__}): {e}")
         return {}
 
     added: dict[str, str] = {}
     with files.project_lock(pdir):
+        existing_meta = files.read_pronounce_meta(pdir)
         existing = files.read_pronounce(pdir)
-        existing_lower = {" ".join(k.lower().split()) for k in existing}
         merged = dict(existing)
-        for k, v in generated.items():
-            if len(merged) >= MAX_TABLE:
-                break
-            if " ".join(k.lower().split()) in existing_lower:
-                continue
-            merged[k] = v
-            added[k] = v
-        files.write_pronounce(
-            pdir,
-            merged,
-            meta={"auto_narration_rev": rev, "auto_model": pc["model"], "auto_keys": sorted(added)},
-        )
+        if mode == "azure_omni_vc":
+            existing_by_lower = {" ".join(k.lower().split()): k for k in existing}
+            existing_lang_lower = {
+                " ".join(k.lower().split())
+                for k, v in existing.items()
+                if parse_lang_locale(v) is not None
+            }
+            for k, v in generated.items():
+                low = " ".join(k.lower().split())
+                if low in existing_lang_lower:
+                    continue
+                prev_key = existing_by_lower.get(low)
+                if prev_key is None and len(merged) >= MAX_TABLE:
+                    break
+                if prev_key is not None and prev_key != k:
+                    merged.pop(prev_key, None)
+                merged[k] = v
+                existing_by_lower[low] = k
+                added[k] = v
+            new_meta = dict(existing_meta)
+            new_meta["auto_azure_narration_rev"] = rev
+            new_meta["auto_azure_model"] = pc["model"]
+            new_meta["auto_azure_keys"] = sorted(added)
+        else:
+            existing_lower = {" ".join(k.lower().split()) for k in existing}
+            for k, v in generated.items():
+                if len(merged) >= MAX_TABLE:
+                    break
+                if " ".join(k.lower().split()) in existing_lower:
+                    continue
+                merged[k] = v
+                added[k] = v
+            new_meta = dict(existing_meta)
+            new_meta["auto_narration_rev"] = rev
+            new_meta["auto_model"] = pc["model"]
+            new_meta["auto_keys"] = sorted(added)
+        files.write_pronounce(pdir, merged, meta=new_meta)
     if log:
         if added:
             sample = ", ".join(f"{k} -> {v}" for k, v in list(added.items())[:8])
-            log(f"auto-pronounce ({pc['model']}): added {len(added)} entry(ies): {sample}")
+            log(f"auto-pronounce ({mode}, {pc['model']}): added {len(added)} entry(ies): {sample}")
         else:
-            log(f"auto-pronounce ({pc['model']}): no foreign/tricky entries needed")
+            log(f"auto-pronounce ({mode}, {pc['model']}): no foreign/tricky entries needed")
     return added

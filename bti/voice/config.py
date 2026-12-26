@@ -34,9 +34,10 @@ DEFAULT_SYNTH = {"exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "d
 
 DEFAULT_AZURE_OMNI_VC = {
     "voice": "en-US-Andrew:DragonHDOmniV2Neural",
-    "timeout": 60,
+    "temperature": 0.4,
+    "timeout": 90,
     "tempo": 1.0,
-    "chunk": {"min_chars": 160, "max_chars": 520},
+    "chunk": {"min_chars": 160, "max_chars": 2400},
 }
 
 _BUILTIN = {
@@ -180,8 +181,11 @@ def azure_omni_vc_config(cfg: dict | None) -> dict:
     raw = (cfg or {}).get("azure_omni_vc")
     merged = _merge(DEFAULT_AZURE_OMNI_VC, raw if isinstance(raw, dict) else {})
     chunk = merged.get("chunk") if isinstance(merged.get("chunk"), dict) else {}
+    temp_raw = merged.get("temperature", DEFAULT_AZURE_OMNI_VC["temperature"])
+    temp = None if temp_raw is None else float(temp_raw)
     return {
         "voice": str(merged.get("voice") or DEFAULT_AZURE_OMNI_VC["voice"]),
+        "temperature": temp,
         "timeout": float(merged.get("timeout") or DEFAULT_AZURE_OMNI_VC["timeout"]),
         "tempo": float(merged.get("tempo", DEFAULT_AZURE_OMNI_VC["tempo"])),
         "chunk": {

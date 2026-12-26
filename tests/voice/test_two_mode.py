@@ -38,7 +38,7 @@ def test_chunk_bounds_and_tempo_by_provider(tmp_path):
     assert cfg["tempo"] == 0.95
     assert cfg["new_project_tempo"] == 0.95
     assert provider_chunk_bounds(cfg, "chatterbox") == (40, 280)
-    assert provider_chunk_bounds(cfg, "azure_omni_vc") == (160, 520)
+    assert provider_chunk_bounds(cfg, "azure_omni_vc") == (160, 2400)
 
     saved = {"tempo": 0.95, "pad": True}
     assert provider_tempo(saved, cfg, "chatterbox") == 0.95
@@ -56,7 +56,7 @@ def test_beat_friendly_chunking_and_cache_isolation(tmp_path):
     assert cb_plan.settings["tempo"] == 0.95
     assert az_plan.settings["tempo"] == 1.0
     assert cb_plan.settings_sig != az_plan.settings_sig
-    assert "azure_omni_vc:en-US-Andrew:DragonHDOmniV2Neural" in az_plan.settings_sig
+    assert "azure_omni_vc:en-US-Andrew:DragonHDOmniV2Neural:t0.4:chapter" in az_plan.settings_sig
     assert len(az_plan.chunks) < len(cb_plan.chunks)
 
     # Chatterbox uses project ASCII respelling and emits NO SSML.
@@ -154,3 +154,64 @@ def test_state_spec_exposes_explicit_only_voice_generate_final():
     # Ensure auto_run loop never references voice.generate_final.
     loop_src = Path(state_api.__file__).resolve().parents[1] / "auto_run" / "loop.py"
     assert "voice.generate_final" not in loop_src.read_text(encoding="utf-8")
+
+
+def test_azure_chapter_level_chunking_and_beat_accurate_timing(tmp_path):
+    from bti.voice import align as align_mod
+    from bti.voice.timingfile import build_timing
+
+    texts = {
+        "c1": [
+            ("b0001", "In 1434, Jan van Eyck painted the portrait in Bruges."),
+            ("b0002", "Giovanni di Nicolao Arnolfini stands beside Costanza Trenta."),
+            ("b0003", "A single burning candle hangs above their joined hands."),
+        ],
+        "c2": [
+            ("b0004", "Behind them, a convex mirror hangs on the wall in Ghent."),
+            ("b0005", "Two tiny figures appear inside the curved glass reflection."),
+        ],
+    }
+    cfg = load_voice_config()
+    pdir = write_project(tmp_path, "chap_mode", texts=texts)
+    az_plan = make_plan(pdir, cfg=cfg, provider="azure_omni_vc", worker={"reference": "machiavelli_ref.wav"})
+    cb_plan = make_plan(pdir, cfg=cfg, provider="chatterbox", worker={"reference": "machiavelli_ref.wav"})
+
+    # Azure packs each chapter into 1 continuous chunk while chatterbox stays beat/sentence-chunked.
+    assert len(az_plan.chunks) == 2
+    assert az_plan.chunks[0].beats == ["b0001", "b0002", "b0003"]
+    assert az_plan.chunks[1].beats == ["b0004", "b0005"]
+    assert "\n\n" in az_plan.chunks[0].ssml
+    assert 'parameters="temperature=0.4"' in az_plan.chunks[0].ssml
+    assert len(cb_plan.chunks) == 5
+
+    # Chapters keep exact gap kinds and silence lengths matching chatterbox.
+    assert az_plan.chunks[0].gap_kind == cb_plan.chunks[0].gap_kind
+    assert az_plan.chunks[0].gap == cb_plan.chunks[0].gap
+    assert az_plan.chunks[1].gap_kind == cb_plan.chunks[3].gap_kind
+    assert az_plan.chunks[1].gap == cb_plan.chunks[3].gap
+
+    c1_start = az_plan.chunks[0].gap
+    c1_end = c1_start + 14.0
+    c2_start = c1_end + az_plan.chunks[1].gap
+    c2_end = c2_start + 9.0
+    spans = [
+        {"index": 0, "id": az_plan.chunks[0].id, "start": round(c1_start, 4), "end": round(c1_end, 4)},
+        {"index": 1, "id": az_plan.chunks[1].id, "start": round(c2_start, 4), "end": round(c2_end, 4)},
+    ]
+    words, st = align_mod.build_words(az_plan.chunks, spans, None)
+    timing = build_timing(az_plan, spans, words, st["ranges"], round(c2_end + 2.5, 4), cfg)
+
+    assert [b["id"] for b in timing["beats"]] == ["b0001", "b0002", "b0003", "b0004", "b0005"]
+    # Every beat covers non-overlapping contiguous written words.
+    prev_w1 = 0
+    for b in timing["beats"]:
+        assert b["w0"] == prev_w1
+        assert b["w1"] > b["w0"]
+        assert b["start"] < b["end"]
+        prev_w1 = b["w1"]
+    assert prev_w1 == len(timing["words"])
+    assert timing["words"][timing["beats"][1]["w0"]]["w"] == "Giovanni"
+    assert timing["words"][timing["beats"][2]["w0"]]["w"] == "A"
+    assert timing["words"][timing["beats"][3]["w0"]]["w"] == "Behind"
+    assert timing["words"][timing["beats"][4]["w0"]]["w"] == "Two"
+    assert [c["id"] for c in timing["chapters"]] == ["c1", "c2"]

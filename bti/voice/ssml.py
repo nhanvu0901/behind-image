@@ -3,6 +3,11 @@
 Wraps matched foreign-language phrases in `<lang xml:lang="{locale}">...</lang>` inside a standard
 SSML `<speak>`/`<voice>` envelope. Standalone `&` is normalized to `and` before XML escaping to
 avoid Azure SSML entity parsing bugs.
+
+Matching is case-insensitive (longest-match-first) while preserving the narration's exact casing
+inside `<lang>`. Single-word ASCII rules require an uppercase initial in the narration so ordinary
+lowercase English words are never tagged, and Latin inscription clauses (`fuit hic`, `fecit`,
+`pinxit`, `anno domini`) are protected from mid-phrase `<lang>` switches.
 """
 from __future__ import annotations
 
@@ -12,8 +17,28 @@ from xml.sax.saxutils import escape
 from .lexicon import parse_lang_locale
 
 DEFAULT_VOICE = "en-US-Andrew:DragonHDOmniV2Neural"
+DEFAULT_TEMPERATURE = 0.4
 _ATTR_ENTITIES = {'"': "&quot;", "'": "&apos;"}
 _STANDALONE_AMP_RE = re.compile(r"(?<!\S)&(?!\S)")
+
+_LATIN_MARKER_RE = re.compile(r"(?<!\w)(?:fuit\s+hic|fecit|pinxit|anno\s+domini)(?!\w)", re.I)
+_LATIN_TOKEN_RE = re.compile(r"[^\s,;!?—–―:()\[\]\"“”]+")
+_CLAUSE_SEP_RE = re.compile(r"[,;:!?—–―]|(?<!\b[A-Z])\.(?=\s|$)")
+_NAME_PARTICLES = frozenset({
+    "van", "von", "de", "da", "di", "du", "la", "le", "el", "del", "der", "den", "des", "ter", "ten",
+})
+_LATIN_STOP_WORDS = frozenset({
+    "a", "an", "the", "it", "this", "that", "these", "those",
+    "he", "she", "they", "we", "you", "his", "her", "their", "its",
+    "in", "on", "at", "by", "for", "with", "from", "to", "of",
+    "and", "or", "but", "as", "if", "when", "where", "while", "which", "who", "whom", "whose",
+    "because", "although", "though",
+    "is", "are", "was", "were", "be", "been",
+    "reads", "says", "wrote", "signed", "inscribed", "labeled", "labelled", "titled", "called",
+    "named", "painted", "above", "below", "near", "here", "there", "latin", "reading",
+    "means", "translating", "translated", "naming", "showing", "telling", "marking", "dating", "written",
+})
+_PROPER_OR_INITIAL_RE = re.compile(r"^[A-Z][a-zA-ZÀ-ÖØ-öø-ÿ.]*$")
 
 
 def _esc_text(s: str) -> str:
@@ -28,6 +53,89 @@ def _normalize_text(text: str) -> str:
     return _STANDALONE_AMP_RE.sub("and", str(text or ""))
 
 
+def _is_single_ascii_word(phrase: str) -> bool:
+    return (" " not in phrase) and all(ord(ch) < 128 for ch in phrase)
+
+
+def _strip_word_punct(tok: str) -> str:
+    return tok.strip(".,;:!?\"“”‘’()[]{}")
+
+
+def _clause_bounds(text: str, start: int, end: int) -> tuple[int, int]:
+    lo = 0
+    for m in _CLAUSE_SEP_RE.finditer(text, 0, start):
+        lo = m.end()
+    hi = len(text)
+    m_after = _CLAUSE_SEP_RE.search(text, end)
+    if m_after is not None:
+        hi = m_after.start()
+    return lo, hi
+
+
+def find_latin_spans(text: str) -> list[tuple[int, int]]:
+    """Return merged `[start, end)` spans protecting Latin inscription clauses from `<lang>` tags.
+
+    Detects Latin markers (`fuit hic`, `fecit`, `pinxit`, `anno domini`, case-insensitive), expands
+    backward across adjacent proper-name/initial/particle tokens (up to clause start or English stop
+    word), and expands forward across remaining Latin/year tokens in that clause.
+    """
+    s = str(text or "")
+    if not s:
+        return []
+    raw_spans: list[tuple[int, int]] = []
+    for marker in _LATIN_MARKER_RE.finditer(s):
+        c_lo, c_hi = _clause_bounds(s, marker.start(), marker.end())
+        span_start = marker.start()
+        span_end = marker.end()
+
+        # Backward expansion across adjacent proper-name, initial, and nobiliary particle tokens.
+        before_tokens = list(_LATIN_TOKEN_RE.finditer(s, c_lo, marker.start()))
+        for tok_m in reversed(before_tokens):
+            tok = tok_m.group(0)
+            core = _strip_word_punct(tok)
+            if not core:
+                break
+            low = core.lower()
+            if low in _LATIN_STOP_WORDS:
+                break
+            if low in _NAME_PARTICLES or _PROPER_OR_INITIAL_RE.fullmatch(tok):
+                span_start = tok_m.start()
+            else:
+                break
+
+        # Forward expansion across remaining Latin / year / proper-name tokens in the clause.
+        after_tokens = list(_LATIN_TOKEN_RE.finditer(s, marker.end(), c_hi))
+        for tok_m in after_tokens:
+            tok = tok_m.group(0)
+            core = _strip_word_punct(tok)
+            if not core:
+                break
+            if core.lower() in _LATIN_STOP_WORDS:
+                break
+            span_end = tok_m.end()
+
+        raw_spans.append((span_start, span_end))
+
+    if not raw_spans:
+        return []
+    raw_spans.sort()
+    merged: list[tuple[int, int]] = [raw_spans[0]]
+    for a, b in raw_spans[1:]:
+        pa, pb = merged[-1]
+        if a <= pb:
+            merged[-1] = (pa, max(pb, b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _overlaps_any(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    for a, b in spans:
+        if start < b and end > a:
+            return True
+    return False
+
+
 def _phrase_pattern(phrase: str) -> str:
     # Match straight or curly apostrophes interchangeably inside multi-word names
     # (e.g. "Les Demoiselles d'Avignon" vs "Les Demoiselles d’Avignon").
@@ -38,7 +146,7 @@ def _phrase_pattern(phrase: str) -> str:
     return rf"(?<!\w){body}(?!\w)"
 
 
-def _compile_rules(lang_rules: dict[str, str] | None) -> tuple[re.Pattern | None, dict[str, str]]:
+def _compile_rules(lang_rules: dict[str, str] | None) -> tuple[re.Pattern | None, dict[str, tuple[str, bool]]]:
     if not lang_rules:
         return None, {}
     valid: list[tuple[str, str]] = []
@@ -55,16 +163,15 @@ def _compile_rules(lang_rules: dict[str, str] | None) -> tuple[re.Pattern | None
     # Longest-match-first so e.g. "Jan van Eyck" matches before "van Eyck",
     # and "Giovanni di Nicolao Arnolfini" matches before "Arnolfini".
     valid.sort(key=lambda item: (-len(item[0]), item[0]))
-    lookup: dict[str, str] = {}
+    lookup: dict[str, tuple[str, bool]] = {}
     branches: list[str] = []
     for phrase, locale in valid:
-        norm_key = " ".join(phrase.replace("’", "'").split())
+        norm_key = " ".join(phrase.replace("’", "'").split()).lower()
         if norm_key in lookup:
             continue
-        lookup[norm_key] = locale
+        lookup[norm_key] = (locale, _is_single_ascii_word(phrase))
         branches.append(_phrase_pattern(phrase))
-    # Case-aware matching (no re.IGNORECASE) so e.g. proper nouns stay distinct.
-    return re.compile("|".join(branches)), lookup
+    return re.compile("|".join(branches), re.IGNORECASE), lookup
 
 
 def build_chunk_ssml_info(
@@ -72,14 +179,16 @@ def build_chunk_ssml_info(
     lang_rules: dict[str, str] | None = None,
     *,
     voice: str = DEFAULT_VOICE,
+    temperature: float | None = DEFAULT_TEMPERATURE,
 ) -> tuple[str, bool]:
-    """Return `(ssml_xml, has_lang_tags)` for one narration chunk."""
+    """Return `(ssml_xml, has_lang_tags)` for one narration chunk or chapter."""
     clean_text = _normalize_text(text)
     pattern, lookup = _compile_rules(lang_rules)
     if pattern is None:
         inner = _esc_text(clean_text)
         has_lang = False
     else:
+        latin_spans = find_latin_spans(clean_text)
         pieces: list[str] = []
         pos = 0
         has_lang = False
@@ -87,10 +196,14 @@ def build_chunk_ssml_info(
             if m.start() > pos:
                 pieces.append(_esc_text(clean_text[pos:m.start()]))
             matched = m.group(0)
-            norm_key = " ".join(matched.replace("’", "'").split())
-            locale = lookup.get(norm_key)
-            if locale:
-                pieces.append(f'<lang xml:lang="{_esc_attr(locale)}">{_esc_text(matched)}</lang>')
+            norm_key = " ".join(matched.replace("’", "'").split()).lower()
+            entry = lookup.get(norm_key)
+            if (
+                entry is not None
+                and not _overlaps_any(m.start(), m.end(), latin_spans)
+                and (not entry[1] or matched[:1].isupper())
+            ):
+                pieces.append(f'<lang xml:lang="{_esc_attr(entry[0])}">{_esc_text(matched)}</lang>')
                 has_lang = True
             else:
                 pieces.append(_esc_text(matched))
@@ -99,9 +212,10 @@ def build_chunk_ssml_info(
             pieces.append(_esc_text(clean_text[pos:]))
         inner = "".join(pieces)
 
+    temp_attr = f' parameters="temperature={temperature:g}"' if temperature is not None else ""
     ssml = (
         '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
-        f'<voice name="{_esc_attr(voice)}">{inner}</voice>'
+        f'<voice name="{_esc_attr(voice)}"{temp_attr}>{inner}</voice>'
         "</speak>"
     )
     return ssml, has_lang
@@ -112,7 +226,8 @@ def build_chunk_ssml(
     lang_rules: dict[str, str] | None = None,
     *,
     voice: str = DEFAULT_VOICE,
+    temperature: float | None = DEFAULT_TEMPERATURE,
 ) -> str:
-    """Build clean Azure Neural SSML XML for one chunk."""
-    ssml, _ = build_chunk_ssml_info(text, lang_rules, voice=voice)
+    """Build clean Azure Neural SSML XML for one chunk or chapter."""
+    ssml, _ = build_chunk_ssml_info(text, lang_rules, voice=voice, temperature=temperature)
     return ssml

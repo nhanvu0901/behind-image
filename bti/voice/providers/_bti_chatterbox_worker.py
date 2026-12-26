@@ -181,8 +181,8 @@ def _wav_to_pcm_and_samples(wav, torch_mod, np_mod):
     return pcm, samples
 
 
-def _postprocess_vc_waveform(wav, sr: int, torch_mod, *, fade_ms: float = 10.0, peak_limit: float = 0.98) -> bytes:
-    """Apply clean 10ms edge fade-in/out and peak-limit only if peak > 0.98; return 16-bit mono PCM."""
+def _fade_vc_waveform(wav, sr: int, torch_mod, *, fade_ms: float = 10.0):
+    """Return 1-D float tensor with clean edge fade-in/out applied (before concatenation/limiting)."""
     x = wav.detach().cpu().reshape(-1).float().clone()
     n = int(x.shape[-1])
     if n > 0:
@@ -191,11 +191,121 @@ def _postprocess_vc_waveform(wav, sr: int, torch_mod, *, fade_ms: float = 10.0, 
             ramp = torch_mod.linspace(0.0, 1.0, fade_n, dtype=x.dtype)
             x[:fade_n] *= ramp
             x[-fade_n:] *= ramp.flip(0)
+    return x
+
+
+def _finalize_vc_pcm(wav, torch_mod, *, peak_limit: float = 0.98) -> bytes:
+    """Peak-limit 1-D float tensor only if peak > `peak_limit` and convert to 16-bit mono PCM."""
+    x = wav.detach().cpu().reshape(-1).float().clone()
+    if int(x.shape[-1]) > 0:
         peak = float(x.abs().max().item())
         if peak > peak_limit:
             x *= peak_limit / peak
         x = x.clamp(-1.0, 1.0)
     return (x * 32767.0).round().to(torch_mod.int16).numpy().tobytes()
+
+
+def _postprocess_vc_waveform(wav, sr: int, torch_mod, *, fade_ms: float = 10.0, peak_limit: float = 0.98) -> bytes:
+    """Apply clean 10ms edge fade-in/out and peak-limit only if peak > 0.98; return 16-bit mono PCM."""
+    x = _fade_vc_waveform(wav, sr, torch_mod, fade_ms=fade_ms)
+    return _finalize_vc_pcm(x, torch_mod, peak_limit=peak_limit)
+
+
+def _split_wav_on_silences(
+    wav_path: Path,
+    work_dir: Path,
+    *,
+    max_s: float = 24.0,
+    target_min_s: float = 14.0,
+    tail_min_s: float = 5.0,
+) -> list[Path]:
+    """Split a continuous 16-bit mono WAV at silence valleys so ChatterboxVC stays well-conditioned.
+
+    Returns `[wav_path]` untouched when duration <= `max_s`. Uses pure numpy + stdlib `wave`.
+    """
+    with wave.open(str(wav_path), "rb") as wf:
+        nch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        sr = wf.getframerate()
+        nframes = wf.getnframes()
+        if nch != 1 or sw != 2 or sr <= 0 or nframes <= 0:
+            return [wav_path]
+        if nframes / float(sr) <= max_s:
+            return [wav_path]
+        raw = wf.readframes(nframes)
+
+    import numpy as np
+
+    samples = np.frombuffer(raw, dtype=np.int16)
+    nframes = int(samples.shape[0])
+    if nframes / float(sr) <= max_s:
+        return [wav_path]
+
+    frame_n = max(1, int(round(sr * 0.020)))
+    num_frames = nframes // frame_n
+    if num_frames <= 0:
+        return [wav_path]
+    trimmed = samples[:num_frames * frame_n].astype(np.float32) / 32768.0
+    frames = trimmed.reshape(num_frames, frame_n)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    rms_db = 20.0 * np.log10(np.maximum(rms, 1e-6))
+
+    min_sil_frames = max(1, int(round(0.25 * sr / frame_n)))
+    quiet = rms_db < -36.0
+    valleys: list[int] = []
+    idx = 0
+    while idx < num_frames:
+        if not quiet[idx]:
+            idx += 1
+            continue
+        end = idx
+        while end < num_frames and quiet[end]:
+            end += 1
+        if end - idx >= min_sil_frames:
+            mid_sample = int(((idx + end) / 2.0) * frame_n)
+            valleys.append(min(max(mid_sample, 0), nframes))
+        idx = end
+
+    max_n = int(round(max_s * sr))
+    min_n = int(round(target_min_s * sr))
+    tail_n = int(round(tail_min_s * sr))
+    cuts: list[int] = []
+    pos = 0
+    while nframes - pos > max_n:
+        lo = pos + min_n
+        hi = pos + max_n
+        hi_tail = nframes - tail_n
+        hi_eff = min(hi, hi_tail) if hi_tail >= lo else hi
+
+        cand = [v for v in valleys if lo <= v <= hi_eff]
+        if cand:
+            cut = cand[-1]
+        else:
+            f_lo = max(0, min(num_frames - 1, lo // frame_n))
+            f_hi = max(f_lo + 1, min(num_frames, (hi_eff + frame_n - 1) // frame_n))
+            best_f = f_lo + int(np.argmin(rms_db[f_lo:f_hi]))
+            cut = int(best_f * frame_n + frame_n // 2)
+            cut = min(max(cut, lo), hi_eff)
+        if cut <= pos or cut >= nframes:
+            break
+        cuts.append(cut)
+        pos = cut
+
+    if not cuts:
+        return [wav_path]
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    bounds = [0, *cuts, nframes]
+    stem = wav_path.stem.lstrip(".") or "chunk"
+    seg_paths: list[Path] = []
+    for k in range(len(bounds) - 1):
+        a, b = bounds[k], bounds[k + 1]
+        if b <= a:
+            continue
+        seg_path = work_dir / f".az_seg_{stem}_{k:03d}.wav"
+        _write_pcm_wav(seg_path, samples[a:b].tobytes(), sr)
+        seg_paths.append(seg_path)
+    return seg_paths or [wav_path]
 
 
 def _accepts_kwarg(fn, name: str) -> bool:
@@ -462,7 +572,7 @@ def _run_azure_omni_vc(job: dict, out_dir: Path, prompt: str | None, torch_mod) 
         print(json.dumps({"error": f"vc_init: {_redact_key(repr(exc), azure_key)[:240]}"}), flush=True)
         return 1
 
-    az_timeout = float(azure_cfg.get("timeout") or 60.0)
+    az_timeout = float(azure_cfg.get("timeout") or 90.0)
     max_retries = max(0, int(azure_cfg.get("max_retries", 3)))
     for i, ch in enumerate(job["chunks"]):
         ssml_text = ch.get("ssml") or ""
@@ -470,6 +580,7 @@ def _run_azure_omni_vc(job: dict, out_dir: Path, prompt: str | None, torch_mod) 
             print(json.dumps({"i": i, "error": "missing ssml for azure_omni_vc chunk"}), flush=True)
             continue
         tmp_wav = out_dir / f".azure_tmp_{i:05d}.wav"
+        seg_paths: list[Path] = []
         try:
             _azure_synth_wav(
                 ssml_text,
@@ -479,15 +590,30 @@ def _run_azure_omni_vc(job: dict, out_dir: Path, prompt: str | None, torch_mod) 
                 timeout=az_timeout,
                 max_retries=max_retries,
             )
-            wav = vc_model.generate(audio=str(tmp_wav))
-            pcm = _postprocess_vc_waveform(wav, int(vc_model.sr), torch_mod, fade_ms=10.0, peak_limit=0.98)
-            sec = wav.shape[-1] / float(vc_model.sr)
+            seg_paths = _split_wav_on_silences(tmp_wav, out_dir)
+            vc_parts = []
+            for seg in seg_paths:
+                seg_wav = vc_model.generate(audio=str(seg))
+                vc_parts.append(_fade_vc_waveform(seg_wav, int(vc_model.sr), torch_mod, fade_ms=10.0))
+            full_wav = vc_parts[0] if len(vc_parts) == 1 else torch_mod.cat(vc_parts, dim=0)
+            pcm = _finalize_vc_pcm(full_wav, torch_mod, peak_limit=0.98)
+            sec = full_wav.shape[-1] / float(vc_model.sr)
             _write_pcm_wav(out_dir / f"chunk_{i:05d}.wav", pcm, int(vc_model.sr))
-            print(json.dumps({"i": i, "sec": round(sec, 4), "sr": int(vc_model.sr), "engine": "azure_omni_vc"}), flush=True)
+            msg = {"i": i, "sec": round(sec, 4), "sr": int(vc_model.sr), "engine": "azure_omni_vc"}
+            if len(seg_paths) > 1:
+                msg["segments"] = len(seg_paths)
+            print(json.dumps(msg), flush=True)
         except Exception as exc:
             # NO silent fallback to Chatterbox T3 — surface the error cleanly.
             print(json.dumps({"i": i, "error": _redact_key(repr(exc), azure_key)}), flush=True)
         finally:
+            for seg in seg_paths:
+                if seg != tmp_wav:
+                    try:
+                        if seg.exists():
+                            seg.unlink()
+                    except OSError:
+                        pass
             try:
                 if tmp_wav.exists():
                     tmp_wav.unlink()

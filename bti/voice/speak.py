@@ -28,9 +28,11 @@ MAX_NUMBER = 10 ** 15 - 1
 
 @dataclass
 class Unit:
-    """`written`: the tokens of the narration; `spoken`: the text said for them (may be empty, may hold several words)."""
+    """`written`: the tokens of the narration; `spoken`: the text said for them (may be empty, may hold several words);
+    `beat`: optional owning beat id (set when one chunk spans multiple beats in `azure_omni_vc`)."""
     written: list[str] = field(default_factory=list)
     spoken: str = ""
+    beat: str = ""
 
     def spoken_words(self) -> list[str]:
         return self.spoken.split()

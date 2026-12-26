@@ -74,7 +74,7 @@ def test_ssml_longest_match_first_and_valid_xml():
     )
     xml_out, has_tags = ssml.build_chunk_ssml_info(text, rules)
     assert has_tags is True
-    assert f'<voice name="{ssml.DEFAULT_VOICE}">' in xml_out
+    assert f'<voice name="{ssml.DEFAULT_VOICE}" parameters="temperature=0.4">' in xml_out
     assert '<lang xml:lang="fr-FR">Bruges</lang>' in xml_out
     assert '<lang xml:lang="nl-NL">Jan van Eyck</lang>' in xml_out
     assert '<lang xml:lang="it-IT">Giovanni di Nicolao Arnolfini</lang>\'s' in xml_out
@@ -95,14 +95,87 @@ def test_ssml_normalizes_standalone_amp_and_escapes_xml():
     ET.fromstring(xml_out)
 
 
-def test_ssml_is_case_aware_and_respects_word_boundaries():
-    rules = {"La Tour": "lang:fr-FR", "Fin": "lang:fr-FR"}
-    text = "Finding la tour is different from finding La Tour or Fin."
+def test_ssml_case_insensitive_multiword_and_single_word_uppercase_guard():
+    rules = {
+        "van Eyck": "lang:nl-NL",
+        "de La Tour": "lang:fr-FR",
+        "Jan van Eyck": "lang:nl-NL",
+        "Fin": "lang:fr-FR",
+        "Lucca": "lang:it-IT",
+        "Bruges": "lang:fr-FR",
+    }
+    text = (
+        "Finding fin or bruges is different from Fin, Bruges, and Lucca. "
+        "Van Eyck and van Eyck met De La Tour and de La Tour before Jan Van Eyck arrived."
+    )
     xml_out = ssml.build_chunk_ssml(text, rules)
-    assert '<lang xml:lang="fr-FR">La Tour</lang>' in xml_out
     assert '<lang xml:lang="fr-FR">Fin</lang>' in xml_out
-    assert '<lang xml:lang="fr-FR">la tour</lang>' not in xml_out
+    assert '<lang xml:lang="fr-FR">Bruges</lang>' in xml_out
+    assert '<lang xml:lang="it-IT">Lucca</lang>' in xml_out
+    assert '<lang xml:lang="fr-FR">fin</lang>' not in xml_out
+    assert '<lang xml:lang="fr-FR">bruges</lang>' not in xml_out
     assert "<lang xml:lang=\"fr-FR\">Fin</lang>ding" not in xml_out
+    assert '<lang xml:lang="nl-NL">Van Eyck</lang>' in xml_out
+    assert '<lang xml:lang="nl-NL">van Eyck</lang>' in xml_out
+    assert '<lang xml:lang="fr-FR">De La Tour</lang>' in xml_out
+    assert '<lang xml:lang="fr-FR">de La Tour</lang>' in xml_out
+    assert '<lang xml:lang="nl-NL">Jan Van Eyck</lang>' in xml_out
+    ET.fromstring(xml_out)
+
+
+def test_ssml_protects_latin_inscriptions_and_preserves_paragraphs():
+    rules = {
+        "Jan van Eyck": "lang:nl-NL",
+        "van Eyck": "lang:nl-NL",
+        "de La Tour": "lang:fr-FR",
+        "La Tour": "lang:fr-FR",
+        "Bruges": "lang:fr-FR",
+        "Lothar": "lang:fr-FR",
+        "Luneuilla": "lang:fr-FR",
+    }
+    text = (
+        "In Bruges, the wall reads Johannes van Eyck fuit hic fourteen thirty-four, which means he was here.\n\n"
+        "Another canvas reads G. de La Tour Fecit Luneuilla Lothar. Later, Jan van Eyck returned to Bruges."
+    )
+    spans = ssml.find_latin_spans(text)
+    protected = [text[a:b] for a, b in spans]
+    assert "Johannes van Eyck fuit hic fourteen thirty-four" in protected
+    assert "G. de La Tour Fecit Luneuilla Lothar" in protected
+
+    xml_out = ssml.build_chunk_ssml(text, rules, temperature=0.4)
+    assert 'parameters="temperature=0.4"' in xml_out
+    assert "\n\n" in xml_out
+    assert "Johannes van Eyck fuit hic fourteen thirty-four" in xml_out
+    assert "G. de La Tour Fecit Luneuilla Lothar" in xml_out
+    assert '<lang xml:lang="nl-NL">Jan van Eyck</lang>' in xml_out
+    assert xml_out.count('<lang xml:lang="fr-FR">Bruges</lang>') == 2
+    assert '<lang xml:lang="nl-NL">van Eyck</lang>' not in xml_out
+    assert '<lang xml:lang="fr-FR">de La Tour</lang>' not in xml_out
+    assert '<lang xml:lang="fr-FR">Lothar</lang>' not in xml_out
+    assert '<lang xml:lang="fr-FR">Luneuilla</lang>' not in xml_out
+    ET.fromstring(xml_out)
+
+
+def test_ssml_temperature_omitted_when_none():
+    xml_out = ssml.build_chunk_ssml("Hello Bruges.", {"Bruges": "lang:fr-FR"}, temperature=None)
+    assert "parameters=" not in xml_out
+    assert f'<voice name="{ssml.DEFAULT_VOICE}">' in xml_out
+    ET.fromstring(xml_out)
+
+
+def test_default_lexicon_includes_standalone_short_names():
+    lex = lexicon.load_lexicon()
+    for name, locale in {
+        "Giovanni": "lang:it-IT",
+        "Costanza": "lang:it-IT",
+        "Lucca": "lang:it-IT",
+        "Ghent": "lang:nl-NL",
+        "Erwin Panofsky": "lang:de-DE",
+        "Panofsky": "lang:de-DE",
+        "Van Eyck": "lang:nl-NL",
+        "De La Tour": "lang:fr-FR",
+    }.items():
+        assert lex.get(name) == locale
 
 
 def test_chatterbox_speak_ignores_lang_directives():

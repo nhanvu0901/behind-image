@@ -181,6 +181,100 @@ def test_should_run_gates_provider_scope_env_and_rev(tmp_path, monkeypatch):
     files.write_pronounce(pdir, {}, meta={"auto_narration_rev": plan_cb.narration.rev()})
     assert pronounce.should_run(pdir, plan_cb, cfg) is False
 
+    # azure_omni_vc tracks its own auto_azure_narration_rev independently of chatterbox!
+    plan_az = make_plan(pdir, cfg=cfg, provider="azure_omni_vc")
+    assert pronounce.should_run(pdir, plan_az, cfg) is True
+    assert pronounce.should_run(pdir, plan_az, cfg, scope=["abcdef012345"]) is False
+    files.write_pronounce(pdir, {}, meta={
+        "auto_narration_rev": plan_cb.narration.rev(),
+        "auto_azure_narration_rev": plan_az.narration.rev(),
+    })
+    assert pronounce.should_run(pdir, plan_az, cfg) is False
+
+
+def test_parse_entries_azure_mode_validates_locales_and_skips_latin_and_lowercase():
+    text = (
+        "In Bruges, Jan van Eyck painted Giovanni and Costanza. "
+        "The Latin wall reads Johannes van Eyck fuit hic 1434, and G. de La Tour Fecit Luneuilla Lothar. "
+        "He left a fine mark in Paris."
+    )
+    raw = json.dumps({
+        "Bruges": "lang:fr",
+        "Jan van Eyck": "lang:nl-NL",
+        "Giovanni": "lang:it-IT",
+        "Costanza": "lang:IT_it",
+        "Luneuilla": "lang:fr-FR",       # only appears inside Latin inscription
+        "Lothar": "lang:fr-FR",          # only appears inside Latin inscription
+        "Johannes van Eyck": "lang:nl-NL",  # only appears inside Latin inscription
+        "fine": "lang:fr-FR",            # single-word ASCII lowercase only
+        "Mark": "lang:de-DE",            # only appears lowercase ("mark") in text
+        "Delobre": "Deh-lohb",           # ASCII respelling rejected in azure mode
+        "Paris": "lang:fr-FR",           # plain anglicized city skipped
+        "Unknown": "lang:zz-ZZ",         # unsupported locale rejected
+        "MissingName": "lang:it-IT",     # not present in text
+    })
+    parsed = pronounce.parse_entries(raw, text, mode="azure_omni_vc")
+    assert parsed == {
+        "Bruges": "lang:fr-FR",
+        "Jan van Eyck": "lang:nl-NL",
+        "Giovanni": "lang:it-IT",
+        "Costanza": "lang:it-IT",
+    }
+
+
+def test_ensure_pronounce_azure_uses_separate_rev_and_preserves_existing_lang(tmp_path):
+    pdir = write_project(tmp_path, "ft_az", {
+        "c1": [
+            ("b0001", "In Bruges, Delobre studied Giovanni and Costanza while examining Ghent."),
+        ],
+    })
+    narr = store.load_narration(pdir)
+    assert narr is not None
+
+    # Chatterbox ran previously and wrote auto_narration_rev + ASCII respellings,
+    # plus owner manually set a lang: override for Giovanni.
+    files.write_pronounce(
+        pdir,
+        {"Delobre": "Duh-lob-ruh", "Giovanni": "lang:fr-CA", "Unrelated": "uhn-ruh"},
+        meta={"auto_narration_rev": narr.rev(), "auto_model": "agy:gemini-4-neon-low", "auto_keys": ["Delobre"]},
+    )
+
+    seen_prompts: list[str] = []
+
+    def fake_complete(system, user, *, timeout, cancel):
+        seen_prompts.append(system)
+        return json.dumps({
+            "Delobre": "lang:fr-FR",     # upgrades non-lang entry
+            "Giovanni": "lang:it-IT",    # must NOT overwrite existing lang:fr-CA
+            "Costanza": "lang:it-IT",    # added
+            "Ghent": "lang:nl-NL",       # added
+        })
+
+    added = pronounce.ensure_pronounce(
+        pdir, narr, cfg=load_voice_config(), complete_fn=fake_complete, provider="azure_omni_vc",
+    )
+    assert added == {"Delobre": "lang:fr-FR", "Costanza": "lang:it-IT", "Ghent": "lang:nl-NL"}
+    assert len(seen_prompts) == 1
+    assert "pronounce_azure" in seen_prompts[0].lower() or "dragonhdomniv2neural" in seen_prompts[0].lower()
+
+    table = files.read_pronounce(pdir)
+    assert table["Delobre"] == "lang:fr-FR"
+    assert table["Giovanni"] == "lang:fr-CA"
+    assert table["Costanza"] == "lang:it-IT"
+    assert table["Ghent"] == "lang:nl-NL"
+    assert table["Unrelated"] == "uhn-ruh"
+
+    meta = files.read_pronounce_meta(pdir)
+    assert meta["auto_narration_rev"] == narr.rev()
+    assert meta["auto_azure_narration_rev"] == narr.rev()
+
+    # Second azure run for same rev skips model call.
+    added2 = pronounce.ensure_pronounce(
+        pdir, narr, cfg=load_voice_config(), complete_fn=fake_complete, provider="azure_omni_vc",
+    )
+    assert added2 == {}
+    assert len(seen_prompts) == 1
+
 
 @needs_ffmpeg
 def test_voice_job_runs_pronounce_before_synth_and_updates_spoken_chunks(tmp_path, monkeypatch):

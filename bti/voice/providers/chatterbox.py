@@ -300,6 +300,6 @@ class AzureOmniVCProvider(ChatterboxProvider):
         # Never store AZURE_SPEECH_KEY in job.json; it is passed solely via subprocess env.
         job["azure_omni_vc"] = {
             "voice": str(self.azure_cfg.get("voice") or "en-US-Andrew:DragonHDOmniV2Neural"),
-            "timeout": float(self.azure_cfg.get("timeout") or 60.0),
+            "timeout": float(self.azure_cfg.get("timeout") or 90.0),
         }
         return job

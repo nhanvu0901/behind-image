@@ -196,11 +196,15 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
         return built
 
     if auto_pronounce:
+        pronounce_rev_key = pronounce.rev_key(plan.provider)
+
         def pronounce_run(ctx):
             job = getattr(ctx, "_job", None)
             cancel = getattr(job, "cancel", None)
             try:
-                added = pronounce.ensure_pronounce(pdir, plan.narration, cfg=cfg, cancel=cancel, log=ctx.log)
+                added = pronounce.ensure_pronounce(
+                    pdir, plan.narration, cfg=cfg, cancel=cancel, log=ctx.log, provider=plan.provider,
+                )
             except ProviderError as e:
                 if e.kind == "cancelled":
                     return None
@@ -227,7 +231,7 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
 
         parts.append(Part(key="pronounce", title="Chuẩn bị cách đọc tên riêng", run=_guard(pronounce_run), heavy=False,
                           est_seconds=15,
-                          is_done=lambda ctx: files.read_pronounce_meta(pdir).get("auto_narration_rev") == plan.narration.rev()))
+                          is_done=lambda ctx: files.read_pronounce_meta(pdir).get(pronounce_rev_key) == plan.narration.rev()))
 
     parts.extend(_build_synth_parts(groups))
 

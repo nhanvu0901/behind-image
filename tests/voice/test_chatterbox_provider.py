@@ -92,7 +92,7 @@ def test_azure_omni_vc_job_hides_key_and_passes_via_env(tmp_path, monkeypatch):
     job_text = json.dumps(job)
     assert "super-secret-azure-key-12345" not in job_text
     assert job["azure_omni_vc"]["voice"] == "en-US-Andrew:DragonHDOmniV2Neural"
-    assert job["azure_omni_vc"]["timeout"] == 60.0
+    assert job["azure_omni_vc"]["timeout"] == 90.0
     assert all(row.get("ssml", "").startswith("<speak ") for row in job["chunks"])
 
     env = p._worker_env(threads=4)
@@ -368,6 +368,10 @@ def _make_fake_torch_mod():
         def linspace(start, end, steps, dtype=np.float32):
             return _FakeTensor(np.linspace(start, end, steps, dtype=dtype))
 
+        @staticmethod
+        def cat(tensors, dim=0):
+            return _FakeTensor(np.concatenate([t._arr for t in tensors], axis=dim))
+
     return _FakeTorch
 
 
@@ -452,3 +456,90 @@ def test_chatterbox_chunk_passes_repetition_penalty_when_supported(tmp_path):
     assert msg["i"] == 0 and msg["sr"] == 24000
     assert seen["rep"] == 2.0
     assert seen["ref"] == "/x/ref.wav"
+
+
+def test_split_wav_on_silences_and_concat_through_mock_vc(tmp_path, monkeypatch, capsys):
+    import numpy as np
+
+    sr = 24000
+    rng = np.random.default_rng(7)
+
+    def _speech(sec: float) -> np.ndarray:
+        t = np.arange(int(sr * sec), dtype=np.float32) / sr
+        sig = 0.25 * np.sin(2.0 * np.pi * 220.0 * t) + 0.05 * rng.normal(0.0, 1.0, len(t)).astype(np.float32)
+        return np.clip(sig, -1.0, 1.0)
+
+    def _silence(sec: float) -> np.ndarray:
+        return np.zeros(int(sr * sec), dtype=np.float32)
+
+    # Build a 50s synthetic chapter with clear 0.6s silence valleys at ~18s and ~36s.
+    audio = np.concatenate([
+        _speech(17.7), _silence(0.6),
+        _speech(17.7), _silence(0.6),
+        _speech(13.4),
+    ])
+    pcm_in = (audio * 32767.0).astype(np.int16).tobytes()
+    chapter_wav = tmp_path / "chapter.wav"
+    with wave.open(str(chapter_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm_in)
+
+    segs = worker_mod._split_wav_on_silences(chapter_wav, tmp_path / "segs")
+    assert len(segs) == 3
+    seg_durs = [wav_seconds(p) for p in segs]
+    assert all(d is not None and 12.0 <= d <= 24.0 for d in seg_durs), seg_durs
+    assert abs(sum(seg_durs) - (len(audio) / sr)) < 0.05
+
+    # Short WAV (<= 24s) is returned untouched.
+    short_wav = tmp_path / "short.wav"
+    with wave.open(str(short_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((_speech(10.0) * 32767.0).astype(np.int16).tobytes())
+    assert worker_mod._split_wav_on_silences(short_wav, tmp_path / "segs") == [short_wav]
+
+    # Run full _run_azure_omni_vc pipeline with mock VC over the 50s chapter.
+    fake_torch = _make_fake_torch_mod()
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "k123456")
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "eastus")
+    vc_calls: list[Path] = []
+
+    class FakeVC:
+        sr = 24000
+
+        def set_target_voice(self, path):
+            self.voice = path
+
+        def generate(self, audio):
+            p = Path(audio)
+            vc_calls.append(p)
+            with wave.open(str(p), "rb") as wf:
+                raw = wf.readframes(wf.getnframes())
+            arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            # Scale up slightly to verify single chapter-level peak limiting.
+            return fake_torch.full((1, len(arr)), 1.2)
+
+    monkeypatch.setattr(worker_mod, "load_chatterbox_vc", lambda device: FakeVC())
+    monkeypatch.setattr(
+        worker_mod,
+        "_azure_synth_wav",
+        lambda ssml, *, key, region, out_wav, timeout, max_retries: Path(out_wav).write_bytes(chapter_wav.read_bytes()),
+    )
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    job = {
+        "azure_omni_vc": {"voice": "en-US-Andrew:DragonHDOmniV2Neural", "timeout": 90},
+        "chunks": [{"text": "Chapter", "ssml": "<speak>Chapter</speak>"}],
+        "device": "cpu",
+    }
+    rc = worker_mod._run_azure_omni_vc(job, out_dir, "/x/ref.wav", fake_torch)
+    assert rc == 0
+    assert len(vc_calls) == 3
+    assert all(not p.exists() for p in vc_calls)  # all temp segment WAVs cleaned up
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    assert lines[1]["segments"] == 3
+    assert abs(wav_seconds(out_dir / "chunk_00000.wav") - (len(audio) / sr)) < 0.05

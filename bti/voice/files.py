@@ -66,10 +66,20 @@ def read_pronounce(pdir: Path) -> dict[str, str]:
     return {str(k): str(v) for k, v in t.items()} if isinstance(t, dict) else {}
 
 
+_PRONOUNCE_META_KEYS = (
+    "auto_narration_rev",
+    "auto_model",
+    "auto_keys",
+    "auto_azure_narration_rev",
+    "auto_azure_model",
+    "auto_azure_keys",
+)
+
+
 def write_pronounce(pdir: Path, table: dict[str, str], *, meta: dict | None = None) -> None:
     doc: dict = {"schema": "bti.pronounce/1", "table": table}
     src = meta if meta is not None else read_pronounce_meta(pdir)
-    for k in ("auto_narration_rev", "auto_model", "auto_keys"):
+    for k in _PRONOUNCE_META_KEYS:
         if k in src:
             doc[k] = src[k]
     store.write_json_atomic(pronounce_path(pdir), doc)

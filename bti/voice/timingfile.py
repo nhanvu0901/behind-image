@@ -15,12 +15,27 @@ def build_timing(plan, spans: list[dict], words: list[dict], ranges: list[tuple[
     by_beat: dict[str, dict] = {}
     texts = {b.id: b.text for ch in plan.narration.chapters for b in ch.beats}
     for c, (w0, w1) in zip(chunks, ranges):
-        b = by_beat.get(c.beat)
-        if b is None:
-            b = {"id": c.beat, "chapter": c.chapter, "text": " ".join(texts.get(c.beat, "").split()), "w0": w0, "w1": w1}
-            by_beat[c.beat] = b
-            beats.append(b)
-        b["w1"] = w1
+        units = getattr(c, "units", None) or []
+        if any(getattr(u, "beat", "") for u in units):
+            pos = w0
+            for u in units:
+                bid = u.beat or c.beat
+                uw = len(u.written)
+                b = by_beat.get(bid)
+                if b is None:
+                    b = {"id": bid, "chapter": c.chapter, "text": " ".join(texts.get(bid, "").split()), "w0": pos, "w1": pos + uw}
+                    by_beat[bid] = b
+                    beats.append(b)
+                else:
+                    b["w1"] = pos + uw
+                pos += uw
+        else:
+            b = by_beat.get(c.beat)
+            if b is None:
+                b = {"id": c.beat, "chapter": c.chapter, "text": " ".join(texts.get(c.beat, "").split()), "w0": w0, "w1": w1}
+                by_beat[c.beat] = b
+                beats.append(b)
+            b["w1"] = w1
     for b in beats:
         if b["w1"] > b["w0"]:
             b["start"] = words[b["w0"]]["s"]

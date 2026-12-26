@@ -41,8 +41,10 @@ def settings_signature(provider: str, worker: dict | None, *, cfg: dict | None =
     ref = Path(str(w.get("reference") or "")).name
     parts = [provider, ref, str(w.get("exaggeration", "")), str(w.get("cfg_weight", "")), str(w.get("temperature", ""))]
     if provider == "azure_omni_vc":
-        voice = azure_omni_vc_config(cfg)["voice"]
-        parts.append(f"azure_omni_vc:{voice}")
+        az = azure_omni_vc_config(cfg)
+        temp = az.get("temperature")
+        temp_part = f":t{temp:g}" if temp is not None else ""
+        parts.append(f"azure_omni_vc:{az['voice']}{temp_part}:chapter")
     return "|".join(parts)
 
 

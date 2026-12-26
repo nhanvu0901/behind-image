@@ -15,9 +15,10 @@
   "provider": "chatterbox",
   "azure_omni_vc": {
     "voice": "en-US-Andrew:DragonHDOmniV2Neural",
-    "timeout": 60,
+    "temperature": 0.4,
+    "timeout": 90,
     "tempo": 1.0,
-    "chunk": {"min_chars": 160, "max_chars": 520}
+    "chunk": {"min_chars": 160, "max_chars": 2400}
   },
   "pronounce": {"enabled": true, "model": "agy:gemini-4-neon-low", "timeout": 120},
   "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6}
