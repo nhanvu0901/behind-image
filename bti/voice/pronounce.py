@@ -15,7 +15,7 @@ from typing import Callable
 from bti.script import models as script_models
 from bti.script.providers import ProviderError, get_provider
 
-from . import files, lexicon, speak
+from . import files, speak
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROMPT_FILE = REPO_ROOT / "prompts" / "pronounce.md"
@@ -128,16 +128,12 @@ def parse_entries(raw: str, text: str) -> dict[str, str]:
             continue
         if written.lower() in _PLAIN_ENGLISH:
             continue
-        lang = speak.parse_lang_directive(spoken)
-        if lang is not None:
-            spoken = f"lang:{lang}"
-        else:
-            if not _SPOKEN_OK.fullmatch(spoken):
-                continue
-            if spoken.lower() == written.lower():
-                continue
-            if len(spoken) > max(32, len(written) * 3):
-                continue
+        if not _SPOKEN_OK.fullmatch(spoken):
+            continue
+        if spoken.lower() == written.lower():
+            continue
+        if len(spoken) > max(32, len(written) * 3):
+            continue
         parsed = speak._table_run_key(written.split())
         if parsed is None:
             continue
@@ -210,15 +206,11 @@ def generate_pronunciations(text: str, *, model_id: str = DEFAULT_MODEL, timeout
 
 
 def ensure_pronounce(pdir: Path, narration, *, cfg: dict | None = None, cancel=None, log=None,
-                     complete_fn: Callable[..., str] | None = None,
-                     lexicon_path: Path | None = None) -> dict[str, str]:
+                     complete_fn: Callable[..., str] | None = None) -> dict[str, str]:
     """Populate `voice/pronounce.json` for `narration` once per narration revision.
 
-    Merge precedence (highest wins): existing manual entries in `voice/pronounce.json` >
-    shared lexicon entries > newly generated model entries. Newly generated `lang:<code>`
-    entries are persisted to the shared lexicon only when `complete_fn is None`.
-    Any non-cancellation model/network error is logged and ignored so voice synthesis is
-    never blocked by the pronunciation helper.
+    Existing manual entries always win. Any non-cancellation model/network error is logged and
+    ignored so voice synthesis is never blocked by the pronunciation helper.
     Returns the dict of newly added entries.
     """
     pc = pronounce_config(cfg)
@@ -231,7 +223,6 @@ def ensure_pronounce(pdir: Path, narration, *, cfg: dict | None = None, cancel=N
     text = narration_text(narration)
     if not text:
         return {}
-    from_lexicon = lexicon.match_in_text(text, lexicon.load_lexicon(lexicon_path))
     try:
         generated = generate_pronunciations(
             text, model_id=pc["model"], timeout=pc["timeout"], cancel=cancel, complete_fn=complete_fn,
@@ -247,22 +238,12 @@ def ensure_pronounce(pdir: Path, narration, *, cfg: dict | None = None, cancel=N
             log(f"auto-pronounce skipped ({type(e).__name__}): {e}")
         return {}
 
-    candidates: dict[str, str] = {}
-    candidates_lower: set[str] = set()
-    for src in (from_lexicon, generated):
-        for k, v in src.items():
-            low = " ".join(k.lower().split())
-            if low in candidates_lower:
-                continue
-            candidates[k] = v
-            candidates_lower.add(low)
-
     added: dict[str, str] = {}
     with files.project_lock(pdir):
         existing = files.read_pronounce(pdir)
         existing_lower = {" ".join(k.lower().split()) for k in existing}
         merged = dict(existing)
-        for k, v in candidates.items():
+        for k, v in generated.items():
             if len(merged) >= MAX_TABLE:
                 break
             if " ".join(k.lower().split()) in existing_lower:
@@ -274,12 +255,6 @@ def ensure_pronounce(pdir: Path, narration, *, cfg: dict | None = None, cancel=N
             merged,
             meta={"auto_narration_rev": rev, "auto_model": pc["model"], "auto_keys": sorted(added)},
         )
-
-    if complete_fn is None:
-        new_lang_entries = {k: v for k, v in generated.items() if speak.parse_lang_directive(v) is not None}
-        if new_lang_entries:
-            lexicon.merge_into_lexicon(new_lang_entries, path=lexicon_path)
-
     if log:
         if added:
             sample = ", ".join(f"{k} -> {v}" for k, v in list(added.items())[:8])

@@ -32,6 +32,13 @@ SILENCE_RANGES = {"lead": LEAD_RANGE, "title": TITLE_RANGE}
 DEFAULT_SYNTH = {"exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "device": "cpu",
                  "workers": 1, "threads_per_worker": 0}
 
+DEFAULT_AZURE_OMNI_VC = {
+    "voice": "en-US-Andrew:DragonHDOmniV2Neural",
+    "timeout": 60,
+    "tempo": 1.0,
+    "chunk": {"min_chars": 160, "max_chars": 520},
+}
+
 _BUILTIN = {
     "silence": {"sentence": 0.50, "beat": 0.80, "chapter": 1.0, "card": 3.2, "card_length": 2.8, "title": 6.2, "lead": 0.35, "tail": 2.5},
     "intro": {"lead": 2.0, "title": 10.2},
@@ -42,6 +49,7 @@ _BUILTIN = {
     "target_minutes": 18, "max_part_minutes": 25,
     "estimate": {"load_seconds": 120, "seconds_per_character": 0.55, "chars_per_audio_second": 15.0},
     "fade_ms": 8, "loudness": {"i": -15, "tp": -1.5, "lra": 11}, "aac_bitrate": "192k", "provider": "chatterbox",
+    "azure_omni_vc": copy.deepcopy(DEFAULT_AZURE_OMNI_VC),
     "pronounce": {"enabled": True, "model": "agy:gemini-4-neon-low", "timeout": 120},
     "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6},
 }
@@ -165,6 +173,43 @@ def silenced(cfg: dict, saved: dict | None) -> dict:
     out = dict(cfg)
     out["silence"] = {**cfg["silence"], "lead": sil["lead"], "title": sil["title"]}
     return out
+
+
+def azure_omni_vc_config(cfg: dict | None) -> dict:
+    """Normalized `azure_omni_vc` settings from `cfg` over built-in defaults."""
+    raw = (cfg or {}).get("azure_omni_vc")
+    merged = _merge(DEFAULT_AZURE_OMNI_VC, raw if isinstance(raw, dict) else {})
+    chunk = merged.get("chunk") if isinstance(merged.get("chunk"), dict) else {}
+    return {
+        "voice": str(merged.get("voice") or DEFAULT_AZURE_OMNI_VC["voice"]),
+        "timeout": float(merged.get("timeout") or DEFAULT_AZURE_OMNI_VC["timeout"]),
+        "tempo": float(merged.get("tempo", DEFAULT_AZURE_OMNI_VC["tempo"])),
+        "chunk": {
+            "min_chars": int(chunk.get("min_chars", DEFAULT_AZURE_OMNI_VC["chunk"]["min_chars"])),
+            "max_chars": int(chunk.get("max_chars", DEFAULT_AZURE_OMNI_VC["chunk"]["max_chars"])),
+        },
+    }
+
+
+def provider_chunk_bounds(cfg: dict | None, provider_name: str = "chatterbox") -> tuple[int, int]:
+    """Return `(min_chars, max_chars)` chunk bounds for the given voice provider."""
+    if provider_name == "azure_omni_vc":
+        ch = azure_omni_vc_config(cfg)["chunk"]
+        return int(ch["min_chars"]), int(ch["max_chars"])
+    ch = (cfg or {}).get("chunk") or _BUILTIN["chunk"]
+    return int(ch["min_chars"]), int(ch["max_chars"])
+
+
+def provider_tempo(saved: dict | None, cfg: dict | None, provider_name: str = "chatterbox") -> float:
+    """Return effective assembly tempo for `provider_name`.
+
+    `azure_omni_vc` always uses its configured tempo (default `1.0`) because DragonHDOmni V2
+    already speaks at a natural master pace. Other providers use the project's saved tempo.
+    """
+    eff_cfg = cfg or _BUILTIN
+    if provider_name == "azure_omni_vc":
+        return clamp_tempo(azure_omni_vc_config(eff_cfg)["tempo"], eff_cfg)
+    return project_settings(saved, eff_cfg)["tempo"]
 
 
 def project_settings(saved: dict | None, cfg: dict) -> dict:

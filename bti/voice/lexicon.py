@@ -1,21 +1,53 @@
-"""Shared cross-project pronunciation lexicon (`config/pronounce_lexicon.json`).
+"""Shared cross-project foreign-language lexicon (`config/pronounce_lexicon.json`).
 
-Maps verified foreign names and titles to either Chatterbox Multilingual v3 native-language directives
-(`"lang:fr"`, `"lang:it"`, ...) or ASCII English phonetic respellings.
+Used by `azure_omni_vc` to emit clean Azure Neural SSML `<lang xml:lang="...">` tags for foreign
+names and titles. Normalizes 2-letter language codes (`fr`, `it`, `nl`, ...) and BCP-47 locales
+(`fr-FR`, `it-IT`, ...) into canonical BCP-47 tags.
 """
 from __future__ import annotations
 
 import json
-import os
-import tempfile
+import re
 from pathlib import Path
-
-from bti.fsio import atomic_replace
-
-from . import speak
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LEXICON_PATH = REPO_ROOT / "config" / "pronounce_lexicon.json"
+
+LANG_TO_BCP47: dict[str, str] = {
+    "fr": "fr-FR",
+    "it": "it-IT",
+    "nl": "nl-NL",
+    "de": "de-DE",
+    "es": "es-ES",
+    "ja": "ja-JP",
+    "pt": "pt-PT",
+}
+
+_LANG_DIRECTIVE_RE = re.compile(r"^lang:([a-zA-Z]{2})(?:[-_]([a-zA-Z0-9]{2,4}))?$")
+
+
+def parse_lang_locale(value: str | None) -> str | None:
+    """Parse `'lang:fr'` or `'lang:fr-FR'` into a canonical BCP-47 locale (e.g. `'fr-FR'`), or None.
+
+    2-letter codes are mapped through `LANG_TO_BCP47`. Explicit BCP-47 codes are normalized to
+    `xx-YY` (or `xx-Yyyy`) casing.
+    """
+    if not isinstance(value, str):
+        return None
+    m = _LANG_DIRECTIVE_RE.fullmatch(value.strip())
+    if not m:
+        return None
+    lang = m.group(1).lower()
+    region = m.group(2)
+    if region:
+        norm_region = region.upper() if len(region) == 2 else region.title()
+        return f"{lang}-{norm_region}"
+    return LANG_TO_BCP47.get(lang)
+
+
+def is_lang_directive(value: str | None) -> bool:
+    """True when `value` starts with `'lang:'` (even if malformed/unknown locale)."""
+    return isinstance(value, str) and value.strip().lower().startswith("lang:")
 
 
 def load_lexicon(path: Path | None = None) -> dict[str, str]:
@@ -34,75 +66,29 @@ def load_lexicon(path: Path | None = None) -> dict[str, str]:
     }
 
 
-def match_in_text(text: str, lexicon: dict[str, str]) -> dict[str, str]:
-    """Return only the lexicon entries that actually appear in `text`."""
-    if not (text or "").strip() or not lexicon:
-        return {}
-    from . import pronounce
+def azure_lang_table(project_table: dict[str, str] | None = None, lexicon_path: Path | None = None) -> dict[str, str]:
+    """Merge shared lexicon + project `pronounce.json`, keeping ONLY valid `lang:<locale>` rules.
 
-    candidates: list[tuple[str, str, tuple[str, ...]]] = []
-    max_n = 0
-    for k, v in lexicon.items():
-        parsed = speak._table_run_key(k.split())
-        if parsed is None:
-            continue
-        key_tokens = parsed[0]
-        if not key_tokens:
-            continue
-        max_n = max(max_n, len(key_tokens))
-        candidates.append((k, v, key_tokens))
-    if not candidates:
-        return {}
-    present = pronounce._spoken_tokens_runs(text, max_n)
-    out: dict[str, str] = {}
-    for k, v, key_tokens in candidates:
-        stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in key_tokens)
-        if key_tokens in present or stripped in present:
-            out[k] = v
-    return out
-
-
-def merge_into_lexicon(new_entries: dict[str, str], path: Path | None = None) -> int:
-    """Atomically add newly discovered validated `lang:<code>` entries without overwriting existing ones.
-
-    Safe on read-only or unavailable paths (returns `0` on `OSError`).
+    Project `lang:` entries override lexicon `lang:` entries (case-insensitive phrase match).
+    Plain-ASCII fake-English respellings (e.g. `"Broozh"`, `"Deh-lohb"`) are ignored so Azure
+    `DragonHDOmni V2` pronounces the real spelling natively.
     """
-    if not new_entries:
-        return 0
-    p = Path(path) if path is not None else LEXICON_PATH
-    existing = load_lexicon(p)
-    existing_lower = {" ".join(k.lower().split()) for k in existing}
-    merged = dict(existing)
-    added = 0
-    for k, v in new_entries.items():
-        if not isinstance(k, str) or not isinstance(v, str):
+    merged: dict[str, str] = {}
+    key_by_lower: dict[str, str] = {}
+    for source in (load_lexicon(lexicon_path), project_table or {}):
+        if not isinstance(source, dict):
             continue
-        key = " ".join(k.split()).strip(" \t\r\n.,;:!?\"“”‘’()[]{}")
-        if not key or " ".join(key.lower().split()) in existing_lower:
-            continue
-        lang = speak.parse_lang_directive(v)
-        if lang is None:
-            continue
-        merged[key] = f"lang:{lang}"
-        existing_lower.add(" ".join(key.lower().split()))
-        added += 1
-    if not added:
-        return 0
-    tmp_path: Path | None = None
-    try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(merged, indent=2, ensure_ascii=False) + "\n"
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{p.name}.", suffix=".part", dir=str(p.parent))
-        tmp_path = Path(tmp_name)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-        atomic_replace(tmp_path, p)
-        tmp_path = None
-        return added
-    except OSError:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-        return 0
+        for raw_k, raw_v in source.items():
+            if not isinstance(raw_k, str) or not isinstance(raw_v, str):
+                continue
+            phrase = " ".join(raw_k.split()).strip()
+            locale = parse_lang_locale(raw_v)
+            if not phrase or locale is None:
+                continue
+            low = phrase.lower()
+            prev = key_by_lower.get(low)
+            if prev is not None and prev != phrase:
+                merged.pop(prev, None)
+            merged[phrase] = f"lang:{locale}"
+            key_by_lower[low] = phrase
+    return merged

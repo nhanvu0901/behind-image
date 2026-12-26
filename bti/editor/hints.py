@@ -161,6 +161,8 @@ HINTS: dict[str, dict] = {
     "no_chunk": _t("after_fix", "That sentence has no audio yet: make the voice with POST /api/projects/{pid}/voice/generate."),
     "longjob_missing": _t("no", "The long-job runner is not installed on this server: the job cannot be started."),
     "bad_scope": _t("after_fix", 'Send scope as "all", "changed" or a list of chunk ids (and reseed as a list of chunk ids).'),
+    "bad_provider": _t("after_fix", 'Send provider as "chatterbox" or "azure_omni_vc".'),
+    "azure_not_configured": _t("no", "Configure AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env before calling azure_omni_vc."),
     "bad_tempo": _t("after_fix", "Send `tempo` as a number inside the range in `detail`."),
     "bad_pad": _t("after_fix", "Send `pad` as true or false."),
     "bad_lead": _t("after_fix", "Send `lead` as a number of seconds from 0.2 to 15 (or null to use the standard one)."),

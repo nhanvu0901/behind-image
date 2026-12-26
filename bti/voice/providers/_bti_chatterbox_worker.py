@@ -1,43 +1,39 @@
-"""Chatterbox Multilingual v3 TTS worker — runs in .venv-chatterbox, NOT the pipeline venv.
+"""Chatterbox Multilingual v3 TTS & Azure DragonHDOmni V2 + ChatterboxVC worker.
 
-Originally copied from the comic-book-pipeline Windows checkout, stages/stage_4/_chatterbox_worker.py,
-and upgraded to ChatterboxMultilingualTTS with t3_mtl23ls_v3.safetensors.
+Runs in .venv-chatterbox, NOT the pipeline venv. Kept dependency-free of the repo on purpose:
+chatterbox-tts drags in transformers 5, huggingface_hub 1.x, gradio and its own torch.
 
-Kept dependency-free of the repo on purpose: chatterbox-tts drags in transformers 5,
-huggingface_hub 1.x, gradio and its own torch, and installing that over the pipeline venv
-would move huggingface_hub 0.36 -> 1.26 under Magi (Stage 2 panel detection, which works).
-So it lives in a separate venv and talks over a JSON file + a directory of WAVs.
-
-Protocol
---------
-  argv[1] = job JSON:
-      {"chunks": [{"text": str, "exaggeration": float, "cfg_weight": float, "language_id": str?}, ...],
-       "out_dir": str,
-       "audio_prompt": str | null,      # reference wav = the voice to clone
-       "language_id": str?,             # default "en"
-       "temperature": float,
-       "device": "mps" | "cuda" | "cpu"}
-  writes  out_dir/chunk_<i>.wav  (one per chunk, model's native sample rate)
-  prints  one JSON line per finished chunk: {"i": int, "sec": float, "sr": int}
-          so the caller can show progress on a 380-chunk longform run, and a
-          {"error": ...} line if a chunk fails.
-
-`exaggeration` is Chatterbox's emotion knob (0.25 flat … 2.0 histrionic, 0.5 neutral) and
-`cfg_weight` its pacing/adherence knob — lower reads slower and looser. They are per-chunk
-so a narration can carry emotion per scene.
+Two modes controlled by the job JSON:
+  - Default (`chatterbox`): ChatterboxMultilingualTTS with t3_mtl23ls_v3.safetensors.
+  - Final Master (`job["azure_omni_vc"]`): Azure Neural Speech REST API (SSML, 24kHz PCM WAV)
+    piped through ChatterboxVC (`target_voice_path = audio_prompt`). NEVER falls back silently
+    to Chatterbox T3 so a video never mixes two different TTS engines.
 """
 from __future__ import annotations
 
-import json
 import inspect
+import json
 import math
+import os
+import socket
+import ssl
 import sys
+import time
+import urllib.error
+import urllib.request
 import wave
 from array import array
 from pathlib import Path
 
 _ACTIVE_TELEMETRY: dict | None = None
 _ALIGNMENT_HOOK_INSTALLED = False
+
+
+def _redact_key(msg: str, key: str) -> str:
+    text = str(msg)
+    if key and len(key) >= 4:
+        text = text.replace(key, "***")
+    return text
 
 
 def _clear_attention_hooks(model) -> None:
@@ -124,23 +120,26 @@ def _rms_db(arr) -> float:
     except Exception:
         total = sum(float(v) * float(v) for v in arr)
         rms = math.sqrt(total / len(arr))
-    return 20.0 * math.log10(max(rms, 1e-6))
+    if rms <= 1e-12:
+        return -120.0
+    return 20.0 * math.log10(rms)
 
 
 def _check_chunk_audio(wav_1d_np, sr: int, text: str, telemetry: dict | None = None) -> tuple[str | None, float]:
-    """Check one generated chunk for truncation, pacing outliers, and trailing hallucinations.
-
-    Returns (reason, badness_score); (None, 0.0) means clean.
-    """
-    n = len(wav_1d_np) if wav_1d_np is not None else 0
-    sec = (n / float(sr)) if sr and sr > 0 else 0.0
-    cps = len(text) / max(sec, 0.01)
+    """Return `(reason, severity_score)` when a synthesis attempt looks truncated or hallucinatory."""
     tel = telemetry or {}
-    steps = int(tel.get("steps") or 0)
+    sr = max(1, int(sr))
+    n = len(wav_1d_np) if wav_1d_np is not None else 0
+    sec = n / float(sr)
+    if sec <= 0.0:
+        return ("empty", 1000.0)
+    cps = len(text) / max(sec, 0.05)
     completed_at = tel.get("completed_at")
     forced_step = tel.get("forced_step")
-
-    if steps > 0 and completed_at is None and len(text) >= 15 and sec < 0.8:
+    steps = int(tel.get("steps") or 0)
+    if tel.get("forced_alignment_rep") or tel.get("forced_token_rep"):
+        return ("repetition", 500.0)
+    if forced_step is not None and completed_at is None and steps < max(20, len(text)):
         return ("early_abort", 100.0)
     if len(text) >= 15 and cps > 35.0:
         return ("truncated_fast", 100.0)
@@ -182,13 +181,33 @@ def _wav_to_pcm_and_samples(wav, torch_mod, np_mod):
     return pcm, samples
 
 
-def enable_windows_pread_loader(tts_module, load_file) -> None:
-    """Keep Chatterbox model weights off safetensors' Windows mmap path.
+def _postprocess_vc_waveform(wav, sr: int, torch_mod, *, fade_ms: float = 10.0, peak_limit: float = 0.98) -> bytes:
+    """Apply clean 10ms edge fade-in/out and peak-limit only if peak > 0.98; return 16-bit mono PCM."""
+    x = wav.detach().cpu().reshape(-1).float().clone()
+    n = int(x.shape[-1])
+    if n > 0:
+        fade_n = min(int(round(int(sr) * fade_ms / 1000.0)), n // 2)
+        if fade_n > 0:
+            ramp = torch_mod.linspace(0.0, 1.0, fade_n, dtype=x.dtype)
+            x[:fade_n] *= ramp
+            x[-fade_n:] *= ramp.flip(0)
+        peak = float(x.abs().max().item())
+        if peak > peak_limit:
+            x *= peak_limit / peak
+        x = x.clamp(-1.0, 1.0)
+    return (x * 32767.0).round().to(torch_mod.int16).numpy().tobytes()
 
-    Torch can terminate with a native access violation while indexing mmap-backed safetensors on
-    Windows. safetensors 0.8 introduced ``backend="pread"``, which avoids that path. Patch the
-    loader reference captured by Chatterbox, rather than changing its provider or model files.
-    """
+
+def _accepts_kwarg(fn, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def enable_windows_pread_loader(tts_module, load_file) -> None:
+    """Keep Chatterbox model weights off safetensors' Windows mmap path."""
     if sys.platform != "win32":
         return
     if "backend" not in inspect.signature(load_file).parameters:
@@ -218,7 +237,6 @@ def load_multilingual_v3(device: str, *, t3_model: str = "t3_mtl23ls_v3.safetens
     if "t3_model" in inspect.signature(from_pretrained).parameters:
         return from_pretrained(device=device, t3_model="v3")
 
-    # chatterbox-tts 0.1.7+cbp.1 hardcodes t3_mtl23ls_v2.safetensors in from_pretrained.
     import torch
     from huggingface_hub import snapshot_download
 
@@ -262,6 +280,222 @@ def load_multilingual_v3(device: str, *, t3_model: str = "t3_mtl23ls_v3.safetens
     return chatterbox_mtl.ChatterboxMultilingualTTS(t3, s3gen, ve, tokenizer, device, conds=conds)
 
 
+def load_chatterbox_vc(device: str):
+    """Load ChatterboxVC with the Windows safetensors pread guard."""
+    import chatterbox.vc as vc_mod
+    from safetensors.torch import load_file as safetensors_load_file
+
+    enable_windows_pread_loader(vc_mod, safetensors_load_file)
+    return vc_mod.ChatterboxVC.from_pretrained(device=device)
+
+
+def _retry_after_seconds(headers, default_delay: float) -> float:
+    if headers is None:
+        return default_delay
+    raw = headers.get("Retry-After")
+    if not raw:
+        return default_delay
+    try:
+        val = float(str(raw).strip())
+    except ValueError:
+        return default_delay
+    if not math.isfinite(val) or val < 0:
+        return default_delay
+    return min(val, 60.0)
+
+
+def _is_timeout_exc(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return True
+    if isinstance(exc, urllib.error.URLError) and isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout)):
+        return True
+    return False
+
+
+def _azure_synth_wav(
+    ssml: str,
+    *,
+    key: str,
+    region: str,
+    out_wav: Path,
+    timeout: float = 60.0,
+    max_retries: int = 3,
+    sleep_fn=time.sleep,
+) -> None:
+    """Synthesize SSML via Azure Neural Speech REST API into 24kHz mono PCM WAV.
+
+    Retries transient HTTP 429 / 5xx / timeout up to `max_retries` times with exponential backoff
+    (respecting numeric `Retry-After` if present). Redacts `key` in all error messages.
+    """
+    url = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"
+    headers = {
+        "Ocp-Apim-Subscription-Key": key,
+        "Content-Type": "application/ssml+xml",
+        "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm",
+        "User-Agent": "bti-voice",
+    }
+    data = ssml.encode("utf-8")
+    ctx = ssl.create_default_context()
+    last_exc: Exception | None = None
+    attempts = max(1, int(max_retries) + 1)
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                wav_bytes = resp.read()
+            out_wav.write_bytes(wav_bytes)
+            with wave.open(str(out_wav), "rb") as wf:
+                if wf.getnframes() <= 0 or wf.getframerate() <= 0:
+                    raise RuntimeError("azure returned empty wav")
+            return
+        except urllib.error.HTTPError as exc:
+            code = getattr(exc, "code", 0)
+            body = ""
+            try:
+                body = exc.read(160).decode("utf-8", errors="replace").strip()
+            except Exception:
+                body = ""
+            body = _redact_key(body, key)
+            msg = f"azure HTTP {code}" + (f": {body}" if body else "")
+            last_exc = RuntimeError(msg)
+            if attempt < attempts - 1 and (code == 429 or 500 <= code < 600):
+                delay = _retry_after_seconds(getattr(exc, "headers", None), 1.0 * (2 ** attempt))
+                sleep_fn(delay)
+                continue
+            raise last_exc from None
+        except Exception as exc:
+            err = _redact_key(f"{type(exc).__name__}: {exc}", key)
+            last_exc = RuntimeError(err)
+            if attempt < attempts - 1 and _is_timeout_exc(exc):
+                sleep_fn(1.0 * (2 ** attempt))
+                continue
+            raise last_exc from None
+    if last_exc is not None:
+        raise last_exc
+
+
+def _synth_chatterbox_chunk(
+    model,
+    ch: dict,
+    i: int,
+    *,
+    job: dict,
+    out_dir: Path,
+    prompt_state: dict,
+    temperature: float,
+    max_retries: int,
+    torch_mod,
+    np_mod,
+    set_seed,
+) -> dict:
+    """Run one chunk through Chatterbox Multilingual v3 with telemetry, hook cleanup, and auto-reseed."""
+    global _ACTIVE_TELEMETRY
+    raw_seed = ch.get("seed")
+    if raw_seed is None and job.get("seed") is not None:
+        raw_seed = int(job["seed"]) + i * 1000
+    cur_seed = int(raw_seed) if raw_seed is not None else None
+    text = ch["text"]
+    language_id = str(ch.get("language_id") or job.get("language_id") or "en")
+    exaggeration = float(ch.get("exaggeration", 0.5))
+    cfg_weight = float(ch.get("cfg_weight", 0.5))
+    use_rep_penalty = _accepts_kwarg(model.generate, "repetition_penalty")
+    best = None  # (score, reason, pcm, sec)
+    retries_used = 0
+    for attempt in range(max_retries + 1):
+        if attempt > 0:
+            cur_seed = _next_seed(cur_seed if cur_seed is not None else (42 + i * 1000))
+        if cur_seed is not None:
+            set_seed(cur_seed)
+        if prompt_state["path"] is not None:
+            model.prepare_conditionals(prompt_state["path"], exaggeration=exaggeration)
+            prompt_state["path"] = None  # A successful preparation supplies the reference for the rest of the job.
+        tel = _new_telemetry()
+        _ACTIVE_TELEMETRY = tel
+        try:
+            gen_kwargs = {
+                "language_id": language_id,
+                "exaggeration": exaggeration,
+                "cfg_weight": cfg_weight,
+                "temperature": temperature,
+            }
+            if use_rep_penalty:
+                gen_kwargs["repetition_penalty"] = 2.0
+            # Chatterbox updates the cached emotion tensor for each chunk's exaggeration.
+            wav = model.generate(text, **gen_kwargs)
+        finally:
+            _ACTIVE_TELEMETRY = None
+            _clear_attention_hooks(model)
+        pcm, samples = _wav_to_pcm_and_samples(wav, torch_mod, np_mod)
+        sec = wav.shape[-1] / float(model.sr)
+        reason, score = _check_chunk_audio(samples, int(model.sr), text, tel)
+        retries_used = attempt
+        if reason is None:
+            best = (0.0, None, pcm, sec)
+            break
+        if best is None or score < best[0]:
+            best = (score, reason, pcm, sec)
+    _, best_reason, best_pcm, best_sec = best
+    _write_pcm_wav(out_dir / f"chunk_{i:05d}.wav", best_pcm, int(model.sr))
+    msg = {"i": i, "sec": round(best_sec, 4), "sr": int(model.sr)}
+    if retries_used > 0:
+        msg["retries"] = retries_used
+    if best_reason is not None:
+        msg["warning"] = best_reason
+    return msg
+
+
+def _run_azure_omni_vc(job: dict, out_dir: Path, prompt: str | None, torch_mod) -> int:
+    azure_cfg = job.get("azure_omni_vc") or {}
+    azure_key = os.environ.get("AZURE_SPEECH_KEY") or ""
+    azure_region = os.environ.get("AZURE_SPEECH_REGION") or ""
+    if not azure_key or not azure_region:
+        print(json.dumps({"error": "AZURE_SPEECH_KEY and AZURE_SPEECH_REGION are required for azure_omni_vc"}), flush=True)
+        return 1
+
+    device = job.get("device") or ("mps" if torch_mod.backends.mps.is_available() else "cpu")
+    try:
+        vc_model = load_chatterbox_vc(device=device)
+        if prompt:
+            vc_model.set_target_voice(prompt)
+        print(json.dumps({"ready": True, "device": device, "sr": int(vc_model.sr), "engine": "azure_omni_vc"}), flush=True)
+    except Exception as exc:
+        print(json.dumps({"error": f"vc_init: {_redact_key(repr(exc), azure_key)[:240]}"}), flush=True)
+        return 1
+
+    az_timeout = float(azure_cfg.get("timeout") or 60.0)
+    max_retries = max(0, int(azure_cfg.get("max_retries", 3)))
+    for i, ch in enumerate(job["chunks"]):
+        ssml_text = ch.get("ssml") or ""
+        if not ssml_text:
+            print(json.dumps({"i": i, "error": "missing ssml for azure_omni_vc chunk"}), flush=True)
+            continue
+        tmp_wav = out_dir / f".azure_tmp_{i:05d}.wav"
+        try:
+            _azure_synth_wav(
+                ssml_text,
+                key=azure_key,
+                region=azure_region,
+                out_wav=tmp_wav,
+                timeout=az_timeout,
+                max_retries=max_retries,
+            )
+            wav = vc_model.generate(audio=str(tmp_wav))
+            pcm = _postprocess_vc_waveform(wav, int(vc_model.sr), torch_mod, fade_ms=10.0, peak_limit=0.98)
+            sec = wav.shape[-1] / float(vc_model.sr)
+            _write_pcm_wav(out_dir / f"chunk_{i:05d}.wav", pcm, int(vc_model.sr))
+            print(json.dumps({"i": i, "sec": round(sec, 4), "sr": int(vc_model.sr), "engine": "azure_omni_vc"}), flush=True)
+        except Exception as exc:
+            # NO silent fallback to Chatterbox T3 — surface the error cleanly.
+            print(json.dumps({"i": i, "error": _redact_key(repr(exc), azure_key)}), flush=True)
+        finally:
+            try:
+                if tmp_wav.exists():
+                    tmp_wav.unlink()
+            except OSError:
+                pass
+    return 0
+
+
 def main() -> int:
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     out_dir = Path(job["out_dir"])
@@ -270,6 +504,11 @@ def main() -> int:
     import torch
     if int(job.get("threads") or 0) > 0:
         torch.set_num_threads(int(job["threads"]))
+
+    prompt = job.get("audio_prompt") or None
+    if isinstance(job.get("azure_omni_vc"), dict):
+        return _run_azure_omni_vc(job, out_dir, prompt, torch)
+
     import chatterbox.mtl_tts  # noqa: F401 - fail before probing torch.backends if unavailable
 
     device = job.get("device") or ("mps" if torch.backends.mps.is_available() else "cpu")
@@ -278,8 +517,6 @@ def main() -> int:
 
     import random
     import numpy as np
-
-    global _ACTIVE_TELEMETRY
 
     def _set_seed(seed_val: int) -> None:
         torch.manual_seed(seed_val)
@@ -290,108 +527,25 @@ def main() -> int:
 
     _install_alignment_telemetry()
 
-    prompt_holder = [job.get("audio_prompt") or None]
+    prompt_state = {"path": prompt}
     temperature = float(job.get("temperature", 0.8))
     max_retries = max(0, int(job.get("max_retries", 3)))
-    foreign_cfg = float(job.get("foreign_cfg_weight", 0.35))
-
-    def _synth_with_retries(
-        text: str,
-        *,
-        language_id: str,
-        exaggeration: float,
-        cfg_weight: float,
-        seed: int | None,
-        fallback_seed: int,
-    ) -> tuple[bytes, float, int, str | None]:
-        global _ACTIVE_TELEMETRY
-        cur_seed = seed
-        best = None  # (score, reason, pcm, sec)
-        retries_used = 0
-        for attempt in range(max_retries + 1):
-            if attempt > 0:
-                cur_seed = _next_seed(cur_seed if cur_seed is not None else fallback_seed)
-            if cur_seed is not None:
-                _set_seed(cur_seed)
-            if prompt_holder[0] is not None:
-                model.prepare_conditionals(prompt_holder[0], exaggeration=exaggeration)
-                prompt_holder[0] = None  # A successful preparation supplies the reference for the rest of the job.
-            tel = _new_telemetry()
-            _ACTIVE_TELEMETRY = tel
-            try:
-                # Chatterbox updates the cached emotion tensor for each chunk's exaggeration.
-                wav = model.generate(
-                    text,
-                    language_id=language_id,
-                    exaggeration=exaggeration,
-                    cfg_weight=cfg_weight,
-                    temperature=temperature,
-                )
-            finally:
-                _ACTIVE_TELEMETRY = None
-                _clear_attention_hooks(model)
-            pcm, samples = _wav_to_pcm_and_samples(wav, torch, np)
-            sec = wav.shape[-1] / float(model.sr)
-            reason, score = _check_chunk_audio(samples, int(model.sr), text, tel)
-            retries_used = attempt
-            if reason is None:
-                best = (0.0, None, pcm, sec)
-                break
-            if best is None or score < best[0]:
-                best = (score, reason, pcm, sec)
-        _, best_reason, best_pcm, best_sec = best
-        return best_pcm, best_sec, retries_used, best_reason
 
     for i, ch in enumerate(job["chunks"]):
-        raw_seed = ch.get("seed")
-        if raw_seed is None and job.get("seed") is not None:
-            raw_seed = int(job["seed"]) + i * 1000
-        cur_seed = int(raw_seed) if raw_seed is not None else None
         try:
-            text = ch["text"]
-            language_id = str(ch.get("language_id") or job.get("language_id") or "en")
-            exaggeration = float(ch.get("exaggeration", 0.5))
-            cfg_weight = float(ch.get("cfg_weight", 0.5))
-            best_pcm, best_sec, retries_used, best_reason = _synth_with_retries(
-                text,
-                language_id=language_id,
-                exaggeration=exaggeration,
-                cfg_weight=cfg_weight,
-                seed=cur_seed,
-                fallback_seed=42 + i * 1000,
+            msg = _synth_chatterbox_chunk(
+                model,
+                ch,
+                i,
+                job=job,
+                out_dir=out_dir,
+                prompt_state=prompt_state,
+                temperature=temperature,
+                max_retries=max_retries,
+                torch_mod=torch,
+                np_mod=np,
+                set_seed=_set_seed,
             )
-            path = out_dir / f"chunk_{i:05d}.wav"
-            _write_pcm_wav(path, best_pcm, int(model.sr))
-            msg = {"i": i, "sec": round(best_sec, 4), "sr": int(model.sr)}
-            if retries_used > 0:
-                msg["retries"] = retries_used
-            if best_reason is not None:
-                msg["warning"] = best_reason
-
-            foreign_spans = ch.get("foreign_spans")
-            if isinstance(foreign_spans, list) and foreign_spans:
-                span_errors = []
-                for k, sp in enumerate(foreign_spans):
-                    try:
-                        sp_text = str(sp["text"])
-                        sp_lang = str(sp["lang"])
-                        sp_seed = _next_seed((cur_seed or 42) + (k + 1) * 7919)
-                        sp_pcm, _, _, _ = _synth_with_retries(
-                            sp_text,
-                            language_id=sp_lang,
-                            exaggeration=exaggeration,
-                            cfg_weight=foreign_cfg,
-                            seed=sp_seed,
-                            fallback_seed=sp_seed,
-                        )
-                        sp_path = out_dir / f"chunk_{i:05d}_span_{k:02d}.wav"
-                        _write_pcm_wav(sp_path, sp_pcm, int(model.sr))
-                    except Exception as sp_exc:
-                        span_errors.append({"k": k, "text": sp.get("text") if isinstance(sp, dict) else None, "error": repr(sp_exc)})
-                msg["spans"] = len(foreign_spans)
-                if span_errors:
-                    msg["span_errors"] = span_errors
-
             print(json.dumps(msg), flush=True)
         except Exception as exc:                      # one bad chunk must not lose the run
             print(json.dumps({"i": i, "error": repr(exc)}), flush=True)

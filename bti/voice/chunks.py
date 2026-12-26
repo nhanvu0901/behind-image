@@ -11,11 +11,13 @@ unchanged sentence always gives the same audio; "read this sentence again" store
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from dataclasses import dataclass, field
 
-from .speak import Unit, foreign_spans_from_units, speak_units
+from .config import azure_omni_vc_config, provider_chunk_bounds
+from .lexicon import azure_lang_table
+from .speak import Unit, speak_units
+from .ssml import build_chunk_ssml
 
 _END = re.compile(r"[.!?][\"”')]*$")
 _QUESTION_END = re.compile(r"\?[\"”')]*$")
@@ -36,7 +38,7 @@ class Chunk:
     gap_kind: str = "sentence"    # lead | sentence | beat | chapter | card | title
     first_in_beat: bool = False
     written: list[str] = field(default_factory=list)
-    foreign_spans: list[dict] = field(default_factory=list)
+    ssml: str = ""
 
     @property
     def spoken_words(self) -> list[str]:
@@ -134,10 +136,22 @@ def next_seed(seed: int) -> int:
     return (int(seed) * 1103515245 + 12345) % (2 ** 31)
 
 
-def build_chunks(narration, table: dict | None, cfg: dict, settings_sig: str, seeds: dict | None = None) -> list[Chunk]:
+def build_chunks(
+    narration,
+    table: dict | None,
+    cfg: dict,
+    settings_sig: str,
+    seeds: dict | None = None,
+    *,
+    provider_name: str = "chatterbox",
+) -> list[Chunk]:
     """All chunks of an approved narration, in order, with the silence before each. `narration` is a `bti.script.store.Narration`."""
     sil = cfg["silence"]
-    lo, hi = int(cfg["chunk"]["min_chars"]), int(cfg["chunk"]["max_chars"])
+    lo, hi = provider_chunk_bounds(cfg, provider_name)
+    is_azure = provider_name == "azure_omni_vc"
+    speak_table = None if is_azure else table
+    lang_table = azure_lang_table(table) if is_azure else None
+    azure_voice = azure_omni_vc_config(cfg)["voice"] if is_azure else ""
     seeds = seeds or {}
     out: list[Chunk] = []
     cold = bool(narration.chapters) and narration.chapters[0].role == "cold_open"
@@ -149,20 +163,17 @@ def build_chunks(narration, table: dict | None, cfg: dict, settings_sig: str, se
     for ci, ch in enumerate(narration.chapters):
         first_of_chapter = True
         for beat in ch.beats:
-            units = speak_units(beat.text, table)
+            units = speak_units(beat.text, speak_table)
             for gi, group in enumerate(chunk_units(units, lo, hi)):
                 spoken = _text(group)
-                foreign_spans = foreign_spans_from_units(group)
-                if foreign_spans:
-                    key_text = f"{spoken}|spans:{json.dumps(foreign_spans, separators=(',', ':'), sort_keys=True)}"
-                else:
-                    key_text = spoken
-                th = text_hash(key_text)
+                ssml = build_chunk_ssml(spoken, lang_table, voice=azure_voice) if is_azure else ""
+                hash_key = f"{spoken}|ssml:{ssml}" if is_azure else spoken
+                th = text_hash(hash_key)
                 seed = int(seeds[th]) if th in seeds else default_seed(th)
-                c = Chunk(index=len(out), id=chunk_id(key_text, settings_sig, seed), th=th, seed=seed, spoken=spoken, units=group,
+                c = Chunk(index=len(out), id=chunk_id(hash_key, settings_sig, seed), th=th, seed=seed, spoken=spoken, units=group,
                           beat=beat.id, chapter=ch.id, first_in_beat=(gi == 0),
                           written=[w for u in group for w in u.written],
-                          foreign_spans=foreign_spans)
+                          ssml=ssml)
                 extra = float(sil["card"]) if ch.card else 0.0
                 if first_of_chapter and ci == title_at:
                     # the title card: before the first chapter after a cold open, or at the very start without one

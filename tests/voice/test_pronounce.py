@@ -11,7 +11,7 @@ from bti.longjob.heavy import HeavySlot
 from bti.longjob.manager import LongJobManager
 from bti.script import store
 from bti.script.providers import ProviderError
-from bti.voice import files, lexicon, pronounce, run as voice_run
+from bti.voice import files, pronounce, run as voice_run
 from bti.voice.config import load_voice_config
 from bti.voice.plan import make_plan
 from bti.voice.providers.fake import FakeProvider
@@ -72,26 +72,6 @@ def test_parse_entries_rejects_non_ascii_or_ipa_spoken_values():
     assert pronounce.parse_entries(raw, text) == {"Bruges": "Broozh"}
 
 
-def test_parse_entries_accepts_lang_directives_and_normalizes_bcp47():
-    text = "Georges de La Tour painted in Lunéville near Bruges and Uffizi at Luneuilla."
-    raw = json.dumps({
-        "Georges de La Tour": "lang:fr",
-        "Lunéville": "lang:fr-FR",
-        "Bruges": "lang:nl",
-        "Uffizi": "lang:IT-it",
-        "Luneuilla": "Lunevilla",
-        "InvalidLang": "lang:xx",
-    })
-    parsed = pronounce.parse_entries(raw, text)
-    assert parsed == {
-        "Georges de La Tour": "lang:fr",
-        "Lunéville": "lang:fr",
-        "Bruges": "lang:nl",
-        "Uffizi": "lang:it",
-        "Luneuilla": "Lunevilla",
-    }
-
-
 def test_curly_apostrophes_possessives_and_elided_particles_match_end_to_end():
     from bti.voice import speak
 
@@ -125,8 +105,7 @@ def test_curly_apostrophes_possessives_and_elided_particles_match_end_to_end():
     assert "Jee-nevrah deh Ben-chee" in spoken
 
 
-def test_ensure_pronounce_caches_by_rev_and_preserves_manual_entries(tmp_path, monkeypatch):
-    monkeypatch.setattr(lexicon, "LEXICON_PATH", tmp_path / "empty_lex.json")
+def test_ensure_pronounce_caches_by_rev_and_preserves_manual_entries(tmp_path):
     pdir = write_project(tmp_path, "ft", FRENCH_TEXTS)
     narr = store.load_narration(pdir)
     assert narr is not None
@@ -169,46 +148,6 @@ def test_ensure_pronounce_caches_by_rev_and_preserves_manual_entries(tmp_path, m
     assert len(calls) == 1
 
 
-def test_ensure_pronounce_merges_shared_lexicon_and_does_not_mutate_it(tmp_path):
-    lex_file = tmp_path / "lex.json"
-    orig_lex = {"La Tour": "lang:fr", "Luneuilla": "Lunevilla"}
-    lex_file.write_text(json.dumps(orig_lex), encoding="utf-8")
-
-    pdir = write_project(tmp_path, "ft_lex", FRENCH_TEXTS)
-    narr = store.load_narration(pdir)
-    assert narr is not None
-    # Manual entry wins over shared lexicon and model.
-    files.write_pronounce(pdir, {"Luneuilla": "Loo-neh-VEE-yah"})
-
-    def fake_complete(system, user, *, timeout, cancel):
-        return json.dumps({
-            "La Tour": "Lah Toor",      # shared lexicon wins over model
-            "Luneuilla": "Loo-nay",     # manual entry wins over both
-            "Delobre": "lang:fr-FR",    # model adds new entry (NOT persisted to shared lexicon when complete_fn is set)
-            "Fecit": "Fay-kit",         # legacy ASCII from model
-        })
-
-    added = pronounce.ensure_pronounce(
-        pdir,
-        narr,
-        cfg=load_voice_config(),
-        complete_fn=fake_complete,
-        lexicon_path=lex_file,
-    )
-    assert added == {
-        "La Tour": "lang:fr",
-        "Delobre": "lang:fr",
-        "Fecit": "Fay-kit",
-    }
-    table = files.read_pronounce(pdir)
-    assert table["Luneuilla"] == "Loo-neh-VEE-yah"
-    assert table["La Tour"] == "lang:fr"
-    assert table["Delobre"] == "lang:fr"
-    assert table["Fecit"] == "Fay-kit"
-    # Shared lexicon must remain untouched because complete_fn was supplied.
-    assert json.loads(lex_file.read_text(encoding="utf-8")) == orig_lex
-
-
 def test_ensure_pronounce_degrades_gracefully_on_model_error(tmp_path):
     pdir = write_project(tmp_path, "ft_err", FRENCH_TEXTS)
     narr = store.load_narration(pdir)
@@ -245,7 +184,6 @@ def test_should_run_gates_provider_scope_env_and_rev(tmp_path, monkeypatch):
 
 @needs_ffmpeg
 def test_voice_job_runs_pronounce_before_synth_and_updates_spoken_chunks(tmp_path, monkeypatch):
-    monkeypatch.setattr(lexicon, "LEXICON_PATH", tmp_path / "empty_lex.json")
     pdir = write_project(tmp_path, "ft_job", FRENCH_TEXTS)
     cfg = load_voice_config(override={"provider": "fake", "aligner": {"provider": "even"}})
     plan = make_plan(pdir, cfg=cfg, provider="fake")

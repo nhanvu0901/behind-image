@@ -21,13 +21,13 @@ EXPECTED = {
     "outline_waiting": ["outline.approve", "pipeline.set", "kind.set", "outline.generate", "outline.import", "narration.import", "title.set", "narration.generate",
                         "narration.ops", "narration.approve", "title.generate"],
     # titlestep: once the narration is approved the title is the first thing that advances (the step `script` comes before the voice); with a storyboard it is ready but does not advance
-    "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],       # no main painting yet: picks.auto is gated (needs main_asset)
-    "voiced": ["title.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],
-    "picks_approved": ["title.generate", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
-    "proposal_waiting": ["title.generate", "proposal.apply", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
-    "drafted": ["storyboard.review", "storyboard.approve", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
-    "storyboard_approved": ["export.start", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
-    "exported": ["pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "export.start", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
+    "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate_final", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],       # no main painting yet: picks.auto is gated (needs main_asset)
+    "voiced": ["title.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", "voice.generate_final", *PICKS_OPEN, "picks.suggest", "picks.auto", "picks.approve"],
+    "picks_approved": ["title.generate", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", "voice.generate_final", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
+    "proposal_waiting": ["title.generate", "proposal.apply", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", "voice.generate_final", *PICKS_OPEN_MAIN, "picks.main_auto", "picks.suggest", "draft.start"],
+    "drafted": ["storyboard.review", "storyboard.approve", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", "voice.generate_final", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
+    "storyboard_approved": ["export.start", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", "voice.generate_final", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
+    "exported": ["pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", "voice.generate_final", *PICKS_OPEN_MAIN, *EDIT_OPEN_NO_DRAFT, "music.set", "export.start", "scorecard.make", "picks.main_auto", "picks.suggest", "draft.start", "music.auto"],
 }
 STAGE_OF = {"new": "selected", "outline_waiting": "selected", "narration_approved": "script", "voiced": "voiced",
             "picks_approved": "picked", "proposal_waiting": "picked", "drafted": "storyboard", "storyboard_approved": "approved",
@@ -49,6 +49,8 @@ def fakes(monkeypatch):
     import bti.voice.run as voice_run
     from bti.picks import main_auto, service
     monkeypatch.setattr(main_auto, "select", lambda *a: {})
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "test-azure-key")
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "eastus")
     monkeypatch.setattr(voice_run, "start", lambda *a, **k: {"id": "fakevoicejob"})
     monkeypatch.setattr(draft_run, "start", lambda *a, **k: {"id": "fakedraftjob", "meta": {}})
     from bti.picks import auto as picks_auto                                          # c3picks: the agent's choice of pictures starts no model either
@@ -104,7 +106,7 @@ def test_every_action_is_complete_and_honest(at, stage):
         assert a["ready"] == (not a["needs"]) and set(a["needs"]) <= set(NEEDS), (a["id"], a["needs"])
         assert a["advances"] in (True, False) and (not a["advances"] or a["ready"])
         assert a["gate"] == (a["id"] in GATES)
-        assert a["auto_ok"] is (not a["gate"] and a["id"] != "picks.suggest")       # c5cli: by default nothing is automatic: no gate, and never the paid call (tests/state/test_auto.py has the rest)
+        assert a["auto_ok"] is (not a["gate"] and a["id"] not in ("picks.suggest", "voice.generate_final"))       # c5cli: by default nothing is automatic: no gate, and never the paid calls (tests/state/test_auto.py has the rest)
         assert a["uses_model"] == (a["agent"] is not None)
         if a["agent"]:
             assert set(a["agent"]) == {"id", "label", "usable", "reason"} and a["agent"]["usable"] is True
@@ -518,14 +520,14 @@ def test_the_exact_visual_action_ids_at_each_stage(at, stage, monkeypatch):
     rows = ids(c.get(f"/api/projects/{pid}/state").json())
     picks = ["picks.search", "picks.main_set", "picks.import", "picks.import_book_image", "picks.import_clip", "picks.put"]
     edit = ["storyboard.validate", "storyboard.preview", "storyboard.put", "storyboard.ops", "identity.set"]
-    late = ["pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", *picks, "visual.plan", "picks.ops", *edit, "music.set"]
+    late = ["pipeline.set", "kind.set", *SCRIPT_REDO, "title.generate", "title.set", "voice.generate", "voice.generate_final", *picks, "visual.plan", "picks.ops", *edit, "music.set"]
     expected = {
         "new": EXPECTED["new"],
         "outline_waiting": EXPECTED["outline_waiting"],
-        "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", *picks, "picks.ops", "visual.plan", "picks.approve"],
-        "voiced": ["title.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "visual.plan", "picks.approve"],
-        "picks_approved": ["title.generate", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "picks.ops", "picks.main_auto", "visual.plan", "storyboard.compose"],
-        "proposal_waiting": ["title.generate", "storyboard.compose", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", *picks, "visual.plan", "picks.ops"],
+        "narration_approved": ["title.generate", "voice.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate_final", *picks, "picks.ops", "visual.plan", "picks.approve"],
+        "voiced": ["title.generate", "picks.main_auto", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", "voice.generate_final", *picks, "picks.ops", "visual.plan", "picks.approve"],
+        "picks_approved": ["title.generate", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", "voice.generate_final", *picks, "picks.ops", "picks.main_auto", "visual.plan", "storyboard.compose"],
+        "proposal_waiting": ["title.generate", "storyboard.compose", "pipeline.set", "kind.set", *SCRIPT_REDO, "title.set", "voice.generate", "voice.generate_final", *picks, "visual.plan", "picks.ops"],
         "drafted": ["storyboard.compose", *late, "scorecard.make", "storyboard.review", "picks.main_auto", "storyboard.approve", "music.auto"],
         "storyboard_approved": ["storyboard.compose", "export.start", "scorecard.make", *late, "picks.main_auto", "music.auto"],
         "exported": ["storyboard.compose", "scorecard.make", *late, "export.start", "picks.main_auto", "music.auto"],

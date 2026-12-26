@@ -179,6 +179,9 @@ SPECS: list[Spec] = [
     Spec("voice.generate", "voice", "Tạo giọng đọc", "POST", P + "/voice/generate", long_job=True, follow=LONGJOBS,
          cost=("machine_time", "about 1 hour"),
          when="Once the narration is approved. Ready unless a voice job runs. Advances while the voice is not made or is out of date; when it is done the body re-reads everything."),
+    Spec("voice.generate_final", "voice", "Tạo giọng cuối (Azure DragonHDOmni V2 + VC)", "POST", P + "/voice/generate", long_job=True, follow=LONGJOBS,
+         cost=("paid", "Azure DragonHDOmni V2 (~$0.20-$0.35)"), auto_ok=False,
+         when="Explicit-only final master voice using Azure DragonHDOmni V2 Neural SSML piped into ChatterboxVC (tempo 1.0, beat-friendly chunks). Never selected by automatic running; requires AZURE_SPEECH_KEY and AZURE_SPEECH_REGION."),
     Spec("voice.cancel", "voice", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a voice job of the project runs."),
     # ---- picks
     Spec("picks.search", "picks", "Tìm hình", "POST", P + "/picks/search",
@@ -978,6 +981,14 @@ def b_voice_generate(c: Ctx):
     return E(needs, {"scope": "all" if done else "changed"}, advances=(c.work("voice") in ("none", "stale")) or repair, repair=repair)
 
 
+def b_voice_generate_final(c: Ctx):
+    if not c.open("voice") or c.imported:
+        return None
+    needs = c.blocker_need("voice") + ([] if c.narration_ok else ["narration_approved"])
+    needs = list(dict.fromkeys(needs)) + (["no_running_job"] if c.busy("voice") else [])
+    return E(needs, {"scope": "all", "provider": "azure_omni_vc"}, advances=False)
+
+
 def _picks_open(c: Ctx) -> bool:
     return c.open("picks") and not c.imported
 
@@ -1564,7 +1575,8 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "sources.refresh": b_sources_refresh,                  # worker srcrefresh
     "outline.generate": b_outline_generate, "outline.import": b_outline_import, "outline.approve": b_outline_approve,
     "narration.generate": b_narration_generate, "narration.import": b_narration_import, "narration.ops": b_narration_ops,
-    "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "title.choose": b_title_choose, "voice.generate": b_voice_generate,
+    "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "title.choose": b_title_choose,
+    "voice.generate": b_voice_generate, "voice.generate_final": b_voice_generate_final,
     "picks.main_auto": b_picks_main_auto, "picks.main_set": b_picks_main_set, "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
     "picks.import_clip": b_picks_import_clip, "picks.suggest": b_picks_suggest, "picks.put": b_picks_put,
     "visual.resolve_maps": b_visual_resolve_maps,

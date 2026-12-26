@@ -18,6 +18,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import FileResponse
 
+from bti.script import env as script_env
 from bti.voice import describe, files, run as voice_run
 from bti.voice.config import SILENCE_RANGES, clamp_tempo, load_voice_config, project_settings
 from bti.voice.errors import VoiceError
@@ -26,6 +27,7 @@ from .common import ApiError, valid_pid
 
 CHUNK_ID = re.compile(r"^[0-9a-f]{12}$")
 MAX_TABLE = 500
+ALLOWED_PROVIDERS = ("chatterbox", "azure_omni_vc")
 
 
 def make_router(projects_root: Path | None = None, *, cfg: dict | None = None, server: dict | None = None,
@@ -69,12 +71,22 @@ def make_router(projects_root: Path | None = None, *, cfg: dict | None = None, s
         rs = body.get("reseed")
         if rs is not None and (not isinstance(rs, list) or len(rs) > 5000 or not all(isinstance(i, str) and CHUNK_ID.match(i) for i in rs)):
             raise ApiError(422, "reseed must list chunk ids", code="bad_scope")
+        if "provider" in body and body["provider"] is not None:
+            req_provider = body["provider"]
+            if not isinstance(req_provider, str) or req_provider not in ALLOWED_PROVIDERS:
+                raise ApiError(400, "provider must be chatterbox or azure_omni_vc", code="bad_provider")
+            if req_provider == "azure_omni_vc" and provider != "fake":
+                if not (script_env.has_key("AZURE_SPEECH_KEY") and script_env.has_key("AZURE_SPEECH_REGION")):
+                    raise ApiError(400, "AZURE_SPEECH_KEY and AZURE_SPEECH_REGION are required for azure_omni_vc", code="azure_not_configured")
+            chosen_provider = req_provider
+        else:
+            chosen_provider = provider or "chatterbox"
         try:
             from bti.longjob import Busy
         except ImportError:
             raise ApiError(500, "the long-job runner is not installed", code="longjob_missing")
         try:
-            job = voice_run.start(d, pid, scope=scope, reseed_ids=rs, cfg=vcfg(), server=server, provider_name=provider, manager=manager)
+            job = voice_run.start(d, pid, scope=scope, reseed_ids=rs, cfg=vcfg(), server=server, provider_name=chosen_provider, manager=manager)
         except VoiceError as e:
             raise fail(e)
         except Busy as e:

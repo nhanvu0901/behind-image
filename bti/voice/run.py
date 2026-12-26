@@ -306,6 +306,7 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
                 t_info["tail_warnings"] = tail_warnings
             doc["timing"] = t_info
             doc["timing_quality"] = quality
+            doc["provider"] = cur.provider
             doc["plan"] = {"assemble_sig": cur.assemble_sig, "text_hash": cur.text_hash, "chunk_ids": [c.id for c in cur.chunks],
                            "provider": cur.provider, "settings": cur.settings, "settings_sig": cur.settings_sig}
             doc["narration_rev"] = cur.narration.rev()
@@ -347,9 +348,7 @@ def start(pdir: Path, pid: str, *, scope="changed", reseed_ids: list[str] | None
     server = load_server_config() if server is None else server
     name = provider_name or cfg["provider"]
     al_cfg = aligner_config(server)
-    provider = resolve(name, server)
-    if name == "chatterbox" and hasattr(provider, "aligner"):
-        provider.aligner = al_cfg
+    provider = resolve(name, server, cfg=cfg) if name == "azure_omni_vc" else resolve(name, server)
     worker = getattr(provider, "w", None)
     plan = make_plan(pdir, cfg=cfg, provider=name, worker=worker)
     if reseed_ids:

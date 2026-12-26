@@ -23,6 +23,7 @@ A narration read aloud as one audio file, with the time of every word, so that t
 | id | step | page button | gate | cost | long job |
 |---|---|---|---|---|---|
 | `voice.generate` | voice | Tạo giọng đọc |  | machine_time: about 1 hour | yes |
+| `voice.generate_final` | voice | Tạo giọng cuối (Azure DragonHDOmni V2 + VC) |  | paid: Azure DragonHDOmni V2 (~$0.20-$0.35) | yes |
 | `voice.cancel` | voice | Dừng |  |  |  |
 <!-- END GENERATED: actions -->
 

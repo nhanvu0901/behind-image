@@ -186,6 +186,7 @@ loop:
 | `music.set` | export | `PUT /api/projects/{pid}/music` |  |  |  |  | Once the storyboard and timing exist. The caller supplies music and base_rev. |
 | `music.clear` | export | `POST /api/projects/{pid}/music/clear` |  |  |  |  | Once a music document exists. The caller supplies base_rev. |
 | `voice.generate` | voice | `POST /api/projects/{pid}/voice/generate` |  | yes |  | machine_time: about 1 hour | Once the narration is approved. Ready unless a voice job runs. Advances while the voice is not made or is out of date; when it is done the body re-reads everything. |
+| `voice.generate_final` | voice | `POST /api/projects/{pid}/voice/generate` |  | yes |  | paid: Azure DragonHDOmni V2 (~$0.20-$0.35) (auto_ok false) | Explicit-only final master voice using Azure DragonHDOmni V2 Neural SSML piped into ChatterboxVC (tempo 1.0, beat-friendly chunks). Never selected by automatic running; requires AZURE_SPEECH_KEY and AZURE_SPEECH_REGION. |
 | `voice.cancel` | voice | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a voice job of the project runs. |
 | `picks.search` | picks | `POST /api/projects/{pid}/picks/search` |  |  |  |  | Once the picks step is open. Always ready; the body searches the painting's title when the project knows it. |
 | `picks.main_auto` | picks | `POST /api/projects/{pid}/picks/main-auto` |  | yes |  |  | Once the picks step is open and no picks or agent job runs. Advances while the main painting is missing, before visual.plan. Searches Commons and Wikipedia's lead images for the whole painting, then the other names Wikidata and the books give the work and Commons with the artist and the holding museum; while the owner's web-search switch is on, at most 4 web searches (museum and reference sites first). Compares the painted area with references from Wikidata, Wikipedia or the museum before import. Imports the best match in one logged batch. Without a model. If no suitable image is found, the error lists the names, the searches and why the nearest pictures failed: set the main painting with picks.main_set or on the page, and run again. |
@@ -345,6 +346,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `auto_run_not_found` | no | Take a run id from GET /api/projects/{pid}/auto/runs. |
 | `auto_running` | later | An automatic run of this project is going: follow it (GET /api/longjobs/{job_id}) or stop it (POST /api/longjobs/{job_id}/cancel), then call again. |
 | `automatic_export_blocked` | after_fix | Fix the timed issues or ask the owner to review them and export manually on the page. |
+| `azure_not_configured` | no | Configure AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env before calling azure_omni_vc. |
 | `bad_action` | after_fix | Send action as "overwrite" or "discard". |
 | `bad_chapters` | after_fix | Send `chapters` as a list of chapter ids (at most 100). |
 | `bad_lead` | after_fix | Send `lead` as a number of seconds from 0.2 to 15 (or null to use the standard one). |
@@ -385,8 +387,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `clip_in_opening` | after_fix | Show the painting or a still in the cold open; move the clip to a line of a middle chapter. |
 | `clip_taken_out` | no | Read the moment's reason for leaving this found clip out and review the edit if needed. |
 | `clips_in_a_row` | after_fix | Put a view of the painting or a still between the two clips, or keep one of them. |
-| `clips_too_few` | after_fix | Ask for at least two clips (2 to 4 per video, preferring 3 to 4) on middle-chapter lines where moving footage shows a craft, place, custom or motion. |
-| `clips_too_many` | after_fix | Keep at most four clips in the visual script (the ones whose footage shows the thing best) and ask for stills for the rest. |
+| `clips_too_few` | after_fix | Ask for at least two clips (2 to 6 per video, preferring 3 to 6) on middle-chapter lines where moving footage shows a craft, place, custom or motion. |
+| `clips_too_many` | after_fix | Keep at most six clips in the visual script (the ones whose footage shows the thing best) and ask for stills for the rest. |
 | `closing_budget_high` | after_fix | Keep the closing chapter budget at most 80 words. |
 | `closing_extra_facts` | after_fix | Keep at most one view and 3 returning facts in the closing's FACTS. Each returning fact needs a home in an earlier chapter. |
 | `closing_last_not_view` | after_fix | End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it. |

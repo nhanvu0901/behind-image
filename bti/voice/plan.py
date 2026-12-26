@@ -10,7 +10,7 @@ from bti.script.limits import END_SCREEN_HOLD_S
 
 from . import files
 from .chunks import Chunk, build_chunks
-from .config import load_voice_config, project_settings, silenced
+from .config import azure_omni_vc_config, load_voice_config, project_settings, provider_tempo, silenced
 from .errors import VoiceError
 
 
@@ -35,11 +35,15 @@ def _sha(s: str) -> str:
     return hashlib.sha1(s.encode("utf-8")).hexdigest()
 
 
-def settings_signature(provider: str, worker: dict | None) -> str:
+def settings_signature(provider: str, worker: dict | None, *, cfg: dict | None = None) -> str:
     """Everything outside the text that changes how a chunk sounds."""
     w = worker or {}
     ref = Path(str(w.get("reference") or "")).name
-    return "|".join([provider, ref, str(w.get("exaggeration", "")), str(w.get("cfg_weight", "")), str(w.get("temperature", ""))])
+    parts = [provider, ref, str(w.get("exaggeration", "")), str(w.get("cfg_weight", "")), str(w.get("temperature", ""))]
+    if provider == "azure_omni_vc":
+        voice = azure_omni_vc_config(cfg)["voice"]
+        parts.append(f"azure_omni_vc:{voice}")
+    return "|".join(parts)
 
 
 def assemble_signature(chunks: list[Chunk], narration, settings: dict, cfg: dict) -> str:
@@ -72,11 +76,12 @@ def make_plan(pdir: Path, *, cfg: dict | None = None, provider: str, worker: dic
     table = files.read_pronounce(pdir)
     saved = files.read_settings(pdir)
     settings = project_settings(saved, cfg)
+    settings["tempo"] = provider_tempo(saved, cfg, provider)
     cfg = silenced(cfg, saved)          # the gaps of this project: its own `lead` and `title` over the config's (the same cfg when it has none)
     if any(c.role == "outro" for c in n.chapters):
         cfg = {**cfg, "silence": {**cfg["silence"], "tail": END_SCREEN_HOLD_S}}
-    sig = settings_signature(provider, worker)
-    chunks = build_chunks(n, table, cfg, sig, seeds)
+    sig = settings_signature(provider, worker, cfg=cfg)
+    chunks = build_chunks(n, table, cfg, sig, seeds, provider_name=provider)
     if not chunks:
         raise VoiceError("nothing_to_say", "the narration has no sentence to speak")
     text_hash = _sha("\n".join(f"{c.beat}:{c.th}" for c in chunks))

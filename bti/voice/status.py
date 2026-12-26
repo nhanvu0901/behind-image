@@ -62,9 +62,17 @@ def describe(pdir: Path, pid: str | None = None, *, cfg: dict | None = None, ser
     pid = pid or pdir.name
     cfg = cfg or load_voice_config()
     server = load_server_config() if server is None else server
-    prov = provider_name or cfg["provider"]
-    worker = voice_worker(server) if prov == "chatterbox" else None
-    out: dict = {"state": "none", "detail": "", "reasons": [], "provider": prov, "configured": prov != "chatterbox" or worker is not None,
+    manifest = files.read_manifest(pdir)
+    if provider_name is not None:
+        prov = provider_name
+    else:
+        saved_prov = (manifest or {}).get("provider")
+        if saved_prov in ("chatterbox", "azure_omni_vc"):
+            prov = saved_prov
+        else:
+            prov = cfg["provider"]
+    worker = voice_worker(server) if prov in ("chatterbox", "azure_omni_vc") else None
+    out: dict = {"state": "none", "detail": "", "reasons": [], "provider": prov, "configured": prov == "fake" or worker is not None,
                  "approved": False, "settings": None, "pronounce": {}, "chunks": [], "chapters": [], "counts": None,
                  "estimate": None, "mix": None, "timing": None, "job": None, "defaults": {"tempo_range": cfg["tempo_range"]},
                  "silence": None}
@@ -78,7 +86,6 @@ def describe(pdir: Path, pid: str | None = None, *, cfg: dict | None = None, ser
         return out
     o = store.load_outline(pdir)
     out["approved"] = bool(store.narration_approval(n, o)["approved"])
-    manifest = files.read_manifest(pdir)
     if not out["approved"] and not manifest:
         out["detail"] = "Cần duyệt lời dẫn trước."
         return out

@@ -31,28 +31,9 @@ class Unit:
     """`written`: the tokens of the narration; `spoken`: the text said for them (may be empty, may hold several words)."""
     written: list[str] = field(default_factory=list)
     spoken: str = ""
-    lang_span: dict | None = None
 
     def spoken_words(self) -> list[str]:
         return self.spoken.split()
-
-
-SUPPORTED_LANGS = frozenset({
-    "fr", "it", "nl", "de", "es", "pt", "pl", "ru", "sv", "da", "el",
-    "fi", "tr", "no", "ar", "zh", "ja", "ko", "he", "hi", "ms", "sw",
-})
-_LANG_DIRECTIVE_RE = re.compile(r"^lang:([a-zA-Z]{2})(?:[-_][a-zA-Z0-9]{2,4})?$")
-
-
-def parse_lang_directive(value: str) -> str | None:
-    """Parse a native-language directive like `'lang:fr'` or `'lang:fr-FR'` into a 2-letter code, or None."""
-    if not isinstance(value, str):
-        return None
-    m = _LANG_DIRECTIVE_RE.fullmatch(value.strip())
-    if not m:
-        return None
-    code = m.group(1).lower()
-    return code if code in SUPPORTED_LANGS else None
 
 
 # ---------------------------------------------------------------- numbers
@@ -446,7 +427,7 @@ def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | s
         return list(toks)
     rules: dict[tuple[str, ...], str] = {}
     for k, v in table.items():
-        if not isinstance(v, str):
+        if not isinstance(v, str) or v.strip().lower().startswith("lang:"):
             continue
         raw_toks = str(k).split()
         if not raw_toks:
@@ -473,40 +454,26 @@ def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | s
                 continue
             key, lead, trail = parsed
             if key in rules:
-                hit = (n, rules[key], lead, trail, False)
+                hit = (n, rules[key], lead, trail)
                 break
             # Match elided particle form in text (e.g. "Ginevra de’ Benci") against key without apostrophe.
             stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in key)
             if stripped != key and stripped in rules:
-                hit = (n, rules[stripped], lead, trail, False)
+                hit = (n, rules[stripped], lead, trail)
                 break
             # Inherit base pronunciation for possessives (e.g. "Cézanne’s" -> "Say-zahn's" from "Cézanne").
             if key[-1].endswith("'s") and len(key[-1]) > 2:
                 base = (*key[:-1], key[-1][:-2])
                 if base in rules:
-                    hit = (n, rules[base].strip(), lead, trail, True)
+                    hit = (n, rules[base].strip() + "'s", lead, trail)
                     break
                 base_stripped = tuple(w[:-1] if len(w) > 1 and w.endswith("'") else w for w in base)
                 if base_stripped != base and base_stripped in rules:
-                    hit = (n, rules[base_stripped].strip(), lead, trail, True)
+                    hit = (n, rules[base_stripped].strip() + "'s", lead, trail)
                     break
         if hit:
-            n, said, lead, trail, is_possessive = hit
-            lang = parse_lang_directive(said)
-            if lang is not None:
-                raw_phrase = " ".join(toks[i:i + n])
-                spoken_phrase = _clean_spoken(raw_phrase).strip()
-                if is_possessive:
-                    # Keep English possessive verbatim and skip foreign splicing.
-                    out.append(Unit(list(toks[i:i + n]), spoken_phrase))
-                else:
-                    inner = raw_phrase[len(lead):len(raw_phrase) - len(trail) if trail else None]
-                    clean_inner = _clean_spoken(inner).strip()
-                    span = {"text": clean_inner, "lang": lang} if clean_inner else None
-                    out.append(Unit(list(toks[i:i + n]), spoken_phrase, lang_span=span))
-            else:
-                spoken_val = (said.strip() + "'s") if is_possessive else said.strip()
-                out.append(Unit(list(toks[i:i + n]), _clean_spoken(lead + spoken_val + trail).strip()))
+            n, said, lead, trail = hit
+            out.append(Unit(list(toks[i:i + n]), _clean_spoken(lead + said.strip() + trail).strip()))
             i += n
         else:
             out.append(toks[i])
@@ -576,27 +543,3 @@ def speak_units(text: str, table: dict[str, str] | None = None) -> list[Unit]:
 
 def speak(text: str, table: dict[str, str] | None = None) -> str:
     return " ".join(u.spoken for u in speak_units(text, table) if u.spoken).strip()
-
-
-def foreign_spans_from_units(units: list[Unit]) -> list[dict]:
-    """Compute exact 0-indexed word positions into flattened `spoken.split()` for `lang:` units."""
-    spans: list[dict] = []
-    pos = 0
-    for u in units:
-        words = u.spoken.split()
-        if u.lang_span and words:
-            spans.append({
-                "text": u.lang_span["text"],
-                "lang": u.lang_span["lang"],
-                "word_start": pos,
-                "word_end": pos + len(words),
-            })
-        pos += len(words)
-    return spans
-
-
-def extract_foreign_spans(raw_text: str, table: dict[str, str] | None) -> list[dict]:
-    """Extract `{text, lang, word_start, word_end}` spans aligned 1-to-1 with `speak(raw_text, table).split()`."""
-    if not table:
-        return []
-    return foreign_spans_from_units(speak_units(raw_text, table))
