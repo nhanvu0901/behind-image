@@ -35,7 +35,8 @@ def _old_assemble_sig(plan, cfg):
     struct = [[c.id, c.beat, c.chapter, round(c.gap, 3), len(c.written)] for c in plan.chunks]
     chapters = [[c.id, c.title, bool(c.card)] for c in plan.narration.chapters]
     doc = {"chunks": struct, "chapters": chapters, "tempo": plan.settings["tempo"], "pad": plan.settings["pad"], "padcfg": cfg["pad"],
-           "tail": cfg["silence"]["tail"], "fade": cfg["fade_ms"], "loud": cfg["loudness"], "aac": cfg["aac_bitrate"]}
+           "tail": cfg["silence"]["tail"], "fade": cfg["fade_ms"], "loud": cfg["loudness"], "aac": cfg["aac_bitrate"],
+           "pauses": dict(sorted(cfg["pause_extension"].items()))}
     return hashlib.sha1(json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
 
 

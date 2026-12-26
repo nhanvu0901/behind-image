@@ -10,10 +10,10 @@ from .store import Narration, Outline
 
 WPS_DEFAULT = 2.41          # words per second, measured for this voice
 
-# style targets for the sentence profile. They follow the writer's prompt (prompts/rules_voice.md, rule 4: "most sentences 8 to 15 words",
+# style targets for the sentence profile. They follow the writer's prompt (prompts/rules_voice.md, rule 4: "most sentences 10 to 20 words",
 # and LONG, THEN SHORT: aim for rhythmic variety with short beats of two to eight words breaking up longer explanations). The longest
 # sentence is not a target: it is the limit above, and every sentence over it is a `long_sentence` warning of its line.
-STYLE_TARGETS = {"median": (8, 15), "max": MAX_SENTENCE_WORDS, "share_under_4_max": 0.10}
+STYLE_TARGETS = {"median": (10, 20), "max": MAX_SENTENCE_WORDS, "share_under_4_max": 0.10}
 
 _ABBREV = {"mr", "mrs", "ms", "dr", "st", "vs", "c", "no", "vol", "fig", "ca", "jr", "sr", "prof", "e.g", "i.e"}
 _SPLIT = re.compile(r"(?<=[.!?])[\"”’')\]]*\s+(?=[\"“‘'(\[]*[A-Z0-9])")

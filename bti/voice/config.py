@@ -40,6 +40,39 @@ DEFAULT_AZURE_OMNI_VC = {
     "chunk": {"min_chars": 160, "max_chars": 2400},
 }
 
+DEFAULT_PAUSE_EXTENSION = {
+    "enabled": True,
+    "beat_min_s": 0.85,
+    "question_min_s": 1.00,
+    "strong_min_s": 1.10,
+    "chapter_min_s": 1.20,
+    "silence_db": -42.0,
+    "core_db": -52.0,
+    "min_valley_ms": 120,
+    "guard_ms": 50,
+    "fade_ms": 12,
+    "hf_guard_hz": 2500,
+    "hf_guard_db": -45.0,
+    "max_add_s": 1.5,
+}
+PAUSE_TIERS = frozenset({"beat", "question", "strong", "chapter", "none"})
+_PAUSE_FLOAT_RANGES = {
+    "beat_min_s": (0.0, 3.0),
+    "question_min_s": (0.0, 3.0),
+    "strong_min_s": (0.0, 3.0),
+    "chapter_min_s": (0.0, 3.0),
+    "max_add_s": (0.0, 3.0),
+    "silence_db": (-100.0, -10.0),
+    "core_db": (-100.0, -10.0),
+    "hf_guard_db": (-100.0, -10.0),
+}
+_PAUSE_INT_RANGES = {
+    "min_valley_ms": (40, 2000),
+    "guard_ms": (10, 200),
+    "fade_ms": (2, 50),
+    "hf_guard_hz": (500, 12000),
+}
+
 _BUILTIN = {
     "silence": {"sentence": 0.50, "beat": 0.80, "chapter": 1.0, "card": 3.2, "card_length": 2.8, "title": 6.2, "lead": 0.35, "tail": 2.5},
     "intro": {"lead": 2.0, "title": 10.2},
@@ -53,6 +86,7 @@ _BUILTIN = {
     "azure_omni_vc": copy.deepcopy(DEFAULT_AZURE_OMNI_VC),
     "pronounce": {"enabled": True, "model": "agy:gemini-4-neon-low", "timeout": 120},
     "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6},
+    "pause_extension": copy.deepcopy(DEFAULT_PAUSE_EXTENSION),
 }
 
 
@@ -214,6 +248,95 @@ def provider_tempo(saved: dict | None, cfg: dict | None, provider_name: str = "c
     if provider_name == "azure_omni_vc":
         return clamp_tempo(azure_omni_vc_config(eff_cfg)["tempo"], eff_cfg)
     return project_settings(saved, eff_cfg)["tempo"]
+
+
+def _clamp_pause_extension(raw: dict | None, base: dict | None = None) -> dict:
+    out = copy.deepcopy(DEFAULT_PAUSE_EXTENSION)
+    for src in (base, raw):
+        if not isinstance(src, dict):
+            continue
+        for k, v in src.items():
+            if k == "enabled":
+                if isinstance(v, bool):
+                    out[k] = v
+            elif k in _PAUSE_FLOAT_RANGES:
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
+                    lo, hi = _PAUSE_FLOAT_RANGES[k]
+                    out[k] = round(min(max(float(v), lo), hi), 4)
+            elif k in _PAUSE_INT_RANGES:
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
+                    lo, hi = _PAUSE_INT_RANGES[k]
+                    out[k] = int(round(min(max(float(v), float(lo)), float(hi))))
+    return out
+
+
+def _clean_pause_overrides(raw: dict | None) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k.strip():
+            continue
+        bid = k.strip()
+        if isinstance(v, str) and v in PAUSE_TIERS:
+            out[bid] = v
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 0.0 <= float(v) <= 3.0:
+            out[bid] = round(float(v), 4)
+    return out
+
+
+def validate_pause_extension(raw: object) -> dict:
+    """Validate a user-supplied `pause_extension` dict (strict: rejects unknown keys, bad types, or out-of-range numbers)."""
+    if not isinstance(raw, dict):
+        raise ValueError("pause_extension must be an object")
+    out: dict = {}
+    for k, v in raw.items():
+        if k == "enabled":
+            if not isinstance(v, bool):
+                raise ValueError("pause_extension.enabled must be true or false")
+            out[k] = v
+        elif k in _PAUSE_FLOAT_RANGES:
+            lo, hi = _PAUSE_FLOAT_RANGES[k]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not lo <= float(v) <= hi:
+                raise ValueError(f"pause_extension.{k} must be a number between {lo} and {hi}")
+            out[k] = round(float(v), 4)
+        elif k in _PAUSE_INT_RANGES:
+            lo, hi = _PAUSE_INT_RANGES[k]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not lo <= float(v) <= hi:
+                raise ValueError(f"pause_extension.{k} must be a number between {lo} and {hi}")
+            out[k] = int(round(float(v)))
+        else:
+            raise ValueError(f"unknown pause_extension key: {k}")
+    return out
+
+
+def validate_pause_overrides(raw: object) -> dict:
+    """Validate a user-supplied `pause_overrides` dict `{beat_id: tier_or_seconds}`."""
+    if not isinstance(raw, dict):
+        raise ValueError("pause_overrides must be an object")
+    out: dict = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not k.strip() or len(k.strip()) > 64:
+            raise ValueError("each pause_overrides key must be a non-empty beat id")
+        bid = k.strip()
+        if isinstance(v, str) and v in PAUSE_TIERS:
+            out[bid] = v
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 0.0 <= float(v) <= 3.0:
+            out[bid] = round(float(v), 4)
+        else:
+            raise ValueError(
+                f"pause_overrides.{bid} must be one of {sorted(PAUSE_TIERS)} or a number between 0.0 and 3.0"
+            )
+    return out
+
+
+def pause_settings(cfg: dict | None, saved: dict | None) -> tuple[dict, dict]:
+    """Effective `(pause_cfg, pause_overrides)` from global voice config and per-project saved settings."""
+    base = (cfg or {}).get("pause_extension")
+    s = saved if isinstance(saved, dict) else {}
+    pause_cfg = _clamp_pause_extension(s.get("pause_extension"), base if isinstance(base, dict) else None)
+    pause_overrides = _clean_pause_overrides(s.get("pause_overrides"))
+    return pause_cfg, pause_overrides
 
 
 def project_settings(saved: dict | None, cfg: dict) -> dict:

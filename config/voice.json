@@ -21,5 +21,20 @@
     "chunk": {"min_chars": 160, "max_chars": 2400}
   },
   "pronounce": {"enabled": true, "model": "agy:gemini-4-neon-low", "timeout": 120},
-  "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6}
+  "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6},
+  "pause_extension": {
+    "enabled": true,
+    "beat_min_s": 0.85,
+    "question_min_s": 1.00,
+    "strong_min_s": 1.10,
+    "chapter_min_s": 1.20,
+    "silence_db": -42.0,
+    "core_db": -52.0,
+    "min_valley_ms": 120,
+    "guard_ms": 50,
+    "fade_ms": 12,
+    "hf_guard_hz": 2500,
+    "hf_guard_db": -45.0,
+    "max_add_s": 1.5
+  }
 }

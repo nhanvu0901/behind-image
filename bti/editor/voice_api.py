@@ -20,7 +20,14 @@ from fastapi.responses import FileResponse
 
 from bti.script import env as script_env
 from bti.voice import describe, files, run as voice_run
-from bti.voice.config import SILENCE_RANGES, clamp_tempo, load_voice_config, project_settings
+from bti.voice.config import (
+    SILENCE_RANGES,
+    clamp_tempo,
+    load_voice_config,
+    project_settings,
+    validate_pause_extension,
+    validate_pause_overrides,
+)
 from bti.voice.errors import VoiceError
 
 from .common import ApiError, valid_pid
@@ -94,6 +101,45 @@ def make_router(projects_root: Path | None = None, *, cfg: dict | None = None, s
             raise ApiError(409, "a voice job is already running for this project", code="voice_busy", job_id=j.get("id") if isinstance(j, dict) else None)
         return {"job_id": job["id"] if isinstance(job, dict) else job}
 
+    @r.post("/projects/{pid}/voice/reassemble")
+    def reassemble(pid: str, request: Request, body: dict = Body(default={})):
+        d = pdir(request, pid)
+        body = body if isinstance(body, dict) else {}
+        al_force = body.get("aligner")
+        if al_force is not None and al_force not in ("auto", "whisper", "even"):
+            raise ApiError(422, "aligner must be auto, whisper or even", code="invalid_request")
+        force = body.get("force", True)
+        if not isinstance(force, bool):
+            raise ApiError(422, "force must be true or false", code="invalid_request")
+        req_provider = body.get("provider")
+        if req_provider is not None and (not isinstance(req_provider, str) or req_provider not in ALLOWED_PROVIDERS + ("fake",)):
+            raise ApiError(400, "provider must be chatterbox or azure_omni_vc", code="bad_provider")
+        chosen_provider = req_provider if req_provider is not None else provider
+        try:
+            from bti.longjob import Busy
+        except ImportError:
+            raise ApiError(500, "the long-job runner is not installed", code="longjob_missing")
+        try:
+            job = voice_run.start_reassemble(
+                d, pid, cfg=vcfg(), server=server, provider_name=chosen_provider,
+                aligner_force=al_force, force=force, manager=manager,
+            )
+        except voice_run.MissingChunks as e:
+            raise ApiError(
+                409,
+                f"{len(e.missing)} cached voice chunk(s) are missing",
+                code="missing_voice_chunks",
+                fix="Run voice.generate first to synthesize the missing chunks, then call voice.reassemble again.",
+                retry="after_fix",
+                missing=e.missing[:50],
+            )
+        except VoiceError as e:
+            raise fail(e)
+        except Busy as e:
+            j = getattr(e, "job", None) or {}
+            raise ApiError(409, "a voice job is already running for this project", code="voice_busy", job_id=j.get("id") if isinstance(j, dict) else None)
+        return {"job_id": job["id"] if isinstance(job, dict) else job}
+
     @r.put("/projects/{pid}/voice/settings")
     def put_settings(pid: str, request: Request, body: dict = Body(default={})):
         d = pdir(request, pid)
@@ -126,6 +172,26 @@ def make_router(projects_root: Path | None = None, *, cfg: dict | None = None, s
                     raise ApiError(422, "%s must be a number of seconds from %s to %s (or null to use the standard one)" % (key, lo, hi), code=bad)
                 else:
                     cur[key] = round(float(v), 3)
+                wrote = True
+            if "pause_extension" in body:
+                if body["pause_extension"] is None:
+                    cur.pop("pause_extension", None)
+                else:
+                    try:
+                        clean_pe = validate_pause_extension(body["pause_extension"])
+                    except ValueError as e:
+                        raise ApiError(422, str(e), code="bad_pause_extension")
+                    cur["pause_extension"] = clean_pe
+                wrote = True
+            if "pause_overrides" in body:
+                if body["pause_overrides"] is None:
+                    cur.pop("pause_overrides", None)
+                else:
+                    try:
+                        clean_po = validate_pause_overrides(body["pause_overrides"])
+                    except ValueError as e:
+                        raise ApiError(422, str(e), code="bad_pause_overrides")
+                    cur["pause_overrides"] = clean_po
                 wrote = True
             if wrote:
                 files.write_settings(d, cur)

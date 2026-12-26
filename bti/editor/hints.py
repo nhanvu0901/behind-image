@@ -167,6 +167,9 @@ HINTS: dict[str, dict] = {
     "bad_pad": _t("after_fix", "Send `pad` as true or false."),
     "bad_lead": _t("after_fix", "Send `lead` as a number of seconds from 0.2 to 15 (or null to use the standard one)."),
     "bad_title": _t("after_fix", "Send `title` as a number of seconds from 3 to 30 (or null to use the standard one)."),
+    "bad_pause_extension": _t("after_fix", "Send `pause_extension` as an object with valid pause keys and numeric ranges (or null to reset)."),
+    "bad_pause_overrides": _t("after_fix", "Send `pause_overrides` as an object mapping beat ids to a tier name or seconds between 0.0 and 3.0 (or null to reset)."),
+    "missing_voice_chunks": _t("after_fix", "Run POST /api/projects/{pid}/voice/generate first to synthesize the missing chunks, then call voice.reassemble again."),
     "bad_pronounce": _t("after_fix", "Send `pronounce` as an object of written form -> spoken form (at most 500 entries)."),
     "cancelled": _t("later", "The job was cancelled: start it again to continue; finished parts are kept."),
 

@@ -51,6 +51,7 @@ NEEDS: dict[str, tuple[str, str]] = {
     "narration": ("There is no narration yet.", "Write one: narration.generate or narration.import."),
     "narration_approved": ("The narration is not approved, or it changed after it was approved.", "Call narration.approve."),
     "voice_done": ("The voice is not made (or is out of date).", "Call voice.generate and wait for its job."),
+    "missing_voice_chunks": ("Some cached chunk WAV files of the current voice plan are missing.", "Call voice.generate first to synthesize the missing chunks."),
     "picks": ("There are no picks yet.", "Import the main painting: picks.import (as_main) or picks.import_book_image."),
     "main_asset_missing": ("A main painting is already chosen.", "Use the existing main painting, or clear it on the page to choose another."),
     "main_asset": ("No main painting is chosen in the picks.", "Import a picture with as_main true (picks.import), or send picks.put with main_asset."),
@@ -182,6 +183,9 @@ SPECS: list[Spec] = [
     Spec("voice.generate_final", "voice", "Tạo giọng cuối (Azure DragonHDOmni V2 + VC)", "POST", P + "/voice/generate", long_job=True, follow=LONGJOBS,
          cost=("paid", "Azure DragonHDOmni V2 (~$0.20-$0.35)"), auto_ok=False,
          when="Explicit-only final master voice using Azure DragonHDOmni V2 Neural SSML piped into ChatterboxVC (tempo 1.0, beat-friendly chunks). Never selected by automatic running; requires AZURE_SPEECH_KEY and AZURE_SPEECH_REGION."),
+    Spec("voice.reassemble", "voice", "Dựng lại giọng từ cache (không tổng hợp lại)", "POST", P + "/voice/reassemble", long_job=True, follow=LONGJOBS,
+         cost=None, auto_ok=True,
+         when="When cached chunk WAVs exist for the current plan and voice is not running. Rebuilds dry audio, runs alignment, applies beat pause extension, and remixes without calling any TTS provider."),
     Spec("voice.cancel", "voice", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While a voice job of the project runs."),
     # ---- picks
     Spec("picks.search", "picks", "Tìm hình", "POST", P + "/picks/search",
@@ -989,6 +993,19 @@ def b_voice_generate_final(c: Ctx):
     return E(needs, {"scope": "all", "provider": "azure_omni_vc"}, advances=False)
 
 
+def b_voice_reassemble(c: Ctx):
+    if not c.open("voice") or c.imported:
+        return None
+    needs = c.blocker_need("voice") + ([] if c.narration_ok else ["narration_approved"])
+    if c.busy("voice"):
+        needs.append("no_running_job")
+    from bti.voice import run as voice_run
+    missing = _try(lambda: voice_run.missing_chunks_for_project(c.d), None)
+    if missing is None or len(missing) > 0:
+        needs.append("missing_voice_chunks")
+    return E(list(dict.fromkeys(needs)), {}, advances=False)
+
+
 def _picks_open(c: Ctx) -> bool:
     return c.open("picks") and not c.imported
 
@@ -1404,7 +1421,7 @@ def b_export_accept_leftovers(c: Ctx):
 
 
 # c6auto: the actions of a person's own content or choice that are never taken by the automatic run (so they are not part of its cost)
-RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit"})
+RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit", "voice.reassemble"})
 
 
 def main_auto_cost(spec: Spec) -> dict | None:
@@ -1576,7 +1593,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "outline.generate": b_outline_generate, "outline.import": b_outline_import, "outline.approve": b_outline_approve,
     "narration.generate": b_narration_generate, "narration.import": b_narration_import, "narration.ops": b_narration_ops,
     "narration.approve": b_narration_approve, "title.generate": b_title_generate, "title.set": b_title_set, "title.choose": b_title_choose,
-    "voice.generate": b_voice_generate, "voice.generate_final": b_voice_generate_final,
+    "voice.generate": b_voice_generate, "voice.generate_final": b_voice_generate_final, "voice.reassemble": b_voice_reassemble,
     "picks.main_auto": b_picks_main_auto, "picks.main_set": b_picks_main_set, "picks.search": b_picks_search, "picks.import": b_picks_import, "picks.import_book_image": b_picks_import_book_image,
     "picks.import_clip": b_picks_import_clip, "picks.suggest": b_picks_suggest, "picks.put": b_picks_put,
     "visual.resolve_maps": b_visual_resolve_maps,

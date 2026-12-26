@@ -44,23 +44,36 @@ def even_times(words: list[str], a: float, b: float) -> list[tuple[float, float]
     return out
 
 
-def merge_words(spoken: list[str], heard: list[dict] | None, span: tuple[float, float]) -> tuple[list[tuple[float, float]], int]:
-    """Times of the spoken words inside `span`. `heard` is the recogniser's [{w, s, e}] or None (spread evenly).
-    Returns (times, number of spoken words that matched a heard word)."""
+def merge_words_detailed(
+    spoken: list[str],
+    heard: list[dict] | None,
+    span: tuple[float, float],
+) -> tuple[list[tuple[float, float]], int, list[str]]:
+    """Times and alignment match kinds of the spoken words inside `span`.
+
+    `kind` is `"exact"` (difflib equal), `"replace"` (1:1 replace), or `"interpolated"` (even_times fallback).
+    """
     a, b = span
     if not spoken:
-        return [], 0
+        return [], 0, []
     if not heard:
-        return even_times(spoken, a, b), 0
+        return even_times(spoken, a, b), 0, ["interpolated"] * len(spoken)
     sn = [norm(w) for w in spoken]
     hn = [norm(h["w"]) for h in heard]
     sm = difflib.SequenceMatcher(None, sn, hn, autojunk=False)
     amap: dict[int, int] = {}
+    kinds: list[str] = ["interpolated"] * len(spoken)
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
+        if tag == "equal":
             for k in range(i2 - i1):
                 if sn[i1 + k] or hn[j1 + k]:
                     amap[i1 + k] = j1 + k
+                    kinds[i1 + k] = "exact"
+        elif tag == "replace" and i2 - i1 == j2 - j1:
+            for k in range(i2 - i1):
+                if sn[i1 + k] or hn[j1 + k]:
+                    amap[i1 + k] = j1 + k
+                    kinds[i1 + k] = "replace"
     times: list[tuple[float, float] | None] = [None] * len(spoken)
     for i, j in amap.items():
         s, e = float(heard[j]["s"]), float(heard[j]["e"])
@@ -91,44 +104,76 @@ def merge_words(spoken: list[str], heard: list[dict] | None, span: tuple[float, 
         e = min(max(e, s), b)
         out.append((s, e))
         prev = s
-    return out, len(amap)
+    return out, len(amap), kinds
 
 
-def written_times(units, spoken_times: list[tuple[float, float]], a: float, b: float) -> list[dict]:
-    """[{w, s, e}] for every written token of the sentence. A unit with spoken words takes the time from the first to the last
-    of them and spreads its written tokens evenly over it; a unit that says nothing sits as a zero-length word at the previous end."""
+def merge_words(spoken: list[str], heard: list[dict] | None, span: tuple[float, float]) -> tuple[list[tuple[float, float]], int]:
+    """Times of the spoken words inside `span`. `heard` is the recogniser's [{w, s, e}] or None (spread evenly).
+    Returns (times, number of spoken words that matched a heard word)."""
+    times, matched, _kinds = merge_words_detailed(spoken, heard, span)
+    return times, matched
+
+
+def _combine_kinds(sub: list[str]) -> str:
+    if not sub or "interpolated" in sub:
+        return "interpolated"
+    if "replace" in sub:
+        return "replace"
+    return "exact"
+
+
+def _written_times_detailed(
+    units,
+    spoken_times: list[tuple[float, float]],
+    spoken_kinds: list[str],
+    a: float,
+    b: float,
+) -> tuple[list[dict], list[str]]:
     out: list[dict] = []
+    kinds: list[str] = []
     k = 0
     last_end = a
     for u in units:
         n = len(u.spoken.split())
         if n:
             s, e = spoken_times[k][0], spoken_times[k + n - 1][1]
+            kind = _combine_kinds(spoken_kinds[k:k + n])
             k += n
         else:
             s = e = last_end
+            kind = "interpolated"
         for w, (ws, we) in zip(u.written, even_times(u.written, s, e) if e > s else [(s, s)] * len(u.written)):
             out.append({"w": w, "s": round(ws, 4), "e": round(we, 4)})
+            kinds.append(kind)
         last_end = max(last_end, e)
+    return out, kinds
+
+
+def written_times(units, spoken_times: list[tuple[float, float]], a: float, b: float) -> list[dict]:
+    """[{w, s, e}] for every written token of the sentence. A unit with spoken words takes the time from the first to the last
+    of them and spreads its written tokens evenly over it; a unit that says nothing sits as a zero-length word at the previous end."""
+    out, _kinds = _written_times_detailed(units, spoken_times, ["exact"] * len(spoken_times), a, b)
     return out
 
 
 def build_words(chunks, spans: list[dict], heard: dict | None) -> tuple[list[dict], dict]:
-    """All written words of the narration with times, plus {matched, total} counts of spoken words. `spans[i]` belongs to
-    `chunks[i]`; `heard[i]` is what the aligner heard for it (or missing)."""
+    """All written words of the narration with times, plus {matched, total, ranges, match_kinds}."""
     words: list[dict] = []
+    match_kinds: list[str] = []
     matched = total = 0
     ranges: list[tuple[int, int]] = []
     for c, sp in zip(chunks, spans):
         spoken = c.spoken.split()
         h = (heard or {}).get(c.index)
-        times, m = merge_words(spoken, h, (sp["start"], sp["end"]))
+        times, m, skinds = merge_words_detailed(spoken, h, (sp["start"], sp["end"]))
         matched += m
         total += len(spoken)
         w0 = len(words)
-        words.extend(written_times(c.units, times, sp["start"], sp["end"]))
+        c_words, c_kinds = _written_times_detailed(c.units, times, skinds, sp["start"], sp["end"])
+        words.extend(c_words)
+        match_kinds.extend(c_kinds)
         ranges.append((w0, len(words)))
-    return words, {"matched": matched, "total": total, "ranges": ranges}
+    return words, {"matched": matched, "total": total, "ranges": ranges, "match_kinds": match_kinds}
 
 
 def detect_tail_warnings(

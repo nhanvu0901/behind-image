@@ -10,14 +10,23 @@ from pathlib import Path
 from bti.script import store
 
 from . import align as align_mod
-from . import files, planner, pronounce
-from .assemble import assemble
-from .config import aligner_config, load_server_config, load_voice_config
+from . import assemble as assemble_mod
+from . import files, pauses as pauses_mod, planner, pronounce
+from .assemble import assemble, assemble_dry
+from .config import aligner_config, load_server_config, load_voice_config, voice_worker
 from .chunks import written_hash
 from .errors import VoiceError
 from .plan import Plan, make_plan
 from .providers import resolve
 from .timingfile import build_timing
+
+
+class MissingChunks(RuntimeError):
+    """Raised when `start_reassemble` finds missing or empty cached chunk WAVs."""
+
+    def __init__(self, missing: list[str]):
+        self.missing = list(missing)
+        super().__init__(f"{len(self.missing)} cached voice chunk(s) missing")
 
 VI = {   # what the owner reads when a part fails (the page may translate by code as well)
     "voice_chunks_failed": "Có câu máy chưa đọc được. Bấm đọc lại để thử tiếp.",
@@ -66,15 +75,18 @@ def reseed(pdir: Path, plan: Plan, ids: list[str]) -> list[str]:
 
 
 def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids: set[str] | None, since: float,
-               cfg: dict, worker: dict | None = None, scope_all: bool = False, auto_pronounce: bool = False) -> list:
+               cfg: dict, worker: dict | None = None, scope_all: bool = False, auto_pronounce: bool = False,
+               reassemble_only: bool = False, force_assemble: bool = False) -> list:
     from bti.longjob import Part
     from bti.script.providers import ProviderError
     force_box: list[set[str] | None] = [force_ids]
-    todo = planner.missing(pdir, plan.chunks, force_box[0], since)
-    groups = planner.group_parts(todo, cfg)
+    todo = [] if reassemble_only else planner.missing(pdir, plan.chunks, force_box[0], since)
+    groups = [] if reassemble_only else planner.group_parts(todo, cfg)
     state = {"failed": {}, "tries": {}, "deferred": []}       # chunk id -> error ; chunk id -> attempts ; deferred ids
     by = plan.by_id()
     parts = []
+    use_pauses = bool((plan.pause_cfg or {}).get("enabled", True)) and aligner.quality == "aligned"
+    dry_state: dict = {}
 
     clock_fn = getattr(provider, "clock", None) or cfg.get("clock") or time.monotonic
     part_stop_seconds = float(cfg.get("part_stop_seconds", 28 * 60))
@@ -195,7 +207,7 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
                               est_seconds=120, is_done=lambda ctx: not state["failed"]))
         return built
 
-    if auto_pronounce:
+    if auto_pronounce and not reassemble_only:
         pronounce_rev_key = pronounce.rev_key(plan.provider)
 
         def pronounce_run(ctx):
@@ -233,7 +245,8 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
                           est_seconds=15,
                           is_done=lambda ctx: files.read_pronounce_meta(pdir).get(pronounce_rev_key) == plan.narration.rev()))
 
-    parts.extend(_build_synth_parts(groups))
+    if not reassemble_only:
+        parts.extend(_build_synth_parts(groups))
 
     def assemble_current() -> dict | None:
         cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
@@ -251,9 +264,23 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
             return None
         return a
 
+    def timing_current() -> bool:
+        cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
+        m = files.read_manifest(pdir) or {}
+        t = m.get("timing")
+        return bool(t and t.get("sig") == cur.assemble_sig and files.timing_path(pdir).is_file()
+                    and (t.get("quality") == "aligned" or aligner.name == "even"))
+
     def assemble_run(ctx):
         cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
-        if assemble_current():
+        if use_pauses:
+            if not force_assemble and assemble_current() and timing_current():
+                return None
+            dry = assemble_dry(pdir, cur.chunks, cur.settings, cur.cfg, ctx.workdir, ctx)
+            dry_state.clear()
+            dry_state.update(dry, sig=cur.assemble_sig)
+            return None
+        if not force_assemble and assemble_current():
             return None
         res = assemble(pdir, cur.chunks, cur.settings, cur.cfg, ctx.workdir, ctx)
         info = {"sig": cur.assemble_sig, "duration": res["duration"], "loudness": res["loudness"], "spans": res["spans"],
@@ -267,17 +294,111 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
         return None
 
     parts.append(Part(key="assemble", title="Ghép thành một tệp âm thanh", run=_guard(assemble_run), est_seconds=120,
-                      is_done=lambda ctx: _safe(lambda: assemble_current() is not None)))
-
-    def timing_current() -> bool:
-        cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
-        m = files.read_manifest(pdir) or {}
-        t = m.get("timing")
-        return bool(t and t.get("sig") == cur.assemble_sig and files.timing_path(pdir).is_file()
-                    and (t.get("quality") == "aligned" or aligner.name == "even"))
+                      is_done=lambda ctx: False if force_assemble else _safe(
+                          lambda: (assemble_current() is not None and timing_current()) if use_pauses else (assemble_current() is not None)
+                      )))
 
     def align_run(ctx):
         cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
+        if use_pauses:
+            if not force_assemble and timing_current() and assemble_current():
+                return None
+            if not dry_state or dry_state.get("sig") != cur.assemble_sig:
+                dry = assemble_dry(pdir, cur.chunks, cur.settings, cur.cfg, ctx.workdir, ctx)
+                dry_state.clear()
+                dry_state.update(dry, sig=cur.assemble_sig)
+            dry_spans = dry_state["spans"]
+            dry_path = dry_state["dry_path"]
+            dry_voice = dry_state["voice"]
+            sample_spans = dry_state["sample_spans"]
+            heard = aligner.heard(cur.chunks, dry_spans, dry_path, ctx, ctx.workdir)
+            if ctx.cancelled():
+                dry_state.clear()
+                return None
+            words, st = align_mod.build_words(cur.chunks, dry_spans, heard)
+            pr = pauses_mod.extend_pauses(
+                dry_voice,
+                assemble_mod.SR,
+                cur,
+                dry_spans,
+                sample_spans,
+                words,
+                st["ranges"],
+                st["match_kinds"],
+                aligner_quality=aligner.quality,
+                cfg=cur.pause_cfg,
+                overrides=cur.pause_overrides,
+            )
+            dry_state.clear()
+            mix_res = assemble_mod.finalize_mix(pdir, pr.voice, cur.settings, cur.cfg, ctx.workdir, ctx)
+            timing = build_timing(cur, pr.spans, pr.words, st["ranges"], pr.duration, cur.cfg)
+            files.write_timing(pdir, timing)
+            rate = round(st["matched"] / st["total"], 4) if st["total"] else 0.0
+            quality = aligner.quality
+            shifted_heard = pauses_mod.shift_heard(heard, pr.cuts, assemble_mod.SR)
+            tail_warnings = align_mod.detect_tail_warnings(cur.chunks, pr.spans, shifted_heard, files.dry_path(pdir))
+            if tail_warnings:
+                summary = ", ".join(
+                    f"{w['id']}@{w['start']:.2f}-{w['end']:.2f}s (tail={w['trailing_sec']:.2f}s, {w['tail_rms_db']:.1f}dB)"
+                    for w in tail_warnings
+                )
+                ctx.log(f"tail warnings ({len(tail_warnings)}): {summary}")
+            ctx.log(
+                f"pause extension: extended={pr.report['extended']} already_ok={pr.report['already_ok']} "
+                f"skipped={pr.report['skipped']} added={pr.report['added_s']:.2f}s"
+            )
+            info = {
+                "sig": cur.assemble_sig,
+                "duration": round(pr.duration, 4),
+                "loudness": mix_res["loudness"],
+                "spans": pr.spans,
+                "mix_bytes": mix_res["mix_bytes"],
+                "pauses": pr.report,
+                "at": store.now_iso(),
+            }
+
+            def go(doc):
+                doc["assembled"] = info
+                t_info = {
+                    "sig": cur.assemble_sig,
+                    "quality": quality,
+                    "match_rate": rate if quality == "aligned" else None,
+                    "words": len(pr.words),
+                    "aligner": aligner.name,
+                    "at": store.now_iso(),
+                }
+                if tail_warnings:
+                    t_info["tail_warnings"] = tail_warnings
+                doc["timing"] = t_info
+                doc["timing_quality"] = quality
+                doc["provider"] = cur.provider
+                doc["plan"] = {
+                    "assemble_sig": cur.assemble_sig,
+                    "text_hash": cur.text_hash,
+                    "chunk_ids": [c.id for c in cur.chunks],
+                    "provider": cur.provider,
+                    "settings": cur.settings,
+                    "settings_sig": cur.settings_sig,
+                }
+                doc["narration_rev"] = cur.narration.rev()
+                doc["chunks"] = [
+                    {"id": c.id, "th": c.th, "wh": written_hash(c), "beat": c.beat, "chapter": c.chapter,
+                     "spoken": c.spoken, "start": s["start"], "end": s["end"]}
+                    for c, s in zip(cur.chunks, pr.spans)
+                ]
+                doc["duration"] = round(pr.duration, 4)
+                doc["loudness"] = mix_res["loudness"]
+                doc["finished_at"] = store.now_iso()
+            files.update_manifest(pdir, go)
+            floor = float(cfg["aligner"]["match_floor"])
+            return {
+                "timing_quality": quality,
+                "match_rate": rate,
+                "low_match": bool(quality == "aligned" and rate < floor),
+                "tail_warnings": len(tail_warnings),
+                "pauses": pr.report,
+            }
+
         m = files.read_manifest(pdir) or {}
         a = m.get("assembled")
         if not a or a.get("sig") != cur.assemble_sig:
@@ -287,7 +408,7 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
         if ctx.cancelled():
             return None
         words, st = align_mod.build_words(cur.chunks, spans, heard)
-        timing = build_timing(cur, spans, words, st["ranges"], a["duration"], cfg)
+        timing = build_timing(cur, spans, words, st["ranges"], a["duration"], cur.cfg)
         files.write_timing(pdir, timing)
         rate = round(st["matched"] / st["total"], 4) if st["total"] else 0.0
         quality = aligner.quality
@@ -327,7 +448,7 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
     ac = int(sum(len(c.spoken) for c in plan.chunks))
     est_align = int(planner.estimate_audio_seconds(ac, cfg) * 0.4 + 60) if aligner.name == "whisper" else 10
     parts.append(Part(key="align", title="Đo thời điểm từng từ", run=_guard(align_run), heavy=(aligner.name == "whisper"),
-                      est_seconds=est_align, is_done=lambda ctx: _safe(timing_current)))
+                      est_seconds=est_align, is_done=lambda ctx: False if force_assemble else _safe(timing_current)))
     from bti.output import hooks as output_hooks          # outfolder: the last part publishes the voice into output/<artwork key>/ (none when the app has no output folder)
     out_part = output_hooks.job_part(Part, "voice", pdir)
     if out_part is not None:
@@ -340,6 +461,59 @@ def _safe(fn) -> bool:
         return bool(fn())
     except Exception:
         return False
+
+
+def missing_chunks_for_project(pdir: Path, *, cfg: dict | None = None, server: dict | None = None,
+                               provider_name: str | None = None) -> list[str]:
+    """Return missing/empty chunk ids for the project's current cached plan without invoking any TTS provider."""
+    cfg = cfg or load_voice_config()
+    server = load_server_config() if server is None else server
+    manifest = files.read_manifest(pdir) or {}
+    name = provider_name or manifest.get("provider") or cfg["provider"]
+    worker = voice_worker(server) if name in ("chatterbox", "azure_omni_vc") else None
+    plan = make_plan(pdir, cfg=cfg, provider=name, worker=worker)
+    missing: list[str] = []
+    for c in plan.chunks:
+        cp = files.chunk_path(pdir, c.id)
+        try:
+            if not cp.is_file() or cp.stat().st_size <= 0:
+                missing.append(c.id)
+        except OSError:
+            missing.append(c.id)
+    return missing
+
+
+def start_reassemble(pdir: Path, pid: str, *, cfg: dict | None = None, server: dict | None = None,
+                     provider_name: str | None = None, aligner_force: str | None = None,
+                     force: bool = True, manager=None) -> dict:
+    """Reassemble, align, extend pauses, and remix strictly from cached chunk WAVs ($0 TTS)."""
+    from bti.longjob import manager as real_manager
+    manager = manager or real_manager
+    cfg = cfg or load_voice_config()
+    server = load_server_config() if server is None else server
+    manifest = files.read_manifest(pdir) or {}
+    name = provider_name or manifest.get("provider") or cfg["provider"]
+    worker = voice_worker(server) if name in ("chatterbox", "azure_omni_vc") else None
+    plan = make_plan(pdir, cfg=cfg, provider=name, worker=worker)
+    missing: list[str] = []
+    for c in plan.chunks:
+        cp = files.chunk_path(pdir, c.id)
+        try:
+            if not cp.is_file() or cp.stat().st_size <= 0:
+                missing.append(c.id)
+        except OSError:
+            missing.append(c.id)
+    if missing:
+        raise MissingChunks(missing)
+    al = align_mod.choose(cfg, aligner_config(server), getattr(plan.narration, "language", "en"), aligner_force)
+    parts = make_parts(
+        pdir, pid, plan, provider=None, aligner=al, force_ids=None, since=time.time(),
+        cfg=cfg, worker=worker, reassemble_only=True, force_assemble=force,
+    )
+    return manager.start(
+        kind="voice", pid=pid, project_dir=pdir, parts=parts,
+        meta={"scope": "reassemble", "provider": name, "aligner": al.name, "chunks": len(plan.chunks)},
+    )
 
 
 def start(pdir: Path, pid: str, *, scope="changed", reseed_ids: list[str] | None = None, cfg: dict | None = None,

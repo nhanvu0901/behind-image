@@ -75,7 +75,7 @@ def describe(pdir: Path, pid: str | None = None, *, cfg: dict | None = None, ser
     out: dict = {"state": "none", "detail": "", "reasons": [], "provider": prov, "configured": prov == "fake" or worker is not None,
                  "approved": False, "settings": None, "pronounce": {}, "chunks": [], "chapters": [], "counts": None,
                  "estimate": None, "mix": None, "timing": None, "job": None, "defaults": {"tempo_range": cfg["tempo_range"]},
-                 "silence": None}
+                 "silence": None, "pauses": None, "pause_extension": None, "pause_overrides": {}}
     try:         # the two silences in force (lead and title), whether they are the project's own, and what the config and a new project get
         out["silence"] = {**silence_settings(files.read_settings(pdir), cfg), "range": {k: list(v) for k, v in SILENCE_RANGES.items()}}
     except Exception:         # a damaged settings file never breaks the page
@@ -134,6 +134,9 @@ def describe(pdir: Path, pid: str | None = None, *, cfg: dict | None = None, ser
         out["state"], out["detail"] = "done", "Giọng đọc đã xong."
     out["reasons"] = reasons
     out["settings"] = plan.settings
+    out["pause_extension"] = plan.pause_cfg
+    out["pause_overrides"] = plan.pause_overrides
+    out["pauses"] = (m.get("assembled") or {}).get("pauses")
     out["counts"] = {"total": len(plan.chunks), "cached": len(plan.chunks) - len(todo), "missing": len(todo), "changed": len(changed),
                      "by_reason": by_reason}
     chars = sum(len(c.spoken) for c in todo)

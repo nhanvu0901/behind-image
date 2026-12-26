@@ -193,9 +193,8 @@ def measure(path: Path) -> dict:
     return {"i": _num(j.get("input_i")), "tp": _num(j.get("input_tp")), "lra": _num(j.get("input_lra"))}
 
 
-def assemble(pdir: Path, chunks, settings: dict, cfg: dict, workdir: Path, ctx=None, decode=decode_chunk) -> dict:
-    """Make `audio/voice.wav` and `audio/mix.m4a` from the cached chunks. `decode(path, tempo)` returns float32 mono 48 kHz
-    (injectable for tests). Returns {duration, spans: [{id, start, end}], loudness, mix_bytes}."""
+def assemble_dry(pdir: Path, chunks, settings: dict, cfg: dict, workdir: Path, ctx=None, decode=decode_chunk) -> dict:
+    """Decode cached chunks and stitch the dry mono 48 kHz voice track to `workdir/dry_base.wav`."""
     tempo = float(settings["tempo"])
     missing = [c for c in chunks if not files.chunk_path(pdir, c.id).is_file()]
     if missing:
@@ -219,16 +218,33 @@ def assemble(pdir: Path, chunks, settings: dict, cfg: dict, workdir: Path, ctx=N
             seg[-f:] *= np.linspace(1, 0, f, dtype=np.float32)
         voice[s:s + len(seg)] += seg
     del arrays
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    dry_path = workdir / "dry_base.wav"
+    write_wav(dry_path, voice)
+    spans = [{"index": k, "id": c.id, "start": round(s, 4), "end": round(e, 4)} for k, (c, (s, e)) in enumerate(zip(chunks, lay["spans"]))]
+    return {
+        "voice": voice,
+        "dry_path": dry_path,
+        "duration": lay["duration"],
+        "spans": spans,
+        "sample_spans": lay["sample_spans"],
+    }
+
+
+def finalize_mix(pdir: Path, voice: np.ndarray, settings: dict, cfg: dict, workdir: Path, ctx=None) -> dict:
+    """Write `audio/voice.wav`, optionally mix the quiet pad, normalise, and write `audio/mix.m4a`."""
     out_dir = files.mix_path(pdir).parent
     out_dir.mkdir(parents=True, exist_ok=True)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     write_wav(files.dry_path(pdir), voice)
+    duration = len(voice) / SR
     if ctx is not None:
         ctx.progress(0.7, "trộn nhạc nền" if settings["pad"] else "chuẩn hóa âm lượng")
     if settings["pad"]:
         p = cfg["pad"]
-        mix = mix_with_pad(voice, float(p["level_db"]), float(p["duck"]), lay["duration"], float(p["chord_seconds"]))
+        mix = mix_with_pad(voice, float(p["level_db"]), float(p["duck"]), duration, float(p["chord_seconds"]))
     else:
         mix = np.stack([voice, voice])
     pre = workdir / "mix_pre.wav"
@@ -244,5 +260,21 @@ def assemble(pdir: Path, chunks, settings: dict, cfg: dict, workdir: Path, ctx=N
         pre.unlink()
     except OSError:
         pass
-    return {"duration": lay["duration"], "loudness": loud, "mix_bytes": files.mix_path(pdir).stat().st_size,
-            "spans": [{"index": k, "id": c.id, "start": round(s, 4), "end": round(e, 4)} for k, (c, (s, e)) in enumerate(zip(chunks, lay["spans"]))]}
+    return {
+        "duration": round(duration, 4),
+        "loudness": loud,
+        "mix_bytes": files.mix_path(pdir).stat().st_size,
+    }
+
+
+def assemble(pdir: Path, chunks, settings: dict, cfg: dict, workdir: Path, ctx=None, decode=decode_chunk) -> dict:
+    """Make `audio/voice.wav` and `audio/mix.m4a` from the cached chunks. `decode(path, tempo)` returns float32 mono 48 kHz
+    (injectable for tests). Returns {duration, spans: [{index, id, start, end}], loudness, mix_bytes}."""
+    dry = assemble_dry(pdir, chunks, settings, cfg, workdir, ctx=ctx, decode=decode)
+    mix_res = finalize_mix(pdir, dry["voice"], settings, cfg, workdir, ctx=ctx)
+    return {
+        "duration": dry["duration"],
+        "loudness": mix_res["loudness"],
+        "mix_bytes": mix_res["mix_bytes"],
+        "spans": dry["spans"],
+    }

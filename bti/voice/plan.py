@@ -10,7 +10,7 @@ from bti.script.limits import END_SCREEN_HOLD_S
 
 from . import files
 from .chunks import Chunk, build_chunks
-from .config import azure_omni_vc_config, load_voice_config, project_settings, provider_tempo, silenced
+from .config import azure_omni_vc_config, load_voice_config, pause_settings, project_settings, provider_tempo, silenced
 from .errors import VoiceError
 
 
@@ -26,6 +26,8 @@ class Plan:
     assemble_sig: str                   # what makes the mix and the timing
     text_hash: str                      # the spoken text of the whole narration
     cfg: dict = field(default_factory=dict)
+    pause_cfg: dict = field(default_factory=dict)
+    pause_overrides: dict = field(default_factory=dict)
 
     def by_id(self) -> dict[str, Chunk]:
         return {c.id: c for c in self.chunks}
@@ -48,13 +50,28 @@ def settings_signature(provider: str, worker: dict | None, *, cfg: dict | None =
     return "|".join(parts)
 
 
-def assemble_signature(chunks: list[Chunk], narration, settings: dict, cfg: dict) -> str:
+def assemble_signature(chunks: list[Chunk], narration, settings: dict, cfg: dict, *,
+                       pause_cfg: dict | None = None, pause_overrides: dict | None = None) -> str:
     struct = [[c.id, c.beat, c.chapter, round(c.gap, 3), len(c.written)] for c in chunks]
     outro = any(c.role == "outro" for c in narration.chapters)
     chapters = [[c.id, c.title, bool(c.card), *([c.role] if outro else [])] for c in narration.chapters]
-    return _sha(files.canonical({"chunks": struct, "chapters": chapters, "tempo": settings["tempo"], "pad": settings["pad"],
-                                 "padcfg": cfg["pad"], "tail": cfg["silence"]["tail"], "fade": cfg["fade_ms"],
-                                 "loud": cfg["loudness"], "aac": cfg["aac_bitrate"]}))
+    if pause_cfg is None:
+        pause_cfg, _ = pause_settings(cfg, None)
+    payload = {
+        "chunks": struct,
+        "chapters": chapters,
+        "tempo": settings["tempo"],
+        "pad": settings["pad"],
+        "padcfg": cfg["pad"],
+        "tail": cfg["silence"]["tail"],
+        "fade": cfg["fade_ms"],
+        "loud": cfg["loudness"],
+        "aac": cfg["aac_bitrate"],
+        "pauses": dict(sorted(pause_cfg.items())),
+    }
+    if pause_overrides:
+        payload["pause_overrides"] = dict(sorted(pause_overrides.items()))
+    return _sha(files.canonical(payload))
 
 
 def load_approved_narration(pdir: Path, *, need_approval: bool = True):
@@ -79,6 +96,7 @@ def make_plan(pdir: Path, *, cfg: dict | None = None, provider: str, worker: dic
     saved = files.read_settings(pdir)
     settings = project_settings(saved, cfg)
     settings["tempo"] = provider_tempo(saved, cfg, provider)
+    pause_cfg, pause_overrides = pause_settings(cfg, saved)
     cfg = silenced(cfg, saved)          # the gaps of this project: its own `lead` and `title` over the config's (the same cfg when it has none)
     if any(c.role == "outro" for c in n.chapters):
         cfg = {**cfg, "silence": {**cfg["silence"], "tail": END_SCREEN_HOLD_S}}
@@ -87,4 +105,8 @@ def make_plan(pdir: Path, *, cfg: dict | None = None, provider: str, worker: dic
     if not chunks:
         raise VoiceError("nothing_to_say", "the narration has no sentence to speak")
     text_hash = _sha("\n".join(f"{c.beat}:{c.th}" for c in chunks))
-    return Plan(chunks, n, settings, table, seeds, provider, sig, assemble_signature(chunks, n, settings, cfg), text_hash, cfg)
+    return Plan(
+        chunks, n, settings, table, seeds, provider, sig,
+        assemble_signature(chunks, n, settings, cfg, pause_cfg=pause_cfg, pause_overrides=pause_overrides),
+        text_hash, cfg, pause_cfg=pause_cfg, pause_overrides=pause_overrides,
+    )

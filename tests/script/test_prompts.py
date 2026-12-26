@@ -266,8 +266,8 @@ def test_sentence_length_targets_and_split_examples(tproj):
     o = make_outline(approved=True)
     p = build_prompt("script", tproj, outline=o, narration=None)
     t = p["text"]
-    # Check target numbers: 8 to 15 words, none over the one limit (25), one idea per sentence
-    assert "8 to 15" in t
+    # Check target numbers: 10 to 20 words, none over the one limit (25), one idea per sentence
+    assert "10 to 20" in t
     assert "none over 25" in t
     assert "one idea per sentence" in t.lower()
     # Check that examples of split sentences are present

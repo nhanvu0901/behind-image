@@ -187,6 +187,7 @@ loop:
 | `music.clear` | export | `POST /api/projects/{pid}/music/clear` |  |  |  |  | Once a music document exists. The caller supplies base_rev. |
 | `voice.generate` | voice | `POST /api/projects/{pid}/voice/generate` |  | yes |  | machine_time: about 1 hour | Once the narration is approved. Ready unless a voice job runs. Advances while the voice is not made or is out of date; when it is done the body re-reads everything. |
 | `voice.generate_final` | voice | `POST /api/projects/{pid}/voice/generate` |  | yes |  | paid: Azure DragonHDOmni V2 (~$0.20-$0.35) (auto_ok false) | Explicit-only final master voice using Azure DragonHDOmni V2 Neural SSML piped into ChatterboxVC (tempo 1.0, beat-friendly chunks). Never selected by automatic running; requires AZURE_SPEECH_KEY and AZURE_SPEECH_REGION. |
+| `voice.reassemble` | voice | `POST /api/projects/{pid}/voice/reassemble` |  | yes |  |  | When cached chunk WAVs exist for the current plan and voice is not running. Rebuilds dry audio, runs alignment, applies beat pause extension, and remixes without calling any TTS provider. |
 | `voice.cancel` | voice | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a voice job of the project runs. |
 | `picks.search` | picks | `POST /api/projects/{pid}/picks/search` |  |  |  |  | Once the picks step is open. Always ready; the body searches the painting's title when the project knows it. |
 | `picks.main_auto` | picks | `POST /api/projects/{pid}/picks/main-auto` |  | yes |  |  | Once the picks step is open and no picks or agent job runs. Advances while the main painting is missing, before visual.plan. Searches Commons and Wikipedia's lead images for the whole painting, then the other names Wikidata and the books give the work and Commons with the artist and the holding museum; while the owner's web-search switch is on, at most 4 web searches (museum and reference sites first). Compares the painted area with references from Wikidata, Wikipedia or the museum before import. Imports the best match in one logged batch. Without a model. If no suitable image is found, the error lists the names, the searches and why the nearest pictures failed: set the main painting with picks.main_set or on the page, and run again. |
@@ -252,6 +253,7 @@ loop:
 | `narration` | There is no narration yet. | Write one: narration.generate or narration.import. |
 | `narration_approved` | The narration is not approved, or it changed after it was approved. | Call narration.approve. |
 | `voice_done` | The voice is not made (or is out of date). | Call voice.generate and wait for its job. |
+| `missing_voice_chunks` | Some cached chunk WAV files of the current voice plan are missing. | Call voice.generate first to synthesize the missing chunks. |
 | `picks` | There are no picks yet. | Import the main painting: picks.import (as_main) or picks.import_book_image. |
 | `main_asset_missing` | A main painting is already chosen. | Use the existing main painting, or clear it on the page to choose another. |
 | `main_asset` | No main painting is chosen in the picks. | Import a picture with as_main true (picks.import), or send picks.put with main_asset. |
@@ -352,6 +354,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `bad_lead` | after_fix | Send `lead` as a number of seconds from 0.2 to 15 (or null to use the standard one). |
 | `bad_model` | after_fix | Send `model` as a plain model id, or leave it out to use the project's agent. |
 | `bad_pad` | after_fix | Send `pad` as true or false. |
+| `bad_pause_extension` | after_fix | Send `pause_extension` as an object with valid pause keys and numeric ranges (or null to reset). |
+| `bad_pause_overrides` | after_fix | Send `pause_overrides` as an object mapping beat ids to a tier name or seconds between 0.0 and 3.0 (or null to reset). |
 | `bad_pronounce` | after_fix | Send `pronounce` as an object of written form -> spoken form (at most 500 entries). |
 | `bad_provider` | after_fix | Send provider as "agy" or "auto". |
 | `bad_request` | after_fix | Read `detail`, correct the request and send it again. |
@@ -498,6 +502,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `map_place_unknown` | after_fix | Search for the place again (POST /api/projects/{pid}/picks/search with source osm) and import the result it gives. |
 | `merge_refused` | after_fix | Read `detail`: choose two different artworks that can be merged. |
 | `method_not_allowed` | no | Use another HTTP method for this path (the Allow header of the answer lists them). |
+| `missing_voice_chunks` | after_fix | Run POST /api/projects/{pid}/voice/generate first to synthesize the missing chunks, then call voice.reassemble again. |
 | `model_invalid` | after_fix | Send `model` as a model id string, or leave it out to use the project's agent. |
 | `model_job_busy` | later | Another model job is running for this project: wait for it (GET /api/jobs/{job_id}) or cancel it (POST /api/jobs/{job_id}/cancel), then call again. |
 | `model_required` | after_fix | Name a model in `model` (GET /api/models lists them), or leave `model` out to use the project's agent. |
