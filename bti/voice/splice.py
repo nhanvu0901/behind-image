@@ -241,17 +241,20 @@ def splice_chunk_wav(
         if w0 == 0:
             cut_l = 0
         else:
-            if not any((w0 - d) in amap for d in (1, 2) if w0 - d >= 0):
+            if not any((w0 - d) in amap for d in (0, 1, 2) if w0 - d >= 0):
                 notes.append(f"{label}: left_anchor_unmatched")
                 continue
-            prev_end = times[w0 - 1][1]
-            span_start = times[w0][0]
-            t_lo = max(0.0, prev_end - 0.04)
-            t_hi = min(en_dur, span_start + 0.35)
+            prev_start, prev_end = times[w0 - 1]
+            span_start, span_end = times[w0]
+            prev_mid = prev_start + 0.55 * (prev_end - prev_start)
+            t_lo = max(0.0, prev_mid, prev_end - 0.04)
+            t_hi = min(en_dur, max(prev_end, span_start) + min(0.045, 0.20 * max(0.0, span_end - span_start)))
             if last_cut_l is not None:
                 t_hi = min(t_hi, last_cut_l / float(sr))
             if t_hi <= t_lo:
                 t_hi = min(en_dur, t_lo + 0.02)
+                if last_cut_l is not None:
+                    t_hi = min(t_hi, last_cut_l / float(sr))
             cut_l = _find_energy_valley(cur, sr, t_lo, t_hi)
 
         # Right anchor
@@ -259,15 +262,19 @@ def splice_chunk_wav(
         if is_end:
             cut_r = last_cut_l if last_cut_l is not None else len(cur)
         else:
-            if not any((w1 + d) in amap for d in (0, 1) if w1 + d < len(spoken_words)):
+            if not any((w1 + d) in amap for d in (-1, 0, 1) if 0 <= w1 + d < len(spoken_words)):
                 notes.append(f"{label}: right_anchor_unmatched")
                 continue
-            span_end = times[w1 - 1][1]
-            next_start = times[w1][0]
-            t_lo = max(cut_l / float(sr) + 0.08, span_end - 0.05)
-            t_hi = min(en_dur, next_start + 0.30)
+            span_last_start, span_end = times[w1 - 1]
+            next_start, next_end = times[w1]
+            t_lo = max(cut_l / float(sr) + 0.08, span_end - 0.045, span_last_start + 0.65 * (span_end - span_last_start))
+            t_hi = min(en_dur, next_start + min(0.045, 0.25 * max(0.0, next_end - next_start)))
             if last_cut_l is not None:
                 t_hi = min(t_hi, last_cut_l / float(sr))
+            if t_hi <= t_lo:
+                t_hi = min(en_dur, t_lo + 0.02)
+                if last_cut_l is not None:
+                    t_hi = min(t_hi, last_cut_l / float(sr))
             if t_hi <= t_lo:
                 notes.append(f"{label}: invalid_right_window")
                 continue

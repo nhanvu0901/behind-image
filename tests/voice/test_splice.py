@@ -310,3 +310,113 @@ def test_splice_align_worker_loads_wav_as_16k_float32(tmp_path):
     assert arr.dtype == np.float32
     assert abs(len(arr) - 8000) <= 2
     assert float(np.max(np.abs(arr))) <= 1.0
+
+
+def test_splice_tight_left_window_no_prefix_stub(tmp_path):
+    """A short foreign word (0.45s) with an internal silence dip must NOT leave an EN prefix stub."""
+    sr = 24000
+    # "in" (220Hz, 0.00-0.25), tight gap (0.25-0.28),
+    # "Bruges" (440Hz 0.28-0.46, internal stop-closure silence 0.46-0.52, 440Hz 0.52-0.73),
+    # tight gap (0.73-0.76), "today." (330Hz, 0.76-1.16)
+    en = np.concatenate([
+        _tone(0.25, 220, 0.25, sr),
+        _sil(0.03, sr),
+        _tone(0.18, 440, 0.25, sr),
+        _sil(0.06, sr),
+        _tone(0.21, 440, 0.25, sr),
+        _sil(0.03, sr),
+        _tone(0.40, 330, 0.25, sr),
+    ])
+    en_wav = tmp_path / "bruges_internal_dip.wav"
+    _write_pcm(en_wav, en, sr)
+
+    sp_wav = tmp_path / "bruges_fr.wav"
+    _write_pcm(sp_wav, _tone(0.45, 880, 0.25, sr), sr)
+
+    spoken_words = ["in", "Bruges", "today."]
+    heard = [
+        {"w": "in", "s": 0.00, "e": 0.25},
+        {"w": "Bruges", "s": 0.28, "e": 0.73},
+        {"w": "today.", "s": 0.76, "e": 1.16},
+    ]
+    ok, _ = splice.splice_chunk_wav(
+        en_wav, [sp_wav], spoken_words, heard,
+        [{"text": "Bruges", "lang": "fr", "word_start": 1, "word_end": 2}],
+    )
+    assert ok is True
+    out, _ = _read_pcm(en_wav)
+    # Must NOT have any 440Hz English "Bruge-" stub remaining before the 880Hz French clip.
+    assert abs(_dominant_freq(out[int(0.32 * sr) : int(0.44 * sr)], sr) - 880.0) < 20.0
+    assert abs(_dominant_freq(out[int(0.05 * sr) : int(0.20 * sr)], sr) - 220.0) < 20.0
+    assert abs(_dominant_freq(out[-int(0.30 * sr) : -int(0.05 * sr)], sr) - 330.0) < 20.0
+
+
+def test_splice_tight_right_window_preserves_short_following_word(tmp_path):
+    """A short word like 'in' (0.12s) right after the foreign span must NOT be eaten."""
+    sr = 24000
+    # "Bruges" (440Hz, 0.00-0.45), gap (0.45-0.48),
+    # "in" (330Hz, 0.48-0.60), gap (0.60-0.68), "fourteen" (220Hz, 0.68-1.08)
+    en = np.concatenate([
+        _tone(0.45, 440, 0.25, sr),
+        _sil(0.03, sr),
+        _tone(0.12, 330, 0.25, sr),
+        _sil(0.08, sr),
+        _tone(0.40, 220, 0.25, sr),
+    ])
+    en_wav = tmp_path / "bruges_in.wav"
+    _write_pcm(en_wav, en, sr)
+
+    sp_wav = tmp_path / "bruges_fr.wav"
+    _write_pcm(sp_wav, _tone(0.45, 880, 0.25, sr), sr)
+
+    spoken_words = ["Bruges", "in", "fourteen"]
+    heard = [
+        {"w": "Bruges", "s": 0.00, "e": 0.45},
+        {"w": "in", "s": 0.48, "e": 0.60},
+        {"w": "fourteen", "s": 0.68, "e": 1.08},
+    ]
+    ok, _ = splice.splice_chunk_wav(
+        en_wav, [sp_wav], spoken_words, heard,
+        [{"text": "Bruges", "lang": "fr", "word_start": 0, "word_end": 1}],
+    )
+    assert ok is True
+    out, _ = _read_pcm(en_wav)
+    # The short word "in" (330Hz) must still be present right after the 880Hz clip!
+    in_seg = out[int(0.50 * sr) : int(0.60 * sr)]
+    assert abs(_dominant_freq(in_seg, sr) - 330.0) < 20.0
+    assert abs(_dominant_freq(out[int(0.10 * sr) : int(0.35 * sr)], sr) - 880.0) < 20.0
+    assert abs(_dominant_freq(out[-int(0.30 * sr) : -int(0.05 * sr)], sr) - 220.0) < 20.0
+
+
+def test_splice_hyphenated_unmatched_prev_word_still_splices_when_span_matches(tmp_path):
+    """If 'Fifteenth-century' splits into 2 Whisper words (unmatched), Bruges (w0) matching still splices."""
+    sr = 24000
+    en = np.concatenate([
+        _tone(0.50, 220, 0.25, sr),  # 0.00-0.50 "Fifteenth-century"
+        _sil(0.06, sr),              # 0.50-0.56 gap
+        _tone(0.45, 440, 0.25, sr),  # 0.56-1.01 "Bruges"
+        _sil(0.06, sr),              # 1.01-1.07 gap
+        _tone(0.35, 330, 0.25, sr),  # 1.07-1.42 "was"
+    ])
+    en_wav = tmp_path / "hyphen_prev.wav"
+    _write_pcm(en_wav, en, sr)
+
+    sp_wav = tmp_path / "bruges_fr.wav"
+    _write_pcm(sp_wav, _tone(0.45, 880, 0.25, sr), sr)
+
+    spoken_words = ["Fifteenth-century", "Bruges", "was"]
+    heard = [
+        {"w": "Fifteenth", "s": 0.00, "e": 0.25},
+        {"w": "century", "s": 0.25, "e": 0.50},
+        {"w": "Bruges", "s": 0.56, "e": 1.01},
+        {"w": "was", "s": 1.07, "e": 1.42},
+    ]
+    ok, notes = splice.splice_chunk_wav(
+        en_wav, [sp_wav], spoken_words, heard,
+        [{"text": "Bruges", "lang": "fr", "word_start": 1, "word_end": 2}],
+    )
+    assert ok is True, notes
+    out, _ = _read_pcm(en_wav)
+    assert abs(_dominant_freq(out[int(0.62 * sr) : int(0.92 * sr)], sr) - 880.0) < 20.0
+    assert abs(_dominant_freq(out[int(0.10 * sr) : int(0.35 * sr)], sr) - 220.0) < 20.0
+    assert abs(_dominant_freq(out[-int(0.25 * sr) : -int(0.05 * sr)], sr) - 330.0) < 20.0
