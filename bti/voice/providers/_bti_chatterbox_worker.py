@@ -205,6 +205,42 @@ def _finalize_vc_pcm(wav, torch_mod, *, peak_limit: float = 0.98) -> bytes:
     return (x * 32767.0).round().to(torch_mod.int16).numpy().tobytes()
 
 
+def _wav_tail_rms_db(wav_path: Path, tail_ms: float = 100.0) -> float:
+    """Return RMS in dBFS over the last `tail_ms` milliseconds of a 16-bit mono WAV."""
+    with wave.open(str(wav_path), "rb") as wf:
+        nch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        sr = wf.getframerate()
+        nframes = wf.getnframes()
+        if nch != 1 or sw != 2 or sr <= 0 or nframes <= 0:
+            return -120.0
+        tail_frames = max(1, min(nframes, int(round(sr * float(tail_ms) / 1000.0))))
+        wf.setpos(nframes - tail_frames)
+        raw = wf.readframes(tail_frames)
+    import numpy as np
+
+    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
+    return _rms_db(samples)
+
+
+def _pad_wav_trailing_silence(src_wav: Path, dst_wav: Path, pad_s: float = 0.45) -> tuple[int, int]:
+    """Write a 16-bit mono WAV copy with `pad_s` seconds of trailing zero silence; return `(orig_frames, sr)`."""
+    with wave.open(str(src_wav), "rb") as wf:
+        nch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        sr = wf.getframerate()
+        nframes = wf.getnframes()
+        raw = wf.readframes(nframes)
+    pad_frames = max(0, int(round(sr * float(pad_s))))
+    pad_bytes = b"\x00" * (pad_frames * nch * sw)
+    with wave.open(str(dst_wav), "wb") as wf:
+        wf.setnchannels(nch)
+        wf.setsampwidth(sw)
+        wf.setframerate(sr)
+        wf.writeframes(raw + pad_bytes)
+    return nframes, sr
+
+
 def _postprocess_vc_waveform(wav, sr: int, torch_mod, *, fade_ms: float = 10.0, peak_limit: float = 0.98) -> bytes:
     """Apply clean 10ms edge fade-in/out and peak-limit only if peak > 0.98; return 16-bit mono PCM."""
     x = _fade_vc_waveform(wav, sr, torch_mod, fade_ms=fade_ms)
@@ -580,7 +616,10 @@ def _run_azure_omni_vc(job: dict, out_dir: Path, prompt: str | None, torch_mod) 
             print(json.dumps({"i": i, "error": "missing ssml for azure_omni_vc chunk"}), flush=True)
             continue
         tmp_wav = out_dir / f".azure_tmp_{i:05d}.wav"
+        retry_wav = out_dir / f".azure_tmp_retry_{i:05d}.wav"
         seg_paths: list[Path] = []
+        padded_paths: list[Path] = []
+        tail_retried = False
         try:
             _azure_synth_wav(
                 ssml_text,
@@ -590,35 +629,53 @@ def _run_azure_omni_vc(job: dict, out_dir: Path, prompt: str | None, torch_mod) 
                 timeout=az_timeout,
                 max_retries=max_retries,
             )
-            seg_paths = _split_wav_on_silences(tmp_wav, out_dir)
+            active_wav = tmp_wav
+            tail_db = _wav_tail_rms_db(tmp_wav, tail_ms=100.0)
+            if tail_db > -32.0:
+                tail_retried = True
+                _azure_synth_wav(
+                    ssml_text,
+                    key=azure_key,
+                    region=azure_region,
+                    out_wav=retry_wav,
+                    timeout=az_timeout,
+                    max_retries=max_retries,
+                )
+                if _wav_tail_rms_db(retry_wav, tail_ms=100.0) < tail_db:
+                    active_wav = retry_wav
+            seg_paths = _split_wav_on_silences(active_wav, out_dir)
             vc_parts = []
-            for seg in seg_paths:
-                seg_wav = vc_model.generate(audio=str(seg))
-                vc_parts.append(_fade_vc_waveform(seg_wav, int(vc_model.sr), torch_mod, fade_ms=10.0))
+            vc_sr = int(vc_model.sr)
+            for k, seg in enumerate(seg_paths):
+                padded_seg = out_dir / f".az_pad_{i:05d}_{k:03d}.wav"
+                padded_paths.append(padded_seg)
+                orig_frames, seg_sr = _pad_wav_trailing_silence(seg, padded_seg, pad_s=0.45)
+                seg_wav = vc_model.generate(audio=str(padded_seg))
+                x = seg_wav.detach().cpu().reshape(-1)
+                keep_frames = min(int(x.shape[-1]), orig_frames + int(round(0.08 * seg_sr)))
+                if keep_frames < int(x.shape[-1]):
+                    x = x[:keep_frames]
+                vc_parts.append(_fade_vc_waveform(x, vc_sr, torch_mod, fade_ms=10.0))
             full_wav = vc_parts[0] if len(vc_parts) == 1 else torch_mod.cat(vc_parts, dim=0)
             pcm = _finalize_vc_pcm(full_wav, torch_mod, peak_limit=0.98)
-            sec = full_wav.shape[-1] / float(vc_model.sr)
-            _write_pcm_wav(out_dir / f"chunk_{i:05d}.wav", pcm, int(vc_model.sr))
-            msg = {"i": i, "sec": round(sec, 4), "sr": int(vc_model.sr), "engine": "azure_omni_vc"}
+            sec = full_wav.shape[-1] / float(vc_sr)
+            _write_pcm_wav(out_dir / f"chunk_{i:05d}.wav", pcm, vc_sr)
+            msg = {"i": i, "sec": round(sec, 4), "sr": vc_sr, "engine": "azure_omni_vc"}
             if len(seg_paths) > 1:
                 msg["segments"] = len(seg_paths)
+            if tail_retried:
+                msg["tail_retried"] = True
             print(json.dumps(msg), flush=True)
         except Exception as exc:
             # NO silent fallback to Chatterbox T3 — surface the error cleanly.
             print(json.dumps({"i": i, "error": _redact_key(repr(exc), azure_key)}), flush=True)
         finally:
-            for seg in seg_paths:
-                if seg != tmp_wav:
-                    try:
-                        if seg.exists():
-                            seg.unlink()
-                    except OSError:
-                        pass
-            try:
-                if tmp_wav.exists():
-                    tmp_wav.unlink()
-            except OSError:
-                pass
+            for p in (*padded_paths, *seg_paths, retry_wav, tmp_wav):
+                try:
+                    if p.exists():
+                        p.unlink()
+                except OSError:
+                    pass
     return 0
 
 

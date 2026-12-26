@@ -36,7 +36,7 @@ DEFAULT_AZURE_OMNI_VC = {
     "voice": "en-US-Andrew:DragonHDOmniV2Neural",
     "temperature": 0.4,
     "timeout": 90,
-    "tempo": 1.0,
+    "tempo": 0.95,
     "chunk": {"min_chars": 160, "max_chars": 2400},
 }
 
@@ -207,7 +207,7 @@ def provider_chunk_bounds(cfg: dict | None, provider_name: str = "chatterbox") -
 def provider_tempo(saved: dict | None, cfg: dict | None, provider_name: str = "chatterbox") -> float:
     """Return effective assembly tempo for `provider_name`.
 
-    `azure_omni_vc` always uses its configured tempo (default `1.0`) because DragonHDOmni V2
+    `azure_omni_vc` always uses its configured tempo (default `0.95`) because DragonHDOmni V2
     already speaks at a natural master pace. Other providers use the project's saved tempo.
     """
     eff_cfg = cfg or _BUILTIN

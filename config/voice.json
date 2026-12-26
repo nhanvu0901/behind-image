@@ -17,7 +17,7 @@
     "voice": "en-US-Andrew:DragonHDOmniV2Neural",
     "temperature": 0.4,
     "timeout": 90,
-    "tempo": 1.0,
+    "tempo": 0.95,
     "chunk": {"min_chars": 160, "max_chars": 2400}
   },
   "pronounce": {"enabled": true, "model": "agy:gemini-4-neon-low", "timeout": 120},

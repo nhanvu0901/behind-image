@@ -42,7 +42,7 @@ def test_chunk_bounds_and_tempo_by_provider(tmp_path):
 
     saved = {"tempo": 0.95, "pad": True}
     assert provider_tempo(saved, cfg, "chatterbox") == 0.95
-    assert provider_tempo(saved, cfg, "azure_omni_vc") == 1.0
+    assert provider_tempo(saved, cfg, "azure_omni_vc") == 0.95
 
 
 def test_beat_friendly_chunking_and_cache_isolation(tmp_path):
@@ -54,7 +54,7 @@ def test_beat_friendly_chunking_and_cache_isolation(tmp_path):
     az_plan = make_plan(pdir, cfg=cfg, provider="azure_omni_vc", worker={"reference": "machiavelli_ref.wav"})
 
     assert cb_plan.settings["tempo"] == 0.95
-    assert az_plan.settings["tempo"] == 1.0
+    assert az_plan.settings["tempo"] == 0.95
     assert cb_plan.settings_sig != az_plan.settings_sig
     assert "azure_omni_vc:en-US-Andrew:DragonHDOmniV2Neural:t0.4:chapter" in az_plan.settings_sig
     assert len(az_plan.chunks) < len(cb_plan.chunks)
@@ -111,7 +111,7 @@ def test_status_describe_respects_manifest_provider(tmp_path):
     assert d["provider"] == "azure_omni_vc"
     assert d["state"] == "done"
     assert d["reasons"] == []
-    assert d["settings"]["tempo"] == 1.0
+    assert d["settings"]["tempo"] == 0.95
 
 
 def test_voice_api_validates_provider_and_azure_env(tmp_path, monkeypatch):
@@ -184,7 +184,7 @@ def test_azure_chapter_level_chunking_and_beat_accurate_timing(tmp_path):
     assert len(az_plan.chunks) == 2
     assert az_plan.chunks[0].beats == ["b0001", "b0002", "b0003"]
     assert az_plan.chunks[1].beats == ["b0004", "b0005"]
-    assert "\n\n" in az_plan.chunks[0].ssml
+    assert "<p><s>" in az_plan.chunks[0].ssml and "</p><p>" in az_plan.chunks[0].ssml
     assert 'parameters="temperature=0.4"' in az_plan.chunks[0].ssml
     assert len(cb_plan.chunks) == 5
 

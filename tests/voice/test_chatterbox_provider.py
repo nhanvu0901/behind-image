@@ -539,7 +539,188 @@ def test_split_wav_on_silences_and_concat_through_mock_vc(tmp_path, monkeypatch,
     rc = worker_mod._run_azure_omni_vc(job, out_dir, "/x/ref.wav", fake_torch)
     assert rc == 0
     assert len(vc_calls) == 3
-    assert all(not p.exists() for p in vc_calls)  # all temp segment WAVs cleaned up
+    assert all(not p.exists() for p in vc_calls)  # all temp segment/padded WAVs cleaned up
     lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
     assert lines[1]["segments"] == 3
-    assert abs(wav_seconds(out_dir / "chunk_00000.wav") - (len(audio) / sr)) < 0.05
+    # Each of the 3 segments was padded by +0.45s before VC, then trimmed to orig_frames + 0.08s
+    # (discarding the extra silence buffer, NOT adding +0.45s per segment!).
+    expected_with_decay = (len(audio) / sr) + 3 * 0.08
+    actual_dur = wav_seconds(out_dir / "chunk_00000.wav")
+    assert abs(actual_dur - expected_with_decay) < 0.05
+    assert actual_dur < (len(audio) / sr) + 0.30
+
+
+def test_pad_wav_trailing_silence_and_vc_trim_back(tmp_path, monkeypatch, capsys):
+    import numpy as np
+
+    sr = 24000
+    orig_frames = sr  # 1.0s
+    t = np.arange(orig_frames, dtype=np.float32) / sr
+    sig = 0.2 * np.sin(2.0 * np.pi * 220.0 * t)
+    # Add 0.2s quiet tail so the clipped-tail guard does NOT trigger.
+    quiet = np.zeros(int(0.2 * sr), dtype=np.float32)
+    full = np.concatenate([sig, quiet])
+    src = tmp_path / "src.wav"
+    dst = tmp_path / "dst.wav"
+    with wave.open(str(src), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((full * 32767.0).astype(np.int16).tobytes())
+
+    got_frames, got_sr = worker_mod._pad_wav_trailing_silence(src, dst, pad_s=0.45)
+    assert got_frames == len(full) and got_sr == sr
+    assert abs(wav_seconds(dst) - ((len(full) / sr) + 0.45)) < 0.005
+
+    fake_torch = _make_fake_torch_mod()
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "k123456")
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "eastus")
+    seen_padded_dur = {}
+
+    class FakeVC:
+        sr = 24000
+
+        def set_target_voice(self, path):
+            pass
+
+        def generate(self, audio):
+            seen_padded_dur["path"] = Path(audio)
+            seen_padded_dur["dur"] = wav_seconds(Path(audio))
+            with wave.open(str(audio), "rb") as wf:
+                n = wf.getnframes()
+            return fake_torch.full((1, n), 0.5)
+
+    monkeypatch.setattr(worker_mod, "load_chatterbox_vc", lambda device: FakeVC())
+    monkeypatch.setattr(
+        worker_mod,
+        "_azure_synth_wav",
+        lambda ssml, *, key, region, out_wav, timeout, max_retries: Path(out_wav).write_bytes(src.read_bytes()),
+    )
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    rc = worker_mod._run_azure_omni_vc(
+        {
+            "azure_omni_vc": {"voice": "en-US-Andrew:DragonHDOmniV2Neural", "timeout": 30},
+            "chunks": [{"text": "Hi", "ssml": "<speak>Hi</speak>"}],
+            "device": "cpu",
+        },
+        out_dir,
+        "/x/ref.wav",
+        fake_torch,
+    )
+    assert rc == 0
+    assert abs(seen_padded_dur["dur"] - ((len(full) / sr) + 0.45)) < 0.005
+    assert not seen_padded_dur["path"].exists()
+    out_wav = out_dir / "chunk_00000.wav"
+    assert abs(wav_seconds(out_wav) - ((len(full) / sr) + 0.08)) < 0.005
+    # Verify no leftover temp files.
+    assert [p.name for p in out_dir.iterdir()] == ["chunk_00000.wav"]
+
+
+def test_azure_clipped_tail_guard_retries_once_and_picks_quieter_tail(tmp_path, monkeypatch, capsys):
+    import numpy as np
+
+    sr = 24000
+
+    def _make_pcm_wav(path: Path, loud_tail: bool) -> bytes:
+        t = np.arange(sr // 2, dtype=np.float32) / sr
+        speech = 0.35 * np.sin(2.0 * np.pi * 240.0 * t)
+        if not loud_tail:
+            # 120ms quiet tail at the end -> RMS well below -32 dB.
+            speech[-int(0.12 * sr):] = 0.0
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes((speech * 32767.0).astype(np.int16).tobytes())
+        data = buf.getvalue()
+        path.write_bytes(data)
+        return data
+
+    loud_bytes = _make_pcm_wav(tmp_path / "loud.wav", loud_tail=True)
+    quiet_bytes = _make_pcm_wav(tmp_path / "quiet.wav", loud_tail=False)
+    assert worker_mod._wav_tail_rms_db(tmp_path / "loud.wav", tail_ms=100.0) > -32.0
+    assert worker_mod._wav_tail_rms_db(tmp_path / "quiet.wav", tail_ms=100.0) < -32.0
+
+    fake_torch = _make_fake_torch_mod()
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "k123456")
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "eastus")
+
+    # Case 1: first attempt clipped (loud), retry clean (quiet) -> picks retry.
+    calls = {"n": 0}
+    vc_input_tails: list[float] = []
+
+    class FakeVC:
+        sr = 24000
+
+        def set_target_voice(self, path):
+            pass
+
+        def generate(self, audio):
+            # Check the tail before the 0.45s silence pad (i.e. frames [0.4s .. 0.5s]).
+            with wave.open(str(audio), "rb") as wf:
+                raw = wf.readframes(wf.getnframes())
+            arr = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
+            seg_tail = arr[int(0.40 * sr):int(0.50 * sr)]
+            vc_input_tails.append(worker_mod._rms_db(seg_tail))
+            return fake_torch.zeros((1, sr // 2))
+
+    def fake_az_1(ssml, *, key, region, out_wav, timeout, max_retries):
+        calls["n"] += 1
+        Path(out_wav).write_bytes(loud_bytes if calls["n"] == 1 else quiet_bytes)
+
+    monkeypatch.setattr(worker_mod, "load_chatterbox_vc", lambda device: FakeVC())
+    monkeypatch.setattr(worker_mod, "_azure_synth_wav", fake_az_1)
+
+    out1 = tmp_path / "out1"
+    out1.mkdir()
+    rc = worker_mod._run_azure_omni_vc(
+        {
+            "azure_omni_vc": {"voice": "en-US-Andrew:DragonHDOmniV2Neural", "timeout": 30},
+            "chunks": [{"text": "Hi", "ssml": "<speak>Hi</speak>"}],
+            "device": "cpu",
+        },
+        out1,
+        "/x/ref.wav",
+        fake_torch,
+    )
+    assert rc == 0
+    assert calls["n"] == 2
+    assert vc_input_tails[-1] < -32.0
+    assert [p.name for p in out1.iterdir()] == ["chunk_00000.wav"]
+
+    # Case 2: both attempts clipped, first slightly quieter -> keeps first attempt and retries only once.
+    calls["n"] = 0
+    t = np.arange(sr // 2, dtype=np.float32) / sr
+    louder_buf = io.BytesIO()
+    with wave.open(louder_buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((0.7 * np.sin(2.0 * np.pi * 240.0 * t) * 32767.0).astype(np.int16).tobytes())
+    louder_bytes = louder_buf.getvalue()
+
+    def fake_az_2(ssml, *, key, region, out_wav, timeout, max_retries):
+        calls["n"] += 1
+        Path(out_wav).write_bytes(loud_bytes if calls["n"] == 1 else louder_bytes)
+
+    monkeypatch.setattr(worker_mod, "_azure_synth_wav", fake_az_2)
+    out2 = tmp_path / "out2"
+    out2.mkdir()
+    rc = worker_mod._run_azure_omni_vc(
+        {
+            "azure_omni_vc": {"voice": "en-US-Andrew:DragonHDOmniV2Neural", "timeout": 30},
+            "chunks": [{"text": "Hi", "ssml": "<speak>Hi</speak>"}],
+            "device": "cpu",
+        },
+        out2,
+        "/x/ref.wav",
+        fake_torch,
+    )
+    assert rc == 0
+    assert calls["n"] == 2
+    loud_db = worker_mod._wav_tail_rms_db(tmp_path / "loud.wav", tail_ms=100.0)
+    assert abs(vc_input_tails[-1] - loud_db) < 0.5
+    assert [p.name for p in out2.iterdir()] == ["chunk_00000.wav"]

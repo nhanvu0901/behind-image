@@ -181,7 +181,8 @@ def test_ssml_protects_latin_inscriptions_and_preserves_paragraphs():
 
     xml_out = ssml.build_chunk_ssml(text, rules, temperature=0.4)
     assert 'parameters="temperature=0.4"' in xml_out
-    assert "\n\n" in xml_out
+    assert "<p><s>In <lang xml:lang=\"fr-FR\">Bruges</lang>, the wall reads Johannes van Eyck fuit hic fourteen thirty-four, which means he was here.</s></p>" in xml_out
+    assert "<p><s>Another canvas reads G. de La Tour Fecit Luneuilla Lothar.</s> <s>Later, <lang xml:lang=\"nl-NL\">Jan van Eyck</lang> returned to <lang xml:lang=\"fr-FR\">Bruges</lang>.</s></p>" in xml_out
     assert "Johannes van Eyck fuit hic fourteen thirty-four" in xml_out
     assert "G. de La Tour Fecit Luneuilla Lothar" in xml_out
     assert '<lang xml:lang="nl-NL">Jan van Eyck</lang>' in xml_out
@@ -190,7 +191,13 @@ def test_ssml_protects_latin_inscriptions_and_preserves_paragraphs():
     assert '<lang xml:lang="fr-FR">de La Tour</lang>' not in xml_out
     assert '<lang xml:lang="fr-FR">Lothar</lang>' not in xml_out
     assert '<lang xml:lang="fr-FR">Luneuilla</lang>' not in xml_out
-    ET.fromstring(xml_out)
+    root = ET.fromstring(xml_out)
+    voice_el = root.find("{http://www.w3.org/2001/10/synthesis}voice")
+    assert voice_el is not None
+    ps = voice_el.findall("{http://www.w3.org/2001/10/synthesis}p")
+    assert len(ps) == 2
+    assert len(ps[0].findall("{http://www.w3.org/2001/10/synthesis}s")) == 1
+    assert len(ps[1].findall("{http://www.w3.org/2001/10/synthesis}s")) == 2
 
 
 def test_ssml_temperature_omitted_when_none():
@@ -290,3 +297,65 @@ def test_chatterbox_speak_ignores_azure_directives():
     assert "Arnolfini" in spoken
     assert "Van Eyck" in spoken
     assert "Ghent" in spoken
+
+
+def test_ssml_ps_wrapping_abbreviations_and_no_cross_sentence_tags():
+    ns = "{http://www.w3.org/2001/10/synthesis}"
+    rules = {
+        "Bruges": "lang:fr-FR",
+        "La Tour": "lang:fr-FR",
+        "Turner": "plain",
+        "St. Eligius": "sub:Saint Eligius",
+    }
+    text = (
+        "In Bruges, St. Eligius welcomed Mr. Smith, Mrs. Jones, Ms. Brown, and Dr. Reed Jr. and Sr. vs. No. 5 (c. 1434, ca. 1435). "
+        "Next, J. M. W. Turner studied G. de La Tour! "
+        "“Did he leave?” Yes.\n\n"
+        "A second paragraph closes the chapter."
+    )
+    xml_out, has_tags = ssml.build_chunk_ssml_info(text, rules, temperature=0.4)
+    assert has_tags is True
+    assert xml_out.startswith(
+        '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
+        f'<voice name="{ssml.DEFAULT_VOICE}" parameters="temperature=0.4"><p><s>'
+    )
+    assert xml_out.endswith("</s></p></voice></speak>")
+
+    root = ET.fromstring(xml_out)
+    voice_el = root.find(f"{ns}voice")
+    ps = voice_el.findall(f"{ns}p")
+    assert len(ps) == 2
+
+    p1_sents = ["".join(s.itertext()) for s in ps[0].findall(f"{ns}s")]
+    assert p1_sents == [
+        "In Bruges, St. Eligius welcomed Mr. Smith, Mrs. Jones, Ms. Brown, and Dr. Reed Jr. and Sr. vs. No. 5 (c. 1434, ca. 1435).",
+        "Next, J. M. W. Turner studied G. de La Tour!",
+        "“Did he leave?”",
+        "Yes.",
+    ]
+    p2_sents = ["".join(s.itertext()) for s in ps[1].findall(f"{ns}s")]
+    assert p2_sents == ["A second paragraph closes the chapter."]
+
+    # Ensure <lang> and <sub> stay strictly inside <s> elements.
+    for s_el in root.iter(f"{ns}s"):
+        for child in s_el:
+            assert child.tag in {f"{ns}lang", f"{ns}sub"}
+    assert '<sub alias="Saint Eligius">St. Eligius</sub>' in xml_out
+    assert '<lang xml:lang="fr-FR">Bruges</lang>' in xml_out
+    assert '<lang xml:lang="fr-FR">La Tour</lang>' in xml_out
+
+
+def test_ssml_latin_guard_survives_sentence_split_within_paragraph():
+    rules = {
+        "van Eyck": "lang:nl-NL",
+        "Luneuilla": "lang:fr-FR",
+        "Bruges": "lang:fr-FR",
+    }
+    text = "The frame says Johannes van Eyck fuit hic 1434. Later in Bruges, G. de La Tour Fecit Luneuilla Lothar."
+    xml_out, has_tags = ssml.build_chunk_ssml_info(text, rules)
+    assert has_tags is True
+    assert '<lang xml:lang="nl-NL">van Eyck</lang>' not in xml_out
+    assert '<lang xml:lang="fr-FR">Luneuilla</lang>' not in xml_out
+    assert '<lang xml:lang="fr-FR">Bruges</lang>' in xml_out
+    assert "</p>" in xml_out and "</s> <s>" in xml_out
+    ET.fromstring(xml_out)

@@ -22,6 +22,10 @@ DEFAULT_VOICE = "en-US-Andrew:DragonHDOmniV2Neural"
 DEFAULT_TEMPERATURE = 0.4
 _ATTR_ENTITIES = {'"': "&quot;", "'": "&apos;"}
 _STANDALONE_AMP_RE = re.compile(r"(?<!\S)&(?!\S)")
+_PARAGRAPH_SPLIT_RE = re.compile(r"\n\s*\n+")
+_SENTENCE_BREAK_RE = re.compile(r"([.!?][”\"')\]]*)(\s+)(?=[A-Z0-9\"“‘(\[])")
+_TRAILING_WORD_RE = re.compile(r"([A-Za-z]+)$")
+_ABBREV_WORDS = frozenset({"st", "mr", "mrs", "ms", "dr", "jr", "sr", "vs", "no", "c", "ca"})
 
 _LATIN_MARKER_RE = re.compile(r"(?<!\w)(?:fuit\s+hic|fecit|pinxit|anno\s+domini)(?!\w)", re.I)
 _LATIN_TOKEN_RE = re.compile(r"[^\s,;!?—–―:()\[\]\"“”]+")
@@ -176,6 +180,89 @@ def _compile_rules(lang_rules: dict[str, str] | None) -> tuple[re.Pattern | None
     return re.compile("|".join(branches), re.IGNORECASE), lookup
 
 
+def _is_non_breaking_period(para: str, punct_start: int) -> bool:
+    """Return True when the period at `punct_start` belongs to an abbreviation or uppercase initial."""
+    m = _TRAILING_WORD_RE.search(para, 0, punct_start)
+    if m is None:
+        return False
+    word = m.group(1)
+    if len(word) == 1 and word.isupper():
+        return True
+    return word.lower() in _ABBREV_WORDS
+
+
+def _split_sentence_spans(para: str) -> list[tuple[int, int]]:
+    """Return trimmed `(start, end)` sentence spans within a single paragraph."""
+    n = len(para)
+    if n == 0:
+        return []
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    for m in _SENTENCE_BREAK_RE.finditer(para):
+        if m.group(1)[0] == "." and _is_non_breaking_period(para, m.start()):
+            continue
+        raw_end = m.end(1)
+        s_start = pos
+        while s_start < raw_end and para[s_start].isspace():
+            s_start += 1
+        s_end = raw_end
+        while s_end > s_start and para[s_end - 1].isspace():
+            s_end -= 1
+        if s_end > s_start:
+            spans.append((s_start, s_end))
+        pos = m.end(2)
+    s_start = pos
+    while s_start < n and para[s_start].isspace():
+        s_start += 1
+    s_end = n
+    while s_end > s_start and para[s_end - 1].isspace():
+        s_end -= 1
+    if s_end > s_start:
+        spans.append((s_start, s_end))
+    return spans
+
+
+def _render_segment(
+    seg: str,
+    offset: int,
+    pattern: re.Pattern | None,
+    lookup: dict[str, tuple[str, str, bool]],
+    latin_spans: list[tuple[int, int]],
+) -> tuple[str, bool]:
+    if pattern is None:
+        return _esc_text(seg), False
+    pieces: list[str] = []
+    pos = 0
+    has_tags = False
+    for m in pattern.finditer(seg):
+        if m.start() > pos:
+            pieces.append(_esc_text(seg[pos:m.start()]))
+        matched = m.group(0)
+        norm_key = " ".join(matched.replace("’", "'").split()).lower()
+        entry = lookup.get(norm_key)
+        if (
+            entry is not None
+            and entry[0] != "plain"
+            and not _overlaps_any(offset + m.start(), offset + m.end(), latin_spans)
+            and (not entry[2] or matched[:1].isupper())
+        ):
+            kind, payload, _ = entry
+            if kind == "lang":
+                pieces.append(f'<lang xml:lang="{_esc_attr(payload)}">{_esc_text(matched)}</lang>')
+                has_tags = True
+            elif kind == "sub":
+                pieces.append(f'<sub alias="{_esc_attr(payload)}">{_esc_text(matched)}</sub>')
+                has_tags = True
+            else:
+                pieces.append(_esc_text(matched))
+        else:
+            pieces.append(_esc_text(matched))
+        pos = m.end()
+    if pos < len(seg):
+        pieces.append(_esc_text(seg[pos:]))
+    return "".join(pieces), has_tags
+
+
 def build_chunk_ssml_info(
     text: str,
     lang_rules: dict[str, str] | None = None,
@@ -183,44 +270,28 @@ def build_chunk_ssml_info(
     voice: str = DEFAULT_VOICE,
     temperature: float | None = DEFAULT_TEMPERATURE,
 ) -> tuple[str, bool]:
-    """Return `(ssml_xml, has_tags)` for one narration chunk or chapter (`has_tags` is True if any `<lang>` or `<sub>` emitted)."""
+    """Return `(ssml_xml, has_tags)` wrapped in `<p><s>...</s></p>` (`has_tags` is True if any `<lang>` or `<sub>` emitted)."""
     clean_text = _normalize_text(text)
     pattern, lookup = _compile_rules(lang_rules)
-    if pattern is None:
-        inner = _esc_text(clean_text)
-        has_tags = False
-    else:
-        latin_spans = find_latin_spans(clean_text)
-        pieces: list[str] = []
-        pos = 0
-        has_tags = False
-        for m in pattern.finditer(clean_text):
-            if m.start() > pos:
-                pieces.append(_esc_text(clean_text[pos:m.start()]))
-            matched = m.group(0)
-            norm_key = " ".join(matched.replace("’", "'").split()).lower()
-            entry = lookup.get(norm_key)
-            if (
-                entry is not None
-                and entry[0] != "plain"
-                and not _overlaps_any(m.start(), m.end(), latin_spans)
-                and (not entry[2] or matched[:1].isupper())
-            ):
-                kind, payload, _ = entry
-                if kind == "lang":
-                    pieces.append(f'<lang xml:lang="{_esc_attr(payload)}">{_esc_text(matched)}</lang>')
-                    has_tags = True
-                elif kind == "sub":
-                    pieces.append(f'<sub alias="{_esc_attr(payload)}">{_esc_text(matched)}</sub>')
-                    has_tags = True
-                else:
-                    pieces.append(_esc_text(matched))
-            else:
-                pieces.append(_esc_text(matched))
-            pos = m.end()
-        if pos < len(clean_text):
-            pieces.append(_esc_text(clean_text[pos:]))
-        inner = "".join(pieces)
+    para_xml: list[str] = []
+    has_tags = False
+    for para in _PARAGRAPH_SPLIT_RE.split(clean_text):
+        para_stripped = para.strip()
+        if not para_stripped:
+            continue
+        latin_spans = find_latin_spans(para_stripped) if pattern is not None else []
+        sent_spans = _split_sentence_spans(para_stripped)
+        sent_xml: list[str] = []
+        for s_start, s_end in sent_spans:
+            rendered, sent_tags = _render_segment(
+                para_stripped[s_start:s_end], s_start, pattern, lookup, latin_spans
+            )
+            if sent_tags:
+                has_tags = True
+            sent_xml.append(f"<s>{rendered}</s>")
+        if sent_xml:
+            para_xml.append(f"<p>{' '.join(sent_xml)}</p>")
+    inner = "".join(para_xml)
 
     temp_attr = f' parameters="temperature={temperature:g}"' if temperature is not None else ""
     ssml = (
