@@ -38,8 +38,8 @@ These come from the owner's own words. They win over your judgment.
 **Before changing anything**
 - Report first: cause, proposed fix, decision needed. No code change without the owner's yes.
 - Exception: a plain code bug (a crash, a check that misfires) may be fixed at once. Its deploy still needs a yes.
-- No hand fixes of a video. Fix the fault in code as a general rule, then make the video again through the pipeline.
-- Exception: ONE sentence of the narration that stops an automatic run on a warning is fixed by the watching agent (section 5), AND after `narration.generate` (before `narration` approval / `voice`) the operating agent MUST do one full read-through for sentences that don't make sense or don't sound like natural spoken human English, fix those isolated sentences via `bti ops <project> narration` (`replace_text`, keeping exact facts), and report every old -> new change to the owner at the end (section 4.7).
+- No hand fixes of content shots in a video. Fix general faults in code, then make the video again through the pipeline.
+- **Act automatically when permitted (`AGENTS.md`, "Operating autonomy & narration self-fix"):** Once the owner asks for a video or export, execute all allowed pipeline operations without stopping to ask — including allowed gates, `scorecard.make`, mechanical/program-card `bti ops` fixes, and isolated narration sentence fixes (both on single-sentence warnings and during the mandatory post-narration human-naturalness read-through before `voice`) — and report every change at the end. Still stop and ask for code changes (outside plain bugs), deploys, `paid` actions, unallowed gates, `picture_mismatch`, and real content-shot `head_cut_views`.
 - Every deploy needs a yes that names the deploy. "Do everything" does not count.
 
 **Who does what**
@@ -130,7 +130,7 @@ The steps are in `GET /api/projects/<p>/auto/runs`. The voice takes about an hou
 
 | when | look at | stop and act when |
 |---|---|---|
-| the narration is written | the text (`GET /api/projects/<p>/narration`), the word count, the warnings, **and a mandatory full read-through for sentences that don't make sense or don't sound like natural spoken human English** | fewer than about 1,200 words; the question is not answered; a claim no source holds; **or any awkward/unnatural/nonsensical sentence** — fix isolated sentences yourself via `bti ops <p> narration` (`replace_text`, keeping exact facts and adding nothing new) before approving `narration` / starting `voice`, and report every old -> new change to the owner at the end |
+| the narration is written | the text (`GET /api/projects/<p>/narration`), the word count, the warnings, and the mandatory naturalness read-through (`AGENTS.md`) | fewer than about 1,200 words; the question is not answered; a claim no source holds; or isolated awkward/nonsensical sentences (auto-fix via `bti ops` before `voice` and report old -> new at the end) |
 | the main painting is chosen | OPEN the picture: `assets[main_asset].file` in `GET /api/projects/<p>/picks` | it is a crop, a detail, a copy or has a frame. `whole_unverified` means nobody has compared it: compare it with the museum's picture yourself |
 | the video is exported | section 6 | section 6 |
 
