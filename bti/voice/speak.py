@@ -429,7 +429,10 @@ def _apply_table(toks: list[str], table: dict[str, str] | None) -> list[Unit | s
         return list(toks)
     rules: dict[tuple[str, ...], str] = {}
     for k, v in table.items():
-        if not isinstance(v, str) or v.strip().lower().startswith("lang:"):
+        if not isinstance(v, str):
+            continue
+        v_low = v.strip().lower()
+        if v_low == "plain" or v_low.startswith(("lang:", "sub:")):
             continue
         raw_toks = str(k).split()
         if not raw_toks:

@@ -1,20 +1,22 @@
 """Clean Azure Neural SSML builder for `azure_omni_vc` synthesis.
 
-Wraps matched foreign-language phrases in `<lang xml:lang="{locale}">...</lang>` inside a standard
-SSML `<speak>`/`<voice>` envelope. Standalone `&` is normalized to `and` before XML escaping to
-avoid Azure SSML entity parsing bugs.
+Applies English-first pronunciation directives inside a standard SSML `<speak>`/`<voice>` envelope:
+  - `plain`: emits escaped plain text with NO tag, blocking shorter nested `<lang>`/`<sub>` rules.
+  - `lang:<locale>`: wraps matched phrase in `<lang xml:lang="{locale}">...</lang>`.
+  - `sub:<alias>`: wraps matched phrase in `<sub alias="{alias}">...</sub>`.
 
-Matching is case-insensitive (longest-match-first) while preserving the narration's exact casing
-inside `<lang>`. Single-word ASCII rules require an uppercase initial in the narration so ordinary
-lowercase English words are never tagged, and Latin inscription clauses (`fuit hic`, `fecit`,
-`pinxit`, `anno domini`) are protected from mid-phrase `<lang>` switches.
+Standalone `&` is normalized to `and` before XML escaping to avoid Azure SSML entity parsing bugs.
+Matching is case-insensitive (longest-match-first) while preserving the narration's exact casing.
+Single-word ASCII rules require an uppercase initial in the narration so ordinary lowercase English
+words are never tagged, and Latin inscription clauses (`fuit hic`, `fecit`, `pinxit`, `anno domini`)
+are protected from mid-phrase `<lang>` or `<sub>` tags.
 """
 from __future__ import annotations
 
 import re
 from xml.sax.saxutils import escape
 
-from .lexicon import parse_lang_locale
+from .lexicon import parse_azure_directive
 
 DEFAULT_VOICE = "en-US-Andrew:DragonHDOmniV2Neural"
 DEFAULT_TEMPERATURE = 0.4
@@ -146,30 +148,30 @@ def _phrase_pattern(phrase: str) -> str:
     return rf"(?<!\w){body}(?!\w)"
 
 
-def _compile_rules(lang_rules: dict[str, str] | None) -> tuple[re.Pattern | None, dict[str, tuple[str, bool]]]:
+def _compile_rules(lang_rules: dict[str, str] | None) -> tuple[re.Pattern | None, dict[str, tuple[str, str, bool]]]:
     if not lang_rules:
         return None, {}
-    valid: list[tuple[str, str]] = []
+    valid: list[tuple[str, str, str]] = []
     for raw_phrase, raw_val in lang_rules.items():
         if not isinstance(raw_phrase, str):
             continue
         phrase = " ".join(raw_phrase.split()).strip()
-        locale = parse_lang_locale(raw_val)
-        if not phrase or locale is None:
+        parsed = parse_azure_directive(raw_val)
+        if not phrase or parsed is None:
             continue
-        valid.append((phrase, locale))
+        valid.append((phrase, parsed[0], parsed[1]))
     if not valid:
         return None, {}
-    # Longest-match-first so e.g. "Jan van Eyck" matches before "van Eyck",
+    # Longest-match-first so e.g. "Jan van Eyck" ("plain") blocks nested "van Eyck",
     # and "Giovanni di Nicolao Arnolfini" matches before "Arnolfini".
     valid.sort(key=lambda item: (-len(item[0]), item[0]))
-    lookup: dict[str, tuple[str, bool]] = {}
+    lookup: dict[str, tuple[str, str, bool]] = {}
     branches: list[str] = []
-    for phrase, locale in valid:
+    for phrase, kind, payload in valid:
         norm_key = " ".join(phrase.replace("’", "'").split()).lower()
         if norm_key in lookup:
             continue
-        lookup[norm_key] = (locale, _is_single_ascii_word(phrase))
+        lookup[norm_key] = (kind, payload, _is_single_ascii_word(phrase))
         branches.append(_phrase_pattern(phrase))
     return re.compile("|".join(branches), re.IGNORECASE), lookup
 
@@ -181,17 +183,17 @@ def build_chunk_ssml_info(
     voice: str = DEFAULT_VOICE,
     temperature: float | None = DEFAULT_TEMPERATURE,
 ) -> tuple[str, bool]:
-    """Return `(ssml_xml, has_lang_tags)` for one narration chunk or chapter."""
+    """Return `(ssml_xml, has_tags)` for one narration chunk or chapter (`has_tags` is True if any `<lang>` or `<sub>` emitted)."""
     clean_text = _normalize_text(text)
     pattern, lookup = _compile_rules(lang_rules)
     if pattern is None:
         inner = _esc_text(clean_text)
-        has_lang = False
+        has_tags = False
     else:
         latin_spans = find_latin_spans(clean_text)
         pieces: list[str] = []
         pos = 0
-        has_lang = False
+        has_tags = False
         for m in pattern.finditer(clean_text):
             if m.start() > pos:
                 pieces.append(_esc_text(clean_text[pos:m.start()]))
@@ -200,11 +202,19 @@ def build_chunk_ssml_info(
             entry = lookup.get(norm_key)
             if (
                 entry is not None
+                and entry[0] != "plain"
                 and not _overlaps_any(m.start(), m.end(), latin_spans)
-                and (not entry[1] or matched[:1].isupper())
+                and (not entry[2] or matched[:1].isupper())
             ):
-                pieces.append(f'<lang xml:lang="{_esc_attr(entry[0])}">{_esc_text(matched)}</lang>')
-                has_lang = True
+                kind, payload, _ = entry
+                if kind == "lang":
+                    pieces.append(f'<lang xml:lang="{_esc_attr(payload)}">{_esc_text(matched)}</lang>')
+                    has_tags = True
+                elif kind == "sub":
+                    pieces.append(f'<sub alias="{_esc_attr(payload)}">{_esc_text(matched)}</sub>')
+                    has_tags = True
+                else:
+                    pieces.append(_esc_text(matched))
             else:
                 pieces.append(_esc_text(matched))
             pos = m.end()
@@ -218,7 +228,7 @@ def build_chunk_ssml_info(
         f'<voice name="{_esc_attr(voice)}"{temp_attr}>{inner}</voice>'
         "</speak>"
     )
-    return ssml, has_lang
+    return ssml, has_tags
 
 
 def build_chunk_ssml(

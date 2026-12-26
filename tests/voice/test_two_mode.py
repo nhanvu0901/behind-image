@@ -48,7 +48,7 @@ def test_chunk_bounds_and_tempo_by_provider(tmp_path):
 def test_beat_friendly_chunking_and_cache_isolation(tmp_path):
     cfg = load_voice_config()
     pdir = write_project(tmp_path, "two_mode", texts=_long_narration_texts())
-    files.write_pronounce(pdir, {"Bruges": "Broozh", "Arnolfini": "lang:it-IT"})
+    files.write_pronounce(pdir, {"Bruges": "Broozh", "Arnolfini": "lang:it-IT", "Van Eyck": "plain", "Ghent": "sub:Gent"})
 
     cb_plan = make_plan(pdir, cfg=cfg, provider="chatterbox", worker={"reference": "machiavelli_ref.wav"})
     az_plan = make_plan(pdir, cfg=cfg, provider="azure_omni_vc", worker={"reference": "machiavelli_ref.wav"})
@@ -59,16 +59,20 @@ def test_beat_friendly_chunking_and_cache_isolation(tmp_path):
     assert "azure_omni_vc:en-US-Andrew:DragonHDOmniV2Neural:t0.4:chapter" in az_plan.settings_sig
     assert len(az_plan.chunks) < len(cb_plan.chunks)
 
-    # Chatterbox uses project ASCII respelling and emits NO SSML.
+    # Chatterbox uses project ASCII respelling, ignores plain/sub:/lang:, and emits NO SSML.
     assert any("Broozh" in c.spoken for c in cb_plan.chunks)
+    assert all("plain" not in c.spoken and "sub:" not in c.spoken and "lang:" not in c.spoken for c in cb_plan.chunks)
     assert all(c.ssml == "" for c in cb_plan.chunks)
 
-    # Azure ignores fake-English ASCII respellings and emits <lang> SSML on real spellings.
+    # Azure uses English-first policy: plain Van Eyck / Arnolfini (shared plain blocks project lang:it-IT),
+    # ignores fake-English respellings, and emits <lang> SSML for rare foreign names like Bruges.
     assert all("Broozh" not in c.spoken for c in az_plan.chunks)
     joined_ssml = " ".join(c.ssml for c in az_plan.chunks)
     assert '<lang xml:lang="fr-FR">Bruges</lang>' in joined_ssml
-    assert '<lang xml:lang="nl-NL">Jan van Eyck</lang>' in joined_ssml
-    assert '<lang xml:lang="it-IT">Giovanni di Nicolao Arnolfini</lang>' in joined_ssml
+    assert "<lang xml:lang=\"nl-NL\">Jan van Eyck</lang>" not in joined_ssml
+    assert "<lang xml:lang=\"it-IT\">" not in joined_ssml
+    assert "Jan van Eyck painted the portrait" in joined_ssml
+    assert "Giovanni di Nicolao Arnolfini standing beside his bride." in joined_ssml
 
     # Same narration produces identical chatterbox chunk IDs regardless of azure config.
     cb_chunks_a = build_chunks(cb_plan.narration, {"Bruges": "Broozh"}, cfg, "sig")

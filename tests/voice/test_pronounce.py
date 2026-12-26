@@ -192,50 +192,59 @@ def test_should_run_gates_provider_scope_env_and_rev(tmp_path, monkeypatch):
     assert pronounce.should_run(pdir, plan_az, cfg) is False
 
 
-def test_parse_entries_azure_mode_validates_locales_and_skips_latin_and_lowercase():
+def test_parse_entries_azure_mode_validates_locales_and_skips_latin_plain_and_sub():
     text = (
-        "In Bruges, Jan van Eyck painted Giovanni and Costanza. "
+        "In Bruges, Delobre studied Van Eyck, Jan van Eyck, Giovanni, and Costanza beside Hernoul le Fin. "
         "The Latin wall reads Johannes van Eyck fuit hic 1434, and G. de La Tour Fecit Luneuilla Lothar. "
         "He left a fine mark in Paris."
     )
     raw = json.dumps({
         "Bruges": "lang:fr",
-        "Jan van Eyck": "lang:nl-NL",
-        "Giovanni": "lang:it-IT",
-        "Costanza": "lang:IT_it",
-        "Luneuilla": "lang:fr-FR",       # only appears inside Latin inscription
-        "Lothar": "lang:fr-FR",          # only appears inside Latin inscription
+        "Delobre": "lang:fr-FR",
+        "Hernoul le Fin": "lang:fr-FR",
+        "Van Eyck": "lang:nl-NL",           # in shared_plain_keys -> filtered out
+        "Jan van Eyck": "lang:nl-NL",       # in shared_plain_keys -> filtered out
+        "Giovanni": "lang:it-IT",           # in shared_plain_keys -> filtered out
+        "Costanza": "lang:IT_it",           # in shared_plain_keys -> filtered out
+        "Savigny": "sub:Sah-vee-nyee",      # sub: rejected from LLM
+        "Rouen": "plain",                   # plain rejected from LLM
+        "Luneuilla": "lang:fr-FR",          # only appears inside Latin inscription
+        "Lothar": "lang:fr-FR",             # only appears inside Latin inscription
         "Johannes van Eyck": "lang:nl-NL",  # only appears inside Latin inscription
-        "fine": "lang:fr-FR",            # single-word ASCII lowercase only
-        "Mark": "lang:de-DE",            # only appears lowercase ("mark") in text
-        "Delobre": "Deh-lohb",           # ASCII respelling rejected in azure mode
-        "Paris": "lang:fr-FR",           # plain anglicized city skipped
-        "Unknown": "lang:zz-ZZ",         # unsupported locale rejected
-        "MissingName": "lang:it-IT",     # not present in text
+        "fine": "lang:fr-FR",               # single-word ASCII lowercase only
+        "Mark": "lang:de-DE",               # only appears lowercase ("mark") in text
+        "Arguin": "Ahr-gan",                # ASCII respelling rejected in azure mode
+        "Paris": "lang:fr-FR",              # plain anglicized city skipped
+        "Unknown": "lang:zz-ZZ",            # unsupported locale rejected
+        "MissingName": "lang:it-IT",        # not present in text
     })
     parsed = pronounce.parse_entries(raw, text, mode="azure_omni_vc")
     assert parsed == {
         "Bruges": "lang:fr-FR",
-        "Jan van Eyck": "lang:nl-NL",
-        "Giovanni": "lang:it-IT",
-        "Costanza": "lang:it-IT",
+        "Delobre": "lang:fr-FR",
+        "Hernoul le Fin": "lang:fr-FR",
     }
 
 
-def test_ensure_pronounce_azure_uses_separate_rev_and_preserves_existing_lang(tmp_path):
+def test_ensure_pronounce_azure_uses_separate_rev_preserves_manual_and_skips_shared_plain(tmp_path):
     pdir = write_project(tmp_path, "ft_az", {
         "c1": [
-            ("b0001", "In Bruges, Delobre studied Giovanni and Costanza while examining Ghent."),
+            ("b0001", "In Bruges, Delobre met Savigny and Corréard while studying Van Eyck and Ghent."),
         ],
     })
     narr = store.load_narration(pdir)
     assert narr is not None
 
     # Chatterbox ran previously and wrote auto_narration_rev + ASCII respellings,
-    # plus owner manually set a lang: override for Giovanni.
+    # plus owner manually set a lang: override for Savigny and a sub: override for Corréard.
     files.write_pronounce(
         pdir,
-        {"Delobre": "Duh-lob-ruh", "Giovanni": "lang:fr-CA", "Unrelated": "uhn-ruh"},
+        {
+            "Delobre": "Duh-lob-ruh",
+            "Savigny": "lang:fr-CA",
+            "Corréard": "sub:Koh-ray-ahr",
+            "Unrelated": "uhn-ruh",
+        },
         meta={"auto_narration_rev": narr.rev(), "auto_model": "agy:gemini-4-neon-low", "auto_keys": ["Delobre"]},
     )
 
@@ -244,24 +253,28 @@ def test_ensure_pronounce_azure_uses_separate_rev_and_preserves_existing_lang(tm
     def fake_complete(system, user, *, timeout, cancel):
         seen_prompts.append(system)
         return json.dumps({
-            "Delobre": "lang:fr-FR",     # upgrades non-lang entry
-            "Giovanni": "lang:it-IT",    # must NOT overwrite existing lang:fr-CA
-            "Costanza": "lang:it-IT",    # added
-            "Ghent": "lang:nl-NL",       # added
+            "Delobre": "lang:fr-FR",     # upgrades non-directive entry
+            "Savigny": "lang:fr-FR",     # must NOT overwrite existing lang:fr-CA
+            "Corréard": "lang:fr-FR",    # must NOT overwrite existing sub:
+            "Bruges": "lang:fr-FR",      # added
+            "Van Eyck": "lang:nl-NL",    # skipped via shared_plain_keys
+            "Ghent": "lang:nl-NL",       # skipped via shared_plain_keys
         })
 
     added = pronounce.ensure_pronounce(
         pdir, narr, cfg=load_voice_config(), complete_fn=fake_complete, provider="azure_omni_vc",
     )
-    assert added == {"Delobre": "lang:fr-FR", "Costanza": "lang:it-IT", "Ghent": "lang:nl-NL"}
+    assert added == {"Delobre": "lang:fr-FR", "Bruges": "lang:fr-FR"}
     assert len(seen_prompts) == 1
     assert "pronounce_azure" in seen_prompts[0].lower() or "dragonhdomniv2neural" in seen_prompts[0].lower()
 
     table = files.read_pronounce(pdir)
     assert table["Delobre"] == "lang:fr-FR"
-    assert table["Giovanni"] == "lang:fr-CA"
-    assert table["Costanza"] == "lang:it-IT"
-    assert table["Ghent"] == "lang:nl-NL"
+    assert table["Savigny"] == "lang:fr-CA"
+    assert table["Corréard"] == "sub:Koh-ray-ahr"
+    assert table["Bruges"] == "lang:fr-FR"
+    assert "Van Eyck" not in table
+    assert "Ghent" not in table
     assert table["Unrelated"] == "uhn-ruh"
 
     meta = files.read_pronounce_meta(pdir)

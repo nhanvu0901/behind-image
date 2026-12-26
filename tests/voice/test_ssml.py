@@ -22,39 +22,76 @@ def test_parse_lang_locale_maps_2_letter_and_bcp47():
     assert lexicon.parse_lang_locale("") is None
 
 
-def test_default_lexicon_has_clean_bcp47_and_no_latin_typo():
+def test_parse_azure_directive_supports_plain_lang_sub():
+    assert lexicon.parse_azure_directive("plain") == ("plain", "")
+    assert lexicon.parse_azure_directive("  PLAIN  ") == ("plain", "")
+    assert lexicon.parse_azure_directive("lang:fr") == ("lang", "fr-FR")
+    assert lexicon.parse_azure_directive("lang:IT_it") == ("lang", "it-IT")
+    assert lexicon.parse_azure_directive("sub:Yahn van Ike") == ("sub", "Yahn van Ike")
+    assert lexicon.parse_azure_directive("sub:") is None
+    assert lexicon.parse_azure_directive("sub:   ") is None
+    assert lexicon.parse_azure_directive("sub:<bad>") is None
+    assert lexicon.parse_azure_directive("sub:" + "a" * 121) is None
+    assert lexicon.parse_azure_directive("Broozh") is None
+    assert lexicon.parse_azure_directive("") is None
+
+
+def test_default_lexicon_has_english_first_directives_and_no_latin_typo():
     lex = lexicon.load_lexicon()
     assert "Johannes van Eyck fuit hic" not in lex
     assert "Luneuilla" not in lex
+    # Anglicized / documentary standard names stay plain English.
+    for name in (
+        "Jan van Eyck", "Van Eyck", "van Eyck", "Johannes Vermeer", "Pieter Bruegel",
+        "Hieronymus Bosch", "Petrus Christus", "Ghent", "Giovanni di Nicolao Arnolfini",
+        "Giovanni Arnolfini", "Giovanni", "Arnolfini", "Costanza Trenta", "Costanza",
+        "Lucca", "Artemisia Gentileschi", "Caravaggio", "Albrecht Dürer", "Gustav Klimt",
+        "Erwin Panofsky", "Panofsky", "Francisco Goya", "Diego Velázquez", "Pablo Picasso",
+        "Eugène Delacroix", "Delacroix", "Théodore Géricault", "Géricault", "Versailles",
+        "Marie Antoinette",
+    ):
+        assert lex[name] == "plain", f"{name}: {lex.get(name)}"
+    # Rare / hard foreign names keep BCP-47 lang tags.
     assert lex["Bruges"] == "lang:fr-FR"
-    assert lex["Jan van Eyck"] == "lang:nl-NL"
-    assert lex["Giovanni di Nicolao Arnolfini"] == "lang:it-IT"
-    assert lex["Albrecht Dürer"] == "lang:de-DE"
-    assert lex["Francisco Goya"] == "lang:es-ES"
+    assert lex["Hernoul le Fin"] == "lang:fr-FR"
+    assert lex["Emilie Flöge"] == "lang:de-DE"
+    assert lex["Príncipe Pío"] == "lang:es-ES"
     assert lex["Katsushika Hokusai"] == "lang:ja-JP"
+    assert lex["Kanagawa"] == "lang:ja-JP"
     assert lex["Les Demoiselles d'Avignon"] == "lang:fr-FR"
     for phrase, val in lex.items():
-        assert lexicon.parse_lang_locale(val) is not None, f"{phrase}: {val}"
+        parsed = lexicon.parse_azure_directive(val)
+        assert parsed is not None and parsed[0] in {"plain", "lang"}, f"{phrase}: {val}"
 
 
-def test_azure_lang_table_ignores_ascii_respellings_and_project_lang_overrides(tmp_path):
+def test_azure_lang_table_merge_precedence_and_plain_blocks_project_lang(tmp_path):
     lex_file = tmp_path / "lexicon.json"
     lex_file.write_text(json.dumps({
         "Bruges": "lang:fr",
         "Arnolfini": "lang:it-IT",
+        "Van Eyck": "plain",
+        "Jan van Eyck": "plain",
+        "Giovanni": "plain",
+        "Delobre": "lang:fr-FR",
         "OldFake": "ohld-fayk",
     }), encoding="utf-8")
     project_table = {
-        "Bruges": "Broozh",             # fake-English respelling must be ignored
-        "Delobre": "Deh-lohb",          # fake-English respelling must be ignored
-        "Arnolfini": "lang:fr-CA",      # project lang: overrides lexicon lang:
-        "Vermeer": "lang:nl",           # project lang: adds normalized BCP-47
+        "Bruges": "Broozh",                     # fake-English respelling ignored
+        "Van Eyck": "lang:nl-NL",               # BLOCKED by shared "plain"
+        "Jan van Eyck": "sub:Yahn van Ike",     # explicit sub: ALLOWED over shared "plain"
+        "Delobre": "plain",                     # explicit plain ALLOWED over shared "lang:"
+        "Arnolfini": "lang:fr-CA",              # project lang: overrides shared lang:
+        "Luneuilla": "lang:fr",                 # new project lang: normalized to BCP-47
     }
     merged = lexicon.azure_lang_table(project_table, lexicon_path=lex_file)
     assert merged == {
         "Bruges": "lang:fr-FR",
         "Arnolfini": "lang:fr-CA",
-        "Vermeer": "lang:nl-NL",
+        "Van Eyck": "plain",
+        "Jan van Eyck": "sub:Yahn van Ike",
+        "Giovanni": "plain",
+        "Delobre": "plain",
+        "Luneuilla": "lang:fr-FR",
     }
 
 
@@ -165,23 +202,91 @@ def test_ssml_temperature_omitted_when_none():
 
 def test_default_lexicon_includes_standalone_short_names():
     lex = lexicon.load_lexicon()
-    for name, locale in {
-        "Giovanni": "lang:it-IT",
-        "Costanza": "lang:it-IT",
-        "Lucca": "lang:it-IT",
-        "Ghent": "lang:nl-NL",
-        "Erwin Panofsky": "lang:de-DE",
-        "Panofsky": "lang:de-DE",
-        "Van Eyck": "lang:nl-NL",
+    for name, val in {
+        "Giovanni": "plain",
+        "Costanza": "plain",
+        "Lucca": "plain",
+        "Ghent": "plain",
+        "Erwin Panofsky": "plain",
+        "Panofsky": "plain",
+        "Van Eyck": "plain",
         "De La Tour": "lang:fr-FR",
+        "Bruges": "lang:fr-FR",
+        "Hernoul le Fin": "lang:fr-FR",
     }.items():
-        assert lex.get(name) == locale
+        assert lex.get(name) == val
 
 
-def test_chatterbox_speak_ignores_lang_directives():
-    table = {"Bruges": "lang:fr-FR", "Delobre": "Deh-lohb", "Arnolfini": "lang:it"}
-    spoken = speak.speak("In Bruges, Delobre met Arnolfini.", table)
+def test_ssml_plain_blocks_nested_lang_and_has_tags_false_when_only_plain():
+    rules = {
+        "Jan van Eyck": "plain",
+        "van Eyck": "lang:nl-NL",
+        "Eyck": "lang:nl-NL",
+        "Arnolfini": "plain",
+    }
+    text = "Jan van Eyck painted Arnolfini."
+    xml_out, has_tags = ssml.build_chunk_ssml_info(text, rules)
+    assert has_tags is False
+    assert "<lang" not in xml_out
+    assert "<sub" not in xml_out
+    assert "Jan van Eyck painted Arnolfini." in xml_out
+    ET.fromstring(xml_out)
+
+
+def test_ssml_sub_directive_escapes_attr_and_respects_latin_guard():
+    rules = {
+        "Jan van Eyck": "sub:Yahn \"van\" Ike's",
+        "Bruges": "lang:fr-FR",
+        "Hernoul le Fin": "lang:fr-FR",
+        "Van Eyck": "plain",
+        "Fin": "sub:Fahn",
+    }
+    text = (
+        "In Bruges, Jan van Eyck painted Hernoul le Fin while finding fin. "
+        "The Latin wall reads Johannes van Eyck fuit hic 1434."
+    )
+    xml_out, has_tags = ssml.build_chunk_ssml_info(text, rules)
+    assert has_tags is True
+    assert '<lang xml:lang="fr-FR">Bruges</lang>' in xml_out
+    assert '<lang xml:lang="fr-FR">Hernoul le Fin</lang>' in xml_out
+    assert '<sub alias="Yahn &quot;van&quot; Ike&apos;s">Jan van Eyck</sub>' in xml_out
+    assert '<sub alias="Fahn">fin</sub>' not in xml_out
+    assert "Johannes van Eyck fuit hic 1434" in xml_out
+    assert '<sub alias="Yahn' not in xml_out.split("reads ", 1)[1]
+    ET.fromstring(xml_out)
+
+
+def test_ssml_shared_plain_blocks_project_lang_end_to_end():
+    merged = lexicon.azure_lang_table({
+        "Van Eyck": "lang:nl-NL",
+        "Jan van Eyck": "lang:nl-NL",
+    })
+    xml_out, has_tags = ssml.build_chunk_ssml_info(
+        "In Bruges, Jan van Eyck and Van Eyck met Hernoul le Fin.",
+        merged,
+    )
+    assert has_tags is True
+    assert '<lang xml:lang="fr-FR">Bruges</lang>' in xml_out
+    assert '<lang xml:lang="fr-FR">Hernoul le Fin</lang>' in xml_out
+    assert "<lang xml:lang=\"nl-NL\">" not in xml_out
+    assert "Jan van Eyck and Van Eyck" in xml_out
+    ET.fromstring(xml_out)
+
+
+def test_chatterbox_speak_ignores_azure_directives():
+    table = {
+        "Bruges": "lang:fr-FR",
+        "Delobre": "Deh-lohb",
+        "Arnolfini": "lang:it",
+        "Van Eyck": "plain",
+        "Ghent": "sub:Gent",
+    }
+    spoken = speak.speak("In Bruges, Delobre met Arnolfini, Van Eyck, and Ghent.", table)
     assert "lang:" not in spoken
+    assert "sub:" not in spoken
+    assert "plain" not in spoken
     assert "Bruges" in spoken
     assert "Deh-lohb" in spoken
     assert "Arnolfini" in spoken
+    assert "Van Eyck" in spoken
+    assert "Ghent" in spoken

@@ -20,7 +20,7 @@ from bti.script import models as script_models
 from bti.script.providers import ProviderError, get_provider
 
 from . import files, speak, ssml
-from .lexicon import parse_lang_locale
+from .lexicon import _norm_key, parse_azure_directive, parse_lang_locale, shared_plain_keys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROMPT_FILE = REPO_ROOT / "prompts" / "pronounce.md"
@@ -129,6 +129,7 @@ def _extract_json_object(raw: str) -> dict | None:
 
 def _parse_azure_entries(obj: dict, text: str) -> dict[str, str]:
     latin_spans = ssml.find_latin_spans(text)
+    plain_keys = shared_plain_keys()
     out: dict[str, str] = {}
     seen_lower: set[str] = set()
     for k, v in obj.items():
@@ -139,11 +140,12 @@ def _parse_azure_entries(obj: dict, text: str) -> dict[str, str]:
             continue
         if written.lower() in _PLAIN_ENGLISH:
             continue
+        # Only accept `lang:<bcp47>` from the LLM (never `sub:` or `plain`).
         locale = parse_lang_locale(v)
         if locale is None or locale not in ALLOWED_AZURE_LOCALES:
             continue
-        low = " ".join(written.replace("’", "'").split()).lower()
-        if low in seen_lower:
+        low = _norm_key(written)
+        if low in plain_keys or low in seen_lower:
             continue
         pat = re.compile(ssml._phrase_pattern(written), re.IGNORECASE)
         is_single_ascii = ssml._is_single_ascii_word(written)
@@ -305,15 +307,16 @@ def ensure_pronounce(pdir: Path, narration, *, cfg: dict | None = None, cancel=N
         existing = files.read_pronounce(pdir)
         merged = dict(existing)
         if mode == "azure_omni_vc":
-            existing_by_lower = {" ".join(k.lower().split()): k for k in existing}
-            existing_lang_lower = {
-                " ".join(k.lower().split())
+            plain_keys = shared_plain_keys()
+            existing_by_lower = {_norm_key(k): k for k in existing}
+            existing_directive_lower = {
+                _norm_key(k)
                 for k, v in existing.items()
-                if parse_lang_locale(v) is not None
+                if parse_azure_directive(v) is not None
             }
             for k, v in generated.items():
-                low = " ".join(k.lower().split())
-                if low in existing_lang_lower:
+                low = _norm_key(k)
+                if low in plain_keys or low in existing_directive_lower:
                     continue
                 prev_key = existing_by_lower.get(low)
                 if prev_key is None and len(merged) >= MAX_TABLE:
