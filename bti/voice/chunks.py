@@ -11,10 +11,11 @@ unchanged sentence always gives the same audio; "read this sentence again" store
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 
-from .speak import Unit, speak_units
+from .speak import Unit, foreign_spans_from_units, speak_units
 
 _END = re.compile(r"[.!?][\"”')]*$")
 _QUESTION_END = re.compile(r"\?[\"”')]*$")
@@ -35,6 +36,7 @@ class Chunk:
     gap_kind: str = "sentence"    # lead | sentence | beat | chapter | card | title
     first_in_beat: bool = False
     written: list[str] = field(default_factory=list)
+    foreign_spans: list[dict] = field(default_factory=list)
 
     @property
     def spoken_words(self) -> list[str]:
@@ -150,11 +152,17 @@ def build_chunks(narration, table: dict | None, cfg: dict, settings_sig: str, se
             units = speak_units(beat.text, table)
             for gi, group in enumerate(chunk_units(units, lo, hi)):
                 spoken = _text(group)
-                th = text_hash(spoken)
+                foreign_spans = foreign_spans_from_units(group)
+                if foreign_spans:
+                    key_text = f"{spoken}|spans:{json.dumps(foreign_spans, separators=(',', ':'), sort_keys=True)}"
+                else:
+                    key_text = spoken
+                th = text_hash(key_text)
                 seed = int(seeds[th]) if th in seeds else default_seed(th)
-                c = Chunk(index=len(out), id=chunk_id(spoken, settings_sig, seed), th=th, seed=seed, spoken=spoken, units=group,
+                c = Chunk(index=len(out), id=chunk_id(key_text, settings_sig, seed), th=th, seed=seed, spoken=spoken, units=group,
                           beat=beat.id, chapter=ch.id, first_in_beat=(gi == 0),
-                          written=[w for u in group for w in u.written])
+                          written=[w for u in group for w in u.written],
+                          foreign_spans=foreign_spans)
                 extra = float(sil["card"]) if ch.card else 0.0
                 if first_of_chapter and ci == title_at:
                     # the title card: before the first chapter after a cold open, or at the very start without one

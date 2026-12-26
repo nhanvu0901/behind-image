@@ -44,14 +44,10 @@ def even_times(words: list[str], a: float, b: float) -> list[tuple[float, float]
     return out
 
 
-def merge_words(spoken: list[str], heard: list[dict] | None, span: tuple[float, float]) -> tuple[list[tuple[float, float]], int]:
-    """Times of the spoken words inside `span`. `heard` is the recogniser's [{w, s, e}] or None (spread evenly).
-    Returns (times, number of spoken words that matched a heard word)."""
-    a, b = span
-    if not spoken:
-        return [], 0
-    if not heard:
-        return even_times(spoken, a, b), 0
+def match_map(spoken: list[str], heard: list[dict] | None) -> dict[int, int]:
+    """Map spoken word index -> matched heard word index using SequenceMatcher."""
+    if not spoken or not heard:
+        return {}
     sn = [norm(w) for w in spoken]
     hn = [norm(h["w"]) for h in heard]
     sm = difflib.SequenceMatcher(None, sn, hn, autojunk=False)
@@ -61,6 +57,18 @@ def merge_words(spoken: list[str], heard: list[dict] | None, span: tuple[float, 
             for k in range(i2 - i1):
                 if sn[i1 + k] or hn[j1 + k]:
                     amap[i1 + k] = j1 + k
+    return amap
+
+
+def merge_words(spoken: list[str], heard: list[dict] | None, span: tuple[float, float]) -> tuple[list[tuple[float, float]], int]:
+    """Times of the spoken words inside `span`. `heard` is the recogniser's [{w, s, e}] or None (spread evenly).
+    Returns (times, number of spoken words that matched a heard word)."""
+    a, b = span
+    if not spoken:
+        return [], 0
+    if not heard:
+        return even_times(spoken, a, b), 0
+    amap = match_map(spoken, heard)
     times: list[tuple[float, float] | None] = [None] * len(spoken)
     for i, j in amap.items():
         s, e = float(heard[j]["s"]), float(heard[j]["e"])

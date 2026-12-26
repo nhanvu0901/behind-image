@@ -338,7 +338,10 @@ def start(pdir: Path, pid: str, *, scope="changed", reseed_ids: list[str] | None
     cfg = cfg or load_voice_config()
     server = load_server_config() if server is None else server
     name = provider_name or cfg["provider"]
+    al_cfg = aligner_config(server)
     provider = resolve(name, server)
+    if name == "chatterbox" and hasattr(provider, "aligner"):
+        provider.aligner = al_cfg
     worker = getattr(provider, "w", None)
     plan = make_plan(pdir, cfg=cfg, provider=name, worker=worker)
     if reseed_ids:
@@ -350,7 +353,7 @@ def start(pdir: Path, pid: str, *, scope="changed", reseed_ids: list[str] | None
     elif scope == "all":
         force = {c.id for c in plan.chunks}
     since = time.time()
-    al = align_mod.choose(cfg, aligner_config(server), getattr(plan.narration, "language", "en"), aligner_force)
+    al = align_mod.choose(cfg, al_cfg, getattr(plan.narration, "language", "en"), aligner_force)
     use_pronounce = pronounce.should_run(pdir, plan, cfg, scope=scope)
     parts = make_parts(pdir, pid, plan, provider=provider, aligner=al, force_ids=force, since=since, cfg=cfg, worker=worker,
                        scope_all=(scope == "all"), auto_pronounce=use_pronounce)

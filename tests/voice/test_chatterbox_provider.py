@@ -749,3 +749,166 @@ def test_alignment_stream_analyzer_telemetry_capture(monkeypatch):
         "forced_alignment_rep": False,
         "forced_token_rep": False,
     }
+
+
+def test_worker_synthesizes_foreign_spans_and_tolerates_span_errors(monkeypatch, tmp_path, capsys):
+    import types
+
+    worker = _load_worker_module()
+    gen_calls = []
+
+    class FakeWav:
+        shape = (1, 48000)
+
+        def detach(self): return self
+        def cpu(self): return self
+        def reshape(self, *args): return self
+        def clamp(self, *args): return self
+        def __mul__(self, other): return self
+        def round(self): return self
+        def to(self, dtype): return self
+        def numpy(self): return self
+        def tobytes(self): return b"\x00\x00" * 48000
+
+    class FakeModel:
+        sr = 24000
+
+        def generate(self, text, **kwargs):
+            assert isinstance(worker._ACTIVE_TELEMETRY, dict)
+            gen_calls.append((text, kwargs))
+            if text == "FailName":
+                raise RuntimeError("span boom")
+            return FakeWav()
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.int16 = "int16"
+    fake_torch.set_num_threads = lambda n: None
+    fake_torch.manual_seed = lambda s: None
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+    fake_torch.backends = types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: False))
+    fake_numpy = types.ModuleType("numpy")
+    fake_numpy.random = types.SimpleNamespace(seed=lambda s: None)
+    fake_chatterbox = types.ModuleType("chatterbox")
+    fake_chatterbox.mtl_tts = types.ModuleType("chatterbox.mtl_tts")
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "numpy", fake_numpy)
+    monkeypatch.setitem(sys.modules, "chatterbox", fake_chatterbox)
+    monkeypatch.setitem(sys.modules, "chatterbox.mtl_tts", fake_chatterbox.mtl_tts)
+    monkeypatch.setattr(worker, "load_multilingual_v3", lambda device: FakeModel())
+
+    job_file = tmp_path / "job.json"
+    out_dir = tmp_path / "out"
+    job_file.write_text(
+        json.dumps({
+            "device": "cpu",
+            "out_dir": str(out_dir),
+            "temperature": 0.7,
+            "foreign_cfg_weight": 0.35,
+            "chunks": [{
+                "text": "Painted in Bruges near FailName.",
+                "exaggeration": 0.4,
+                "cfg_weight": 0.5,
+                "seed": 100,
+                "foreign_spans": [
+                    {"text": "Bruges", "lang": "fr", "word_start": 2, "word_end": 3},
+                    {"text": "FailName", "lang": "fr", "word_start": 4, "word_end": 5},
+                ],
+            }],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", [str(BUNDLED_WORKER), str(job_file)])
+    assert worker.main() == 0
+    assert worker._ACTIVE_TELEMETRY is None
+
+    assert (out_dir / "chunk_00000.wav").is_file()
+    assert (out_dir / "chunk_00000_span_00.wav").is_file()
+    assert not (out_dir / "chunk_00000_span_01.wav").exists()
+
+    assert gen_calls[0] == (
+        "Painted in Bruges near FailName.",
+        {"language_id": "en", "exaggeration": 0.4, "cfg_weight": 0.5, "temperature": 0.7},
+    )
+    assert gen_calls[1] == (
+        "Bruges",
+        {"language_id": "fr", "exaggeration": 0.4, "cfg_weight": 0.35, "temperature": 0.7},
+    )
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    done = lines[-1]
+    assert done["i"] == 0 and done["spans"] == 2
+    assert len(done["span_errors"]) == 1 and done["span_errors"][0]["k"] == 1
+
+
+def test_chunk_hash_invalidates_only_chunks_with_foreign_spans():
+    from bti.voice.chunks import written_hash
+    from bti.voice.status import classify_changed
+
+    narr = make_narration({
+        "c1": [
+            ("b0001", "He travelled to Bruges to study oil painting."),
+            ("b0002", "The mirror hangs in the center of the room."),
+        ]
+    })
+    cfg = load_voice_config()
+    before = build_chunks(narr, {}, cfg, "sig")
+    after = build_chunks(narr, {"Bruges": "lang:fr"}, cfg, "sig")
+
+    assert len(before) == len(after) == 2
+    # Chunk without Bruges has 100% identical th and id.
+    assert before[1].th == after[1].th
+    assert before[1].id == after[1].id
+    assert after[1].foreign_spans == []
+
+    # Chunk with Bruges invalidates th and id while keeping spoken text and written_hash unchanged.
+    assert before[0].spoken == after[0].spoken
+    assert "lang:" not in after[0].spoken
+    assert before[0].th != after[0].th
+    assert before[0].id != after[0].id
+    assert written_hash(before[0]) == written_hash(after[0])
+    assert after[0].foreign_spans == [{"text": "Bruges", "lang": "fr", "word_start": 3, "word_end": 4}]
+
+    prior = [{"id": c.id, "th": c.th, "wh": written_hash(c)} for c in before]
+    changed = [c for c in after if c.id not in {p["id"] for p in prior}]
+    assert classify_changed(changed, prior) == {"pronounce_changed": 1}
+
+
+def test_provider_job_and_synth_trigger_splice_before_atomic_replace(tmp_path, monkeypatch):
+    from bti.voice import splice
+
+    narr = make_narration({"c1": [("b0001", "He travelled to Bruges to study oil painting.")]})
+    cs = build_chunks(narr, {"Bruges": "lang:fr"}, load_voice_config(), "sig")
+    p = ChatterboxProvider(W, aligner={"python": "align-py", "model": "small.en"})
+    job = p.job(cs, tmp_path / "out")
+    assert job["foreign_cfg_weight"] == 0.35
+    assert job["chunks"][0]["foreign_spans"] == cs[0].foreign_spans
+
+    # Plain EN job omits foreign_cfg_weight and foreign_spans.
+    plain_cs = build_chunks(narr, {}, load_voice_config(), "sig")
+    plain_job = p.job(plain_cs, tmp_path / "out")
+    assert "foreign_cfg_weight" not in plain_job
+    assert "foreign_spans" not in plain_job["chunks"][0]
+
+    called = {}
+
+    def fake_splice_batch(items, aligner_cfg, ctx, workdir):
+        called["count"] = len(items)
+        called["aligner"] = aligner_cfg
+        called["exists_before_move"] = Path(items[0]["en_wav"]).is_file()
+        return {items[0]["key"]: ["spliced"]}
+
+    monkeypatch.setattr(splice, "splice_batch", fake_splice_batch)
+    ctx = FakeCtx(tmp_path / "w")
+
+    def child(cmd, on_line):
+        out = tmp_path / "w" / "chatterbox" / "out"
+        write_wav(out / "chunk_00000.wav", tone_samples("He travelled to Bruges to study oil painting.", 3))
+        write_wav(out / "chunk_00000_span_00.wav", tone_samples("Bruges", 3))
+        on_line(json.dumps({"i": 0, "sec": 1.0, "sr": 24000, "spans": 1}))
+        return 0
+
+    ctx.on_process = child
+    res = p.synth(cs, files.chunks_dir(tmp_path), ctx)
+    assert res[cs[0].id]["ok"]
+    assert called == {"count": 1, "aligner": {"python": "align-py", "model": "small.en"}, "exists_before_move": True}
+    assert files.chunk_path(tmp_path, cs[0].id).is_file()

@@ -263,7 +263,7 @@ def load_multilingual_v3(device: str, *, t3_model: str = "t3_mtl23ls_v3.safetens
 
 
 def main() -> int:
-    job = json.loads(Path(sys.argv[1]).read_text())
+    job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     out_dir = Path(job["out_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -290,9 +290,58 @@ def main() -> int:
 
     _install_alignment_telemetry()
 
-    prompt = job.get("audio_prompt") or None
+    prompt_holder = [job.get("audio_prompt") or None]
     temperature = float(job.get("temperature", 0.8))
     max_retries = max(0, int(job.get("max_retries", 3)))
+    foreign_cfg = float(job.get("foreign_cfg_weight", 0.35))
+
+    def _synth_with_retries(
+        text: str,
+        *,
+        language_id: str,
+        exaggeration: float,
+        cfg_weight: float,
+        seed: int | None,
+        fallback_seed: int,
+    ) -> tuple[bytes, float, int, str | None]:
+        global _ACTIVE_TELEMETRY
+        cur_seed = seed
+        best = None  # (score, reason, pcm, sec)
+        retries_used = 0
+        for attempt in range(max_retries + 1):
+            if attempt > 0:
+                cur_seed = _next_seed(cur_seed if cur_seed is not None else fallback_seed)
+            if cur_seed is not None:
+                _set_seed(cur_seed)
+            if prompt_holder[0] is not None:
+                model.prepare_conditionals(prompt_holder[0], exaggeration=exaggeration)
+                prompt_holder[0] = None  # A successful preparation supplies the reference for the rest of the job.
+            tel = _new_telemetry()
+            _ACTIVE_TELEMETRY = tel
+            try:
+                # Chatterbox updates the cached emotion tensor for each chunk's exaggeration.
+                wav = model.generate(
+                    text,
+                    language_id=language_id,
+                    exaggeration=exaggeration,
+                    cfg_weight=cfg_weight,
+                    temperature=temperature,
+                )
+            finally:
+                _ACTIVE_TELEMETRY = None
+                _clear_attention_hooks(model)
+            pcm, samples = _wav_to_pcm_and_samples(wav, torch, np)
+            sec = wav.shape[-1] / float(model.sr)
+            reason, score = _check_chunk_audio(samples, int(model.sr), text, tel)
+            retries_used = attempt
+            if reason is None:
+                best = (0.0, None, pcm, sec)
+                break
+            if best is None or score < best[0]:
+                best = (score, reason, pcm, sec)
+        _, best_reason, best_pcm, best_sec = best
+        return best_pcm, best_sec, retries_used, best_reason
+
     for i, ch in enumerate(job["chunks"]):
         raw_seed = ch.get("seed")
         if raw_seed is None and job.get("seed") is not None:
@@ -303,40 +352,14 @@ def main() -> int:
             language_id = str(ch.get("language_id") or job.get("language_id") or "en")
             exaggeration = float(ch.get("exaggeration", 0.5))
             cfg_weight = float(ch.get("cfg_weight", 0.5))
-            best = None  # (score, reason, pcm, sec)
-            retries_used = 0
-            for attempt in range(max_retries + 1):
-                if attempt > 0:
-                    cur_seed = _next_seed(cur_seed if cur_seed is not None else (42 + i * 1000))
-                if cur_seed is not None:
-                    _set_seed(cur_seed)
-                if prompt is not None:
-                    model.prepare_conditionals(prompt, exaggeration=exaggeration)
-                    prompt = None  # A successful preparation supplies the reference for the rest of the job.
-                tel = _new_telemetry()
-                _ACTIVE_TELEMETRY = tel
-                try:
-                    # Chatterbox updates the cached emotion tensor for each chunk's exaggeration.
-                    wav = model.generate(
-                        text,
-                        language_id=language_id,
-                        exaggeration=exaggeration,
-                        cfg_weight=cfg_weight,
-                        temperature=temperature,
-                    )
-                finally:
-                    _ACTIVE_TELEMETRY = None
-                    _clear_attention_hooks(model)
-                pcm, samples = _wav_to_pcm_and_samples(wav, torch, np)
-                sec = wav.shape[-1] / float(model.sr)
-                reason, score = _check_chunk_audio(samples, int(model.sr), text, tel)
-                retries_used = attempt
-                if reason is None:
-                    best = (0.0, None, pcm, sec)
-                    break
-                if best is None or score < best[0]:
-                    best = (score, reason, pcm, sec)
-            _, best_reason, best_pcm, best_sec = best
+            best_pcm, best_sec, retries_used, best_reason = _synth_with_retries(
+                text,
+                language_id=language_id,
+                exaggeration=exaggeration,
+                cfg_weight=cfg_weight,
+                seed=cur_seed,
+                fallback_seed=42 + i * 1000,
+            )
             path = out_dir / f"chunk_{i:05d}.wav"
             _write_pcm_wav(path, best_pcm, int(model.sr))
             msg = {"i": i, "sec": round(best_sec, 4), "sr": int(model.sr)}
@@ -344,6 +367,31 @@ def main() -> int:
                 msg["retries"] = retries_used
             if best_reason is not None:
                 msg["warning"] = best_reason
+
+            foreign_spans = ch.get("foreign_spans")
+            if isinstance(foreign_spans, list) and foreign_spans:
+                span_errors = []
+                for k, sp in enumerate(foreign_spans):
+                    try:
+                        sp_text = str(sp["text"])
+                        sp_lang = str(sp["lang"])
+                        sp_seed = _next_seed((cur_seed or 42) + (k + 1) * 7919)
+                        sp_pcm, _, _, _ = _synth_with_retries(
+                            sp_text,
+                            language_id=sp_lang,
+                            exaggeration=exaggeration,
+                            cfg_weight=foreign_cfg,
+                            seed=sp_seed,
+                            fallback_seed=sp_seed,
+                        )
+                        sp_path = out_dir / f"chunk_{i:05d}_span_{k:02d}.wav"
+                        _write_pcm_wav(sp_path, sp_pcm, int(model.sr))
+                    except Exception as sp_exc:
+                        span_errors.append({"k": k, "text": sp.get("text") if isinstance(sp, dict) else None, "error": repr(sp_exc)})
+                msg["spans"] = len(foreign_spans)
+                if span_errors:
+                    msg["span_errors"] = span_errors
+
             print(json.dumps(msg), flush=True)
         except Exception as exc:                      # one bad chunk must not lose the run
             print(json.dumps({"i": i, "error": repr(exc)}), flush=True)

@@ -13,6 +13,7 @@ import time
 import wave
 from pathlib import Path
 
+from .. import splice
 from ..errors import VoiceError
 from bti.fsio import atomic_replace
 
@@ -32,8 +33,9 @@ def wav_seconds(path: Path, *, complete: bool = False) -> float | None:
 class ChatterboxProvider:
     name = "chatterbox"
 
-    def __init__(self, worker: dict):
+    def __init__(self, worker: dict, aligner: dict | None = None):
         self.w = worker
+        self.aligner = aligner
         self.timing: dict = {}
 
     def command(self, job_file: Path) -> list[str]:
@@ -41,14 +43,59 @@ class ChatterboxProvider:
 
     def job(self, chunks, out_dir: Path) -> dict:
         w = self.w
-        job = {"chunks": [{"text": c.spoken, "exaggeration": float(w["exaggeration"]), "cfg_weight": float(w["cfg_weight"]),
-                            "seed": int(c.seed)} for c in chunks],
+        chunk_entries = []
+        has_spans = False
+        for c in chunks:
+            entry = {
+                "text": c.spoken,
+                "exaggeration": float(w["exaggeration"]),
+                "cfg_weight": float(w["cfg_weight"]),
+                "seed": int(c.seed),
+            }
+            spans = getattr(c, "foreign_spans", None)
+            if spans:
+                entry["foreign_spans"] = list(spans)
+                has_spans = True
+            chunk_entries.append(entry)
+        job = {"chunks": chunk_entries,
                 "out_dir": str(out_dir), "audio_prompt": w["reference"], "temperature": float(w["temperature"]),
                 "device": w["device"], "seed": 42}
+        if has_spans:
+            job["foreign_cfg_weight"] = 0.35
         threads = int(w.get("threads_per_worker") or 0)
         if threads > 0:
             job["threads"] = threads
         return job
+
+    def _collect_splice_items(self, chunks, out_dir: Path, prefix: str = "", *, complete: bool = False) -> list[dict]:
+        items = []
+        for i, c in enumerate(chunks):
+            spans = getattr(c, "foreign_spans", None)
+            if not spans:
+                continue
+            en_wav = out_dir / f"chunk_{i:05d}.wav"
+            if wav_seconds(en_wav, complete=complete) is None:
+                continue
+            span_wavs = []
+            any_span = False
+            for k in range(len(spans)):
+                sw = out_dir / f"chunk_{i:05d}_span_{k:02d}.wav"
+                if sw.is_file():
+                    span_wavs.append(sw)
+                    any_span = True
+                else:
+                    span_wavs.append(None)
+            if not any_span:
+                continue
+            items.append({
+                "key": f"{prefix}{i}",
+                "en_wav": en_wav,
+                "span_wavs": span_wavs,
+                "spoken_words": c.spoken.split(),
+                "spans": list(spans),
+                "prompt": c.spoken,
+            })
+        return items
 
     def synth(self, chunks, dest_dir: Path, ctx, workdir: Path | None = None) -> dict:
         dest_dir = Path(dest_dir)
@@ -106,6 +153,9 @@ class ChatterboxProvider:
         self.timing["total_s"] = round(time.monotonic() - t0, 1)
         self.timing["chunks"] = done["n"]
         ctx.log("voice part: %s" % json.dumps(self.timing))
+        splice_items = self._collect_splice_items(chunks, out_dir)
+        if splice_items and self.aligner and not ctx.cancelled():
+            splice.splice_batch(splice_items, self.aligner, ctx, work)
         res: dict[str, dict] = {}
         for i, c in enumerate(chunks):
             src = out_dir / f"chunk_{i:05d}.wav"
@@ -212,6 +262,11 @@ class ChatterboxProvider:
         self.timing = {"load_s": max(load_times, default=None),
                        "total_s": round(time.monotonic() - t0, 1), "chunks": done["n"]}
         ctx.log("voice part: %s" % json.dumps(self.timing))
+        splice_items = []
+        for wi, bucket in enumerate(buckets):
+            splice_items.extend(self._collect_splice_items(bucket, work / f"w{wi}" / "out", prefix=f"w{wi}_", complete=True))
+        if splice_items and self.aligner and not ctx.cancelled():
+            splice.splice_batch(splice_items, self.aligner, ctx, work)
         res = {}
         for wi, bucket in enumerate(buckets):
             rc = exits[wi]
