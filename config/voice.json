@@ -14,12 +14,5 @@
   "aac_bitrate": "192k",
   "provider": "chatterbox",
   "pronounce": {"enabled": true, "model": "agy:gemini-4-neon-low", "timeout": 120},
-  "azure": {
-    "enabled": true,
-    "voice": "en-US-BrianMultilingualNeural",
-    "ipa_voice": "en-US-GuyNeural",
-    "rate": "0%",
-    "timeout": 30
-  },
   "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6}
 }

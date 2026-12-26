@@ -63,7 +63,7 @@ def describe(pdir: Path, pid: str | None = None, *, cfg: dict | None = None, ser
     cfg = cfg or load_voice_config()
     server = load_server_config() if server is None else server
     prov = provider_name or cfg["provider"]
-    worker = voice_worker(server, cfg=cfg) if prov == "chatterbox" else None
+    worker = voice_worker(server) if prov == "chatterbox" else None
     out: dict = {"state": "none", "detail": "", "reasons": [], "provider": prov, "configured": prov != "chatterbox" or worker is not None,
                  "approved": False, "settings": None, "pronounce": {}, "chunks": [], "chapters": [], "counts": None,
                  "estimate": None, "mix": None, "timing": None, "job": None, "defaults": {"tempo_range": cfg["tempo_range"]},

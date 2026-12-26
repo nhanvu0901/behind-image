@@ -39,11 +39,7 @@ def settings_signature(provider: str, worker: dict | None) -> str:
     """Everything outside the text that changes how a chunk sounds."""
     w = worker or {}
     ref = Path(str(w.get("reference") or "")).name
-    parts = [provider, ref, str(w.get("exaggeration", "")), str(w.get("cfg_weight", "")), str(w.get("temperature", ""))]
-    az = w.get("azure")
-    if isinstance(az, dict) and az.get("enabled"):
-        parts.append(f"azure_vc:{az.get('voice', '')}:{az.get('ipa_voice', '')}:{az.get('rate', '')}")
-    return "|".join(parts)
+    return "|".join([provider, ref, str(w.get("exaggeration", "")), str(w.get("cfg_weight", "")), str(w.get("temperature", ""))])
 
 
 def assemble_signature(chunks: list[Chunk], narration, settings: dict, cfg: dict) -> str:

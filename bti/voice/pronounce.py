@@ -113,13 +113,7 @@ def _extract_json_object(raw: str) -> dict | None:
 
 
 def parse_entries(raw: str, text: str) -> dict[str, str]:
-    """Extract and validate a clean `{written: value}` table matching actual runs in `text`.
-
-    Accepts three value formats:
-      1. `lang:<locale>` (BCP-47, e.g. `lang:fr-FR`)
-      2. `ipa:<IPA>` or `ipa:<IPA>|<ascii_fallback>`
-      3. Legacy plain ASCII phonetic respelling
-    """
+    """Extract and validate a clean `{written: spoken}` table matching actual runs in `text`."""
     obj = _extract_json_object(raw)
     if not obj:
         return {}
@@ -129,35 +123,23 @@ def parse_entries(raw: str, text: str) -> dict[str, str]:
         if not isinstance(k, str) or not isinstance(v, str):
             continue
         written = " ".join(k.split()).strip(" \t\r\n.,;:!?\"“”‘’()[]{}")
-        raw_val = " ".join(v.split()).strip()
-        if len(written) < 2 or len(written) > 80 or not raw_val or len(raw_val) > 240:
+        spoken = " ".join(v.split()).strip()
+        if len(written) < 2 or len(written) > 80 or not spoken or len(spoken) > 160:
             continue
         if written.lower() in _PLAIN_ENGLISH:
             continue
-        parsed_val = speak.parse_pronounce_value(raw_val)
-        if parsed_val is None:
+        if not _SPOKEN_OK.fullmatch(spoken):
             continue
-        kind, payload, fb = parsed_val
-        if kind == "lang":
-            canonical = f"lang:{payload}"
-        elif kind == "ipa":
-            if fb and len(fb) > max(32, len(written) * 3):
-                continue
-            canonical = f"ipa:{payload}|{fb}" if fb else f"ipa:{payload}"
-        else:
-            if not _SPOKEN_OK.fullmatch(payload):
-                continue
-            if payload.lower() == written.lower():
-                continue
-            if len(payload) > max(32, len(written) * 3):
-                continue
-            canonical = payload
+        if spoken.lower() == written.lower():
+            continue
+        if len(spoken) > max(32, len(written) * 3):
+            continue
         parsed = speak._table_run_key(written.split())
         if parsed is None:
             continue
         key_tokens = parsed[0]
         max_n = max(max_n, len(key_tokens))
-        candidates.append((written, canonical, key_tokens))
+        candidates.append((written, spoken, key_tokens))
     if not candidates:
         return {}
     present = _spoken_tokens_runs(text, max_n)

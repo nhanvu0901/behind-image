@@ -43,13 +43,6 @@ _BUILTIN = {
     "estimate": {"load_seconds": 120, "seconds_per_character": 0.55, "chars_per_audio_second": 15.0},
     "fade_ms": 8, "loudness": {"i": -15, "tp": -1.5, "lra": 11}, "aac_bitrate": "192k", "provider": "chatterbox",
     "pronounce": {"enabled": True, "model": "agy:gemini-4-neon-low", "timeout": 120},
-    "azure": {
-        "enabled": True,
-        "voice": "en-US-BrianMultilingualNeural",
-        "ipa_voice": "en-US-GuyNeural",
-        "rate": "0%",
-        "timeout": 30,
-    },
     "aligner": {"provider": "auto", "model_en": "small.en", "model": "small", "margin": 0.15, "match_floor": 0.6},
 }
 
@@ -103,35 +96,7 @@ def _first(d: dict, names: tuple[str, ...]):
     return None
 
 
-def azure_config(cfg: dict | None = None) -> dict | None:
-    """Non-secret Azure Speech settings when enabled and credentials exist, else None.
-
-    Never includes `AZURE_SPEECH_KEY`; callers pass the secret only via subprocess env.
-    """
-    import os
-    from bti.script.env import get_key
-
-    if os.environ.get("BTI_NO_REAL_MODELS") == "1":
-        return None
-    raw = (cfg or {}).get("azure")
-    d = raw if isinstance(raw, dict) else {}
-    if not bool(d.get("enabled", False)):
-        return None
-    key = get_key("AZURE_SPEECH_KEY")
-    region = get_key("AZURE_SPEECH_REGION")
-    if not (key and region):
-        return None
-    return {
-        "enabled": True,
-        "region": str(region).strip(),
-        "voice": str(d.get("voice") or "en-US-BrianMultilingualNeural"),
-        "ipa_voice": str(d.get("ipa_voice") or "en-US-GuyNeural"),
-        "rate": str(d.get("rate") or "0%"),
-        "timeout": float(d.get("timeout") or 30),
-    }
-
-
-def voice_worker(server: dict, cfg: dict | None = None) -> dict | None:
+def voice_worker(server: dict) -> dict | None:
     """Resolve the Chatterbox launch settings, or return None when Python or the reference WAV is unconfigured."""
     v = _first(server or {}, ("voice", "comic_voice", "voice_worker"))
     if not isinstance(v, dict):
@@ -144,10 +109,6 @@ def voice_worker(server: dict, cfg: dict | None = None) -> dict | None:
     out = {"python": str(python), "worker": str(worker), "reference": str(ref)}
     for k, dflt in DEFAULT_SYNTH.items():
         out[k] = v.get(k, dflt)
-    if cfg is not None:
-        az = azure_config(cfg)
-        if az is not None:
-            out["azure"] = az
     return out
 
 
