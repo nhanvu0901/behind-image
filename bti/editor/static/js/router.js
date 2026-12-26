@@ -3,6 +3,7 @@
 //   #/library                           library: artworks      #/library/books   shelf
 //   #/library/book/<id>                 works of a book        #/library/work/<book>/<n>   a work
 //   #/library/artwork/<key>             dossier of an artwork
+//   #/library/queue                     local painting queue gallery
 //   #/library/research                  web research of paintings     #/library/research/<run id>   one run
 //   #/project/<id>                      opens the step the stage calls for
 //   #/project/<id>/<step>               step: artwork | script | voice | picks | edit | export
@@ -19,6 +20,7 @@ export function parseHash(hash) {
     const [, a, b, c] = parts;
     if (!a) return { name: 'library', sub: 'artworks' };
     if (a === 'books') return { name: 'library', sub: 'shelf' };
+    if (a === 'queue' && !b) return { name: 'library', sub: 'queue' };
     if (a === 'book' && b) return { name: 'library', sub: 'book', bid: b };
     if (a === 'work' && b && /^\d+$/.test(c || '')) return { name: 'library', sub: 'work', bid: b, n: Number(c) };
     if (a === 'artwork' && b) return { name: 'library', sub: 'artwork', key: parts.slice(2).join('/') };
@@ -42,6 +44,7 @@ export function formatHash(r) {
     case 'home': return '#/';
     case 'library':
       if (r.sub === 'shelf') return '#/library/books';
+      if (r.sub === 'queue') return '#/library/queue';
       if (r.sub === 'book') return `#/library/book/${e(r.bid)}`;
       if (r.sub === 'work') return `#/library/work/${e(r.bid)}/${r.n}`;
       if (r.sub === 'artwork') return `#/library/artwork/${r.key.split('/').map(e).join('/')}`;

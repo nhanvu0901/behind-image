@@ -4,7 +4,9 @@
 #frame-bar { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; min-width: 0; }
 .brand { font-weight: 700; letter-spacing: .02em; margin-right: 6px; color: var(--text); text-decoration: none; white-space: nowrap; }
 #project-pick { min-width: 150px; max-width: 280px; flex: 0 1 280px; }
-#btn-new, #health { white-space: nowrap; flex: none; }
+#btn-new, #btn-queue, #health { white-space: nowrap; flex: none; }
+#btn-queue { color: var(--text); text-decoration: none; background: var(--elev); border: 1px solid var(--border); border-radius: var(--radius); padding: 2px 8px; font-size: 12px; }
+#btn-queue:hover { border-color: var(--accent); }
 #frame-project { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
 #frame-project .pt { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 #frame-project .pp { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }

@@ -19,6 +19,7 @@ library/restored/
 library/text_audit/
 library/cache/
 library/artworks.json
+library/painting_queue.json
 library/unparsed.json
 library/dossiers/
 projects/*/source/

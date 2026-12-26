@@ -13,8 +13,12 @@ from fastapi.responses import FileResponse
 from bti.library.research import entry as research_entry
 from bti.library import catalogue, config as libcfg, dossiers, extract
 from bti.library import projects as libprojects
+from bti.output import fsutil as output_fsutil
+from bti.output.paths import INDEX_JSON
 
 from .common import ApiError, read_json, segment_ok, storyboard_approval, string_list, valid_pid
+
+STAGE_RANK = {s: i for i, s in enumerate(libprojects.STAGES)}
 
 CENTURY_MAX = 21
 
@@ -88,6 +92,178 @@ def make_router(projects_root: Path) -> APIRouter:
                 "book_id": bid, "century": century(w), "also_in": others(w, arts),
                 "projects": pidx.get(w["id"], []),
                 "thumb_url": f"/api/library/works/{bid}/{w['n']}/page/{w['pdf_pages'][0]}.jpg?w=240"}
+
+    def _safe_artworks() -> catalogue.ArtworksDict:
+        try:
+            return catalogue.load_artworks()
+        except (catalogue.LibraryDataError, OSError, ValueError):
+            return catalogue.ArtworksDict({})
+
+    def _projects_by_artwork(arts: catalogue.ArtworksDict) -> dict[str, list[dict]]:
+        wid_to_art: dict[str, str] = {}
+        for art_key, art in arts.items():
+            for wid in (art.get("works") if isinstance(art, dict) else None) or []:
+                if isinstance(wid, str):
+                    wid_to_art.setdefault(wid, art_key)
+
+        idx: dict[str, dict[str, dict]] = {}
+        if not projects_root.is_dir():
+            return {}
+        for d in sorted(projects_root.iterdir()):
+            f = d / "project.json"
+            if not (valid_pid(d.name) and f.is_file()):
+                continue
+            try:
+                p = read_json(f)
+                if not isinstance(p, dict):
+                    continue
+                stage = libprojects.infer_stage(d)
+                mtime = max(d.stat().st_mtime, f.stat().st_mtime)
+            except Exception:       # noqa: BLE001
+                continue
+            keys: set[str] = set()
+            for field in ("artwork_key", "artwork"):
+                val = p.get(field)
+                if isinstance(val, str) and val:
+                    keys.add(arts.resolve(val) or val)
+            srcs = p.get("sources") if isinstance(p.get("sources"), list) else []
+            for s in srcs:
+                if isinstance(s, dict) and isinstance(s.get("work_id"), str):
+                    ak = wid_to_art.get(s["work_id"])
+                    if ak:
+                        keys.add(arts.resolve(ak) or ak)
+            for ak in keys:
+                idx.setdefault(ak, {})[d.name] = {
+                    "id": d.name,
+                    "stage": stage,
+                    "_rank": STAGE_RANK.get(stage, -1),
+                    "_mtime": mtime,
+                }
+        out: dict[str, list[dict]] = {}
+        for ak, by_pid in idx.items():
+            rows = sorted(by_pid.values(), key=lambda x: (-x["_rank"], -x["_mtime"], x["id"]))
+            out[ak] = [{"id": x["id"], "stage": x["stage"]} for x in rows]
+        return out
+
+    def _output_by_key(request: Request, arts: catalogue.ArtworksDict) -> dict[str, dict]:
+        output_root = getattr(request.app.state, "output_root", None)
+        if not output_root:
+            return {}
+        idx_path = Path(output_root) / INDEX_JSON
+        if not idx_path.is_file():
+            return {}
+        doc = output_fsutil.read_json(idx_path)
+        folders = doc.get("folders") if isinstance(doc, dict) else None
+        if not isinstance(folders, list):
+            return {}
+        out: dict[str, dict] = {}
+        for r_ in folders:
+            if not isinstance(r_, dict) or not isinstance(r_.get("key"), str):
+                continue
+            raw_k = r_["key"]
+            out[raw_k] = r_
+            resolved = arts.resolve(raw_k)
+            if resolved and resolved not in out:
+                out[resolved] = r_
+        return out
+
+    @r.get("/queue")
+    def queue(request: Request):
+        queue_path = libcfg.LIB_DIR / "painting_queue.json"
+        if not queue_path.is_file():
+            return {"configured": False, "items": [], "counts": {}}
+        doc = catalogue.read_json(queue_path)
+        if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+            raise catalogue.LibraryDataError("painting_queue.json is corrupt: expected an object with an items array")
+
+        arts = _safe_artworks()
+        proj_by_art = _projects_by_artwork(arts)
+        out_by_key = _output_by_key(request, arts)
+
+        enriched: list[dict] = []
+        counts = {
+            "total": 0,
+            "done": 0,
+            "in_progress": 0,
+            "unstarted": 0,
+            "excluded": 0,
+            "active_or_done": 0,
+            "priority": 0,
+            "rest": 0,
+            "new_books": 0,
+        }
+        for raw_item in doc["items"]:
+            if not isinstance(raw_item, dict):
+                continue
+            item = dict(raw_item)
+            raw_key = item.get("key") if isinstance(item.get("key"), str) and item.get("key") else None
+            resolved_key = arts.resolve(raw_key) if raw_key else None
+            match_key = resolved_key or raw_key
+
+            projects = list(proj_by_art.get(match_key, [])) if match_key else []
+            out_row = (out_by_key.get(resolved_key) if resolved_key else None) or (out_by_key.get(raw_key) if raw_key else None)
+            output = (
+                {
+                    "status": out_row.get("status"),
+                    "step": out_row.get("step"),
+                    "last_run": out_row.get("last_run"),
+                    "length_seconds": out_row.get("length_seconds"),
+                    "video": bool(out_row.get("video")),
+                }
+                if out_row
+                else None
+            )
+
+            if (output and output.get("status") == "done") or any(p["stage"] == "rendered" for p in projects):
+                eff = "done"
+            elif projects or (output and output.get("status") == "in_progress"):
+                eff = "in_progress"
+            elif item.get("group") == "excluded":
+                eff = "excluded"
+            else:
+                eff = "unstarted"
+
+            art_entry = arts.get(match_key) if match_key else None
+            in_library = art_entry is not None
+            ids = (art_entry.get("works") if isinstance(art_entry, dict) else None) or []
+            rid = art_entry.get("research") if isinstance(art_entry, dict) and isinstance(art_entry.get("research"), str) else None
+            if ids:
+                thumb_url = _thumb_for(ids[0])
+            elif rid:
+                thumb_url = f"/api/library/research/{rid}/picture?w=480"
+            else:
+                thumb_url = None
+
+            item["raw_status"] = raw_item.get("status")
+            item["effective_status"] = eff
+            item["projects"] = projects
+            item["latest_project"] = projects[0] if projects else None
+            item["output"] = output
+            item["in_library"] = in_library
+            item["thumb_url"] = thumb_url
+            item["commons_file"] = str(raw_item.get("file") or "")
+            enriched.append(item)
+
+            counts["total"] += 1
+            counts[eff] += 1
+            group = item.get("group")
+            qnum = item.get("queue")
+            q_int = qnum if isinstance(qnum, int) and not isinstance(qnum, bool) else None
+            if eff in ("done", "in_progress") or group in ("done", "active"):
+                counts["active_or_done"] += 1
+            if group == "queue" and q_int is not None and 1 <= q_int <= 25:
+                counts["priority"] += 1
+            if (group == "queue" and q_int is not None and q_int > 25) or group == "other":
+                counts["rest"] += 1
+            if group == "new_books" or bool(item.get("new_book")):
+                counts["new_books"] += 1
+
+        return {
+            "configured": True,
+            "generated_at": doc.get("generated_at"),
+            "counts": counts,
+            "items": enriched,
+        }
 
     @r.get("/books")
     def books():

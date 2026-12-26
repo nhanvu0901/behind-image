@@ -7,6 +7,7 @@ test('home and library routes', () => {
   assert.deepEqual(parseHash('#/'), { name: 'home' });
   assert.deepEqual(parseHash('#/library'), { name: 'library', sub: 'artworks' });
   assert.deepEqual(parseHash('#/library/books'), { name: 'library', sub: 'shelf' });
+  assert.deepEqual(parseHash('#/library/queue'), { name: 'library', sub: 'queue' });
   assert.deepEqual(parseHash('#/library/book/payne_gae'), { name: 'library', sub: 'book', bid: 'payne_gae' });
   assert.deepEqual(parseHash('#/library/work/payne_gae/2'), { name: 'library', sub: 'work', bid: 'payne_gae', n: 2 });
   assert.deepEqual(parseHash('#/library/artwork/vinci-mona-lisa'), { name: 'library', sub: 'artwork', key: 'vinci-mona-lisa' });
@@ -26,7 +27,7 @@ test('project routes: a step, or none (the shell then lands on the step the stag
 });
 
 test('format and parse round trip', () => {
-  for (const h of ['#/', '#/library', '#/library/books', '#/library/book/hodge_aid', '#/library/work/hodge_aid/3', '#/library/artwork/eyck-the-arnolfini-portrait', '#/project/arn', '#/project/arn_2/script']) {
+  for (const h of ['#/', '#/library', '#/library/books', '#/library/queue', '#/library/book/hodge_aid', '#/library/work/hodge_aid/3', '#/library/artwork/eyck-the-arnolfini-portrait', '#/project/arn', '#/project/arn_2/script']) {
     assert.equal(formatHash(parseHash(h)), h);
   }
   assert.equal(projectHash('x', 'edit'), '#/project/x/edit');
