@@ -42,6 +42,7 @@ DEFAULT_AZURE_OMNI_VC = {
 
 DEFAULT_PAUSE_EXTENSION = {
     "enabled": True,
+    "sentence_min_s": 0.55,
     "beat_min_s": 0.85,
     "question_min_s": 1.00,
     "strong_min_s": 1.10,
@@ -55,8 +56,9 @@ DEFAULT_PAUSE_EXTENSION = {
     "hf_guard_db": -45.0,
     "max_add_s": 1.5,
 }
-PAUSE_TIERS = frozenset({"beat", "question", "strong", "chapter", "none"})
+PAUSE_TIERS = frozenset({"sentence", "beat", "question", "strong", "chapter", "none"})
 _PAUSE_FLOAT_RANGES = {
+    "sentence_min_s": (0.0, 3.0),
     "beat_min_s": (0.0, 3.0),
     "question_min_s": (0.0, 3.0),
     "strong_min_s": (0.0, 3.0),

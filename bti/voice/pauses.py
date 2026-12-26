@@ -16,6 +16,16 @@ import numpy as np
 from .config import DEFAULT_PAUSE_EXTENSION, PAUSE_TIERS
 
 _QUESTION_END = re.compile(r"\?[\"”')]*$")
+_SENT_START = re.compile(r'^["“‘\'(\[]*[A-Z0-9]')
+_SENT_CLOSE_STRIP = "\"'”’)]"
+_SENT_OPEN_STRIP = "\"“‘'(["
+_ABBREVS = frozenset({
+    "mr", "mrs", "ms", "dr", "st", "vs", "c", "ca", "no", "vol",
+    "fig", "jr", "sr", "prof", "e.g", "i.e",
+})
+_ONE_SIDED_ANCHOR_MAX_S = 1.5
+_ONE_SIDED_MIN_VALLEY_MS = 150
+_ONE_SIDED_MAX_CORE_DB = -55.0
 _STRONG_OPENERS = re.compile(
     r"^(?:"
     r"now look\b|now turn\b|now step\b|step back\b|look closer\b|look up\b|look down\b|"
@@ -110,10 +120,27 @@ def _beat_list(plan, ranges: list[tuple[int, int]]) -> list[dict]:
     return beats
 
 
-def _beat_boundaries(plan, ranges: list[tuple[int, int]], cfg: dict, overrides: dict) -> list[dict]:
+def _is_sentence_boundary(w_prev_text: str, w_next_text: str) -> bool:
+    stripped = (w_prev_text or "").rstrip(_SENT_CLOSE_STRIP)
+    if not stripped or stripped[-1] not in ".!?":
+        return False
+    core = stripped[:-1].lstrip(_SENT_OPEN_STRIP).lower()
+    if core in _ABBREVS:
+        return False
+    return bool(_SENT_START.match((w_next_text or "").lstrip()))
+
+
+def _beat_boundaries(
+    plan,
+    ranges: list[tuple[int, int]],
+    cfg: dict,
+    overrides: dict,
+    words: list[dict] | None = None,
+) -> list[dict]:
     beats = [b for b in _beat_list(plan, ranges) if b["w1"] > b["w0"]]
     protected = _protected_chapters(plan)
     candidates: list[dict] = []
+    beat_prev_idxs: set[int] = set()
     for prev_b, next_b in zip(beats, beats[1:]):
         if next_b["chapter"] != prev_b["chapter"]:
             if next_b["chapter"] in protected:
@@ -145,17 +172,48 @@ def _beat_boundaries(plan, ranges: list[tuple[int, int]], cfg: dict, overrides: 
             else:
                 tier = "beat"
                 target_s = float(cfg["beat_min_s"])
+        p_idx = prev_b["w1"] - 1
+        beat_prev_idxs.add(p_idx)
         candidates.append({
             "prev_beat": prev_b["id"],
             "next_beat": next_b["id"],
             "prev_chapter": prev_b["chapter"],
             "next_chapter": next_b["chapter"],
-            "prev_last_idx": prev_b["w1"] - 1,
+            "prev_last_idx": p_idx,
             "next_first_idx": next_b["w0"],
             "tier": tier,
             "target_s": target_s,
+            "is_sentence": False,
         })
-    return candidates
+
+    sentence_min_s = float(cfg.get("sentence_min_s", 0.0))
+    if words and sentence_min_s > 0.0:
+        for b in beats:
+            for i in range(b["w0"], b["w1"] - 1):
+                if i in beat_prev_idxs or i + 1 >= len(words):
+                    continue
+                if _is_sentence_boundary(words[i]["w"], words[i + 1]["w"]):
+                    candidates.append({
+                        "prev_beat": b["id"],
+                        "next_beat": b["id"],
+                        "prev_chapter": b["chapter"],
+                        "next_chapter": b["chapter"],
+                        "prev_last_idx": i,
+                        "next_first_idx": i + 1,
+                        "tier": "sentence",
+                        "target_s": sentence_min_s,
+                        "is_sentence": True,
+                    })
+
+    candidates.sort(key=lambda c: (c["prev_last_idx"], 0 if not c.get("is_sentence") else 1))
+    deduped: list[dict] = []
+    seen_prev: set[int] = set()
+    for c in candidates:
+        if c["prev_last_idx"] in seen_prev:
+            continue
+        seen_prev.add(c["prev_last_idx"])
+        deduped.append(c)
+    return deduped
 
 
 def _nearest_zero_crossing(voice: np.ndarray, idx: int, lo: int, hi: int, radius: int) -> int:
@@ -187,14 +245,26 @@ def _find_clean_valley(
     w_prev: dict,
     w_next: dict,
     cfg: dict,
+    *,
+    anchor_side: str | None = None,
 ) -> tuple[dict | None, str | None]:
     total_samples = len(voice)
     total_dur = total_samples / sr if sr > 0 else 0.0
     search_start = max(0.0, float(w_prev["s"]) + 0.04)
     search_end = min(total_dur, float(w_next["e"]) - 0.04)
+    if anchor_side == "prev":
+        anchor_end = min(total_dur, float(w_prev["e"]) + _ONE_SIDED_ANCHOR_MAX_S)
+        search_end = min(search_end, anchor_end)
+    elif anchor_side == "next":
+        anchor_start = max(0.0, float(w_next["s"]) - _ONE_SIDED_ANCHOR_MAX_S)
+        search_start = max(search_start, anchor_start)
     if search_end - search_start < 0.02:
         search_start = max(0.0, float(w_prev["e"]) - 0.05)
         search_end = min(total_dur, float(w_next["s"]) + 0.05)
+        if anchor_side == "prev":
+            search_end = min(search_end, min(total_dur, float(w_prev["e"]) + _ONE_SIDED_ANCHOR_MAX_S))
+        elif anchor_side == "next":
+            search_start = max(search_start, max(0.0, float(w_next["s"]) - _ONE_SIDED_ANCHOR_MAX_S))
     s0 = max(0, min(total_samples, int(round(search_start * sr))))
     s1 = max(0, min(total_samples, int(round(search_end * sr))))
     win = max(1, int(round(0.010 * sr)))
@@ -371,7 +441,7 @@ def extend_pauses(
             },
         )
 
-    candidates = _beat_boundaries(plan, ranges, eff_cfg, eff_overrides)
+    candidates = _beat_boundaries(plan, ranges, eff_cfg, eff_overrides, words=words)
     max_add_s = float(eff_cfg["max_add_s"])
     boundaries_report: list[dict] = []
     accepted: list[dict] = []
@@ -381,6 +451,7 @@ def extend_pauses(
     for cand in candidates:
         p_idx = cand["prev_last_idx"]
         n_idx = cand["next_first_idx"]
+        is_sentence = bool(cand.get("is_sentence"))
         entry = {
             "prev_beat": cand["prev_beat"],
             "next_beat": cand["next_beat"],
@@ -392,12 +463,35 @@ def extend_pauses(
             skipped += 1
             boundaries_report.append(entry)
             continue
-        if match_kinds[p_idx] == "interpolated" or match_kinds[n_idx] == "interpolated":
+        p_interp = match_kinds[p_idx] == "interpolated"
+        n_interp = match_kinds[n_idx] == "interpolated"
+        if is_sentence:
+            if p_interp or n_interp:
+                entry["status"] = "skipped_interpolated"
+                skipped += 1
+                boundaries_report.append(entry)
+                continue
+            valley_cfg = eff_cfg
+            anchor_side = None
+        elif p_interp and n_interp:
             entry["status"] = "skipped_interpolated"
             skipped += 1
             boundaries_report.append(entry)
             continue
-        valley, reason = _find_clean_valley(voice, sr, words[p_idx], words[n_idx], eff_cfg)
+        elif p_interp or n_interp:
+            valley_cfg = {
+                **eff_cfg,
+                "min_valley_ms": max(_ONE_SIDED_MIN_VALLEY_MS, int(eff_cfg["min_valley_ms"])),
+                "core_db": min(_ONE_SIDED_MAX_CORE_DB, float(eff_cfg["core_db"])),
+            }
+            anchor_side = "next" if p_interp else "prev"
+            entry["one_sided_interpolated"] = True
+        else:
+            valley_cfg = eff_cfg
+            anchor_side = None
+        valley, reason = _find_clean_valley(
+            voice, sr, words[p_idx], words[n_idx], valley_cfg, anchor_side=anchor_side,
+        )
         if valley is None:
             entry["status"] = reason or "skipped_no_valley"
             skipped += 1

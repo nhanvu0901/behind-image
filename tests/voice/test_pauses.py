@@ -156,11 +156,14 @@ def test_multibeat_tiers_and_overrides_extend_accurately(tmp_path):
         aligner_quality="aligned", cfg=cfg["pause_extension"], overrides=overrides,
     )
     assert pr.report["extended"] == 4
-    assert pr.report["skipped"] == 0
-    b_rep = pr.report["boundaries"]
-    assert [b["tier"] for b in b_rep] == ["beat", "question", "strong", "override"]
-    assert [b["target_s"] for b in b_rep] == [0.85, 1.0, 1.1, 1.4]
-    assert all(b["status"] == "extended" for b in b_rep)
+    beat_rep = [b for b in pr.report["boundaries"] if b["tier"] != "sentence"]
+    sent_rep = [b for b in pr.report["boundaries"] if b["tier"] == "sentence"]
+    # "them. -> Why" inside b0002 has only a 50 ms synthetic gap, so it is safely skipped.
+    assert len(sent_rep) == 1 and sent_rep[0]["status"] == "skipped_no_valley"
+    assert pr.report["skipped"] == 1
+    assert [b["tier"] for b in beat_rep] == ["beat", "question", "strong", "override"]
+    assert [b["target_s"] for b in beat_rep] == [0.85, 1.0, 1.1, 1.4]
+    assert all(b["status"] == "extended" for b in beat_rep)
 
     # Total audio length increased by exact sum of added samples.
     total_added = sum(c["add_samples"] for c in pr.cuts)
@@ -236,18 +239,122 @@ def test_noisy_hf_or_interpolated_boundary_is_safely_skipped(tmp_path):
     assert pr_hf.report["boundaries"][0]["status"] == "skipped_no_valley"
     assert len(pr_hf.voice) == len(voice)
 
-    # 2. Interpolated boundary word -> skipped!
+    # 2. BOTH boundary words interpolated -> skipped!
     _pdir, cfg, plan, voice, spans, sample_spans, words, ranges, kinds = _make_multibeat_voice_and_words(
-        tmp_path / "interp", beats, gap_s=0.45, interpolate_boundary=True,
+        tmp_path / "interp_both", beats, gap_s=0.45, interpolate_boundary=True,
     )
-    pr_interp = pauses.extend_pauses(
+    w0_len = len(beats[0][1].split())
+    kinds[w0_len] = "interpolated"
+    pr_both = pauses.extend_pauses(
         voice, SR, plan, spans, sample_spans, words, ranges, kinds,
         aligner_quality="aligned", cfg=cfg["pause_extension"],
     )
-    assert pr_interp.report["extended"] == 0
-    assert pr_interp.report["skipped"] == 1
-    assert pr_interp.report["boundaries"][0]["status"] == "skipped_interpolated"
-    assert len(pr_interp.voice) == len(voice)
+    assert pr_both.report["extended"] == 0
+    assert pr_both.report["skipped"] == 1
+    assert pr_both.report["boundaries"][0]["status"] == "skipped_interpolated"
+    assert len(pr_both.voice) == len(voice)
+
+    # 3. ONE side interpolated with very clean valley (-74 dB, 450 ms >= 150 ms) -> extended safely!
+    _pdir, cfg, plan, voice, spans, sample_spans, words, ranges, kinds = _make_multibeat_voice_and_words(
+        tmp_path / "interp_one_clean", beats, gap_s=0.45, interpolate_boundary=True,
+    )
+    pr_one_clean = pauses.extend_pauses(
+        voice, SR, plan, spans, sample_spans, words, ranges, kinds,
+        aligner_quality="aligned", cfg=cfg["pause_extension"],
+    )
+    assert pr_one_clean.report["extended"] == 1
+    assert pr_one_clean.report["boundaries"][0]["status"] == "extended"
+    assert pr_one_clean.report["boundaries"][0]["one_sided_interpolated"] is True
+    gap_after = pr_one_clean.words[w0_len]["s"] - pr_one_clean.words[w0_len - 1]["e"]
+    assert gap_after == pytest.approx(0.85, abs=0.025)
+
+    # 4. ONE side interpolated with narrow valley (135 ms: passes normal 120 ms, fails strict 150 ms) -> skipped!
+    _pdir, cfg, plan, voice, spans, sample_spans, words, ranges, kinds = _make_multibeat_voice_and_words(
+        tmp_path / "interp_one_narrow", beats, gap_s=0.135, interpolate_boundary=True,
+    )
+    pr_one_narrow = pauses.extend_pauses(
+        voice, SR, plan, spans, sample_spans, words, ranges, kinds,
+        aligner_quality="aligned", cfg=cfg["pause_extension"],
+    )
+    assert pr_one_narrow.report["extended"] == 0
+    assert pr_one_narrow.report["skipped"] == 1
+    assert pr_one_narrow.report["boundaries"][0]["status"] == "skipped_no_valley"
+    assert len(pr_one_narrow.voice) == len(voice)
+
+    # 5. ONE side interpolated with loud core (-53 dB: passes normal -52 dB, fails strict -55 dB) -> skipped!
+    _pdir, cfg, plan, voice, spans, sample_spans, words, ranges, kinds = _make_multibeat_voice_and_words(
+        tmp_path / "interp_one_loud", beats, gap_s=0.45, interpolate_boundary=True,
+    )
+    # Inject low-level ~ -53 dB hum into the gap.
+    g_start = int(round(words[w0_len - 1]["e"] * SR))
+    g_end = int(round(words[w0_len]["s"] * SR))
+    t_g = np.arange(g_end - g_start, dtype=np.float32) / SR
+    voice[g_start:g_end] = (0.00316 * np.sin(2.0 * np.pi * 220.0 * t_g)).astype(np.float32)  # RMS ~ -53 dB
+    pr_one_loud = pauses.extend_pauses(
+        voice, SR, plan, spans, sample_spans, words, ranges, kinds,
+        aligner_quality="aligned", cfg=cfg["pause_extension"],
+    )
+    assert pr_one_loud.report["extended"] == 0
+    assert pr_one_loud.report["skipped"] == 1
+    assert pr_one_loud.report["boundaries"][0]["status"] == "skipped_core_loud"
+    assert len(pr_one_loud.voice) == len(voice)
+
+
+def test_sentence_min_s_extends_clean_sentence_and_skips_abbreviations(tmp_path):
+    pdir = write_project(
+        tmp_path,
+        "sent_proj",
+        texts={"c1": [("b0001", "Dr. Smith visited St. Paul. Nobody noticed the seal.")]},
+    )
+    cfg = load_voice_config(override={"provider": "azure_omni_vc"})
+    assert cfg["pause_extension"]["sentence_min_s"] == 0.55
+    plan = make_plan(pdir, cfg=cfg, provider="azure_omni_vc", worker={"reference": "ref.wav"})
+    c0 = plan.chunks[0]
+    toks = c0.spoken.split()
+
+    pieces = [_silence(0.35, amp=0.0)]
+    pos_s = 0.35
+    words: list[dict] = []
+    kinds: list[str] = []
+    # Put 0.30s quiet valley after "Dr.", "St.", and "Paul." so only "Paul. -> Nobody" should extend.
+    for ti, tok in enumerate(toks):
+        wd = 0.22
+        pieces.append(_tone(wd, freq=220.0 + 20.0 * ti, amp=0.25))
+        words.append({"w": tok, "s": round(pos_s, 4), "e": round(pos_s + wd, 4)})
+        kinds.append("exact")
+        pos_s += wd
+        if ti < len(toks) - 1:
+            g = 0.30 if tok in ("Dr.", "St.", "Paul.") else 0.05
+            pieces.append(_silence(g, amp=0.0002))
+            pos_s += g
+    pieces.append(_silence(0.5, amp=0.0))
+    voice = np.concatenate(pieces).astype(np.float32)
+    spans = [{"index": 0, "id": c0.id, "start": 0.35, "end": round(words[-1]["e"], 4)}]
+    sample_spans = [(int(round(0.35 * SR)), int(round(words[-1]["e"] * SR)))]
+    ranges = [(0, len(words))]
+
+    pr = pauses.extend_pauses(
+        voice, SR, plan, spans, sample_spans, words, ranges, kinds,
+        aligner_quality="aligned", cfg=cfg["pause_extension"],
+    )
+    assert len(pr.report["boundaries"]) == 1
+    b = pr.report["boundaries"][0]
+    assert b["tier"] == "sentence"
+    assert b["target_s"] == 0.55
+    assert b["status"] == "extended"
+    assert pr.report["extended"] == 1
+    paul_idx = toks.index("Paul.")
+    assert (pr.words[paul_idx + 1]["s"] - pr.words[paul_idx]["e"]) == pytest.approx(0.55, abs=0.025)
+
+    # If one side of a sentence boundary is interpolated, it must still be skipped.
+    kinds_interp = list(kinds)
+    kinds_interp[paul_idx] = "interpolated"
+    pr_skip = pauses.extend_pauses(
+        voice, SR, plan, spans, sample_spans, words, ranges, kinds_interp,
+        aligner_quality="aligned", cfg=cfg["pause_extension"],
+    )
+    assert pr_skip.report["extended"] == 0
+    assert pr_skip.report["boundaries"][0]["status"] == "skipped_interpolated"
 
 
 def test_chapter_card_and_title_gaps_are_never_touched(tmp_path):
