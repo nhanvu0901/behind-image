@@ -340,3 +340,35 @@ def test_outro_is_timed_with_eight_seconds_of_silence(project, mgr, cfg):
     timing = json.loads(files.timing_path(project).read_text(encoding="utf-8"))
     assert [c["role"] for c in timing["chapters"][-2:]] == ["closing", "outro"]
     assert timing["duration"] - timing["words"][-1]["e"] == pytest.approx(8, abs=.1)
+
+
+def test_assemble_reruns_when_cached_chunk_wav_is_newer_than_mix(project, mgr, cfg):
+    import os
+    from bti.voice import align as align_mod
+    from bti.voice.plan import make_plan
+
+    rec = go(project, mgr, cfg)
+    assert rec["state"] == "done", rec.get("error")
+
+    plan = make_plan(project, cfg=cfg, provider="fake")
+    first_chunk = files.chunk_path(project, plan.chunks[0].id)
+    mix = files.mix_path(project)
+    assert first_chunk.is_file() and mix.is_file()
+
+    # Before touching chunk mtime, assemble is current (done).
+    parts_before = voice_run.make_parts(
+        project, project.name, plan, provider=fakemod.FakeProvider(),
+        aligner=align_mod.EvenAligner(), force_ids=None, since=0.0, cfg=cfg,
+    )
+    asm_before = next(p for p in parts_before if p.key == "assemble")
+    assert asm_before.is_done(None) is True
+
+    # Simulate forced re-synthesis overwriting a cached chunk WAV with a newer mtime.
+    newer = mix.stat().st_mtime + 10.0
+    os.utime(first_chunk, (newer, newer))
+    parts_after = voice_run.make_parts(
+        project, project.name, plan, provider=fakemod.FakeProvider(),
+        aligner=align_mod.EvenAligner(), force_ids=None, since=0.0, cfg=cfg,
+    )
+    asm_after = next(p for p in parts_after if p.key == "assemble")
+    assert asm_after.is_done(None) is False

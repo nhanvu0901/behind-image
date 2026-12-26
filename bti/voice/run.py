@@ -235,9 +235,17 @@ def make_parts(pdir: Path, pid: str, plan: Plan, *, provider, aligner, force_ids
         cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)
         m = files.read_manifest(pdir) or {}
         a = m.get("assembled")
-        if a and a.get("sig") == cur.assemble_sig and files.mix_path(pdir).is_file() and files.dry_path(pdir).is_file():
-            return a
-        return None
+        mix = files.mix_path(pdir)
+        if not (a and a.get("sig") == cur.assemble_sig and mix.is_file() and files.dry_path(pdir).is_file()):
+            return None
+        mix_mtime = mix.stat().st_mtime
+        newest_chunk = max(
+            (files.chunk_path(pdir, c.id).stat().st_mtime for c in cur.chunks if files.chunk_path(pdir, c.id).is_file()),
+            default=0.0,
+        )
+        if mix_mtime < newest_chunk:
+            return None
+        return a
 
     def assemble_run(ctx):
         cur = make_plan(pdir, cfg=cfg, provider=plan.provider, worker=worker)

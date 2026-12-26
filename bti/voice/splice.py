@@ -267,8 +267,8 @@ def splice_chunk_wav(
                 continue
             span_last_start, span_end = times[w1 - 1]
             next_start, next_end = times[w1]
-            t_lo = max(cut_l / float(sr) + 0.08, span_end - 0.045, span_last_start + 0.65 * (span_end - span_last_start))
-            t_hi = min(en_dur, next_start + min(0.045, 0.25 * max(0.0, next_end - next_start)))
+            t_lo = max(cut_l / float(sr) + 0.08, span_end - 0.010)
+            t_hi = min(en_dur, max(span_end, next_start) + min(0.065, 0.35 * max(0.0, next_end - next_start)))
             if last_cut_l is not None:
                 t_hi = min(t_hi, last_cut_l / float(sr))
             if t_hi <= t_lo:

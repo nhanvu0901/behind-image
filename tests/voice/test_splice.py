@@ -420,3 +420,48 @@ def test_splice_hyphenated_unmatched_prev_word_still_splices_when_span_matches(t
     assert abs(_dominant_freq(out[int(0.62 * sr) : int(0.92 * sr)], sr) - 880.0) < 20.0
     assert abs(_dominant_freq(out[int(0.10 * sr) : int(0.35 * sr)], sr) - 220.0) < 20.0
     assert abs(_dominant_freq(out[-int(0.25 * sr) : -int(0.05 * sr)], sr) - 330.0) < 20.0
+
+
+def test_splice_tight_right_window_skips_internal_sibilant_dip(tmp_path):
+    """An internal dip at span_end - 0.035 (before trailing '-z') must NOT be picked over span_end + 0.015."""
+    sr = 24000
+    # "in" (220Hz, 0.00-0.20), gap (0.20-0.24),
+    # "Bruges": 0.24-0.63 (440Hz), internal dip 0.63-0.655 (silence, span_end-0.06..span_end-0.035),
+    #           trailing "-z" 0.655-0.69 (660Hz, ends at span_end=0.69),
+    # true gap 0.69-0.72 (center ~0.705 = span_end+0.015),
+    # "and" (330Hz, 0.72-0.98)
+    en = np.concatenate([
+        _tone(0.20, 220, 0.25, sr),
+        _sil(0.04, sr),
+        _tone(0.39, 440, 0.25, sr),
+        _sil(0.025, sr),
+        _tone(0.035, 660, 0.25, sr),
+        _sil(0.03, sr),
+        _tone(0.26, 330, 0.25, sr),
+    ])
+    en_wav = tmp_path / "bruges_sibilant.wav"
+    _write_pcm(en_wav, en, sr)
+
+    sp_wav = tmp_path / "bruges_fr.wav"
+    _write_pcm(sp_wav, _tone(0.45, 880, 0.25, sr), sr)
+
+    spoken_words = ["in", "Bruges", "and"]
+    heard = [
+        {"w": "in", "s": 0.00, "e": 0.20},
+        {"w": "Bruges", "s": 0.24, "e": 0.69},
+        {"w": "and", "s": 0.72, "e": 0.98},
+    ]
+    ok, _ = splice.splice_chunk_wav(
+        en_wav, [sp_wav], spoken_words, heard,
+        [{"text": "Bruges", "lang": "fr", "word_start": 1, "word_end": 2}],
+    )
+    assert ok is True
+    out, _ = _read_pcm(en_wav)
+    # The trailing English "-z" (660Hz) must be completely removed (not stuck before "and").
+    window_before_and = out[int(0.65 * sr) : int(0.80 * sr)]
+    spec = np.abs(np.fft.rfft(window_before_and))
+    freqs = np.fft.rfftfreq(len(window_before_and), d=1.0 / sr)
+    z_band = spec[(freqs >= 620) & (freqs <= 700)].max()
+    and_band = spec[(freqs >= 300) & (freqs <= 360)].max()
+    assert z_band < and_band * 0.15
+    assert abs(_dominant_freq(out[-int(0.20 * sr) : -int(0.04 * sr)], sr) - 330.0) < 20.0
