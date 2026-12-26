@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse
@@ -16,7 +17,7 @@ from bti.library import projects as libprojects
 from bti.output import fsutil as output_fsutil
 from bti.output.paths import INDEX_JSON
 
-from .common import ApiError, read_json, segment_ok, storyboard_approval, string_list, valid_pid
+from .common import ApiError, read_json, safe_join, segment_ok, storyboard_approval, string_list, valid_pid
 
 STAGE_RANK = {s: i for i, s in enumerate(libprojects.STAGES)}
 
@@ -167,6 +168,41 @@ def make_router(projects_root: Path) -> APIRouter:
                 out[resolved] = r_
         return out
 
+    def _project_main_image(projects: list[dict]) -> tuple[str | None, str | None]:
+        """Return (thumb_url, full_thumb_url) from the latest linked project with a valid picks.json main_asset file."""
+        for proj in projects:
+            pid = proj.get("id")
+            if not (isinstance(pid, str) and valid_pid(pid)):
+                continue
+            proj_dir = projects_root / pid
+            picks_path = proj_dir / "picks.json"
+            if not picks_path.is_file():
+                continue
+            try:
+                picks = read_json(picks_path)
+            except Exception:       # noqa: BLE001
+                continue
+            if not isinstance(picks, dict):
+                continue
+            ma = picks.get("main_asset")
+            assets = picks.get("assets")
+            if not (isinstance(ma, str) and ma and isinstance(assets, dict)):
+                continue
+            asset = assets.get(ma)
+            rel = asset.get("file") if isinstance(asset, dict) else None
+            if not (isinstance(rel, str) and rel):
+                continue
+            try:
+                target = safe_join(proj_dir, rel)
+            except ApiError:
+                continue
+            if not target.is_file():
+                continue
+            url_rel = quote(rel, safe="/")
+            base = f"/api/projects/{pid}/files/{url_rel}"
+            return f"{base}?w=900", base
+        return None, None
+
     @r.get("/queue")
     def queue(request: Request):
         queue_path = libcfg.LIB_DIR / "painting_queue.json"
@@ -225,14 +261,13 @@ def make_router(projects_root: Path) -> APIRouter:
 
             art_entry = arts.get(match_key) if match_key else None
             in_library = art_entry is not None
-            ids = (art_entry.get("works") if isinstance(art_entry, dict) else None) or []
             rid = art_entry.get("research") if isinstance(art_entry, dict) and isinstance(art_entry.get("research"), str) else None
-            if ids:
-                thumb_url = _thumb_for(ids[0])
-            elif rid:
+            # Never fall back to a scanned book page (/api/library/works/.../page/...).
+            # Resolve strictly from a project's main painting file or a web-research painting picture.
+            thumb_url, full_thumb_url = _project_main_image(projects)
+            if not thumb_url and rid:
                 thumb_url = f"/api/library/research/{rid}/picture?w=480"
-            else:
-                thumb_url = None
+                full_thumb_url = f"/api/library/research/{rid}/picture?w=960"
 
             item["raw_status"] = raw_item.get("status")
             item["effective_status"] = eff
@@ -241,7 +276,9 @@ def make_router(projects_root: Path) -> APIRouter:
             item["output"] = output
             item["in_library"] = in_library
             item["thumb_url"] = thumb_url
+            item["full_thumb_url"] = full_thumb_url
             item["commons_file"] = str(raw_item.get("file") or "")
+            item["image_url"] = str(raw_item.get("image_url") or "")
             enriched.append(item)
 
             counts["total"] += 1

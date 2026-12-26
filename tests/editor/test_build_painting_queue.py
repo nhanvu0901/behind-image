@@ -1,5 +1,6 @@
 import json
 import sys
+import urllib.parse
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -27,6 +28,7 @@ const D = [
     "hook": "Opening hook",
     "note": "Internal note",
     "file": "Sample_File.jpg",
+    "image_url": "https://example.org/sample.jpg",
     "extra_ignored": "drop me",
   },
   /* block comment */
@@ -46,6 +48,7 @@ const D = [
     assert len(items) == 2
     assert items[0]["yt"] == "https://example.com//watch?v=1"
     assert items[0]["queue"] == 1
+    assert items[0]["image_url"] == "https://example.org/sample.jpg"
     assert "extra_ignored" not in items[0]
     assert items[1]["key"] == "klimt-kiss-old"
 
@@ -142,6 +145,48 @@ const D = [
     assert "body" not in muse
 
 
+def test_build_queue_preserves_existing_file_and_image_url(tmp_path):
+    html = """<script>
+const D = [
+  { "title": "The Battle of Issus", "artist": "Albrecht Altdorfer", "key": "altdorfer-the-battle-of-issus", "group": "queue", "queue": 7, "file": "" },
+  { "title": "The Kiss", "artist": "Gustav Klimt", "key": "klimt-the-kiss", "group": "active", "status": "active" },
+];
+</script>"""
+    n20 = tmp_path / "next20.html"
+    n20.write_text(html, encoding="utf-8")
+    ap = tmp_path / "artworks.json"
+    ap.write_text(json.dumps({}), encoding="utf-8")
+
+    out = tmp_path / "painting_queue.json"
+    out.write_text(
+        json.dumps(
+            {
+                "schema": "bti.painting_queue/1",
+                "items": [
+                    {
+                        "key": "altdorfer-the-battle-of-issus",
+                        "file": "Albrecht_Altdorfer_-_Battle_of_Alexander_at_Issus.jpg",
+                        "image_source": "wikidata",
+                    },
+                    {
+                        "key": "klimt-the-kiss",
+                        "image_url": "https://upload.wikimedia.org/kiss-verified.jpg",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rc = bpq.main(["--next20", str(n20), "--artworks", str(ap), "--output", str(out)])
+    assert rc == 0
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    by_key = {it["key"]: it for it in doc["items"]}
+    assert by_key["altdorfer-the-battle-of-issus"]["file"] == "Albrecht_Altdorfer_-_Battle_of_Alexander_at_Issus.jpg"
+    assert by_key["altdorfer-the-battle-of-issus"]["image_source"] == "wikidata"
+    assert by_key["klimt-the-kiss"]["image_url"] == "https://upload.wikimedia.org/kiss-verified.jpg"
+
+
 def test_build_queue_missing_inputs_graceful(tmp_path):
     doc = bpq.build_queue(
         next20_path=tmp_path / "missing.html",
@@ -149,3 +194,139 @@ def test_build_queue_missing_inputs_graceful(tmp_path):
     )
     assert doc["schema"] == "bti.painting_queue/1"
     assert doc["items"] == []
+
+
+def test_resolve_images_prefers_wikidata_painting_over_human_and_book():
+    def fake_fetch(url: str) -> dict:
+        parsed = urllib.parse.urlparse(url)
+        qs = urllib.parse.parse_qs(parsed.query)
+        action = (qs.get("action") or [""])[0]
+        if "wikidata.org" in parsed.netloc and action == "wbsearchentities":
+            return {"search": [{"id": "Q1"}, {"id": "Q2"}, {"id": "Q3"}]}
+        if "wikidata.org" in parsed.netloc and action == "wbgetentities":
+            return {
+                "entities": {
+                    # Human (Q5) must be rejected even though it appears first.
+                    "Q1": {
+                        "labels": {"en": {"value": "Pieter Bruegel the Elder"}},
+                        "descriptions": {"en": {"value": "Flemish painter"}},
+                        "claims": {
+                            "P31": [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}}],
+                            "P18": [{"mainsnak": {"datavalue": {"value": "Bruegel_portrait.jpg"}}}],
+                        },
+                    },
+                    # Book (Q571) must be rejected.
+                    "Q2": {
+                        "labels": {"en": {"value": "The Tower of Babel book"}},
+                        "descriptions": {"en": {"value": "Book about Bruegel"}},
+                        "claims": {
+                            "P31": [{"mainsnak": {"datavalue": {"value": {"id": "Q571"}}}}],
+                            "P18": [{"mainsnak": {"datavalue": {"value": "Book_cover.jpg"}}}],
+                        },
+                    },
+                    # Actual painting (Q3305213) must win.
+                    "Q3": {
+                        "labels": {"en": {"value": "The Tower of Babel"}},
+                        "descriptions": {"en": {"value": "painting by Pieter Bruegel the Elder"}},
+                        "claims": {
+                            "P31": [{"mainsnak": {"datavalue": {"value": {"id": "Q3305213"}}}}],
+                            "P18": [
+                                {"mainsnak": {"datavalue": {"value": "Tower_of_Babel_detail.jpg"}}},
+                                {"mainsnak": {"datavalue": {"value": "Pieter_Bruegel_the_Elder_-_The_Tower_of_Babel_(Vienna)_-_Google_Art_Project.jpg"}}},
+                            ],
+                        },
+                    },
+                }
+            }
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    items = [
+        {"key": "bruegel-the-tower-of-babel", "title": "The Tower of Babel", "artist": "Pieter Bruegel the Elder"},
+        {"key": "already-has-file", "title": "Hunters", "artist": "Bruegel", "file": "Hunters.jpg"},
+    ]
+    stats = bpq.resolve_missing_images(items, force=False, fetcher=fake_fetch)
+    assert stats["wikidata"] == 1
+    assert stats["skipped"] == 1
+    assert stats["unresolved"] == []
+    assert items[0]["file"] == "Pieter_Bruegel_the_Elder_-_The_Tower_of_Babel_(Vienna)_-_Google_Art_Project.jpg"
+    assert items[0]["image_source"] == "wikidata"
+    assert items[1]["file"] == "Hunters.jpg"
+
+
+def test_resolve_images_commons_fallback_rejects_bad_candidates():
+    def fake_fetch(url: str) -> dict:
+        parsed = urllib.parse.urlparse(url)
+        qs = urllib.parse.parse_qs(parsed.query)
+        action = (qs.get("action") or [""])[0]
+        if "wikidata.org" in parsed.netloc:
+            return {"search": [], "entities": {}}
+        if "en.wikipedia.org" in parsed.netloc:
+            return {"query": {"search": [], "pages": {}}}
+        if "commons.wikimedia.org" in parsed.netloc and action == "query":
+            return {
+                "query": {
+                    "pages": {
+                        "1": {
+                            "title": "File:The Night Watch detail.jpg",
+                            "imageinfo": [{"mime": "image/jpeg", "width": 2000, "height": 1500, "url": "https://x/detail.jpg"}],
+                        },
+                        "2": {
+                            "title": "File:The Night Watch crop.jpg",
+                            "imageinfo": [{"mime": "image/jpeg", "width": 2000, "height": 1500, "url": "https://x/crop.jpg"}],
+                        },
+                        "3": {
+                            "title": "File:The Night Watch book page.jpg",
+                            "imageinfo": [{"mime": "image/jpeg", "width": 2000, "height": 1500, "url": "https://x/page.jpg"}],
+                        },
+                        "4": {
+                            "title": "File:The Night Watch - Rembrandt.jpg",
+                            "imageinfo": [{"mime": "image/jpeg", "width": 300, "height": 200, "url": "https://x/tiny.jpg"}],
+                        },
+                        "5": {
+                            "title": "File:Portrait of Rembrandt.jpg",
+                            "imageinfo": [{"mime": "image/jpeg", "width": 1600, "height": 2000, "url": "https://x/portrait.jpg"}],
+                        },
+                        "6": {
+                            "title": "File:The Night Watch - HD.jpg",
+                            "imageinfo": [{"mime": "image/jpeg", "width": 2400, "height": 2000, "url": "https://x/full.jpg"}],
+                        },
+                    }
+                }
+            }
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    items = [{"key": "rembrandt-night-watch", "title": "The Night Watch", "artist": "Rembrandt"}]
+    stats = bpq.resolve_missing_images(items, force=True, fetcher=fake_fetch)
+    assert stats["commons"] == 1
+    assert stats["unresolved"] == []
+    assert items[0]["file"] == "The Night Watch - HD.jpg"
+    assert items[0]["image_source"] == "commons"
+
+
+def test_resolve_images_main_cli_flag_with_monkeypatch(tmp_path, monkeypatch):
+    html = """<script>
+const D = [
+  { "title": "The Kiss", "artist": "Gustav Klimt", "key": "klimt-the-kiss", "group": "active" },
+];
+</script>"""
+    n20 = tmp_path / "next20.html"
+    n20.write_text(html, encoding="utf-8")
+    ap = tmp_path / "artworks.json"
+    ap.write_text(json.dumps({}), encoding="utf-8")
+    out = tmp_path / "painting_queue.json"
+    # Pre-seed an existing entry to verify --force-resolve overrides it.
+    out.write_text(
+        json.dumps({"items": [{"key": "klimt-the-kiss", "file": "Old_Bad.jpg"}]}),
+        encoding="utf-8",
+    )
+
+    def fake_resolve(title, artist=None, *, fetcher=None):
+        return "Gustav_Klimt_-_The_Kiss_-_Google_Art_Project.jpg", "wikipedia"
+
+    monkeypatch.setattr(bpq, "resolve_painting_image", fake_resolve)
+    rc = bpq.main(["--next20", str(n20), "--artworks", str(ap), "--output", str(out), "--force-resolve"])
+    assert rc == 0
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    item = doc["items"][0]
+    assert item["file"] == "Gustav_Klimt_-_The_Kiss_-_Google_Art_Project.jpg"
+    assert item["image_source"] == "wikipedia"
