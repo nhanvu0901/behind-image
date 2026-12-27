@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from bti.ops.errors import ERRORS as OPS_ERRORS        # the operations' table: the one source of the codes they share with the rest of the API
-from bti.script.limits import ANSWER_MAX_WORDS, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS, ENDING_MAX_WORDS, ENDING_MIN_WORDS, MAX_SENTENCE_WORDS
+from bti.script.limits import ANSWER_MAX_WORDS, BRIDGE_MAX_WORDS, BRIDGE_MIN_WORDS, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS, ENDING_MAX_WORDS, ENDING_MIN_WORDS, MAX_SENTENCE_WORDS
 
 RETRY = ("no", "after_fix", "later")
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -701,11 +701,10 @@ def main(argv: list[str] | None = None) -> int:
 
 # Bridge and outro checks.
 HINTS.update({
-    "cold_open_no_closing_question": _t("after_fix", "Put an open question immediately before the bridge."),
-    "cold_open_bridge_missing": _t("after_fix", "Add one short bridge after the cold-open question."),
-    "cold_open_bridge_length": _t("after_fix", "Keep the bridge between 6 and 14 words."),
-    "bridge_generic": _t("after_fix", "Name a detail of this painting in the bridge."),
-    "bridge_repeats": _t("after_fix", "Give the bridge a fresh opening and wording."),
+    "cold_open_no_closing_question": _t("after_fix", "End the cold open with the video's core question followed by one short closing invitation."),
+    "cold_open_bridge_missing": _t("after_fix", "Add one short closing invitation after the cold-open question."),
+    "cold_open_bridge_length": _t("after_fix", f"Keep the closing invitation between {BRIDGE_MIN_WORDS} and {BRIDGE_MAX_WORDS} words."),
+    "bridge_repeats": _t("after_fix", "Give the closing invitation fresh wording that does not repeat an earlier video's exact line."),
     "bridge_view_changes": _t("after_fix", "Hold the question's view through the bridge with no new marks or text."),
     "outro_missing": _t("after_fix", "Add an outro with one ask after the closing chapter."),
     "outro_order": _t("after_fix", "End with one closing chapter followed by one outro."),

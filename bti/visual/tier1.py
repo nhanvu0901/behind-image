@@ -371,10 +371,74 @@ def check_clip_duration(ctx: CheckContext) -> list[dict]:
     return findings
 
 
+def _is_program_card_or_title(shot: dict) -> bool:
+    sid = str(shot.get("id") or "")
+    return sid.endswith("_card") or sid.endswith("_title")
+
+
+def _pose_tuple(key) -> tuple[float, float, float] | None:
+    if not isinstance(key, dict):
+        return None
+    vals = []
+    for axis in ("cx", "cy", "zoom"):
+        v = key.get(axis)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+            return None
+        vals.append(float(v))
+    return vals[0], vals[1], vals[2]
+
+
+def check_painting_cut_jump(ctx: CheckContext) -> list[dict]:
+    main = (ctx.picks or {}).get("main_asset") or (ctx.visual or {}).get("main_asset")
+    if not main:
+        return []
+    from bti.compose.detail import PAINTING_CAMERAS
+
+    findings: list[dict] = []
+    for previous, shot in zip(ctx.raw_shots, ctx.raw_shots[1:]):
+        if _is_program_card_or_title(previous) or _is_program_card_or_title(shot):
+            continue
+        if previous.get("technique") not in PAINTING_CAMERAS or shot.get("technique") not in PAINTING_CAMERAS:
+            continue
+        prev_img = (previous.get("slots") or {}).get("image") if isinstance(previous.get("slots"), dict) else None
+        cur_img = (shot.get("slots") or {}).get("image") if isinstance(shot.get("slots"), dict) else None
+        if not isinstance(prev_img, dict) or not isinstance(cur_img, dict):
+            continue
+        if prev_img.get("asset") != main or cur_img.get("asset") != main:
+            continue
+        if shot.get("transition_in"):
+            continue
+        prev_cam = (previous.get("params") or {}).get("camera") if isinstance(previous.get("params"), dict) else None
+        cur_cam = (shot.get("params") or {}).get("camera") if isinstance(shot.get("params"), dict) else None
+        if not isinstance(prev_cam, list) or not isinstance(cur_cam, list) or not prev_cam or not cur_cam:
+            continue
+        prev_end = _pose_tuple(prev_cam[-1])
+        cur_start = _pose_tuple(cur_cam[0])
+        if prev_end is None or cur_start is None:
+            continue
+        dcx = abs(prev_end[0] - cur_start[0])
+        dcy = abs(prev_end[1] - cur_start[1])
+        dzoom = abs(prev_end[2] - cur_start[2])
+        if dcx > 1.0 or dcy > 1.0 or dzoom > 0.01:
+            prev_id = previous.get("id", "?")
+            shot_id = shot.get("id", "?")
+            findings.append({
+                "shot": shot_id,
+                "code": "camera_restless",
+                "detail": (
+                    f"cắt cứng nhảy khung tranh chính từ {prev_id} sang {shot_id} "
+                    f"không có chuyển cảnh (Δcx={dcx:.1f}px, Δcy={dcy:.1f}px, Δzoom={dzoom:.4f})"
+                ),
+                "tier": 1,
+            })
+    return findings
+
+
 TIER1_STRATEGIES: tuple[Tier1Strategy, ...] = (
     check_map_timing,
     check_key_labels,
     check_camera_restless,
+    check_painting_cut_jump,
     check_main_painting_gap,
     check_clip_duration,
 )

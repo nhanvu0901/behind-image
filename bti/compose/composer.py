@@ -3291,10 +3291,78 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                                           "opening_strip_floor": label_until}, defaults=bundle.param_defaults)
     story_moments = {m["id"] for m in moments if m["w0"] >= first_sentence_end and m["line"] not in cold_line_ids
                      and words[m["w0"]]["s"] >= label_end}
-    def painting_view(shot):
-        return (shot.get("technique") in (*detail.PAINTING_CAMERAS, detail.MAGNIFIER)
+    cold_moments = {m["id"] for m in moments if m["line"] in cold_line_ids}
+
+    def is_program_card_or_title(shot):
+        sid = str(shot.get("id") or "")
+        return sid.endswith("_card") or sid.endswith("_title")
+
+    def uses_main_painting(shot, techs):
+        return (shot.get("technique") in techs
                 and (shot.get("slots", {}).get("image") or {}).get("asset") == main
+                and not is_program_card_or_title(shot))
+
+    def eligible_pair(previous, shot, techs=detail.PAINTING_CAMERAS):
+        if not (uses_main_painting(previous, techs) and uses_main_painting(shot, techs)):
+            return False
+        pm, sm = previous.get("moment"), shot.get("moment")
+        if not pm or not sm:
+            return False
+        return (pm in story_moments and sm in story_moments) or (pm in cold_moments and sm in cold_moments)
+
+    def opening_handoff(previous, shot):
+        return (previous.get("id") == zones.OPENING_ID
+                and uses_main_painting(previous, detail.PAINTING_CAMERAS)
+                and uses_main_painting(shot, detail.PAINTING_CAMERAS)
+                and shot.get("moment") in cold_moments)
+
+    def direct_cold_to_story(previous, shot):
+        techs = (*detail.PAINTING_CAMERAS, detail.MAGNIFIER)
+        return (uses_main_painting(previous, techs)
+                and uses_main_painting(shot, techs)
+                and previous.get("moment") in cold_moments
                 and shot.get("moment") in story_moments)
+
+    def _valid_pose(pose):
+        if (len(pose) != 3
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in pose)):
+            return False
+        cx, cy, zoom = (float(v) for v in pose)
+        if zoom <= 0:
+            return False
+        w_m, h_m = main_asset.get("width") or W, main_asset.get("height") or H
+        if zoom > sharp_limit(w_m, h_m) + 1e-4:
+            return False
+        clamped = strict_inside_or_matte(cx, cy, zoom, painting_box)
+        return (abs(clamped[0] - cx) <= 0.1 and abs(clamped[1] - cy) <= 0.1
+                and abs(clamped[2] - zoom) <= 1e-4)
+
+    def _safe_handoff_camera(shot, prev_pose, cur_cam, moment, at, until):
+        if (len(cur_cam) < 2 or until <= at
+                or moment.get("move") not in ("push", "pull", "travel")
+                or moment.get("from") not in ("previous", "whole")
+                or not _valid_pose(prev_pose)):
+            return None
+        candidate = deepcopy(cur_cam)
+        candidate[0]["cx"] = prev_pose[0]
+        candidate[0]["cy"] = prev_pose[1]
+        candidate[0]["zoom"] = prev_pose[2]
+        if turned_back(candidate) and not turned_back(cur_cam):
+            return None
+        if not all(_valid_pose((k["cx"], k["cy"], k["zoom"])) for k in candidate):
+            return None
+        keys = [(tm.resolve(k["at"], at, until), k["cx"], k["cy"], k["zoom"], k.get("ease") or "linear")
+                for k in candidate]
+        image = shot.get("slots", {}).get("image") or {}
+        region = image.get("region")
+        region_names = [region] if region else []
+        heads = required_subject_heads(cast.get(moment.get("about")), main_asset,
+                                       {"region": region} if region else {"whole": True},
+                                       cast=cast.values())
+        if (cuts_in_pose(prev_pose, main_asset, region_names, painting_box, required=heads)
+                or settled_head_cuts(keys, at, until, main_asset, region_names, painting_box, required=heads)):
+            return None
+        return candidate
 
     moment_by_id = {moment["id"]: moment for moment in moments}
     for index, shot in enumerate(doc["shots"]):
@@ -3334,6 +3402,18 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                             break
                 cx, cy, zoom = pose or subject_pose(main_asset, painting_box)
                 shot["params"]["camera"] = [{"cx": cx, "cy": cy, "zoom": zoom, "at": {"rel": 0.0}, "ease": "linear"}]
+        if hold_times and not shot.get("locked") and (camera := shot.get("params", {}).get("camera")):
+            at = tm.resolve(shot["start"])
+            until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
+            hold_at = next((t for t in hold_times if at <= t < until), None)
+            if hold_at is not None:
+                # Finish the move at the invitation, then hold the settled frame.
+                if hold_at == at:
+                    camera[:] = camera[-1:]
+                elif until > at:
+                    for key in camera:
+                        relative = (tm.resolve(key["at"], at, until) - at) / (until - at)
+                        key["at"] = {"rel": round(relative * (hold_at - at) / (until - at), 6)}
         if index and not shot.get("locked") and not shot.get("transition_in"):
             previous = doc["shots"][index - 1]
             prev_cam = (previous.get("params") or {}).get("camera") or []
@@ -3344,22 +3424,27 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         and abs(float(prev_cam[-1]["cx"]) - float(cur_cam[0]["cx"])) <= 0.1
                         and abs(float(prev_cam[-1]["cy"]) - float(cur_cam[0]["cy"])) <= 0.1
                         and abs(float(prev_cam[-1]["zoom"]) - float(cur_cam[0]["zoom"])) <= 1e-4)
-            if shot["technique"] == detail.MAGNIFIER or (painting_view(previous) and painting_view(shot) and not seamless):
-                at = tm.resolve(shot["start"])
-                until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
-                if until - at + 1e-6 >= detail.PAINTING_DISSOLVE_S:
-                    shot["transition_in"] = {"technique": "TR-01", "dur": detail.PAINTING_DISSOLVE_S, "params": {}}
-        if hold_times and not shot.get("locked") and (camera := shot.get("params", {}).get("camera")):
             at = tm.resolve(shot["start"])
             until = tm.resolve(doc["shots"][index + 1]["start"]) if index + 1 < len(doc["shots"]) else timing["duration"]
-            hold_at = next((t for t in hold_times if at <= t < until), None)
-            if hold_at is not None:
-                # Finish the move at the invitation, then hold the settled frame.
-                for key in camera:
-                    relative = (tm.resolve(key["at"], at, until) - at) / (until - at)
-                    key["at"] = {"rel": round(relative * (hold_at - at) / (until - at), 6)}
-                if hold_at == at:
-                    camera[:] = camera[-1:]
+            if (not seamless and prev_cam and cur_cam
+                    and eligible_pair(previous, shot, detail.PAINTING_CAMERAS)
+                    and previous.get("moment") in cold_moments and shot.get("moment") in cold_moments):
+                prev_pose = (float(prev_cam[-1]["cx"]), float(prev_cam[-1]["cy"]), float(prev_cam[-1]["zoom"]))
+                moment_meta = moment_by_id.get(shot.get("moment"), {})
+                candidate = _safe_handoff_camera(shot, prev_pose, cur_cam, moment_meta, at, until)
+                if candidate is not None:
+                    shot["params"]["camera"] = candidate
+                    cur_cam = candidate
+                    seamless = True
+                    notes.append({"moment": shot.get("moment", "cold_open"), "rule": "C8",
+                                  "what": "cold_open camera handoff matched previous end pose"})
+            if (shot["technique"] == detail.MAGNIFIER
+                    or (not seamless and (
+                        eligible_pair(previous, shot, (*detail.PAINTING_CAMERAS, detail.MAGNIFIER))
+                        or opening_handoff(previous, shot)
+                        or direct_cold_to_story(previous, shot)))):
+                if until - at + 1e-6 >= detail.PAINTING_DISSOLVE_S:
+                    shot["transition_in"] = {"technique": "TR-01", "dur": detail.PAINTING_DISSOLVE_S, "params": {}}
         if shot.get("technique") == "MAP-01" and any(has_vietnamese(place.get("name", "")) for place in shot.get("params", {}).get("places", [])):
             # An owner-locked map can predate the visual script. Do not replace
             # a required name with an invalid empty string; use the painting.

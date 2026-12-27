@@ -5,7 +5,7 @@ import re
 import statistics
 
 from .limits import MAX_SENTENCE_WORDS
-from .measures import ear_measures
+from .measures import ear_measures, people_named
 from .store import Narration, Outline
 
 WPS_DEFAULT = 2.41          # words per second, measured for this voice
@@ -107,11 +107,32 @@ def narration_stats(n: Narration, outline: Outline | None = None, wps: float = W
     target = outline.budget_total if outline else 0
     texts = [b.text for c in n.chapters for b in c.beats]
     spoken = "\n".join(texts)
+    from . import cold_open
+    cold = cold_open.find_cold_open(n, outline)
+    opening = cold_open.opening_sentences(cold) if cold is not None else []
+    bridge_at = cold_open.bridge_index([s for _, s in opening])
+    bridge_beat, bridge_text = opening[bridge_at] if bridge_at is not None else (None, "")
+    if bridge_beat is not None and bridge_text:
+        people_parts = []
+        for c in n.chapters:
+            for b in c.beats:
+                if b is bridge_beat:
+                    kept = [s for s in sentences(b.text) if s != bridge_text]
+                    if kept:
+                        people_parts.append(" ".join(kept))
+                else:
+                    people_parts.append(b.text)
+        ear = ear_measures(spoken, (painter,))
+        people = people_named("\n".join(people_parts), (painter,))
+        ear["people"] = people
+        ear["people_named"] = len(people)
+    else:
+        ear = ear_measures(spoken, (painter,))
     softeners, ledger = voice_counts(spoken)
     return {"words": total, "minutes": minutes(total, wps), "wps": wps, "beats": sum(len(c.beats) for c in n.chapters),
             "target_words": target, "target_minutes": minutes(target, wps), "target_ratio": round(total / target, 3) if target else None,
             "chapters": chapters, "softeners_per_1000": round(1000 * softeners / total, 1) if total else 0, "ledger_words": ledger,
-            "sentence_profile": sentence_profile(texts), "ear": ear_measures(spoken, (painter,))}
+            "sentence_profile": sentence_profile(texts), "ear": ear}
 
 # narrcheck: one vocabulary for the counters and the warnings.
 SOFTENERS = frozenset('probably could may might seems seem seemed perhaps maybe possibly possible likely unlikely suggests suggest suggested apparent apparently presumably uncertain uncertainty'.split())
@@ -124,7 +145,24 @@ LEDGER_RE = re.compile(
     re.I,
 )
 WORD_RE = re.compile(r"\b[\w]+(?:['’][\w]+)?\b")
+_MAY_DATE_AFTER = re.compile(r"^(?:\d{1,2}(?:st|nd|rd|th)?\b|\d{4}\b)")
+_MAY_MONTH_BEFORE = re.compile(r"\b(?:in|on|by|until|till|since|from|before|after|of|during|early|late|mid|next|last|this|that)\s*$", re.I)
+
+
+def _is_month_may(text: str, match: re.Match) -> bool:
+    if match.group(0) != "May":
+        return False
+    after = text[match.end():].lstrip()
+    if _MAY_DATE_AFTER.match(after):
+        return True
+    before = text[:match.start()].rstrip()
+    if _MAY_MONTH_BEFORE.search(before):
+        return True
+    if before and before[-1] not in ".!?\"“‘'(\n":
+        return True
+    return False
 
 
 def voice_counts(text: str) -> tuple[int, int]:
-    return sum(w.lower() in SOFTENERS for w in WORD_RE.findall(text)), len(LEDGER_RE.findall(text))
+    soft = sum(1 for m in WORD_RE.finditer(text) if m.group(0).lower() in SOFTENERS and not _is_month_may(text, m))
+    return soft, len(LEDGER_RE.findall(text))

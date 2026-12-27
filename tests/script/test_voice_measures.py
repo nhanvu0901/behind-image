@@ -216,6 +216,36 @@ def test_narrator_i_counts_sentences_outside_quotes_and_at_word_boundaries():
     assert not any(i['code'] == 'i_too_few' for i in voice_issues(n, o))
 
 
+def test_i_too_few_skips_cold_open_and_either_or_answer():
+    from script_helpers import make_outline
+    from bti.script.store import Fact
+
+    o = make_outline()
+    o.thesis = "Is this a wedding portrait, or a memorial?"
+    o.facts.append(Fact("f90", "A view in answer.", ["PAY-09"], "view"))
+    o.chapters[1].facts.append("f90")  # c02 is the answer chapter before closing c03
+    n = make_narration()
+    for c in n.chapters:
+        for b in c.beats:
+            b.text = "Plain fact."
+    # Either-or answer chapter views are excluded, so i_too_few does not fire.
+    assert not any(i["code"] == "i_too_few" for i in voice_issues(n, o))
+    # When views are in a permitted chapter, i_too_few attaches to a valid body chapter, never cold_open.
+    o.thesis = "Why does the mirror matter?"
+    o.facts += [Fact("f91", "View two.", ["PAY-09"], "view"), Fact("f92", "View three.", ["PAY-09"], "view")]
+    o.chapters[1].facts += ["f91", "f92"]
+    warning = next(i for i in voice_issues(n, o) if i["code"] == "i_too_few")
+    assert warning["chapter"] == "c02" and warning["chapter"] != "c01"
+
+
+def test_month_may_and_would_are_not_counted_as_softeners():
+    assert voice_counts("It was painted in May 1533.")[0] == 0
+    assert voice_counts("May 1533 brought a sudden change.")[0] == 0
+    assert voice_counts("That would make this painting a warning.")[0] == 0
+    assert voice_counts("It may be painted in May.")[0] == 1
+    assert voice_counts("May we look closer at the mirror?")[0] == 1
+
+
 def test_ending_length_boundaries_and_year():
     n = make_narration()
     answer, close = n.chapters[-2:]

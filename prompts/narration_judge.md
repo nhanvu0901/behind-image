@@ -6,7 +6,7 @@ HOW TO JUDGE
 
 Read each narration from start to finish as that viewer, before you compare anything. Then weigh them on the points below, in this order. An earlier point outweighs a later one; go on to the next point only where the two are close.
 
-1. The opening. Does the opening feel custom-built for THIS painting rather than stamped from a template? Prefer an opening that hooks the viewer with a concrete contrast, atmosphere, or surprising fact — without artificial suspense announcements ("Two details don't fit") and without a formulaic `"… with me, and …"` invitation bridge. An opening that gives away what the video keeps for later is the worse one.
+1. The opening. Does the opening feel custom-built for THIS painting rather than stamped from a template, leading naturally to the video's core question and one brief, warm, simple closing invitation? Judge originality by the hook — a simple invitation needs no painting-specific words. Penalize a missing question or invitation, artificial suspense ("Two details don't fit"), a staged `"… with me, and …"` tour, or giving away what the video keeps for later.
 
 2. The line. Does every chapter move the video's question one step, and does each chapter begin from where the one before ended? Prefer the narration a listener could retell afterwards in three or four sentences. A chapter that reads as a list of things, or that could be moved elsewhere without loss, counts against its narration.
 

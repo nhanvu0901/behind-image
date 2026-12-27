@@ -12,26 +12,44 @@ def checks(narration, outline=None, **kwargs):
 
 
 @pytest.mark.parametrize(("line", "expected"), [
-    ("", set()),
-    ("Let's take a look.", {"cold_open_bridge_length", "bridge_generic"}),
-    ("Let's find out.", {"cold_open_bridge_length", "bridge_generic", "cold_open_roadmap"}),
+    ("", {"cold_open_bridge_missing"}),
+    ("Look.", {"cold_open_bridge_length"}),
+    ("Let's find out.", set()),
+    ("Welcome to Raking Light.", set()),
     ("Today, let's walk down that hill behind the hunters and look.", set()),
     ("In this video, come and look at the hunters.", {"cold_open_roadmap"}),
 ])
 def test_bridge_checks(line, expected):
     chapter = opening(f"The hunters walk home over a hill. Why are the mountains here? {line}")
-    assert cold_open.inspect(chapter, None)["has_closing_question"]
+    co = cold_open.inspect(chapter, None)
+    assert co["has_closing_question"]
+    assert co["bridge_missing"] is (not line)
     codes = checks(store.Narration(chapters=[chapter]))
-    assert set(codes) & {"cold_open_bridge_missing", "cold_open_bridge_length", "bridge_generic", "cold_open_roadmap"} == expected
+    assert set(codes) & {"cold_open_no_closing_question", "cold_open_bridge_missing", "cold_open_bridge_length", "bridge_generic", "cold_open_roadmap"} == expected
 
 
-def test_bridge_uses_outline_and_named_details():
-    chapter = opening("The sky is dark. What happened here? Come and look at the old gate with me.")
+def test_simple_invitation_and_welcome_never_emit_bridge_generic():
+    chapter = opening("The sky is dark. What happened here? Welcome to Raking Light, let's see why.")
     n = store.Narration(chapters=[chapter])
-    assert "bridge_generic" in checks(n)
-    assert "bridge_generic" not in checks(n, brief={"sources": [], "details": [{"id": "D1", "name": "Ancient gate"}]})
-    outline = store.Outline(chapters=[store.OChapter("c01", "cold_open", show=["D1"], purpose="Show the gate.")])
-    assert "bridge_generic" not in checks(n, outline)
+    found = checks(n)
+    assert "bridge_generic" not in found
+    assert not (set(found) & {"cold_open_no_closing_question", "cold_open_bridge_missing", "cold_open_bridge_length", "cold_open_roadmap"})
+
+
+def test_let_us_find_out_is_blocked_mid_cold_open_and_allowed_as_invitation():
+    mid = opening("The sky is dark. Let's find out later. What happened here? Welcome to Raking Light.")
+    assert "cold_open_roadmap" in checks(store.Narration(chapters=[mid]))
+    end = opening("The sky is dark. What happened here? Let's find out.")
+    assert "cold_open_roadmap" not in checks(store.Narration(chapters=[end]))
+
+
+def test_raking_light_not_counted_in_people_named():
+    from bti.script import measures, stats
+    assert measures.people_named("Welcome to Raking Light. Let's look at the room.") == []
+    n = store.Narration(chapters=[
+        opening("This is a room. Why is it dark? Welcome to Raking Light, asked Jane Smith."),
+    ])
+    assert stats.narration_stats(n)["ear"]["people_named"] == 0
 
 
 @pytest.mark.parametrize(("text", "facts", "code"), [
@@ -123,19 +141,21 @@ def test_history_is_shared_by_prompts_and_repeat_warnings(tmp_path):
     for phase in ("outline", "script"):
         prompt = prompting.build_prompt(phase, project, outline=outline,
                                         ending_card=None)["user"]
-        assert "THE BRIDGES AND OUTROS OF EARLIER VIDEOS (never reuse their words or their openings)" in prompt
+        assert "THE BRIDGES AND OUTROS OF EARLIER VIDEOS (never reuse their exact invitation or outro wording)" in prompt
         assert "earlier-0" not in prompt and "earlier-1" not in prompt
         assert prompt.index("earlier-9") < prompt.index("earlier-2")
         assert "comment" in prompt and "follow those bright shoes 9." in prompt
+    # Validator history includes projects beyond HISTORY_LIMIT (8), e.g. earlier-0.
     n = store.Narration(chapters=[
-        opening("Why do the shoes shine? Across the room, the shoes catch our eye."),
+        opening("Why do the shoes shine? Across the floor we follow those bright shoes 0."),
         store.NChapter("c02", "closing", beats=[store.Beat("b0002", "The room is still.")]),
         store.NChapter("c03", "outro", beats=[store.Beat(
             "b0003", "What draws your eye when you first see these two faces? Tell us below."
         )]),
     ])
     assert {"bridge_repeats", "outro_repeats"} <= checks(n, project_dir=project).keys()
-    n.chapters[0].beats[0].text = "Why do the shoes shine? Start at the shoes and see where they lead."
+    # Two different greetings starting with "Welcome to Raking Light..." do not collide.
+    n.chapters[0].beats[0].text = "Why do the shoes shine? Welcome to Raking Light, let's check the floor."
     n.chapters[-1].beats[0].text = "For more paintings seen at the pace of this quiet walk, you can subscribe."
     assert not {"bridge_repeats", "outro_repeats"} & checks(n, project_dir=project).keys()
 
@@ -158,16 +178,18 @@ def test_outro_structure_checks_both_documents():
     assert "outro_role" in checks(n, outline)
 
 
-def test_repetition_ignores_all_stop_word_runs_and_keeps_the_newest_opening():
-    from bti.script.earlier_lines import EarlierLines, repeated_from
+def test_repeated_bridge_matches_exact_normalized_sentence_only():
+    from bti.script.earlier_lines import EarlierLines, repeated_bridge
 
     earlier = [
-        EarlierLines("latest", bridge="Watch the rise of light along the river."),
-        EarlierLines("older", bridge="Turn to the still boats in the dark."),
+        EarlierLines("latest", bridge="Welcome to Raking Light, let's look closer."),
+        EarlierLines("older", bridge="Let's find out.", outro="Tell me below what you saw first."),
     ]
-    assert repeated_from("Watch the clouds form above the fields.", "bridge", earlier) == "latest"
-    assert repeated_from("See the still boats under a wide sky.", "bridge", earlier) == "older"
-    assert repeated_from("Walk on to the empty hill.", "bridge", earlier) is None
+    assert repeated_bridge("welcome to raking light lets look closer!", earlier) == "latest"
+    assert repeated_bridge("Welcome to Raking Light, let's see why.", earlier) is None
+    assert repeated_bridge("Let’s find out.", earlier) == "older"
+    assert repeated_bridge("Tell me below what you saw first.", earlier) is None
+    assert repeated_bridge("Walk on to the empty hill.", earlier) is None
 
 
 @pytest.mark.parametrize("phrase", [

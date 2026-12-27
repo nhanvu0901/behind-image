@@ -25,15 +25,15 @@ ROLE: cold_open
 CARD: no
 BUDGET: 70
 PURPOSE: what this chapter does for the question
-FACTS: f01, f03
-SHOW: D2; the distant mountain peaks
+FACTS: f01, f02
+SHOW: the whole painting; D2
 
 ## c02 A PAINTER FOR HIRE
 ROLE: ground
 CARD: yes
 BUDGET: 260
 PURPOSE: ...
-FACTS: f02
+FACTS: f01
 SHOW: the whole painting
 
 NOTE: one sentence for the owner, only when something has to be said that is not a fact or a conflict
@@ -57,10 +57,10 @@ FINAL SCRIPT
 
 ## c01 COLD OPEN
 Paragraph of narration, one to three sentences, exactly as it will be spoken.
->> facts: f03, f07 | show: the open window; the signature on the table
+>> facts: f01, f02 | show: the whole painting
 
 Next paragraph.
->> facts: f02 | show: the whole painting
+>> facts: f02 | show: the whole painting; D2
 
 ## c02 A HARBOUR AT WAR
 ...

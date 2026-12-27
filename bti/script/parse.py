@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .limits import ANSWER_MAX_WORDS
 from .stats import count_words
 from .. import textfold
 from .kinds import LABELS
@@ -562,11 +563,13 @@ def parse_outline(text: str, known_paragraph_ids: set[str] | list[str] | None = 
     # Keep the ending short without redistributing the removed words.
     for index, chapter in enumerate(chapters):
         if chapter.role == "closing":
-            # Preserve the historical cap on imported outlines without an outro.
+            # Preserve the historical 60/40 cap on legacy outlines without an outro.
             if len(story) == len(chapters):
                 chapter.word_budget = min(chapter.word_budget, 40)
-            if index:
-                chapters[index - 1].word_budget = min(chapters[index - 1].word_budget, 60)
+                if index:
+                    chapters[index - 1].word_budget = min(chapters[index - 1].word_budget, 60)
+            elif index:
+                chapters[index - 1].word_budget = min(chapters[index - 1].word_budget, ANSWER_MAX_WORDS)
     for c in defaulted:
         res.add("warning", "budget_defaulted", f"chapter {c.id} had no budget; set to {c.word_budget}", chapter=c.id)
     if not thesis:

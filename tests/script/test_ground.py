@@ -223,3 +223,17 @@ def test_return_uses_ground_outline_fact_assignments():
     n = Narration(chapters=[NChapter('c02', 'ground', 'Ground', True, [Beat('b1', 'Ground.', [], [])]),
                             NChapter('c03', 'chapter', 'Later', True, [Beat('b2', 'A return.', ['f1'], [])])])
     assert [i['beat'] for i in validate_narration(n, o) if i['code'] == 'ground_told_again'] == ['b2']
+
+
+def test_case_outline_exempts_answer_anchor_from_ground_fact_late():
+    o = outline()
+    o.chapters[1].facts = []
+    o.chapters[3].facts = ['f1']  # c04 is the answer chapter before closing c05
+    # Without case kind: f1 returning only in answer chapter c04 triggers ground_fact_late.
+    assert any(i['code'] == 'ground_fact_late' and i['fact'] == 'f1' for i in validate_outline(o))
+    # With outline.kind == "case": exempt.
+    o.kind = 'case'
+    assert not any(i['code'] == 'ground_fact_late' and i['fact'] == 'f1' for i in validate_outline(o))
+    # With brief.kind == "case": also exempt.
+    o.kind = ''
+    assert not any(i['code'] == 'ground_fact_late' and i['fact'] == 'f1' for i in validate_outline(o, brief={'kind': 'case'}))

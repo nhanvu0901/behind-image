@@ -161,7 +161,7 @@ def test_three_questions_and_a_view_with_a_bad_id_are_refused(painted):
     assert ok.card is not None and {w["code"] for w in ok.warnings} >= {"card_close_off_subject", "card_kind_unknown"}
 
 
-@pytest.mark.parametrize(("words", "valid"), [(89, False), (90, True), (160, True), (161, False)])
+@pytest.mark.parametrize(("words", "valid"), [(49, False), (50, True), (160, True), (161, False)])
 def test_card_ending_length_range(painted, words, valid):
     ids = set(build_brief(painted)["paragraph_ids"])
     result = EC.parse_card(card_answer(painted, ending=" ".join(["word"] * words) + "."), ids)
@@ -286,8 +286,8 @@ def test_the_outline_warning_when_the_closing_cites_a_paragraph_the_card_rules_o
     o.chapters[-1].facts = ["f02"]                                                           # f02 rests on PAY-02
     card = {"questions": [], "do_not_use": [{"paragraphs": ["PAY-02"], "why": "a caption of another work"}]}
     issues = [i for i in validate.validate_outline(o, card=card) if i["code"] == "closing_on_do_not_use"]
-    assert len(issues) == 1 and issues[0]["level"] == "warning" and issues[0]["chapter"] == "c03" and issues[0]["paragraphs"] == ["PAY-02"]
-    assert "caption of another work" in issues[0]["message"]
+    assert {(i["chapter"], tuple(i["paragraphs"])) for i in issues} == {("c02", ("PAY-02",)), ("c03", ("PAY-02",))}
+    assert all(i["level"] == "warning" and "caption of another work" in i["message"] for i in issues)
     assert not [i for i in validate.validate_outline(o) if i["code"] == "closing_on_do_not_use"]
     assert not [i for i in validate.validate_outline(o, card={"do_not_use": [{"paragraphs": ["PAY-01"], "why": "x"}]}) if i["code"] == "closing_on_do_not_use"]
 
@@ -336,7 +336,7 @@ def test_the_narration_warning_and_its_repair(tproj, monkeypatch):
     n = make_narration()
     card = {"questions": [], "do_not_use": [{"paragraphs": ["PAY-01"], "why": "garbled scan"}]}           # f01 rests only on PAY-01
     issues = [i for i in validate.validate_narration(n, o, card=card) if i["code"] == "close_on_do_not_use"]
-    assert issues and all(i["chapter"] == "c03" and i["level"] == "warning" and "garbled scan" in i["message"] for i in issues)
+    assert issues and {i["chapter"] for i in issues} == {"c02", "c03"} and all(i["level"] == "warning" and "garbled scan" in i["message"] for i in issues)
     assert not [i for i in validate.validate_narration(n, o) if i["code"] == "close_on_do_not_use"]
     o.facts[0].sources = ["PAY-01", "HOD-01"]                                                # a fact with another source is not ruled out
     assert not EC.narration_issues(n, o, card)
@@ -502,7 +502,7 @@ def test_card_bans_are_scoped_in_prompts_and_outline_checks(painted):
     outline.chapters[1].facts = ["f02"]
     outline.chapters[-1].facts = ["f02"]
     found = {(i["code"], i["chapter"]) for i in EC.outline_issues(outline, card)}
-    assert found == {("fact_on_do_not_use_all", "c01"), ("closing_on_do_not_use", "c03")}
+    assert found == {("fact_on_do_not_use_all", "c01"), ("closing_on_do_not_use", "c02"), ("closing_on_do_not_use", "c03")}
     doc["do_not_use"][0]["scope"] = "body"
     assert EC.parse_card(json.dumps(doc), ids).problems
 
@@ -518,6 +518,35 @@ def test_unscoped_card_is_stale_and_can_be_made_again(painted):
     assert EC.current(painted, brief) is None and EJ.needs_making(painted)
     assert outline_job(painted).state == "done"
     assert EC.state_of(painted)["state"] == "current"
+
+
+def test_endcard_prompt_fills_max_sentence_words_and_accepts_short_ending(painted):
+    brief = build_brief(painted)
+    prompt = EC.build_prompt(brief)
+    assert "{{MAX_SENTENCE_WORDS}}" not in prompt
+    assert "{{" not in prompt
+    doc = json.loads(card_answer(painted))
+    short_ending = " ".join(["word"] * 50) + "."
+    doc["questions"][0]["ending"] = short_ending
+    ids = set(brief["paragraph_ids"])
+    res = EC.parse_card(json.dumps(doc), ids)
+    assert not res.problems and res.card is not None
+    # 49 words is still refused.
+    doc["questions"][0]["ending"] = " ".join(["word"] * 49) + "."
+    assert EC.parse_card(json.dumps(doc), ids).problems
+
+
+def test_endcard_narration_checks_answer_chapter_for_do_not_use(painted):
+    doc = json.loads(card_answer(painted))
+    doc["do_not_use"] = [{"paragraphs": ["PAY-02"], "why": "background", "scope": "ending"}]
+    ids = set(build_brief(painted)["paragraph_ids"])
+    card = EC.parse_card(json.dumps(doc), ids).card
+    o = make_outline()
+    n = make_narration()
+    n.chapters[1].beats[0].facts = ["f02"]  # c02 is the answer chapter
+    n.chapters[2].beats[0].facts = ["f01"]
+    issues = EC.narration_issues(n, o, card)
+    assert {(i["code"], i["chapter"]) for i in issues} == {("close_on_do_not_use", "c02")}
 
 
 def test_the_close_of_a_card_is_a_view_of_the_whole_picture_and_a_last_look(painted):

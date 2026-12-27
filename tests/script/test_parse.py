@@ -330,3 +330,17 @@ def test_outline_clamps_only_answer_and_close_budgets():
     assert [c.word_budget for c in r.outline.chapters] == [180, 60, 40]
     r = parse_outline(text.replace('BUDGET: 61', 'BUDGET: 30').replace('BUDGET: 41', 'BUDGET: 20'))
     assert [c.word_budget for c in r.outline.chapters] == [180, 30, 20]
+    # Current outline with outro preserves answer budget up to ANSWER_MAX_WORDS (80).
+    with_outro = (
+        "THESIS: T\nCHAPTERS\n"
+        "## c01 Intro\nROLE: cold_open\nBUDGET: 80\n"
+        "## c02 Answer\nBUDGET: 80\n"
+        "## c03 Closing\nROLE: closing\nBUDGET: 70\n"
+        "## c04 Outro\nROLE: outro\nBUDGET: 18\n"
+    )
+    r2 = parse_outline(with_outro)
+    assert r2.ok
+    assert [c.word_budget for c in r2.outline.chapters] == [80, 80, 70, 18]
+    r3 = parse_outline(with_outro.replace('BUDGET: 80\n## c03', 'BUDGET: 95\n## c03'))
+    assert r3.ok
+    assert r3.outline.chapters[1].word_budget == 80

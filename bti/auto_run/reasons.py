@@ -60,6 +60,7 @@ NEED_VI = {
     "narration": "một bản lời dẫn (chưa có)",
     "narration_approved": "bạn duyệt lời dẫn",
     "voice_done": "giọng đọc làm xong",
+    "missing_voice_chunks": "tạo giọng đọc để có đủ các đoạn âm thanh trong cache",
     "picks": "bạn chọn hình cho dự án (chưa có hình nào)",
     "main_asset_missing": "dự án chưa có ảnh tranh chính",
     "main_asset": "bạn chọn tranh chính",

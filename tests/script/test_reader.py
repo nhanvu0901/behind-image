@@ -187,8 +187,8 @@ def test_word_notes_reach_every_chapter_and_merge_with_other_findings():
             "these words at first hearing: leaflets. Say the same things with everyday words in their place. "
             "When a thing has no everyday name, keep its name and explain it in a brief phrase or short follow-up "
             "sentence without bloating a long sentence. Change only the sentences that hold these words; "
-            "keep every fact, the order of the sentences, the budget and the voice rules.")
-    assert notes["c01"] == note + " Keep the first sentence's names, the question and the bridge."
+            "keep every fact (never drop a fact that identifies who a figure is or explains a cause), the order of the sentences, the budget and the voice rules.")
+    assert notes["c01"] == note + " Keep the painting and painter names within the first 72 words, the core question, and the closing invitation."
     assert notes["c03"] == note
     assert notes["c04"] == note + " Keep its one ask."
     assert note in notes["c02"] and "At the paragraph that begins" in notes["c02"]
@@ -232,7 +232,7 @@ def test_word_only_rewrites_use_a_second_read_of_the_cold_open_and_outro(approve
     assert job.state == "done", job.error
     assert len(_reader_calls()) == 2
     assert len(prompts) == 2
-    assert "Keep the first sentence's names, the question and the bridge." in prompts[0]
+    assert "Keep the painting and painter names within the first 72 words, the core question, and the closing invitation." in prompts[0]
     assert "Keep its one ask." in prompts[1]
     assert job.result["reader_repaired"] == ["c01", "c07"]
     warnings = [i for i in job.result["issues"] if i["code"] == "hard_words"]

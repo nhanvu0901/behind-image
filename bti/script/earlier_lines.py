@@ -25,7 +25,7 @@ class EarlierLines:
     ask: str = ""
 
 
-def load(project_dir: Path) -> list[EarlierLines]:
+def _load_entries(project_dir: Path, limit: int | None) -> list[EarlierLines]:
     """Read newest narration files first, opening outlines only to identify an outro's ask."""
     project_dir = Path(project_dir).resolve()
     candidates = []
@@ -62,15 +62,25 @@ def load(project_dir: Path) -> list[EarlierLines]:
             match = re.search(r"\b(comment|subscribe)\b", planned.purpose, re.I) if planned else None
             ask = match[1].lower() if match else ""
         result.append(EarlierLines(previous.name, bridge, outro, ask))
-        if len(result) == HISTORY_LIMIT:
+        if limit is not None and len(result) == limit:
             break
     return result
+
+
+def load(project_dir: Path) -> list[EarlierLines]:
+    """Newest HISTORY_LIMIT eligible projects for prompt display."""
+    return _load_entries(project_dir, HISTORY_LIMIT)
+
+
+def load_history(project_dir: Path) -> list[EarlierLines]:
+    """All eligible earlier projects for validator duplicate checks."""
+    return _load_entries(project_dir, None)
 
 
 def render(lines: list[EarlierLines]) -> str:
     if not lines:
         return ""
-    rows = ["THE BRIDGES AND OUTROS OF EARLIER VIDEOS (never reuse their words or their openings)"]
+    rows = ["THE BRIDGES AND OUTROS OF EARLIER VIDEOS (never reuse their exact invitation or outro wording)"]
     for line in lines:
         rows.append(line.project)
         if line.bridge:
@@ -85,7 +95,19 @@ def words(text: str) -> list[str]:
     return textfold.tokens(textfold.fold(text).replace("'", ""))
 
 
-def repeated_from(text: str, role: str, history: list[EarlierLines]) -> str | None:
+def repeated_bridge(text: str, history: list[EarlierLines]) -> str | None:
+    """Return the project name if `text` matches an earlier project's closing invitation word-for-word after normalization."""
+    tokens = tuple(words(text))
+    if not tokens:
+        return None
+    for line in history:
+        if line.bridge and tokens == tuple(words(line.bridge)):
+            return line.project
+    return None
+
+
+def repeated_outro(text: str, history: list[EarlierLines]) -> str | None:
+    """Check an outro against earlier bridges and outros for repeated openings or three-word content runs."""
     tokens = words(text)
     if not tokens:
         return None
@@ -94,8 +116,14 @@ def repeated_from(text: str, role: str, history: list[EarlierLines]) -> str | No
         return {triple for triple in zip(seq, seq[1:], seq[2:]) if any(w not in STOP_WORDS for w in triple)}
 
     current_runs = runs(tokens)
-    latest = next((line for line in history if getattr(line, role)), None)
-    if latest and len(tokens) >= 2 and tokens[:2] == words(getattr(latest, role))[:2]:
+    latest = next((line for line in history if line.outro), None)
+    if latest and len(tokens) >= 2 and tokens[:2] == words(latest.outro)[:2]:
         return latest.project
     return next((line.project for line in history
                  if current_runs & (runs(words(line.bridge)) | runs(words(line.outro)))), None)
+
+
+def repeated_from(text: str, role: str, history: list[EarlierLines]) -> str | None:
+    if role == "bridge":
+        return repeated_bridge(text, history)
+    return repeated_outro(text, history)

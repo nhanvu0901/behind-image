@@ -1577,11 +1577,11 @@ Object.assign(CODE, {
 
 // worker bridge
 Object.assign(CODE, {
-  cold_open_no_closing_question: 'Mở đầu thiếu câu hỏi mở',
-  cold_open_bridge_missing: 'Mở đầu thiếu câu dẫn',
-  cold_open_bridge_length: 'Câu dẫn sai độ dài',
+  cold_open_no_closing_question: 'Mở đầu thiếu câu hỏi cốt lõi',
+  cold_open_bridge_missing: 'Mở đầu thiếu lời mời cuối',
+  cold_open_bridge_length: 'Lời mời cuối sai độ dài',
   bridge_generic: 'Câu dẫn còn chung chung',
-  bridge_repeats: 'Câu dẫn trùng lời video trước',
+  bridge_repeats: 'Lời mời cuối trùng nguyên văn video trước',
   bridge_view_changes: 'Câu dẫn đổi góc nhìn',
   outro_missing: 'Thiếu lời mời cuối',
   outro_order: 'Sai vị trí lời mời cuối',

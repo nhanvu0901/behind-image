@@ -83,6 +83,7 @@ def test_real_texts_current_arnolfini_warns_and_study_rewrite_warns():
     ok_codes = set(_warn_codes(n_ok, o_ok))
     assert "cold_open_first_sentence_names" not in ok_codes
     assert "cold_open_roadmap" not in ok_codes
+    assert "cold_open_bridge_missing" in ok_codes
 
 
 def test_trimmed_stock_phrases_allow_ordinary_prose_and_catch_roadmap_phrases():
@@ -141,14 +142,15 @@ def test_first_line_length_boundary_25_vs_26_words():
     assert "cold_open_first_line_long" in _warn_codes(n_bad, o_bad)
 
 
-def test_closing_question_check_with_and_without_a_turn():
-    no_turn = [
+def test_closing_question_and_invitation_checks():
+    only_q = [
         ("b0001", "Look closely at the round mirror hanging behind them."),
         ("b0002", "In The Arnolfini Portrait of 1434, Jan van Eyck placed a chandelier above the centre of this quiet Netherlandish interior room."),
         ("b0003", "Every texture on the panel draws our eye back to the inscriptions above the silvered glass. Is this a wedding or a memory?"),
     ]
-    n1, o1 = _cold_doc(no_turn)
+    n1, o1 = _cold_doc(only_q)
     assert "cold_open_no_closing_question" not in _warn_codes(n1, o1)
+    assert "cold_open_bridge_missing" in _warn_codes(n1, o1)
 
     no_q = [
         ("b0001", "Look closely at the mirror on the back wall."),
@@ -156,9 +158,20 @@ def test_closing_question_check_with_and_without_a_turn():
         ("b0003", "Every object around them sharpens the tension between the ledger entry and the Latin writing above the convex mirror on the back wall."),
     ]
     n2, o2 = _cold_doc(no_q)
-    assert "cold_open_no_closing_question" not in _warn_codes(n2, o2)
+    assert "cold_open_no_closing_question" in _warn_codes(n2, o2)
     assert "cold_open_bridge_missing" not in _warn_codes(n2, o2)
     assert cold_open.inspect(n2.chapters[0], ARNOLFINI_BRIEF)["bridge"] == ""
+
+    full = [
+        ("b0001", "Look closely at the round mirror hanging behind them."),
+        ("b0002", "In The Arnolfini Portrait of 1434, Jan van Eyck placed a chandelier above the centre of this quiet room."),
+        ("b0003", "Is this a wedding or a memory? Let's find out."),
+    ]
+    n3, o3 = _cold_doc(full)
+    codes3 = _warn_codes(n3, o3)
+    assert "cold_open_no_closing_question" not in codes3
+    assert "cold_open_bridge_missing" not in codes3
+    assert "cold_open_roadmap" not in codes3
 
 
 def test_roadmap_phrase_check():
@@ -211,8 +224,7 @@ def test_narration_api_surfaces_cold_open_issues(tmp_path):
     r = client.post("/api/projects/arn/narration/import", json={"text": bad_text})
     assert r.status_code == 200
     codes = {i["code"] for i in client.get("/api/projects/arn/narration").json()["issues"]}
-    assert {"cold_open_missing_name", "cold_open_roadmap", "cold_open_word_count"} <= codes
-    assert "cold_open_no_closing_question" not in codes
+    assert {"cold_open_missing_name", "cold_open_roadmap", "cold_open_word_count", "cold_open_no_closing_question"} <= codes
 
 
 def test_new_open_and_first_sentence_name_checks():
@@ -227,7 +239,7 @@ def test_new_open_and_first_sentence_name_checks():
     assert "cold_open_first_sentence_names" not in _warn_codes(n, o)
 
 
-def test_hook_first_cold_open_without_question_or_bridge_passes():
+def test_cold_open_missing_question_or_invitation_warns_and_stops_auto_run():
     from bti.auto_run import checks
 
     text = (
@@ -240,10 +252,16 @@ def test_hook_first_cold_open_without_question_or_bridge_passes():
     n, o = _cold_doc([("b0001", text)])
     issues = validate.validate_narration(n, o, brief=brief)
     cold_warnings = [i for i in issues if i["level"] == "warning" and i["code"].startswith("cold_open_")]
-    assert cold_warnings == []
+    assert {i["code"] for i in cold_warnings} == {"cold_open_no_closing_question"}
     assert cold_open.inspect(n.chapters[0], brief)["bridge"] == ""
     verdict, stopping, _ = checks.vet("narration", cold_warnings)
-    assert verdict == "ok" and stopping == []
+    assert verdict == "warning" and [i["code"] for i in stopping] == ["cold_open_no_closing_question"]
+
+    n2, o2 = _cold_doc([("b0001", text + " Why did he spend so much on a maid's apron?")])
+    cold_warnings2 = [i for i in validate.validate_narration(n2, o2, brief=brief) if i["level"] == "warning" and i["code"].startswith("cold_open_")]
+    assert {i["code"] for i in cold_warnings2} == {"cold_open_bridge_missing"}
+    verdict2, stopping2, _ = checks.vet("narration", cold_warnings2)
+    assert verdict2 == "warning" and [i["code"] for i in stopping2] == ["cold_open_bridge_missing"]
 
 
 def test_stock_phrases_and_prompt_list_agree():

@@ -13,7 +13,7 @@ VISUAL_ISSUE_CODES = {**ISSUE_CODES, 'main_painting_partial': 'review_main_paint
                       'map_timing_clipped': 'review_map_timing_clipped', 'key_label_far': 'review_key_label_far',
                       'clip_shorter_than_shot': 'review_clip_shorter_than_shot'}
 VISUAL_CODES = frozenset(VISUAL_ISSUE_CODES)
-TIER1_WARN_CODES = frozenset({'map_timing_clipped', 'key_label_far', 'clip_shorter_than_shot'})
+TIER1_WARN_CODES = frozenset({'map_timing_clipped', 'key_label_far', 'clip_shorter_than_shot', 'camera_restless'})
 MARK_OPPOSITES = {'mark_unneeded': 'mark_missing', 'mark_missing': 'mark_unneeded'}
 # A review-driven edit fixes what was flagged with pictures already in the pool: it never starts a picture
 # search, so it gets a shorter agent budget that fits inside one job window with room to spare.
@@ -920,8 +920,11 @@ def prepare_sheets(project, visual, storyboard, destination, *, ids=None, cancel
             shot_frames[i]['box'] = [x, y + 32, tile.width, tile.height - 32]
         sheet['h'] += height
         sheet['shots'] += 1
+        raw_tr = shot.get('transition_in')
+        tr_info = ({'technique': raw_tr.get('technique'), 'dur': raw_tr.get('dur')}
+                   if isinstance(raw_tr, dict) and raw_tr.get('technique') else None)
         row = {'camera': camera, 'id': sid, 'number': shot_frames[0]['number'], 'moment': shot.get('moment'),
-               'moments': covered_ids, 'start': t0, 'end': t1,
+               'moments': covered_ids, 'start': t0, 'end': t1, 'transition_in': tr_info,
                'words': spoken, 'about': about.get('name'), 'why': moment.get('why'),
                'marks': _shot_marks(shot, covered, words),
                'pictures_not_found': _missing_fallbacks(visual, covered), 'compose_notes': [n for n in notes if n.get('moment') in note_mids],

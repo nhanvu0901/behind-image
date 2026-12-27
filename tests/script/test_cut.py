@@ -220,6 +220,7 @@ def test_the_cut_note_is_in_the_prompt_builder_and_the_layout_is_the_models_own(
     note = cut_note(260, 200, 240, ch)
     assert note.startswith(CUT_MARK) and "It has 260 words. The budget of this chapter is 200, and it may run to 240 at most." in note
     assert "Write the chapter again with about 200 words: that is at least 20 words fewer." in note and text in note
-    assert "every fact it cites and what each thing it names is or meant" in note
+    assert "every fact it cites, what each thing it names is or meant" in note
+    assert "core question and the closing invitation" in note
     p = build_prompt("script", tproj, outline=make_outline(True), chapters=["c02"], cut_message=note)["text"]
     assert p.rstrip().endswith("Write the answer again, complete, in the exact layout above.") and CUT_MARK in p and RETRY_MARK not in p

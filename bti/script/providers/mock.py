@@ -138,16 +138,30 @@ def _mock_outline(user: str, retry: bool) -> str:
     return "\n".join(L)
 
 
-def _cold_open_beats(target: int, bad: bool, title: str, artist: str) -> list[str]:
-    """Fit the mock spoken opening to the requested word count, including a closing question."""
+def _pick_mock_bridge(title: str, user: str = "") -> str:
+    options = (
+        "Let's find out.",
+        "Welcome to Raking Light.",
+        "Let's look closer together.",
+        "Let's see what is really going on.",
+        "Welcome to Raking Light, let's see why.",
+        "Take a closer look and see.",
+    )
+    start = sum(map(ord, title)) % len(options)
+    low = user.lower()
+    for offset in range(len(options)):
+        cand = options[(start + offset) % len(options)]
+        if cand.lower() not in low:
+            return cand
+    return options[start]
+
+
+def _cold_open_beats(target: int, bad: bool, title: str, artist: str, user: str = "") -> list[str]:
+    """Fit the mock spoken opening to the requested word count, including a closing question and simple invitation."""
     first = _clean(f"This is {title}, painted by {artist}.")
     first = " ".join(first.split()[:cold_open.MAX_FIRST_LINE_WORDS]).rstrip(",.!?") + "."
     question = "What does this painting actually show?"
-    bridge = (
-        "Let's watch where the light falls in this room.",
-        "Start at the back of the room and follow the light.",
-        "Come and stand with those two people for a moment.",
-    )[sum(map(ord, title)) % 3]
+    bridge = _pick_mock_bridge(title, user)
     remaining = target - count_words(first) - count_words(question) - count_words(bridge)
     scene = (
         "Two figures stand together in a quiet room as light falls across the wall.",
@@ -250,7 +264,7 @@ def _mock_script(user: str, retry: bool, cut: bool = False) -> str:
         if c.role == "cold_open":
             lo, hi = word_range(o, c)
             target = max(hi, c.word_budget) * 3 // 2 if long_ else min(hi, max(lo, c.word_budget))
-            beats = _cold_open_beats(target, bad, title, artist)
+            beats = _cold_open_beats(target, bad, title, artist, user)
         elif c.role == "outro":
             if c.purpose.lower().startswith("comment"):
                 text = "Which of those two faces would you look at first in that quiet room? Tell me below."

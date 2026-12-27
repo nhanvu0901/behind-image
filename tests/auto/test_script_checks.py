@@ -67,8 +67,9 @@ def test_the_new_codes_are_sorted_and_described_on_the_page():
         "cold_open_roadmap",
         "cold_open_word_count",
     }
-    assert {"cold_open_missing_name", "cold_open_roadmap"} <= set(checks.STOPS["narration"])
-    assert {"cold_open_late_name", "cold_open_first_line_long", "cold_open_no_closing_question", "cold_open_word_count"} <= set(checks.TOLERATED["narration"])
+    assert {"cold_open_missing_name", "cold_open_roadmap", "cold_open_no_closing_question", "cold_open_bridge_missing", "bridge_repeats"} <= set(checks.STOPS["narration"])
+    assert {"cold_open_late_name", "cold_open_first_line_long", "cold_open_word_count", "cold_open_bridge_length"} <= set(checks.TOLERATED["narration"])
+    assert not ({"cold_open_no_closing_question", "cold_open_bridge_missing", "bridge_repeats"} & set(checks.TOLERATED["narration"]))
     js = (JS / "errmsg.js").read_text(encoding="utf-8")
     labels = (JS / "labels.js").read_text(encoding="utf-8")
     for code in codes:

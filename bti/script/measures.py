@@ -37,6 +37,7 @@ monday tuesday wednesday thursday friday saturday sunday
 """.split())
 _TITLES = frozenset({"sir", "lady", "lord", "king", "queen", "duke", "duchess", "prince", "princess", "pope", "emperor", "count", "countess",
                      "baron", "dr", "doctor", "professor", "father", "brother", "sister", "master", "mr", "mrs", "madame", "monsieur", "don", "dona"})
+_NOT_PERSON_PHRASES = frozenset({"raking light"})
 _PARTICLES = frozenset({"de", "da", "del", "della", "der", "di", "du", "la", "le", "van", "von", "ten", "ter", "den", "dos", "y", "al", "bin", "ibn"})
 _CUES = frozenset({"named", "called", "by"})
 _SIGNED = frozenset({"fecit", "pinxit", "pinx", "invenit", "inv", "faciebat"})  # a run after these is a signature inscription
@@ -114,6 +115,8 @@ def people_named(text: str, exclude: tuple[str, ...] = ()) -> list[str]:
         if not words or any(w.casefold() in _NOT_PERSON for w in words):
             continue
         core = [w for w in words if w.casefold() not in _TITLES]
+        if " ".join(w.casefold() for w in core) in _NOT_PERSON_PHRASES or " ".join(w.casefold() for w in words) in _NOT_PERSON_PHRASES:
+            continue
         if len(core) >= 2 or (len(core) == 1 and len(words) >= 2):
             add(core if len(core) >= 2 else words)
         elif len(words) == 1:

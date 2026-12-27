@@ -15,7 +15,7 @@ from bti import textfold
 from bti.media.errors import RealModelsOff
 from bti.media.sources.web import WebSource
 
-from . import painter_bio, reader
+from . import cold_open, earlier_lines, painter_bio, reader
 from .brief import build_brief
 from .parse import parse_outline, parse_script
 from .prompting import build_prompt, cut_note, render_chapter, word_range
@@ -25,7 +25,7 @@ from .sourcenames import find_attribution
 from .stats import WPS_DEFAULT, count_words, sentences
 from .store import (NARRATION_READER_FILE, DocumentCorrupt, NChapter, Narration, Outline, clear_versions, disk_rev, keep_paste, clear_paste, load_narration, load_outline,
                     now_iso, save_narration, save_outline, script_dir, script_lock, write_json_atomic)
-from .validate import (blocking, markup_in, outline_gate, outro_issues, repetition_issues, ground_repetition_issues, validate_outline,
+from .validate import (_bridge_issues, blocking, markup_in, outline_gate, outro_issues, repetition_issues, ground_repetition_issues, validate_outline,
                        voice_issues)
 
 PER_CALL_TIMEOUT = 300.0
@@ -481,8 +481,19 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
     for problem in voice_issues(narr, outline):
         if problem.get('level', 'warning') != 'warning' or problem['code'] in ('too_many_things', 'beats_too_thin', 'i_without_view'):
             continue
-        cid = problem["chapter"]
+        cid = problem.get("chapter")
+        if not cid:
+            continue
         repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
+    # Cold-open structural checks: core question, closing invitation, length, exact duplicate.
+    cold = cold_open.find_cold_open(narr, outline)
+    co = cold_open.inspect(cold, brief)
+    if co.get("present"):
+        history = earlier_lines.load_history(pdir) if co.get("bridge") else []
+        for problem in _bridge_issues(co, history):
+            if problem["code"] in ("cold_open_no_closing_question", "cold_open_bridge_missing", "cold_open_bridge_length", "bridge_repeats"):
+                cid = problem["chapter"]
+                repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
     for problem in endcard.narration_issues(narr, outline, card):         # worker endcard: a close that rests on a paragraph the card rules out
         cid = problem["chapter"]
         repairs[cid] = repairs.get(cid, "") + " " + problem["message"]

@@ -25,7 +25,7 @@ COLD_OPEN_MIN_WORDS = 35
 COLD_OPEN_MAX_WORDS = 90
 FIRST_LINE_MAX_WORDS = 25         # the first sentence of the cold open
 COLD_OPEN_EARLY_WINDOW_WORDS = 72
-BRIDGE_MIN_WORDS = 6
+BRIDGE_MIN_WORDS = 3
 BRIDGE_MAX_WORDS = 14
 # where the turn chapter of a steps video starts, in percent of the narration's words
 TURN_MIN_PCT = 45

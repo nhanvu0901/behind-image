@@ -31,7 +31,9 @@ from pathlib import Path
 from typing import Any
 
 from .brief import PARA_ID_RE, render_brief
-from .limits import ENDING_MAX_WORDS, ENDING_MIN_WORDS
+from .limits import ENDING_MAX_WORDS, MAX_SENTENCE_WORDS
+
+MODEL_ENDING_MIN_WORDS = 50
 from .stats import count_words
 from .store import DocumentCorrupt, now_iso, read_object, write_json_atomic
 from .. import textfold
@@ -75,7 +77,7 @@ def card_path(key: str, pdir: Path) -> Path:
 
 def brief_sha(brief: dict, root: Path | None = None) -> str:
     """Hash the source text and card format. Cards from older formats stay readable but stale."""
-    material = "ending card: two questions with material and an opening\n" + render_brief(brief, include_bio=False)
+    material = "ending card: v2 two questions with material, opening, and short ending\n" + render_brief(brief, include_bio=False)
     if brief.get("kind") == "case":
         material += "\ncase\n" + build_prompt(brief, root)
     return hashlib.sha1(material.encode("utf-8")).hexdigest()
@@ -198,7 +200,7 @@ def build_prompt(brief: dict, root: Path | None = None) -> str:
     """Fill the ending card prompt with the brief's book sources."""
     from .prompting import _fill, _read, fill_kind_blocks, number_placeholders
     template = fill_kind_blocks(_read("ending_card.md", root), brief, root)
-    text = _fill(template, {"BRIEF": render_brief(brief, include_bio=False), **number_placeholders()})
+    text = _fill(template, {"BRIEF": render_brief(brief, include_bio=False), "MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), **number_placeholders()})
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
@@ -280,8 +282,8 @@ def parse_card(text: str, paragraph_ids: set[str]) -> CardResult:
             out.problems.append(f"{w} has no `ending`")
         else:
             words = count_words(ending)
-            if not ENDING_MIN_WORDS <= words <= ENDING_MAX_WORDS:
-                out.problems.append(f"the ending of {w} has {words} words; write {ENDING_MIN_WORDS} to {ENDING_MAX_WORDS}")
+            if not MODEL_ENDING_MIN_WORDS <= words <= ENDING_MAX_WORDS:
+                out.problems.append(f"the ending of {w} has {words} words; write {MODEL_ENDING_MIN_WORDS} to {ENDING_MAX_WORDS}")
             if PARA_ID_RE.search(ending) or "[" in ending:
                 out.warnings.append({"code": "card_ending_has_ids", "question": n, "message": f"The model ending of {w} contains paragraph ids or brackets; it is text for the ear."})
         kind = _str(q.get("kind"))
@@ -533,36 +535,38 @@ def outline_issues(o, card: dict | None) -> list[dict]:
                 out.append(_issue("fact_on_do_not_use_all",
                                   f"Chapter {chapter.id} uses fact {fid}, supported only by paragraphs excluded from the whole video.",
                                   chapter=chapter.id, fact=fid, paragraphs=list(f.sources)))
-    _, closing_id = answer_and_closing(o)
-    closing = o.chapter(closing_id)
-    for fid in closing.facts if closing else []:
-        f = facts.get(fid)
-        bad = [p for p in (f.sources if f else []) if p in dnu]
-        if bad:
-            why = "; ".join(f"{p}: {dnu[p]}" for p in bad if dnu[p]) or "listed by the card"
-            out.append(_issue("closing_on_do_not_use", f"The closing {closing_id} lists fact {fid}, which cites {', '.join(bad)}: the ending card says an ending must not rest "
-                              f"on {'it' if len(bad) == 1 else 'them'} ({why}). Give the closing a view or a visible thing of the question's subject that rests on other paragraphs.",
-                              chapter=closing_id, fact=fid, paragraphs=bad))
+    ans_id, closing_id = answer_and_closing(o)
+    for label, cid in (("The answer", ans_id), ("The closing", closing_id)):
+        ch = o.chapter(cid) if cid else None
+        for fid in ch.facts if ch else []:
+            f = facts.get(fid)
+            bad = [p for p in (f.sources if f else []) if p in dnu]
+            if bad:
+                why = "; ".join(f"{p}: {dnu[p]}" for p in bad if dnu[p]) or "listed by the card"
+                out.append(_issue("closing_on_do_not_use", f"{label} {cid} lists fact {fid}, which cites {', '.join(bad)}: the ending card says an ending must not rest "
+                                  f"on {'it' if len(bad) == 1 else 'them'} ({why}). Give the ending a view or a visible thing of the question's subject that rests on other paragraphs.",
+                                  chapter=cid, fact=fid, paragraphs=bad))
     return out
 
 
 def narration_issues(n, o, card: dict | None) -> list[dict]:
-    """`close_on_do_not_use`: a fact cited by the closing chapter rests only on paragraphs the card lists as not to be used."""
+    """`close_on_do_not_use`: a fact cited by the answer or closing chapter rests only on paragraphs the card lists as not to be used."""
     dnu = do_not_use(card)
     if not dnu or o is None:
         return []
-    _, closing_id = answer_and_closing(o)
-    ch = n.chapter(closing_id) if closing_id else None
-    if ch is None:
-        return []
+    ans_id, closing_id = answer_and_closing(o)
     facts = {f.id: f for f in o.facts}
     out = []
-    for b in ch.beats:
-        for fid in dict.fromkeys(b.facts):
-            f = facts.get(fid)
-            if f and f.sources and all(p in dnu for p in f.sources):
-                why = "; ".join(f"{p}: {dnu[p]}" for p in f.sources if dnu[p]) or "listed by the ending card"
-                out.append(_issue("close_on_do_not_use", f"{ch.id}/{b.id}: the close rests on fact {fid}, whose only sources ({', '.join(f.sources)}) the ending card lists as not "
-                                  f"to be used ({why}). Rewrite the close by its rules (the turn back, what the work comes to, the view), resting on a thing or a view that does not come "
-                                  "from those paragraphs.", chapter=ch.id, beat=b.id, fact=fid, paragraphs=list(f.sources)))
+    for label, cid in (("the answer", ans_id), ("the close", closing_id)):
+        ch = n.chapter(cid) if cid else None
+        if ch is None:
+            continue
+        for b in ch.beats:
+            for fid in dict.fromkeys(b.facts):
+                f = facts.get(fid)
+                if f and f.sources and all(p in dnu for p in f.sources):
+                    why = "; ".join(f"{p}: {dnu[p]}" for p in f.sources if dnu[p]) or "listed by the ending card"
+                    out.append(_issue("close_on_do_not_use", f"{ch.id}/{b.id}: {label} rests on fact {fid}, whose only sources ({', '.join(f.sources)}) the ending card lists as not "
+                                      f"to be used ({why}). Rewrite {label} by its rules (the turn back, what the work comes to, the view), resting on a thing or a view that does not come "
+                                      "from those paragraphs.", chapter=ch.id, beat=b.id, fact=fid, paragraphs=list(f.sources)))
     return out

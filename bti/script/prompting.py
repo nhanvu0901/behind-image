@@ -186,8 +186,8 @@ def task_line(outline: Outline, chapter) -> str:
 
 
 def cut_note(words: int, budget: int, top: int, written: NChapter) -> str:
-    """The note of the rewrite of a chapter that is over the top of its window (`word_range`): how many words to cut, what to cut first, and the text to cut."""
-    return (f"{CUT_MARK} It has {words} words. The budget of this chapter is {budget}, and it may run to {top} at most. Write the chapter again with about {budget} words: that is at least {words - top} words fewer. Keep its order, its best lines, every fact it cites and what each thing it names is or meant; cut the least necessary wording first: a second example, a repeated explanation, a side note on a minor point. Add nothing new. Here is your previous answer:\n\n" + render_chapter(written))
+    """The note of the rewrite of a chapter that is over its budget (`word_range`): how many words to cut, what to cut first, and the text to cut."""
+    return (f"{CUT_MARK} It has {words} words. The budget of this chapter is {budget}, and it may run to {top} at most. Write the chapter again with about {budget} words: that is at least {words - top} words fewer. Keep its order, its best lines, every fact it cites, what each thing it names is or meant, and for a cold open keep both the core question and the closing invitation after it; cut the least necessary wording first: a second example, a repeated explanation, a side note on a minor point. Add nothing new. Here is your previous answer:\n\n" + render_chapter(written))
 
 
 def number_placeholders() -> dict[str, str]:
@@ -198,9 +198,11 @@ def number_placeholders() -> dict[str, str]:
     from .measures import CASE_MAX_PEOPLE, CASE_MAX_STEPS_BACK, CASE_MAX_YEARS
     from .stats import STYLE_TARGETS
     names = ("ANSWER_MAX_WORDS", "CLOSING_MAX_WORDS", "ENDING_MIN_WORDS", "ENDING_MAX_WORDS", "OUTRO_MIN_WORDS", "OUTRO_MAX_WORDS",
-             "COLD_OPEN_MIN_WORDS", "COLD_OPEN_MAX_WORDS", "FIRST_LINE_MAX_WORDS", "BRIDGE_MIN_WORDS", "BRIDGE_MAX_WORDS", "TURN_MIN_PCT", "TURN_MAX_PCT")
+             "COLD_OPEN_MIN_WORDS", "COLD_OPEN_MAX_WORDS", "COLD_OPEN_EARLY_WINDOW_WORDS", "FIRST_LINE_MAX_WORDS",
+             "BRIDGE_MIN_WORDS", "BRIDGE_MAX_WORDS", "TURN_MIN_PCT", "TURN_MAX_PCT")
     out = {name: str(getattr(L, name)) for name in names}
-    out.update({"SENTENCE_MEDIAN_MIN": str(STYLE_TARGETS["median"][0]), "SENTENCE_MEDIAN_MAX": str(STYLE_TARGETS["median"][1]),
+    out.update({"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS),
+                "SENTENCE_MEDIAN_MIN": str(STYLE_TARGETS["median"][0]), "SENTENCE_MEDIAN_MAX": str(STYLE_TARGETS["median"][1]),
                 "SHORT_SENTENCES_PCT": str(round(STYLE_TARGETS["share_under_4_max"] * 100)),
                 "CASE_MAX_YEARS": str(CASE_MAX_YEARS), "CASE_MAX_PEOPLE": str(CASE_MAX_PEOPLE), "CASE_MAX_STEPS_BACK": str(CASE_MAX_STEPS_BACK)})
     return out

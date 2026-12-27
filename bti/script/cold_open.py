@@ -3,8 +3,8 @@
 Rules checked on the cold-open chapter:
   * first sentence short (<= 25 words), naming the painting and painter outside quotations;
   * painting's title (by distinguishing words) and painter's name (by surname) both spoken outside quotations, and both within the first 72 words;
-  * ends with an open question and a bridge;
-  * no stock or plan-of-the-video phrases;
+  * ends with a core question followed by one simple closing invitation (3 to 14 words);
+  * no stock or plan-of-the-video phrases ("let's find out" and channel welcome allowed only in the closing invitation after the question);
   * cold-open word count between 35 and 90 words.
 """
 from __future__ import annotations
@@ -63,7 +63,6 @@ STOCK_PHRASES = (
 _ROADMAP = [re.compile(r"\b" + re.escape(p).replace(r"\ ", r"\s+") + r"\b", re.I) for p in STOCK_PHRASES]
 _ROADMAP += [re.compile(p, re.I) for p in (
     r"\bin\s+this\s+(?:episode|film|essay|talk)\b",
-    r"^\W*let['’]s\s+find\s+out\W*$",
     r"\bwe(?:'re|\s+are|\s+will|'ll)\s+(?:going\s+to\s+)?(?:explore|examine|dive\s+into|look\s+at)\b",
     r"\bwelcome\s+back\b", r"\bin\s+the\s+next\s+(?:few|\d+)\s+minutes\b",
 )]
@@ -170,7 +169,10 @@ def painter_spoken(unquoted_text: str, artist: str) -> bool:
 
 
 # "Come" in an ordinary description (the hunters come home) is not an invitation.
-_INVITATION = re.compile(r"\b(?:today|let's)\b|^\W*come\b|\b(?:now|please)\s+come\b|\bcome\s+(?:along|with\s+me|and\s+look)\b", re.I)
+_NON_BRIDGE_ROADMAP = (
+    re.compile(r"\blet's\s+find\s+out\b", re.I),
+    re.compile(r"\b(?:today|let's)\b|^\W*come\b|\b(?:now|please)\s+come\b|\bcome\s+(?:along|with\s+me|and\s+look)\b", re.I),
+)
 _QUESTION_END = re.compile(r'''\?["”’')\]]*$''')
 
 
@@ -193,7 +195,7 @@ def find_roadmap(text: str, *, bridge: bool = False) -> list[str]:
     """Return matching plan-of-the-video phrases found in `text`, in appearance order."""
     hits: list[tuple[int, str]] = []
     normalized = (text or "").replace("’", "'")
-    for rx in _ROADMAP if bridge else [*_ROADMAP, _INVITATION]:
+    for rx in _ROADMAP if bridge else [*_ROADMAP, *_NON_BRIDGE_ROADMAP]:
         m = rx.search(normalized)
         if m:
             hits.append((m.start(), m.group(0)))
@@ -265,6 +267,7 @@ def inspect(ch: NChapter | None, brief: dict | None) -> dict:
         "last_beat_id": last_beat.id,
         "has_closing_question": ends_on_question or bridge_at is not None,
         "bridge_missing": ends_on_question,
+        "bridge_index": bridge_at,
         "bridge": parts[-1] if bridge_at is not None else "",
         "before_bridge": " ".join(parts[:-1]) if bridge_at is not None else "",
         "total_words": total_words,

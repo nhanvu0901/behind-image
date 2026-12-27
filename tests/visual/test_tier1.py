@@ -184,3 +184,77 @@ def test_compose_map_timing_and_via():
     assert shot["params"]["route"][0]["draw_s"] >= 0.6
     # And the composed MAP-01 shot must pass Tier 1 timing check cleanly
     assert [f for f in run_tier1_checks(sb) if f["code"] == "map_timing_clipped"] == []
+
+
+def test_tier1_painting_cut_jump_and_review_transition_in(tmp_path):
+    picks = {"main_asset": "main"}
+    base_shots = [
+        {
+            "id": "s_m1", "technique": "STATIC-01", "moment": "m1", "_t0": 0.0, "_t1": 4.0,
+            "slots": {"image": {"asset": "main"}},
+            "params": {"camera": [{"cx": 1500.0, "cy": 825.0, "zoom": 0.61}, {"cx": 1500.0, "cy": 825.0, "zoom": 0.63}]},
+        },
+        {
+            "id": "s_m2", "technique": "CAM-01", "moment": "m2", "_t0": 4.0, "_t1": 8.0,
+            "slots": {"image": {"asset": "main"}},
+            "params": {"camera": [{"cx": 1400.0, "cy": 825.0, "zoom": 0.75}, {"cx": 1400.0, "cy": 825.0, "zoom": 0.85}]},
+        },
+    ]
+    # Hard cut without transition -> flagged as camera_restless
+    findings = run_tier1_checks({"shots": base_shots}, picks=picks)
+    assert len(findings) == 1
+    assert findings[0]["shot"] == "s_m2" and findings[0]["code"] == "camera_restless" and findings[0]["tier"] == 1
+
+    # Merged into review_and_repair warnings as review_camera_restless
+    result = review_and_repair(
+        lambda: [{"id": "s_m1", "moment": "m1", "words": "a"}, {"id": "s_m2", "moment": "m2", "words": "b"}],
+        lambda ids: {"shots": [{"id": sid, "problems": []} for sid in ids]},
+        lambda *a: {"changed": []},
+        tier1_findings=findings,
+    )
+    assert any(w["code"] == VISUAL_ISSUE_CODES["camera_restless"] and w["shot"] == "s_m2" for w in result["warnings"])
+
+    # Seamless endpoints -> pass
+    seamless_shots = [
+        base_shots[0],
+        {**base_shots[1], "params": {"camera": [{"cx": 1500.5, "cy": 825.4, "zoom": 0.635}, {"cx": 1400.0, "cy": 825.0, "zoom": 0.85}]}},
+    ]
+    assert run_tier1_checks({"shots": seamless_shots}, picks=picks) == []
+
+    # With TR-01 transition -> pass
+    tr_shots = [
+        base_shots[0],
+        {**base_shots[1], "transition_in": {"technique": "TR-01", "dur": 0.5, "params": {}}},
+    ]
+    assert run_tier1_checks({"shots": tr_shots}, picks=picks) == []
+
+    # Program card/title boundary -> ignored
+    card_shots = [
+        base_shots[0],
+        {
+            "id": "program_c02_card", "technique": "STATIC-01", "_t0": 4.0, "_t1": 6.0,
+            "slots": {"image": {"asset": "main"}},
+            "params": {"camera": [{"cx": 900.0, "cy": 500.0, "zoom": 0.9}]},
+        },
+    ]
+    assert run_tier1_checks({"shots": card_shots}, picks=picks) == []
+
+    # prepare_sheets exposes transition_in on every row (None when absent, {technique, dur} when present)
+    class Project:
+        def timing(self):
+            return {"words": [{"w": "One", "s": 0.5, "e": 1.0}, {"w": "Two", "s": 4.5, "e": 5.0}]}
+
+        def resolve(self):
+            return {"shots": tr_shots}
+
+        def frame_at(self, t, width):
+            return np.zeros((360, 640, 3), dtype=np.uint8)
+
+    rows, _ = prepare_sheets(
+        Project(),
+        {"moments": [{"id": "m1"}, {"id": "m2"}]},
+        {"shots": tr_shots},
+        tmp_path,
+    )
+    assert rows[0]["transition_in"] is None
+    assert rows[1]["transition_in"] == {"technique": "TR-01", "dur": 0.5}

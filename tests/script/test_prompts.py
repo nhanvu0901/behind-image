@@ -79,7 +79,7 @@ def test_the_script_prompt_tells_a_narrator_not_a_reviewer(tproj):
 def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text():
     v = (prompting.PROMPTS / "rules_voice.md").read_text(encoding="utf-8")
     for principle in ("THE SIX PRINCIPLES", "1. ORIENT BEFORE INTRIGUE.", "2. ONE NARRATOR, THE CHANNEL'S OWN VOICE.",
-                      "3. THE FIRST TIME YOU POINT AT A GESTURE, OBJECT OR SIGN, SAY IN THE SAME SENTENCE WHAT IT IS OR MEANS.",
+                      "3. THE FIRST TIME YOU POINT AT A GESTURE, OBJECT OR SIGN, SAY IN THE SAME OR NEXT SENTENCE WHAT IT IS OR MEANS.",
                       "4. PLAIN, COMPLETE SENTENCES UNDERSTOOD AT FIRST HEARING.",
                       "5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON.",
                       "6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT."):
@@ -90,7 +90,7 @@ def test_the_voice_rules_keep_the_fact_table_attributions_out_of_the_spoken_text
     assert "none in the cold open or the ground, never two views in one beat" in v
     assert 'you cannot decide' in v
     assert 'THE CLOSE is your last word, at most {{CLOSING_MAX_WORDS}} words' in v   # the number comes from the code (REVIEW-main B4)
-    assert 'as "I" or as a plain statement' in v and 'at most twenty-five words' in v
+    assert 'as "I" or as a plain statement' in v and 'at most {{MAX_SENTENCE_WORDS}} words' in v
     assert 'THE TURN BACK' in v and 'WHAT THE WORK COMES TO' in v and 'THE ENDING CARD.' in v
     assert '{{ENDING_MIN_WORDS}} to {{ENDING_MAX_WORDS}} words together' in v and 'not the two possibilities' in v
     assert "what is known" in v and "never as what a book says" in v and "the channel's own voice" in v

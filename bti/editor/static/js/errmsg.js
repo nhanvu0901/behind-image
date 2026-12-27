@@ -1315,11 +1315,11 @@ Object.assign(BUILD, {
 
 // worker bridge
 Object.assign(BUILD, {
-  cold_open_no_closing_question: () => 'Đặt một câu hỏi mở ngay trước câu dẫn vào video.',
-  cold_open_bridge_missing: () => 'Thêm một câu dẫn sau câu hỏi mở đầu.',
-  cold_open_bridge_length: () => 'Giữ câu dẫn trong 6–14 từ.',
+  cold_open_no_closing_question: () => 'Kết thúc phần mở đầu bằng câu hỏi cốt lõi, rồi đến một lời mời cuối ngắn.',
+  cold_open_bridge_missing: () => 'Thêm một lời mời cuối ngắn ngay sau câu hỏi mở đầu.',
+  cold_open_bridge_length: () => 'Giữ lời mời cuối trong 3–14 từ.',
   bridge_generic: () => 'Gọi tên một chi tiết của tác phẩm trong câu dẫn.',
-  bridge_repeats: (i) => `Viết câu dẫn bằng lời mới. Câu này trùng cách nói trong video ${w(i.previous)}.`,
+  bridge_repeats: (i) => `Viết lời mời cuối bằng lời mới. Câu này trùng nguyên văn với video ${w(i.previous)}.`,
   bridge_view_changes: () => 'Giữ góc nhìn của câu hỏi đến hết câu dẫn. Bỏ dấu chỉ và chữ mới.',
   outro_missing: () => 'Thêm một lời mời sau đoạn kết.',
   outro_order: () => 'Đặt đúng một đoạn kết, rồi đến đúng một lời mời cuối.',

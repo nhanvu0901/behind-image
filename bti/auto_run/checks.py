@@ -73,6 +73,12 @@ STOPS: dict[str, dict[str, tuple[str, str]]] = {
         # worker introrules: cold-open hook and naming rules
         "cold_open_missing_name": ("the cold open does not speak both the painting's name and the painter's name in ordinary speech outside quotations",
                                    "mở đầu chưa đọc tên bức tranh hoặc tên họa sĩ ngoài ngoặc kép"),
+        "cold_open_no_closing_question": ("the cold open does not end with the video's core question",
+                                          "mở đầu chưa kết thúc bằng câu hỏi cốt lõi"),
+        "cold_open_bridge_missing": ("the cold open ends on a question without a short closing invitation",
+                                     "mở đầu kết thúc bằng câu hỏi nhưng thiếu lời mời cuối"),
+        "bridge_repeats": ("the cold open's closing invitation repeats an earlier video's exact line",
+                           "lời mời cuối mở đầu trùng nguyên văn với video trước"),
         "cold_open_roadmap": ("the cold open uses a plan-of-the-video phrase instead of opening inside the painting and puzzle",
                               "mở đầu nói câu giới thiệu kế hoạch video thay vì đi thẳng vào tranh"),
         # worker voiceplain (2026-11-22): literature-review attribution phrases read aloud by the voice
@@ -176,7 +182,7 @@ TOLERATED: dict[str, frozenset[str]] = {
                           "cold_open_too_many_facts", "cold_open_budget"}),
     "narration": frozenset({
         "spoken_chars", "beat_too_long", "long_sentence", "case_ear_limits", "ear_limits", "no_show", "chapter_off_budget",
-        "cold_open_late_name", "cold_open_first_sentence_names", "cold_open_first_line_long", "cold_open_no_closing_question", "cold_open_word_count",
+        "cold_open_late_name", "cold_open_first_line_long", "cold_open_word_count",
     }),
     # a flagged picture (size, licence or the like) is not a reason to stop: the owner said copyright is not a blocker, and a picture from the owner's own books always carries
     # the flag "unknown". The run goes on and writes the count into its log.
@@ -221,7 +227,7 @@ TOLERATED["narration"] = TOLERATED["narration"] | frozenset({
 # New script measures are warnings. Older projects can still run with their original script structure.
 TOLERATED["outline"] |= frozenset({"outro_missing"})
 TOLERATED["narration"] |= frozenset({
-    "cold_open_bridge_missing", "cold_open_bridge_length", "bridge_generic", "bridge_repeats",
+    "cold_open_bridge_length",
     "outro_two_asks", "outro_banned", "outro_tells_fact", "outro_repeats", "hard_words",
 })
 UNKNOWN_WHY = ("a check the run does not know yet", "có cảnh báo mới mà chạy tự động chưa biết")

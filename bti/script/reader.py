@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 
+from .limits import COLD_OPEN_EARLY_WINDOW_WORDS
 from .store import Narration, Outline
 
 MAX_WORDS = 20
@@ -165,10 +166,10 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
                 "when a sentence is illogical, contradicts another, or frames an obvious mismatch as merely unknown, fix the faulty logic or state the mismatch directly from the sources rather than hiding behind vague passive hedging like \"is unknown\"; "
                 "only when the sources genuinely leave a detail out, note that plainly or drop the loose mention rather than guessing. "
                 "Keep sentences crisp and spoken — split into a short follow-up sentence instead of stuffing explanatory clauses into a long sentence. "
-                "Keep every fact, the order of the sentences, the budget and the voice rules."
+                "Keep every fact (never drop a fact that identifies who a figure is or explains a cause), the order of the sentences, the budget and the voice rules."
             )
             if chapter.role == "cold_open":
-                note += " Keep the first sentence's names, the question and the bridge."
+                note += f" Keep the painting and painter names within the first {COLD_OPEN_EARLY_WINDOW_WORDS} words, the core question, and the closing invitation."
             parts.append(note)
         if chapter.id == ans_cid and missing_answer:
             parts.append(
@@ -183,10 +184,10 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
                 "A listener whose English is at an upper-intermediate level (B2, about IELTS 6.5) did not understand these words at first hearing: "
                 f"{words}. Say the same things with everyday words in their place. When a thing has no everyday name, keep its name and explain it "
                 "in a brief phrase or short follow-up sentence without bloating a long sentence. Change only the sentences that hold these words; "
-                "keep every fact, the order of the sentences, the budget and the voice rules."
+                "keep every fact (never drop a fact that identifies who a figure is or explains a cause), the order of the sentences, the budget and the voice rules."
             )
             if chapter.role == "cold_open":
-                note += " Keep the first sentence's names, the question and the bridge."
+                note += f" Keep the painting and painter names within the first {COLD_OPEN_EARLY_WINDOW_WORDS} words, the core question, and the closing invitation."
             elif chapter.role == "outro":
                 note += " Keep its one ask."
             parts.append(note)

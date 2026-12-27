@@ -18,7 +18,7 @@ from .limits import (
     ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS,
     ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, LOOK_INVITES_MAX, OFF_LINE_MAX, OFF_LINE_TOLERANCE, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING,
 )
-from .prompting import is_body, word_range
+from .prompting import answer_id, is_body, word_range
 from .store import FACT_MARKS, Narration, Outline, chapter_order_differs
 from .. import textfold
 
@@ -244,6 +244,16 @@ def _early_turn(chapter, fact, turn, **where):
                  chapter=chapter, fact=fact, turn_chapter=turn, **where)
 
 
+_EITHER_OR_THESIS = re.compile(
+    r"\beither\b.+\bor\b|^\s*(?:is|are|was|were|did|does|do|can|could|should|will|would)\b.+\bor\b|,\s*or\b.+\?\s*$",
+    re.I,
+)
+
+
+def _is_either_or_thesis(thesis: str | None) -> bool:
+    return bool(thesis and _EITHER_OR_THESIS.search(thesis))
+
+
 def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = None) -> list[dict]:
     """`card` (worker endcard): the painting's ending card current for these sources (bti/script/endcard.py), for the warning `closing_on_do_not_use`."""
     out: list[dict] = []
@@ -291,11 +301,13 @@ def validate_outline(o: Outline, brief: dict | None = None, card: dict | None = 
         for c in o.chapters:
             if c.role in ("cold_open", "ground") and turn_fact in c.facts:
                 out.append(_early_turn(c.id, turn_fact, turn))
+    ans_cid = answer_id(o)
+    is_case = case or o.kind == "case"
     for fid in sorted(set(cold.facts) - {turn_fact} if cold else set()):
         other = [(i, c) for i, c in enumerate(story) if c is not cold and fid in c.facts]
         if len(other) == 1 and other[0][0] >= 0.6 * len(story) and (ground is None or fid not in ground.facts):
             c = other[0][1]
-            if c.role != "closing":
+            if c.role != "closing" and not (is_case and c.id == ans_cid):
                 out.append(issue("error", "ground_fact_late", f"Fact {fid} appears in the cold open and only returns late in {c.id}; tell it in the ground.", fact=fid, chapter=c.id))
     seen, card_number = set(), 0
     for c in o.chapters:
@@ -660,23 +672,23 @@ def outro_issues(ch, history=()) -> list[dict]:
     return out
 
 
-def _bridge_issues(co, outline, brief, history) -> list[dict]:
+def _bridge_issues(co, history) -> list[dict]:
     where = {"chapter": co["chapter"], "beat": co["last_beat_id"]}
+    out = []
+    if not co["has_closing_question"]:
+        out.append(issue("warning", "cold_open_no_closing_question",
+                         f"Cold open {co['chapter']} does not end with the video's core question.", **where))
+    elif co["bridge_missing"]:
+        out.append(issue("warning", "cold_open_bridge_missing",
+                         f"Cold open {co['chapter']} ends on a question without a short closing invitation.", **where))
     bridge = co["bridge"]
     if not bridge:
-        return []
-    out = []
+        return out
     if not cold_open.BRIDGE_MIN_WORDS <= count_words(bridge) <= cold_open.BRIDGE_MAX_WORDS:
         out.append(issue("warning", "cold_open_bridge_length",
-                         f"Use {cold_open.BRIDGE_MIN_WORDS} to {cold_open.BRIDGE_MAX_WORDS} words for the bridge.", **where))
-    ch = outline.chapter(co["chapter"]) if outline else None
-    context = [co["before_bridge"], *([ch.purpose, *ch.show] if ch else []),
-               *(detail["name"] for detail in (brief or {}).get("details", []) if detail.get("name"))]
-    content = set(earlier_lines.words(bridge)) - earlier_lines.STOP_WORDS - {"painting", "picture", "work", "video"}
-    if not content.intersection(earlier_lines.words(" ".join(context))):
-        out.append(issue("warning", "bridge_generic", "Name a detail of this painting in the bridge.", **where))
-    if previous := earlier_lines.repeated_from(bridge, "bridge", history):
-        out.append(issue("warning", "bridge_repeats", f"Write a fresh bridge. This one repeats wording from {previous}.", **where, previous=previous))
+                         f"Use {cold_open.BRIDGE_MIN_WORDS} to {cold_open.BRIDGE_MAX_WORDS} words for the closing invitation.", **where))
+    if previous := earlier_lines.repeated_bridge(bridge, history):
+        out.append(issue("warning", "bridge_repeats", f"Write a fresh closing invitation. This one repeats {previous} word for word.", **where, previous=previous))
     return out
 
 
@@ -688,7 +700,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     opening = cold_open.find_cold_open(n, outline)
     co = cold_open.inspect(opening, brief)
     uses_history = co.get("bridge") or any(c.role == "outro" for c in n.chapters)
-    history = earlier_lines.load(project_dir) if project_dir is not None and uses_history else []
+    history = earlier_lines.load_history(project_dir) if project_dir is not None and uses_history else []
     gate = outline_gate(outline)
     if gate:
         out.append(gate)
@@ -805,7 +817,7 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
         if not lo <= ch["words"] <= hi:
             out.append(issue("warning", "chapter_off_budget", f"Chapter {ch['id']} {ch['title']} has {ch['words']} words; its budget is {ch['budget']} (outside {lo} to {hi}).", chapter=ch["id"]))
     if co["present"]:
-        out.extend(_bridge_issues(co, outline, brief, history))
+        out.extend(_bridge_issues(co, history))
         cid = co["chapter"]
         if co["missing_names"]:
             what = " and ".join({"title": "the painting's name", "artist": "the painter's name"}[k] for k in co["missing_names"])
@@ -923,15 +935,30 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
             if count:
                 add('softener_density', c, b, s, f'{soft * 1000 / total:.1f} softeners per 1000 words; remove unnecessary hedges and state supported facts plainly.', count=count)
     # Count sentences, not occurrences, and discard quoted speech before splitting.
+    ans_cid = answer_id(outline) if outline else None
+    either_or = bool(outline and _is_either_or_thesis(outline.thesis))
+
+    def _allows_i(ch) -> bool:
+        if ch.role in ("cold_open", "ground", "outro"):
+            return False
+        if either_or and ch.id == ans_cid:
+            return False
+        return True
+
     spoken = (cold_open._SGL_QUOTES.sub(' ', cold_open._DBL_QUOTES.sub(' ', b.text or ''))
               for c in n.chapters if c.role != "outro" for b in c.beats)
     i_sentences = sum(bool(NARRATOR_I.search(s)) for text in spoken for s in sentences(text))
     views = {f.id for f in outline.facts if f.certainty == "view"} if outline else set()
-    listed_views = views.intersection(fid for c in outline.chapters for fid in c.facts) if outline else set()
+    listed_views = views.intersection(fid for c in outline.chapters if _allows_i(c) for fid in c.facts) if outline else set()
     minimum = min(3, len(listed_views))
     if i_sentences < minimum and rows:
-        c, b, s = rows[0]
-        add('i_too_few', c, b, s, f'Only {i_sentences} sentences use the narrator’s I; use I for the {minimum} available views.', count=i_sentences, minimum=minimum)
+        target_row = next((row for row in rows if _allows_i(row[0])), None)
+        msg = f'Only {i_sentences} sentences use the narrator’s I; use I for the {minimum} available views.'
+        if target_row is not None:
+            c, b, s = target_row
+            add('i_too_few', c, b, s, msg, count=i_sentences, minimum=minimum)
+        else:
+            out.append(issue('warning', 'i_too_few', msg, count=i_sentences, minimum=minimum))
     for index, c in enumerate(n.chapters):
         if c.role != 'closing' or not c.beats:
             continue
@@ -1011,27 +1038,31 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
     previous_chapter = previous_opener = None
     opener_run = 0
     cold = cold_open.find_cold_open(n, outline)
-    bridge_row = max((i for i, (c, _, _) in enumerate(rows) if c is cold), default=-1)
+    cold_opening = cold_open.opening_sentences(cold) if cold is not None else []
+    cold_bridge_at = cold_open.bridge_index([s for _, s in cold_opening])
+    cold_bridge_key = (cold_opening[cold_bridge_at][0].id, cold_opening[cold_bridge_at][1]) if cold_bridge_at is not None else None
     look_invites = 0
     for row, (c, b, s) in enumerate(rows):
+        is_bridge_row = cold_bridge_key is not None and c is cold and (b.id, s) == cold_bridge_key
         count = soft_counts[row]
         if count >= 2: add('softener_stack', c,b,s, 'Use at most one necessary softener.', count=count)
         found = LEDGER_RE.findall(s)
         if found: add('ledger_words', c,b,s, 'Replace bookkeeping words with a concrete, plain observation.', found=found)
-        words = WORD_RE.findall(assessed[row])
-        lowered = [w.lower() for w in words]
-        spans = []
-        for i in range(len(words) - 5):
-            best = i
-            for source, pos in prompt_runs.get(tuple(lowered[i:i+6]), []):
-                length = 6
-                while i + length < len(words) and pos + length < len(source) and lowered[i + length] == source[pos + length]:
-                    length += 1
-                best = max(best, i + length)
-            if best > i and not any(a <= i and best <= z for a, z in spans):
-                spans.append((i, best))
-        for a,z in spans:
-            add('instruction_echo', c,b,s, 'Rewrite the borrowed instruction in fresh words.', found=' '.join(words[a:z]))
+        if not is_bridge_row:
+            words = WORD_RE.findall(assessed[row])
+            lowered = [w.lower() for w in words]
+            spans = []
+            for i in range(len(words) - 5):
+                best = i
+                for source, pos in prompt_runs.get(tuple(lowered[i:i+6]), []):
+                    length = 6
+                    while i + length < len(words) and pos + length < len(source) and lowered[i + length] == source[pos + length]:
+                        length += 1
+                    best = max(best, i + length)
+                if best > i and not any(a <= i and best <= z for a, z in spans):
+                    spans.append((i, best))
+            for a,z in spans:
+                add('instruction_echo', c,b,s, 'Rewrite the borrowed instruction in fresh words.', found=' '.join(words[a:z]))
         match = re.match(r'^\W*(and|but|so|now|or)\b', s, re.I)
         opener = match.group(1).lower() if match else None
         if opener and c is previous_chapter and opener == previous_opener:
@@ -1042,7 +1073,7 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
             add('opener_repeated', c, b, s,
                 'Vary the opening when three sentences in a row in a chapter start with the same word (And, But, So or Now). Avoid starting a sentence with Or.')
         previous_chapter, previous_opener = c, opener
-        if c.role != 'outro' and row != bridge_row and LOOK_INVITE_RE.match(s):
+        if c.role != 'outro' and not is_bridge_row and LOOK_INVITE_RE.match(s):
             look_invites += 1
             if look_invites > LOOK_INVITES_MAX:
                 add('look_invites', c, b, s,
