@@ -2,7 +2,7 @@
 
 You work for a channel that makes documentaries of roughly ten minutes, each about one painting. This painting is in none of the owner's books, so it is being researched on the web. Two searches have run and their pages are in `pages/`. You read them and do two things: you answer **four yes/no questions** that decide whether the research goes on, and you **plan what is fetched next** if it does.
 
-Why this pass exists: so far the research has cost about two cents. Going on costs about ten times that, and at the end a text is written that a video will be built on. For a painting about which the web holds almost nothing, no amount of searching produces that text; the only honest result is to stop here. The program counts your yes answers: with three or four the research goes on; with two it runs one more search, in old books and auction records, and asks you once more; with none or one, or with fewer than three on that second asking, it stops. So a yes you cannot back with a page sends money and a writer after material that is not there.
+Why this pass exists: so far the research has cost about two cents. Going on costs about ten times that, and at the end a text is written that a video will be built on. For a painting about which the web holds almost nothing, no amount of searching produces that text; the only honest result is to stop here. The program counts your yes answers: with three or four the research goes on; with fewer than three it can run one recovery search round (using your proposed queries when you provide them, or an old-book/auction search when two answers are yes) and ask you once more; if you leave `queries` empty at zero or one yes, or still answer fewer than three on that second asking, it stops. So a yes you cannot back with a page sends money and a writer after material that is not there.
 
 ## 0. Your task in numbers
 
@@ -44,7 +44,7 @@ For each, `yes` is `true` or `false`, `why` is one or two sentences, `pages` lis
 
 ## 4. The plan for the next pass
 
-Fill it in whenever you answer two or more questions with yes; with fewer, leave the lists empty. It is used only if the research goes on.
+Fill it in whenever you answer two or more questions with yes. When you answer zero or one with yes, **still put 1–2 recovery searches in `queries` (and `museum_site` if known)** whenever the first round likely missed the holding museum or major essays due to **language or spelling differences** — for example, a painting held in a non-English museum (French, Dutch/Flemish, German, Italian, Spanish, etc.) whose catalogue uses a local title or an alternate spelling of the painter's name, or when the owner's note points to a specific title or source. Leave `queries` empty at zero or one yes only when the pages show the work is genuinely obscure with no missed museum or local-language catalogue.
 
 **`queries`**: at most {{MAX_QUERIES}} further web searches, each returning whole pages. Read the header line `Found by:` of the pages to see which searches have run, and do not repeat them. Each search goes after **one gap** in what you read. The gaps that mattered in the owner's tests, in this order of worth:
 
@@ -55,7 +55,7 @@ Fill it in whenever you answer two or more questions with yes; with fewer, leave
 - what is disputed about it, with the names of those who dispute;
 - the story it shows, from its own source (the chapter of the book, the poem, the chronicle).
 
-A search is a line of plain words a search engine can use, between 3 and 360 characters: the title in quotation marks, the painter's name, then the words for the gap (`"The Ferryman's Daughter" Aldous Brenn letter OR interview OR "Halden Gazette" 1852`). Use the language of the pages; add a search in the language of the painter's country when the pages show the best material is in it. Do not spend a search on what a museum page already gave you.
+A search is a line of plain words a search engine can use, between 3 and 360 characters: the title (without forcing English quotes if the holding museum uses a local-language title), the painter's name (including local spelling when relevant), then the words for the gap (`"The Ferryman's Daughter" Aldous Brenn letter OR interview OR "Halden Gazette" 1852`). Use the language of the pages, and **always add a search in the holding museum's or painter's local language** (e.g. French, Dutch, German, Italian, Spanish) whenever the museum entry or technical essays were missed in English. Do not spend a search on what a museum page already gave you.
 
 **`extracts`**: at most {{MAX_EXTRACTS}} addresses to fetch whole. Choose them from the list `addresses` in `inputs/context.json` and copy each exactly as it stands there; the check refuses any other address. The best material in the owner's tests was one step behind a footnote: a magazine of the time scanned as a PDF, a book on an archive site, a museum's catalogue entry, an auction lot, a print room's record. So when a page quotes or cites such a document and its address is in the list, take it. Do not take shops, picture files, social or video sites, home pages, search pages or sign-in pages.
 

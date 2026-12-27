@@ -87,14 +87,15 @@ def look_ok(root, ctx, whole="yes", nude="no", nudity_why=""):
     (root / "out" / "picture.md").write_text("A man in a red hat holds a letter. " * 30)
 
 
-def gate_with(yes):
+def gate_with(yes, queries=None, museum_site="museum.example"):
     def fn(root, ctx):
         pages = sorted(ctx["pages"])
         answers = {q: {"yes": i < yes, "why": "seen", "pages": [pages[0]] if i < yes else []}
                    for i, q in enumerate(("museum", "substantial", "stories", "picture"))}
         addrs = ctx.get("addresses") or []
-        (root / "out" / "gate.json").write_text(json.dumps({"answers": answers, "queries": ["\"The Painting\" Jan Painter letter father hat"],
-                                                           "extracts": addrs[:1], "versions": [], "museum_site": "museum.example",
+        qs = ["\"The Painting\" Jan Painter letter father hat"] if queries is None else list(queries)
+        (root / "out" / "gate.json").write_text(json.dumps({"answers": answers, "queries": qs,
+                                                           "extracts": addrs[:1], "versions": [], "museum_site": museum_site,
                                                            "kind": "case", "size": "82 × 60 cm"}))
     return fn
 
@@ -245,7 +246,7 @@ def test_a_page_with_instructions_changes_nothing(lib, skills, manager):
 
 
 def test_two_yes_makes_one_more_search_then_stops_when_still_two(lib, skills, manager):
-    you, sess = you_full(), FakeSession(gate=gate_with(2))
+    you, sess = you_full(), FakeSession(gate=gate_with(2, queries=[]))
     run, rec = go(manager, make_env(skills, you, sess), new_run())
     assert run["status"] == "not_enough_material" and run["error"]["code"] == "not_enough_material"
     assert rec["state"] == "done"                                   # a stop on purpose is not a failed job
@@ -260,6 +261,50 @@ def test_two_yes_then_three_goes_on(lib, skills, manager):
     sess = FakeSession(gate=lambda root, ctx: gate_with(next(rounds))(root, ctx))
     run, _ = go(manager, make_env(skills, you_full(), sess), new_run())
     assert run["status"] == "ready" and len(run["gate"]["rounds"]) == 2
+
+
+def test_zero_yes_with_native_queries_runs_recovery_and_skips_repeat_in_pages(lib, skills, manager):
+    you = you_full()
+    you.rows_for["Le Tableau"] = [REVIEW]
+    rounds = iter([
+        gate_with(0, queries=["Le Tableau Jean Peintre", "Le Tableau Jean Peintre", "Le Tableau analyse"],
+                  museum_site="collections.louvre.fr"),
+        gate_with(3, queries=["Le Tableau Jean Peintre", "Le Tableau fresh essay"], museum_site="collections.louvre.fr"),
+    ])
+    sess = FakeSession(gate=lambda root, ctx: next(rounds)(root, ctx))
+    run, rec = go(manager, make_env(skills, you, sess), new_run())
+    assert rec["state"] == "done" and run["status"] == "ready"
+    searches = [c for c in you.calls if c[0] == "search"]
+    # Initial queries must not wrap title/painter in rigid double quotes.
+    assert '"' not in searches[0][1] and '"' not in searches[1][1]
+    # Round 2 runs the 2 unique proposed queries with museum_site boosted; pages skips the repeated one.
+    assert [q for _, q, _ in searches[2:]] == ["Le Tableau Jean Peintre", "Le Tableau analyse", "Le Tableau fresh essay"]
+    assert "collections.louvre.fr" in searches[2][2]["boost"]
+    assert "collections.louvre.fr" in searches[3][2]["boost"]
+    assert len(run["gate"]["rounds"]) == 2 and run["gate"]["rounds"][0]["yes"] == 0
+
+
+def test_zero_yes_with_empty_queries_stops_immediately(lib, skills, manager):
+    you, sess = you_full(), FakeSession(gate=gate_with(0, queries=[]))
+    run, rec = go(manager, make_env(skills, you, sess), new_run())
+    assert rec["state"] == "done" and run["status"] == "not_enough_material"
+    assert len([c for c in you.calls if c[0] == "search"]) == 2
+    assert [s["mode"] for s in sess.seen] == ["look", "gate"]
+
+
+def test_two_yes_uses_proposed_queries_when_present(lib, skills, manager):
+    you = you_full()
+    you.rows_for["Het Schilderij"] = [REVIEW]
+    rounds = iter([
+        gate_with(2, queries=["Het Schilderij Jan Painter"], museum_site="rijksmuseum.nl"),
+        gate_with(3, queries=["Het Schilderij Jan Painter"], museum_site="rijksmuseum.nl"),
+    ])
+    sess = FakeSession(gate=lambda root, ctx: next(rounds)(root, ctx))
+    run, _ = go(manager, make_env(skills, you, sess), new_run())
+    searches = [c for c in you.calls if c[0] == "search"]
+    assert run["status"] == "ready"
+    assert [q for _, q, _ in searches[2:]] == ["Het Schilderij Jan Painter"]
+    assert "rijksmuseum.nl" in searches[2][2]["boost"]
 
 
 def test_nudity_warns_and_goes_on_by_default(lib, skills, manager):

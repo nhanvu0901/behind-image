@@ -60,4 +60,4 @@ def _reply(status: int, raw: bytes) -> Reply:
     try:
         return Reply(status, json.loads(text) if text.strip() else None, "")
     except ValueError:
-        return Reply(status, None, text[:2000])
+        return Reply(status, None, text[:2000] if status >= 400 else text)

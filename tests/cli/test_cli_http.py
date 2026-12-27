@@ -127,3 +127,13 @@ def test_the_launchers_exist_and_call_the_module():
     assert "-m bti.cli" in sh and ".venv" in sh and "exec " in sh
     assert "-m bti.cli" in bat and ".venv\\Scripts\\python.exe" in bat and "%*" in bat
     assert "pip install" not in sh and "pip install" not in bat                                              # a launcher never installs anything
+
+
+def test_reply_keeps_200_text_whole_and_caps_error_text():
+    from bti.cli.transport import _reply
+    body = "# Research\n" + ("word " * 1000)
+    assert len(body) > 2000
+    ok = _reply(200, body.encode("utf-8"))
+    assert ok.data is None and ok.text == body
+    err = _reply(500, body.encode("utf-8"))
+    assert err.data is None and len(err.text) == 2000 and err.text == body[:2000]

@@ -307,10 +307,9 @@ def run_look(run: dict, env: Env, ctx) -> None:
 # ---------------------------------------------------------------------------------------------------------------- pass 1: gate
 def _queries(run: dict) -> list[str]:
     i = run["identity"]
-    t, p = f"\"{i.get('title')}\"", i.get("painter") or ""
-    museum = i.get("museum") or ""
-    return [" ".join(filter(None, (t, f"\"{p}\"" if p else "", str(i.get("year") or ""), museum, "museum collection provenance dimensions auction"))),
-            " ".join(filter(None, (t, p, "letter interview review magazine biography contemporary account")))]
+    title, painter, museum = i.get("title") or "", i.get("painter") or "", i.get("museum") or ""
+    return [" ".join(filter(None, (title, painter, str(i.get("year") or ""), museum, "museum collection provenance dimensions"))),
+            " ".join(filter(None, (title, painter, "catalogue essay technical analysis letter review biography")))]
 
 
 def _extra_query(run: dict) -> str:
@@ -348,11 +347,28 @@ def run_gate(run: dict, env: Env, ctx) -> None:
         _progress(ctx, 0.5, "Mô hình đọc các trang và trả lời bốn câu hỏi…")
         answer = _gate_session(run, env, ctx)
         rounds = [answer]
-        if answer["yes"] == 2 and not gate.get("extra_search"):
-            q = _extra_query(run)
-            _progress(ctx, 0.7, f"Hai câu có: tìm thêm một lần trong sách cũ và đấu giá: {q[:60]}")
-            _add_pages(run, web.search(q))
-            gate["extra_search"] = q
+        proposed = [q.strip() for q in (answer.get("queries") or []) if isinstance(q, str) and q.strip()]
+        if not gate.get("extra_search") and (answer["yes"] == 2 or (answer["yes"] < 2 and proposed)):
+            seen_q: set[str] = set()
+            extra_qs: list[str] = []
+            for q in proposed:
+                k = " ".join(q.split()).casefold()
+                if k not in seen_q:
+                    seen_q.add(k)
+                    extra_qs.append(q)
+                    if len(extra_qs) == 2:
+                        break
+            if not extra_qs:
+                extra_qs = [_extra_query(run)]
+            site = str(answer.get("museum_site") or "").strip()
+            boost_extra = (site,) if site else ()
+            msg = (f"Hai câu có: tìm thêm một lần: {extra_qs[0][:60]}" if answer["yes"] == 2
+                   else f"Thử tìm lại theo ngôn ngữ gốc / tên bảo tàng: {extra_qs[0][:60]}")
+            for i, q in enumerate(extra_qs):
+                _progress(ctx, 0.7 + 0.05 * i, msg if i == 0 else f"Tìm bổ sung: {q[:60]}")
+                _add_pages(run, web.search(q, boost_extra=boost_extra))
+            gate["extra_search"] = extra_qs[0]
+            gate["extra_searches"] = extra_qs
             _save_ledger(run, ledger)
             store.save(run)
             answer = _gate_session(run, env, ctx)
@@ -388,9 +404,12 @@ def run_pages(run: dict, env: Env, ctx) -> None:
     ledger = _ledger(run, env)
     web = _web(run, env, ledger, ctx)
     gate = run.get("gate") or {}
-    plan_q = list(gate.get("queries") or [])[: int(env.cfg["page_searches"])]
+    already = {" ".join(str(q).split()).casefold() for q in (gate.get("extra_search"), *(gate.get("extra_searches") or []))
+               if isinstance(q, str) and q.strip()}
+    fresh_q = [q for q in (gate.get("queries") or []) if " ".join(str(q).split()).casefold() not in already]
+    plan_q = fresh_q[: int(env.cfg["page_searches"])]
     if run.get("note") and run.get("rerun_from") == "pages":
-        plan_q = plan_q[: max(0, int(env.cfg["page_searches"]) - 1)] + [f"\"{run['identity'].get('title')}\" {run['note']}"[:300]]
+        plan_q = fresh_q[: max(0, int(env.cfg["page_searches"]) - 1)] + [f"\"{run['identity'].get('title')}\" {run['note']}"[:300]]
     done = run["passes"].get("pages") or {}
     stopped = None
     try:

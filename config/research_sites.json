@@ -29,7 +29,21 @@
     "nytimes.com",
     "apollo-magazine.com",
     "theartnewspaper.com",
-    "britannica.com"
+    "britannica.com",
+    "collections.louvre.fr",
+    "louvre.fr",
+    "musee-orsay.fr",
+    "rmngp.fr",
+    "kmska.be",
+    "vlaamsekunstcollectie.be",
+    "rkd.nl",
+    "rijksmuseum.nl",
+    "mauritshuis.nl",
+    "smb.museum",
+    "khm.at",
+    "pinakothek.de",
+    "museodelprado.es",
+    "uffizi.it"
   ],
   "exclude": [
     "grokipedia.com",
