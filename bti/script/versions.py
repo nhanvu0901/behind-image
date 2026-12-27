@@ -44,7 +44,7 @@ from .prompting import PromptError, _fill, _read, render_written, fill_kind_bloc
 from .runner import Job, JobError
 from .measures import EAR_COUNTS
 from .stats import WPS_DEFAULT, narration_stats
-from .store import (NARRATION_ALT_FILE, NARRATION_ALT_READER_FILE, NARRATION_JUDGE_FILE, NARRATION_READER_FILE, DocumentCorrupt, Narration, Outline,
+from .store import (NARRATION_ALT_FILE, NARRATION_ALT_READER_FILE, NARRATION_CONTEXT_FILE, NARRATION_JUDGE_FILE, NARRATION_READER_FILE, DocumentCorrupt, Narration, Outline,
                     load_narration, load_outline, now_iso, read_object, save_narration, script_dir, script_lock, write_json_atomic)
 
 log = logging.getLogger(__name__)
@@ -78,6 +78,7 @@ class MemoryTarget:
     def __init__(self, start: Narration):
         self._doc = copy.deepcopy(start.to_dict())
         self.review: dict | None = None
+        self.context_check: dict | None = None
         self.last_text = ""                   # the answer that failed twice, when one did (the project's paste box is not touched)
 
     def load(self) -> Narration:
@@ -97,6 +98,9 @@ class MemoryTarget:
 
     def write_review(self, review: dict) -> None:
         self.review = copy.deepcopy(review)
+
+    def write_context_check(self, record: dict) -> None:
+        self.context_check = copy.deepcopy(record)
 
     def keep_paste(self, text: str) -> None:
         self.last_text = text
@@ -298,18 +302,35 @@ def _write_record(pdir: Path, record: dict) -> None:
         log.warning("could not save the judge's record for %s (%s)", pdir.name, type(e).__name__)
 
 
+def _resolve_context_spec(pdir: Path) -> dict | None:
+    """Resolve `script.context_check` when enabled on this machine; None lets `run_narration` fall back to `spec`."""
+    from bti import agents as agents_mod
+    from . import models as models_mod
+    try:
+        res = agents_mod.model_for_project(pdir, "script.context_check")
+        spec = models_mod.resolve(res.model)
+        if spec is not None and models_mod.public(spec)["enabled"]:
+            return spec
+    except Exception:      # noqa: BLE001
+        pass
+    return None
+
+
 def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "", *, wps: float = WPS_DEFAULT, base_locked=generate._UNSET,
             library_root: Path | None = None, prompt_root: Path | None = None, outline: Outline | None = None,
-            second_spec: dict | None = None, second_writer_problem: str | None = None) -> None:
+            second_spec: dict | None = None, second_writer_problem: str | None = None,
+            context_spec: dict | None = None) -> None:
     """The body of a full narration.generate when the project asks for two versions. `judge`: {"spec", "agent", "problem"} of the judge's
     model as the route resolved it (`spec` None when its agent cannot run: the versions are still written, the rules decide what they can)."""
     before = load_narration(pdir)             # the document both versions start from
     if outline is None:
         outline = load_outline(pdir)
+    if context_spec is None:
+        context_spec = _resolve_context_spec(pdir)
     brief = build_brief(pdir, library_root=library_root)
     job.span, job.message = SPAN_FIRST, "Bản 1/2: đang viết"
     first = generate.run_narration(job, pdir, spec, None, notes, wps=wps, base_locked=base_locked,
-                                   outline=outline, brief=brief)
+                                   outline=outline, brief=brief, context_spec=context_spec)
     first_result = dict(job.result)
     if job.stopped:
         return
@@ -335,7 +356,7 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
     def write_second(writer: dict):
         target, side = MemoryTarget(start), _Side(job)
         narration = generate.run_narration(side, pdir, writer, None, notes, wps=wps, base_locked=base_locked,
-                                           target=target, outline=outline, brief=brief)
+                                           target=target, outline=outline, brief=brief, context_spec=context_spec)
         return narration, target, side.result
 
     job.span, job.message = SPAN_SECOND, "Bản 2/2: đang viết"
@@ -404,6 +425,8 @@ def run_two(job: Job, pdir: Path, spec: dict, judge: dict | None, notes: str = "
                 try:
                     if target.review is not None:
                         write_json_atomic(script_dir(pdir) / NARRATION_READER_FILE, target.review)
+                    if target.context_check is not None:
+                        write_json_atomic(script_dir(pdir) / NARRATION_CONTEXT_FILE, target.context_check)
                 except (DocumentCorrupt, OSError) as e:
                     log.warning("could not save first-time viewer check for %s (%s)", pdir.name, type(e).__name__)
                 stored = "second"

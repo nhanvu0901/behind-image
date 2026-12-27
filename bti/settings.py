@@ -23,6 +23,7 @@ _WRITE_LOCK = threading.Lock()
 ROLES = (
     "script.outline",
     "script.narration",
+    "script.context_check",
     "script.title",
     "draft",
     "edit.fast",
@@ -41,6 +42,7 @@ AGENTIC_ROLES = {"draft", "edit.deep", "script.title", "review", "music", "resea
 ROLE_LABELS = {
     "script.outline": "Dàn ý kịch bản",
     "script.narration": "Lời dẫn kịch bản",
+    "script.context_check": "Làm rõ bối cảnh hiện đại",
     "script.title": "Tựa video",
     "draft": "Dựng storyboard",
     "edit.fast": "Sửa storyboard nhanh (1 lượt)",

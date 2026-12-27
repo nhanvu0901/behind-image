@@ -249,6 +249,18 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
     `ending_card` (worker endcard): the ending card of the painting (bti/script/endcard.py), None for none; left out, the card current for the project is used,
     so the "copy prompt" text and the text sent to a model stay the same. The outline gets it after the sources (the ENDING CARD block); a script
     prompt gets it in its task only when it writes the answer chapter or the closing chapter."""
+    if phase == "context_check":
+        from .context_check import SYSTEM as CONTEXT_SYSTEM, answer_summary, render_facts_for_context
+        from .reader import render_for_reader
+        if narration is None or outline is None:
+            raise PromptError("the context_check prompt needs a narration and an outline")
+        text = _fill(_read("context_check.md", root), {
+            "QUESTION": outline.thesis.strip(),
+            "ANSWER_SUMMARY": answer_summary(narration, outline),
+            "FACTS": render_facts_for_context(outline),
+            "NARRATION": render_for_reader(narration),
+        }) + "\n"
+        return {"system": CONTEXT_SYSTEM, "user": text, "text": text}
     if phase == "reader":
         from .reader import SYSTEM as READER_SYSTEM, render_for_reader
         if narration is None:

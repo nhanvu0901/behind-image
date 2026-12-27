@@ -49,7 +49,8 @@ BUILTIN = {
         {"id": "opus", "label": "Opus 5.5 High", "model": "claude:claude-opus-5-5@high"},
     ],
     "steps": {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"], "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
-              "ending_card": ["ending_card"], "narration_judge": ["narration_judge"], "script_second": ["script_second"]},
+              "ending_card": ["ending_card"], "narration_judge": ["narration_judge"], "script_second": ["script_second"],
+              "context_check": ["script.context_check"]},
 }
 STEP_FALLBACK = {"review": "picks"}
 NARRATION_VERSIONS = (1, 2)       # brief 7: how many full narrations `narration.generate` writes (2: a judge picks one of them)

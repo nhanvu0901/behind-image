@@ -105,12 +105,16 @@
     ],
     "script_second": [
       "script_second"
+    ],
+    "context_check": [
+      "script.context_check"
     ]
   },
   "step_defaults": {
     "ending_card": "neonmed",
     "review": "neonmed",
     "narration_judge": "neonmed",
-    "script_second": "neonmed"
+    "script_second": "neonmed",
+    "context_check": "neonmed"
   }
 }

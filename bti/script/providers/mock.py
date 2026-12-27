@@ -30,6 +30,7 @@ from . import ProviderError
 
 CALLS: list[dict] = []           # what the mock was asked, for tests (prompts only, never keys)
 _CANNED: list[str] = []
+_CONTEXT_CANNED: list[str] = []
 _READER_CANNED: list[str] = []
 _JUDGE_CANNED: list[str] = []
 DELAY = 0.05
@@ -43,6 +44,10 @@ def set_canned(answers: list[str]) -> None:
 def clear_canned() -> None:
     global _CANNED
     _CANNED = []
+
+
+def set_context_canned(answers: list[str]) -> None:
+    _CONTEXT_CANNED[:] = answers
 
 
 def set_reader_canned(answers: list[str]) -> None:
@@ -322,6 +327,12 @@ def _mock_card(user: str) -> str:
     return "```json\n" + json.dumps(card, ensure_ascii=False, indent=1) + "\n```"
 
 
+def _mock_context_check(user: str) -> str:
+    if _CONTEXT_CANNED:
+        return _CONTEXT_CANNED.pop(0)
+    return json.dumps({"needed": False, "reason": "mock: everyday concepts only"})
+
+
 def _mock_reader(user: str) -> str:
     if _READER_CANNED:
         return _READER_CANNED.pop(0)
@@ -357,6 +368,8 @@ def complete(spec: dict, system: str, user: str, *, timeout: float = 60, on_prog
         text = _mock_outline(user, retry)
     elif "PHASE: script" in user[:40]:
         text = _mock_script(user, retry, CUT_MARK in user)
+    elif user.startswith("PHASE: context_check"):
+        text = _mock_context_check(user)
     elif user.startswith("PHASE: reader"):
         text = _mock_reader(user)
     elif CARD_MARK in user[:2000]:

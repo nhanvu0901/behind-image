@@ -16,7 +16,9 @@ SOFTENERS_PER_1000 = 9
 LOOK_INVITES_MAX = 5
 WORDS_PER_THING = 8
 BUDGET_WINDOW = 0.30              # a chapter may run this share under or over its outline budget (owner 2026-12-19)
+TOTAL_OVER_BUDGET_WINDOW = 0.35   # total narration may run up to this share over outline target before warning
 VIEWER_REWRITE_SLACK_WORDS = 25   # extra words allowed when rewriting a chapter for first-time viewer clarifications
+CONTEXT_EXPLAIN_SLACK_WORDS = 80  # extra words allowed when inserting one modern-audience context clarification beat
 OFF_LINE_MAX = 1 / 3              # owner 2026-12-04: "use 1/3"
 OFF_LINE_TOLERANCE = 0.10
 
@@ -29,4 +31,4 @@ BRIDGE_MIN_WORDS = 3
 BRIDGE_MAX_WORDS = 14
 # where the turn chapter of a steps video starts, in percent of the narration's words
 TURN_MIN_PCT = 45
-TURN_MAX_PCT = 65
+TURN_MAX_PCT = 68

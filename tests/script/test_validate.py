@@ -68,10 +68,12 @@ def test_error_words_under_70_percent_and_warning_off_target():
     o = make_outline(approved=True)                                 # target 400
     n = make_narration((60, 120, 60))                               # 240 words = 60%
     assert "words_under" in codes(validate.validate_narration(n, o), "error")
-    n = make_narration((136, 272, 136))                             # 544 = 136%: no error, more than 30% off target
+    n = make_narration((134, 268, 134))                             # 536 = 134%: inside the 35% over-budget window
+    assert "words_off_target" not in codes(validate.validate_narration(n, o))
+    n = make_narration((136, 272, 136))                             # 544 = 136%: no error, more than 35% over target
     iss = validate.validate_narration(n, o)
     assert "words_under" not in codes(iss, "error") and "words_off_target" in codes(iss, "warning")
-    assert next(i for i in iss if i["code"] == "words_off_target")["message"] == "544 words; the outline budgets 400 words (more than 30% away)."
+    assert next(i for i in iss if i["code"] == "words_off_target")["message"] == "544 words; the outline budgets 400 words (more than 35% over)."
     n = make_narration((70, 140, 70))                               # 280 = 70%: inside the 30% window
     assert "words_off_target" not in codes(validate.validate_narration(n, o))
     n = make_narration((100, 200, 100))

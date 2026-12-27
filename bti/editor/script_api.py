@@ -382,6 +382,14 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
         notes = str_field(body, "notes")
         wps = wps_for(d)
         base_locked = sorted(b.id for c in n.chapters for b in c.beats if b.locked) if n else []     # fixed here, not in the thread
+        context_spec = None
+        try:
+            ctx_res = agents_mod.model_for_project(d, "script.context_check")
+            cand = models_mod.resolve(ctx_res.model, models_path)
+            if cand is not None and models_mod.public(cand)["enabled"]:
+                context_spec = cand
+        except Exception:      # noqa: BLE001 - optional pass falls back to the primary narration model
+            context_spec = None
         if not chapters and agents_mod.narration_versions(d) == 2:
             # brief 7: the project asks for two versions of a full narration: both are written in this one job, then the judge picks one (bti/script/versions.py).
             # Allow time to restart the second draft with the primary writer if a separate writer loses access during the job.
@@ -399,11 +407,13 @@ def make_router(projects_root: Path, *, models_path: Path | None = None, jobs: S
             passes = 3 if second_spec and second_spec["id"] != spec["id"] else 2
             started = start_job("narration", pid, spec, lambda job: versions_mod.run_two(job, d, spec, judge, notes, wps=wps, base_locked=base_locked,
                                                                                          library_root=library_root, outline=o, second_spec=second_spec,
-                                                                                         second_writer_problem=second_writer_problem),
+                                                                                         second_writer_problem=second_writer_problem,
+                                                                                         context_spec=context_spec),
                                 res, timeout=jobs.hard_timeout * passes + float((judge["spec"] or {}).get("timeout") or generate.PER_CALL_TIMEOUT) + 60)
             return {**started, "versions": 2, "judge": {**judge["agent"], "usable": judge["spec"] is not None}}
         return start_job("narration", pid, spec, lambda job: generate.run_narration(job, d, spec, chapters, notes, wps=wps,
-                                                                                     base_locked=base_locked, library_root=library_root), res)
+                                                                                     base_locked=base_locked, library_root=library_root,
+                                                                                     context_spec=context_spec), res)
 
     @r.post("/projects/{pid}/narration/import")
     def narration_import(pid: str, body: dict = Body(...)):

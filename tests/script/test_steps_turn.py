@@ -99,7 +99,7 @@ def test_turn_fact_in_the_opening_or_ground_gets_a_warning(early):
         assert not any(row["code"] == "ground_fact_late" and row.get("fact") == "f03" for row in issues)
 
 
-@pytest.mark.parametrize("percent", [44, 45, 55, 65, 66])
+@pytest.mark.parametrize("percent", [44, 45, 55, 67, 68, 69])
 def test_turn_position_uses_planned_and_spoken_word_counts_inclusively(percent):
     outline, narration = _story()
     budgets = [50, 100, 10 * percent - 150, 100, 900 - 10 * percent]
@@ -108,7 +108,7 @@ def test_turn_position_uses_planned_and_spoken_word_counts_inclusively(percent):
         spoken.beats[0].text = words(length)
     for issues in (validate_outline(outline), validate_narration(narration, outline)):
         warnings = [row for row in issues if row["code"] == "steps_turn_position"]
-        if 45 <= percent <= 65:
+        if 45 <= percent <= 68:
             assert not warnings
         else:
             warning, = warnings

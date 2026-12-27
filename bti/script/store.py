@@ -25,6 +25,7 @@ from .kinds import LABELS
 SCHEMA_OUTLINE = "bti.outline/1"
 SCHEMA_NARRATION = "bti.narration/1"
 NARRATION_READER_FILE = "narration.reader.json"
+NARRATION_CONTEXT_FILE = "narration_context.json"
 CERTAINTY = ("established", "likely", "disputed", "view")
 FACT_MARKS = ("ground", "step", "other", "aside", "background")
 ROLES = ("cold_open", "ground", "chapter", "closing", "outro")

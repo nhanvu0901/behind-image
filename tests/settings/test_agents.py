@@ -79,8 +79,9 @@ def test_the_tracked_file_is_the_contract():
     assert {k: list(v) for k, v in c.steps.items()} == {"script": ["script.outline", "script.narration", "script.title"], "picks": ["picks"],      # titlestep: the title is the third role of step 2
                                                         "storyboard": ["draft", "edit.fast", "edit.deep"], "review": ["review"], "music": ["music"],
                                                         "ending_card": ["ending_card"], "narration_judge": ["narration_judge"],
-                                                        "script_second": ["script_second"]}
-    assert dict(c.step_defaults) == {"ending_card": "neonmed", "review": "neonmed", "narration_judge": "neonmed", "script_second": "neonmed"}
+                                                        "script_second": ["script_second"], "context_check": ["script.context_check"]}
+    assert dict(c.step_defaults) == {"ending_card": "neonmed", "review": "neonmed", "narration_judge": "neonmed", "script_second": "neonmed",
+                                     "context_check": "neonmed"}
     assert c.step_default("ending_card") == "neonmed" and c.step_default("script") is None
     assert c.step_default("review") == "neonmed"
     assert c.step_of("edit.deep") == "storyboard" and c.step_of("review") == "review" and c.step_of("library.restore") is None

@@ -16,7 +16,7 @@ from .stats import MAX_SENTENCE_WORDS, STYLE_TARGETS, WPS_DEFAULT, count_words, 
 from .limits import TURN_MAX_PCT, TURN_MIN_PCT
 from .limits import (
     ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_TURN_BACK_FACTS, CLOSING_MAX_WORDS,
-    ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, LOOK_INVITES_MAX, OFF_LINE_MAX, OFF_LINE_TOLERANCE, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING,
+    ENDING_MAX_WORDS, ENDING_MIN_WORDS, GROUND_TOLERANCE, LOOK_INVITES_MAX, OFF_LINE_MAX, OFF_LINE_TOLERANCE, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, TOTAL_OVER_BUDGET_WINDOW, WORDS_PER_THING,
 )
 from .prompting import answer_id, is_body, word_range
 from .store import FACT_MARKS, Narration, Outline, chapter_order_differs
@@ -804,11 +804,12 @@ def validate_narration(n: Narration, outline: Outline | None, *, wps: float = WP
     target = st["target_words"]
     if target:
         ratio = st["words"] / target
-        if ratio < 0.70:
-            out.append(issue("error", "words_under", f"Only {st['words']} words, under 70% of the outline’s {target} words."))
-        elif abs(ratio - 1) > BUDGET_WINDOW:
-            pct = round(BUDGET_WINDOW * 100)
-            out.append(issue("warning", "words_off_target", f"{st['words']} words; the outline budgets {target} words (more than {pct}% away)."))
+        if ratio < 1 - BUDGET_WINDOW:
+            pct = round((1 - BUDGET_WINDOW) * 100)
+            out.append(issue("error", "words_under", f"Only {st['words']} words, under {pct}% of the outline’s {target} words."))
+        elif ratio > 1 + TOTAL_OVER_BUDGET_WINDOW:
+            pct = round(TOTAL_OVER_BUDGET_WINDOW * 100)
+            out.append(issue("warning", "words_off_target", f"{st['words']} words; the outline budgets {target} words (more than {pct}% over)."))
     for ch in st["chapters"]:
         oc = outline.chapter(ch["id"]) if outline else None
         if not (oc and ch["budget"] and ch["id"] in have and ch["words"] and is_body(outline, oc)):
