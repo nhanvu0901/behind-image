@@ -75,7 +75,7 @@ Each line names the rule to check against; the rule and its numbers are written 
 - Plain sense & consistency: never contradict a date, fact, or judgment from an earlier chapter (keep public reception distinct from the artist's own intent). When sources disagree on a number or scale, note that accounts differ rather than tossing out a casual "either X or Y" and later stating one side as fact. Never use "then" or "next" for a spatial list if it puts real events out of chronological order, and never leave an eccentric action or obvious contradiction unexplained or hidden behind vague hedging like "isn't known".
 - The ending: count the words of the answer and the close against their limits, and run the test of THE CLOSE.
 - The closing invitation is simple, fresh, and fact-free; the outro belongs to this video alone and tells no fact.
-- No sentence, image or phrase of yours appears twice anywhere in the script.
+- Compare adjacent sentences and chapter joins by meaning. Fold repeated setup into the sentence that adds information. Keep every assigned fact and citation. Check that later names and numbers still respect earlier doubts.
 
 {{CASE_CHECKLIST}}
 {{NOTES}}

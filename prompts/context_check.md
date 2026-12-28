@@ -27,7 +27,7 @@ Rules:
 3. Choose AT MOST ONE concept and ONE chapter to clarify it — never cold_open, closing, or outro. Prefer the first chapter after the cold open where the painter or that concept is introduced.
 4. Two-boundary grounding rule:
    - "explain": 1–2 plain, concrete sentences defining how this general historical institution or custom worked in everyday terms. Use general historical knowledge only for this plain definition. Do NOT add extra dates, extra proper names, jargon, or phrases like "historians say" or "scholars believe".
-   - "painting_link": at most 1 short sentence connecting that concept to THIS painting using ONLY facts already present in the FACT TABLE or FULL NARRATION. Never invent painting-specific claims.
+   - "painting_link": at most 1 short sentence connecting that concept to THIS painting using ONLY facts already present in the FACT TABLE or FULL NARRATION. Never invent painting-specific claims. Return an empty string if either neighbouring paragraph already makes the connection. Never repeat its date or event just to illustrate the definition.
 5. Spoiler guard: if the chosen chapter comes before the ENDING ANSWER, NEVER reveal or spoil the ending answer or mid-video turn in "painting_link". Frame only why the concept makes the setting, occasion, or date meaningful, leaving the final conclusion for the ending answer.
 
 ANSWER WITH ONE JSON OBJECT AND NOTHING ELSE:
