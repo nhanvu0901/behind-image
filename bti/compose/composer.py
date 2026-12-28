@@ -1171,6 +1171,12 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 for item in all_shot_members
             )
         )
+        is_stock_broll_clip = (
+            (tid == "FOOT-01")
+            and (not is_animation_shot)
+            and isinstance(asset_credit, dict)
+            and str(asset_credit.get("source") or "").strip().lower() in ("pexels", "pixabay")
+        )
         if tid == "FOOT-01":
             if prev_foot_asset == key:
                 cont_in = max(0.0, start - prev_foot_run_start)
@@ -3093,7 +3099,32 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             strips = []
             title, by = picture_caption(key, caption_records, captions)
             record = caption_records.get(key, {})
-            if title and not by:
+            if is_stock_broll_clip:
+                title, by = "", ""
+                for item in all_shot_members:
+                    subject = cast.get(item.get("about"), {})
+                    if subject.get("kind") != "place":
+                        continue
+                    orig = original_shows.get(item["id"])
+                    want = wanted.get(orig.get("want"), {}) if isinstance(orig, dict) else {}
+                    if not (subject["id"] in record.get("shows", [])
+                            or {"picture": key} in subject.get("shown_by", [])
+                            or (want.get("subject") == subject["id"] and want.get("picture") == key)):
+                        continue
+                    place_name = str(subject.get("name") or "").strip()
+                    if not (place_name and not has_vietnamese(place_name) and caption_value_valid(place_name, key)):
+                        continue
+                    title = place_name
+                    candidate = safe_sub(subject, item["id"])
+                    if candidate and not has_vietnamese(candidate) and caption_value_valid({"title": title, "by": candidate}, key):
+                        by = candidate
+                    notes.append({"moment": item["id"], "rule": "C5",
+                                  "what": "stock place clip caption normalized to cast place name"})
+                    break
+                if not title:
+                    notes.append({"moment": moment["id"], "rule": "C5",
+                                  "what": "generic stock B-roll clip; caption overlay omitted"})
+            elif title and not by:
                 for item in all_shot_members:
                     subject = cast.get(item.get("about"), {})
                     if subject.get("kind") not in ("person", "place"):
@@ -3108,14 +3139,15 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                         by = candidate
                         notes.append({"moment": item["id"], "rule": "C5", "what": "caption second line taken from the cast"})
                         break
-            caption_params = {"title": title, "artist_year": by, "pop_in_s": 0.0, "fade_out_s": 0.0}
-            if not by:
-                caption_params["strip_y_top_pct"] = 82.0
-            if title and plain_picture_caption(key):
-                caption_params.update(plain_caption_params(caption_style))
-            if title and overlay("X-ANN-02", caption_params, start, end - start, allow_short=True):
-                strips.append(shot["overlays"][-1])
-            else:
+            if title:
+                caption_params = {"title": title, "artist_year": by, "pop_in_s": 0.0, "fade_out_s": 0.0}
+                if not by:
+                    caption_params["strip_y_top_pct"] = 82.0
+                if plain_picture_caption(key) or (is_stock_broll_clip and caption_style.get("look") == "plain"):
+                    caption_params.update(plain_caption_params(caption_style))
+                if overlay("X-ANN-02", caption_params, start, end - start, allow_short=True):
+                    strips.append(shot["overlays"][-1])
+            elif not is_stock_broll_clip:
                 notes.append({"moment": moment["id"], "rule": "C5", "what": "picture has no caption"})
             if tid == "X-LAY-01":
                 _fit_picture_above_strips(params, asset, strips, bundle, part_box)

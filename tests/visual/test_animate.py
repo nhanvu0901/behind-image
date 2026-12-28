@@ -122,9 +122,13 @@ def test_schema_and_validation_for_animations_signature_and_map_via():
     map_shape_errors = [e for e in schema.VALIDATOR.iter_errors(visual_map)]
     assert map_shape_errors == []
 
-    # Invalid signature (>2 items or unknown style)
+    # Signature accepts up to 4 valid styles; rejects >4 or unknown style
+    good_sig = json.loads(json.dumps(visual))
+    good_sig["visual_signature"] = ["gallery_wall", "ink_to_oil", "archival_print", "cartographic_map"]
+    assert list(schema.VALIDATOR.iter_errors(good_sig)) == []
+
     bad_sig = json.loads(json.dumps(visual))
-    bad_sig["visual_signature"] = ["gallery_wall", "ink_to_oil", "archival_print"]
+    bad_sig["visual_signature"] = ["gallery_wall", "ink_to_oil", "archival_print", "sketchbook_folio", "cartographic_map"]
     assert list(schema.VALIDATOR.iter_errors(bad_sig))
 
     bad_sig2 = json.loads(json.dumps(visual))
@@ -155,11 +159,20 @@ def test_schema_and_validation_for_animations_signature_and_map_via():
     close_codes = {i.get("code") for i in validate.validate(in_close, timing, picks)}
     assert "animation_in_close" in close_codes
 
-    # Max 2 animations per video
+    # Max 4 animations per video
+    four_anims = json.loads(json.dumps(visual))
+    four_anims["animations"] = [
+        {"id": f"a{i}", "style": "gallery_wall", "title": f"T{i}", "status": "open", "picture": None}
+        for i in range(4)
+    ]
+    assert list(schema.VALIDATOR.iter_errors(four_anims)) == []
+    four_codes = {i.get("code") for i in validate.validate(four_anims, timing, picks)}
+    assert "animations_too_many" not in four_codes
+
     too_many = json.loads(json.dumps(visual))
     too_many["animations"] = [
         {"id": f"a{i}", "style": "gallery_wall", "title": f"T{i}", "status": "open", "picture": None}
-        for i in range(3)
+        for i in range(5)
     ]
     assert list(schema.VALIDATOR.iter_errors(too_many))
 

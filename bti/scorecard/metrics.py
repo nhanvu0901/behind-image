@@ -460,6 +460,19 @@ def _borrowed_shot_asset(shot: dict, main: str | None, spec: dict | None, style_
     return None
 
 
+def _uncaptioned_footage_ok(shot: dict, asset_meta: Any) -> bool:
+    if shot.get("technique") != "FOOT-01" or not isinstance(asset_meta, dict):
+        return False
+    if asset_meta.get("origin") == "animation":
+        return True
+    credit = asset_meta.get("credit")
+    if isinstance(credit, dict):
+        source = str(credit.get("source") or "").strip().lower()
+        if source in ("animation", "generated_animation", "pexels", "pixabay"):
+            return True
+    return False
+
+
 def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
     min_s = float(tgt["borrowed_min_s"])
     max_gap_s = float(tgt["borrowed_max_gap_s"])
@@ -476,7 +489,7 @@ def _metric_borrowed_pictures(c: VC._Ctx, main: str | None, tgt: dict) -> dict:
         shot = c.shots[i]
         if shot.get("technique") == "MAP-01":
             named = any(str(place.get("name") or "").strip() for place in (shot.get("params") or {}).get("places", []))
-        missing_count = int(not bool(named))
+        missing_count = int(not bool(named) and not _uncaptioned_footage_ok(shot, c.assets.get(asset)))
         if shot.get("technique") == "LAY-01":
             missing_count = sum(
                 1 for side in ("left", "right")

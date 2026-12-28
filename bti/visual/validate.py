@@ -489,8 +489,8 @@ def check_cast_and_wanted_v4(ctx: ValidationContext) -> None:
         for ident, n in counts.items():
             if n > 1:
                 ctx.issue("shape", ident if kind == "moments" else None, f"{kind}: id {ident} occurs {n} times; give each entry a unique id.")
-    if len(ctx.animations_list) > 2:
-        ctx.issue("V4", None, f"animations: at most 2 animation entries are allowed per video (got {len(ctx.animations_list)}).", path="animations", code="animations_too_many")
+    if len(ctx.animations_list) > 4:
+        ctx.issue("V4", None, f"animations: at most 4 animation entries are allowed per video (got {len(ctx.animations_list)}).", path="animations", code="animations_too_many")
     used_animations = set()
     for m in doc["moments"]:
         if isinstance(m.get("show"), dict) and isinstance(m["show"].get("animation"), str):

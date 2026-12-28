@@ -84,8 +84,8 @@ CAPTION_TITLE = STR | {"maxLength": CAPTION_MAX}
 CAPTION = {"oneOf": [CAPTION_TITLE, obj({"title": CAPTION_TITLE, "by": {"type": "string", "maxLength": CAPTION_BY_MAX}})]}
 SCHEMA = obj({"schema": {"const": "bti.visual/1"}, "made_from": obj({"narration": STR, "timing": STR}),
               "cast": array(CAST), "heads": array(STR) | {"uniqueItems": True}, "wanted": array(WANTED),
-              "visual_signature": {"type": "array", "items": {"enum": SIGNATURE_STYLES}, "minItems": 1, "maxItems": 2},
-              "animations": {"type": "array", "items": ANIMATION, "maxItems": 2},
+              "visual_signature": {"type": "array", "items": {"enum": SIGNATURE_STYLES}, "minItems": 1, "maxItems": 4},
+              "animations": {"type": "array", "items": ANIMATION, "maxItems": 4},
               "moments": array(MOMENT),
               "captions": {"type": "object", "additionalProperties": CAPTION}},
              ["schema", "made_from", "cast", "wanted", "moments"])

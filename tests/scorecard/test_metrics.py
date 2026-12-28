@@ -488,3 +488,48 @@ def test_scorecard_report_displays_excluded_end_screen_seconds():
     assert "Màn hình kết thúc miễn tính 7" in scorecard_md(card)
     card["excluded_seconds"] = 0
     assert "Màn hình kết thúc miễn tính" not in scorecard_md(card)
+
+
+def test_borrowed_pictures_exempts_uncaptioned_animation_and_stock_footage(tmp_path):
+    from bti.engine import registry
+    from bti.scorecard.metrics import _ctx_for, _metric_borrowed_pictures
+
+    sb = {
+        "assets": {
+            "main": {},
+            "anim_src": {"credit": {"source": "animation"}},
+            "anim_gen": {"credit": {"source": "generated_animation"}},
+            "anim_origin": {"origin": "animation"},
+            "pexels_clip": {"credit": {"source": "pexels"}},
+            "pixabay_clip": {"credit": {"source": "pixabay"}},
+            "commons_clip": {"credit": {"source": "commons"}},
+            "museum_pic": {"credit": {"source": "met"}},
+            "pexels_still": {"credit": {"source": "pexels"}},
+        },
+        "end": {"t": 32},
+        "shots": [
+            {"id": "s1", "start": {"t": 0}, "technique": "FOOT-01", "slots": {"footage": {"asset": "anim_src"}}, "params": {}, "overlays": []},
+            {"id": "s2", "start": {"t": 2}, "technique": "FOOT-01", "slots": {"footage": {"asset": "anim_gen"}}, "params": {}, "overlays": []},
+            {"id": "s3", "start": {"t": 6}, "technique": "FOOT-01", "slots": {"footage": {"asset": "anim_origin"}}, "params": {}, "overlays": []},
+            {"id": "s4", "start": {"t": 10}, "technique": "FOOT-01", "slots": {"footage": {"asset": "pexels_clip"}}, "params": {}, "overlays": []},
+            {"id": "s5", "start": {"t": 14}, "technique": "FOOT-01", "slots": {"footage": {"asset": "pixabay_clip"}}, "params": {}, "overlays": []},
+            {"id": "s6", "start": {"t": 18}, "technique": "FOOT-01", "slots": {"footage": {"asset": "commons_clip"}}, "params": {}, "overlays": []},
+            {"id": "s7", "start": {"t": 22}, "technique": "X-LAY-01", "slots": {"image": {"asset": "museum_pic"}}, "params": {}, "overlays": []},
+            {"id": "s8", "start": {"t": 27}, "technique": "X-LAY-01", "slots": {"image": {"asset": "pexels_still"}}, "params": {}, "overlays": []},
+        ],
+    }
+    ctx = _ctx_for(tmp_path, sb, {"duration": 32, "words": []}, registry.load_bundle("gae"))
+    metric = _metric_borrowed_pictures(ctx, "main", load_targets("gae"))
+    by_id = {it["shot"]: it for it in metric["items"]}
+
+    for sid in ("s1", "s2", "s3", "s4", "s5"):
+        assert by_id[sid]["unnamed"] is False, sid
+        assert by_id[sid]["unnamed_count"] == 0, sid
+    # Duration checks remain active for uncaptioned animations/stock clips.
+    assert by_id["s1"]["under_3s"] is True
+    # Non-stock FOOT-01 and X-LAY-01 stills without captions still count as unnamed.
+    for sid in ("s6", "s7", "s8"):
+        assert by_id[sid]["unnamed"] is True, sid
+        assert by_id[sid]["unnamed_count"] == 1, sid
+    assert metric["value"]["unnamed_count"] == 3
+    assert metric["ok"] is False

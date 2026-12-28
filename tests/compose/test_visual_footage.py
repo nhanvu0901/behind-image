@@ -176,3 +176,93 @@ def test_animation_foot_shot_disables_push_zoom(marker):
     shot, = [s for s in board["shots"] if s["technique"] == "FOOT-01"]
     assert shot["params"]["push_zoom"] == 1.0
 
+
+@pytest.mark.parametrize("source", ["pexels", "pixabay", "Pexels"])
+@pytest.mark.parametrize("about_kind", [None, "thing", "work", "person"])
+def test_generic_stock_broll_clip_omits_caption_overlay(source, about_kind):
+    visual, timing, picks = clip_documents()
+    picks["assets"]["clip"].update(
+        caption="Jeweler Working on a Ring",
+        caption_by="Pouring molten gold into a mold",
+        credit={"source": source, "author": "Stock Author", "source_url": "https://www.pexels.com/video/12345/"},
+    )
+    if about_kind is None:
+        visual["cast"] = []
+        visual["moments"][1]["about"] = None
+    else:
+        visual["cast"] = [{"id": "s1", "kind": about_kind, "name": "Goldsmith", "also": [],
+                           "strip": False, "sub": "metalworking craft", "shown_by": [{"picture": "clip"}]}]
+        visual["moments"][1]["about"] = "s1"
+
+    board, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot, = [s for s in board["shots"] if s["technique"] == "FOOT-01"]
+    assert not any(o["technique"] == "X-ANN-02" for o in shot["overlays"])
+    assert any(n["rule"] == "C5" and n["what"] == "generic stock B-roll clip; caption overlay omitted" for n in notes)
+
+
+@pytest.mark.parametrize("source", ["pexels", "pixabay"])
+@pytest.mark.parametrize("link_mode", ["want", "shown_by", "shows"])
+def test_stock_place_clip_uses_clean_cast_place_caption(source, link_mode):
+    visual, timing, picks = clip_documents()
+    place = {"id": "bruges", "kind": "place", "name": "Bruges", "also": [], "strip": False,
+             "sub": "Flanders", "shown_by": [{"picture": "clip"}] if link_mode == "shown_by" else []}
+    visual["cast"] = [place]
+    visual["moments"][1]["about"] = "bruges"
+    if link_mode == "want":
+        visual["wanted"][0]["subject"] = "bruges"
+    else:
+        visual["moments"][1]["show"] = {"picture": "clip"}
+        visual["wanted"] = []
+    clip = picks["assets"]["clip"]
+    clip.update(
+        caption="Misty Canal with Historic Bridge in Bruges",
+        caption_by="Stock video slug",
+        credit={"source": source, "author": "Stock Author", "source_url": "https://www.pexels.com/video/67890/"},
+    )
+    if link_mode == "shows":
+        clip["shows"] = ["bruges"]
+
+    board, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot, = [s for s in board["shots"] if s["technique"] == "FOOT-01"]
+    caption, = [o for o in shot["overlays"] if o["technique"] == "X-ANN-02"]
+    assert caption["params"]["title"] == "Bruges"
+    assert caption["params"]["artist_year"] == "Flanders"
+    assert caption["params"]["look"] == "plain"
+    assert any(n["rule"] == "C5" and n["what"] == "stock place clip caption normalized to cast place name" for n in notes)
+
+
+def test_stock_place_clip_handles_missing_caption_and_invalid_sub():
+    visual, timing, picks = clip_documents()
+    visual["cast"] = [{"id": "bruges", "kind": "place", "name": "Bruges", "also": [], "strip": False,
+                       "sub": "Bruges, Belgium", "shown_by": []}]
+    visual["wanted"][0]["subject"] = "bruges"
+    visual["moments"][1]["about"] = "bruges"
+    picks["assets"]["clip"].pop("caption")
+    picks["assets"]["clip"].pop("caption_by")
+    picks["assets"]["clip"]["credit"] = {"source": "pexels", "author": "Stock Author"}
+
+    board, notes = compose(visual, timing, picks, {"id": "gae"})
+    shot, = [s for s in board["shots"] if s["technique"] == "FOOT-01"]
+    caption, = [o for o in shot["overlays"] if o["technique"] == "X-ANN-02"]
+    assert caption["params"]["title"] == "Bruges"
+    assert caption["params"]["artist_year"] == ""
+    assert caption["params"]["look"] == "plain"
+    assert any(n["rule"] == "C5" and n["what"] == "stock place clip caption normalized to cast place name" for n in notes)
+
+
+def test_stock_source_image_xlay_keeps_museum_caption():
+    visual, timing, picks = clip_documents()
+    visual["moments"][1]["show"] = {"picture": "photo"}
+    visual["wanted"] = []
+    picks["assets"]["photo"] = {
+        "kind": "image", "file": "media/photo.jpg", "width": 800, "height": 600,
+        "caption": "Bruges Belfry", "caption_by": "Museum Archive, 1905",
+        "credit": {"source": "pexels", "author": "Archive"},
+    }
+
+    board, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot, = [s for s in board["shots"] if s["technique"] == "X-LAY-01"]
+    caption, = [o for o in shot["overlays"] if o["technique"] == "X-ANN-02"]
+    assert caption["params"]["title"] == "Bruges Belfry"
+    assert caption["params"]["artist_year"] == "Museum Archive, 1905"
+
