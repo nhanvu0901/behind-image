@@ -1157,6 +1157,20 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
             context["asset_right"] = {"w": right.get("width"), "h": right.get("height")}
         entry = registry.RENDERERS.get(tid)
         params = deepcopy(entry[0].default_params(tid, bundle.spec(tid), context, bundle) if entry else bundle.param_defaults(tid))
+        all_shot_members = list(members(moment))
+        borrowed_shot = key != main and tid in ("X-LAY-01", "FOOT-01")
+        asset_credit = asset.get("credit") if isinstance(asset, dict) else None
+        is_animation_shot = borrowed_shot and (
+            key in anim_keys
+            or (isinstance(asset_credit, dict) and asset_credit.get("source") in ("animation", "generated_animation"))
+            or (isinstance(asset, dict) and asset.get("origin") == "animation")
+            or any(
+                isinstance(orig := original_shows.get(item["id"]), dict)
+                and "animation" in orig
+                and animations.get(orig["animation"], {}).get("picture") == key
+                for item in all_shot_members
+            )
+        )
         if tid == "FOOT-01":
             if prev_foot_asset == key:
                 cont_in = max(0.0, start - prev_foot_run_start)
@@ -1170,7 +1184,7 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 source_in_s = 0
             params.update(fit=clip_style.get("fit", "cover"), contain_pct=clip_style.get("contain_pct", params["contain_pct"]),
                           contain_bg="matte", source_in_s=source_in_s, end_behavior="hold",
-                          push_zoom=1 + PICTURE_PUSH if moment.get("move") == "push" else 1.0)
+                          push_zoom=1.0 if is_animation_shot else (1 + PICTURE_PUSH if moment.get("move") == "push" else 1.0))
         else:
             prev_foot_asset = None
         if tid == "X-LAY-01" and moment["_pair_fallback"] and params.get("camera"):
@@ -2283,20 +2297,6 @@ def compose(visual, timing, picks, style, current=None, *, project_dir=None, clo
                 if round(end - at, 6) > 0:
                     overlay(teaser.TEASER_TECHNIQUE, {"at": region_name, "box": box}, at, end - at)
 
-        all_shot_members = list(members(moment))
-        borrowed_shot = key != main and tid in ("X-LAY-01", "FOOT-01")
-        asset_credit = asset.get("credit") if isinstance(asset, dict) else None
-        is_animation_shot = borrowed_shot and (
-            key in anim_keys
-            or (isinstance(asset_credit, dict) and asset_credit.get("source") in ("animation", "generated_animation"))
-            or (isinstance(asset, dict) and asset.get("origin") == "animation")
-            or any(
-                isinstance(orig := original_shows.get(item["id"]), dict)
-                and "animation" in orig
-                and animations.get(orig["animation"], {}).get("picture") == key
-                for item in all_shot_members
-            )
-        )
         placed_cards = []
         for cont_params, cont_at, cont_dur, subject, minimum_end in pending_intro_continuations.pop(i, []):
             if not borrowed_shot and overlay("X-ANN-01", cont_params, cont_at, cont_dur, allow_short=True):

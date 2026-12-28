@@ -1249,6 +1249,27 @@ def _build_archival_print_sheet(
     return sheet_u8.astype(np.float32), sweep_targets, box_rect
 
 
+def _archival_print_camera_keys(
+    is_portrait_hero: bool,
+) -> tuple[
+    list[tuple[float, float]],
+    list[tuple[float, float]],
+    list[tuple[float, float]],
+    list[tuple[float, float]],
+]:
+    """Return PCHIP camera tracks (cx, cy, vw, angle_deg) that keep the masthead & top rule inside 1080p."""
+    if is_portrait_hero:
+        cx_keys = [(0.0, 1240.0), (0.20, 1236.0), (0.42, 1214.0), (0.58, 1204.0), (0.72, 1199.0), (1.0, 1195.0)]
+        cy_keys = [(0.0, 880.0),  (0.20, 845.0),  (0.42, 774.0),  (0.58, 752.0),  (0.72, 742.0),  (1.0, 735.0)]
+        vw_keys = [(0.0, 3440.0), (0.20, 3180.0), (0.42, 2660.0), (0.58, 2540.0), (0.72, 2490.0), (1.0, 2460.0)]
+    else:
+        cx_keys = [(0.0, 1240.0), (0.20, 1240.0), (0.42, 1238.0), (0.58, 1237.0), (0.72, 1236.0), (1.0, 1236.0)]
+        cy_keys = [(0.0, 880.0),  (0.20, 842.0),  (0.42, 756.0),  (0.58, 728.0),  (0.72, 715.0),  (1.0, 708.0)]
+        vw_keys = [(0.0, 3440.0), (0.20, 3120.0), (0.42, 2580.0), (0.58, 2440.0), (0.72, 2390.0), (1.0, 2360.0)]
+    ang_keys = [(0.0, -1.90), (0.20, -1.32),  (0.46, -0.55),  (0.72, -0.22),  (1.0, -0.06)]
+    return cx_keys, cy_keys, vw_keys, ang_keys
+
+
 def render_archival_print(ctx: AnimationContext) -> Path:
     """Render the archival_print broadsheet animation clip."""
     spec = ctx.spec
@@ -1305,15 +1326,7 @@ def render_archival_print(ctx: AnimationContext) -> Path:
     #   0 -> 20%: slightly angled unfolded newspaper resting on dark walnut desk
     #   20% -> 72%: push in across woodcut engraving to readable lead story + engraving
     #   72% -> 100%: gentle steady hold with subtle drift
-    if layout_meta.get("is_portrait_hero"):
-        cx_keys = [(0.0, 1240.0), (0.20, 1236.0), (0.42, 1214.0), (0.58, 1204.0), (0.72, 1199.0), (1.0, 1195.0)]
-        cy_keys = [(0.0, 880.0),  (0.20, 845.0),  (0.42, 774.0),  (0.58, 752.0),  (0.72, 742.0),  (1.0, 735.0)]
-        vw_keys = [(0.0, 3440.0), (0.20, 3180.0), (0.42, 2660.0), (0.58, 2540.0), (0.72, 2490.0), (1.0, 2460.0)]
-    else:
-        cx_keys = [(0.0, 1240.0), (0.20, 1245.0), (0.42, 1168.0), (0.58, 1112.0), (0.72, 1086.0), (1.0, 1068.0)]
-        cy_keys = [(0.0, 880.0),  (0.20, 856.0),  (0.42, 768.0),  (0.58, 738.0),  (0.72, 728.0),  (1.0, 720.0)]
-        vw_keys = [(0.0, 3440.0), (0.20, 3060.0), (0.42, 2280.0), (0.58, 2080.0), (0.72, 2036.0), (1.0, 1984.0)]
-    ang_keys = [(0.0, -1.90), (0.20, -1.32),  (0.46, -0.55),  (0.72, -0.22),  (1.0, -0.06)]
+    cx_keys, cy_keys, vw_keys, ang_keys = _archival_print_camera_keys(bool(layout_meta.get("is_portrait_hero")))
 
     sheet_work = sheet_base_f.copy()
     sheet_center = (_AP_SHEET_W * 0.5, _AP_SHEET_H * 0.5)

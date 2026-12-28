@@ -32,6 +32,54 @@ from .common import (
     render_clip,
 )
 
+def _truncate_words(text: str, max_chars: int) -> str:
+    """Truncate text cleanly on a word boundary with an ellipsis when exceeding max_chars."""
+    s = _clean_text(text)
+    if len(s) <= max_chars:
+        return s
+    limit = max(1, max_chars - 1)
+    cut = s[:limit]
+    if limit < len(s) and not s[limit].isspace() and " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    cut = cut.rstrip(" ,;:-—–")
+    if not cut:
+        cut = s[:limit].rstrip()
+    return cut + "…"
+
+
+def _fit_plaque_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    *,
+    kind: str,
+    start_size: int,
+    min_size: int,
+    max_chars: int,
+    max_text_w: float,
+) -> tuple[str, object, int]:
+    """Fit museum plaque text cleanly without mid-word truncation, gently shrinking font size if needed."""
+    fitted = _truncate_words(text, max_chars)
+    size = start_size
+    font = _font(kind, size)
+    while size > min_size and draw.textlength(fitted, font=font) > max_text_w:
+        size -= 1
+        font = _font(kind, size)
+    if draw.textlength(fitted, font=font) > max_text_w:
+        words = fitted.rstrip("…").split()
+        while len(words) > 1:
+            words.pop()
+            cand = " ".join(words).rstrip(" ,;:-—–") + "…"
+            if draw.textlength(cand, font=font) <= max_text_w:
+                fitted = cand
+                break
+        else:
+            raw = words[0] if words else fitted.rstrip("…")
+            while len(raw) > 1 and draw.textlength(raw + "…", font=font) > max_text_w:
+                raw = raw[:-1]
+            fitted = raw + "…"
+    return fitted, font, size
+
+
 def _build_architectural_gallery_wall(items: list[tuple[np.ndarray, str]], subtitle: str) -> tuple[np.ndarray, list[float]]:
     n = len(items)
     spacing = 1220
@@ -127,8 +175,7 @@ def _build_architectural_gallery_wall(items: list[tuple[np.ndarray, str]], subti
         d.rectangle([cx - 26, 98, cx + 26, 126], fill=(54, 45, 36, 245))
         d.ellipse([cx - 18, 119, cx + 18, 134], fill=(252, 236, 198, 220))
 
-    f_t = _font("ital", 25)
-    f_s = _font("reg", 19)
+    max_plaque_text_w = 450.0
     cy_mid = 520
     centers: list[float] = []
 
@@ -183,9 +230,20 @@ def _build_architectural_gallery_wall(items: list[tuple[np.ndarray, str]], subti
         # Crisp English museum wall placard beside lower-right edge of frame
         px0 = fx1 + 26
         py0 = fy1 - 96
-        pl_title = _clean_text(label, "Untitled Study")[:32]
-        pl_sub = _clean_text(subtitle, "")[:34]
-        plw = max(210, int(max(d.textlength(pl_title, font=f_t), d.textlength(pl_sub, font=f_s) if pl_sub else 0)) + 40)
+        pl_title, f_t, t_size = _fit_plaque_text(
+            d, _clean_text(label, "Untitled Study"),
+            kind="ital", start_size=25, min_size=18, max_chars=52, max_text_w=max_plaque_text_w,
+        )
+        raw_sub = _clean_text(subtitle, "")
+        if raw_sub:
+            pl_sub, f_s, s_size = _fit_plaque_text(
+                d, raw_sub,
+                kind="reg", start_size=19, min_size=15, max_chars=56, max_text_w=max_plaque_text_w,
+            )
+            sub_w = d.textlength(pl_sub, font=f_s)
+        else:
+            pl_sub, f_s, s_size, sub_w = "", None, 19, 0.0
+        plw = max(210, int(max(d.textlength(pl_title, font=f_t), sub_w)) + 40)
         plh = 84 if pl_sub else 56
         if px0 + plw > cx + 505:
             # Place below frame right edge if artwork is very wide
@@ -199,9 +257,9 @@ def _build_architectural_gallery_wall(items: list[tuple[np.ndarray, str]], subti
         d.rectangle([px0, py0, px0 + plw, py0 + plh], fill=(*PAPER, 248))
         d.rectangle([px0 + 4, py0 + 4, px0 + plw - 4, py0 + plh - 4], outline=(188, 176, 152, 210), width=1)
         d.line([(px0 + 18, py0 + 43), (px0 + 68, py0 + 43)], fill=(*CRIMSON, 215), width=2)
-        d.text((px0 + 18, py0 + 11), pl_title, font=f_t, fill=(*INK, 248))
-        if pl_sub:
-            d.text((px0 + 18, py0 + 50), pl_sub, font=f_s, fill=(*INK_MID, 232))
+        d.text((px0 + 18, py0 + 11 + (25 - t_size) // 2), pl_title, font=f_t, fill=(*INK, 248))
+        if pl_sub and f_s is not None:
+            d.text((px0 + 18, py0 + 50 + (19 - s_size) // 2), pl_sub, font=f_s, fill=(*INK_MID, 232))
 
         centers.append(float(cx + 36))
 

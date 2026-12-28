@@ -887,3 +887,105 @@ def test_render_clip_applies_vignette_fade_and_keeps_final_frame(tmp_path: Path,
     assert int(captured[2][1].mean()) == 130
 
 
+def test_archival_print_landscape_camera_keeps_masthead_and_rule_inside_frame():
+    import math
+    from bti.visual.animations import archival_print as ap
+    from bti.visual.animations.common import H, W, _font
+
+    for is_portrait in (False, True):
+        cx_keys, cy_keys, vw_keys, ang_keys = ap._archival_print_camera_keys(is_portrait)
+        for title in ("THE DISPATCH", "1594 Archducal Inventory", "The Great Chronicle of Antwerp 1594"):
+            mast_text = title.upper()
+            mast_track = 8.5 if len(mast_text) <= 22 else (5.0 if len(mast_text) <= 34 else 2.2)
+            mast_size = 122 if len(mast_text) <= 22 else (92 if len(mast_text) <= 34 else (68 if len(mast_text) <= 46 else 52))
+            f_mast = _font("med", mast_size)
+            while mast_size > 40:
+                f_mast = _font("med", mast_size)
+                tw = sum(f_mast.getlength(c) for c in mast_text) + mast_track * max(0, len(mast_text) - 1)
+                if tw <= 1580.0:
+                    break
+                mast_size -= 4
+                mast_track = max(1.0, mast_track * 0.88)
+            bb = f_mast.getbbox(mast_text)
+            m_top = 152 - (bb[3] + bb[1]) / 2.0 + bb[1]
+            m_x0 = ap._AP_SHEET_W / 2.0 - tw / 2.0
+            m_x1 = ap._AP_SHEET_W / 2.0 + tw / 2.0
+
+            for step in range(51):
+                u = step * 0.02
+                cx = ap._eval_pchip_track(u, cx_keys)
+                cy = ap._eval_pchip_track(u, cy_keys)
+                vw = ap._eval_pchip_track(u, vw_keys)
+                ang = ap._eval_pchip_track(u, ang_keys)
+                scale = W / vw
+                rad = math.radians(ang)
+                ca, sa = math.cos(rad) * scale, math.sin(rad) * scale
+
+                def proj(px: float, py: float) -> tuple[float, float]:
+                    return (
+                        W * 0.5 + ca * (px - cx) - sa * (py - cy),
+                        H * 0.5 + sa * (px - cx) + ca * (py - cy),
+                    )
+
+                for rx in (108.0, ap._AP_SHEET_W * 0.5, ap._AP_SHEET_W - 108.0):
+                    _, ry = proj(rx, 74.0)
+                    assert ry >= 16.0, f"top rule clipped (portrait={is_portrait}, u={u:.2f}, y={ry:.1f})"
+                for mx in (m_x0, ap._AP_SHEET_W * 0.5, m_x1):
+                    px_s, py_s = proj(mx, m_top)
+                    assert py_s >= 42.0, f"masthead clipped (portrait={is_portrait}, {title!r}, u={u:.2f}, y={py_s:.1f})"
+                    assert 0.0 <= px_s <= W, f"masthead x out of frame ({px_s:.1f}) at u={u:.2f}"
+
+
+def test_gallery_wall_plaque_preserves_full_title_and_truncates_on_word_boundary():
+    from PIL import Image, ImageDraw
+    from bti.visual.animations import gallery_wall as gw
+
+    d = ImageDraw.Draw(Image.new("RGB", (64, 64)))
+    title = "The Months in Jongelinck's Dining Room"
+    fitted, font, size = gw._fit_plaque_text(
+        d, title, kind="ital", start_size=25, min_size=18, max_chars=52, max_text_w=450.0,
+    )
+    assert fitted == title
+    assert size == 25
+    assert d.textlength(fitted, font=font) <= 450.0
+
+    # Longer title shrinks smoothly without cutting mid-word
+    medium = "The Hunters in the Snow (December-January)"
+    med_fitted, med_font, med_size = gw._fit_plaque_text(
+        d, medium, kind="ital", start_size=25, min_size=18, max_chars=52, max_text_w=450.0,
+    )
+    assert med_fitted == medium
+    assert 18 <= med_size <= 25
+    assert d.textlength(med_fitted, font=med_font) <= 450.0
+
+    # Overly long title & subtitle truncate strictly at word boundaries with ellipsis
+    long_title = "A Remarkable Winter Landscape Painted for Nicolaes Jongelinck's Dining Hall in Antwerp"
+    lt_fitted, lt_font, _ = gw._fit_plaque_text(
+        d, long_title, kind="ital", start_size=25, min_size=18, max_chars=52, max_text_w=450.0,
+    )
+    assert lt_fitted.endswith("…")
+    assert d.textlength(lt_fitted, font=lt_font) <= 450.0
+    stem = lt_fitted[:-1]
+    assert long_title.startswith(stem)
+    assert long_title[len(stem)].isspace()
+
+    long_sub = "Kunsthistorisches Museum Vienna, Northern Renaissance Gallery Room Nine"
+    ls_fitted, ls_font, _ = gw._fit_plaque_text(
+        d, long_sub, kind="reg", start_size=19, min_size=15, max_chars=56, max_text_w=450.0,
+    )
+    assert ls_fitted.endswith("…")
+    assert d.textlength(ls_fitted, font=ls_font) <= 450.0
+    sub_stem = ls_fitted[:-1]
+    assert long_sub.startswith(sub_stem)
+    assert long_sub[len(sub_stem)].isspace()
+
+    # End-to-end wall render with wide landscape plates
+    wide = np.full((360, 640, 3), (120, 100, 82), dtype=np.uint8)
+    wall, centers = gw._build_architectural_gallery_wall(
+        [(wide, title), (wide, medium), (wide, long_title)],
+        "Antwerp, 1565 · Oil on oak panel",
+    )
+    assert wall.ndim == 3 and len(centers) == 3
+
+
+

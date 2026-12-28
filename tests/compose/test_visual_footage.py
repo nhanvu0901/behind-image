@@ -155,3 +155,24 @@ def test_synthetic_clip_renders_reviews_and_writes_credits(tmp_path):
     assert "Example Archive" in clip_line
     assert "https://www.youtube.com/watch?v=aaaaaaaaaaa" in clip_line
     assert "12.250–16.250 s" in clip_line
+
+
+@pytest.mark.parametrize("marker", ["origin", "credit_animation", "credit_generated", "anim_list"])
+def test_animation_foot_shot_disables_push_zoom(marker):
+    visual, timing, picks = clip_documents()
+    visual["moments"][1]["move"] = "push"
+    clip = picks["assets"]["clip"]
+    clip["credit"] = {"source": "test"}
+    if marker == "origin":
+        clip["origin"] = "animation"
+    elif marker == "credit_animation":
+        clip["credit"] = {"source": "animation"}
+    elif marker == "credit_generated":
+        clip["credit"] = {"source": "generated_animation"}
+    elif marker == "anim_list":
+        visual["animations"] = [{"id": "a1", "style": "archival_print", "picture": "clip", "status": "done"}]
+
+    board, _ = compose(visual, timing, picks, {"id": "gae"})
+    shot, = [s for s in board["shots"] if s["technique"] == "FOOT-01"]
+    assert shot["params"]["push_zoom"] == 1.0
+
