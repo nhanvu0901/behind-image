@@ -1,0 +1,717 @@
+"""Shared matting, sprite-sheet splitting, agy plate generation, and compositing helpers
+for fine-art narrative animation styles."""
+from __future__ import annotations
+
+import logging
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+from typing import Sequence
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw
+
+from .common import H, INK, PAPER, W, _clean_text, _make_copperplate_sketch
+
+logger = logging.getLogger(__name__)
+
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+_PATH_TOKEN_RE = re.compile(r"(/[^\s\"'<>`]+?\.(?:png|jpe?g|webp))", re.IGNORECASE)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Text & Easing Utilities
+# ─────────────────────────────────────────────────────────────────────────────
+
+def beats_of(spec: dict) -> list[str]:
+    """Return cleaned narrative beats from ``spec['beats']``, falling back to ``[title, scene]``."""
+    raw = spec.get("beats")
+    if isinstance(raw, (list, tuple)):
+        cleaned = [_clean_text(item) for item in raw]
+        cleaned = [item for item in cleaned if item]
+        if cleaned:
+            return cleaned
+    fallback: list[str] = []
+    title = _clean_text(spec.get("title"))
+    scene = _clean_text(spec.get("scene"))
+    if title:
+        fallback.append(title)
+    if scene and scene != title:
+        fallback.append(scene)
+    return fallback or ["Historical Study"]
+
+
+def lerp(a: float, b: float, u: float) -> float:
+    return a + (b - a) * u
+
+
+def ease_out_cubic(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return 1.0 - (1.0 - x) ** 3
+
+
+def ease_in_cubic(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return x * x * x
+
+
+def ease_in_out_cubic(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return 4.0 * x * x * x if x < 0.5 else 1.0 - ((-2.0 * x + 2.0) ** 3) / 2.0
+
+
+def ease_out_back(x: float, overshoot: float = 1.35) -> float:
+    x = max(0.0, min(1.0, x))
+    c3 = overshoot + 1.0
+    return 1.0 + c3 * ((x - 1.0) ** 3) + overshoot * ((x - 1.0) ** 2)
+
+
+def cubic_bezier(
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    p3: tuple[float, float],
+    u: float,
+) -> tuple[float, float]:
+    m = 1.0 - u
+    return (
+        m**3 * p0[0] + 3 * m**2 * u * p1[0] + 3 * m * u**2 * p2[0] + u**3 * p3[0],
+        m**3 * p0[1] + 3 * m**2 * u * p1[1] + 3 * m * u**2 * p2[1] + u**3 * p3[1],
+    )
+
+
+def rot_pt_ccw(
+    pt: tuple[float, float],
+    pivot: tuple[float, float],
+    angle_deg: float,
+    scale: float = 1.0,
+) -> tuple[float, float]:
+    """Transform ``pt`` around ``pivot`` matching ``cv2.getRotationMatrix2D``."""
+    rad = math.radians(angle_deg)
+    ca, sa = math.cos(rad) * scale, math.sin(rad) * scale
+    dx, dy = pt[0] - pivot[0], pt[1] - pivot[1]
+    return (ca * dx + sa * dy, -sa * dx + ca * dy)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Alpha Matting, Sprite Sheet Splitting & Plate Loading
+# ─────────────────────────────────────────────────────────────────────────────
+
+def load_rgba_image(path: Path | None) -> np.ndarray | None:
+    """Load an image file as uint8 RGBA, or ``None`` if unavailable."""
+    if path is None:
+        return None
+    p = Path(path)
+    if not p.is_file():
+        return None
+    try:
+        with Image.open(p) as im:
+            return np.asarray(im.convert("RGBA"), dtype=np.uint8)
+    except Exception:
+        return None
+
+
+def extract_clean_rgba(
+    img_rgb: np.ndarray,
+    *,
+    white_thresh: int = 232,
+    sat_thresh: int = 28,
+) -> np.ndarray:
+    """Border flood-fill alpha matting with inward color-bleed decontamination.
+
+    Preserves bright interior highlights while removing outer near-white paper backgrounds
+    and preventing milky white halos along dark ink outlines.
+    """
+    rgb = np.asarray(img_rgb, dtype=np.uint8)
+    if rgb.ndim == 2:
+        rgb = np.stack([rgb, rgb, rgb], axis=-1)
+    elif rgb.shape[2] == 4:
+        rgb = rgb[..., :3]
+    h, w = rgb.shape[:2]
+    if h < 2 or w < 2:
+        out = np.zeros((h, w, 4), dtype=np.uint8)
+        out[..., :3] = rgb
+        return out
+
+    rgb_max = rgb.max(axis=2)
+    rgb_min = rgb.min(axis=2)
+    sat = rgb_max.astype(np.int16) - rgb_min.astype(np.int16)
+    luma = (
+        0.299 * rgb[..., 0].astype(np.float32)
+        + 0.587 * rgb[..., 1].astype(np.float32)
+        + 0.114 * rgb[..., 2].astype(np.float32)
+    )
+    bg_cand = ((rgb_min >= white_thresh) | (luma >= white_thresh + 6)) & (sat <= sat_thresh)
+
+    # Connected components: keep only near-white regions touching the image border as background.
+    num_labels, labels = cv2.connectedComponents(bg_cand.astype(np.uint8), connectivity=4)
+    if num_labels > 1:
+        border_labels = np.unique(
+            np.concatenate([labels[0, :], labels[h - 1, :], labels[:, 0], labels[:, w - 1]])
+        )
+        border_labels = border_labels[border_labels != 0]
+        is_bg = np.isin(labels, border_labels)
+    else:
+        is_bg = np.zeros((h, w), dtype=bool)
+
+    fg_mask = ~is_bg
+    if not fg_mask.any():
+        return np.zeros((h, w, 4), dtype=np.uint8)
+
+    # Soft anti-aliased edge transition only in a narrow 2px halo adjacent to border background.
+    bg_dilated = cv2.dilate(is_bg.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1).astype(bool)
+    edge_band = fg_mask & bg_dilated
+    alpha = fg_mask.astype(np.float32)
+
+    if edge_band.any():
+        # Suppress bright fringe pixels right next to exterior white paper.
+        edge_soft = np.clip((248.0 - luma) / max(16.0, 255.0 - float(white_thresh)), 0.0, 1.0)
+        edge_tint = np.clip(sat.astype(np.float32) / max(8.0, float(sat_thresh)), 0.0, 1.0)
+        edge_alpha = np.maximum(edge_soft, edge_tint * 0.92)
+        alpha[edge_band] = np.minimum(alpha[edge_band], edge_alpha[edge_band])
+
+    # Slight feathering on the silhouette mask to kill jagged stair-stepping.
+    alpha_blur = cv2.GaussianBlur(alpha, (3, 3), 0.65)
+    alpha = np.where(fg_mask & (~edge_band), 1.0, np.where(is_bg, 0.0, alpha_blur))
+
+    # Inward color-bleed decontamination via distanceTransformWithLabels so dark ink outlines
+    # replace milky white fringe RGB along semi-transparent border pixels.
+    core_fg = (alpha >= 0.78).astype(np.uint8)
+    rgb_out = rgb.copy()
+    if core_fg.any() and (~core_fg.astype(bool)).any():
+        # distanceTransformWithLabels computes distance to ZERO pixels, so invert core_fg.
+        zero_at_core = (1 - core_fg).astype(np.uint8)
+        _, nearest_labels = cv2.distanceTransformWithLabels(
+            zero_at_core, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
+        )
+        # Map each pixel label -> coordinates of the nearest solid foreground pixel.
+        core_ys, core_xs = np.nonzero(core_fg)
+        if core_ys.size > 0:
+            max_lbl = int(nearest_labels.max())
+            # Build LUT only over labels assigned to core pixels (label ids are 1..N).
+            lut_y = np.zeros(max_lbl + 1, dtype=np.int32)
+            lut_x = np.zeros(max_lbl + 1, dtype=np.int32)
+            core_lbls = nearest_labels[core_ys, core_xs]
+            lut_y[core_lbls] = core_ys
+            lut_x[core_lbls] = core_xs
+            decontam_mask = (alpha > 0.02) & (alpha < 0.78)
+            if decontam_mask.any():
+                ys, xs = np.nonzero(decontam_mask)
+                lbls = nearest_labels[ys, xs]
+                ny = lut_y[lbls]
+                nx = lut_x[lbls]
+                # Only copy when the mapped coordinate is genuinely inside the solid foreground.
+                valid = core_fg[ny, nx] > 0
+                rgb_out[ys[valid], xs[valid]] = rgb[ny[valid], nx[valid]]
+
+    out = np.zeros((h, w, 4), dtype=np.uint8)
+    out[..., :3] = rgb_out
+    out[..., 3] = np.clip(alpha * 255.0, 0.0, 255.0).astype(np.uint8)
+    return out
+
+
+def split_sprite_sheet(
+    sheet_rgb: np.ndarray,
+    max_sprites: int = 6,
+    min_area_frac: float = 0.012,
+) -> list[np.ndarray]:
+    """Extract clean separated RGBA sprites via connected components sorted top-to-bottom, left-to-right."""
+    rgba = extract_clean_rgba(sheet_rgb)
+    h, w = rgba.shape[:2]
+    total_area = float(max(1, h * w))
+    min_area = max(64.0, total_area * float(min_area_frac))
+
+    # Bridge tiny thin gaps (e.g. narrow highlights or disconnected nibs) solely for grouping.
+    fg_bin = (rgba[..., 3] > 28).astype(np.uint8)
+    k = max(3, int(round(min(h, w) * 0.012)) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    grouped = cv2.morphologyEx(fg_bin, cv2.MORPH_CLOSE, kernel, iterations=1)
+
+    n_labels, _, stats, centroids = cv2.connectedComponentsWithStats(grouped, connectivity=8)
+    candidates: list[tuple[int, float, float, int, int, int, int]] = []
+    for lbl in range(1, n_labels):
+        area = int(stats[lbl, cv2.CC_STAT_AREA])
+        if area < min_area:
+            continue
+        x = int(stats[lbl, cv2.CC_STAT_LEFT])
+        y = int(stats[lbl, cv2.CC_STAT_TOP])
+        bw = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        cx, cy = float(centroids[lbl, 0]), float(centroids[lbl, 1])
+        candidates.append((area, cx, cy, x, y, bw, bh))
+
+    if not candidates:
+        # Whole sheet as one trimmed sprite if foreground exists.
+        ys, xs = np.nonzero(rgba[..., 3] > 18)
+        if ys.size == 0:
+            return []
+        pad = 6
+        x0, x1 = max(0, int(xs.min()) - pad), min(w, int(xs.max()) + pad + 1)
+        y0, y1 = max(0, int(ys.min()) - pad), min(h, int(ys.max()) + pad + 1)
+        return [rgba[y0:y1, x0:x1].copy()]
+
+    # Keep the largest up to max_sprites, then sort top-to-bottom (row bands) then left-to-right.
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    kept = candidates[: max(1, int(max_sprites))]
+    row_band = max(40.0, h * 0.22)
+    kept.sort(key=lambda item: (int(item[2] // row_band), item[1]))
+
+    sprites: list[np.ndarray] = []
+    for _, _, _, x, y, bw, bh in kept:
+        pad = max(6, int(round(max(bw, bh) * 0.03)))
+        x0, y0 = max(0, x - pad), max(0, y - pad)
+        x1, y1 = min(w, x + bw + pad), min(h, y + bh + pad)
+        crop = rgba[y0:y1, x0:x1].copy()
+        if (crop[..., 3] > 20).any():
+            sprites.append(crop)
+    return sprites
+
+
+def _collect_role_files(
+    plates_dir: Path,
+    work_dir: Path,
+    stdout_text: str,
+    roles: Sequence[str],
+) -> dict[str, Path]:
+    """Match generated plate image files by role stem inside plates_dir, work_dir, or stdout."""
+    found: dict[str, Path] = {}
+    search_dirs = [plates_dir, work_dir]
+    candidates: list[Path] = []
+    for d in search_dirs:
+        if d.is_dir():
+            for p in sorted(d.iterdir()):
+                if p.is_file() and p.suffix.lower() in _IMAGE_EXTS and p.stat().st_size > 1024:
+                    candidates.append(p)
+
+    for match in _PATH_TOKEN_RE.findall(stdout_text or ""):
+        cand = Path(match.strip())
+        if cand.is_file() and cand.stat().st_size > 1024 and cand not in candidates:
+            candidates.append(cand)
+
+    role_set = [r.lower() for r in roles]
+    for role, role_lo in zip(roles, role_set):
+        for p in candidates:
+            stem = p.stem.lower()
+            if stem == role_lo or stem.startswith(f"{role_lo}_") or stem.startswith(f"{role_lo}-"):
+                found[role] = p
+                break
+
+    # Fallback: match substring if exact stem missed.
+    for role, role_lo in zip(roles, role_set):
+        if role in found:
+            continue
+        for p in candidates:
+            if p in found.values():
+                continue
+            if role_lo in p.stem.lower():
+                found[role] = p
+                break
+
+    # Last-resort positional fallback when exact expected count exists.
+    if len(found) < len(roles):
+        remaining_roles = [r for r in roles if r not in found]
+        remaining_files = [p for p in candidates if p not in found.values()]
+        for role, p in zip(remaining_roles, remaining_files):
+            found[role] = p
+    return found
+
+
+def generate_story_plates(
+    spec: dict,
+    style: str,
+    role_specs: list[tuple[str, str]],
+    work_dir: Path,
+    *,
+    timeout_s: int = 270,
+) -> dict[str, Path]:
+    """Invoke ``agy`` sequentially (1-2 files) to generate story plates for a narrative explainer."""
+    if os.environ.get("BTI_NO_REAL_MODELS") == "1" or not role_specs:
+        return {}
+    try:
+        from bti.draft.providers.agy import find_agy
+
+        agy_bin = find_agy()
+    except Exception:
+        return {}
+    if not agy_bin:
+        return {}
+
+    plates_dir = work_dir / "plates"
+    plates_dir.mkdir(parents=True, exist_ok=True)
+    title = _clean_text(spec.get("title"), "Historical Narrative")
+    scene = _clean_text(spec.get("scene"), title)
+    beats = beats_of(spec)
+    beats_block = "\n".join(f"- Beat {idx + 1}: {b}" for idx, b in enumerate(beats[:6]))
+
+    roles = [role for role, _ in role_specs]
+    file_lines = "\n".join(
+        f"{idx + 1}. `{plates_dir / f'{role}.png'}` — {desc}"
+        for idx, (role, desc) in enumerate(role_specs)
+    )
+    prompt = (
+        f"Generate {len(role_specs)} image file(s) for the `{style}` fine-art explainer animation "
+        f"saved directly inside {plates_dir}.\n"
+        f"IMPORTANT: Invoke your `image-generator` subagent SEQUENTIALLY (one file at a time, NOT in parallel) "
+        f"to avoid rate-limit / 503 bursts.\n\n"
+        f"Title: {title}\n"
+        f"Scene: {scene}\n"
+        f"Story beats:\n{beats_block}\n\n"
+        f"Files to create:\n{file_lines}\n\n"
+        f"Hard rules for ALL images: NO text, NO letters, NO numbers, NO watermarks, NO borders, "
+        f"NO signatures, NO modern objects. After saving all files, print the exact absolute path of each file."
+    )
+
+    stdout_text = ""
+    stderr_text = ""
+    returncode: int | None = None
+    try:
+        proc = subprocess.run(
+            [
+                agy_bin,
+                "-p", prompt,
+                "--dangerously-skip-permissions",
+                "--disable-slash-commands",
+                "--add-dir", str(work_dir),
+                "--print-timeout", f"{max(60, int(timeout_s - 30))}s",
+            ],
+            cwd=str(work_dir),
+            timeout=timeout_s,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        stdout_text = proc.stdout or ""
+        stderr_text = proc.stderr or ""
+        returncode = proc.returncode
+    except Exception as exc:
+        logger.warning("%s agy story plate generation failed: %s", style, exc)
+        return {}
+
+    found = _collect_role_files(plates_dir, work_dir, stdout_text, roles)
+    if len(found) < len(roles):
+        logger.warning(
+            "%s found %d/%d story plate(s) (rc=%s). stderr_tail=%r stdout_tail=%r",
+            style, len(found), len(roles), returncode, stderr_text[-300:], stdout_text[-300:],
+        )
+    return found
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Smooth Sub-Pixel Compositing & Ink-to-Watercolor Reveal
+# ─────────────────────────────────────────────────────────────────────────────
+
+def composite_rgba(
+    dst_rgb: np.ndarray,
+    sprite_rgba: np.ndarray,
+    cx: float,
+    cy: float,
+    *,
+    scale: float = 1.0,
+    angle_deg: float = 0.0,
+    alpha_mul: float = 1.0,
+    flip_x: bool = False,
+    pivot_xy: tuple[float, float] | None = None,
+) -> None:
+    """Alpha-composite an RGBA sprite onto a float32/uint8 RGB canvas via float-precision warpAffine."""
+    if alpha_mul <= 0.002 or scale <= 0.001 or sprite_rgba.size == 0:
+        return
+    src = sprite_rgba[:, ::-1] if flip_x else sprite_rgba
+    sh, sw = src.shape[:2]
+    if pivot_xy is None:
+        px, py = (sw - 1) * 0.5, (sh - 1) * 0.5
+    else:
+        px = (sw - 1 - pivot_xy[0]) if flip_x else pivot_xy[0]
+        py = pivot_xy[1]
+
+    ch, cw = dst_rgb.shape[:2]
+    M = cv2.getRotationMatrix2D((float(px), float(py)), float(angle_deg), float(scale))
+    M[0, 2] += float(cx) - float(px)
+    M[1, 2] += float(cy) - float(py)
+
+    corners = np.array([[0, 0, 1], [sw, 0, 1], [sw, sh, 1], [0, sh, 1]], dtype=np.float32)
+    dst_c = (M @ corners.T).T
+    x0 = max(0, int(math.floor(dst_c[:, 0].min())) - 2)
+    y0 = max(0, int(math.floor(dst_c[:, 1].min())) - 2)
+    x1 = min(cw, int(math.ceil(dst_c[:, 0].max())) + 2)
+    y1 = min(ch, int(math.ceil(dst_c[:, 1].max())) + 2)
+    if x1 <= x0 or y1 <= y0:
+        return
+
+    M_roi = M.copy()
+    M_roi[0, 2] -= x0
+    M_roi[1, 2] -= y0
+    interp = cv2.INTER_AREA if scale < 0.72 else cv2.INTER_LINEAR
+    warped = cv2.warpAffine(
+        src,
+        M_roi,
+        (x1 - x0, y1 - y0),
+        flags=interp,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(0, 0, 0, 0),
+    )
+    a = (warped[..., 3:4].astype(np.float32) / 255.0) * float(alpha_mul)
+    rgb = warped[..., :3].astype(np.float32)
+    roi = dst_rgb[y0:y1, x0:x1]
+    if dst_rgb.dtype == np.uint8:
+        blended = roi.astype(np.float32) * (1.0 - a) + rgb * a
+        dst_rgb[y0:y1, x0:x1] = np.clip(blended, 0.0, 255.0).astype(np.uint8)
+    else:
+        dst_rgb[y0:y1, x0:x1] = roi * (1.0 - a) + rgb * a
+
+
+def make_ink_line_layer(rgba: np.ndarray) -> np.ndarray:
+    """Create a sepia iron-gall contour layer for an RGBA sprite preserving its silhouette."""
+    gray = cv2.cvtColor(rgba[..., :3], cv2.COLOR_RGB2GRAY).astype(np.float32)
+    g1 = cv2.GaussianBlur(gray, (3, 3), 0.7)
+    g2 = cv2.GaussianBlur(gray, (9, 9), 2.0)
+    edge = np.clip((g2 - g1) * 0.095, 0.0, 1.0)
+    tone = np.clip((185.0 - gray) / 145.0, 0.0, 1.0)
+    ink = np.clip(edge * 1.15 + tone * 0.58, 0.0, 0.96)
+    paper_f = np.array(PAPER, dtype=np.float32)[None, None, :]
+    sepia_f = np.array((56.0, 42.0, 30.0), dtype=np.float32)[None, None, :]
+    out = np.zeros_like(rgba, dtype=np.uint8)
+    out[..., :3] = np.clip(paper_f * (1.0 - ink[..., None]) + sepia_f * ink[..., None], 0.0, 255.0).astype(np.uint8)
+    out[..., 3] = np.clip(rgba[..., 3].astype(np.float32) * np.clip(ink * 1.45, 0.10, 1.0), 0.0, 255.0).astype(np.uint8)
+    return out
+
+
+def ink_reveal_rgba(
+    sprite_rgba: np.ndarray,
+    progress: float,
+    *,
+    direction: str = "bottom_to_top",
+    wash_lag: float = 0.28,
+    ink_layer: np.ndarray | None = None,
+) -> np.ndarray:
+    """Return an RGBA frame blending progressive iron-gall ink contours into full watercolor wash."""
+    p = max(0.0, min(1.0, float(progress)))
+    if p <= 0.001:
+        return np.zeros_like(sprite_rgba, dtype=np.uint8)
+    if p >= 0.999:
+        return sprite_rgba
+
+    sh, sw = sprite_rgba.shape[:2]
+    yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
+    if direction in ("bottom_to_top", "bottom_up"):
+        coord = 1.0 - (yy / max(1.0, sh - 1))
+    elif direction in ("left_to_right", "left_right"):
+        coord = xx / max(1.0, sw - 1)
+    elif direction in ("right_to_left", "right_left"):
+        coord = 1.0 - (xx / max(1.0, sw - 1))
+    else:
+        coord = yy / max(1.0, sh - 1)
+
+    wave = 0.055 * np.sin(xx * 0.045 + yy * 0.032)
+    c_warped = coord + wave
+
+    ink_p = p * (1.0 + wash_lag)
+    wash_p = ((p - wash_lag) / max(0.01, 1.0 - wash_lag) if p > wash_lag else 0.0) * 1.12
+
+    ink_mask = np.clip((ink_p - c_warped) / 0.12, 0.0, 1.0)
+    wash_mask = np.clip((wash_p - c_warped) / 0.22, 0.0, 1.0)
+    wash_mask = wash_mask * wash_mask * (3.0 - 2.0 * wash_mask)
+
+    ink_rgba = ink_layer if ink_layer is not None else make_ink_line_layer(sprite_rgba)
+    ir = ink_rgba[..., :3].astype(np.float32)
+    fr = sprite_rgba[..., :3].astype(np.float32)
+    ia = ink_rgba[..., 3].astype(np.float32) / 255.0
+    fa = sprite_rgba[..., 3].astype(np.float32) / 255.0
+
+    out = np.zeros_like(sprite_rgba, dtype=np.uint8)
+    out[..., :3] = np.clip(ir * (1.0 - wash_mask[..., None]) + fr * wash_mask[..., None], 0.0, 255.0).astype(np.uint8)
+    out_a = (ia * ink_mask) * (1.0 - wash_mask) + (fa * wash_mask)
+    out[..., 3] = np.clip(out_a * 255.0, 0.0, 255.0).astype(np.uint8)
+    return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Shared Ornamental Canvas Effects (Glows, Shadows, Ribbons, Borders, Medallions)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def add_radial_glow(
+    canvas: np.ndarray,
+    cx: float,
+    cy: float,
+    radius: float,
+    color_rgb: tuple[float, float, float],
+    intensity: float,
+) -> None:
+    """Fast additive warm radial glow inside a clipped bounding box."""
+    if intensity <= 0.002 or radius < 2.0:
+        return
+    ch, cw = canvas.shape[:2]
+    x0, y0 = max(0, int(cx - radius)), max(0, int(cy - radius))
+    x1, y1 = min(cw, int(cx + radius + 1)), min(ch, int(cy + radius + 1))
+    if x1 <= x0 or y1 <= y0:
+        return
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d2 = ((xx - cx) ** 2 + (yy - cy) ** 2) / (radius * radius)
+    mask = np.clip(1.0 - d2, 0.0, 1.0)
+    falloff = (mask * mask * mask) * intensity
+    col = np.array(color_rgb, dtype=np.float32)[None, None, :]
+    canvas[y0:y1, x0:x1] = np.clip(canvas[y0:y1, x0:x1] + col * falloff[..., None], 0.0, 255.0)
+
+
+def draw_contact_shadow(
+    canvas: np.ndarray,
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    opacity: float = 0.42,
+    color_rgb: tuple[float, float, float] = (28.0, 20.0, 14.0),
+) -> None:
+    """Soft grounded elliptical contact shadow blended onto float32 RGB canvas."""
+    if opacity <= 0.005 or rx < 2.0 or ry < 1.0:
+        return
+    ch, cw = canvas.shape[:2]
+    pad = 1.45
+    x0, y0 = max(0, int(cx - rx * pad)), max(0, int(cy - ry * pad))
+    x1, y1 = min(cw, int(cx + rx * pad + 1)), min(ch, int(cy + ry * pad + 1))
+    if x1 <= x0 or y1 <= y0:
+        return
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
+    a = np.clip(1.0 - d / 1.25, 0.0, 1.0)
+    a = (a * a) * opacity
+    col = np.array(color_rgb, dtype=np.float32)[None, None, :]
+    canvas[y0:y1, x0:x1] = canvas[y0:y1, x0:x1] * (1.0 - a[..., None]) + col * a[..., None]
+
+
+def draw_manuscript_border(
+    canvas: np.ndarray,
+    alpha: float,
+    *,
+    gold_rgb: tuple[float, float, float] = (188.0, 148.0, 62.0),
+    ink_rgb: tuple[float, float, float] = (66.0, 50.0, 36.0),
+    margin: int = 32,
+) -> None:
+    """Delicate double-ruled antique gold and sepia illuminated manuscript frame."""
+    if alpha <= 0.01:
+        return
+    overlay = canvas.copy()
+    m1, m2, m3 = margin, margin + 10, margin + 16
+    cv2.rectangle(overlay, (m1, m1), (W - m1, H - m1), ink_rgb, 2, cv2.LINE_AA)
+    cv2.rectangle(overlay, (m2, m2), (W - m2, H - m2), gold_rgb, 2, cv2.LINE_AA)
+    cv2.rectangle(overlay, (m3, m3), (W - m3, H - m3), ink_rgb, 1, cv2.LINE_AA)
+    for cx, cy in ((m2, m2), (W - m2, m2), (m2, H - m2), (W - m2, H - m2)):
+        sx = 1 if cx < W / 2 else -1
+        sy = 1 if cy < H / 2 else -1
+        cv2.circle(overlay, (cx, cy), 11, gold_rgb, -1, cv2.LINE_AA)
+        cv2.circle(overlay, (cx, cy), 11, ink_rgb, 2, cv2.LINE_AA)
+        cv2.circle(overlay, (cx, cy), 4, (243.0, 224.0, 152.0), -1, cv2.LINE_AA)
+        cv2.line(overlay, (cx + sx * 16, cy), (cx + sx * 64, cy), gold_rgb, 2, cv2.LINE_AA)
+        cv2.line(overlay, (cx, cy + sy * 16), (cx, cy + sy * 64), gold_rgb, 2, cv2.LINE_AA)
+        cv2.circle(overlay, (cx + sx * 64, cy), 3, gold_rgb, -1, cv2.LINE_AA)
+        cv2.circle(overlay, (cx, cy + sy * 64), 3, gold_rgb, -1, cv2.LINE_AA)
+    canvas[:] = canvas * (1.0 - alpha) + overlay * alpha
+
+
+def draw_gold_ribbon(
+    canvas: np.ndarray,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    p3: tuple[float, float],
+    head: float,
+    tail: float,
+    alpha: float,
+    thick: float = 5.5,
+) -> None:
+    """Draw a tapered calligraphic antique-gold Bézier ribbon with glowing dust motes."""
+    if alpha <= 0.01 or head <= tail + 0.01:
+        return
+    ov = canvas.copy()
+    n = 56
+    pts = [cubic_bezier(p0, p1, p2, p3, max(0.0, min(1.0, tail + (head - tail) * (k / n)))) for k in range(n + 1)]
+    for k in range(n):
+        u_seg = k / max(1, n - 1)
+        taper = math.sin(u_seg * math.pi) ** 0.55
+        w_core = max(1, int(round(thick * (0.22 + 0.95 * taper))))
+        a_pt = (int(round(pts[k][0])), int(round(pts[k][1])))
+        b_pt = (int(round(pts[k + 1][0])), int(round(pts[k + 1][1])))
+        cv2.line(ov, a_pt, b_pt, (138.0, 96.0, 26.0), w_core + 3, cv2.LINE_AA)
+        cv2.line(ov, a_pt, b_pt, (238.0, 194.0, 74.0), w_core, cv2.LINE_AA)
+        if w_core >= 3:
+            cv2.line(ov, a_pt, b_pt, (255.0, 244.0, 184.0), max(1, w_core // 3), cv2.LINE_AA)
+    for k in range(10):
+        s = tail + (head - tail) * (k / 9.0)
+        pt = cubic_bezier(p0, p1, p2, p3, max(0.0, min(1.0, s)))
+        jx = math.sin(k * 5.7 + head * 18.0) * 16.0
+        jy = math.cos(k * 4.3 + head * 15.0) * 14.0
+        add_radial_glow(ov, pt[0] + jx, pt[1] + jy, 14.0, (255.0, 224.0, 118.0), 0.50)
+    tip = cubic_bezier(p0, p1, p2, p3, max(0.0, min(1.0, head)))
+    add_radial_glow(ov, tip[0], tip[1], 36.0, (255.0, 218.0, 102.0), 0.72)
+    canvas[:] = canvas * (1.0 - alpha) + ov * alpha
+
+
+def make_medallion_rgba(
+    rgb: np.ndarray,
+    *,
+    size: int = 380,
+    seed: int = 17,
+    gold_ring: bool = True,
+    slate_wash: float = 0.14,
+) -> np.ndarray:
+    """Create a sepia-ink copperplate & gold-rimmed circular medallion RGBA cutout from an artwork crop."""
+    h, w = rgb.shape[:2]
+    side = min(h, w)
+    x0, y0 = (w - side) // 2, (h - side) // 2
+    sq = cv2.resize(rgb[y0:y0 + side, x0:x0 + side], (size, size), interpolation=cv2.INTER_AREA if side > size else cv2.INTER_CUBIC)
+    sketch = _make_copperplate_sketch(sq, seed=seed, crosshatch=True, slate_wash=slate_wash)
+    # Warm subtle antique gold highlight tint in mid-high tones
+    luma = (0.299 * sketch[..., 0] + 0.587 * sketch[..., 1] + 0.114 * sketch[..., 2]) / 255.0
+    gold_lift = np.clip((luma - 0.55) / 0.45, 0.0, 1.0)[..., None]
+    sketch = np.clip(sketch * (1.0 - 0.18 * gold_lift) + np.array([232.0, 198.0, 118.0], dtype=np.float32) * (0.18 * gold_lift), 0.0, 255.0)
+
+    mask_im = Image.new("L", (size, size), 0)
+    md = ImageDraw.Draw(mask_im)
+    pad = 8
+    md.ellipse([pad, pad, size - pad - 1, size - pad - 1], fill=255)
+    alpha = np.asarray(mask_im, dtype=np.uint8)
+
+    out = np.dstack([sketch.astype(np.uint8), alpha])
+    if gold_ring:
+        im = Image.fromarray(out, "RGBA")
+        d = ImageDraw.Draw(im, "RGBA")
+        d.ellipse([pad, pad, size - pad - 1, size - pad - 1], outline=(58, 40, 22, 255), width=6)
+        d.ellipse([pad + 5, pad + 5, size - pad - 6, size - pad - 6], outline=(212, 170, 74, 255), width=6)
+        d.ellipse([pad + 12, pad + 12, size - pad - 13, size - pad - 13], outline=(78, 56, 32, 230), width=2)
+        out = np.asarray(im, dtype=np.uint8)
+    return out
+
+
+def make_procedural_emblem(kind: str = "seal", size: int = 340) -> np.ndarray:
+    """Create a crisp antique-gold & iron-gall procedural medallion when no images are supplied."""
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im, "RGBA")
+    cx = cy = size // 2
+    r = size // 2 - 14
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(239, 227, 198, 255), outline=(59, 47, 38, 255), width=6)
+    d.ellipse([cx - r + 10, cy - r + 10, cx + r - 10, cy + r - 10], outline=(196, 154, 66, 255), width=5)
+    d.ellipse([cx - r + 22, cy - r + 22, cx + r - 22, cy + r - 22], outline=(98, 76, 54, 220), width=2)
+
+    gold = (212, 168, 68, 255)
+    ink = (*INK, 255)
+    crimson = (146, 46, 34, 255)
+    if kind == "arch":
+        pts = [(cx - 56, cy + 72), (cx - 56, cy - 10), (cx, cy - 82), (cx + 56, cy - 10), (cx + 56, cy + 72)]
+        d.polygon(pts, fill=(182, 154, 118, 210), outline=ink, width=4)
+        d.line([(cx - 72, cy + 72), (cx + 72, cy + 72)], fill=ink, width=5)
+        d.ellipse([cx - 18, cy - 28, cx + 18, cy + 8], fill=gold, outline=ink, width=3)
+    elif kind == "coin":
+        d.ellipse([cx - 88, cy - 88, cx + 88, cy + 88], fill=gold, outline=(96, 66, 22, 255), width=6)
+        d.ellipse([cx - 68, cy - 68, cx + 68, cy + 68], outline=(252, 232, 158, 255), width=4)
+        d.polygon([(cx, cy - 42), (cx + 28, cy), (cx, cy + 42), (cx - 28, cy)], fill=(238, 198, 92, 255), outline=(108, 72, 24, 255), width=3)
+    else:
+        for k in range(8):
+            ang = k * math.pi / 4.0
+            x2 = cx + math.cos(ang) * (r * 0.56)
+            y2 = cy + math.sin(ang) * (r * 0.56)
+            d.line([(cx, cy), (x2, y2)], fill=gold, width=4)
+        d.ellipse([cx - 34, cy - 34, cx + 34, cy + 34], fill=crimson, outline=ink, width=4)
+        d.ellipse([cx - 14, cy - 14, cx + 14, cy + 14], fill=gold, outline=ink, width=2)
+    return np.asarray(im, dtype=np.uint8)

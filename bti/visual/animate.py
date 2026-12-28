@@ -1,11 +1,16 @@
-"""Five bespoke 1080p museum-grade animation renderers for the Raking Light visual pipeline.
+"""Ten bespoke 1080p museum-grade animation renderers for the Raking Light visual pipeline.
 
-Styles (cartographic_map runs via upgraded MAP-01):
-  1. archival_print   — English antique newspaper/broadside unfold & crimson ink highlight sweep
-  2. etching_cutout   — 2.5D copperplate etching cutout stage (optional agy plates + procedural fallback)
-  3. gallery_wall     — Bright architectural museum gallery wall with molding, wainscot & dolly glide
-  4. ink_to_oil       — Sepia copperplate underdrawing blooming organically into rich oil color
-  5. sketchbook_folio — Minimalist open cloth-bound sketchbook with smooth 3D page turns
+Styles (plus cartographic_map via upgraded MAP-01 = 11 total):
+  1. archival_print      — English antique newspaper/broadside unfold & crimson ink highlight sweep
+  2. etching_cutout      — 2.5D copperplate etching cutout stage (optional agy plates + procedural fallback)
+  3. gallery_wall        — Bright architectural museum gallery wall with molding, wainscot & dolly glide
+  4. ink_to_oil          — Sepia copperplate underdrawing blooming organically into rich oil color
+  5. sketchbook_folio    — Minimalist open cloth-bound sketchbook with smooth 3D page turns
+  6. illuminated_theatre — Illuminated medieval paper-theatre stage with embers, swirl wipe & heroic close-up
+  7. living_manuscript   — Living iron-gall ink & gold-leaf manuscript with Bézier ribbons & payoff sheen
+  8. clockwork_explainer — Architectural elevation with 3D shutters, RK4 balance scale & convex lens
+  9. shadow_play_noir    — Backlit amber Lotte Reiniger paper-cut shadow theater
+ 10. woodcut_epic        — 19th-century woodcut engraving & Verlet tension physics engine
 
 This module is a thin facade over ``bti.visual.animations`` providing the
 ``STYLE_RENDERERS`` strategy registry, ``render_animation()``, and
@@ -24,10 +29,15 @@ from bti.visual.animations import (
     StyleRenderer,
     render_archival_print,
     render_clip,
+    render_clockwork_explainer,
     render_etching_cutout,
     render_gallery_wall,
+    render_illuminated_theatre,
     render_ink_to_oil,
+    render_living_manuscript,
+    render_shadow_play_noir,
     render_sketchbook_folio,
+    render_woodcut_epic,
 )
 from bti.visual.animations.archival_print import (
     _AP_SHEET_H,

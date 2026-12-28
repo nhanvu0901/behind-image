@@ -21,7 +21,19 @@ DATE_ITEM = obj({"date": YEAR, "label": STR, "word": INDEX, "accent": {"type": "
 PERSON = obj({"id": STR, "name": STR, "sub": {"type": "string"}, "word": INDEX, "strong": {"type": "boolean"}}, ["id", "name", "word"])
 TIE = obj({"from": STR, "to": STR, "kind": {"enum": ["descent", "marriage", "link"]}, "label": {"type": "string"}, "word": INDEX},
           ["from", "to", "kind"])
-ANIMATION_STYLES = ["archival_print", "etching_cutout", "gallery_wall", "ink_to_oil", "sketchbook_folio"]
+MAX_ANIMATIONS_PER_VIDEO = 7
+ANIMATION_STYLES = [
+    "archival_print",
+    "etching_cutout",
+    "gallery_wall",
+    "ink_to_oil",
+    "sketchbook_folio",
+    "illuminated_theatre",
+    "living_manuscript",
+    "clockwork_explainer",
+    "shadow_play_noir",
+    "woodcut_epic",
+]
 SIGNATURE_STYLES = ANIMATION_STYLES + ["cartographic_map"]
 VIA = {"oneOf": [
     STR,
@@ -33,6 +45,7 @@ ANIMATION = obj({
     "title": STR,
     "subtitle": {"type": "string"},
     "scene": {"type": "string"},
+    "beats": array(STR),
     "lines": array(STR),
     "highlight": {"type": "string"},
     "picture_keys": array(STR),
@@ -84,8 +97,8 @@ CAPTION_TITLE = STR | {"maxLength": CAPTION_MAX}
 CAPTION = {"oneOf": [CAPTION_TITLE, obj({"title": CAPTION_TITLE, "by": {"type": "string", "maxLength": CAPTION_BY_MAX}})]}
 SCHEMA = obj({"schema": {"const": "bti.visual/1"}, "made_from": obj({"narration": STR, "timing": STR}),
               "cast": array(CAST), "heads": array(STR) | {"uniqueItems": True}, "wanted": array(WANTED),
-              "visual_signature": {"type": "array", "items": {"enum": SIGNATURE_STYLES}, "minItems": 1, "maxItems": 4},
-              "animations": {"type": "array", "items": ANIMATION, "maxItems": 4},
+              "visual_signature": {"type": "array", "items": {"enum": SIGNATURE_STYLES}, "minItems": 1, "maxItems": MAX_ANIMATIONS_PER_VIDEO},
+              "animations": {"type": "array", "items": ANIMATION, "maxItems": MAX_ANIMATIONS_PER_VIDEO},
               "moments": array(MOMENT),
               "captions": {"type": "object", "additionalProperties": CAPTION}},
              ["schema", "made_from", "cast", "wanted", "moments"])

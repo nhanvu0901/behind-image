@@ -526,7 +526,7 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
                     main_heads=main_heads,
                     use_real_models=bool(use_real_models),
                 )
-                sig_payload = json.dumps({'id': aid, 'style': anim.get('style'), 'title': anim.get('title'), 'dur': round(duration_s, 1)}, sort_keys=True)
+                sig_payload = json.dumps({'id': aid, 'style': anim.get('style'), 'title': anim.get('title'), 'scene': anim.get('scene'), 'beats': anim.get('beats'), 'dur': round(duration_s, 1)}, sort_keys=True)
                 ident = f'anim:{aid}:{hashlib.sha256(sig_payload.encode()).hexdigest()[:12]}'
                 cap_value = _animation_caption(anim)
                 cap_title = cap_value['title'] if isinstance(cap_value, dict) else (cap_value or str(anim.get('title') or aid))

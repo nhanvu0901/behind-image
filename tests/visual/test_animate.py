@@ -122,13 +122,23 @@ def test_schema_and_validation_for_animations_signature_and_map_via():
     map_shape_errors = [e for e in schema.VALIDATOR.iter_errors(visual_map)]
     assert map_shape_errors == []
 
-    # Signature accepts up to 4 valid styles; rejects >4 or unknown style
+    # Signature accepts up to MAX_ANIMATIONS_PER_VIDEO (7) valid styles; rejects >7 or unknown style
+    assert schema.MAX_ANIMATIONS_PER_VIDEO == 7
+    assert len(schema.ANIMATION_STYLES) == 10
+    assert len(schema.SIGNATURE_STYLES) == 11
+
     good_sig = json.loads(json.dumps(visual))
-    good_sig["visual_signature"] = ["gallery_wall", "ink_to_oil", "archival_print", "cartographic_map"]
+    good_sig["visual_signature"] = [
+        "gallery_wall", "ink_to_oil", "archival_print", "sketchbook_folio",
+        "illuminated_theatre", "living_manuscript", "cartographic_map",
+    ]
     assert list(schema.VALIDATOR.iter_errors(good_sig)) == []
 
     bad_sig = json.loads(json.dumps(visual))
-    bad_sig["visual_signature"] = ["gallery_wall", "ink_to_oil", "archival_print", "sketchbook_folio", "cartographic_map"]
+    bad_sig["visual_signature"] = [
+        "gallery_wall", "ink_to_oil", "archival_print", "sketchbook_folio",
+        "illuminated_theatre", "living_manuscript", "clockwork_explainer", "cartographic_map",
+    ]
     assert list(schema.VALIDATOR.iter_errors(bad_sig))
 
     bad_sig2 = json.loads(json.dumps(visual))
@@ -159,22 +169,43 @@ def test_schema_and_validation_for_animations_signature_and_map_via():
     close_codes = {i.get("code") for i in validate.validate(in_close, timing, picks)}
     assert "animation_in_close" in close_codes
 
-    # Max 4 animations per video
-    four_anims = json.loads(json.dumps(visual))
-    four_anims["animations"] = [
-        {"id": f"a{i}", "style": "gallery_wall", "title": f"T{i}", "status": "open", "picture": None}
-        for i in range(4)
+    # Max 7 animations per video (optional beats field accepted)
+    seven_anims = json.loads(json.dumps(visual))
+    seven_anims["animations"] = [
+        {
+            "id": f"a{i}",
+            "style": schema.ANIMATION_STYLES[i],
+            "title": f"T{i}",
+            "beats": ["opening beat", "resolution beat"],
+            "status": "open",
+            "picture": None,
+        }
+        for i in range(7)
     ]
-    assert list(schema.VALIDATOR.iter_errors(four_anims)) == []
-    four_codes = {i.get("code") for i in validate.validate(four_anims, timing, picks)}
-    assert "animations_too_many" not in four_codes
+    assert list(schema.VALIDATOR.iter_errors(seven_anims)) == []
+    seven_codes = {i.get("code") for i in validate.validate(seven_anims, timing, picks)}
+    assert "animations_too_many" not in seven_codes
 
     too_many = json.loads(json.dumps(visual))
     too_many["animations"] = [
         {"id": f"a{i}", "style": "gallery_wall", "title": f"T{i}", "status": "open", "picture": None}
-        for i in range(5)
+        for i in range(8)
     ]
     assert list(schema.VALIDATOR.iter_errors(too_many))
+    shape_issues = validate.validate(too_many, timing, picks)
+    assert any(i.get("rule") == "shape" and i.get("path") == "animations" and "too long" in i.get("message", "") for i in shape_issues)
+    # Also verify V4 rule directly (beyond the JSON Schema short-circuit)
+    _, cfg, limits = validate._load_style_limits(None)
+    ctx_many = validate.ValidationContext.build(
+        too_many, timing, picks,
+        style=None, style_id=validate.DEFAULT_STYLE, cfg=cfg, limits=limits,
+        facts=None, sources="", mark_scope=None, block_repeats=False, require_heads=False, issues=[],
+    )
+    validate.check_cast_and_wanted_v4(ctx_many)
+    assert any(
+        i.get("code") == "animations_too_many" and "at most 7" in i.get("message", "")
+        for i in ctx_many.issues
+    )
 
     # Hints updated four -> six
     assert "six" in HINTS["clips_too_few"]["fix"].lower() or "2 to 6" in HINTS["clips_too_few"]["fix"]
@@ -234,7 +265,13 @@ def _make_etching_plates(base_dir: Path) -> list[Path]:
     return [bg_path, mid_path, fg_path]
 
 
-@pytest.mark.parametrize("style", animate.SUPPORTED_STYLES)
+@pytest.mark.parametrize("style", [
+    "archival_print",
+    "etching_cutout",
+    "gallery_wall",
+    "ink_to_oil",
+    "sketchbook_folio",
+])
 def test_render_all_five_animation_styles_1080p(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, style: str):
     if shutil.which("ffmpeg") is None:
         pytest.skip("ffmpeg is required")
@@ -828,6 +865,11 @@ def test_style_renderers_registry_and_custom_di(tmp_path: Path):
         "gallery_wall",
         "ink_to_oil",
         "sketchbook_folio",
+        "illuminated_theatre",
+        "living_manuscript",
+        "clockwork_explainer",
+        "shadow_play_noir",
+        "woodcut_epic",
     }
     for renderer in animate.STYLE_RENDERERS.values():
         assert callable(renderer)
@@ -999,6 +1041,147 @@ def test_gallery_wall_plaque_preserves_full_title_and_truncates_on_word_boundary
         "Antwerp, 1565 · Oil on oak panel",
     )
     assert wall.ndim == 3 and len(centers) == 3
+
+
+def test_story_plates_matting_splitting_and_beats():
+    from bti.visual.animations import story_plates as sp
+
+    assert sp.beats_of({"title": "Guild Charter", "scene": "Workshop interior"}) == [
+        "Guild Charter",
+        "Workshop interior",
+    ]
+    assert sp.beats_of({"title": "T", "beats": ["First beat", "   ", "Second beat"]}) == [
+        "First beat",
+        "Second beat",
+    ]
+
+    sheet = np.full((512, 512, 3), 255, dtype=np.uint8)
+    cv2.circle(sheet, (130, 130), 68, (60, 45, 35), -1)
+    cv2.circle(sheet, (130, 130), 22, (255, 255, 255), -1)  # interior highlight must stay opaque
+    cv2.rectangle(sheet, (300, 70), (440, 210), (140, 47, 35), -1)
+    cv2.circle(sheet, (130, 380), 64, (111, 151, 150), -1)
+    cv2.rectangle(sheet, (300, 310), (435, 445), (196, 154, 66), -1)
+
+    rgba = sp.extract_clean_rgba(sheet)
+    assert int(rgba[0, 0, 3]) == 0
+    assert int(rgba[130, 130, 3]) == 255
+    sprites = sp.split_sprite_sheet(sheet, max_sprites=4)
+    assert len(sprites) == 4
+    rev = sp.ink_reveal_rgba(sprites[0], 0.5)
+    assert rev.shape == sprites[0].shape
+
+
+@pytest.mark.parametrize("style", [
+    "illuminated_theatre",
+    "living_manuscript",
+    "clockwork_explainer",
+    "shadow_play_noir",
+    "woodcut_epic",
+])
+def test_render_new_five_story_explainer_styles_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, style: str):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required")
+    monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
+    main_img = _make_sample_image(tmp_path / "main.png", (128, 92, 62), seed=15)
+    spec = {
+        "id": f"new_{style}",
+        "style": style,
+        "title": "The Guild Balance",
+        "scene": "A quiet northern workshop illuminated by hearth light.",
+        "beats": ["Doors open wide", "Weight meets gold", "Verdict sealed"],
+        "status": "open",
+        "picture": None,
+    }
+    out_mp4 = tmp_path / f"{style}.mp4"
+    res = animate.render_animation(
+        spec,
+        1.0,
+        out_mp4,
+        project_dir=tmp_path,
+        main_image=main_img,
+        use_real_models=False,
+        min_duration_s=1.0,
+    )
+    assert res == out_mp4 and out_mp4.is_file() and out_mp4.stat().st_size > 10_000
+    cap = cv2.VideoCapture(str(out_mp4))
+    try:
+        assert int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) == 1920
+        assert int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) == 1080
+        assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) >= 28
+    finally:
+        cap.release()
+
+
+@pytest.mark.parametrize("style", [
+    "illuminated_theatre",
+    "living_manuscript",
+    "woodcut_epic",
+])
+def test_new_styles_raise_when_real_models_return_no_plates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, style: str):
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    from bti.draft.providers import agy as agy_mod
+    from bti.visual.animations import story_plates as sp
+    from bti.visual.animations import woodcut_epic as we
+
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/false")
+
+    class FakeProc:
+        returncode = 1
+        stdout = ""
+        stderr = "no plates"
+
+    monkeypatch.setattr(sp.subprocess, "run", lambda *a, **kw: FakeProc())
+    monkeypatch.setattr(we.subprocess, "run", lambda *a, **kw: FakeProc())
+    spec = {
+        "id": f"fail_{style}",
+        "style": style,
+        "title": "Test Story",
+        "scene": "Test scene",
+        "beats": ["Beat 1", "Beat 2"],
+    }
+    with pytest.raises(RuntimeError):
+        animate.render_animation(
+            spec,
+            1.0,
+            tmp_path / f"{style}_fail.mp4",
+            project_dir=tmp_path,
+            use_real_models=True,
+            min_duration_s=1.0,
+        )
+
+
+def test_job_animation_cache_signature_changes_with_beats_and_scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required")
+    monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
+    media = tmp_path / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    _make_sample_image(media / "main.png", (120, 88, 60), seed=9)
+    visual, timing, picks = _base_docs()
+    visual["animations"][0]["scene"] = "Original scene"
+    visual["animations"][0]["beats"] = ["Beat A", "Beat B"]
+    picks_doc.save(tmp_path, picks)
+    writer = picks_write.Writer(tmp_path, "agent:test", redo=True)
+
+    def fast_mp4(spec, dur, out_path, **kwargs):
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0xF3EBD9:s=320x180:r=30:d=1",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out_path),
+        ], check=True)
+        return out_path
+
+    up1 = job.render_planned_animations(tmp_path, visual, timing, "main", writer, renderer=fast_mp4)
+    p1 = picks_doc.load_or_new(tmp_path)["assets"][up1["animations"][0]["picture"]]
+
+    visual2 = json.loads(json.dumps(visual))
+    visual2["animations"][0]["beats"] = ["Beat A", "Beat CHANGED"]
+    up2 = job.render_planned_animations(tmp_path, visual2, timing, "main", writer, renderer=fast_mp4)
+    p2 = picks_doc.load_or_new(tmp_path)["assets"][up2["animations"][0]["picture"]]
+
+    assert p1["credit"]["source"] == "animation" and p2["credit"]["source"] == "animation"
+    assert p1["file"] != p2["file"], "editing animation beats must produce a new cache clip identity"
+
 
 
 

@@ -15,7 +15,7 @@ import re
 from .helpers import found_clip, show_parts, unused_wants
 from .helpers import BORROWED_RETURNS_HINT, MAX_BORROWED_SHOWINGS, borrowed_showing_starts, resolve_animation, resolve_want, visible_pair_parts
 from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
-from .schema import VALIDATOR
+from .schema import MAX_ANIMATIONS_PER_VIDEO, VALIDATOR
 from bti.engine import limits as EL
 
 SUBTITLE_MAX_WORDS = 8
@@ -489,8 +489,8 @@ def check_cast_and_wanted_v4(ctx: ValidationContext) -> None:
         for ident, n in counts.items():
             if n > 1:
                 ctx.issue("shape", ident if kind == "moments" else None, f"{kind}: id {ident} occurs {n} times; give each entry a unique id.")
-    if len(ctx.animations_list) > 4:
-        ctx.issue("V4", None, f"animations: at most 4 animation entries are allowed per video (got {len(ctx.animations_list)}).", path="animations", code="animations_too_many")
+    if len(ctx.animations_list) > MAX_ANIMATIONS_PER_VIDEO:
+        ctx.issue("V4", None, f"animations: at most {MAX_ANIMATIONS_PER_VIDEO} animation entries are allowed per video (got {len(ctx.animations_list)}).", path="animations", code="animations_too_many")
     used_animations = set()
     for m in doc["moments"]:
         if isinstance(m.get("show"), dict) and isinstance(m["show"].get("animation"), str):
