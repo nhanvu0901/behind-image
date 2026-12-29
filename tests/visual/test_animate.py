@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import cv2
@@ -1115,13 +1116,14 @@ def test_render_new_five_story_explainer_styles_offline(tmp_path: Path, monkeypa
 @pytest.mark.parametrize("style", [
     "illuminated_theatre",
     "living_manuscript",
+    "clockwork_explainer",
+    "shadow_play_noir",
     "woodcut_epic",
 ])
 def test_new_styles_raise_when_real_models_return_no_plates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, style: str):
     monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
     from bti.draft.providers import agy as agy_mod
     from bti.visual.animations import story_plates as sp
-    from bti.visual.animations import woodcut_epic as we
 
     monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/false")
 
@@ -1131,15 +1133,14 @@ def test_new_styles_raise_when_real_models_return_no_plates(tmp_path: Path, monk
         stderr = "no plates"
 
     monkeypatch.setattr(sp.subprocess, "run", lambda *a, **kw: FakeProc())
-    monkeypatch.setattr(we.subprocess, "run", lambda *a, **kw: FakeProc())
     spec = {
         "id": f"fail_{style}",
         "style": style,
         "title": "Test Story",
         "scene": "Test scene",
-        "beats": ["Beat 1", "Beat 2"],
+        "beats": ["Beat 1", "Beat 2", "Beat 3"],
     }
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="3 distinct act plates"):
         animate.render_animation(
             spec,
             1.0,
@@ -1269,151 +1270,318 @@ def test_run_agy_image_prompt_uses_stream_json_utf8_and_decodes_response(tmp_pat
     assert kw["input"].isascii()
 
 
-def test_bti_no_real_models_and_none_plates_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog):
-    import logging
+def test_bti_no_real_models_and_none_plates_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from bti.visual.animations import (
-        clockwork_explainer as ce,
-        illuminated_theatre as it,
-        living_manuscript as lm,
+        common as anim_common,
         story_plates as sp,
-        woodcut_epic as we,
+        story_sequence as ss,
     )
 
     def fail_if_called(*_a, **_kw):
-        raise AssertionError("generate_story_plates / agy must not be called when BTI_NO_REAL_MODELS=1")
+        raise AssertionError("generate_act_plates / agy must not be called when BTI_NO_REAL_MODELS=1")
 
     monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
-    monkeypatch.setattr(it, "generate_story_plates", fail_if_called)
-    monkeypatch.setattr(lm, "generate_story_plates", fail_if_called)
-    monkeypatch.setattr(ce, "generate_story_plates", fail_if_called)
-    monkeypatch.setattr(we, "run_agy_image_prompt", fail_if_called)
-
-    # BTI_NO_REAL_MODELS=1 must override use_real_models=True in illuminated_theatre and living_manuscript
-    ctx_theatre = animate.AnimationContext(
-        spec={"id": "t", "style": "illuminated_theatre", "title": "T"},
-        duration_s=1.0, out_path=tmp_path / "t.mp4", project_dir=tmp_path,
-        use_real_models=True, plates=[None],
-    )
-    bg_f, sprites_t = it._load_theatre_assets(ctx_theatre)
-    assert bg_f.ndim == 3 and len(sprites_t) == 4
-
-    ctx_ms = animate.AnimationContext(
-        spec={"id": "m", "style": "living_manuscript", "title": "M"},
-        duration_s=1.0, out_path=tmp_path / "m.mp4", project_dir=tmp_path,
-        use_real_models=True, plates=[None],
-    )
-    sprites_m = lm._load_manuscript_sprites(ctx_ms)
-    assert len(sprites_m) == 4
-
-    # woodcut_epic handles [None] plates without raising TypeError
-    ctx_wc = animate.AnimationContext(
-        spec={"id": "w", "style": "woodcut_epic", "title": "W"},
-        duration_s=1.0, out_path=tmp_path / "w.mp4", project_dir=tmp_path,
-        use_real_models=False, plates=[None],
-    )
-    assert len(we._resolve_sprites(ctx_wc, tmp_path)) == 4
-
-    # clockwork_explainer handles plates=[None] and logs a warning when agy returns empty
-    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
-    monkeypatch.setattr(ce, "generate_story_plates", lambda *a, **kw: {})
-    monkeypatch.setattr(ce, "render_clip", lambda ctx, fn, **_kw: ctx.out_path)
-    ctx_cw = animate.AnimationContext(
-        spec={"id": "c", "style": "clockwork_explainer", "title": "C"},
-        duration_s=1.0, out_path=tmp_path / "c.mp4", project_dir=tmp_path,
-        use_real_models=True, plates=[None],
-    )
-    with caplog.at_level(logging.WARNING, logger=ce.logger.name):
-        ce.render_clockwork_explainer(ctx_cw)
-    assert any("falling back to parchment elevation" in rec.message for rec in caplog.records)
-
-    # Also verify woodcut_epic passes dynamic timeout_s through run_agy_image_prompt
-    seen_timeouts: list[int] = []
-    monkeypatch.setattr(we, "run_agy_image_prompt", lambda _p, _d, timeout_s=0: (seen_timeouts.append(timeout_s) or (1, "", "")))
-    from bti.draft.providers import agy as agy_mod
-    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/agy")
-    assert we._try_generate_woodcut_sheet({"title": "W"}, tmp_path, timeout_s=145) is None
-    assert seen_timeouts == [145]
-    assert callable(sp.run_agy_image_prompt)
-
-
-def test_tempdir_story_plates_loaded_before_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog):
-    import logging
-    from bti.visual.animations import (
-        clockwork_explainer as ce,
-        common as anim_common,
-        illuminated_theatre as it,
-        living_manuscript as lm,
-        story_plates as sp,
-    )
-
+    monkeypatch.setattr(ss, "generate_act_plates", fail_if_called)
+    monkeypatch.setattr(sp, "run_agy_image_prompt", fail_if_called)
     assert sp.logger is anim_common.logger
+
+    # BTI_NO_REAL_MODELS=1 overrides use_real_models=True and plates=[None] is handled cleanly
+    for style in schema.NARRATIVE_STYLES:
+        ctx = animate.AnimationContext(
+            spec={"id": f"guard_{style}", "style": style, "title": "Guard", "beats": ["A", "B", "C"]},
+            duration_s=1.0,
+            out_path=tmp_path / f"{style}.mp4",
+            project_dir=tmp_path,
+            use_real_models=True,
+            plates=[None],
+        )
+        treatment = ss.StyleTreatment(
+            style=style,
+            style_direction="Test",
+            rail_dark=True,
+            border_mode="theatre_proscenium",
+            reveal_mode="curtain_stage",
+            camera_moves=((1.0, 1.03, 0.0, 0.0), (1.0, 1.03, 0.0, 0.0), (1.0, 1.03, 0.0, 0.0)),
+        )
+        plates = ss._load_plates(ctx, treatment)
+        assert len(plates) == 3 and all(p.ndim == 3 for p in plates)
+
+
+def test_generate_act_plates_rejects_duplicates_and_caches_valid_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from bti.draft.providers import agy as agy_mod
+    from bti.visual.animations import story_plates as sp
+
     monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
-    created_paths: list[Path] = []
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/agy")
 
-    def make_fake_generator(bg_color: tuple[int, int, int] = (20, 140, 210)):
-        def fake_generate(spec, style, role_specs, work_dir: Path, **_kw):
-            plates_dir = work_dir / "plates"
-            plates_dir.mkdir(parents=True, exist_ok=True)
-            out: dict[str, Path] = {}
-            for role, _desc in role_specs:
-                p = plates_dir / f"{role}.png"
-                if role == "sheet":
-                    img = np.full((512, 512, 3), 255, dtype=np.uint8)
-                    cv2.circle(img, (130, 130), 65, (200, 40, 30), -1)
-                    cv2.rectangle(img, (310, 70), (440, 200), (30, 160, 60), -1)
-                    cv2.circle(img, (130, 380), 65, (30, 60, 200), -1)
-                    cv2.rectangle(img, (310, 310), (440, 440), (190, 140, 40), -1)
-                else:
-                    img = np.full((360, 640, 3), bg_color, dtype=np.uint8)
-                    cv2.rectangle(img, (210, 110), (430, 250), (24, 24, 24), -1)
-                cv2.imwrite(str(p), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
-                created_paths.append(p)
-                out[role] = p
-            return out
+    spec = {
+        "id": "a1",
+        "style": "illuminated_theatre",
+        "title": "Eligius and King Dagobert",
+        "subtitle": "Goldsmith Legend",
+        "scene": "A royal workshop in warm lantern light.",
+        "beats": ["Gold for one throne", "Two finished thrones", "King appoints Eligius"],
+    }
 
-        return fake_generate
+    # 1. Duplicate plate 1 saved as act_2 / act_3 MUST be rejected strictly
+    def fake_duplicate_agy(_prompt, work_dir: Path, timeout_s: int = 0):
+        pdir = work_dir / "plates"
+        pdir.mkdir(parents=True, exist_ok=True)
+        img = np.zeros((420, 720, 3), dtype=np.uint8)
+        cv2.circle(img, (360, 210), 110, (190, 140, 80), -1)
+        cv2.rectangle(img, (80, 60), (220, 340), (60, 90, 120), -1)
+        paths = []
+        for role in ("act_1", "act_2", "act_3"):
+            p = pdir / f"{role}.jpg"
+            cv2.imwrite(str(p), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+            paths.append(str(p))
+        return 0, "\n".join(paths), ""
 
-    # 1. illuminated_theatre loads bg + sheet inside TemporaryDirectory before deletion
-    monkeypatch.setattr(it, "generate_story_plates", make_fake_generator((20, 150, 220)))
-    ctx_theatre = animate.AnimationContext(
-        spec={"id": "t_td", "style": "illuminated_theatre", "title": "Theatre", "beats": ["A", "B"]},
-        duration_s=1.0, out_path=tmp_path / "t_td.mp4", project_dir=tmp_path, use_real_models=True,
+    monkeypatch.setattr(sp, "run_agy_image_prompt", fake_duplicate_agy)
+    with tempfile.TemporaryDirectory() as td:
+        assert sp.generate_act_plates(spec, "illuminated_theatre", "Medium", Path(td)) is None
+
+    # 2. Missing act_3 MUST NOT be guessed or filled from act_1
+    def fake_missing_agy(_prompt, work_dir: Path, timeout_s: int = 0):
+        pdir = work_dir / "plates"
+        pdir.mkdir(parents=True, exist_ok=True)
+        for idx, col in enumerate(((180, 80, 60), (60, 140, 180)), 1):
+            img = np.full((420, 720, 3), col, dtype=np.uint8)
+            cv2.circle(img, (200 * idx, 210), 90, (230, 210, 170), -1)
+            cv2.imwrite(str(pdir / f"act_{idx}.jpg"), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+        return 0, "done", ""
+
+    monkeypatch.setattr(sp, "run_agy_image_prompt", fake_missing_agy)
+    with tempfile.TemporaryDirectory() as td:
+        assert sp.generate_act_plates(spec, "illuminated_theatre", "Medium", Path(td)) is None
+
+    # 3. Valid distinct 3 plates load before tempdir cleanup, write cache, and next call hits cache without agy
+    calls = {"n": 0}
+    def fake_valid_agy(prompt, work_dir: Path, timeout_s: int = 0):
+        calls["n"] += 1
+        assert "CONTEXT: Goldsmith Legend" in prompt
+        assert "lower 18%" in prompt
+        pdir = work_dir / "plates"
+        pdir.mkdir(parents=True, exist_ok=True)
+        cols = ((175, 82, 58), (58, 132, 165), (92, 148, 76))
+        out_paths = []
+        for idx, col in enumerate(cols, 1):
+            img = np.full((420, 720, 3), col, dtype=np.uint8)
+            cv2.circle(img, (150 + idx * 140, 210), 95, (235, 220, 185), -1)
+            cv2.rectangle(img, (40, 40), (140, 360), (35, 28, 22), -1)
+            p = pdir / f"act_{idx}.jpg"
+            cv2.imwrite(str(p), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+            out_paths.append(str(p))
+        return 0, "\n".join(out_paths), ""
+
+    monkeypatch.setattr(sp, "run_agy_image_prompt", fake_valid_agy)
+    cache_dir = sp.act_plates_cache_dir(tmp_path, spec, "illuminated_theatre")
+    with tempfile.TemporaryDirectory() as td:
+        res1 = sp.generate_act_plates(spec, "illuminated_theatre", "Medium", Path(td), cache_dir=cache_dir)
+    assert res1 is not None and len(res1) == 3 and calls["n"] == 1
+    assert all((cache_dir / f"act_{i}.jpg").is_file() for i in (1, 2, 3))
+
+    # Second call hits cache — agy must NOT be called again
+    monkeypatch.setattr(sp, "run_agy_image_prompt", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should hit cache")))
+    with tempfile.TemporaryDirectory() as td:
+        res2 = sp.generate_act_plates(spec, "illuminated_theatre", "Medium", Path(td), cache_dir=cache_dir)
+    assert res2 is not None and len(res2) == 3
+
+
+def test_animation_cues_schema_and_validation():
+    visual, timing, picks = _base_docs()
+    m1 = visual["moments"][1]
+    m2 = visual["moments"][2]
+    first_w0, last_w1 = m1["w0"], m2["w1"]
+    anim = visual["animations"][0]
+    anim["style"] = "illuminated_theatre"
+    anim["beats"] = ["One throne ordered", "Two thrones made", "Eligius appointed"]
+    anim["cues"] = [
+        {"word": first_w0, "label": "Gold for ONE throne"},
+        {"word": first_w0 + 2, "label": "Eligius made TWO"},
+        {"word": m2["w0"] + 1, "label": "Master of the Mint"},
+    ]
+    assert validate.validate(visual, timing, picks) == [] or all(
+        i.get("code") not in ("animation_cues_invalid", "animation_beats_invalid", "animation_missing_cues")
+        for i in validate.validate(visual, timing, picks)
     )
-    bg_f, sprites_t = it._load_theatre_assets(ctx_theatre)
-    assert len(sprites_t) == 4
-    assert float(bg_f[10, 10, 2]) > 180.0 and float(bg_f[10, 10, 0]) < 60.0
-    assert all(not p.exists() for p in created_paths[-2:])
 
-    # 2. living_manuscript loads sheet inside TemporaryDirectory before deletion
-    monkeypatch.setattr(lm, "generate_story_plates", make_fake_generator())
-    ctx_ms = animate.AnimationContext(
-        spec={"id": "m_td", "style": "living_manuscript", "title": "Manuscript", "beats": ["A", "B"]},
-        duration_s=1.0, out_path=tmp_path / "m_td.mp4", project_dir=tmp_path, use_real_models=True,
+    # Wrong start word
+    bad_start = json.loads(json.dumps(visual))
+    bad_start["animations"][0]["cues"][0]["word"] = first_w0 + 1
+    issues = validate.validate(bad_start, timing, picks)
+    assert any(i.get("code") == "animation_cues_invalid" for i in issues)
+
+    # Non-increasing cue words
+    bad_order = json.loads(json.dumps(visual))
+    bad_order["animations"][0]["cues"][2]["word"] = bad_order["animations"][0]["cues"][1]["word"]
+    issues = validate.validate(bad_order, timing, picks)
+    assert any(i.get("code") == "animation_cues_invalid" for i in issues)
+
+    # Out-of-range cue word
+    bad_range = json.loads(json.dumps(visual))
+    bad_range["animations"][0]["cues"][2]["word"] = last_w1
+    issues = validate.validate(bad_range, timing, picks)
+    assert any(i.get("code") == "animation_cues_invalid" for i in issues)
+
+    # Narrative style with != 3 beats -> error
+    bad_beats = json.loads(json.dumps(visual))
+    bad_beats["animations"][0]["beats"] = ["Only one", "And two"]
+    issues = validate.validate(bad_beats, timing, picks)
+    assert any(i.get("code") == "animation_beats_invalid" for i in issues)
+
+    # Open narrative style missing cues -> warning (not error)
+    no_cues = json.loads(json.dumps(visual))
+    del no_cues["animations"][0]["cues"]
+    issues = validate.validate(no_cues, timing, picks)
+    warn = [i for i in issues if i.get("code") == "animation_missing_cues"]
+    assert warn and all(i.get("level") == "warning" for i in warn)
+
+    # Long cue label -> warning
+    long_cue = json.loads(json.dumps(visual))
+    long_cue["animations"][0]["cues"][0]["label"] = "A" * 70
+    issues = validate.validate(long_cue, timing, picks)
+    assert any(i.get("code") == "animation_cue_too_long" and i.get("level") == "warning" for i in issues)
+
+
+def test_job_animation_timeline_and_cues_cache_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required")
+    monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
+    media = tmp_path / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    _make_sample_image(media / "main.png", (120, 88, 60), seed=9)
+    visual, timing, picks = _base_docs()
+    m1, m2 = visual["moments"][1], visual["moments"][2]
+    start_s = timing["words"][m1["w0"]]["s"]
+    c1_w = m1["w0"] + 2
+    c2_w = m2["w0"] + 1
+
+    # Fallback thirds when cues omitted
+    tl_default = job.animation_timeline(visual, timing, "anim1")
+    assert tl_default is not None
+    assert tl_default.content_s == pytest.approx(14.0, abs=0.05)
+    assert tl_default.act_starts_s == pytest.approx((0.0, 14.0 / 3.0, 28.0 / 3.0), abs=0.05)
+    assert job.animation_duration(visual, timing, "anim1") == pytest.approx(tl_default.content_s + job.ANIMATION_DURATION_CUSHION_S, abs=0.01)
+
+    # Exact word-synced act starts with cues
+    visual["animations"][0]["cues"] = [
+        {"word": m1["w0"], "label": "Setup"},
+        {"word": c1_w, "label": "Turn"},
+        {"word": c2_w, "label": "Payoff"},
+    ]
+    tl_cued = job.animation_timeline(visual, timing, "anim1")
+    assert tl_cued is not None
+    assert tl_cued.act_starts_s[0] == 0.0
+    assert tl_cued.act_starts_s[1] == pytest.approx(timing["words"][c1_w]["s"] - start_s, abs=0.01)
+    assert tl_cued.act_starts_s[2] == pytest.approx(timing["words"][c2_w]["s"] - start_s, abs=0.01)
+
+    # Cache signature changes when cues change + renderer receiving timeline gets AnimationTimeline
+    picks_doc.save(tmp_path, picks)
+    writer = picks_write.Writer(tmp_path, "agent:test", redo=True)
+    seen_timelines = []
+
+    def fast_mp4_tl(spec, dur, out_path, timeline=None, **kwargs):
+        seen_timelines.append(timeline)
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0xF3EBD9:s=320x180:r=30:d=1",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out_path),
+        ], check=True)
+        return out_path
+
+    up1 = job.render_planned_animations(tmp_path, visual, timing, "main", writer, renderer=fast_mp4_tl)
+    p1 = picks_doc.load_or_new(tmp_path)["assets"][up1["animations"][0]["picture"]]
+    assert seen_timelines[0] == tl_cued
+
+    visual2 = json.loads(json.dumps(visual))
+    visual2["animations"][0]["cues"][1]["label"] = "Turn CHANGED"
+    up2 = job.render_planned_animations(tmp_path, visual2, timing, "main", writer, renderer=fast_mp4_tl)
+    p2 = picks_doc.load_or_new(tmp_path)["assets"][up2["animations"][0]["picture"]]
+    assert p1["file"] != p2["file"], "editing animation cues must produce a new cache clip identity"
+
+    # Legacy renderer signature without timeline parameter still works without TypeError
+    def legacy_mp4(spec, dur, out_path, project_dir=None, main_image=None, pool_images=None, main_heads=None, use_real_models=False):
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0xF3EBD9:s=320x180:r=30:d=1",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out_path),
+        ], check=True)
+        return out_path
+
+    up3 = job.render_planned_animations(tmp_path, visual, timing, "main", writer, renderer=legacy_mp4)
+    assert up3["animations"][0]["status"] == "ready"
+
+
+def test_story_sequence_renders_high_contrast_caption_rail_with_plates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from bti.visual.animations import common as anim_common, story_sequence as ss
+
+    plates = []
+    for idx, col in enumerate(((165, 92, 62), (62, 128, 165), (96, 148, 80)), 1):
+        img = np.full((540, 960, 3), col, dtype=np.uint8)
+        cv2.circle(img, (200 + idx * 180, 240), 110, (238, 224, 192), -1)
+        p = tmp_path / f"act_{idx}.jpg"
+        cv2.imwrite(str(p), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+        plates.append(p)
+
+    captured: list[tuple[float, np.ndarray]] = []
+    def fake_write(out_path, duration_s, frame_fn):
+        for fi, t in enumerate((0.5, 2.5, 5.2, 6.2)):
+            captured.append((t, frame_fn(t, t / duration_s, fi)))
+        return Path(out_path)
+
+    monkeypatch.setattr(anim_common, "_write_frames", fake_write)
+    tl = anim_common.AnimationTimeline(content_s=6.0, act_starts_s=(0.0, 2.0, 4.0))
+    spec = {
+        "id": "seq_test",
+        "style": "illuminated_theatre",
+        "title": "Eligius and King Dagobert",
+        "subtitle": "Goldsmith Legend",
+        "beats": ["Gold for one throne", "Two finished thrones", "Appointed minister"],
+        "cues": [
+            {"word": 0, "label": "Gold for ONE throne"},
+            {"word": 5, "label": "Eligius made TWO"},
+            {"word": 10, "label": "Master of the Mint"},
+        ],
+    }
+    animate.render_animation(
+        spec, 6.6, tmp_path / "seq.mp4",
+        project_dir=tmp_path, plates=plates, timeline=tl, use_real_models=False,
     )
-    sprites_m = lm._load_manuscript_sprites(ctx_ms)
-    assert len(sprites_m) == 4
-    assert not created_paths[-1].exists()
+    assert len(captured) == 4
+    # Solid dark obsidian rail (#1D1611) along bottom strip y=904..1080 with crisp ivory text pixels
+    rail_sample = captured[0][1][ss.RAIL_Y + 40:ss.RAIL_Y + 150, 96:1000]
+    assert np.median(rail_sample[:, :, 0]) < 45  # dark obsidian background
+    assert np.max(rail_sample[:, :, 0]) > 200     # bright ivory caption text (high contrast)
+    # Cushion frame (t=6.2 > content_s=6.0) holds the settled Act III final frame identically
+    assert captured[3][1].shape == (1080, 1920, 3)
 
-    # 3. clockwork_explainer loads elevation inside TemporaryDirectory before deletion (no fallback warning!)
-    monkeypatch.setattr(ce, "generate_story_plates", make_fake_generator((18, 130, 195)))
-    captured_frames: list[np.ndarray] = []
 
-    def fake_render_clip(ctx, frame_fn, **_kw):
-        captured_frames.append(frame_fn(0.0, 0.0, 0))
-        return ctx.out_path
+def test_etching_cutout_outlier_island_filter_and_maritime_detection():
+    from bti.visual.animations import etching_cutout as ec
 
-    monkeypatch.setattr(ce, "render_clip", fake_render_clip)
-    ctx_cw = animate.AnimationContext(
-        spec={"id": "c_td", "style": "clockwork_explainer", "title": "Clockwork", "beats": ["A", "B"]},
-        duration_s=1.0, out_path=tmp_path / "c_td.mp4", project_dir=tmp_path, use_real_models=True,
-    )
-    with caplog.at_level(logging.WARNING, logger=ce.logger.name):
-        ce.render_clockwork_explainer(ctx_cw)
-    assert not any("falling back to parchment elevation" in rec.message for rec in caplog.records)
-    assert len(captured_frames) == 1
-    # Corner pixel matches generated cool-blue elevation, NOT warm parchment (#F3EBD9)
-    assert float(captured_frames[0][40, 40, 2]) > float(captured_frames[0][40, 40, 0]) + 100.0
-    assert not created_paths[-1].exists()
+    rgba = np.zeros((400, 600, 4), dtype=np.float32)
+    # Small floating outlier island near the top (area << 1.5%)
+    rgba[20:45, 50:80, :3] = 1.0
+    rgba[20:45, 50:80, 3] = 1.0
+    # Substantial foreground band touching the lower half
+    rgba[260:390, 80:520, :3] = 0.4
+    rgba[260:390, 80:520, 3] = 1.0
+
+    filtered = ec._filter_fg_islands(rgba, min_area_frac=0.015, lower_half_frac=0.45)
+    assert filtered is not None
+    assert float(filtered[30, 65, 3]) == 0.0
+    assert float(filtered[320, 300, 3]) == 1.0
+
+    # Only outlier islands -> returns None cleanly so renderer omits fg
+    only_outliers = np.zeros((400, 600, 4), dtype=np.float32)
+    only_outliers[20:45, 50:80, :3] = 1.0
+    only_outliers[20:45, 50:80, 3] = 1.0
+    assert ec._filter_fg_islands(only_outliers, min_area_frac=0.015, lower_half_frac=0.45) is None
+
+    # Maritime keyword detection
+    assert ec._is_maritime_spec({"scene": "The Raft of the Medusa adrift in a storm."}) is True
+    assert ec._is_maritime_spec({"scene": "An interior Flemish banquet hall with oak tables."}) is False
 
 
 

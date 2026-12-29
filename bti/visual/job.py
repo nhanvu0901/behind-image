@@ -302,15 +302,8 @@ def _valid_word_span(moment: object, n_words: int) -> tuple[int, int] | None:
     return None
 
 
-def animation_duration(visual: dict, timing: dict, anim_id: str) -> float:
-    """Compute true timeline duration across contiguous runs referencing `anim_id`.
-
-    For each contiguous run `[start_idx .. end_idx]`, spans from the start of
-    `moments[start_idx]` to the start of the next moment `moments[end_idx + 1]`
-    (respecting any chapter lead mark in between), or the final word end when
-    `end_idx` is the last moment. Includes inter-moment silence pauses plus a
-    small safety cushion so slight rounding/retimes never under-render.
-    """
+def _animation_runs(visual: dict, timing: dict, anim_id: str) -> list[tuple[float, float, int, int]]:
+    """Return contiguous runs `(run_start_s, slot_end_s, first_w0, last_w1)` for `anim_id`."""
     words = timing.get('words') or []
     moments = visual.get('moments') or []
     n_words = len(words)
@@ -329,7 +322,7 @@ def animation_duration(visual: dict, timing: dict, anim_id: str) -> float:
         show = moment.get('show')
         return isinstance(show, dict) and show.get('animation') == anim_id
 
-    total = 0.0
+    runs: list[tuple[float, float, int, int]] = []
     idx = 0
     while idx < len(moments):
         if not _matches(moments[idx]):
@@ -355,11 +348,73 @@ def animation_duration(visual: dict, timing: dict, anim_id: str) -> float:
             if speech_end <= ls < slot_end:
                 slot_end = ls
                 break
-        total += max(0.0, slot_end - run_start)
+        if slot_end > run_start:
+            runs.append((run_start, slot_end, spans[0][0], spans[-1][1]))
+    return runs
 
+
+def animation_duration(visual: dict, timing: dict, anim_id: str) -> float:
+    """Compute true timeline duration across contiguous runs referencing `anim_id`.
+
+    For each contiguous run `[start_idx .. end_idx]`, spans from the start of
+    `moments[start_idx]` to the start of the next moment `moments[end_idx + 1]`
+    (respecting any chapter lead mark in between), or the final word end when
+    `end_idx` is the last moment. Includes inter-moment silence pauses plus a
+    small safety cushion so slight rounding/retimes never under-render.
+    """
+    total = sum(max(0.0, slot_end - run_start) for run_start, slot_end, _, _ in _animation_runs(visual, timing, anim_id))
     if total <= 0.0:
         return 0.0
     return total + ANIMATION_DURATION_CUSHION_S
+
+
+def animation_timeline(visual: dict, timing: dict, anim_id: str):
+    """Compute exact 3-act `AnimationTimeline` before `ANIMATION_DURATION_CUSHION_S`."""
+    from bti.visual.animations.common import AnimationTimeline
+
+    runs = _animation_runs(visual, timing, anim_id)
+    if not runs:
+        return None
+    content_s = sum(max(0.0, slot_end - run_start) for run_start, slot_end, _, _ in runs)
+    if content_s <= 0.0:
+        return None
+
+    fallback = (0.0, content_s / 3.0, 2.0 * content_s / 3.0)
+    anim = next((a for a in (visual.get('animations') or []) if isinstance(a, dict) and a.get('id') == anim_id), None)
+    words = timing.get('words') or []
+    cues = anim.get('cues') if isinstance(anim, dict) else None
+    if not isinstance(cues, list) or len(cues) != 3 or not words:
+        return AnimationTimeline(content_s=content_s, act_starts_s=fallback)
+
+    cue_words = [c.get('word') for c in cues if isinstance(c, dict)]
+    if (
+        len(cue_words) != 3
+        or any(not isinstance(w, int) or isinstance(w, bool) or not (0 <= w < len(words)) for w in cue_words)
+        or not (cue_words[0] < cue_words[1] < cue_words[2])
+    ):
+        return AnimationTimeline(content_s=content_s, act_starts_s=fallback)
+
+    def _word_rel_time(word_idx: int) -> float | None:
+        offset = 0.0
+        for run_start, slot_end, w0, w1 in runs:
+            if w0 <= word_idx < w1:
+                return offset + (float(words[word_idx]['s']) - run_start)
+            offset += max(0.0, slot_end - run_start)
+        return None
+
+    raw1 = _word_rel_time(cue_words[1])
+    raw2 = _word_rel_time(cue_words[2])
+    if raw1 is None or raw2 is None:
+        return AnimationTimeline(content_s=content_s, act_starts_s=fallback)
+
+    if content_s >= 2.4:
+        act1 = max(0.8, min(content_s - 1.6, raw1))
+        act2 = max(act1 + 0.8, min(content_s - 0.8, raw2))
+    else:
+        step = content_s / 3.0
+        act1 = max(step * 0.5, min(content_s - step, raw1))
+        act2 = max(act1 + step * 0.5, min(content_s - step * 0.25, raw2))
+    return AnimationTimeline(content_s=content_s, act_starts_s=(0.0, act1, act2))
 
 
 def _pixel_box_from_region(reg: object) -> tuple[float, float, float, float] | None:
@@ -440,6 +495,7 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
     On any render/import failure, marks the entry `status='none'` and `picture=None`
     so moments cleanly fall back to `show['else']`.
     """
+    import inspect
     import json
     import os
     import tempfile
@@ -514,19 +570,42 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
 
         try:
             cache_root.mkdir(parents=True, exist_ok=True)
+            timeline = animation_timeline(out, timing, aid)
             with tempfile.TemporaryDirectory(prefix=f'{aid}-', dir=cache_root) as td:
                 tmp_mp4 = Path(td) / f'{aid}.mp4'
-                render_fn(
-                    anim,
-                    duration_s,
-                    tmp_mp4,
-                    project_dir=pdir,
-                    main_image=main_image,
-                    pool_images=pool_images,
-                    main_heads=main_heads,
-                    use_real_models=bool(use_real_models),
+                render_kwargs = {
+                    'project_dir': pdir,
+                    'main_image': main_image,
+                    'pool_images': pool_images,
+                    'main_heads': main_heads,
+                    'use_real_models': bool(use_real_models),
+                }
+                sig = inspect.signature(render_fn)
+                if 'timeline' in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+                    render_kwargs['timeline'] = timeline
+                render_fn(anim, duration_s, tmp_mp4, **render_kwargs)
+                timeline_sig = (
+                    {
+                        'content_s': round(timeline.content_s, 2),
+                        'act_starts_s': [round(x, 2) for x in timeline.act_starts_s],
+                    }
+                    if timeline is not None else None
                 )
-                sig_payload = json.dumps({'id': aid, 'style': anim.get('style'), 'title': anim.get('title'), 'scene': anim.get('scene'), 'beats': anim.get('beats'), 'dur': round(duration_s, 1)}, sort_keys=True)
+                sig_payload = json.dumps({
+                    'renderer_version': 2,
+                    'id': aid,
+                    'style': anim.get('style'),
+                    'title': anim.get('title'),
+                    'subtitle': anim.get('subtitle'),
+                    'scene': anim.get('scene'),
+                    'beats': anim.get('beats'),
+                    'cues': anim.get('cues'),
+                    'lines': anim.get('lines'),
+                    'highlight': anim.get('highlight'),
+                    'picture_keys': anim.get('picture_keys'),
+                    'timeline': timeline_sig,
+                    'dur': round(duration_s, 1),
+                }, sort_keys=True)
                 ident = f'anim:{aid}:{hashlib.sha256(sig_payload.encode()).hexdigest()[:12]}'
                 cap_value = _animation_caption(anim)
                 cap_title = cap_value['title'] if isinstance(cap_value, dict) else (cap_value or str(anim.get('title') or aid))

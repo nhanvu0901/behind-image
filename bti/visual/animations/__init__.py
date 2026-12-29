@@ -5,6 +5,7 @@ from .archival_print import render_archival_print
 from .clockwork_explainer import render_clockwork_explainer
 from .common import (
     AnimationContext,
+    AnimationTimeline,
     StyleRenderer,
     render_clip,
 )
@@ -34,6 +35,7 @@ SUPPORTED_STYLES: tuple[str, ...] = tuple(STYLE_RENDERERS)
 
 __all__ = [
     "AnimationContext",
+    "AnimationTimeline",
     "STYLE_RENDERERS",
     "SUPPORTED_STYLES",
     "StyleRenderer",

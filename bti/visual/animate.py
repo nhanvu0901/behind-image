@@ -26,6 +26,7 @@ from bti.visual.animations import (
     STYLE_RENDERERS,
     SUPPORTED_STYLES,
     AnimationContext,
+    AnimationTimeline,
     StyleRenderer,
     render_archival_print,
     render_clip,
@@ -115,6 +116,7 @@ def render_animation(
     main_heads: Sequence[tuple[float, float, float, float]] | None = None,
     use_real_models: bool = False,
     plates: list[Path] | None = None,
+    timeline: AnimationTimeline | None = None,
     min_duration_s: float = MIN_DURATION_S,
     renderers: Mapping[str, StyleRenderer] = STYLE_RENDERERS,
 ) -> Path:
@@ -134,5 +136,6 @@ def render_animation(
         main_heads=main_heads,
         use_real_models=use_real_models,
         plates=plates,
+        timeline=timeline,
     )
     return renderer(ctx)

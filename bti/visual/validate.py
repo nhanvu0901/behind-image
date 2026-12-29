@@ -15,7 +15,7 @@ import re
 from .helpers import found_clip, show_parts, unused_wants
 from .helpers import BORROWED_RETURNS_HINT, MAX_BORROWED_SHOWINGS, borrowed_showing_starts, resolve_animation, resolve_want, visible_pair_parts
 from .helpers import OPENING_REGION_MIN_AREA, OPENING_REGION_MIN_SPAN, OPENING_VIEW_MIN_S, cast_member, closing_lines, lines_in_role, explainer_show, moment_words, number_rows, opening_bridge_start, relation_names, opening_region_fits, point_is_person, sentence_for_word, show_matches, thing_repeated_later, thing_shown, turn_lines
-from .schema import MAX_ANIMATIONS_PER_VIDEO, VALIDATOR
+from .schema import MAX_ANIMATIONS_PER_VIDEO, NARRATIVE_STYLES, VALIDATOR
 from bti.engine import limits as EL
 
 SUBTITLE_MAX_WORDS = 8
@@ -481,6 +481,80 @@ def check_heads_v9(ctx: ValidationContext) -> None:
                           code="invalid_head_region", path="heads")
 
 
+ANIMATION_CUE_MAX_CHARS = 65
+
+
+def _check_animation_cues(ctx: ValidationContext, anim: dict, ref_moments: list[dict]) -> None:
+    """Validate 3-act narrative beats and optional word-synced cue labels."""
+    aid = anim["id"]
+    cues = anim.get("cues")
+    if cues is not None:
+        if not isinstance(cues, list) or len(cues) != 3:
+            ctx.issue(
+                "V4", None,
+                f"{aid}: cues must contain exactly 3 items (one per act).",
+                path="animations", code="animation_cues_invalid", args={"animation": aid},
+            )
+        else:
+            cue_words = [c.get("word") for c in cues if isinstance(c, dict)]
+            valid_words = (
+                len(cue_words) == 3
+                and all(isinstance(w, int) and not isinstance(w, bool) and w >= 0 for w in cue_words)
+            )
+            if not valid_words:
+                ctx.issue(
+                    "V4", None,
+                    f"{aid}: each cue must supply a non-negative integer word index.",
+                    path="animations", code="animation_cues_invalid", args={"animation": aid},
+                )
+            elif not (cue_words[0] < cue_words[1] < cue_words[2]):
+                ctx.issue(
+                    "V4", None,
+                    f"{aid}: cue word indices must be strictly increasing (got {cue_words}).",
+                    path="animations", code="animation_cues_invalid", args={"animation": aid},
+                )
+            elif ref_moments:
+                valid_spans = [m for m in ref_moments if ctx.valid_word_span(m)]
+                if valid_spans:
+                    first_w0 = min(m["w0"] for m in valid_spans)
+                    last_w1 = max(m["w1"] for m in valid_spans)
+                    if cue_words[0] != first_w0 or any(not (first_w0 <= w < last_w1) for w in cue_words):
+                        ctx.issue(
+                            "V4", None,
+                            f"{aid}: cue words {cue_words} must start at word {first_w0} and stay inside [{first_w0}, {last_w1}).",
+                            path="animations", code="animation_cues_invalid", args={"animation": aid},
+                        )
+            for idx, cue in enumerate(cues):
+                label = str(cue.get("label") or "").strip() if isinstance(cue, dict) else ""
+                if not label:
+                    ctx.issue(
+                        "V4", None,
+                        f"{aid}: cue {idx + 1} label must be non-empty.",
+                        path="animations", code="animation_cues_invalid", args={"animation": aid},
+                    )
+                elif len(label) > ANIMATION_CUE_MAX_CHARS:
+                    ctx.issue(
+                        "V4", None,
+                        f"{aid}: cue {idx + 1} label is {len(label)} chars (max {ANIMATION_CUE_MAX_CHARS}); shorten it to 2–7 plain words.",
+                        path="animations", level="warning", code="animation_cue_too_long", args={"animation": aid},
+                    )
+
+    if anim.get("style") in NARRATIVE_STYLES:
+        beats = anim.get("beats")
+        if beats is not None and len(beats) != 3:
+            ctx.issue(
+                "V4", None,
+                f"{aid}: style {anim['style']} requires exactly 3 beats (got {len(beats)}).",
+                path="animations", code="animation_beats_invalid", args={"animation": aid},
+            )
+        if not cues and anim.get("status") == "open":
+            ctx.issue(
+                "V4", None,
+                f"{aid}: narrative animation {anim['style']} is missing 3 word-synced cues; add cues for Act I, II, and III.",
+                path="animations", level="warning", code="animation_missing_cues", args={"animation": aid},
+            )
+
+
 def check_cast_and_wanted_v4(ctx: ValidationContext) -> None:
     """Shape duplicate-id, animation, wanted, clip, and cast ``shown_by`` checks."""
     doc = ctx.doc
@@ -491,10 +565,11 @@ def check_cast_and_wanted_v4(ctx: ValidationContext) -> None:
                 ctx.issue("shape", ident if kind == "moments" else None, f"{kind}: id {ident} occurs {n} times; give each entry a unique id.")
     if len(ctx.animations_list) > MAX_ANIMATIONS_PER_VIDEO:
         ctx.issue("V4", None, f"animations: at most {MAX_ANIMATIONS_PER_VIDEO} animation entries are allowed per video (got {len(ctx.animations_list)}).", path="animations", code="animations_too_many")
-    used_animations = set()
+    moments_by_anim: dict[str, list[dict]] = {}
     for m in doc["moments"]:
         if isinstance(m.get("show"), dict) and isinstance(m["show"].get("animation"), str):
-            used_animations.add(m["show"]["animation"])
+            moments_by_anim.setdefault(m["show"]["animation"], []).append(m)
+    used_animations = set(moments_by_anim)
     for a in ctx.animations_list:
         if a.get("status") == "ready" and (not a.get("picture") or (ctx.picks is not None and a["picture"] not in ctx.assets)):
             ctx.issue("V4", None, f"{a['id']}: provide a ready animation asset in the pool or change status.", path="animations", code="animation_missing_asset")
@@ -502,6 +577,7 @@ def check_cast_and_wanted_v4(ctx: ValidationContext) -> None:
             ctx.issue("V4", None, f"{a['id']}: no moment shows this animation. Show it on the moments it is for, "
                       f"{{\"animation\": \"{a['id']}\", \"else\": <a region or the whole painting>}}, or remove it from animations.",
                       path="animations", level="warning", code="animation_unused", args={"animation": a["id"]})
+        _check_animation_cues(ctx, a, moments_by_anim.get(a["id"], []))
     picked_sources = {}
     for w in doc["wanted"]:
         if w["subject"] not in ctx.members:

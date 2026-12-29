@@ -447,6 +447,14 @@ def _head_safe_cover_resize(
 
 
 @dataclass(frozen=True)
+class AnimationTimeline:
+    """Exact word-synced 3-act timing derived from ``timing.json`` (excluding end cushion)."""
+
+    content_s: float
+    act_starts_s: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
 class AnimationContext:
     """Immutable inputs passed to every animation style renderer."""
 
@@ -459,6 +467,7 @@ class AnimationContext:
     main_heads: Sequence[tuple[float, float, float, float]] | None = None
     use_real_models: bool = False
     plates: list[Path] | None = None
+    timeline: AnimationTimeline | None = None
 
 
 StyleRenderer = Callable[[AnimationContext], Path]

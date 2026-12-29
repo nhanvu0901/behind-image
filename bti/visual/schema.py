@@ -34,11 +34,19 @@ ANIMATION_STYLES = [
     "shadow_play_noir",
     "woodcut_epic",
 ]
+NARRATIVE_STYLES = (
+    "illuminated_theatre",
+    "living_manuscript",
+    "clockwork_explainer",
+    "shadow_play_noir",
+    "woodcut_epic",
+)
 SIGNATURE_STYLES = ANIMATION_STYLES + ["cartographic_map"]
 VIA = {"oneOf": [
     STR,
     array({"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, 1),
 ]}
+ANIMATION_CUE = obj({"word": INDEX, "label": STR})
 ANIMATION = obj({
     "id": STR,
     "style": {"enum": ANIMATION_STYLES},
@@ -46,6 +54,7 @@ ANIMATION = obj({
     "subtitle": {"type": "string"},
     "scene": {"type": "string"},
     "beats": array(STR),
+    "cues": array(ANIMATION_CUE, 3) | {"maxItems": 3},
     "lines": array(STR),
     "highlight": {"type": "string"},
     "picture_keys": array(STR),

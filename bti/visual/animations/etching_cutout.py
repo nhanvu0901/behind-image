@@ -394,6 +394,51 @@ def _composite_subrect(dst_rgb: np.ndarray, src_rgba: np.ndarray, x0: int, y0: i
     dst_rgb[dy0:dy1, dx0:dx1] = dst_rgb[dy0:dy1, dx0:dx1] * (1.0 - a) + s[..., :3] * a
 
 
+_MARITIME_RE = re.compile(
+    r"\b(?:sea|ocean|ship|raft|boat|wave|storm|sail|medusa|voyage|fleet|harbor|harbour|port|river)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_maritime_spec(spec: dict) -> bool:
+    text = " ".join(str(spec.get(k) or "") for k in ("scene", "title", "subtitle"))
+    return bool(_MARITIME_RE.search(text))
+
+
+def _filter_fg_islands(
+    fg_rgba: np.ndarray,
+    *,
+    min_area_frac: float = 0.015,
+    lower_half_frac: float = 0.45,
+) -> np.ndarray | None:
+    """Keep only substantial connected foreground bands touching/near the lower half.
+
+    Drops small disconnected floating white/outlier islands. Returns ``None`` if no
+    valid foreground component remains so the caller can render clean ``bg + mid``.
+    """
+    h, w = fg_rgba.shape[:2]
+    if h < 2 or w < 2:
+        return None
+    fg_bin = (fg_rgba[..., 3] > 0.05).astype(np.uint8)
+    n_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg_bin, connectivity=8)
+    if n_labels <= 1:
+        return None
+    min_area = float(h * w) * float(min_area_frac)
+    lower_y = float(h) * float(lower_half_frac)
+    keep_ids = [
+        lbl for lbl in range(1, n_labels)
+        if float(stats[lbl, cv2.CC_STAT_AREA]) >= min_area
+        and float(stats[lbl, cv2.CC_STAT_TOP] + stats[lbl, cv2.CC_STAT_HEIGHT]) >= lower_y
+    ]
+    if not keep_ids:
+        return None
+    keep_mask = np.isin(labels, keep_ids)
+    out = fg_rgba.copy()
+    out[~keep_mask, 3] = 0.0
+    out[~keep_mask, :3] = 0.0
+    return out
+
+
 def render_etching_cutout(ctx: AnimationContext) -> Path:
     """Render the etching_cutout 2.5D museum plate animation clip."""
     spec = ctx.spec
@@ -467,31 +512,33 @@ def render_etching_cutout(ctx: AnimationContext) -> Path:
                 remove_enclosed_pockets=False,
                 defringe_dist_low=6.0, defringe_dist_high=42.0, edge_band_px=3, soften_alpha_sigma=0.40,
             )
-            wys, _ = np.where(fg_rgba_raw[..., 3] > 0.05)
-            wy0 = max(0, int(wys.min()) - 20) if wys.size >= 16 else 0
-            fg_crop = fg_rgba_raw[wy0:, :]
-            # Ensure wide band fills 1920px comfortably after 3-tile panoramic stitching
-            min_tile_w = 1040
-            if fg_crop.shape[1] < min_tile_w:
-                s_up = min_tile_w / max(1, fg_crop.shape[1])
-                fg_crop = cv2.resize(
-                    fg_crop,
-                    (min_tile_w, max(64, int(round(fg_crop.shape[0] * s_up)))),
-                    interpolation=cv2.INTER_CUBIC,
-                )
+            fg_filtered = _filter_fg_islands(fg_rgba_raw, min_area_frac=0.015, lower_half_frac=0.45)
+            if fg_filtered is not None:
+                wys, _ = np.where(fg_filtered[..., 3] > 0.05)
+                wy0 = max(0, int(wys.min()) - 20) if wys.size >= 16 else 0
+                fg_crop = fg_filtered[wy0:, :]
+                # Ensure wide band fills 1920px comfortably after 3-tile panoramic stitching
+                min_tile_w = 1040
+                if fg_crop.shape[1] < min_tile_w:
+                    s_up = min_tile_w / max(1, fg_crop.shape[1])
+                    fg_crop = cv2.resize(
+                        fg_crop,
+                        (min_tile_w, max(64, int(round(fg_crop.shape[0] * s_up)))),
+                        interpolation=cv2.INTER_CUBIC,
+                    )
 
-            fg_back_tile = _grade_etching_fg(
-                _build_panoramic_strip(fg_crop, overlap_px=240, mirror_first=True, repeats=3), is_back=True,
-            )
-            fg_front_tile = _grade_etching_fg(
-                _build_panoramic_strip(fg_crop, overlap_px=220, mirror_first=False, repeats=3), is_back=False,
-            )
-            target_bh = max(240, min(520, int(round(fg_back_tile.shape[0] * 0.99))))
-            target_fh = max(220, min(460, int(round(fg_front_tile.shape[0] * 1.04))))
-            bw_s = max(W + 400, int(round(fg_back_tile.shape[1] * (target_bh / max(1, fg_back_tile.shape[0])))))
-            fw_s = max(W + 900, int(round(fg_front_tile.shape[1] * (target_fh / max(1, fg_front_tile.shape[0])))))
-            fg_back = cv2.resize(fg_back_tile, (bw_s, target_bh), interpolation=cv2.INTER_LANCZOS4)
-            fg_front = cv2.resize(fg_front_tile, (fw_s, target_fh), interpolation=cv2.INTER_LANCZOS4)
+                fg_back_tile = _grade_etching_fg(
+                    _build_panoramic_strip(fg_crop, overlap_px=240, mirror_first=True, repeats=3), is_back=True,
+                )
+                fg_front_tile = _grade_etching_fg(
+                    _build_panoramic_strip(fg_crop, overlap_px=220, mirror_first=False, repeats=3), is_back=False,
+                )
+                target_bh = max(240, min(520, int(round(fg_back_tile.shape[0] * 0.99))))
+                target_fh = max(220, min(460, int(round(fg_front_tile.shape[0] * 1.04))))
+                bw_s = max(W + 400, int(round(fg_back_tile.shape[1] * (target_bh / max(1, fg_back_tile.shape[0])))))
+                fw_s = max(W + 900, int(round(fg_front_tile.shape[1] * (target_fh / max(1, fg_front_tile.shape[0])))))
+                fg_back = cv2.resize(fg_back_tile, (bw_s, target_bh), interpolation=cv2.INTER_LANCZOS4)
+                fg_front = cv2.resize(fg_front_tile, (fw_s, target_fh), interpolation=cv2.INTER_LANCZOS4)
     finally:
         td_obj.cleanup()
 
@@ -508,6 +555,7 @@ def render_etching_cutout(ctx: AnimationContext) -> Path:
 
     w1 = 2.0 * math.pi / 5.4
     w2 = 2.0 * math.pi / 3.1
+    motion_scale = 1.0 if _is_maritime_spec(spec) else 0.25
 
     def frame_fn(t: float, u: float, fi: int) -> np.ndarray:
         ue = 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, u)))
@@ -529,17 +577,17 @@ def render_etching_cutout(ctx: AnimationContext) -> Path:
         # Layer 2: Mirrored mid-back foreground swell behind hero subject
         if fg_back is not None:
             wb_w = fg_back.shape[1]
-            wb_speed = 28.0
-            wb_heave = 8.5 * math.sin(w1 * t + 1.1) + 3.2 * math.sin(w2 * t - 0.5)
+            wb_speed = 28.0 * motion_scale
+            wb_heave = (8.5 * math.sin(w1 * t + 1.1) + 3.2 * math.sin(w2 * t - 0.5)) * motion_scale
             wb_y = int(round(max(H - fg_back.shape[0] - 40, 646) + wb_heave))
             wb_src_x = max(0, min(wb_w - W, int(round(wb_w * 0.30 - wb_speed * t))))
             _composite_subrect(frame, fg_back[:, wb_src_x:wb_src_x + W, :], 0, wb_y, opacity=0.90)
 
         # Layer 3: Hero subject with smooth dual-frequency organic heave, pitch, drift & push-in
         mid_zoom = 1.00 + 0.082 * ue
-        roll_deg = 1.85 * math.sin(w1 * t + 0.35) + 0.80 * math.sin(w2 * t + 1.55)
-        heave_y = 15.0 * math.sin(w1 * t - 0.55) + 4.8 * math.sin(w2 * t + 0.85)
-        surge_x = 6.5 * math.sin(w1 * t + 0.1) + (-34.0 + 72.0 * ue)
+        roll_deg = (1.85 * math.sin(w1 * t + 0.35) + 0.80 * math.sin(w2 * t + 1.55)) * motion_scale
+        heave_y = (15.0 * math.sin(w1 * t - 0.55) + 4.8 * math.sin(w2 * t + 0.85)) * motion_scale
+        surge_x = (6.5 * math.sin(w1 * t + 0.1)) * motion_scale + (-34.0 + 72.0 * ue) * (0.25 if motion_scale < 1.0 else 1.0)
         mid_cx = 928.0 + surge_x
         mid_cy = 562.0 + heave_y
 
@@ -564,8 +612,8 @@ def render_etching_cutout(ctx: AnimationContext) -> Path:
         # Layer 4: Foreground framing strip (~2.4x faster parallax than back swell)
         if fg_front is not None:
             wf_w, wf_h = fg_front.shape[1], fg_front.shape[0]
-            wf_speed = 68.0
-            wf_heave = 15.5 * math.sin(w1 * t + 2.55) + 5.5 * math.sin(w2 * t - 1.15)
+            wf_speed = 68.0 * motion_scale
+            wf_heave = (15.5 * math.sin(w1 * t + 2.55) + 5.5 * math.sin(w2 * t - 1.15)) * motion_scale
             wf_y = int(round(max(H - wf_h - 30, 758) + wf_heave))
             wf_start_x = min(wf_w - W, max(0, int(round((wf_w - W) * 0.52))))
             wf_src_x = max(0, min(wf_w - W, int(round(wf_start_x - wf_speed * t))))
