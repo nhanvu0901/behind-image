@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 import tempfile
 
@@ -63,7 +64,16 @@ def _load_manuscript_sprites(ctx: AnimationContext) -> list[np.ndarray]:
     sprites: list[np.ndarray] = []
 
     if ctx.plates:
-        plate_paths = [Path(p) for p in ctx.plates if p is not None and Path(p).is_file()]
+        plate_paths: list[Path] = []
+        for p in ctx.plates:
+            if p is None:
+                continue
+            cp = Path(p)
+            try:
+                if cp.is_file():
+                    plate_paths.append(cp)
+            except OSError:
+                continue
         if len(plate_paths) == 1:
             sheet = _load_rgb(plate_paths[0])
             if sheet is not None:
@@ -80,10 +90,10 @@ def _load_manuscript_sprites(ctx: AnimationContext) -> list[np.ndarray]:
                 sprites.append(sprites[len(sprites) % len(sprites)])
             return sprites[:4]
 
-    if ctx.use_real_models:
+    if ctx.use_real_models and os.environ.get("BTI_NO_REAL_MODELS") != "1":
         beats = beats_of(ctx.spec)
         beats_hint = "; ".join(beats[:4])
-        with tempfile.TemporaryDirectory(prefix="bti-manuscript-") as td:
+        with tempfile.TemporaryDirectory(prefix="bti-manuscript-", ignore_cleanup_errors=True) as td:
             generated = generate_story_plates(
                 ctx.spec,
                 "living_manuscript",

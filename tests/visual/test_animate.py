@@ -1183,5 +1183,159 @@ def test_job_animation_cache_signature_changes_with_beats_and_scene(tmp_path: Pa
     assert p1["file"] != p2["file"], "editing animation beats must produce a new cache clip identity"
 
 
+def test_extract_image_paths_cross_platform_and_dedupe():
+    from bti.visual.animations import story_plates as sp
+
+    raw = "\n".join([
+        r"Saved bg plate at C:\Users\My User\Plates (v1)\bg.png.",
+        r'Duplicate: "C:\Users\My User\Plates (v1)\bg.png"',
+        "Forward slash: `C:/Users/My User/out/sheet, final (2).png`",
+        "URI: [bg](file:///C:/Users/My%20User/uri%20dir/bg%20plate.png)",
+        "Unix URI: file:///tmp/My%20Folder/unix_plate.webp",
+        "Plain Unix: '/tmp/my dir/extra (1).jpg'; ignored https://example.com/not_local.png",
+        "Two unquoted: /tmp/a/one.png and /tmp/b/two.png",
+    ])
+    paths = [str(p) for p in sp.extract_image_paths(raw)]
+    assert r"C:\Users\My User\Plates (v1)\bg.png" in paths
+    assert "C:/Users/My User/out/sheet, final (2).png" in paths
+    assert "C:/Users/My User/uri dir/bg plate.png" in paths
+    assert "/tmp/My Folder/unix_plate.webp" in paths
+    assert "/tmp/my dir/extra (1).jpg" in paths
+    assert "/tmp/a/one.png" in paths
+    assert "/tmp/b/two.png" in paths
+    assert all("example.com" not in p for p in paths)
+    assert len(paths) == 7  # duplicate Windows path removed
+
+
+def test_collect_role_files_scans_nested_subfolders_and_guards_oserror(tmp_path: Path):
+    from bti.visual.animations import story_plates as sp
+
+    plates_dir = tmp_path / "plates"
+    nested = plates_dir / "sub" / "deep"
+    nested.mkdir(parents=True)
+    bg_file = nested / "bg_001.png"
+    bg_file.write_bytes(b"a" * 2048)
+
+    work_nested = tmp_path / "out" / "nested"
+    work_nested.mkdir(parents=True)
+    sheet_file = work_nested / "sheet_002.png"
+    sheet_file.write_bytes(b"b" * 2048)
+
+    found = sp._collect_role_files(
+        plates_dir,
+        tmp_path,
+        f"Saved at {bg_file.as_uri()}",
+        ["bg", "sheet"],
+    )
+    assert found["bg"].resolve() == bg_file.resolve()
+    assert found["sheet"].resolve() == sheet_file.resolve()
+
+
+def test_run_agy_image_prompt_uses_stream_json_utf8_and_decodes_response(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from bti.draft.providers import agy as agy_mod
+    from bti.visual.animations import story_plates as sp
+
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/agy")
+    captured: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        ndjson = json.dumps({
+            "event": "result",
+            "result": {"status": "SUCCESS", "response": r"Saved at C:\Users\My User\bg.png"},
+        })
+        return type("P", (), {"returncode": 0, "stdout": ndjson + "\n", "stderr": ""})()
+
+    monkeypatch.setattr(sp.subprocess, "run", fake_run)
+    rc, out, err = sp.run_agy_image_prompt("Line 1\nLine 2 — Tiếng Việt", tmp_path, timeout_s=180)
+    assert rc == 0
+    assert err == ""
+    assert out == r"Saved at C:\Users\My User\bg.png"
+
+    cmd = captured["cmd"]
+    assert "-p" not in cmd
+    assert "--input-format" in cmd and "stream-json" in cmd
+    assert "--output-format" in cmd
+    assert cmd[cmd.index("--print-timeout") + 1] == "150s"
+
+    kw = captured["kwargs"]
+    assert kw["encoding"] == "utf-8"
+    assert kw["errors"] == "replace"
+    assert "env" in kw and isinstance(kw["env"], dict)
+    payload = json.loads(kw["input"])
+    assert payload["event"] == "user"
+    assert "Tiếng Việt" in payload["message"]["content"]
+    assert kw["input"].isascii()
+
+
+def test_bti_no_real_models_and_none_plates_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog):
+    import logging
+    from bti.visual.animations import (
+        clockwork_explainer as ce,
+        illuminated_theatre as it,
+        living_manuscript as lm,
+        story_plates as sp,
+        woodcut_epic as we,
+    )
+
+    def fail_if_called(*_a, **_kw):
+        raise AssertionError("generate_story_plates / agy must not be called when BTI_NO_REAL_MODELS=1")
+
+    monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
+    monkeypatch.setattr(it, "generate_story_plates", fail_if_called)
+    monkeypatch.setattr(lm, "generate_story_plates", fail_if_called)
+    monkeypatch.setattr(ce, "generate_story_plates", fail_if_called)
+    monkeypatch.setattr(we, "run_agy_image_prompt", fail_if_called)
+
+    # BTI_NO_REAL_MODELS=1 must override use_real_models=True in illuminated_theatre and living_manuscript
+    ctx_theatre = animate.AnimationContext(
+        spec={"id": "t", "style": "illuminated_theatre", "title": "T"},
+        duration_s=1.0, out_path=tmp_path / "t.mp4", project_dir=tmp_path,
+        use_real_models=True, plates=[None],
+    )
+    bg_f, sprites_t = it._load_theatre_assets(ctx_theatre)
+    assert bg_f.ndim == 3 and len(sprites_t) == 4
+
+    ctx_ms = animate.AnimationContext(
+        spec={"id": "m", "style": "living_manuscript", "title": "M"},
+        duration_s=1.0, out_path=tmp_path / "m.mp4", project_dir=tmp_path,
+        use_real_models=True, plates=[None],
+    )
+    sprites_m = lm._load_manuscript_sprites(ctx_ms)
+    assert len(sprites_m) == 4
+
+    # woodcut_epic handles [None] plates without raising TypeError
+    ctx_wc = animate.AnimationContext(
+        spec={"id": "w", "style": "woodcut_epic", "title": "W"},
+        duration_s=1.0, out_path=tmp_path / "w.mp4", project_dir=tmp_path,
+        use_real_models=False, plates=[None],
+    )
+    assert len(we._resolve_sprites(ctx_wc, tmp_path)) == 4
+
+    # clockwork_explainer handles plates=[None] and logs a warning when agy returns empty
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    monkeypatch.setattr(ce, "generate_story_plates", lambda *a, **kw: {})
+    monkeypatch.setattr(ce, "render_clip", lambda ctx, fn, **_kw: ctx.out_path)
+    ctx_cw = animate.AnimationContext(
+        spec={"id": "c", "style": "clockwork_explainer", "title": "C"},
+        duration_s=1.0, out_path=tmp_path / "c.mp4", project_dir=tmp_path,
+        use_real_models=True, plates=[None],
+    )
+    with caplog.at_level(logging.WARNING, logger=ce.logger.name):
+        ce.render_clockwork_explainer(ctx_cw)
+    assert any("falling back to parchment elevation" in rec.message for rec in caplog.records)
+
+    # Also verify woodcut_epic passes dynamic timeout_s through run_agy_image_prompt
+    seen_timeouts: list[int] = []
+    monkeypatch.setattr(we, "run_agy_image_prompt", lambda _p, _d, timeout_s=0: (seen_timeouts.append(timeout_s) or (1, "", "")))
+    from bti.draft.providers import agy as agy_mod
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/agy")
+    assert we._try_generate_woodcut_sheet({"title": "W"}, tmp_path, timeout_s=145) is None
+    assert seen_timeouts == [145]
+    assert callable(sp.run_agy_image_prompt)
+
+
+
 
 

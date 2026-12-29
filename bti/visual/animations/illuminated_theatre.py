@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 import tempfile
 
@@ -130,7 +131,16 @@ def _load_theatre_assets(ctx: AnimationContext) -> tuple[np.ndarray, list[np.nda
     sprites: list[np.ndarray] = []
 
     if ctx.plates:
-        plate_paths = [Path(p) for p in ctx.plates if p is not None and Path(p).is_file()]
+        plate_paths: list[Path] = []
+        for p in ctx.plates:
+            if p is None:
+                continue
+            cp = Path(p)
+            try:
+                if cp.is_file():
+                    plate_paths.append(cp)
+            except OSError:
+                continue
         if plate_paths:
             bg_rgb = _load_rgb(plate_paths[0])
             rest = plate_paths[1:]
@@ -151,10 +161,10 @@ def _load_theatre_assets(ctx: AnimationContext) -> tuple[np.ndarray, list[np.nda
                 sprites.append(sprites[len(sprites) % len(sprites)])
             return bg_f, sprites[:4]
 
-    if ctx.use_real_models:
+    if ctx.use_real_models and os.environ.get("BTI_NO_REAL_MODELS") != "1":
         beats = beats_of(ctx.spec)
         beats_hint = "; ".join(beats[:4])
-        with tempfile.TemporaryDirectory(prefix="bti-theatre-") as td:
+        with tempfile.TemporaryDirectory(prefix="bti-theatre-", ignore_cleanup_errors=True) as td:
             generated = generate_story_plates(
                 ctx.spec,
                 "illuminated_theatre",
@@ -186,9 +196,12 @@ def _load_theatre_assets(ctx: AnimationContext) -> tuple[np.ndarray, list[np.nda
         return bg_f, gen_sprites[:4]
 
     # Offline deterministic synthesis for tests and non-model runs.
-    bg_f = _cover_resize(_load_rgb(ctx.plates[0]), _STAGE_W, _STAGE_H).astype(np.float32) if (
-        ctx.plates and Path(ctx.plates[0]).is_file() and _load_rgb(ctx.plates[0]) is not None
-    ) else _make_offline_backdrop(ctx)
+    first_plate = Path(ctx.plates[0]) if (ctx.plates and ctx.plates[0] is not None) else None
+    try:
+        first_rgb = _load_rgb(first_plate) if (first_plate is not None and first_plate.is_file()) else None
+    except OSError:
+        first_rgb = None
+    bg_f = _cover_resize(first_rgb, _STAGE_W, _STAGE_H).astype(np.float32) if first_rgb is not None else _make_offline_backdrop(ctx)
     return bg_f, _make_offline_sprites(ctx)
 
 

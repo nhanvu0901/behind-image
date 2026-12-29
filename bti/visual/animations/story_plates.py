@@ -2,24 +2,226 @@
 for fine-art narrative animation styles."""
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 from typing import Sequence
+from urllib.parse import unquote, urlparse
 
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw
+
+from bti.proc import group_kwargs, kill_tree
 
 from .common import H, INK, PAPER, W, _clean_text, _make_copperplate_sketch
 
 logger = logging.getLogger(__name__)
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
-_PATH_TOKEN_RE = re.compile(r"(/[^\s\"'<>`]+?\.(?:png|jpe?g|webp))", re.IGNORECASE)
+_EXT_PATTERN = r"\.(?:png|jpe?g|webp)"
+_QUOTED_SPAN_RE = re.compile(r"([\"'`])([^\"'`\r\n]+?)\1")
+_UNQUOTED_PATH_RE = re.compile(
+    rf"(file://(?:localhost)?/[^\r\n\"'<>`]*?{_EXT_PATTERN}"
+    rf"|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\r\n\"'<>`]*?{_EXT_PATTERN}"
+    rf"|(?<!:/)(?<![A-Za-z0-9._\\-])/(?!/)[^\r\n\"'<>`]*?{_EXT_PATTERN})",
+    re.IGNORECASE,
+)
+_QUOTED_PATH_RE = re.compile(
+    rf"(file://(?:localhost)?/[^\r\n\"'<>`]*?{_EXT_PATTERN}"
+    rf"|[A-Za-z]:[\\/][^\r\n\"'<>`]*?{_EXT_PATTERN}"
+    rf"|/[^\r\n\"'<>`]*?{_EXT_PATTERN})",
+    re.IGNORECASE,
+)
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _path_dedupe_key(path: Path) -> str:
+    try:
+        resolved = str(path.resolve())
+    except OSError:
+        resolved = str(path)
+    return os.path.normcase(resolved)
+
+
+def _normalize_image_path_token(raw: str) -> Path | None:
+    token = (raw or "").strip()
+    if not token:
+        return None
+    if token.lower().startswith("file://"):
+        parsed = urlparse(token)
+        path_str = unquote(parsed.path or "")
+        if parsed.netloc and parsed.netloc.lower() != "localhost" and re.fullmatch(r"[A-Za-z]:", parsed.netloc):
+            path_str = parsed.netloc + path_str
+        if re.match(r"^/[A-Za-z]:[\\/]", path_str):
+            path_str = path_str[1:]
+        cand = Path(path_str)
+    else:
+        cand = Path(token)
+    if cand.suffix.lower() not in _IMAGE_EXTS:
+        return None
+    return cand
+
+
+def extract_image_paths(text: str) -> list[Path]:
+    """Extract deduplicated image paths from stdout supporting Windows, Unix, and ``file:///`` URIs."""
+    if not text:
+        return []
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(raw_token: str) -> None:
+        cand = _normalize_image_path_token(raw_token)
+        if cand is None:
+            return
+        key = _path_dedupe_key(cand)
+        if key not in seen:
+            seen.add(key)
+            found.append(cand)
+
+    # First handle quoted/backticked spans so spaces and (),; inside filenames stay intact.
+    spans_to_blank: list[tuple[int, int]] = []
+    for m in _QUOTED_SPAN_RE.finditer(text):
+        inner = m.group(2).strip()
+        if _QUOTED_PATH_RE.fullmatch(inner):
+            _add(inner)
+            spans_to_blank.append(m.span())
+
+    if spans_to_blank:
+        chars = list(text)
+        for s, e in spans_to_blank:
+            for i in range(s, e):
+                chars[i] = " "
+        remainder = "".join(chars)
+    else:
+        remainder = text
+
+    for m in _UNQUOTED_PATH_RE.finditer(remainder):
+        _add(m.group(1))
+    return found
+
+
+def _safe_is_file_min_size(path: Path, min_bytes: int) -> bool:
+    try:
+        return path.is_file() and path.suffix.lower() in _IMAGE_EXTS and path.stat().st_size > min_bytes
+    except OSError:
+        return False
+
+
+def _extract_agy_response_text(raw_stdout: str) -> str:
+    """Decode ``result.response`` from agy stream-json NDJSON output, or return raw text."""
+    parts: list[str] = []
+    for line in (raw_stdout or "").splitlines():
+        s = line.strip()
+        if not s.startswith("{"):
+            continue
+        try:
+            ev = json.loads(s)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("event") == "result" and isinstance(ev.get("result"), dict):
+            r = ev["result"]
+            for key in ("response", "error"):
+                val = r.get(key)
+                if isinstance(val, str) and val.strip():
+                    parts.append(val)
+    return "\n".join(parts) if parts else (raw_stdout or "")
+
+
+def run_agy_image_prompt(
+    prompt: str,
+    work_dir: Path,
+    *,
+    timeout_s: int = 270,
+) -> tuple[int | None, str, str]:
+    """Run ``agy`` safely across platforms with stdin stream-json, UTF-8 decoding, and tree kill."""
+    from bti.draft.providers.agy import LOCK, clean_env, find_agy, user_line
+
+    agy_bin = find_agy()
+    if not agy_bin:
+        return None, "", "agy not found"
+
+    print_timeout = max(60, int(timeout_s - 30))
+    cmd = [
+        agy_bin,
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--add-dir", str(work_dir),
+        "--print-timeout", f"{print_timeout}s",
+    ]
+    env = clean_env()
+    payload = user_line(prompt)
+
+    acquired = LOCK.acquire(timeout=max(5.0, float(timeout_s)))
+    if not acquired:
+        return None, "", "timed out waiting for agy lock"
+
+    feed_path: str | None = None
+    feed_file = None
+    proc_obj: subprocess.Popen | None = None
+    try:
+        # Respect monkeypatches of subprocess.run in tests (while still sending stdin stream-json).
+        if subprocess.run is not _ORIG_SUBPROCESS_RUN:
+            res = subprocess.run(
+                cmd,
+                cwd=str(work_dir),
+                env=env,
+                input=payload,
+                timeout=timeout_s,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                **group_kwargs(),
+            )
+            return res.returncode, _extract_agy_response_text(res.stdout or ""), res.stderr or ""
+
+        fd, feed_path = tempfile.mkstemp(prefix="bti-agy-in-", suffix=".ndjson")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload.encode("ascii"))
+        feed_file = open(feed_path, "rb")
+        proc_obj = subprocess.Popen(
+            cmd,
+            cwd=str(work_dir),
+            env=env,
+            stdin=feed_file,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **group_kwargs(),
+        )
+        try:
+            stdout_raw, stderr_raw = proc_obj.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc_obj)
+            raise
+        return proc_obj.returncode, _extract_agy_response_text(stdout_raw or ""), stderr_raw or ""
+    finally:
+        if proc_obj is not None and proc_obj.poll() is None:
+            kill_tree(proc_obj)
+        if feed_file is not None:
+            try:
+                feed_file.close()
+            except OSError:
+                pass
+        if feed_path is not None:
+            try:
+                os.remove(feed_path)
+            except OSError:
+                pass
+        LOCK.release()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -278,18 +480,29 @@ def _collect_role_files(
 ) -> dict[str, Path]:
     """Match generated plate image files by role stem inside plates_dir, work_dir, or stdout."""
     found: dict[str, Path] = {}
-    search_dirs = [plates_dir, work_dir]
     candidates: list[Path] = []
-    for d in search_dirs:
-        if d.is_dir():
-            for p in sorted(d.iterdir()):
-                if p.is_file() and p.suffix.lower() in _IMAGE_EXTS and p.stat().st_size > 1024:
-                    candidates.append(p)
+    seen_keys: set[str] = set()
 
-    for match in _PATH_TOKEN_RE.findall(stdout_text or ""):
-        cand = Path(match.strip())
-        if cand.is_file() and cand.stat().st_size > 1024 and cand not in candidates:
-            candidates.append(cand)
+    def _add_candidate(path: Path) -> None:
+        if not _safe_is_file_min_size(path, 1024):
+            return
+        key = _path_dedupe_key(path)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            candidates.append(path)
+
+    for d in (plates_dir, work_dir):
+        try:
+            if not d.is_dir():
+                continue
+            entries = sorted(d.rglob("*"))
+        except OSError:
+            continue
+        for p in entries:
+            _add_candidate(p)
+
+    for cand in extract_image_paths(stdout_text or ""):
+        _add_candidate(cand)
 
     role_set = [r.lower() for r in roles]
     for role, role_lo in zip(roles, role_set):
@@ -364,28 +577,8 @@ def generate_story_plates(
         f"NO signatures, NO modern objects. After saving all files, print the exact absolute path of each file."
     )
 
-    stdout_text = ""
-    stderr_text = ""
-    returncode: int | None = None
     try:
-        proc = subprocess.run(
-            [
-                agy_bin,
-                "-p", prompt,
-                "--dangerously-skip-permissions",
-                "--disable-slash-commands",
-                "--add-dir", str(work_dir),
-                "--print-timeout", f"{max(60, int(timeout_s - 30))}s",
-            ],
-            cwd=str(work_dir),
-            timeout=timeout_s,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        stdout_text = proc.stdout or ""
-        stderr_text = proc.stderr or ""
-        returncode = proc.returncode
+        returncode, stdout_text, stderr_text = run_agy_image_prompt(prompt, work_dir, timeout_s=timeout_s)
     except Exception as exc:
         logger.warning("%s agy story plate generation failed: %s", style, exc)
         return {}

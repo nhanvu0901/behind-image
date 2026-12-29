@@ -4,7 +4,6 @@ from __future__ import annotations
 import math
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import zlib
@@ -31,6 +30,7 @@ from .common import (
     logger,
     render_clip,
 )
+from .story_plates import extract_image_paths, run_agy_image_prompt
 
 # Color Palette (RGB) — Aged parchment to stormy slate woodcut
 SKY_TOP = np.array([232, 223, 200], dtype=np.float32)     # #E8DFC8
@@ -55,7 +55,6 @@ DEPART_BASE_W = 530.0
 SNAP_U = 0.5275  # Mid-Act II dramatic break point
 
 _EXTS = (".png", ".jpg", ".jpeg", ".webp")
-_PATH_RE = re.compile(r"([A-Za-z]:\\[^\s\"'<>(),;]+?\.(?:png|jpe?g|webp)|/[^\s\"'<>(),;]+?\.(?:png|jpe?g|webp))", re.IGNORECASE)
 
 
 def _truncate_words(text: str, max_chars: int = 56) -> str:
@@ -264,39 +263,37 @@ def _try_generate_woodcut_sheet(spec: dict, work_dir: Path, *, timeout_s: int = 
         f"Print the exact absolute path of the saved image."
     )
     try:
-        proc = subprocess.run(
-            [
-                agy_bin, "-p", prompt,
-                "--dangerously-skip-permissions",
-                "--disable-slash-commands",
-                "--add-dir", str(work_dir),
-                "--print-timeout", "210s",
-            ],
-            cwd=str(work_dir),
-            timeout=timeout_s,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        returncode, stdout_text, stderr_text = run_agy_image_prompt(prompt, work_dir, timeout_s=timeout_s)
     except Exception as exc:
         logger.warning("woodcut_epic agy sprite-sheet generation failed: %s", exc)
         return None
 
     candidates: list[Path] = []
-    if sheet_path.is_file():
-        candidates.append(sheet_path)
-    for raw in _PATH_RE.findall(proc.stdout or ""):
-        candidates.append(Path(raw.rstrip(".,;:")))
-    for p in sorted(work_dir.iterdir()):
-        if p.is_file() and p.suffix.lower() in _EXTS:
-            candidates.append(p)
+    try:
+        if sheet_path.is_file():
+            candidates.append(sheet_path)
+    except OSError:
+        pass
+    candidates.extend(extract_image_paths(stdout_text))
+    try:
+        for p in sorted(work_dir.rglob("*")):
+            try:
+                if p.is_file() and p.suffix.lower() in _EXTS:
+                    candidates.append(p)
+            except OSError:
+                continue
+    except OSError:
+        pass
     for c in candidates:
         try:
             if c.is_file() and c.suffix.lower() in _EXTS and c.stat().st_size > 4096:
                 return c
         except OSError:
             continue
-    logger.warning("woodcut_epic agy returned no usable sprite sheet (rc=%s)", proc.returncode)
+    logger.warning(
+        "woodcut_epic agy returned no usable sprite sheet (rc=%s). stderr_tail=%r stdout_tail=%r",
+        returncode, stderr_text[-300:], stdout_text[-300:],
+    )
     return None
 
 
@@ -446,7 +443,16 @@ def _load_rgba_plate(path: Path, *, remove_enclosed_pockets: bool = True) -> np.
 
 def _resolve_sprites(ctx: AnimationContext, td: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     seed = _stable_seed(ctx.spec)
-    plates = [Path(p) for p in (ctx.plates or []) if Path(p).is_file()]
+    plates: list[Path] = []
+    for p in (ctx.plates or []):
+        if p is None:
+            continue
+        cp = Path(p)
+        try:
+            if cp.is_file():
+                plates.append(cp)
+        except OSError:
+            continue
 
     if plates:
         if len(plates) == 1:
@@ -1146,7 +1152,7 @@ def render_woodcut_epic(ctx: AnimationContext) -> Path:
     duration_s = clamp_duration(ctx.duration_s)
     seed = _stable_seed(ctx.spec)
 
-    with tempfile.TemporaryDirectory(prefix="bti-woodcut-") as td_name:
+    with tempfile.TemporaryDirectory(prefix="bti-woodcut-", ignore_cleanup_errors=True) as td_name:
         dist_rgba, hero_rgba, dep_rgba, cloud_rgba = _resolve_sprites(ctx, Path(td_name))
 
     dist_wl, _, _ = _estimate_anchors(dist_rgba, "distant")

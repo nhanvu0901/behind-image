@@ -1,7 +1,9 @@
 """Architectural clockwork explainer animation renderer (shutters, RK4 balance scale, convex mirror)."""
 from __future__ import annotations
 
+import logging
 import math
+import os
 from pathlib import Path
 import tempfile
 
@@ -31,6 +33,8 @@ from .story_plates import (
     ease_out_cubic,
     generate_story_plates,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -515,11 +519,15 @@ def render_clockwork_explainer(ctx: AnimationContext) -> Path:
 
     # Load supplied or generated elevation plate, cleanly falling back to framed main_image on parchment.
     elev_rgb: np.ndarray | None = None
-    if ctx.plates and Path(ctx.plates[0]).is_file():
-        elev_rgb = _load_rgb(ctx.plates[0])
-    elif ctx.use_real_models:
+    first_plate = Path(ctx.plates[0]) if (ctx.plates and ctx.plates[0] is not None) else None
+    try:
+        if first_plate is not None and first_plate.is_file():
+            elev_rgb = _load_rgb(first_plate)
+    except OSError:
+        elev_rgb = None
+    if elev_rgb is None and ctx.use_real_models and os.environ.get("BTI_NO_REAL_MODELS") != "1":
         beats_hint = "; ".join(beats_of(ctx.spec)[:4])
-        with tempfile.TemporaryDirectory(prefix="bti-clockwork-") as td:
+        with tempfile.TemporaryDirectory(prefix="bti-clockwork-", ignore_cleanup_errors=True) as td:
             generated = generate_story_plates(
                 ctx.spec,
                 "clockwork_explainer",
@@ -536,6 +544,10 @@ def render_clockwork_explainer(ctx: AnimationContext) -> Path:
             )
         if generated.get("elevation"):
             elev_rgb = _load_rgb(generated["elevation"])
+        if elev_rgb is None:
+            logger.warning(
+                "clockwork_explainer got no usable elevation plate from agy; falling back to parchment elevation"
+            )
 
     if elev_rgb is not None:
         base_world = _cover_resize(elev_rgb, W, H, focus_x=0.5, focus_y=0.5).astype(np.float32)
