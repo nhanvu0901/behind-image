@@ -585,6 +585,7 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
                 sig = inspect.signature(render_fn)
                 if 'timeline' in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
                     render_kwargs['timeline'] = timeline
+                log_fn(f'{aid}: Đang dựng hoạt họa ({anim.get("style")})...')
                 render_fn(anim, duration_s, tmp_mp4, **render_kwargs)
                 timeline_sig = (
                     {
@@ -633,6 +634,7 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
             asset_key = res['created']['refs']['anim']
             anim['status'] = 'ready'
             anim['picture'] = asset_key
+            log_fn(f'{aid}: Đã dựng xong hoạt họa -> {asset_key}.')
         except Exception as exc:
             log_fn(f'{aid}: Không thể dựng hoạt họa ({exc}); dùng hình dự phòng.')
             anim['status'] = 'none'

@@ -77,7 +77,7 @@ def _collect_etching_plates(plates_dir: Path, work_dir: Path, stdout_text: str) 
     return ordered
 
 
-def _try_generate_agy_etching_plates(spec: dict, work_dir: Path, *, timeout_s: int = 270) -> list[Path]:
+def _try_generate_agy_etching_plates(spec: dict, work_dir: Path, *, timeout_s: int = 480) -> list[Path]:
     """Call `agy` to invoke its `image-generator` subagent in parallel for 3 copperplate etching plates."""
     if os.environ.get("BTI_NO_REAL_MODELS") == "1":
         return []
@@ -117,7 +117,7 @@ def _try_generate_agy_etching_plates(spec: dict, work_dir: Path, *, timeout_s: i
                 "--dangerously-skip-permissions",
                 "--disable-slash-commands",
                 "--add-dir", str(work_dir),
-                "--print-timeout", "240s",
+                "--print-timeout", f"{max(60, int(timeout_s - 30))}s",
             ],
             cwd=str(work_dir),
             timeout=timeout_s,

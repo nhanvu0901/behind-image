@@ -1626,6 +1626,74 @@ def test_render_planned_animations_only_ids(tmp_path: Path, monkeypatch: pytest.
     assert anims["anim2"]["picture"]
 
 
+def test_generate_act_plates_partial_cache_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from bti.draft.providers import agy as agy_mod
+    from bti.visual.animations import story_plates as sp
+
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/agy")
+
+    spec = {
+        "id": "a_resume",
+        "style": "woodcut_epic",
+        "title": "Treaty of Bruges",
+        "subtitle": "Archival Account",
+        "scene": "A wood-paneled council room lit by tall windows.",
+        "beats": ["Envoys arrive", "Seal is struck", "Scroll leaves by courier"],
+    }
+    cache_dir = sp.act_plates_cache_dir(tmp_path, spec, "woodcut_epic")
+
+    def make_plate(path: Path, color: tuple[int, int, int], cx: int) -> None:
+        img = np.full((420, 720, 3), color, dtype=np.uint8)
+        cv2.circle(img, (cx, 210), 95, (235, 220, 185), -1)
+        cv2.rectangle(img, (40, 40), (140, 360), (35, 28, 22), -1)
+        cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+
+    # First call produces only act_1 and act_2 (missing act_3) -> returns None and persists act_1/act_2
+    seen_calls: list[tuple[str, int]] = []
+
+    def fake_partial_agy(prompt: str, work_dir: Path, timeout_s: int = 0):
+        seen_calls.append((prompt, timeout_s))
+        pdir = work_dir / "plates"
+        pdir.mkdir(parents=True, exist_ok=True)
+        make_plate(pdir / "act_1.jpg", (175, 82, 58), 240)
+        make_plate(pdir / "act_2.jpg", (58, 132, 165), 420)
+        return 0, f"{pdir / 'act_1.jpg'}\n{pdir / 'act_2.jpg'}", ""
+
+    monkeypatch.setattr(sp, "run_agy_image_prompt", fake_partial_agy)
+    with tempfile.TemporaryDirectory() as td:
+        res1 = sp.generate_act_plates(spec, "woodcut_epic", "Woodcut", Path(td), cache_dir=cache_dir)
+    assert res1 is None
+    assert len(seen_calls) == 1
+    assert seen_calls[0][1] == 780
+    assert (cache_dir / "act_1.jpg").is_file()
+    assert (cache_dir / "act_2.jpg").is_file()
+    assert not (cache_dir / "act_3.jpg").exists()
+
+    # Second call restores act_1/act_2 as references, asks only for act_3, and completes the 3-plate set
+    def fake_resume_agy(prompt: str, work_dir: Path, timeout_s: int = 0):
+        seen_calls.append((prompt, timeout_s))
+        pdir = work_dir / "plates"
+        assert (pdir / "act_1.jpg").is_file()
+        assert (pdir / "act_2.jpg").is_file()
+        assert "act_1.jpg" in prompt and "act_2.jpg" in prompt
+        assert "Existing reference plate(s)" in prompt
+        assert "ONLY the missing file(s)" in prompt
+        assert "act_3.jpg — Scroll leaves by courier" in prompt
+        assert "act_1.jpg — Envoys arrive" not in prompt
+        assert "act_2.jpg — Seal is struck" not in prompt
+        make_plate(pdir / "act_3.jpg", (92, 148, 76), 540)
+        return 0, str(pdir / "act_3.jpg"), ""
+
+    monkeypatch.setattr(sp, "run_agy_image_prompt", fake_resume_agy)
+    with tempfile.TemporaryDirectory() as td:
+        res2 = sp.generate_act_plates(spec, "woodcut_epic", "Woodcut", Path(td), cache_dir=cache_dir)
+    assert res2 is not None and len(res2) == 3
+    assert len(seen_calls) == 2
+    assert all((cache_dir / f"act_{i}.jpg").is_file() for i in (1, 2, 3))
+
+
+
 
 
 

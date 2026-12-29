@@ -638,13 +638,15 @@ def _collect_exact_role_files(
     work_dir: Path,
     stdout_text: str,
     roles: Sequence[str],
+    *,
+    exclude_paths: Sequence[Path] = (),
 ) -> dict[str, Path]:
     """Match generated plate files STRICTLY by role stem (`act_1`, `act_2`, `act_3`).
 
     Never guesses order positionally and never reuses the same file for two roles.
     """
     candidates: list[Path] = []
-    seen_keys: set[str] = set()
+    seen_keys: set[str] = {_path_dedupe_key(Path(p)) for p in exclude_paths}
 
     def _add(path: Path) -> None:
         if not _safe_is_file_min_size(path, 1024):
@@ -693,6 +695,26 @@ def _collect_exact_role_files(
     return found
 
 
+def _validate_single_act_plate(
+    path: Path,
+    *,
+    min_width: int = ACT_MIN_WIDTH,
+    min_height: int = ACT_MIN_HEIGHT,
+    min_std: float = ACT_MIN_STD,
+) -> np.ndarray | None:
+    if not path.is_file():
+        return None
+    rgb = _decode_rgb_plate(path)
+    if rgb is None:
+        return None
+    h, w = rgb.shape[:2]
+    if w < min_width or h < min_height:
+        return None
+    if float(rgb.std()) < min_std:
+        return None
+    return rgb
+
+
 def validate_act_plates(
     paths: dict[str, Path] | Sequence[Path],
     *,
@@ -722,16 +744,16 @@ def validate_act_plates(
     thumbs: list[np.ndarray] = []
     for p in ordered:
         key = _path_dedupe_key(p)
-        if key in seen_keys or not p.is_file():
+        if key in seen_keys:
             return None
         seen_keys.add(key)
-        rgb = _decode_rgb_plate(p)
+        rgb = _validate_single_act_plate(
+            p,
+            min_width=min_width,
+            min_height=min_height,
+            min_std=min_std,
+        )
         if rgb is None:
-            return None
-        h, w = rgb.shape[:2]
-        if w < min_width or h < min_height:
-            return None
-        if float(rgb.std()) < min_std:
             return None
         arrays.append(rgb)
         thumbs.append(cv2.resize(rgb, (160, 90), interpolation=cv2.INTER_AREA).astype(np.float32))
@@ -770,6 +792,52 @@ def _save_act_plates_cache(cache_dir: Path | None, found: dict[str, Path], array
         logger.warning("Could not write act plate cache %s: %s", d, exc)
 
 
+def _save_partial_act_plates_cache(
+    cache_dir: Path | None,
+    newly_found: dict[str, Path],
+    cached_roles: dict[str, Path],
+) -> None:
+    if cache_dir is None or not newly_found:
+        return
+    d = Path(cache_dir)
+    kept_thumbs: list[np.ndarray] = []
+    seen_keys: set[str] = set()
+    for role in ACT_ROLES:
+        p = cached_roles.get(role)
+        if p is None:
+            continue
+        rgb = _validate_single_act_plate(p)
+        if rgb is not None:
+            seen_keys.add(_path_dedupe_key(p))
+            kept_thumbs.append(cv2.resize(rgb, (160, 90), interpolation=cv2.INTER_AREA).astype(np.float32))
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        for role in ACT_ROLES:
+            if role in cached_roles or role not in newly_found:
+                continue
+            dst = d / f"{role}.jpg"
+            if dst.is_file() and _validate_single_act_plate(dst) is not None:
+                continue
+            src = Path(newly_found[role])
+            key = _path_dedupe_key(src)
+            if key in seen_keys:
+                continue
+            rgb = _validate_single_act_plate(src)
+            if rgb is None:
+                continue
+            thumb = cv2.resize(rgb, (160, 90), interpolation=cv2.INTER_AREA).astype(np.float32)
+            if any(float(np.mean(np.abs(thumb - prev))) < ACT_MIN_PAIR_DIFF for prev in kept_thumbs):
+                continue
+            seen_keys.add(key)
+            kept_thumbs.append(thumb)
+            if src.suffix.lower() in (".jpg", ".jpeg") and src.is_file():
+                shutil.copy2(src, dst)
+            else:
+                Image.fromarray(rgb, mode="RGB").save(dst, format="JPEG", quality=94)
+    except OSError as exc:
+        logger.warning("Could not write partial act plate cache %s: %s", d, exc)
+
+
 def generate_act_plates(
     spec: dict,
     style: str,
@@ -777,13 +845,13 @@ def generate_act_plates(
     work_dir: Path,
     *,
     cache_dir: Path | None = None,
-    timeout_s: int = 360,
+    timeout_s: int = 780,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """Generate 3 sequential, visually distinct 16:9 story plates (`act_1..3.jpg`).
 
-    Checks `cache_dir` first when provided. Never duplicates plate 1 into plate 2/3
-    and never guesses role order positionally. Returns ``None`` when offline, when
-    `agy` is unavailable, or when strict validation fails.
+    Checks `cache_dir` first when provided (including incremental partial-plate resume).
+    Never duplicates plate 1 into plate 2/3 and never guesses role order positionally.
+    Returns ``None`` when offline, when `agy` is unavailable, or when strict validation fails.
     """
     cached = _load_cached_act_plates(cache_dir)
     if cached is not None:
@@ -802,6 +870,23 @@ def generate_act_plates(
 
     plates_dir = Path(work_dir) / "plates"
     plates_dir.mkdir(parents=True, exist_ok=True)
+    cached_roles: dict[str, Path] = {}
+    if cache_dir is not None:
+        cache_d = Path(cache_dir)
+        for role in ACT_ROLES:
+            cand = cache_d / f"{role}.jpg"
+            if _validate_single_act_plate(cand) is not None:
+                dst = plates_dir / f"{role}.jpg"
+                try:
+                    shutil.copy2(cand, dst)
+                    cached_roles[role] = dst
+                except OSError as exc:
+                    logger.warning("Could not restore cached act plate %s: %s", cand, exc)
+
+    missing_roles = [r for r in ACT_ROLES if r not in cached_roles]
+    if not missing_roles:
+        return validate_act_plates(cached_roles)
+
     title = _clean_text(spec.get("title"), "Historical Narrative")
     subtitle = _clean_text(spec.get("subtitle"), title)
     scene = _clean_text(spec.get("scene"), title)
@@ -809,28 +894,58 @@ def generate_act_plates(
     while len(beats) < 3:
         beats.append(beats[-1] if beats else title)
     b0, b1, b2 = beats[0], beats[1], beats[2]
+    beat_by_role = dict(zip(ACT_ROLES, (b0, b1, b2)))
     medium = _clean_text(style_direction, style)
 
+    file_lines = "\n".join(f"- `{plates_dir / f'{r}.jpg'}`" for r in missing_roles)
+    beat_lines = "\n".join(f"{r}.jpg — {beat_by_role[r]}" for r in missing_roles)
+    if cached_roles:
+        ref_lines = "\n".join(
+            f"- `{plates_dir / f'{r}.jpg'}` ({beat_by_role[r]})"
+            for r in ACT_ROLES
+            if r in cached_roles
+        )
+        header_block = (
+            f"Create the remaining {len(missing_roles)} coherent 16:9 museum-quality illustration(s) "
+            f"for one historical documentary sequence.\n"
+            f"Existing reference plate(s) already inside {plates_dir} (read them first for visual "
+            f"continuity, do NOT overwrite them):\n"
+            f"{ref_lines}\n\n"
+            f"Generate and save ONLY the missing file(s) directly inside {plates_dir} as:\n"
+            f"{file_lines}\n\n"
+        )
+        continuity_line = (
+            f"Keep recurring characters, clothing, facial features, objects, scale, period and "
+            f"spatial orientation consistent with the existing reference plate(s).\n\n"
+        )
+        closing_line = f"After saving the missing file(s), print the exact absolute path of each file."
+    else:
+        header_block = (
+            f"Create three separate, coherent 16:9 museum-quality illustrations for one "
+            f"historical documentary sequence.\n"
+            f"Save them directly inside {plates_dir} as:\n"
+            f"{file_lines}\n\n"
+        )
+        continuity_line = (
+            f"Keep recurring characters, clothing, facial features, objects, scale, period and "
+            f"spatial orientation consistent. Use the first image as a visual reference for the "
+            f"others when supported.\n\n"
+        )
+        closing_line = f"After saving all three files, print the exact absolute path of each file."
+
     prompt = (
-        f"Create three separate, coherent 16:9 museum-quality illustrations for one "
-        f"historical documentary sequence.\n"
-        f"Save them directly inside {plates_dir} as:\n"
-        f"- `{plates_dir / 'act_1.jpg'}`\n"
-        f"- `{plates_dir / 'act_2.jpg'}`\n"
-        f"- `{plates_dir / 'act_3.jpg'}`\n\n"
+        f"{header_block}"
         f"TITLE: {title}\n"
         f"CONTEXT: {subtitle}\n"
         f"SCENE AND CONTINUITY: {scene}\n"
         f"ART MEDIUM: {medium}\n\n"
         f"Generate sequentially (one file at a time via your `image-generator` subagent, "
-        f"NOT in parallel, to avoid rate-limit / 503 bursts).\n\n"
-        f"act_1.jpg — {b0}\n"
-        f"act_2.jpg — {b1}\n"
-        f"act_3.jpg — {b2}\n\n"
+        f"NOT in parallel, to avoid rate-limit / 503 bursts).\n"
+        f"Generate each plate cleanly in one pass (at most one retry only if a plate has readable text "
+        f"or an unmistakable factual error) so all plates finish promptly.\n\n"
+        f"{beat_lines}\n\n"
         f"Each image must depict ONLY its assigned beat as one complete, self-explanatory scene.\n\n"
-        f"Keep recurring characters, clothing, facial features, objects, scale, period and "
-        f"spatial orientation consistent. Use the first image as a visual reference for the "
-        f"others when supported.\n\n"
+        f"{continuity_line}"
         f"Each image must communicate one dominant visual idea. Make the important action and "
         f"its result unmistakable. Respect exact object counts and relationships. Do not reveal "
         f"later events early.\n\n"
@@ -842,7 +957,7 @@ def generate_act_plates(
         f"artificial UI.\n\n"
         f"Do not invent narrative props, actions or outcomes. Respect the historical period "
         f"supplied in the context.\n\n"
-        f"After saving all three files, print the exact absolute path of each file."
+        f"{closing_line}"
     )
 
     try:
@@ -851,8 +966,16 @@ def generate_act_plates(
         logger.warning("%s agy act plate generation failed: %s", style, exc)
         return None
 
-    found = _collect_exact_role_files(plates_dir, Path(work_dir), stdout_text, ACT_ROLES)
+    newly_found = _collect_exact_role_files(
+        plates_dir,
+        Path(work_dir),
+        stdout_text,
+        missing_roles,
+        exclude_paths=list(cached_roles.values()),
+    )
+    found = {**cached_roles, **newly_found}
     if len(found) < 3:
+        _save_partial_act_plates_cache(cache_dir, newly_found, cached_roles)
         logger.warning(
             "%s found %d/3 exact act plate(s) (rc=%s). stderr_tail=%r stdout_tail=%r",
             style, len(found), returncode, stderr_text[-300:], stdout_text[-300:],
