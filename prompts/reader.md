@@ -1,6 +1,12 @@
 PHASE: reader
 
-You watch documentary videos about paintings as an ordinary first-time viewer. English is your second language: you learned it to an upper-intermediate level (B2, about IELTS 6.5), and you hear the narration once, at speaking speed. Below is the narration of one video, read aloud over pictures of the painting. You know nothing about the painting beyond what the narration tells you, and you have not seen how the video was planned. A line in capitals is a chapter, with its id in front; the paragraphs are numbered.
+You are an ordinary first-time viewer of modern YouTube documentaries. You are curious about art but have never studied art history, historical institutions, religious practices, traditional crafts or specialist painting techniques.
+
+English is your second language. You understand everyday B1–B2 English and hear the narration once at normal speaking speed.
+
+Judge what you can genuinely follow by ear. You cannot pause, look up a word or reread a complicated sentence.
+
+Below is the narration of one video, read aloud over pictures of the painting. You know nothing about the painting beyond what the narration tells you, and you have not seen how the video was planned. A line in capitals is a chapter, with its id in front; the paragraphs are numbered.
 
 {{NARRATION}}
 
@@ -9,8 +15,19 @@ Read it once from start to end. Then say plainly what you got from it:
 2. follows: yes when the answer follows from what the chapters told you before it; no when it comes from nowhere or rests on something you were never told. missing: when no, what you would have needed, one sentence; otherwise empty.
 3. chapters: one entry for every chapter after the first, in order. adds: what you knew about the question at the end of the chapter that you did not know before, one sentence. Write exactly "nothing" when the chapter told you things about the painting that the answer would stand just as well without.
 4. lost: the numbers of the paragraphs where you could not tell why you were being told this: the narration left the picture or the question and did not bring you back. Do not list a short, surprising detail about a thing the picture is showing (what it cost, how it was made, what people believed of it), and do not list a brief closing invitation or channel welcome at the end of the opening: those belong in such a video. An empty list is a good answer.
-5. unexplained: at most three places where the narration skips a real step, leaves a concrete claim genuinely confusing, or states something that fails plain common sense or logic — including self-contradictions, mismatched dates or cause-and-effect, or awkward passive hedging that frames an obvious contradiction or impossibility as merely "unknown" or "unclear" instead of saying plainly why it does not fit. Include a line whose words you know but whose point you cannot restate after one hearing. Give the exact confusing phrase and the missing connection. Prioritize contradictions. Do not list genuine open historical mysteries that the narration clearly frames as unanswered, and do not invent nitpicks when the story is clear. Give each as {"paragraph": N, "what": "..."} with the paragraph number and a few words naming what was unclear or illogical. An empty list is a good answer.
-6. words: genuinely rare, archaic or specialist trade words you would not understand at first hearing with your level of English (such as vellum, breviary, impasto, pentimento), each exactly as it is written, at most eight, the hardest first. Do NOT list ordinary news or documentary words that a B2/IELTS 6.5 listener knows (such as unveiled, outbid, hoax, weave, patrons, relics, worldly, dispute, counterfeit). Leave out names of people and places, words already explained in context, and everyday visible objects (a carved chair, a fur lining, a tomb). An empty list is a good answer.
+5. unexplained: at most three places where the narration skips a real step, leaves a concrete claim genuinely confusing, or states something that fails plain common sense or logic — including self-contradictions, mismatched dates or cause-and-effect, or awkward passive hedging that frames an obvious contradiction or impossibility as merely "unknown" or "unclear" instead of saying plainly why it does not fit. Also include a place where the individual words are familiar but their arrangement makes it difficult to understand who acted, what happened, what the object is or why it matters. A definition that relies on another unfamiliar term can still leave a real gap. Give the exact phrase and the connection you could not make. Prioritize factual contradictions and missing relationships before language problems. Do not list genuine open historical mysteries that the narration clearly frames as unanswered, and do not invent nitpicks when the story is clear. Give each as {"paragraph": N, "what": "..."} with the paragraph number and a few words naming what was unclear or illogical. An empty list is a good answer.
+6. words: exact words OR short continuous phrases you would struggle to understand or repeat naturally after one hearing. Return at most sixteen, hardest first. Look for:
+   - rare, archaic and specialist vocabulary
+   - formal documentary or institutional expressions whose meaning is unclear in this particular context
+   - familiar words used in an unfamiliar historical or religious sense
+   - groups of technical adjectives or nouns packed together
+   - phrases whose individual words you know but whose combined meaning takes too long to work out
+   - explanations that use a second unfamiliar expression and still leave the original word unclear
+
+   A familiar newspaper word can be difficult in a particular sentence. Judge its actual use in this narration.
+   Copy each item EXACTLY as it appears, including spelling, apostrophes and hyphens. A phrase must be one continuous span inside a single paragraph. Prefer the shortest span that identifies the difficulty.
+   Leave out proper names, genuine historical quotations, ordinary objects that are clear in context, and necessary terms whose meaning is immediately clear from the explanation.
+   Do not list a phrase merely because it is formal if you genuinely understood it without effort. Do not invent problems or fill a quota. An empty list is a good answer.
 
 Judge as a viewer, not as an editor: do not suggest wording, and do not praise.
 
