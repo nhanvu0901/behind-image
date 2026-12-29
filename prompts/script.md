@@ -79,10 +79,11 @@ Each line names the rule to check against; the rule and its numbers are written 
   * an art-history judgment the viewer could understand through a visible detail
   * an inverted sentence that puts the subject after the verb for a literary effect
   * a sentence that follows the outline's wording too closely
+  * a rare medical, church, legal or art-technique word copied from the source without plain explanation
   * a phrase that is technically understandable but awkward to repeat after hearing it once
 
   Rewrite the affected sentence in fresh spoken language. Keep all of its information, its level of certainty, its chapter and its fact citations. Check the new wording against the fact table again before answering.
-- The rhythm: read the chapter aloud. Cut any short sentence that only repeats, sums up or announces. Break up any run of long, similar-length sentences with crisp short beats (LONG, THEN SHORT).
+- The rhythm: read the chapter aloud. Cut any short sentence that only repeats, sums up or announces. Split any sentence over {{MAX_SENTENCE_WORDS}} words, avoid runs of more than eight long sentences, and keep roughly one in four or five sentences at 3 to 8 words (LONG, THEN SHORT).
 - Repetition, questions & naturalness: check pronouns vs repeated full noun phrases, keep rhetorical questions rare in the body (1–2), avoid GPS spatial openers and rough headcounts, check THE COLD OPEN rules, and never repeat the same conclusion across answer, close and outro.
 - The joins: count the sentences that open with "So", and read the first sentence of every step. It moves on to its thing and tells nothing again (principle 4, THE CHAPTERS).
 - The unsure reading: where a second reading or a likely name opens, the possibility is named once in the words of the story, what follows keeps "would", and no sentence reads as a step of a proof (ONE DOUBT, SAID ONCE).
