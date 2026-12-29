@@ -488,7 +488,7 @@ def _extract_main_heads(visual: dict, main_asset: dict, main_image) -> list[tupl
     return out
 
 
-def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, writer, *, log=None, cancelled=None, use_real_models=None, renderer=None) -> dict:
+def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, writer, *, log=None, cancelled=None, use_real_models=None, renderer=None, only_ids: set[str] | frozenset[str] | None = None) -> dict:
     """Render every used animation explicitly planned in `visual['animations']` (Cách A).
 
     Never invents fallback animations for failed single-image `wanted` searches.
@@ -523,6 +523,8 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
             break
         aid = anim.get('id')
         if not aid:
+            continue
+        if only_ids is not None and aid not in only_ids:
             continue
         duration_s = animation_duration(out, timing, aid)
         if duration_s <= 0.0:

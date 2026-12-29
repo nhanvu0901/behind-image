@@ -280,3 +280,56 @@ def test_edit_workspace_without_wanted_pictures_says_so(tmp_path):
     task = (root / 'TASK.md').read_text(encoding='utf-8')
     assert 'cannot add wanted pictures' in task and 'add an open wanted picture' not in task
     assert json.loads((root / 'inputs/context.json').read_text(encoding='utf-8'))['allow_wanted'] is False
+
+
+def test_scope_protects_outside_animations_and_allows_in_scope_animation_edits(tmp_path):
+    from bti.visual.edit import _animations_to_render, scope_issues
+
+    before = {
+        'moments': [
+            {'id': 'm1', 'w0': 0, 'w1': 4, 'show': {'animation': 'a_in', 'else': {'whole': True}}},
+            {'id': 'm2', 'w0': 4, 'w1': 8, 'show': {'animation': 'a_out', 'else': {'whole': True}}},
+            {'id': 'm3', 'w0': 8, 'w1': 12, 'show': {'animation': 'a_shared', 'else': {'whole': True}}},
+            {'id': 'm4', 'w0': 12, 'w1': 16, 'show': {'animation': 'a_shared', 'else': {'whole': True}}},
+        ],
+        'wanted': [],
+        'animations': [
+            {'id': 'a_in', 'style': 'gallery_wall', 'title': 'In', 'status': 'ready', 'picture': 'k_in'},
+            {'id': 'a_out', 'style': 'ink_to_oil', 'title': 'Out', 'status': 'ready', 'picture': 'k_out'},
+            {'id': 'a_shared', 'style': 'archival_print', 'title': 'Shared', 'status': 'ready', 'picture': 'k_sh'},
+            {'id': 'a_failed', 'style': 'gallery_wall', 'title': 'Failed', 'status': 'none', 'picture': None},
+        ],
+    }
+
+    # Editing an in-scope animation (open + null picture + cues) and a shared animation is allowed.
+    after_ok = copy.deepcopy(before)
+    after_ok['animations'][0].update(
+        status='open',
+        picture=None,
+        cues=[{'word': 0, 'caption': 'one'}, {'word': 1, 'caption': 'two'}, {'word': 2, 'caption': 'three'}],
+    )
+    after_ok['animations'][2]['title'] = 'Shared updated'
+    assert scope_issues(tmp_path, before, after_ok, ['m1', 'm3'], {}) == []
+    assert _animations_to_render(before, after_ok) == {'a_in', 'a_shared'}
+
+    # Untouched `none` animation is skipped; editing or reopening it triggers re-render.
+    after_none_reopened = copy.deepcopy(before)
+    after_none_reopened['animations'][3]['status'] = 'open'
+    assert _animations_to_render(before, after_none_reopened) == {'a_failed'}
+
+    after_none_edited = copy.deepcopy(before)
+    after_none_edited['animations'][3]['title'] = 'Failed retried'
+    assert _animations_to_render(before, after_none_edited) == {'a_failed'}
+
+    # Modifying or removing an animation used only outside scope is rejected.
+    after_bad = copy.deepcopy(before)
+    after_bad['animations'][1]['title'] = 'Changed outside'
+    blocked = scope_issues(tmp_path, before, after_bad, ['m1'], {})
+    assert blocked == [{'rule': 'scope', 'moment': None,
+                        'message': 'Animations used outside the requested scope must remain unchanged.'}]
+
+    after_removed = copy.deepcopy(before)
+    after_removed['animations'] = [a for a in after_removed['animations'] if a['id'] != 'a_out']
+    blocked_rm = scope_issues(tmp_path, before, after_removed, ['m1'], {})
+    assert blocked_rm == [{'rule': 'scope', 'moment': None,
+                           'message': 'Animations used outside the requested scope must remain unchanged.'}]

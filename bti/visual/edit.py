@@ -164,6 +164,47 @@ def build_workspace(inp, timing, visual, ids, instruction, *, root=None, repair_
     return root
 
 
+_ANIMATION_SPEC_FIELDS = (
+    'style', 'title', 'subtitle', 'scene', 'beats', 'cues', 'lines', 'highlight', 'picture_keys',
+)
+
+
+def _animation_spans(visual: dict, aid: str) -> list[tuple[str, int, int]]:
+    return [
+        (m['id'], m['w0'], m['w1'])
+        for m in visual.get('moments') or []
+        if isinstance(m, dict) and isinstance(m.get('show'), dict) and m['show'].get('animation') == aid
+    ]
+
+
+def _animations_to_render(before: dict, after: dict) -> set[str]:
+    """Return animation IDs in `after` that are new, open, missing a picture, or modified."""
+    before_anims = {
+        a['id']: a
+        for a in before.get('animations') or []
+        if isinstance(a, dict) and a.get('id')
+    }
+    to_render: set[str] = set()
+    for anim in after.get('animations') or []:
+        if not isinstance(anim, dict):
+            continue
+        aid = anim.get('id')
+        if not aid:
+            continue
+        prev = before_anims.get(aid)
+        if prev is None:
+            to_render.add(aid)
+            continue
+        spec_changed = any(anim.get(field) != prev.get(field) for field in _ANIMATION_SPEC_FIELDS)
+        spans_changed = _animation_spans(before, aid) != _animation_spans(after, aid)
+        status = anim.get('status')
+        if status == 'none' and prev.get('status') == 'none' and not spec_changed and not spans_changed:
+            continue
+        if status == 'open' or not anim.get('picture') or spec_changed or spans_changed:
+            to_render.add(aid)
+    return to_render
+
+
 def scope_issues(root, before, after, ids, context):
     issues = [{'rule': 'scope', 'moment': None, 'message': msg} for msg in check_scope(before, after, ids)]
     old_words = {i for m in before['moments'] if m['id'] in ids for i in range(m['w0'], m['w1'])}
@@ -182,6 +223,21 @@ def scope_issues(root, before, after, ids, context):
     new_wants = {w['id']: w for w in after.get('wanted', [])}
     if any(new_wants.get(k) != v for k, v in old_wants.items()):
         issues.append({'rule': 'scope', 'moment': None, 'message': 'Existing wanted entries must remain unchanged.'})
+    selected = set(ids)
+    old_anims = {a['id']: a for a in before.get('animations', []) if isinstance(a, dict) and a.get('id')}
+    new_anims = {a['id']: a for a in after.get('animations', []) if isinstance(a, dict) and a.get('id')}
+    inside_anims = {
+        m['show']['animation']
+        for m in before['moments']
+        if m['id'] in selected and isinstance(m.get('show'), dict) and m['show'].get('animation')
+    }
+    outside_only_anims = {
+        m['show']['animation']
+        for m in before['moments']
+        if m['id'] not in selected and isinstance(m.get('show'), dict) and m['show'].get('animation')
+    } - inside_anims
+    if any(new_anims.get(aid) != old_anims.get(aid) for aid in outside_only_anims if aid in old_anims):
+        issues.append({'rule': 'scope', 'moment': None, 'message': 'Animations used outside the requested scope must remain unchanged.'})
     return issues
 
 
@@ -457,6 +513,15 @@ def run_edit(pid, pdir, instruction, scope, *, model, ctx, base_rev=None, repair
         if key:
             maps[req['id']] = key
     visual = job.apply_maps(visual, maps)
+    rerender_anims = _animations_to_render(before, visual)
+    if rerender_anims:
+        visual = job.render_planned_animations(
+            pdir, visual, timing, inp.painting.key, writer,
+            log=ctx.log, cancelled=ctx.cancelled,
+            use_real_models=seams.get('use_real_models'),
+            renderer=seams.get('render_animation'),
+            only_ids=rerender_anims,
+        )
     picks = doc.load_or_new(pdir)
     from copy import deepcopy
     key = inp.painting.key

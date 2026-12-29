@@ -292,3 +292,156 @@ def test_review_repair_saves_a_new_roundel_and_composes_it(tmp_path, monkeypatch
     else:
         assert not result['issues']
         assert not visual_errors(pdir)
+
+
+def test_edit_rerenders_only_changed_or_open_animations_and_composes(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    from bti.draft.guard import Guard
+    from bti.media import clips as media_clips
+    from bti.picks import context, doc
+    from bti.picks.auto import session
+    from bti.scorecard import build
+    from bti.visual import edit, store
+
+    if shutil.which('ffmpeg') is None:
+        pytest.skip('ffmpeg is required')
+    monkeypatch.setenv('BTI_NO_REAL_MODELS', '1')
+
+    root = tmp_path / 'projects'
+    root.mkdir()
+    pdir = make_auto_project(root)
+
+    # Ensure we have at least 4 moments spanning middle chapters (not cold open / closing).
+    nar_view = context.narration_view(pdir)
+    words, beats, chapters, moments = [], [], [], []
+    beat_rows = [line for ch in nar_view['chapters'] for line in ch['beats']]
+    assert len(beat_rows) >= 2
+    for idx, line in enumerate(beat_rows):
+        cid = f'c{idx}'
+        role = 'cold_open' if idx == 0 else ('closing' if idx == len(beat_rows) - 1 and len(beat_rows) > 3 else 'step')
+        chapters.append({'id': cid, 'name': cid.upper(), 'role': role})
+        start = len(words)
+        for word in line['text'].split():
+            i = len(words)
+            words.append({'w': word, 's': i * 0.8, 'e': (i + 1) * 0.8})
+        beats.append({'id': line['id'], 'chapter': cid, 'w0': start, 'w1': len(words)})
+        moments.append({
+            'id': f'm{idx}', 'line': line['id'], 'w0': start, 'w1': len(words),
+            'about': None, 'show': {'whole': True}, 'move': 'hold', 'from': 'whole', 'say': [], 'why': 'Whole.',
+        })
+    # If fixture has too few beats, split the first beat's words? Instead build a clean 4-beat timing on existing beats.
+    if len(moments) < 3:
+        # Use 2 moments inside beat 1 (both non-cold-open? No, ensure chapter 1 has role='step').
+        chapters[0]['role'] = 'step'
+        m_last = moments[-1]
+        mid = (m_last['w0'] + m_last['w1']) // 2
+        m_second = {**m_last, 'id': 'm_split', 'w0': mid, 'w1': m_last['w1']}
+        m_last['w1'] = mid
+        moments.append(m_second)
+
+    # Seed two valid animation MP4 assets in picks.json.
+    seed_mp4 = tmp_path / 'seed.mp4'
+    subprocess.run([
+        'ffmpeg', '-y', '-hide_banner', '-loglevel', 'error',
+        '-f', 'lavfi', '-i', 'color=c=0xF3EBD9:s=320x180:r=30:d=1',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', str(seed_mp4),
+    ], check=True)
+    stored_keep = media_clips.store_clip(
+        pdir, 'anim:anim_keep:seed', seed_mp4,
+        {'title': 'Keep Work', 'author': 'Behind the Image Studio', 'source': 'animation', 'by': '', 'style': 'gallery_wall', 'flag': None},
+        require_root=False,
+    )
+    seed_mp4_2 = tmp_path / 'seed2.mp4'
+    subprocess.run([
+        'ffmpeg', '-y', '-hide_banner', '-loglevel', 'error',
+        '-f', 'lavfi', '-i', 'color=c=0xE8DFC8:s=320x180:r=30:d=1',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', str(seed_mp4_2),
+    ], check=True)
+    stored_edit = media_clips.store_clip(
+        pdir, 'anim:anim_edit:seed', seed_mp4_2,
+        {'title': 'Edit Work', 'author': 'Behind the Image Studio', 'source': 'animation', 'by': '', 'style': 'ink_to_oil', 'flag': None},
+        require_root=False,
+    )
+    picks = doc.load(pdir)
+    main = picks['assets'][picks['main_asset']]
+    main.setdefault('regions', {})['SUBJECT'] = {
+        'x': main['width'] / 2, 'y': main['height'] / 2,
+        'rx': main['width'] * 0.25, 'ry': main['height'] * 0.25,
+        'label': 'subject',
+    }
+    picks['assets'][stored_keep['asset_key']] = stored_keep['asset']
+    picks['assets'][stored_edit['asset_key']] = stored_edit['asset']
+    with doc.Held(pdir):
+        doc.save(pdir, picks)
+
+    # Pick two non-cold-open, non-closing moments (fall back to step role set above).
+    step_moments = [m for m in moments if chapters[next(i for i, b in enumerate(beats) if b['id'] == m['line'])]['role'] == 'step']
+    assert len(step_moments) >= 2
+    m_edit, m_keep = step_moments[0], step_moments[1]
+    m_edit['show'] = {'animation': 'anim_edit', 'else': {'whole': True}}
+    m_keep['show'] = {'animation': 'anim_keep', 'else': {'whole': True}}
+    for m in moments:
+        if chapters[next(i for i, b in enumerate(beats) if b['id'] == m['line'])]['role'] == 'closing':
+            m['show'] = {'region': 'SUBJECT'}
+
+    visual = {
+        'schema': 'bti.visual/1',
+        'made_from': {'narration': 'n', 'timing': 't'},
+        'cast': [],
+        'wanted': [],
+        'animations': [
+            {'id': 'anim_edit', 'style': 'ink_to_oil', 'title': 'Edit Work', 'status': 'ready', 'picture': stored_edit['asset_key']},
+            {'id': 'anim_keep', 'style': 'gallery_wall', 'title': 'Keep Work', 'status': 'ready', 'picture': stored_keep['asset_key']},
+        ],
+        'moments': moments,
+    }
+    timing = {'words': words, 'beats': beats, 'chapters': chapters, 'duration': words[-1]['e']}
+    (pdir / 'timing.json').write_text(json.dumps(timing), encoding='utf-8')
+    store.save(pdir, visual, base_rev=None, compose=False)
+
+    class FakeAgent:
+        def run(self, ws, *, check, **kwargs):
+            edited = json.loads((ws / 'inputs/visual.json').read_text(encoding='utf-8'))
+            edited['animations'][0]['status'] = 'open'
+            edited['animations'][0]['picture'] = None
+            edited['animations'][0]['title'] = 'Edit Work Updated'
+            (ws / 'out/visual.json').write_text(json.dumps(edited), encoding='utf-8')
+            (ws / 'out/cannot_fix.json').write_text('{"items": []}', encoding='utf-8')
+            assert check(1) is None
+            return SimpleNamespace(status='ok', steps=1, turns=1, repairs=0, elapsed=0)
+
+    rendered_ids = []
+
+    def fake_renderer(spec, dur, out_path, **kwargs):
+        rendered_ids.append(spec['id'])
+        subprocess.run([
+            'ffmpeg', '-y', '-hide_banner', '-loglevel', 'error',
+            '-f', 'lavfi', '-i', 'color=c=0x112233:s=320x180:r=30:d=1',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', str(out_path),
+        ], check=True)
+        return out_path
+
+    monkeypatch.setattr(session, 'agent_module', lambda _: FakeAgent())
+    monkeypatch.setattr(build, 'make_for_project', lambda *_: None)
+    ctx = SimpleNamespace(cancelled=lambda: False, progress=lambda *_: None, log=lambda *_: None, run_process=None)
+    result = edit.run_edit(
+        pdir.name, pdir, 'Re-render anim_edit with new title', {'moments': [m_edit['id']]},
+        model='fake', ctx=ctx, render_animation=fake_renderer,
+        guard_factory=lambda d: Guard(d, extra=lambda: None, repo_root=d.parent),
+        python=sys.executable,
+    )
+    assert rendered_ids == ['anim_edit']
+    saved = store.load(pdir)
+    anims = {a['id']: a for a in saved['animations']}
+    assert anims['anim_edit']['status'] == 'ready'
+    assert anims['anim_edit']['picture']
+    assert anims['anim_edit']['picture'] != stored_edit['asset_key']
+    assert anims['anim_keep']['status'] == 'ready'
+    assert anims['anim_keep']['picture'] == stored_keep['asset_key']
+    final_picks = doc.load(pdir)
+    new_asset = final_picks['assets'][anims['anim_edit']['picture']]
+    assert new_asset['kind'] == 'video'
+    assert (pdir / new_asset['file']).is_file()
+    assert (pdir / 'storyboard.json').is_file()
+    assert not result['issues']

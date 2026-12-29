@@ -1584,6 +1584,48 @@ def test_etching_cutout_outlier_island_filter_and_maritime_detection():
     assert ec._is_maritime_spec({"scene": "An interior Flemish banquet hall with oak tables."}) is False
 
 
+def test_render_planned_animations_only_ids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required")
+    monkeypatch.setenv("BTI_NO_REAL_MODELS", "1")
+    media = tmp_path / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    _make_sample_image(media / "main.png", (120, 88, 60), seed=5)
+    visual, timing, picks = _base_docs()
+    visual["animations"].append({
+        "id": "anim2",
+        "style": "ink_to_oil",
+        "title": "Second Study",
+        "status": "open",
+        "picture": None,
+    })
+    visual["moments"][2]["show"] = {"animation": "anim2", "else": {"whole": True}}
+    picks_doc.save(tmp_path, picks)
+    writer = picks_write.Writer(tmp_path, "agent:test", redo=True)
+
+    rendered = []
+
+    def fake_renderer(spec, dur, out_path, **kwargs):
+        rendered.append(spec["id"])
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=0xF3EBD9:s=320x180:r=30:d=1",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(out_path),
+        ], check=True)
+        return out_path
+
+    updated = job.render_planned_animations(
+        tmp_path, visual, timing, "main", writer,
+        renderer=fake_renderer, only_ids={"anim2"},
+    )
+    assert rendered == ["anim2"]
+    anims = {a["id"]: a for a in updated["animations"]}
+    assert anims["anim1"]["status"] == "open"
+    assert anims["anim1"]["picture"] is None
+    assert anims["anim2"]["status"] == "ready"
+    assert anims["anim2"]["picture"]
+
+
 
 
 
