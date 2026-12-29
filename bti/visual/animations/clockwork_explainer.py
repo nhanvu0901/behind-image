@@ -542,8 +542,8 @@ def render_clockwork_explainer(ctx: AnimationContext) -> Path:
                 ],
                 Path(td),
             )
-        if generated.get("elevation"):
-            elev_rgb = _load_rgb(generated["elevation"])
+            if generated.get("elevation"):
+                elev_rgb = _load_rgb(generated["elevation"])
         if elev_rgb is None:
             logger.warning(
                 "clockwork_explainer got no usable elevation plate from agy; falling back to parchment elevation"

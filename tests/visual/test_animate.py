@@ -1336,6 +1336,87 @@ def test_bti_no_real_models_and_none_plates_guards(tmp_path: Path, monkeypatch: 
     assert callable(sp.run_agy_image_prompt)
 
 
+def test_tempdir_story_plates_loaded_before_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog):
+    import logging
+    from bti.visual.animations import (
+        clockwork_explainer as ce,
+        common as anim_common,
+        illuminated_theatre as it,
+        living_manuscript as lm,
+        story_plates as sp,
+    )
+
+    assert sp.logger is anim_common.logger
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    created_paths: list[Path] = []
+
+    def make_fake_generator(bg_color: tuple[int, int, int] = (20, 140, 210)):
+        def fake_generate(spec, style, role_specs, work_dir: Path, **_kw):
+            plates_dir = work_dir / "plates"
+            plates_dir.mkdir(parents=True, exist_ok=True)
+            out: dict[str, Path] = {}
+            for role, _desc in role_specs:
+                p = plates_dir / f"{role}.png"
+                if role == "sheet":
+                    img = np.full((512, 512, 3), 255, dtype=np.uint8)
+                    cv2.circle(img, (130, 130), 65, (200, 40, 30), -1)
+                    cv2.rectangle(img, (310, 70), (440, 200), (30, 160, 60), -1)
+                    cv2.circle(img, (130, 380), 65, (30, 60, 200), -1)
+                    cv2.rectangle(img, (310, 310), (440, 440), (190, 140, 40), -1)
+                else:
+                    img = np.full((360, 640, 3), bg_color, dtype=np.uint8)
+                    cv2.rectangle(img, (210, 110), (430, 250), (24, 24, 24), -1)
+                cv2.imwrite(str(p), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+                created_paths.append(p)
+                out[role] = p
+            return out
+
+        return fake_generate
+
+    # 1. illuminated_theatre loads bg + sheet inside TemporaryDirectory before deletion
+    monkeypatch.setattr(it, "generate_story_plates", make_fake_generator((20, 150, 220)))
+    ctx_theatre = animate.AnimationContext(
+        spec={"id": "t_td", "style": "illuminated_theatre", "title": "Theatre", "beats": ["A", "B"]},
+        duration_s=1.0, out_path=tmp_path / "t_td.mp4", project_dir=tmp_path, use_real_models=True,
+    )
+    bg_f, sprites_t = it._load_theatre_assets(ctx_theatre)
+    assert len(sprites_t) == 4
+    assert float(bg_f[10, 10, 2]) > 180.0 and float(bg_f[10, 10, 0]) < 60.0
+    assert all(not p.exists() for p in created_paths[-2:])
+
+    # 2. living_manuscript loads sheet inside TemporaryDirectory before deletion
+    monkeypatch.setattr(lm, "generate_story_plates", make_fake_generator())
+    ctx_ms = animate.AnimationContext(
+        spec={"id": "m_td", "style": "living_manuscript", "title": "Manuscript", "beats": ["A", "B"]},
+        duration_s=1.0, out_path=tmp_path / "m_td.mp4", project_dir=tmp_path, use_real_models=True,
+    )
+    sprites_m = lm._load_manuscript_sprites(ctx_ms)
+    assert len(sprites_m) == 4
+    assert not created_paths[-1].exists()
+
+    # 3. clockwork_explainer loads elevation inside TemporaryDirectory before deletion (no fallback warning!)
+    monkeypatch.setattr(ce, "generate_story_plates", make_fake_generator((18, 130, 195)))
+    captured_frames: list[np.ndarray] = []
+
+    def fake_render_clip(ctx, frame_fn, **_kw):
+        captured_frames.append(frame_fn(0.0, 0.0, 0))
+        return ctx.out_path
+
+    monkeypatch.setattr(ce, "render_clip", fake_render_clip)
+    ctx_cw = animate.AnimationContext(
+        spec={"id": "c_td", "style": "clockwork_explainer", "title": "Clockwork", "beats": ["A", "B"]},
+        duration_s=1.0, out_path=tmp_path / "c_td.mp4", project_dir=tmp_path, use_real_models=True,
+    )
+    with caplog.at_level(logging.WARNING, logger=ce.logger.name):
+        ce.render_clockwork_explainer(ctx_cw)
+    assert not any("falling back to parchment elevation" in rec.message for rec in caplog.records)
+    assert len(captured_frames) == 1
+    # Corner pixel matches generated cool-blue elevation, NOT warm parchment (#F3EBD9)
+    assert float(captured_frames[0][40, 40, 2]) > float(captured_frames[0][40, 40, 0]) + 100.0
+    assert not created_paths[-1].exists()
+
+
+
 
 
 

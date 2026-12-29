@@ -3,7 +3,6 @@ for fine-art narrative animation styles."""
 from __future__ import annotations
 
 import json
-import logging
 import math
 import os
 from pathlib import Path
@@ -19,9 +18,7 @@ from PIL import Image, ImageDraw
 
 from bti.proc import group_kwargs, kill_tree
 
-from .common import H, INK, PAPER, W, _clean_text, _make_copperplate_sketch
-
-logger = logging.getLogger(__name__)
+from .common import H, INK, PAPER, W, _clean_text, _make_copperplate_sketch, logger
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 _EXT_PATTERN = r"\.(?:png|jpe?g|webp)"

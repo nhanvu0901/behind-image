@@ -185,9 +185,9 @@ def _load_theatre_assets(ctx: AnimationContext) -> tuple[np.ndarray, list[np.nda
                 ],
                 Path(td),
             )
-        gen_bg = _load_rgb(generated.get("bg")) if generated.get("bg") else None
-        gen_sheet = _load_rgb(generated.get("sheet")) if generated.get("sheet") else None
-        gen_sprites = split_sprite_sheet(gen_sheet, max_sprites=4) if gen_sheet is not None else []
+            gen_bg = _load_rgb(generated.get("bg")) if generated.get("bg") else None
+            gen_sheet = _load_rgb(generated.get("sheet")) if generated.get("sheet") else None
+            gen_sprites = split_sprite_sheet(gen_sheet, max_sprites=4) if gen_sheet is not None else []
         if gen_bg is None or not gen_sprites:
             raise RuntimeError("illuminated_theatre could not generate required story plates (bg + sheet)")
         bg_f = _cover_resize(gen_bg, _STAGE_W, _STAGE_H, focus_x=0.5, focus_y=0.5).astype(np.float32)

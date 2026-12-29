@@ -109,8 +109,8 @@ def _load_manuscript_sprites(ctx: AnimationContext) -> list[np.ndarray]:
                 ],
                 Path(td),
             )
-        gen_sheet = _load_rgb(generated.get("sheet")) if generated.get("sheet") else None
-        gen_sprites = split_sprite_sheet(gen_sheet, max_sprites=4) if gen_sheet is not None else []
+            gen_sheet = _load_rgb(generated.get("sheet")) if generated.get("sheet") else None
+            gen_sprites = split_sprite_sheet(gen_sheet, max_sprites=4) if gen_sheet is not None else []
         if not gen_sprites:
             raise RuntimeError("living_manuscript could not generate required illustration sheet")
         while len(gen_sprites) < 4:
