@@ -3,6 +3,7 @@ import struct
 import wave
 
 from bti.voice.align import build_words, detect_tail_warnings, even_times, merge_words, written_times
+from bti.voice.align_worker import transcribe_clip
 from bti.voice.chunks import build_chunks
 from bti.voice.config import load_voice_config
 from bti.voice.speak import speak_units
@@ -110,3 +111,52 @@ def test_detect_tail_warnings_silent_loud_and_short_tails(tmp_path):
     # Missing file or empty heard -> []
     assert detect_tail_warnings(chunks, spans, heard, tmp_path / "missing.wav") == []
     assert detect_tail_warnings(chunks, spans, {}, wav_path) == []
+
+
+def test_transcribe_clip_uses_vad_first_and_offsets_timestamps():
+    calls = []
+
+    class FakeModel:
+        def transcribe(self, clip, **kwargs):
+            calls.append(kwargs)
+            seg = SimpleNamespace(words=[SimpleNamespace(word=" hello ", start=0.12345, end=0.56789)])
+            return [seg], None
+
+    res = transcribe_clip(FakeModel(), [0.0], "en", 10.0)
+    assert res == [{"w": "hello", "s": 10.1235, "e": 10.5679}]
+    assert len(calls) == 1
+    assert calls[0]["vad_filter"] is True
+    assert calls[0]["language"] == "en"
+    assert calls[0]["word_timestamps"] is True
+    assert calls[0]["beam_size"] == 5
+    assert calls[0]["condition_on_previous_text"] is False
+
+
+def test_transcribe_clip_falls_back_when_vad_returns_empty():
+    calls = []
+
+    class FakeModel:
+        def transcribe(self, clip, **kwargs):
+            calls.append(kwargs["vad_filter"])
+            if kwargs["vad_filter"]:
+                return [SimpleNamespace(words=[])], None
+            return [SimpleNamespace(words=[SimpleNamespace(word="ok", start=0.2, end=0.4)])], None
+
+    res = transcribe_clip(FakeModel(), [0.0], "en", 2.0)
+    assert calls == [True, False]
+    assert res == [{"w": "ok", "s": 2.2, "e": 2.4}]
+
+
+def test_transcribe_clip_falls_back_when_vad_raises():
+    calls = []
+
+    class FakeModel:
+        def transcribe(self, clip, **kwargs):
+            calls.append(kwargs["vad_filter"])
+            if kwargs["vad_filter"]:
+                raise RuntimeError("onnxruntime missing")
+            return [SimpleNamespace(words=[SimpleNamespace(word="hi", start=0.1, end=0.3)])], None
+
+    res = transcribe_clip(FakeModel(), [0.0], "en", 1.5)
+    assert calls == [True, False]
+    assert res == [{"w": "hi", "s": 1.6, "e": 1.8}]

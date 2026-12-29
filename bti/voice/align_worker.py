@@ -12,6 +12,31 @@ import subprocess
 import sys
 
 
+def transcribe_clip(model, clip, lang: str, offset: float) -> list[dict]:
+    def _run(vad_filter: bool) -> list[dict]:
+        segs, _ = model.transcribe(
+            clip,
+            language=lang,
+            word_timestamps=True,
+            beam_size=5,
+            condition_on_previous_text=False,
+            vad_filter=vad_filter,
+        )
+        return [
+            {"w": w.word.strip(), "s": round(offset + w.start, 4), "e": round(offset + w.end, 4)}
+            for s in segs
+            for w in (s.words or [])
+        ]
+
+    try:
+        words = _run(True)
+    except Exception:
+        words = []
+    if not words:
+        words = _run(False)
+    return words
+
+
 def main(argv: list[str]) -> int:
     wav, spans_file, out_file, model_name = argv[1:5]
     model_dir = argv[5] if len(argv) > 5 and argv[5] else None
@@ -30,12 +55,7 @@ def main(argv: list[str]) -> int:
         a = max(0.0, sp["start"] - margin)
         b = sp["end"] + margin
         clip = audio[int(a * 16000):int(b * 16000)]
-        words = []
-        if len(clip) > 1600:
-            segs, _ = model.transcribe(clip, language=lang, word_timestamps=True, beam_size=5, condition_on_previous_text=False)
-            for s in segs:
-                for w in (s.words or []):
-                    words.append({"w": w.word.strip(), "s": round(a + w.start, 4), "e": round(a + w.end, 4)})
+        words = transcribe_clip(model, clip, lang, a) if len(clip) > 1600 else []
         out[str(sp["index"])] = words
         print(json.dumps({"i": n, "of": len(spans)}), flush=True)
     with open(out_file, "w", encoding="utf-8") as fh:
