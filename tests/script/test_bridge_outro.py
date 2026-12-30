@@ -121,10 +121,12 @@ def test_legacy_closing_still_validates():
 
 def test_history_is_shared_by_prompts_and_repeat_warnings(tmp_path):
     import os
+    from bti.script import earlier_lines
 
+    limit = earlier_lines.HISTORY_LIMIT
     project = tmp_path / "current"
     project.mkdir()
-    for index in range(10):
+    for index in range(limit + 2):
         previous = tmp_path / f"earlier-{index}"
         previous.mkdir()
         n = store.Narration(chapters=[
@@ -138,14 +140,16 @@ def test_history_is_shared_by_prompts_and_repeat_warnings(tmp_path):
         os.utime(file, (1000 + index, 1000 + index))
         store.save_outline(previous, store.Outline(chapters=[store.OChapter("c03", "outro", purpose="comment, ask about the face")]))
     outline = store.Outline(chapters=[store.OChapter("c01", "cold_open", word_budget=50)])
+    newest = limit + 1
     for phase in ("outline", "script"):
         prompt = prompting.build_prompt(phase, project, outline=outline,
                                         ending_card=None)["user"]
         assert "THE BRIDGES AND OUTROS OF EARLIER VIDEOS (never reuse their exact invitation or outro wording)" in prompt
-        assert "earlier-0" not in prompt and "earlier-1" not in prompt
-        assert prompt.index("earlier-9") < prompt.index("earlier-2")
-        assert "comment" in prompt and "follow those bright shoes 9." in prompt
-    # Validator history includes projects beyond HISTORY_LIMIT (8), e.g. earlier-0.
+        lines = prompt.splitlines()
+        assert "earlier-0" not in lines and "earlier-1" not in lines
+        assert lines.index(f"earlier-{newest}") < lines.index("earlier-2")
+        assert "comment" in prompt and f"follow those bright shoes {newest}." in prompt
+    # Validator history includes projects beyond HISTORY_LIMIT, e.g. earlier-0.
     n = store.Narration(chapters=[
         opening("Why do the shoes shine? Across the floor we follow those bright shoes 0."),
         store.NChapter("c02", "closing", beats=[store.Beat("b0002", "The room is still.")]),

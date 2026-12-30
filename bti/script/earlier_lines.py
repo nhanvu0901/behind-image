@@ -8,7 +8,7 @@ from pathlib import Path
 from . import cold_open, store
 from .. import textfold
 
-HISTORY_LIMIT = 8
+HISTORY_LIMIT = 20
 STOP_WORDS = cold_open._STOP_WORDS | frozenset("""
     again all along also am any back be been being below both but can come could did do does down each find
     get go had has have here how if just let lets let's look make may me might more must no not now of off

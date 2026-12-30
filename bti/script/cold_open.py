@@ -168,10 +168,10 @@ def painter_spoken(unquoted_text: str, artist: str) -> bool:
     return any(s in have for s in surs)
 
 
-# "Come" in an ordinary description (the hunters come home) is not an invitation.
+# "Come" in an ordinary description (the hunters come home) is not an invitation; "today" only flags presenter openings.
 _NON_BRIDGE_ROADMAP = (
     re.compile(r"\blet's\s+find\s+out\b", re.I),
-    re.compile(r"\b(?:today|let's)\b|^\W*come\b|\b(?:now|please)\s+come\b|\bcome\s+(?:along|with\s+me|and\s+look)\b", re.I),
+    re.compile(r"\btoday,?\s+(?:we|i|let's)\b|\blet's\b|^\W*come\b|\b(?:now|please)\s+come\b|\bcome\s+(?:along|with\s+me|and\s+look)\b", re.I),
 )
 _QUESTION_END = re.compile(r'''\?["”’')\]]*$''')
 

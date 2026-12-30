@@ -106,6 +106,26 @@ def test_trimmed_stock_phrases_allow_ordinary_prose_and_catch_roadmap_phrases():
         assert cold_open.find_roadmap(stock), stock
 
 
+def test_today_allows_historical_contrast_and_catches_presenter_openings():
+    for prose in (
+        "Today, The Hunters in the Snow is probably the most popular non-religious old painting on Christmas cards.",
+        "Today, it hangs in Vienna.",
+        "Today, visitors still crowd around the small oak panel.",
+    ):
+        assert cold_open.find_roadmap(prose) == [], prose
+
+    for opener in (
+        "Today we look at three details.",
+        "Today, we're looking at the mirror.",
+        "Today we'll examine the signature.",
+        "Today I want to point out the shoe.",
+        "Today, I'm starting with the window.",
+        "Today let's start in the corner.",
+        "Today, let's follow the light.",
+    ):
+        assert cold_open.find_roadmap(opener), opener
+
+
 def test_missing_name_and_quotation_and_translated_inscription_filtering():
     # Painter named ONLY inside quotes or translated inscription still fails; sitter surname ("Arnolfini") alone is not title.
     beats = [

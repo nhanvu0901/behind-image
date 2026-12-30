@@ -8,10 +8,10 @@ OUTLINE
 THESIS: one sentence, the question this video answers
 
 HOOKS
-h1: the turn of the cold open, one concrete sentence (the fact that makes the question worth asking)
-h2: the same fact, said another way
-h3: a third way
-HOOK CHOICE: h1
+h1: one concrete sentence that makes the question worth asking
+h2: a different angle on the question, if supported
+h3: a third angle if the sources allow
+HOOK CHOICE: h1, h2, or h3 (the id of the strongest angle)
 
 FACTS
 f01 | ground | established | PAY-07, HOD-02 | one checkable statement

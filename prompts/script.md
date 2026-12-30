@@ -40,21 +40,23 @@ Example 1 (atmosphere and human observation first — *Hunters in the Snow*, Pie
 ```
 ## c01 COLD OPEN
 Three hunters are walking home through deep snow with a whole pack of dogs. All they've caught is one fox. Below them, villagers skate on frozen ponds under a grey sky.
-In 1565, Pieter Bruegel the Elder painted Hunters in the Snow for a merchant in Antwerp. But those mountains in the distance don't belong in flat Flanders. Why did Bruegel put the Alps there? Let's find out.
+In 1565, Pieter Bruegel the Elder painted Hunters in the Snow for a merchant in Antwerp. But those mountains in the distance don't belong in flat Flanders.
+Why did Bruegel put the Alps there? Let's find out.
 ```
 
 Example 2 (contradiction and scandal first — *The Feast in the House of Levi*, Paolo Veronese, 1573):
 ```
 ## c01 COLD OPEN
 In 1573, Paolo Veronese painted a massive Last Supper for a Venetian monastery and faced an Inquisition tribunal for it. Beside Christ sat a jester with a parrot and armed soldiers drinking at the stairs.
-Ordered to paint them out, Veronese didn't change a single figure. He simply renamed the canvas The Feast in the House of Levi. How did a new title save one of Venice's boldest paintings? Welcome to Raking Light — let's look closer.
+Veronese was ordered to paint them out. He changed only the title. The Last Supper became The Feast in the House of Levi.
+How did a new title save the painting? Welcome to Raking Light.
 ```
 
 Example 3 (surprising detail / expectation flip first — *The Milkmaid*, Johannes Vermeer, about 1658):
 ```
 ## c01 COLD OPEN
 Blue pigment ground from lapis lazuli once cost as much as gold. Around 1658, Johannes Vermeer spent it on a kitchen maid's apron.
-In The Milkmaid, nothing dramatic happens: a woman stands quietly by a window, pouring milk from a clay jug into a bowl. Why spend his most precious colour on such an ordinary chore? Let's see why.
+In The Milkmaid, she stands by a window, pouring milk from a clay jug into a bowl. Why spend his most precious colour on such an ordinary chore? Take another look at that blue.
 ```
 
 Notice how each opening earns curiosity in a different way, then lands cleanly on the core question followed by one simple, warm, fresh closing invitation.
@@ -92,6 +94,7 @@ Each line names the rule to check against; the rule and its numbers are written 
 - Silent reasoning and own voice: no word of weighing, and no statement handed to unnamed people (principles 2 and 6).
 - Plain sense & consistency: never contradict a date, fact, or judgment from an earlier chapter (keep public reception distinct from the artist's own intent). When sources disagree on a number or scale, note that accounts differ rather than tossing out a casual "either X or Y" and later stating one side as fact. Never use "then" or "next" for a spatial list if it puts real events out of chronological order, and never leave an eccentric action or obvious contradiction unexplained or hidden behind vague hedging like "isn't known".
 - The ending: count the words of the answer and the close against their limits, and run the test of THE CLOSE.
+- Does the spoken question still name the specific feature that made the thesis worth asking?
 - The closing invitation is simple, fresh, and fact-free; the outro belongs to this video alone and tells no fact.
 - Read the final answer aloud as if speaking to one person. Express the painting's purpose through what mattered to the people involved. Keep any necessary historical term and explain it in familiar words.
 - Check that the outro makes exactly the ask planned by the approved outline. A comment request and a subscription request are different asks. Keep the chosen one.
