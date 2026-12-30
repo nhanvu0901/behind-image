@@ -34,6 +34,8 @@ HOW TO FOLLOW THE OUTLINE
 THE COLD OPEN (chapter with ROLE: cold_open)
 Follow THE COLD OPEN in HOW THIS CHANNEL NARRATES. Start `show` on the whole painting, and keep the core question and closing invitation together in the final beat with one unchanged `show` hint.
 
+Break beats where the subject or focus shifts. One sentence can stand alone. Never pad for symmetry. Read the setup straight into the question. Can a listener tell which fact prompts it? Use the shortest natural phrasing that keeps every assigned fact and the approved thesis.
+
 Three worked cold opens (illustrative speech only — include proper `>> facts | show` lines in your output; never copy these exact invitations):
 
 Example 1 (atmosphere and human observation first — *Hunters in the Snow*, Pieter Bruegel the Elder, 1565):
@@ -94,7 +96,7 @@ Each line names the rule to check against; the rule and its numbers are written 
 - Silent reasoning and own voice: no word of weighing, and no statement handed to unnamed people (principles 2 and 6).
 - Plain sense & consistency: never contradict a date, fact, or judgment from an earlier chapter (keep public reception distinct from the artist's own intent). When sources disagree on a number or scale, note that accounts differ rather than tossing out a casual "either X or Y" and later stating one side as fact. Never use "then" or "next" for a spatial list if it puts real events out of chronological order, and never leave an eccentric action or obvious contradiction unexplained or hidden behind vague hedging like "isn't known".
 - The ending: count the words of the answer and the close against their limits, and run the test of THE CLOSE.
-- Does the spoken question still name the specific feature that made the thesis worth asking?
+- Does the spoken question preserve the circumstance that made the viewer curious, at the source's level of certainty? Leave incidental visual details in the setup.
 - The closing invitation is simple, fresh, and fact-free; the outro belongs to this video alone and tells no fact.
 - Read the final answer aloud as if speaking to one person. Express the painting's purpose through what mattered to the people involved. Keep any necessary historical term and explain it in familiar words.
 - Check that the outro makes exactly the ask planned by the approved outline. A comment request and a subscription request are different asks. Keep the chosen one.
