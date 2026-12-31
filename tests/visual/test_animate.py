@@ -1727,8 +1727,163 @@ def test_generate_act_plates_partial_cache_and_resume(tmp_path: Path, monkeypatc
     assert all((cache_dir / f"act_{i}.jpg").is_file() for i in (1, 2, 3))
 
 
+def test_validate_act_plates_localized_change_and_duplicate_rejection(tmp_path: Path):
+    from bti.visual.animations import story_plates as sp
+
+    # Build a clockwork_explainer-style base diagram: ivory paper + walnut border + snowy slope
+    h, w = 420, 720
+    base = np.full((h, w, 3), (242, 234, 216), dtype=np.uint8)
+    cv2.rectangle(base, (18, 18), (w - 19, h - 19), (74, 52, 36), 10)
+    slope = np.array([[28, 300], [340, 225], [692, 285], [692, 392], [28, 392]], dtype=np.int32)
+    cv2.fillPoly(base, [slope], (228, 226, 220))
+    cv2.polylines(base, [slope], False, (125, 114, 102), 2)
+
+    # act_1: distinct opening plate with dark diagram overlay
+    act1 = base.copy()
+    cv2.rectangle(act1, (90, 70), (630, 250), (64, 56, 48), -1)
+
+    # act_2: empty snow slope
+    act2 = base.copy()
+
+    # act_3: ~94% identical background + localized subject covering ~6% of pixels
+    # with moderate sepia contrast so whole-frame mean_diff < 3.0 while localized change is clear
+    act3 = base.copy()
+    cv2.rectangle(act3, (300, 175), (470, 285), (202, 194, 178), -1)  # ~18,700 / 302,400 = 6.2%
+
+    p1 = tmp_path / "act_1.png"
+    p2 = tmp_path / "act_2.png"
+    p3 = tmp_path / "act_3.png"
+    for p, arr in ((p1, act1), (p2, act2), (p3, act3)):
+        cv2.imwrite(str(p), cv2.cvtColor(arr, cv2.COLOR_RGB2BGR))
+
+    t2 = cv2.resize(act2, (160, 90), interpolation=cv2.INTER_AREA).astype(np.float32)
+    t3 = cv2.resize(act3, (160, 90), interpolation=cv2.INTER_AREA).astype(np.float32)
+    mean_diff, local_frac, p95 = sp._plate_pair_metrics(t2, t3)
+    assert mean_diff < sp.ACT_MIN_PAIR_DIFF, f"expected mean_diff < 3.0, got {mean_diff:.2f}"
+    assert local_frac >= sp.ACT_MIN_LOCAL_CHANGED_FRAC
+    assert p95 >= sp.ACT_MIN_LOCAL_P95
+
+    # Localized subject change MUST PASS default validation
+    res = sp.validate_act_plates({"act_1": p1, "act_2": p2, "act_3": p3})
+    assert res is not None and len(res) == 3
+
+    # Explicit strict min_pair_diff override MUST STILL REJECT
+    assert sp.validate_act_plates({"act_1": p1, "act_2": p2, "act_3": p3}, min_pair_diff=10.0) is None
+
+    # Identical duplicate MUST FAIL
+    p3_dup = tmp_path / "act_3_dup.png"
+    cv2.imwrite(str(p3_dup), cv2.cvtColor(act2, cv2.COLOR_RGB2BGR))
+    assert sp.validate_act_plates({"act_1": p1, "act_2": p2, "act_3": p3_dup}) is None
+
+    # JPEG-recompressed copy MUST FAIL
+    p3_jpg = tmp_path / "act_3_recomp.jpg"
+    cv2.imwrite(str(p3_jpg), cv2.cvtColor(act2, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 75])
+    assert sp.validate_act_plates({"act_1": p1, "act_2": p2, "act_3": p3_jpg}) is None
+
+    # Slight uniform brightness + noise jitter (±2..3) MUST FAIL
+    rng = np.random.default_rng(42)
+    jitter = np.clip(act2.astype(np.float32) + 2.0 + rng.uniform(-2.0, 2.0, act2.shape), 0, 255).astype(np.uint8)
+    p3_jit = tmp_path / "act_3_jitter.png"
+    cv2.imwrite(str(p3_jit), cv2.cvtColor(jitter, cv2.COLOR_RGB2BGR))
+    assert sp.validate_act_plates({"act_1": p1, "act_2": p2, "act_3": p3_jit}) is None
 
 
+def test_generate_act_plates_targeted_retry_on_duplicate_act3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from bti.draft.providers import agy as agy_mod
+    from bti.visual.animations import story_plates as sp
 
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/agy")
+
+    spec = {
+        "id": "a_retry_ok",
+        "style": "clockwork_explainer",
+        "title": "Beneath the Winter Paint",
+        "subtitle": "Technical Layer Study",
+        "scene": "An archival conservation diagram on warm ivory paper.",
+        "beats": ["Chalk underdrawing", "Empty snow slope", "Foreground hunter added"],
+    }
+    cache_dir = sp.act_plates_cache_dir(tmp_path, spec, "clockwork_explainer")
+
+    def make_plate(path: Path, color: tuple[int, int, int], cx: int) -> None:
+        img = np.full((420, 720, 3), color, dtype=np.uint8)
+        cv2.circle(img, (cx, 210), 95, (235, 220, 185), -1)
+        cv2.rectangle(img, (40, 40), (140, 360), (35, 28, 22), -1)
+        cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+
+    prompts_seen: list[str] = []
+
+    def fake_agy(prompt: str, work_dir: Path, timeout_s: int = 0):
+        prompts_seen.append(prompt)
+        pdir = work_dir / "plates"
+        pdir.mkdir(parents=True, exist_ok=True)
+        if len(prompts_seen) == 1:
+            make_plate(pdir / "act_1.jpg", (175, 82, 58), 220)
+            make_plate(pdir / "act_2.jpg", (58, 132, 165), 400)
+            # Duplicate act_2 as act_3 on attempt 1
+            make_plate(pdir / "act_3.jpg", (58, 132, 165), 400)
+            return 0, "\n".join(str(pdir / f"act_{i}.jpg") for i in (1, 2, 3)), ""
+        # Attempt 2: act_1 and act_2 kept as references, old act_3 removed, prompt asks ONLY for act_3
+        assert (pdir / "act_1.jpg").is_file()
+        assert (pdir / "act_2.jpg").is_file()
+        assert not (pdir / "act_3.jpg").exists()
+        assert "RETRY REQUIREMENT" in prompt
+        assert "act_3.jpg — Foreground hunter added" in prompt
+        assert "act_1.jpg — Chalk underdrawing" not in prompt
+        assert "act_2.jpg — Empty snow slope" not in prompt
+        make_plate(pdir / "act_3.jpg", (92, 148, 76), 540)
+        return 0, str(pdir / "act_3.jpg"), ""
+
+    monkeypatch.setattr(sp, "run_agy_image_prompt", fake_agy)
+    with tempfile.TemporaryDirectory() as td:
+        res = sp.generate_act_plates(spec, "clockwork_explainer", "Archival diagram", Path(td), cache_dir=cache_dir)
+    assert res is not None and len(res) == 3
+    assert len(prompts_seen) == 2
+    assert all((cache_dir / f"act_{i}.jpg").is_file() for i in (1, 2, 3))
+
+
+def test_generate_act_plates_returns_none_and_logs_reason_when_retry_still_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from bti.draft.providers import agy as agy_mod
+    from bti.visual.animations import story_plates as sp
+
+    monkeypatch.delenv("BTI_NO_REAL_MODELS", raising=False)
+    monkeypatch.setattr(agy_mod, "find_agy", lambda: "/usr/bin/agy")
+
+    spec = {
+        "id": "a_retry_fail",
+        "style": "clockwork_explainer",
+        "title": "Beneath the Winter Paint",
+        "subtitle": "Technical Layer Study",
+        "scene": "An archival conservation diagram.",
+        "beats": ["Beat 1", "Beat 2", "Beat 3"],
+    }
+
+    def make_plate(path: Path, color: tuple[int, int, int], cx: int) -> None:
+        img = np.full((420, 720, 3), color, dtype=np.uint8)
+        cv2.circle(img, (cx, 210), 95, (235, 220, 185), -1)
+        cv2.rectangle(img, (40, 40), (140, 360), (35, 28, 22), -1)
+        cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+
+    calls = {"n": 0}
+
+    def fake_always_dup_act3(_prompt: str, work_dir: Path, timeout_s: int = 0):
+        calls["n"] += 1
+        pdir = work_dir / "plates"
+        pdir.mkdir(parents=True, exist_ok=True)
+        if calls["n"] == 1:
+            make_plate(pdir / "act_1.jpg", (175, 82, 58), 220)
+            make_plate(pdir / "act_2.jpg", (58, 132, 165), 400)
+        make_plate(pdir / "act_3.jpg", (58, 132, 165), 400)
+        return 0, str(pdir / "act_3.jpg"), ""
+
+    warnings: list[str] = []
+    monkeypatch.setattr(sp.logger, "warning", lambda msg, *args: warnings.append(msg % args if args else str(msg)))
+    monkeypatch.setattr(sp, "run_agy_image_prompt", fake_always_dup_act3)
+
+    with tempfile.TemporaryDirectory() as td:
+        res = sp.generate_act_plates(spec, "clockwork_explainer", "Archival diagram", Path(td))
+    assert res is None
+    assert calls["n"] == 2
+    assert any("act_2 vs act_3" in w and "mean_diff=" in w for w in warnings), warnings
 
 
