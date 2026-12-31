@@ -595,7 +595,7 @@ def render_planned_animations(pdir, visual: dict, timing: dict, main_key: str, w
                     if timeline is not None else None
                 )
                 sig_payload = json.dumps({
-                    'renderer_version': 2,
+                    'renderer_version': 3,
                     'id': aid,
                     'style': anim.get('style'),
                     'title': anim.get('title'),

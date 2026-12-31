@@ -1557,6 +1557,40 @@ def test_story_sequence_renders_high_contrast_caption_rail_with_plates(tmp_path:
     assert captured[3][1].shape == (1080, 1920, 3)
 
 
+@pytest.mark.parametrize("rail_dark", [True, False])
+def test_caption_rails_have_no_right_hand_roman_numeral_pips(rail_dark: bool):
+    from bti.visual.animations import story_sequence as ss
+
+    treatment = ss.StyleTreatment(
+        style="test_rail",
+        style_direction="Test",
+        rail_dark=rail_dark,
+        border_mode="theatre_proscenium",
+        reveal_mode="curtain_stage",
+        camera_moves=(
+            (1.0, 1.0, 0.0, 0.0),
+            (1.0, 1.0, 0.0, 0.0),
+            (1.0, 1.0, 0.0, 0.0),
+        ),
+    )
+    spec = {
+        "title": "Short Title",
+        "subtitle": "Brief Note",
+    }
+    cues = ("First short beat", "Second short beat", "Third short beat")
+    rails = ss._build_caption_rails(spec, treatment, cues)
+    assert len(rails) == 3
+
+    expected_bg = np.array(ss.RAIL_DARK_BG if rail_dark else ss.RAIL_LIGHT_BG, dtype=np.float32)
+    x0, x1 = ss.W - 96 - 200, ss.W - 96
+    for idx, rail in enumerate(rails):
+        assert rail.shape == (ss.RAIL_H, ss.W, 3)
+        right_margin = rail[40:140, x0:x1]
+        assert np.array_equal(right_margin, np.broadcast_to(expected_bg, right_margin.shape)), (
+            f"rail {idx} (rail_dark={rail_dark}) drew unexpected pixels in right margin"
+        )
+
+
 def test_etching_cutout_outlier_island_filter_and_maritime_detection():
     from bti.visual.animations import etching_cutout as ec
 

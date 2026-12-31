@@ -10,9 +10,9 @@ STYLE_DIRECTION = (
     "Dramatic historical woodcut engraving. Deep Prussian-black ink, crisp carved contours, "
     "directional cross-hatching, restrained sepia and slate washes on aged paper. Create a "
     "complete, legible historical scene. Use a strong compositional direction and clear "
-    "foreground, middle distance and background. Act I establishes the situation. Act II "
-    "isolates the decisive change. Act III reveals its consequences. Include the environment, "
-    "weather, crowds, vehicles and objects only when supported by the assigned beat."
+    "foreground, middle distance and background. The opening scene establishes the situation. "
+    "The second isolates the decisive change. The third reveals its consequences. Include the "
+    "environment, weather, crowds, vehicles and objects only when supported by the assigned beat."
 )
 
 TREATMENT = StyleTreatment(

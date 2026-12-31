@@ -157,14 +157,12 @@ def _build_caption_rails(
     fg = RAIL_DARK_TEXT if treatment.rail_dark else RAIL_LIGHT_TEXT
     sub_col = RAIL_DARK_SUB if treatment.rail_dark else RAIL_LIGHT_SUB
     pip_dim = BRASS_DIM_DARK if treatment.rail_dark else BRASS_DIM_LIGHT
-    pip_done = BRASS_RULE
-    pip_active = BRASS_BRIGHT if treatment.rail_dark else (138, 108, 48)
 
     title = _clean_text(spec.get("title"), "Historical Study").upper()
     subtitle = _clean_text(spec.get("subtitle"))
     margin_x = 96
-    max_header_w = 1520.0
-    max_cue_w = 1480.0  # leaves generous breathing room before right-hand I · II · III pips
+    max_header_w = float(W - 2 * margin_x)
+    max_cue_w = float(W - 2 * margin_x)
 
     f_sub = _font("reg", 27)
     probe = ImageDraw.Draw(Image.new("RGB", (16, 16)))
@@ -195,20 +193,6 @@ def _build_caption_rails(
         cue_h = bb[3] - bb[1]
         cue_y = int(round(108 - cue_h / 2.0 - bb[1]))
         d.text((margin_x, cue_y), fitted_cue, font=f_cue, fill=fg)
-
-        # Subtle 3-pip progress indicator on right margin (I · II · III)
-        f_roman = _font("reg", 19)
-        romans = ("I", "II", "III")
-        slot_x = W - margin_x - 168
-        bar_y = 104
-        for j, num in enumerate(romans):
-            bar_w = 42 if j == active_idx else 32
-            col = pip_active if j == active_idx else (pip_done if j < active_idx else pip_dim)
-            bar_h = 3 if j == active_idx else 2
-            d.rectangle([slot_x, bar_y, slot_x + bar_w, bar_y + bar_h], fill=col)
-            rw = d.textlength(num, font=f_roman)
-            d.text((slot_x + (bar_w - rw) / 2.0, bar_y - 30), num, font=f_roman, fill=col)
-            slot_x += bar_w + 18
 
         rails.append(np.asarray(im, dtype=np.float32))
     return (rails[0], rails[1], rails[2])
