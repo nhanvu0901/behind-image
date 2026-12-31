@@ -247,19 +247,6 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
         has_lost = chapter.role not in ("cold_open", "outro") and chapter.id in first_lost
         if chapter.role == "chapter" and (answer.get("chapters") or {}).get(chapter.id, "").lower() == "nothing":
             finding.append("Of this chapter they said that it told them nothing the answer needs.")
-        if chapter.id in sentence_issues_by_chapter:
-            items = " ".join(_format_sentence_issue(row) for row in sentence_issues_by_chapter[chapter.id])
-            note = (
-                f"A first-time viewer flagged these specific sentences: {items} "
-                "Edit only these flagged sentences and the minimum neighbouring wording needed for grammar or continuity. "
-                "Leave all unaffected beats untouched; keep every required fact, the budget and the voice rules. "
-                "Do not replace deleted words elsewhere."
-            )
-            if chapter.role == "cold_open":
-                note += f" Keep the painting and painter names within the first {COLD_OPEN_EARLY_WINDOW_WORDS} words, the core question, and the closing invitation."
-            elif chapter.role == "outro":
-                note += " Keep its one ask."
-            parts.append(note)
         if has_lost:
             finding.append(f'At the paragraph that begins "{first_lost[chapter.id]}" they could not tell why they were being told this.')
         if finding:

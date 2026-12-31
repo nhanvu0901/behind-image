@@ -522,6 +522,40 @@ def test_sentence_issues_rewrite_notes_and_review_issues():
     assert by_kind["repetition"]["level"] == "info"
 
 
+def test_sentence_issues_appear_once_in_rewrite_notes():
+    from script_helpers import make_outline
+
+    o = make_outline()
+    n = make_narration(sizes=(20, 20, 20), per_chapter=1)
+    s_del = "That fire outside the inn places this snowy scene inside a calendar of the year."
+    s_rew = "The folds misunderstand the drapery."
+    n.chapters[0].beats[0].text = "Opening sentence."
+    n.chapters[1].beats[0].text = f"Prayer books showed the leaflets. {s_del} {s_rew}"
+    n.chapters[2].beats[0].text = "Closing thought."
+
+    raw = json.dumps({
+        "question": "Why is it painted this way?",
+        "follows": "yes",
+        "chapters": [{"id": "c02", "adds": "nothing"}],
+        "lost": [2],
+        "words": ["leaflets"],
+        "sentence_issues": [
+            {"paragraph": 2, "sentence": s_del, "kind": "redundant_conclusion", "action": "delete", "reason": "Already established."},
+            {"paragraph": 2, "sentence": s_rew, "kind": "logic", "action": "rewrite", "reason": "Folds cannot misunderstand."},
+        ],
+    })
+    answer = reader.parse_reader(raw, n)
+    notes = reader.rewrite_notes(answer, n, o)
+    note = notes["c02"]
+    assert note.count("A first-time viewer flagged these specific sentences:") == 1
+    assert note.count(s_del) == 1
+    assert note.count(s_rew) == 1
+    assert note.count("Edit only these flagged sentences") == 1
+    assert "they said that it told them nothing the answer needs." in note
+    assert "they could not tell why they were being told this." in note
+    assert "leaflets" in note
+
+
 def test_viewer_rewrite_prompt_always_includes_original_chapter_and_guards_facts(approved, monkeypatch):
     _, pdir = approved
     original = mock._mock_script
