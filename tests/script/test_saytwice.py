@@ -138,6 +138,8 @@ def test_cold_open_turn_repair_quotes_the_earlier_sentence_for_the_later_chapter
     assert f'"{turn}"' in plan[ground.id] and f'"{run}"' in plan[ground.id]
     assert 'The painter signed the panel.' not in plan[ground.id]
     assert 'in new words' in plan[ground.id]
+    assert 'adds no new fact or consequence, remove it' in plan[ground.id]
+    assert 'vague synonyms' in plan[ground.id]
 
 
 def test_repeated_sentence_inside_cold_open_does_not_target_a_cold_open_repair():

@@ -67,6 +67,6 @@ Next paragraph.
 
 Rules:
 - A line starting with ## begins a chapter. Copy the chapter id and the title from the outline unchanged.
-- Each paragraph is one beat: a blank line before and after, one to three sentences, at most 90 words.
+- Each paragraph is one beat of one to three sentences, at most 90 words. A one-sentence beat is fully valid. There is no minimum word count per beat. Leave a blank line before and after each beat.
 - The line starting with >> after a paragraph is its metadata: the fact ids from the outline that the paragraph rests on, and a short plain-words hint of what is on screen, parts separated by ;. Give both for every beat; the beat of the outro rests on no fact and writes facts: none.
 - Spoken words only in the paragraphs. No hook lists, no audit tables, no word counts and no commentary anywhere in the answer. A remark meant for the owner never goes into a paragraph: if one is needed, the beat's >> line may carry it as a last part, note: one short sentence (it is kept as a private note of the line and is not read aloud).

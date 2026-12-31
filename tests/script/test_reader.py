@@ -421,3 +421,195 @@ def test_initial_attribution_repair_removes_phrase(approved, monkeypatch):
     _, pdir = approved
     n = store.load_narration(pdir)
     assert not [b.id for c in n.chapters for b in c.beats if find_attribution(b.text)]
+
+
+def test_parse_reader_validates_sentence_issues_and_rejects_hallucinations():
+    n = make_narration(sizes=(20, 20), per_chapter=1)
+    s1 = "Luxury prayer books showed these scenes."
+    s2 = "That fire outside the inn places this snowy scene inside a calendar of the year."
+    n.chapters[0].beats[0].text = "First opening sentence. Second opening sentence?"
+    n.chapters[1].beats[0].text = f"{s1} {s2}"
+    raw = json.dumps({
+        "follows": "yes",
+        "sentence_issues": [
+            # Valid with extra whitespace -> matched verbatim
+            {
+                "paragraph": 2,
+                "sentence": "That fire outside the inn   places this snowy scene inside a calendar of the year.",
+                "kind": "redundant_conclusion",
+                "action": "delete",
+                "reason": "The preceding sentences already establish the calendar link.",
+            },
+            # Duplicate of the same paragraph+sentence -> dropped
+            {
+                "paragraph": 2,
+                "sentence": s2,
+                "kind": "filler",
+                "action": "delete",
+                "reason": "Duplicate entry.",
+            },
+            # Hallucinated / paraphrased sentence not in paragraph 2 -> rejected
+            {
+                "paragraph": 2,
+                "sentence": "The fire places the scene in a calendar.",
+                "kind": "redundant_conclusion",
+                "action": "delete",
+                "reason": "Paraphrased sentence.",
+            },
+            # Out-of-range paragraph -> rejected
+            {"paragraph": 99, "sentence": s1, "kind": "filler", "action": "delete", "reason": "OOB."},
+            {"paragraph": 0, "sentence": s1, "kind": "filler", "action": "delete", "reason": "Zero."},
+            {"paragraph": True, "sentence": s1, "kind": "filler", "action": "delete", "reason": "Bool."},
+            # Invalid kind -> rejected
+            {"paragraph": 2, "sentence": s1, "kind": "bogus_kind", "action": "rewrite", "reason": "Bad kind."},
+            # Invalid action -> rejected
+            {"paragraph": 2, "sentence": s1, "kind": "unnatural", "action": "expand", "reason": "Bad action."},
+            # Empty reason -> rejected
+            {"paragraph": 2, "sentence": s1, "kind": "logic", "action": "rewrite", "reason": "   "},
+        ],
+    })
+    parsed = reader.parse_reader(raw, n)
+    assert parsed["sentence_issues"] == [{
+        "paragraph": 2,
+        "sentence": s2,
+        "kind": "redundant_conclusion",
+        "action": "delete",
+        "reason": "The preceding sentences already establish the calendar link.",
+    }]
+
+
+def test_sentence_issues_rewrite_notes_and_review_issues():
+    from script_helpers import make_outline
+
+    o = make_outline()
+    n = make_narration(sizes=(20, 20, 20), per_chapter=1)
+    s_del = "That fire outside the inn places this snowy scene inside a calendar of the year."
+    s_merge = "It repeats the same point."
+    s_rew = "The folds misunderstand the drapery."
+    n.chapters[0].beats[0].text = "Opening sentence."
+    n.chapters[1].beats[0].text = f"Prayer books matched each month to work. {s_del} {s_merge}"
+    n.chapters[2].beats[0].text = f"{s_rew} Closing thought."
+
+    raw = json.dumps({
+        "follows": "yes",
+        "sentence_issues": [
+            {"paragraph": 2, "sentence": s_del, "kind": "redundant_conclusion", "action": "delete", "reason": "Already established."},
+            {"paragraph": 2, "sentence": s_merge, "kind": "repetition", "action": "merge", "reason": "Repeats prior line."},
+            {"paragraph": 3, "sentence": s_rew, "kind": "logic", "action": "rewrite", "reason": "Folds cannot misunderstand."},
+        ],
+    })
+    answer = reader.parse_reader(raw, n)
+    notes = reader.rewrite_notes(answer, n, o)
+    assert set(notes) == {"c02", "c03"}
+    assert reader.is_targeted_rewrite(answer, n, o, "c02") is True
+    assert reader.is_targeted_rewrite(answer, n, o, "c03") is True
+    assert f'Remove the sentence "{s_del}"' in notes["c02"]
+    assert f'Merge the sentence "{s_merge}"' in notes["c02"]
+    assert f'Rewrite the sentence "{s_rew}"' in notes["c03"]
+    assert "Leave all unaffected beats untouched" in notes["c02"]
+    assert "Write this chapter again" not in notes["c02"]
+
+    n.reader_review = {"rev": n.rev(), "answer": answer}
+    issues = reader.review_issues(n)
+    logic_issue = next(i for i in issues if i["code"] == "reader_sentence_logic")
+    assert logic_issue["level"] == "warning"
+    assert logic_issue["chapter"] == "c03" and logic_issue["beat"] == n.chapters[2].beats[0].id
+    assert logic_issue["sentence"] == s_rew
+    sent_issues = [i for i in issues if i["code"] == "reader_sentence_issue"]
+    assert len(sent_issues) == 2
+    by_kind = {i["kind"]: i for i in sent_issues}
+    assert by_kind["redundant_conclusion"]["level"] == "warning"
+    assert by_kind["repetition"]["level"] == "info"
+
+
+def test_viewer_rewrite_prompt_always_includes_original_chapter_and_guards_facts(approved, monkeypatch):
+    _, pdir = approved
+    original = mock._mock_script
+    captured_prompts: list[str] = []
+    original_c03_rendered: list[str] = []
+
+    def respond(user, retry, cut=False):
+        if "Chapters to write now: c03" in user and retry and "A first-time viewer" in user:
+            captured_prompts.append(user)
+            # First test: try returning a chapter that drops required fact f02 -> must be rejected when targeted!
+            if "flagged these specific sentences" in user:
+                return "## c03 THE MIRROR\nOnly a filler line without facts.\n>> facts: none | show: the room\nWORD COUNT: n/a\n"
+        return original(user, retry, cut)
+
+    monkeypatch.setattr(mock, "_mock_script", respond)
+
+    def make_reader_answer(user):
+        # Capture the exact first sentence of c03 from the reader prompt
+        import re
+        m = re.search(r"^c03 [^\n]+\n\[(\d+)\] (.+)$", user, re.M)
+        assert m, user
+        para = int(m.group(1))
+        first_sent = m.group(2).split(".")[0] + "."
+        # Also snapshot current c03 on disk
+        cur = store.load_narration(pdir)
+        original_c03_rendered.append(prompting.render_chapter(cur.chapter("c03")))
+        return json.dumps({
+            "follows": "yes",
+            "sentence_issues": [{
+                "paragraph": para,
+                "sentence": first_sent,
+                "kind": "redundant_conclusion",
+                "action": "delete",
+                "reason": "Already clear.",
+            }],
+        })
+
+    answers = [make_reader_answer, lambda _: '{"follows":"yes"}']
+    monkeypatch.setattr(mock, "_mock_reader", lambda user: answers.pop(0)(user))
+    job = _read_job(approved)
+    assert job.state == "done", job.error
+    assert len(captured_prompts) == 1
+    assert original_c03_rendered[0] in captured_prompts[0]
+    assert "Here is the exact chapter to revise:" in captured_prompts[0]
+    assert "Do not regenerate the chapter from its outline." in captured_prompts[0]
+    # Because the targeted rewrite dropped required chapter facts, c03 was NOT overwritten.
+    assert "c03" not in job.result.get("reader_repaired", [])
+
+
+def test_targeted_delete_succeeds_when_required_facts_are_preserved(approved, monkeypatch):
+    _, pdir = approved
+    original = mock._mock_script
+    redundant = "That fire outside the inn places this snowy scene inside a calendar of the year."
+
+    deleted = [False]
+
+    def respond(user, retry, cut=False):
+        text = original(user, retry, cut)
+        if "Chapters to write now: c03" in user:
+            if "flagged these specific sentences" in user:
+                deleted[0] = True
+                # Remove only the redundant sentence, preserving all required facts
+                return original(user, False, cut)
+            if not deleted[0]:
+                return text.replace("\n>> facts:", f" {redundant}\n>> facts:", 1)
+        return text
+
+    monkeypatch.setattr(mock, "_mock_script", respond)
+
+    def make_reader_answer(user):
+        import re
+        m = re.search(r"^\[(\d+)\] .*" + re.escape(redundant), user, re.M)
+        assert m, user
+        return json.dumps({
+            "follows": "yes",
+            "sentence_issues": [{
+                "paragraph": int(m.group(1)),
+                "sentence": redundant,
+                "kind": "redundant_conclusion",
+                "action": "delete",
+                "reason": "Already established by prior sentences.",
+            }],
+        })
+
+    answers = [make_reader_answer, lambda _: '{"follows":"yes"}']
+    monkeypatch.setattr(mock, "_mock_reader", lambda user: answers.pop(0)(user))
+    job = _read_job(approved)
+    assert job.state == "done", job.error
+    assert "c03" in job.result.get("reader_repaired", [])
+    n = store.load_narration(pdir)
+    assert all(redundant not in b.text for b in n.chapter("c03").beats)

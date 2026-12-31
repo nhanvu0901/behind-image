@@ -29,11 +29,28 @@ Read it once from start to end. Then say plainly what you got from it:
    Leave out proper names, genuine historical quotations, ordinary objects that are clear in context, and necessary terms whose meaning is immediately clear from the explanation.
    Do not list a phrase merely because it is formal if you genuinely understood it without effort. Do not invent problems or fill a quota. An empty list is a good answer.
 
-Judge as a viewer, not as an editor: do not suggest wording, and do not praise.
+7. sentence_issues: flag individual sentences even when you could follow the story. Choose one kind per sentence.
+   - "redundant_conclusion" — the last sentence of a beat or body chapter merely restates a conclusion the preceding facts or example already establish.
+   - "filler" — the sentence only announces a point, signals importance or pads a pause.
+   - "unnatural" — the phrasing sounds awkward, overly literal or unnatural in speech.
+   - "repetition" — the sentence repeats a point in different words without adding meaning.
+   - "logic" — the sentence misrepresents who acted, what caused what or how certain a claim is.
+
+   Check the last sentence of every beat and body chapter in context. A brief opening invitation or a necessary bridge serves a purpose. Copy the exact complete sentence verbatim from its numbered paragraph, including punctuation. Give one short, plain sentence explaining why you flagged it.
+   Use "delete" only when removing the sentence preserves all necessary information and uncertainty. Otherwise use "merge" to combine overlapping sentences or "rewrite" to fix the sentence itself. There is no quota. Return [] for sentence_issues if none qualify.
+
+Judge everything as a first-time viewer. Do not supply replacement wording or praise.
 
 ANSWER WITH ONE JSON OBJECT AND NOTHING ELSE:
 {"question": "", "answer": "", "follows": "yes|no", "missing": "",
  "chapters": [{"id": "c02", "adds": ""}],
  "lost": [1],
  "unexplained": [{"paragraph": 1, "what": ""}],
- "words": [""]}
+ "words": [""],
+ "sentence_issues": [
+   {"paragraph": 15,
+    "sentence": "Exact complete sentence copied verbatim from that paragraph.",
+    "kind": "redundant_conclusion",
+    "action": "delete",
+    "reason": "One short plain sentence explaining why."}
+ ]}

@@ -107,20 +107,34 @@ def repeated_bridge(text: str, history: list[EarlierLines]) -> str | None:
 
 
 def repeated_outro(text: str, history: list[EarlierLines]) -> str | None:
-    """Check an outro against earlier bridges and outros for repeated openings or three-word content runs."""
+    """Check an outro against earlier bridges and outros for exact matches, repeated openings,
+    distinctive three-word runs (at least two content words), or four-word content runs."""
     tokens = words(text)
     if not tokens:
         return None
 
-    def runs(seq):
-        return {triple for triple in zip(seq, seq[1:], seq[2:]) if any(w not in STOP_WORDS for w in triple)}
+    def runs3(seq):
+        return {triple for triple in zip(seq, seq[1:], seq[2:]) if sum(w not in STOP_WORDS for w in triple) >= 2}
 
-    current_runs = runs(tokens)
+    def runs4(seq):
+        return {quad for quad in zip(seq, seq[1:], seq[2:], seq[3:]) if any(w not in STOP_WORDS for w in quad)}
+
+    current_tuple = tuple(tokens)
+    current_r3 = runs3(tokens)
+    current_r4 = runs4(tokens)
     latest = next((line for line in history if line.outro), None)
     if latest and len(tokens) >= 2 and tokens[:2] == words(latest.outro)[:2]:
         return latest.project
-    return next((line.project for line in history
-                 if current_runs & (runs(words(line.bridge)) | runs(words(line.outro)))), None)
+    for line in history:
+        b_words = words(line.bridge)
+        o_words = words(line.outro)
+        if (o_words and current_tuple == tuple(o_words)) or (b_words and current_tuple == tuple(b_words)):
+            return line.project
+        if current_r3 & (runs3(b_words) | runs3(o_words)):
+            return line.project
+        if current_r4 & (runs4(b_words) | runs4(o_words)):
+            return line.project
+    return None
 
 
 def repeated_from(text: str, role: str, history: list[EarlierLines]) -> str | None:

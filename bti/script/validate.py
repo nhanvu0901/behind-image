@@ -642,7 +642,7 @@ def _outro_structure(chapters) -> list[dict]:
     return out
 
 
-_OUTRO_BANNED = re.compile(r"\b(?:thanks for watching|in summary|don't forget|smash|hit the|bell|like button|like and subscribe)\b")
+_OUTRO_BANNED = re.compile(r"\b(?:thanks for watching|in summary|don't forget|smash|hit (?:the|subscribe)|bell|like button|like and subscribe)\b")
 _OUTRO_COMMENT = re.compile(r"\b(?:comment(?:s|ing)?|below|tell me)\b")
 _OUTRO_SUBSCRIBE = re.compile(r"\bsubscrib(?:e|es|ed|ing|er|ers)\b")
 
@@ -1084,7 +1084,7 @@ def voice_issues(n: Narration, outline: Outline | None = None) -> list[dict]:
             continue
         thin = sum(len(sentences(b.text)) == 1 and count_words(b.text) < 14 for b in c.beats)
         if thin * 2 > len(c.beats):
-            out.append(issue('warning', 'beats_too_thin', f'{c.id}: {thin} of {len(c.beats)} beats are single sentences under 14 words.', chapter=c.id, count=thin, total=len(c.beats)))
+            out.append(issue('info', 'beats_too_thin', f'{c.id}: {thin} of {len(c.beats)} beats are single sentences under 14 words.', chapter=c.id, count=thin, total=len(c.beats)))
         for b in c.beats:
             parts = [part.strip() for item in b.show for part in item.split(';') if part.strip()]
             if len(parts) > len(sentences(b.text)) and count_words(b.text) < WORDS_PER_THING * len(parts):

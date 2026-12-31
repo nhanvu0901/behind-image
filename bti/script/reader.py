@@ -5,9 +5,12 @@ import json
 import re
 
 from .limits import COLD_OPEN_EARLY_WINDOW_WORDS
+from .stats import sentences
 from .store import Narration, Outline
 
 MAX_WORDS = 20
+SENTENCE_ISSUE_KINDS = frozenset({"redundant_conclusion", "filler", "unnatural", "repetition", "logic"})
+SENTENCE_ISSUE_ACTIONS = frozenset({"delete", "rewrite", "merge"})
 SYSTEM = ("You watch documentary videos about paintings as an ordinary first-time viewer. "
           "You know nothing about the painting beyond what the narration tells you. "
           "You judge plainly, and you answer with one JSON object and nothing else.")
@@ -75,20 +78,38 @@ def word_findings(words, narration: Narration):
     return findings
 
 
+def _parse_para(value, beat_count: int) -> int | None:
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,9}", value.strip()):
+        value = int(value.strip())
+    if type(value) is int and 1 <= value <= beat_count:
+        return value
+    return None
+
+
+def _match_beat_sentence(beat_text: str, raw_sentence: str) -> str | None:
+    target = " ".join(raw_sentence.split())
+    if not target:
+        return None
+    for sent in sentences(beat_text):
+        if " ".join(sent.split()) == target:
+            return sent
+    return None
+
+
 def parse_reader(text: str, narration: Narration) -> dict:
     data = _first_object(text)
     known = {chapter.id for chapter in narration.chapters}
-    beat_count = sum(len(chapter.beats) for chapter in narration.chapters)
+    beats_by_num = {number: (chapter, beat) for number, (chapter, beat) in numbered_beats(narration)}
+    beat_count = len(beats_by_num)
     chapters = {}
     for row in _items(data.get("chapters")):
         if isinstance(row, dict) and (cid := _text(row.get("id"))) in known:
             chapters[cid] = _text(row.get("adds"))
     lost = []
     for value in _items(data.get("lost")):
-        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,9}", value.strip()):
-            value = int(value)
-        if type(value) is int and 1 <= value <= beat_count and value not in lost:
-            lost.append(value)
+        para = _parse_para(value, beat_count)
+        if para is not None and para not in lost:
+            lost.append(para)
     follows = data.get("follows")
     unexplained: list[str] = []
     unexplained_at: list[dict] = []
@@ -98,13 +119,37 @@ def parse_reader(text: str, narration: Narration) -> dict:
             if not what:
                 continue
             unexplained.append(what)
-            para = value.get("paragraph")
-            if isinstance(para, str) and re.fullmatch(r"[0-9]{1,9}", para.strip()):
-                para = int(para)
-            if type(para) is int and 1 <= para <= beat_count:
+            para = _parse_para(value.get("paragraph"), beat_count)
+            if para is not None:
                 unexplained_at.append({"paragraph": para, "what": what})
         elif (s := _text(value)):
             unexplained.append(s)
+    sentence_issues: list[dict] = []
+    seen_sentence_issues: set[tuple[int, str]] = set()
+    for row in _items(data.get("sentence_issues")):
+        if not isinstance(row, dict):
+            continue
+        para = _parse_para(row.get("paragraph"), beat_count)
+        kind = _text(row.get("kind")).lower()
+        action = _text(row.get("action")).lower()
+        reason = _text(row.get("reason"))
+        if para is None or kind not in SENTENCE_ISSUE_KINDS or action not in SENTENCE_ISSUE_ACTIONS or not reason:
+            continue
+        _, beat = beats_by_num[para]
+        matched = _match_beat_sentence(beat.text, _text(row.get("sentence")))
+        if not matched:
+            continue
+        key = (para, matched)
+        if key in seen_sentence_issues:
+            continue
+        seen_sentence_issues.add(key)
+        sentence_issues.append({
+            "paragraph": para,
+            "sentence": matched,
+            "kind": kind,
+            "action": action,
+            "reason": reason,
+        })
     out = {"question": _text(data.get("question")), "answer": _text(data.get("answer")),
            "follows": follows is True or _text(follows).lower() == "yes", "missing": _text(data.get("missing")),
            "chapters": chapters, "lost": lost,
@@ -112,7 +157,44 @@ def parse_reader(text: str, narration: Narration) -> dict:
            "words": list(word_findings(data.get("words"), narration))}
     if unexplained_at:
         out["unexplained_at"] = unexplained_at
+    if "sentence_issues" in data or sentence_issues:
+        out["sentence_issues"] = sentence_issues
     return out
+
+
+def is_targeted_rewrite(answer: dict, narration: Narration, outline: Outline, cid: str) -> bool:
+    """True when viewer feedback for `cid` requests only targeted sentence/word/unexplained edits,
+    not a whole-chapter rewrite (`adds == 'nothing'`, `lost`, or unprepared answer)."""
+    from .prompting import answer_id
+
+    oc = outline.chapter(cid)
+    if oc is None:
+        return True
+    if oc.role == "chapter" and _text((answer.get("chapters") or {}).get(cid)).lower() == "nothing":
+        return False
+    if oc.role not in ("cold_open", "outro"):
+        lost = set(answer.get("lost") or [])
+        for number, (chapter, _) in numbered_beats(narration):
+            if chapter.id == cid and number in lost:
+                return False
+    if cid == answer_id(outline) and answer.get("follows") is False and _text(answer.get("missing")):
+        return False
+    return True
+
+
+def _format_sentence_issue(row: dict) -> str:
+    sentence = row["sentence"]
+    kind = row["kind"]
+    action = row["action"]
+    reason = row["reason"]
+    if action == "delete":
+        return (f'Remove the sentence "{sentence}" ({kind}: {reason}) '
+                "without replacing its words elsewhere if it carries no independent fact.")
+    if action == "merge":
+        return (f'Merge the sentence "{sentence}" ({kind}: {reason}) '
+                "cleanly with its neighbouring sentence so the point is said once without losing any fact or uncertainty.")
+    return (f'Rewrite the sentence "{sentence}" ({kind}: {reason}) '
+            "in natural spoken English while preserving its factual meaning and certainty.")
 
 
 def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[str, str]:
@@ -137,6 +219,25 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
     for word, locations in word_findings(answer.get("words"), narration).items():
         for chapter in locations:
             words_by_chapter.setdefault(chapter, []).append(word)
+    sentence_issues_by_chapter: dict[str, list[dict]] = {}
+    for row in _items(answer.get("sentence_issues")):
+        if not isinstance(row, dict):
+            continue
+        para = row.get("paragraph")
+        kind = _text(row.get("kind")).lower()
+        action = _text(row.get("action")).lower()
+        reason = _text(row.get("reason"))
+        if type(para) is int and para in beats_by_num and kind in SENTENCE_ISSUE_KINDS and action in SENTENCE_ISSUE_ACTIONS and reason:
+            ch, beat = beats_by_num[para]
+            matched = _match_beat_sentence(beat.text, _text(row.get("sentence")))
+            if matched:
+                sentence_issues_by_chapter.setdefault(ch.id, []).append({
+                    "paragraph": para,
+                    "sentence": matched,
+                    "kind": kind,
+                    "action": action,
+                    "reason": reason,
+                })
     ans_cid = answer_id(outline)
     missing_answer = _text(answer.get("missing")) if answer.get("follows") is False else ""
     notes = {}
@@ -146,6 +247,19 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
         has_lost = chapter.role not in ("cold_open", "outro") and chapter.id in first_lost
         if chapter.role == "chapter" and (answer.get("chapters") or {}).get(chapter.id, "").lower() == "nothing":
             finding.append("Of this chapter they said that it told them nothing the answer needs.")
+        if chapter.id in sentence_issues_by_chapter:
+            items = " ".join(_format_sentence_issue(row) for row in sentence_issues_by_chapter[chapter.id])
+            note = (
+                f"A first-time viewer flagged these specific sentences: {items} "
+                "Edit only these flagged sentences and the minimum neighbouring wording needed for grammar or continuity. "
+                "Leave all unaffected beats untouched; keep every required fact, the budget and the voice rules. "
+                "Do not replace deleted words elsewhere."
+            )
+            if chapter.role == "cold_open":
+                note += f" Keep the painting and painter names within the first {COLD_OPEN_EARLY_WINDOW_WORDS} words, the core question, and the closing invitation."
+            elif chapter.role == "outro":
+                note += " Keep its one ask."
+            parts.append(note)
         if has_lost:
             finding.append(f'At the paragraph that begins "{first_lost[chapter.id]}" they could not tell why they were being told this.')
         if finding:
@@ -185,6 +299,19 @@ def rewrite_notes(answer: dict, narration: Narration, outline: Outline) -> dict[
                 f"{words}. Say the same things with everyday words in their place. When a thing has no everyday name, keep its name and explain it "
                 "in a brief phrase or short follow-up sentence without bloating a long sentence. Change only the sentences that hold these words; "
                 "keep every fact (never drop a fact that identifies who a figure is or explains a cause), the order of the sentences, the budget and the voice rules."
+            )
+            if chapter.role == "cold_open":
+                note += f" Keep the painting and painter names within the first {COLD_OPEN_EARLY_WINDOW_WORDS} words, the core question, and the closing invitation."
+            elif chapter.role == "outro":
+                note += " Keep its one ask."
+            parts.append(note)
+        if chapter.id in sentence_issues_by_chapter:
+            items = " ".join(_format_sentence_issue(row) for row in sentence_issues_by_chapter[chapter.id])
+            note = (
+                f"A first-time viewer flagged these specific sentences: {items} "
+                "Edit only these flagged sentences and the minimum neighbouring wording needed for grammar or continuity. "
+                "Leave all unaffected beats untouched; keep every required fact, the budget and the voice rules. "
+                "Do not replace deleted words elsewhere."
             )
             if chapter.role == "cold_open":
                 note += f" Keep the painting and painter names within the first {COLD_OPEN_EARLY_WINDOW_WORDS} words, the core question, and the closing invitation."
@@ -235,10 +362,39 @@ def review_issues(narration: Narration) -> list[dict]:
         missing = _text(answer.get("missing"))
         out.append(issue("warning", "reader_answer_unprepared", f"The answer did not follow for a first-time viewer. What was missing: {missing}",
                          args={"missing": missing}))
+    beats_by_num = {number: (chapter, beat) for number, (chapter, beat) in numbered_beats(narration)}
     unexplained = [s for v in _items(answer.get("unexplained")) if (s := _text(v))]
     if unexplained:
+        unexplained_args: dict = {"unexplained": unexplained}
+        locations = []
+        for row in _items(answer.get("unexplained_at")):
+            if isinstance(row, dict) and type(row.get("paragraph")) is int and row["paragraph"] in beats_by_num and (what := _text(row.get("what"))):
+                ch, beat = beats_by_num[row["paragraph"]]
+                locations.append({"paragraph": row["paragraph"], "chapter": ch.id, "beat": beat.id, "what": what})
+        if locations:
+            unexplained_args["locations"] = locations
         out.append(issue("info", "reader_unexplained", f"The first-time viewer wanted to know more about: {', '.join(unexplained)}.",
-                         args={"unexplained": unexplained}))
+                         args=unexplained_args))
+    for row in _items(answer.get("sentence_issues")):
+        if not isinstance(row, dict):
+            continue
+        para = row.get("paragraph")
+        sentence = _text(row.get("sentence"))
+        kind = _text(row.get("kind")).lower()
+        action = _text(row.get("action")).lower()
+        reason = _text(row.get("reason"))
+        if type(para) is int and para in beats_by_num and sentence and kind in SENTENCE_ISSUE_KINDS:
+            chapter, beat = beats_by_num[para]
+            if kind == "logic":
+                code, level = "reader_sentence_logic", "warning"
+            elif kind == "redundant_conclusion":
+                code, level = "reader_sentence_issue", "warning"
+            else:
+                code, level = "reader_sentence_issue", "info"
+            out.append(issue(level, code,
+                             f'Paragraph {para} ({kind}): {reason} Sentence: "{sentence}"',
+                             chapter=chapter.id, beat=beat.id, sentence=sentence, kind=kind, action=action,
+                             args={"paragraph": para, "kind": kind, "action": action, "reason": reason}))
     for word, locations in word_findings(answer.get("words"), narration).items():
         chapter = next(iter(locations))
         out.append(issue("warning", "hard_words", f"The first-time viewer did not understand {word!r}.",

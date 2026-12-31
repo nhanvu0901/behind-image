@@ -55,6 +55,7 @@ def test_raking_light_not_counted_in_people_named():
 @pytest.mark.parametrize(("text", "facts", "code"), [
     ("Which face do you watch first? Tell me below, and subscribe for more paintings.", [], "outro_two_asks"),
     ("Thanks for watching this close look at a quiet room. Subscribe for another painting.", [], "outro_banned"),
+    ("Hit subscribe if you want to look closely at another painting with us.", [], "outro_banned"),
     ("This was painted in 1642. Which face would you look at first? Tell me below.", [], "outro_tells_fact"),
     ("Which face would you look at first in this quiet room? Tell me below.", ["f01"], "outro_tells_fact"),
     ("The answer comes later in f01. Which face would you look at first? Tell me below.", [], "outro_tells_fact"),
@@ -194,6 +195,19 @@ def test_repeated_bridge_matches_exact_normalized_sentence_only():
     assert repeated_bridge("Let’s find out.", earlier) == "older"
     assert repeated_bridge("Tell me below what you saw first.", earlier) is None
     assert repeated_bridge("Walk on to the empty hill.", earlier) is None
+
+
+def test_repeated_outro_ignores_benign_single_content_word_cta_overlap():
+    from bti.script.earlier_lines import EarlierLines, repeated_outro
+
+    earlier = [
+        EarlierLines("older", outro="If you enjoyed looking at this workshop, subscribe for more stories."),
+    ]
+    # Single-content-word 3-word CTA overlap ("subscribe for more") does not falsely trigger.
+    assert repeated_outro("You can subscribe for more quiet afternoons in front of old paintings.", earlier) is None
+    # Exact match or distinctive 2-content-word run still triggers.
+    assert repeated_outro("If you enjoyed looking at this workshop, subscribe for more stories.", earlier) == "older"
+    assert repeated_outro("Come back if you enjoyed looking at another panel.", earlier) == "older"
 
 
 @pytest.mark.parametrize("phrase", [

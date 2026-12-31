@@ -283,8 +283,15 @@ def repetition_repairs(narr: Narration, brief: dict | None, outline: Outline | N
                            f" {' '.join(textfold.words_no_possessive(s))} "), earlier)
             facts = problem["facts"]
             cited = f" cite {', '.join(facts)} and" if facts else ""
-            message = (f'Beats {first} and {later}{cited} repeat "{phrase}". '
-                       f'Earlier wording: "{quoted}" Rewrite the wording of {later} in new words.')
+            message = (
+                f'Beats {first} and {later}{cited} repeat "{phrase}". '
+                f'Earlier wording: "{quoted}" '
+                f'First decide whether the repeated information in {later} is necessary: '
+                f'if the second sentence adds no new fact or consequence, remove it; '
+                f'if it adds information, keep only the new part in new words while preserving exact names, '
+                f'quantities, established object names, and necessary technical terms rather than replacing '
+                f'precise wording with vague synonyms just to clear a word overlap.'
+            )
         targets = chapters[2:] if problem["code"] == "fact_said_too_often" else chapters[-1:]
         for cid in dict.fromkeys(targets):
             plan.setdefault(cid, []).append(message)
@@ -534,7 +541,7 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         cid = problem["chapter"]
         repairs[cid] = repairs.get(cid, "") + " " + problem["message"]
     def repair_chapter(cid: str, retry_message: str, *, viewer: bool = False, context: bool = False,
-                       slack: int | None = None) -> str | None:
+                       slack: int | None = None, targeted: bool = False) -> str | None:
         nonlocal narr
         if job.cancel.is_set():
             raise JobError("cancelled", "cancelled")
@@ -557,7 +564,22 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         optional = viewer or context
         job.set_chapter(cid, state="retrying", message="viết lại " + reason,
                         attempts=row["attempts"] + int(optional))
-        if not viewer:
+        if viewer:
+            if targeted:
+                retry_message += (
+                    "\n\nUse the supplied chapter as the original text. "
+                    "Change only the sentences identified by the review and the minimum neighbouring wording needed for grammar or continuity. "
+                    "Preserve every unaffected beat, its order, factual meaning, certainty, citations, and visual suggestions. "
+                    "Do not regenerate the chapter from its outline. Do not replace deleted words elsewhere."
+                )
+            else:
+                retry_message += (
+                    "\n\nUse the supplied chapter as the original text. "
+                    "Preserve any beats, factual meaning, certainty, citations, and visual suggestions that still work, "
+                    "and do not replace deleted words elsewhere."
+                )
+            retry_message += "\n\nHere is the exact chapter to revise:\n\n" + render_chapter(old)
+        else:
             retry_message += "\n\nHere is the chapter to revise:\n\n" + render_chapter(old)
         try:
             prompt = build_prompt("script", pdir, notes=notes, chapters=[cid], narration=narr, outline=outline,
@@ -578,6 +600,16 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         if problem:
             job.set_chapter(cid, state="done", message="giữ bản trước: bản viết lại không hợp lệ")
             return None
+        if viewer and targeted:
+            known_facts = {f.id for f in outline.facts}
+            new_facts = {fid for b in ch.beats for fid in b.facts}
+            if new_facts - known_facts:
+                job.set_chapter(cid, state="done", message=(prior_message + "; " if prior_message else "") + "giữ bản trước: bản viết lại thêm dữ kiện không có trong dàn ý")
+                return None
+            required_facts = {fid for b in old.beats for fid in b.facts} & set(oc.facts)
+            if required_facts - new_facts:
+                job.set_chapter(cid, state="done", message=(prior_message + "; " if prior_message else "") + "giữ bản trước: bản viết lại làm mất dữ kiện của chương")
+                return None
         from .limits import CONTEXT_EXPLAIN_SLACK_WORDS, VIEWER_REWRITE_SLACK_WORDS
         if slack is None:
             slack_words = CONTEXT_EXPLAIN_SLACK_WORDS if context else (VIEWER_REWRITE_SLACK_WORDS if viewer else 0)
@@ -681,8 +713,9 @@ def run_narration(job: Job, pdir: Path, spec: dict, chapters: list[str] | None =
         for cid, message in targets.items():
             if job.stopped or narr.rev() != reviewed_rev:
                 break
+            targeted = reader.is_targeted_rewrite(review["answer"], narr, outline, cid)
             try:
-                rev = repair_chapter(cid, message, viewer=True)
+                rev = repair_chapter(cid, message, viewer=True, targeted=targeted)
             except (DocumentCorrupt, OSError, JobError) as e:
                 if job.stopped:
                     raise

@@ -158,7 +158,8 @@ def test_nine_short_beats_warn_once_without_too_many_things():
     issues = voice_issues(n)
     assert not any(i['code'] == 'too_many_things' for i in issues)
     thin = [i for i in issues if i['code'] == 'beats_too_thin']
-    assert len(thin) == 1 and thin[0]['chapter'] == 'c01' and thin[0]['level'] == 'warning'
+    assert len(thin) == 1 and thin[0]['chapter'] == 'c01' and thin[0]['level'] == 'info'
+    assert not any(i['code'] == 'beats_too_thin' and i['level'] == 'warning' for i in issues)
     from bti.auto_run.checks import TOLERATED
     assert 'beats_too_thin' in TOLERATED['narration']
 

@@ -142,15 +142,19 @@ def build_rewrite_note(check: dict, narration: Narration, outline: Outline) -> t
     painting_link = _text(check.get("painting_link"))
 
     parts = [
-        f'Insert ONE short dedicated new beat (about 45–65 words, 2–3 crisp spoken sentences, each at most 25 words) {where} '
-        f'to clarify "{concept}" for a modern general viewer (upper-intermediate English, B2 / IELTS 6.5).',
-        f'For THIS ONE new beat only, you are explicitly allowed to define this general historical concept in everyday plain English '
+        f'Add a brief clarification {where} to explain "{concept}" for a modern general viewer '
+        f'(upper-intermediate English, B2 / IELTS 6.5). '
+        'Add only the explanation a first-time listener needs: usually one sentence is enough; '
+        'use a second only if the practical relationship would otherwise stay unclear. '
+        'There is no minimum word count (keep every sentence at most 25 words).',
+        f'For this clarification only, you are explicitly allowed to define this general historical concept in everyday plain English '
         f'using this explanation: {explain} '
         'Do NOT add extra dates or extra proper names, and do NOT use attribution phrases like "historians say" or "scholars note".',
     ]
     if painting_link:
         parts.append(
-            f'Tie it to this painting using only this grounded link: {painting_link} '
+            f'This grounded connection to the painting is available if needed: {painting_link} '
+            'Do not repeat a connection already clear from nearby sentences. '
             'Add NO invented painting-specific claims, and do NOT reveal or spoil the ending answer or mid-video turn.'
         )
     else:
@@ -158,8 +162,9 @@ def build_rewrite_note(check: dict, narration: Narration, outline: Outline) -> t
             'Do NOT invent any painting-specific claims, and do NOT reveal or spoil the ending answer or mid-video turn.'
         )
     parts.append(
-        'Put this clarification in its OWN separate new beat with a concrete visual `>> show:` suggestion and `>> facts: none` '
-        '(so it never pushes a grounded-fact beat over 30 words or triggers repetition checks). '
+        'Prefer fitting the clarification naturally into an existing beat when it fits; '
+        'create a separate beat with a concrete visual `>> show:` suggestion and `>> facts: none` only when it needs a different visual focus. '
+        'Preserve citation grounding so general background is never falsely cited as a book fact. '
         'Preserve every existing beat, its sentence order, its fact citations, and all voice and format rules in this chapter.'
     )
     return chapter.id, " ".join(parts)

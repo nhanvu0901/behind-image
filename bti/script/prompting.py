@@ -323,7 +323,9 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
                     if quoted:
                         vals["TASK"] += (f"\n- {c.id}: The cold open cites {', '.join(shared)}: {quoted} "
                                          "Tell the cited facts in full here in new words. Share no run of four words "
-                                         "with these sentences except names, numbers and dates.")
+                                         "with these sentences except names, numbers and dates; keep exact names, "
+                                         "quantities, and established object phrases rather than swapping them for "
+                                         "vague synonyms just to avoid a four-word overlap.")
         if ending_card:                     # worker endcard: the answer and the closing chapters only (prompts/rules_voice.md, THE ENDING CARD)
             from . import endcard
             ans, clo = endcard.answer_and_closing(outline)

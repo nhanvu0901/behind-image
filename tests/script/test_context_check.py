@@ -150,13 +150,21 @@ def test_build_rewrite_note_anchor_and_fallback():
     cid, note = context_check.build_rewrite_note(check, n, o)
     assert cid == "c02"
     assert 'right after the paragraph that begins "The men belong to a Dutch civic guard"' in note
-    assert "about 45–65 words" in note
+    assert "45–65" not in note
+    assert "45-65" not in note
+    assert "no minimum word count" in note.lower()
     assert ">> facts: none" in note
     assert ">> show:" in note
     assert "explicitly allowed" in note
     assert check["explain"] in note
     assert check["painting_link"] in note
+    assert "Do not repeat a connection already clear from nearby sentences." in note
     assert "do NOT reveal or spoil the ending answer or mid-video turn" in note
+
+    # Empty painting_link adds no forced tie-back instruction
+    _, note_no_link = context_check.build_rewrite_note({**check, "painting_link": ""}, n, o)
+    assert "Tie it to this painting" not in note_no_link
+    assert "grounded connection to the painting" not in note_no_link
 
     # Without after_paragraph, falls back to first introduction of concept
     cid2, note2 = context_check.build_rewrite_note({**check, "after_paragraph": None}, n, o)
@@ -195,7 +203,7 @@ def test_run_narration_context_check_runs_before_reader_and_uses_context_spec(ap
     saved = store.read_object(store.script_dir(pdir) / store.NARRATION_CONTEXT_FILE, "script")
     assert saved["answer"]["needed"] is False
     # Zero context-rewrite calls happened
-    assert not [c for c in mock.CALLS if c["retry"] and "Insert ONE short dedicated new beat" in c["user"]]
+    assert not [c for c in mock.CALLS if c["retry"] and "Add a brief clarification" in c["user"]]
 
 
 def test_run_narration_context_check_inserts_one_beat_with_slack_before_reader(approved, monkeypatch):
@@ -211,7 +219,7 @@ def test_run_narration_context_check_inserts_one_beat_with_slack_before_reader(a
 
     def respond_script(user, retry, cut=False):
         text = original_mock_script(user, retry, cut)
-        if "Chapters to write now: c02" in user and retry and "Insert ONE short dedicated new beat" in user:
+        if "Chapters to write now: c02" in user and retry and "Add a brief clarification" in user:
             events.append("context_rewrite")
             # Insert a 31-word dedicated clarification beat with >> facts: none so it exceeds tight budgets only within +80 slack
             marker = "\nWORD COUNT: n/a"
@@ -283,7 +291,7 @@ def test_run_narration_context_check_post_repair_cleans_attribution_before_reade
     def respond_script(user, retry, cut=False):
         text = original_mock_script(user, retry, cut)
         marker = "\nWORD COUNT: n/a"
-        if "Chapters to write now: c02" in user and retry and "Insert ONE short dedicated new beat" in user:
+        if "Chapters to write now: c02" in user and retry and "Add a brief clarification" in user:
             events.append("context_rewrite")
             extra = (
                 "\nHistorians argue that a guild chapel served as a shared hall for local tradespeople.\n"
