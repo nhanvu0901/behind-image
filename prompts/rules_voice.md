@@ -72,5 +72,8 @@ End on the reserved view as "I" or as a plain statement at its exact distance, a
 <!-- /shape -->
 
 <!-- shape:outro -->
-THE OUTRO comes after the close, outside the ending budget. One crisp ask, one sentence (two at most), {{OUTRO_MIN_WORDS}} to {{OUTRO_MAX_WORDS}} words. Follow PURPOSE exactly. For comment ask a direct question about what viewers see. For subscribe invite them warmly to the next painting. Make it fresh for this work. No facts, outside knowledge, quotes, author names, recap, thanks, button or bell talk, likes, rewards, second ask or recycled outro.
+THE OUTRO comes after the close, outside the ending budget. One crisp ask, one sentence (two at most), {{OUTRO_MIN_WORDS}} to {{OUTRO_MAX_WORDS}} words. Keep the narrator's calm documentary voice. Follow PURPOSE exactly.
+For subscribe, invite viewers warmly and briefly to the next painting. For comment, ask plainly about the choice the story leaves open. The question itself is the invitation. No “tell us below.”
+Never ask viewers to play a part (“Would you buy, visit or trust…?”), quiz them on which object, detail or clue caught their eye or surprised them most, or bring back a prop just to make a question.
+Use fresh wording. No facts, outside knowledge, quotes, author names, recap, thanks, button or bell talk, likes, “smash”, rewards, second ask or recycled outro.
 <!-- /shape -->
