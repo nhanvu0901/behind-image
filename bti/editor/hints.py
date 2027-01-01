@@ -408,6 +408,20 @@ HINTS: dict[str, dict] = {
     "music_invalid": _t("after_fix", "Correct the music issues listed in the response, then start the export again."),
     "recording_over_half": _t("after_fix", "Shorten the passage or use other recordings so no recording covers more than half the video."),
     "recording_not_calm": _t("after_fix", "Choose a recording from the available calm catalogue."),
+    # --- short pipeline (bti/shorts/, section 10.2)
+    "short_not_published": _t("after_fix", "Export and publish the main video to output/ before creating a Short."),
+    "short_output_owner": _t("no", "Check which project owns the artwork output folder before publishing a Short."),
+    "short_plan_invalid": _t("after_fix", "Fix the bti.short/1 plan schema or fields and retry."),
+    "short_unknown_fact": _t("after_fix", "Cite only fact IDs that exist in outline.facts."),
+    "short_unsupported_claim": _t("after_fix", "Remove claims that are not supported by the cited facts or narration."),
+    "short_region_missing": _t("after_fix", "Use an existing region name or a valid normalized [x0, y0, x1, y1] box."),
+    "short_media_missing": _t("after_fix", "Use an existing registered video asset inside the project."),
+    "short_duration_invalid": _t("after_fix", "Adjust the spoken word count so the voice duration stays within 35 to 55 seconds."),
+    "short_alignment_failed": _t("after_fix", "Check Whisper aligner availability and audio clarity, then retry the Short."),
+    "short_render_failed": _t("later", "Retry rendering the vertical Short video."),
+    "short_audio_failed": _t("later", "Check the Short audio mix and ffmpeg logs, then retry."),
+    "short_qc_failed": _t("after_fix", "Inspect the Short QC findings and fix the failing stream, duration, or loudness."),
+    "short_publish_failed": _t("later", "Retry publishing the Short to the output folder."),
 }
 
 

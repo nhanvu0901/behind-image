@@ -28,6 +28,8 @@ The finished video as one MP4, with a check sheet, a description that lists the 
 | `export.accept_leftovers` | export | Xuất dù còn các điểm này | yes |  |  |
 | `export.start` | export | Xuất video |  | machine_time: about 25 minutes | yes |
 | `export.cancel` | export | Dừng |  |  |  |
+| `short.generate` | export | Tạo Short |  | machine_time: one vertical Short (Chatterbox TTS + render) | yes |
+| `short.cancel` | export | Dừng tạo Short |  |  |  |
 | `title.choose` | export | Chọn tựa YouTube |  |  |  |
 | `thumbnail.prompt` | export | Viết prompt ảnh bìa |  | model: about one minute | yes |
 | `thumbnail.cancel` | export | Dừng viết prompt ảnh bìa |  |  |  |

@@ -313,3 +313,173 @@ def review_still(pid: str, name: str, request: Request):
 @router.api_route("/projects/{pid}/export/files/{name}", methods=["GET", "HEAD"])
 def get_export_file(pid: str, name: str, request: Request, download: int = 0):
     return export_file(project_dir(request, pid), name, request.headers.get("range"), head=request.method == "HEAD", download=bool(download))
+
+
+# ------------------------------------------------------------------------------------------------ short (9:16)
+def _short_http_error(exc) -> ApiError:
+    code = getattr(exc, "code", "short_render_failed")
+    status_map = {
+        "spend_needs_human": 403,
+        "confirm_required": 422,
+        "short_not_published": 409,
+        "short_output_owner": 409,
+        "busy": 409,
+        "short_plan_invalid": 422,
+        "short_unknown_fact": 422,
+        "short_unsupported_claim": 422,
+        "short_region_missing": 422,
+        "short_media_missing": 422,
+        "short_duration_invalid": 422,
+    }
+    status = status_map.get(code, 409)
+    extra = {}
+    if getattr(exc, "fields", None):
+        extra["fields"] = [{"path": f, "problem": exc.detail} for f in exc.fields]
+    if getattr(exc, "retry", None):
+        extra["retry"] = exc.retry
+    if getattr(exc, "fix", None):
+        extra["fix"] = exc.fix
+    return ApiError(status, exc.detail, code=code, **extra)
+
+
+@router.get("/projects/{pid}/export/short")
+def get_short(pid: str, request: Request):
+    from bti.shorts import job as short_job
+    d = project_dir(request, pid)
+    mgr = getattr(request.app.state, "longjob_manager", None) or run.get_manager()
+    out_root = getattr(request.app.state, "output_root", None)
+    st = short_job.public_status(d, output_root=out_root, manager=mgr)
+    if st is None:
+        return {
+            "schema": short_job.STATUS_SCHEMA,
+            "state": "none",
+            "current": False,
+            "published": False,
+            "provider": "chatterbox",
+            "source_provider": None,
+            "job_id": None,
+            "progress": 0.0,
+            "error": None,
+            "warnings": [],
+            "video": None,
+            "text": None,
+            "video_url": None,
+            "text_url": None,
+        }
+    return st
+
+
+@router.post("/projects/{pid}/export/short/generate")
+def start_short_generate(pid: str, request: Request, body: dict = Body(default={})):
+    from bti import auto as auto_mod
+    from bti.shorts import ShortError, job as short_job
+    from .auto_api import actor_of
+    d = project_dir(request, pid)
+    if not isinstance(body, dict):
+        raise ApiError(422, "body must be an object", code="invalid_field", field="body")
+    if body.get("provider") == "azure_omni_vc":
+        raise ApiError(
+            403,
+            "Paid Azure Short voice requires the owner on the Export page.",
+            code="spend_needs_human",
+            kind="paid",
+        )
+    actor = actor_of(body)
+    force = bool(body.get("force", False))
+    plan = body.get("plan")
+    if plan is not None and not isinstance(plan, dict):
+        raise ApiError(422, "plan must be a JSON object", code="short_plan_invalid", field="plan")
+
+    if actor != "human":
+        auto_doc, _prob = auto_mod.read_project(d)
+        if not auto_mod.spend_allowed(auto_doc, "machine_time"):
+            raise ApiError(403, "Owner has not permitted machine_time spending for this project.", code="spend_needs_human", kind="machine_time", actor=actor)
+        if plan is None and not short_job._has_valid_saved_plan(d) and not auto_mod.spend_allowed(auto_doc, "model"):
+            raise ApiError(403, "Owner has not permitted model spending for this project.", code="spend_needs_human", kind="model", actor=actor)
+
+    mgr = getattr(request.app.state, "longjob_manager", None) or run.get_manager()
+    out_root = getattr(request.app.state, "output_root", None)
+    try:
+        return short_job.start_short(d, mgr, actor=actor, force=force, plan=plan, paid=False, output_root=out_root)
+    except ShortError as exc:
+        raise _short_http_error(exc)
+
+
+@router.post("/projects/{pid}/export/short/generate-final")
+def start_short_generate_final(pid: str, request: Request, body: dict = Body(default={})):
+    from bti.shorts import ShortError, job as short_job
+    from .auto_api import paid_actor
+    d = project_dir(request, pid)
+    if not isinstance(body, dict):
+        raise ApiError(422, "body must be an object", code="invalid_field", field="body")
+    actor = paid_actor(body)
+    if body.get("confirm_paid") is not True:
+        raise ApiError(422, "confirm_paid: true is required for paid Azure Short voice.", code="confirm_required", field="confirm_paid")
+    plan = body.get("plan")
+    if plan is not None and not isinstance(plan, dict):
+        raise ApiError(422, "plan must be a JSON object", code="short_plan_invalid", field="plan")
+    mgr = getattr(request.app.state, "longjob_manager", None) or run.get_manager()
+    out_root = getattr(request.app.state, "output_root", None)
+    try:
+        return short_job.start_short(
+            d,
+            mgr,
+            actor=actor,
+            force=bool(body.get("force", True)),
+            plan=plan,
+            paid=True,
+            confirm_paid=True,
+            output_root=out_root,
+        )
+    except ShortError as exc:
+        raise _short_http_error(exc)
+
+
+@router.api_route("/projects/{pid}/export/short/video", methods=["GET", "HEAD"])
+def get_short_video(pid: str, request: Request, download: int = 0):
+    d = project_dir(request, pid)
+    sdir = d / "short"
+    p = sdir / "short.mp4"
+    try:
+        if p.is_symlink() or not p.is_file() or p.resolve().parent != sdir.resolve():
+            raise ApiError(404, "not found", code="export_file_not_found")
+        size = p.stat().st_size
+    except OSError:
+        raise ApiError(404, "not found", code="export_file_not_found")
+    base = {
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": '%s; filename="short.mp4"' % ("attachment" if download else "inline"),
+        "Cache-Control": "no-cache",
+    }
+    try:
+        rng = parse_range(request.headers.get("range"), size)
+    except RangeNotSatisfiable:
+        return Response(status_code=416, headers={**base, "Content-Range": "bytes */%d" % size})
+    first, last = rng if rng else (0, size - 1)
+    length = max(0, last - first + 1)
+    headers = {**base, "Content-Length": str(length)}
+    status = 200
+    if rng:
+        status = 206
+        headers["Content-Range"] = "bytes %d-%d/%d" % (first, last, size)
+    if request.method == "HEAD" or length == 0:
+        return Response(status_code=status, headers=headers, media_type="video/mp4")
+    return StreamingResponse(_iter_file(p, first, last), status_code=status, headers=headers, media_type="video/mp4")
+
+
+@router.get("/projects/{pid}/export/short/text")
+def get_short_text(pid: str, request: Request, download: int = 0):
+    d = project_dir(request, pid)
+    sdir = d / "short"
+    p = sdir / "short.txt"
+    try:
+        if p.is_symlink() or not p.is_file() or p.resolve().parent != sdir.resolve():
+            raise ApiError(404, "not found", code="export_file_not_found")
+        data = p.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise ApiError(404, "not found", code="export_file_not_found")
+    headers = {
+        "Content-Disposition": '%s; filename="short.txt"' % ("attachment" if download else "inline"),
+        "Cache-Control": "no-cache",
+    }
+    return Response(content=data, media_type="text/plain; charset=utf-8", headers=headers)

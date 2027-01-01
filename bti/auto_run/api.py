@@ -69,13 +69,18 @@ def make_router(*, pdir: Callable[[str], Path]) -> APIRouter:
         if doc.get("enabled") is not True:
             raise _api_error(409, "Automatic running is off for this project: the owner turns it on (\"Cho agent tự chạy dự án này\").", code="auto_not_enabled", auto=A.public(doc))
         mgr = manager_of(request)
-        busy = [j for j in state_api.running_jobs(pid, d, getattr(request.app.state, "script_jobs", None), None, mgr) if j.get("kind") != "preview"]
+        busy = [j for j in state_api.running_jobs(pid, d, getattr(request.app.state, "script_jobs", None), None, mgr) if j.get("kind") not in ("preview", "short")]
         if busy:
             j = next((x for x in busy if x.get("kind") == "auto"), busy[0])
             if j.get("kind") == "auto":
                 raise _api_error(409, "An automatic run of this project is already going.", code="auto_running", job_id=j.get("id"), run=(runlog.list_runs(d, mgr, 1) or [{}])[0].get("id"))
             code = "script_job_running" if j.get("kind") in state_api.SCRIPT_JOB_KINDS else "longjob_running"
             raise _api_error(409, "Another job of this project is running (%s): an automatic run never starts a second one." % j.get("kind"), code=code, job_id=j.get("id"), kind=j.get("kind"))
+        try:
+            from bti.shorts.job import cancel_stale_short
+            cancel_stale_short(pid, mgr)
+        except Exception:   # noqa: BLE001 - never blocks starting a main run
+            pass
         make = getattr(request.app.state, "auto_transport", None)
         transport = make() if callable(make) else HttpTransport(local_url(request))
         options = dict(getattr(request.app.state, "auto_options", None) or {})

@@ -261,7 +261,7 @@ class Run:
             if self.children:
                 return None, None  # Finish the work in hand when the owner switches automatic running off.
             return reasons.make("auto_turned_off", pid=self.pid, step=st.get("current")), None
-        busy = [j for j in st.get("jobs") or [] if isinstance(j, dict) and j.get("kind") not in ("auto", "preview") and j.get("state") in ACTIVE and j.get("id") not in self.children]
+        busy = [j for j in st.get("jobs") or [] if isinstance(j, dict) and j.get("kind") not in ("auto", "preview", "short") and j.get("state") in ACTIVE and j.get("id") not in self.children]
         if busy:
             kinds = sorted({str(j.get("kind")) for j in busy})
             return reasons.make("busy_elsewhere", pid=self.pid, step=st.get("current"),

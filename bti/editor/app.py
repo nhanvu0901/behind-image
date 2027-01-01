@@ -90,8 +90,17 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
             longjob_manager.startup()       # release a heavy lock of ours whose process died with the last run
         except Exception:                   # noqa: BLE001 - the lock folder may not exist on this machine
             logging.getLogger("bti.editor").warning("heavy-slot start-up check failed", exc_info=True)
-        yield
-        jobs.shutdown()
+        sd = getattr(app.state, "short_dispatcher", None)
+        if sd is not None:
+            output_hooks.register_short_wake(sd.wake)
+            sd.start()
+        try:
+            yield
+        finally:
+            if sd is not None:
+                output_hooks.register_short_wake(None)
+                sd.stop()
+            jobs.shutdown()
 
     app = FastAPI(title="BTI editor", docs_url="/docs", redoc_url=None, lifespan=lifespan)
     app.add_middleware(DepthLimitMiddleware)       # a JSON body nested deeper than 40 levels is 422 before any route sees it
@@ -103,7 +112,10 @@ def create_app(projects_root: str | Path | None = None, style_root: str | Path |
     from bti.output import hooks as output_hooks, paths as output_paths
     app.state.output_root = output_paths.output_root_for(root, output_root, projects_root_given=projects_root is not None)
     output_hooks.register(root, app.state.output_root)
+    app.state.short_dispatcher = None
     if app.state.output_root is not None:
+        from bti.shorts.job import ShortDispatcher
+        app.state.short_dispatcher = ShortDispatcher(root, app.state.output_root, longjob_manager, script_jobs=script_jobs)
         app.add_middleware(output_hooks.OutputSyncMiddleware, projects_root=root, output_root=app.state.output_root)
 
     def reply(request: Request, body: dict, status: int, headers: dict | None = None) -> JSONResponse:

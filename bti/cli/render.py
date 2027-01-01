@@ -212,6 +212,28 @@ def auto_line(st: dict) -> list[str]:
     return ["automatic running: on (an agent may approve: %s; may confirm: %s; paid never)" % (", ".join(gates) or "no gate", ", ".join(spend) or "no spend")]
 
 
+def short_lines(st: dict) -> list[str]:
+    sh = st.get("short")
+    if not isinstance(sh, dict):
+        return []
+    state = sh.get("state") or "none"
+    extra = ""
+    if state in ("queued", "waiting", "running"):
+        extra = " (%s)" % pct(sh.get("progress"))
+    elif state == "done" and sh.get("duration"):
+        extra = " (%.1fs)" % float(sh["duration"])
+    lines = ["short: %s%s" % (state, extra)]
+    if sh.get("provider"):
+        lines.append("  voice: %s" % sh["provider"])
+    if sh.get("source_provider"):
+        lines.append("  source voice: %s" % sh["source_provider"])
+    if sh.get("job_id") and state in ("queued", "waiting", "running"):
+        lines.append("  job: %s" % sh["job_id"])
+    if state == "error" and isinstance(sh.get("error"), dict):
+        lines.append("  short error (%s): %s" % (sh["error"].get("code") or "error", sh["error"].get("detail") or ""))
+    return lines
+
+
 def status_text(st: dict) -> list[str]:
     cur = next((s for s in st.get("steps") or [] if s.get("step") == st.get("current")), None)
     out = ["project: %s   stage: %s   current step: %s" % (st["project"], st.get("stage"), ("%s (%s)" % (cur["step"], cur.get("label"))) if cur else "none")]
@@ -259,6 +281,7 @@ def status_text(st: dict) -> list[str]:
         out.append("warnings:")
         for w in warns:
             out.append("  %s: %s" % (w.get("code"), w.get("sentence") or w.get("detail")))
+    out.extend(short_lines(st))
     acts = st.get("next_actions") or []
     here = {x["step"] for x in st.get("steps") or [] if x.get("state") == "current"}
     main = [a for a in acts if a.get("step") in here or a.get("advances") or a.get("gate")]       # the work of the open steps, and every gate

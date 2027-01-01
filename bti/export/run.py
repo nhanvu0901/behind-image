@@ -277,6 +277,11 @@ def start(project_dir: Path, *, manager=None, tools: render.Tools | None = None,
     pdir = cache_dir(project_dir) / "parts"
     reused = sum(1 for s, k in zip(specs, keys) if _part_ready(pdir / plan.part_filename(s, k)))
     mgr = manager or get_manager()
+    try:
+        from bti.shorts.job import cancel_stale_short
+        cancel_stale_short(pid, mgr)
+    except Exception:   # noqa: BLE001 - cancelling a stale Short never blocks export
+        pass
     job_parts = build_parts(project_dir, inp, specs, end, tools, settings, part_cls, keys=keys, fallback_reason=fallback_reason)
     try:
         return mgr.start(kind=KIND, pid=pid, project_dir=project_dir, parts=job_parts,
@@ -466,7 +471,8 @@ def build_parts(project_dir: Path, inp: Inputs, specs, end: float, tools: render
                     "width": settings.width, "encoder": settings.encoder, "chapters": len(st["marks"]), "chapters_merged": st.get("merged", 0),
                     "parts": parts_info, "parts_total": len(parts_info), "parts_rendered": rendered_n, "parts_reused": reused_n,
                     "files": names, "report": card, "report_status": check.worst(card), "loudness": loud,
-                    "credits": d["credits"], "notes": d["notes"], "created": store.now_iso(), "seconds": round(time.time() - st["t0"], 1)}
+                    "credits": d["credits"], "notes": d["notes"], "created": store.now_iso(), "seconds": round(time.time() - st["t0"], 1),
+                    "export_job_id": getattr(ctx, "job_id", None), "short_requested": True}
         if st["render_warnings"]:
             manifest["render_warnings"] = st["render_warnings"]
         if inp.music is not None:

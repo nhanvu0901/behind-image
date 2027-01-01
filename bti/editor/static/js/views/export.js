@@ -65,6 +65,9 @@ const $ = (s) => root?.querySelector(s);
 
 async function load() {
   S.data = await api.get(`${P()}/export`);
+  try { S.short = await api.get(`${P()}/export/short`); } catch { S.short = null; }
+  if (!S.shortJob && isActive(S.short?.job)) S.shortJob = S.short.job;
+  if (S.shortJob) startShortPolling();
   try { S.music = await api.get(`${P()}/music`); } catch { S.music = null; }
   if (!S.musicJob && isActive(S.music?.job)) S.musicJob = S.music.job;
   if (S.musicJob) startMusicPolling();
@@ -105,6 +108,125 @@ async function poll() {
   } catch (e) {
     if (e?.status === 404) { S.job = null; await load().catch(() => {}); }
   } finally { if (S) S.busyPoll = false; }
+}
+
+function startShortPolling() {
+  if (S.shortTimer) return;
+  S.shortTimer = scope.interval(pollShort, POLL_MS);
+  pollShort();
+}
+async function pollShort() {
+  if (!S?.shortJob || S.shortPolling) return;
+  S.shortPolling = true;
+  try {
+    const j = await api.get(`/api/longjobs/${encodeURIComponent(S.shortJob.id)}`);
+    if (isActive(j)) {
+      S.shortJob = j;
+      if (S.short) { S.short.state = j.state; S.short.progress = j.progress || 0; }
+      paintShort();
+      return;
+    }
+    S.shortJob = null;
+    try { S.short = await api.get(`${P()}/export/short`); } catch { /* keep existing */ }
+    paintShort();
+    if (j.state === 'done') toast('Short đã sẵn sàng.', 'ok');
+    else if (j.state === 'error') toast('Tạo Short bị lỗi. Video chính không bị ảnh hưởng.', 'err', 9000);
+    else if (j.state === 'cancelled') toast('Đã dừng tạo Short.', 'warn');
+  } catch (e) {
+    if (e?.status === 404) S.shortJob = null;
+  } finally { if (S) S.shortPolling = false; }
+}
+async function startShort(force = false) {
+  if (S.shortBusy || S.shortJob) return;
+  S.shortBusy = true; paintShort();
+  try {
+    const r = await api.post(`${P()}/export/short/generate`, { force });
+    if (r.reused && r.state === 'done') {
+      S.short = await api.get(`${P()}/export/short`);
+      toast('Short hiện hành đã có sẵn.', 'ok');
+    } else if (r.job_id) {
+      S.shortJob = r.job && r.job.id ? r.job : { id: r.job_id, state: 'queued', progress: 0 };
+      startShortPolling();
+    }
+  } catch (e) { toast(errText(e).text, 'err', 9000); }
+  finally { if (S) { S.shortBusy = false; paintShort(); } }
+}
+async function startShortAzure() {
+  if (S.shortBusy || S.shortJob) return;
+  const ok = await confirmDialog('Tạo lại Short bằng giọng Azure có phí? Video chính không bị ảnh hưởng.', {
+    title: 'Dùng giọng Azure có phí',
+    ok: 'Xác nhận tạo Short',
+    cancel: 'Hủy',
+    danger: false,
+  });
+  if (!ok) return;
+  S.shortBusy = true; paintShort();
+  try {
+    const r = await api.post(`${P()}/export/short/generate-final`, { confirm_paid: true, force: true });
+    if (r.job_id) {
+      S.shortJob = r.job && r.job.id ? r.job : { id: r.job_id, state: 'queued', progress: 0 };
+      startShortPolling();
+    }
+  } catch (e) { toast(errText(e).text, 'err', 9000); }
+  finally { if (S) { S.shortBusy = false; paintShort(); } }
+}
+async function cancelShort() {
+  if (!S.shortJob) return;
+  try { await api.post(`/api/longjobs/${encodeURIComponent(S.shortJob.id)}/cancel`, {}); toast('Đang dừng tạo Short...', 'warn'); pollShort(); }
+  catch (e) { toast(errText(e).text, 'err', 9000); }
+}
+function paintShort() {
+  const host = $('#ex-short');
+  if (!host) return;
+  const el = shortBox(S.data);
+  host.replaceChildren(...kids(el));
+}
+function shortBox(d) {
+  const sh = S.short;
+  const canShow = (d.manifest && (d.state === 'done' || d.state === 'stale')) || (sh && sh.state && sh.state !== 'none');
+  if (!canShow) return null;
+  const running = isActive(S.shortJob) || (sh && ['queued', 'waiting', 'running'].includes(sh.state));
+  const pct = Math.round(((S.shortJob?.progress ?? sh?.progress) || 0) * 100);
+  const provLabel = (sh?.provider === 'azure_omni_vc') ? 'Giọng Azure' : 'Giọng Chatterbox';
+  const body = [];
+  if (running) {
+    body.push(
+      h('div', { class: 'muted', text: `Đang dựng hình · ${pct}%` }),
+      h('div', { class: 'bar' }, h('i', { style: { width: pct + '%' } })),
+      h('div', { class: 'muted', text: provLabel }),
+      h('div', { class: 'ex-acts' }, h('button', { type: 'button', class: 'danger', text: 'Dừng tạo Short', onclick: cancelShort }))
+    );
+  } else if (sh?.state === 'done' && sh.video_url) {
+    const dur = sh.duration ? ` · ${Math.round(sh.duration)} giây` : '';
+    const copyBtn = h('button', { type: 'button', text: 'Sao chép nội dung' });
+    copyBtn.onclick = () => copyText(sh.text_content || '', copyBtn, 'Sao chép nội dung');
+    body.push(
+      h('div', { class: 'ok', text: `✓ Short đã sẵn sàng${dur}` }),
+      h('div', { class: 'muted', text: sh.warnings?.includes('voice_provider_fallback') ? 'Giọng Chatterbox (video chính dùng Azure)' : provLabel }),
+      h('div', { class: 'ex-acts' },
+        h('a', { class: 'lnk', href: api.url(sh.video_url) + '?download=1', text: 'Tải short.mp4' }),
+        sh.text_content ? copyBtn : null,
+        h('button', { type: 'button', text: 'Tạo lại', disabled: S.shortBusy || null, onclick: () => startShort(true) }),
+        h('button', { type: 'button', text: 'Dùng giọng Azure có phí', disabled: S.shortBusy || null, onclick: startShortAzure }))
+    );
+  } else if (sh?.state === 'error' || sh?.state === 'needs_owner') {
+    const err = sh.error || {};
+    body.push(
+      h('div', { class: 'hint warn', text: `Chưa tạo được Short (${err.code || sh.state}). Video chính vẫn sẵn sàng bình thường.` }),
+      err.detail ? h('div', { class: 'muted', text: String(err.detail) }) : null,
+      h('div', { class: 'ex-acts' },
+        h('button', { type: 'button', text: 'Thử lại Short', disabled: S.shortBusy || null, onclick: () => startShort(true) }),
+        h('button', { type: 'button', text: 'Dùng giọng Azure có phí', disabled: S.shortBusy || null, onclick: startShortAzure }))
+    );
+  } else {
+    body.push(
+      h('div', { class: 'muted', text: sh?.state === 'stale' ? 'Short cũ không còn khớp video chính mới.' : 'Chưa tạo Short dọc 9:16 cho bản xuất này.' }),
+      h('div', { class: 'ex-acts' },
+        h('button', { type: 'button', text: 'Tạo Short', disabled: S.shortBusy || null, onclick: () => startShort(false) }),
+        h('button', { type: 'button', text: 'Dùng giọng Azure có phí', disabled: S.shortBusy || null, onclick: startShortAzure }))
+    );
+  }
+  return h('div', { class: 'box ex-short' }, h('h4', { text: 'Short · 9:16' }), ...kids(...body));
 }
 
 function startMusicPolling() {
@@ -204,8 +326,9 @@ function paint() {
   root.replaceChildren(...kids(
     h('h1', { text: '6. Xuất video' }),
     h('div', { class: 'ex-sub muted', text: 'Dựng bản cuối từ storyboard đã duyệt và giọng đọc: video MP4, mô tả và mục lục.' }),
-    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), h('div', { id: 'ex-publishing' }), scorecardBox()));
+    staleBox(d), blockedBox(d), leftoversBox(d), lastErrorBox(), musicBox(), planBox(d), h('div', { id: 'ex-job' }), resultBox(d), h('div', { id: 'ex-short' }), h('div', { id: 'ex-publishing' }), scorecardBox()));
   paintJob();
+  paintShort();
   paintPublishing();
 }
 
@@ -489,7 +612,7 @@ export async function mount(host, ctx) {
   ensureCss();
   scope = ctx.scope; shell = ctx.shell;
   seen = jobWatcher();
-  S = { pid: ctx.pipeline.project, pipeline: ctx.pipeline, data: null, music: null, musicJob: null, musicTimer: null, musicBusy: false, musicPolling: false, scorecard: null, scorecardBusy: false, job: null, last: null, timer: null, busyPoll: false };
+  S = { pid: ctx.pipeline.project, pipeline: ctx.pipeline, data: null, short: null, shortJob: null, shortTimer: null, shortBusy: false, shortPolling: false, music: null, musicJob: null, musicTimer: null, musicBusy: false, musicPolling: false, scorecard: null, scorecardBusy: false, job: null, last: null, timer: null, busyPoll: false };
   root = h('div', { class: 'infov v-exp', 'data-step': 'export' });
   host.append(root);
   try { await load(); } catch (e) { errorInto(root, e); }

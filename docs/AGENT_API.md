@@ -225,6 +225,9 @@ loop:
 | `export.accept_leftovers` | export | `POST /api/projects/{pid}/export/accept-leftovers` | yes |  |  |  | While the visual review is missing or has remaining findings for this storyboard revision. The owner alone may accept findings that block automatic export. |
 | `export.start` | export | `POST /api/projects/{pid}/export/start` |  | yes |  | machine_time: about 25 minutes | Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts. |
 | `export.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While an export job of the project runs. |
+| `short.generate` | export | `POST /api/projects/{pid}/export/short/generate` |  | yes | script.narration | machine_time: one vertical Short (Chatterbox TTS + render) | After the main video is published to output/ and no current Short exists for this export revision. Uses Chatterbox by default; accepts an optional pre-validated `bti.short/1` `plan`. Never advances the main pipeline. |
+| `short.generate_final` | export | `POST /api/projects/{pid}/export/short/generate-final` |  | yes |  | paid: Azure voice synthesis (owner confirmation required) (auto_ok false) | Owner-only paid Azure voice option for a published export. Requires explicit confirmation on the Export page (`confirm_paid: true`). Never advances the main pipeline. |
+| `short.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a Short job of the project runs. |
 | `title.choose` | export | `PUT /api/projects/{pid}/title/choose` |  |  |  |  | Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched. |
 | `thumbnail.prompt` | export | `POST /api/projects/{pid}/export/thumbnail-prompt` |  | yes | script.title | model: about one minute | After the owner chooses a YouTube title. Uses the approved narration and the main painting's named regions to write a text prompt. |
 | `thumbnail.cancel` | export | `POST /api/longjobs/{job_id}/cancel` |  |  |  |  | While a thumbnail prompt job is running. |
@@ -656,6 +659,19 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `script_job_running` | later | Cancel the model job (POST /api/jobs/{job_id}/cancel) or wait until it is finished, then call again. |
 | `setting_needs_owner` | no | Ask the owner to change automatic running for new projects on the settings page. |
 | `sheet_not_found` | no | Use a sheet name listed by GET /api/projects/{pid}/scorecard (`sheets`). |
+| `short_alignment_failed` | after_fix | Check Whisper aligner availability and audio clarity, then retry the Short. |
+| `short_audio_failed` | later | Check the Short audio mix and ffmpeg logs, then retry. |
+| `short_duration_invalid` | after_fix | Adjust the spoken word count so the voice duration stays within 35 to 55 seconds. |
+| `short_media_missing` | after_fix | Use an existing registered video asset inside the project. |
+| `short_not_published` | after_fix | Export and publish the main video to output/ before creating a Short. |
+| `short_output_owner` | no | Check which project owns the artwork output folder before publishing a Short. |
+| `short_plan_invalid` | after_fix | Fix the bti.short/1 plan schema or fields and retry. |
+| `short_publish_failed` | later | Retry publishing the Short to the output folder. |
+| `short_qc_failed` | after_fix | Inspect the Short QC findings and fix the failing stream, duration, or loudness. |
+| `short_region_missing` | after_fix | Use an existing region name or a valid normalized [x0, y0, x1, y1] box. |
+| `short_render_failed` | later | Retry rendering the vertical Short video. |
+| `short_unknown_fact` | after_fix | Cite only fact IDs that exist in outline.facts. |
+| `short_unsupported_claim` | after_fix | Remove claims that are not supported by the cited facts or narration. |
 | `shot_not_found` | no | Use a shot id that exists in the storyboard (GET /api/projects/{pid}). |
 | `shot_too_short` | after_fix | Choose a time that leaves every piece at least 0.2 seconds long. |
 | `slot_kind_mismatch` | after_fix | Use an asset of the kind the slot takes (allowed lists the kinds). |

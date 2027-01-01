@@ -25,7 +25,7 @@ from bti.title import store as titles
 
 from . import facts as F
 from . import fsutil, index, parts as P, readme, render, words
-from .paths import FINAL_VIDEO, LOG_DIR, PARTS, README_FILE, STATE_FILE, folder_of
+from .paths import FINAL_VIDEO, LOG_DIR, PARTS, README_FILE, SHORT_TEXT, SHORT_VIDEO, STATE_FILE, folder_of
 
 log = logging.getLogger("bti.output")
 SCHEMA = "bti.output/1"
@@ -122,6 +122,8 @@ def purge_content(folder: Path) -> None:
             shutil.rmtree(p, ignore_errors=True)
     fsutil.remove(folder / thumbnail.OUTPUT_FILE)
     fsutil.remove(folder / FINAL_VIDEO)
+    fsutil.remove(folder / SHORT_VIDEO)
+    fsutil.remove(folder / SHORT_TEXT)
     fsutil.remove(folder / README_FILE)
 
 
@@ -264,7 +266,18 @@ def sync(project_dir: Path, output_root: Path, *, moment: str = "rebuild", expli
         if want_clean:
             clean_rec = _clean(f, moment, job, busy)
         # --- state.json, README.md, the index
-        st = _build_state(f, st_parts, prev, takeover, stamp, moment, fp, warnings, clean_rec, st_log, pdir)
+        st = _build_state(f, st_parts, prev, takeover, stamp, moment, fp, warnings, clean_rec, st_log, pdir, folder)
+        prev_exp_rev = ((prev or {}).get("parts") or {}).get("export", {}).get("rev") if not takeover else None
+        cur_exp = st_parts.get("export") or {}
+        if prev_exp_rev and cur_exp.get("rev") and cur_exp.get("rev") != prev_exp_rev:
+            fsutil.remove(folder / SHORT_VIDEO)
+            fsutil.remove(folder / SHORT_TEXT)
+        if (pdir / "short" / "status.json").is_file() and (explicit or force or not (folder / SHORT_VIDEO).is_file()):
+            try:
+                from bti.shorts.publish import sync_short_if_current
+                written += sync_short_if_current(pdir, folder, st)
+            except Exception:   # noqa: BLE001 - Short sync never blocks main output
+                log.warning("output: could not sync Short for %s", f.pid, exc_info=True)
         fsutil.write_text(folder / README_FILE, readme.readme_md(f, st))
         fsutil.write_json(folder / STATE_FILE, st)
         try:
@@ -363,7 +376,7 @@ def _default_busy(pid: str, own_job: str | None) -> Callable[[], dict | None]:
     return busy
 
 
-def _build_state(f, st_parts: dict, prev: dict | None, takeover: bool, stamp: str, moment: str, fp: str, warnings: list, clean_rec: dict | None, st_log: dict, pdir: Path) -> dict:
+def _build_state(f, st_parts: dict, prev: dict | None, takeover: bool, stamp: str, moment: str, fp: str, warnings: list, clean_rec: dict | None, st_log: dict, pdir: Path, folder: Path | None = None) -> dict:
     """The new state.json. The runs are kept whoever made them; everything else of an earlier project is dropped when this one takes the folder over."""
     prev = prev or {}
     runs = [dict(r) for r in (prev.get("runs") or [])]
@@ -397,4 +410,13 @@ def _build_state(f, st_parts: dict, prev: dict | None, takeover: bool, stamp: st
     if f.title_doc is not None:                      # titlestep: the video's title (only a project that has one: state.json of an older project reads as before)
         out["title"] = F.title_public(f)
         out["revisions"]["title"] = (st_parts.get("title") or {}).get("rev")
+    prev_short = prev.get("short") if not takeover and prev.get("project") == f.pid else None
+    if (
+        isinstance(prev_short, dict)
+        and exp.get("rev")
+        and not exp.get("out_of_date")
+        and prev_short.get("source_rev") == exp.get("rev")
+        and (folder is None or (folder / SHORT_VIDEO).is_file())
+    ):
+        out["short"] = dict(prev_short)
     return out

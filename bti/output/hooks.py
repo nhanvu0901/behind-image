@@ -33,6 +33,19 @@ MIN_GAP = 1.0                                    # seconds between two backgroun
 MUTATING = ("POST", "PUT", "PATCH", "DELETE")
 _PROJECT_PATH = re.compile(r"^/api/projects/([a-z0-9][a-z0-9_-]{0,63})(?:/(.*))?$")
 SKIP_SUFFIX = ("output", "output/build")         # the routes of this package do their own writing
+_SHORT_WAKE: Callable[[], None] | None = None
+
+
+def register_short_wake(cb: Callable[[], None] | None) -> None:
+    """Register the lightweight Event.set callback for the post-export Short dispatcher."""
+    global _SHORT_WAKE
+    _SHORT_WAKE = cb
+
+
+def wake_short_dispatcher() -> None:
+    cb = _SHORT_WAKE
+    if cb is not None:
+        cb()
 
 
 def register(projects_root: Path | str, output_root: Path | str | None) -> None:
@@ -150,7 +163,7 @@ class OutputSyncMiddleware:
         creating = path == "/api/library/projects" and scope["method"] == "POST"
         if not (m or creating):
             return await self.app(scope, receive, send)
-        if m and (m.group(2) is None and scope["method"] == "DELETE" or (m.group(2) or "") in SKIP_SUFFIX):
+        if m and (m.group(2) is None and scope["method"] == "DELETE" or (m.group(2) or "") in SKIP_SUFFIX or (m.group(2) or "").startswith("export/short")):
             return await self.app(scope, receive, send)
         status = [0]
         body = bytearray()
@@ -194,6 +207,11 @@ def job_part(part_cls: Any, kind: str, project_dir: Path | str) -> Any | None:
         except Exception:       # noqa: BLE001
             pass
         res = notify(pdir.parent, pid, kind + " done", output_root=root, job=job)
+        if kind == "export" and res:
+            try:
+                wake_short_dispatcher()
+            except Exception:   # noqa: BLE001 - Short dispatcher never affects export
+                log.warning("Short dispatcher unavailable", exc_info=True)
         try:
             ctx.progress(1.0)
         except Exception:       # noqa: BLE001

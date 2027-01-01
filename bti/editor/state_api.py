@@ -288,6 +288,15 @@ SPECS: list[Spec] = [
          cost=("machine_time", "about 25 minutes"),
          when="Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts."),
     Spec("export.cancel", "export", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While an export job of the project runs."),
+    Spec("short.generate", "export", "Tạo Short", "POST", P + "/export/short/generate",
+         long_job=True, follow=LONGJOBS, role="script.narration",
+         cost=("machine_time", "one vertical Short (Chatterbox TTS + render)"),
+         when="After the main video is published to output/ and no current Short exists for this export revision. Uses Chatterbox by default; accepts an optional pre-validated `bti.short/1` `plan`. Never advances the main pipeline."),
+    Spec("short.generate_final", "export", "Tạo Short (giọng Azure có phí)", "POST", P + "/export/short/generate-final",
+         long_job=True, follow=LONGJOBS,
+         cost=("paid", "Azure voice synthesis (owner confirmation required)"), auto_ok=False, owner_only=True,
+         when="Owner-only paid Azure voice option for a published export. Requires explicit confirmation on the Export page (`confirm_paid: true`). Never advances the main pipeline."),
+    Spec("short.cancel", "export", "Dừng tạo Short", "POST", "/api/longjobs/{job_id}/cancel", when="While a Short job of the project runs."),
     Spec("title.choose", "export", "Chọn tựa YouTube", "PUT", P + "/title/choose",
          when="Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched."),
     Spec("thumbnail.prompt", "export", "Viết prompt ảnh bìa", "POST", P + "/export/thumbnail-prompt",
@@ -328,10 +337,10 @@ OPEN = ("done", "current", "available", "waiting")        # page states of a ste
 BLOCKER_NEED = {"script": "narration_approved", "voice": "voice_done", "picks": "picks_approved", "edit": "storyboard_approved"}
 ACTIVE_JOB = ("queued", "waiting", "running")
 # what a running job of a kind blocks: the jobs kinds of one family run one at a time
-FAMILY = {"outline": "script", "narration": "script", "voice": "voice", "draft": "draft", "compose": "draft", "export": "export", "picks": "picks", "auto": "auto", "title": "title",      # titlestep: `title`
+FAMILY = {"outline": "script", "narration": "script", "voice": "voice", "draft": "draft", "compose": "draft", "export": "export", "short": "short", "picks": "picks", "auto": "auto", "title": "title",      # titlestep: `title`
           "ending_card": "script", "thumbnail_prompt": "thumbnail_prompt"}       # worker endcard
 CANCEL_ID = {"outline": "outline.cancel", "narration": "narration.cancel", "voice": "voice.cancel", "draft": "draft.cancel",
-             "export": "export.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel", "ending_card": "ending_card.cancel", "thumbnail_prompt": "thumbnail.cancel"}
+             "export": "export.cancel", "short": "short.cancel", "picks": "picks.cancel", "auto": "auto.cancel", "title": "title.cancel", "ending_card": "ending_card.cancel", "thumbnail_prompt": "thumbnail.cancel"}
 SCRIPT_JOB_KINDS = ("outline", "narration", "ending_card")
 
 
@@ -705,6 +714,8 @@ def _auto_ok(spec: Spec, c: Ctx) -> bool:
     if spec.id == "auto.run":                          # c6auto: the run spends only what the owner allowed, and only while the switch is on
         return c.auto.get("enabled") is True
     if spec.cost:
+        if spec.id == "short.generate" and not _try(lambda: __import__("bti.shorts.job", fromlist=["_has_valid_saved_plan"])._has_valid_saved_plan(c.d), False):
+            return auto_mod.spend_allowed(c.auto, "machine_time") and auto_mod.spend_allowed(c.auto, "model")
         return auto_mod.spend_allowed(c.auto, spec.cost[0])
     return True
 
@@ -1421,7 +1432,33 @@ def b_export_accept_leftovers(c: Ctx):
 
 
 # c6auto: the actions of a person's own content or choice that are never taken by the automatic run (so they are not part of its cost)
-RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit", "voice.reassemble"})
+RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit", "voice.reassemble", "short.generate", "short.generate_final"})
+
+
+def _published_export_available(c: Ctx) -> bool:
+    if c.output_root is None or not Path(c.output_root).is_dir():
+        return False
+    from bti.shorts import job as short_job
+    return bool(_try(lambda: short_job.published_export_info(c.d, c.output_root)["published"], False))
+
+
+def b_short_generate(c: Ctx):
+    if not _published_export_available(c):
+        return None
+    from bti.shorts import job as short_job
+    if _try(lambda: short_job.is_current(c.d, c.output_root), False):
+        return None
+    needs = ["no_running_job"] if c.jobs else []
+    if not _try(lambda: short_job._has_valid_saved_plan(c.d), False):
+        needs += _model_needs(c, "script.narration")
+    return E(list(dict.fromkeys(needs)), {"actor": "cli:short", "force": False}, advances=False)
+
+
+def b_short_generate_final(c: Ctx):
+    if not _published_export_available(c):
+        return None
+    needs = ["no_running_job"] if c.jobs else []
+    return E(needs, {"confirm_paid": True, "force": True}, advances=False)
 
 
 def main_auto_cost(spec: Spec) -> dict | None:
@@ -1500,7 +1537,7 @@ def b_auto_run(c: Ctx):
     running = any(j.get("kind") == "auto" for j in c.jobs)
     if not (c.auto.get("enabled") is True or running) or c.page_state("export") == "done":
         return None
-    busy = any(j.get("kind") != "preview" for j in c.jobs)
+    busy = any(j.get("kind") not in ("preview", "short") for j in c.jobs)
     return E(["no_running_job"] if busy else [], {"until": None, "max_steps": 40}, step=c.pipe.get("current") or "export", run_cost=run_cost(c))
 
 
@@ -1606,7 +1643,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "draft.edit": b_draft_edit, "identity.set": b_identity_set,
     "music.auto": b_music_auto, "music.set": b_music_set, "music.clear": b_music_clear,
     "thumbnail.prompt": b_thumbnail_prompt,
-    "export.start": b_export_start, "export.accept_leftovers": b_export_accept_leftovers, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
+    "export.start": b_export_start, "export.accept_leftovers": b_export_accept_leftovers, "short.generate": b_short_generate, "short.generate_final": b_short_generate_final, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
 }
 CANCELS = set(CANCEL_ID.values())
 
@@ -1794,6 +1831,11 @@ def build_state(root: Path, pid: str, *, script_jobs=None, preview_jobs=None, lo
         answer["warnings"] = [*answer.get("warnings", []), {
             "code": "title_missing", "detail": "The project has no video title: the channel-name beat shows the painting's title. Write one with title.generate or set one with title.set.",
             "sentence": "Dự án chưa có tựa video nên đoạn tên kênh đang hiện tên bức tranh. Nhờ agent viết tựa hoặc tự đặt tựa ở bước Kịch bản."}]
+    if output_root is not None or (d / "short" / "status.json").is_file() or any(j.get("kind") == "short" for j in jobs):
+        from bti.shorts import job as short_job
+        short_info = _try(lambda: short_job.public_status(d, output_root=output_root, manager=longjobs), None)
+        if short_info is not None:
+            answer["short"] = short_info
     return answer
 
 

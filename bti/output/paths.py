@@ -16,6 +16,8 @@ from pathlib import Path
 ENV_ROOT = "BTI_OUTPUT_ROOT"
 KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
 FINAL_VIDEO = "final.mp4"
+SHORT_VIDEO = "short.mp4"
+SHORT_TEXT = "short.txt"
 STATE_FILE = "state.json"
 README_FILE = "README.md"
 INDEX_JSON = "index.json"

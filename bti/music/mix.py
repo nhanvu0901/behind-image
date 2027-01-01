@@ -121,6 +121,54 @@ def _level_bed(ffmpeg, path, cue, out):
           "dynaudnorm=f=500:g=5:p=0.95:m=100:r=0.1:b=1", "-c:a", "pcm_f32le", str(out)])
 
 
+def master_aac(
+    ffmpeg,
+    audio_path,
+    out_path,
+    duration,
+    *,
+    target_lufs: float = -14.0,
+    tol_lufs: float = 0.5,
+    max_tp: float = -1.0,
+    max_passes: int = 6,
+    stereo: bool = False,
+) -> dict:
+    """Loudness-normalise and limit `audio_path` into AAC 192k 48kHz (`-aac_coder fast`)."""
+    loud, peak = _measure(ffmpeg, str(audio_path))
+    gain = target_lufs - loud
+    limit = 0.84
+    final_loudness, final_peak = loud, peak
+    for _ in range(max_passes):
+        cmd = [
+            *ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(audio_path),
+            "-af", ("volume=%.5fdB,aresample=192000,alimiter=limit=%.6f:attack=1:release=40:level=0:latency=1,aresample=48000" % (gain, limit)),
+            "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", "48000",
+        ]
+        if stereo:
+            cmd += ["-ac", "2"]
+        cmd += ["-t", str(duration), str(out_path)]
+        _run(cmd)
+        final_loudness, final_peak = _measure(ffmpeg, str(out_path))
+        if final_peak <= max_tp and abs(final_loudness - target_lufs) <= tol_lufs:
+            break
+        if final_peak > max_tp:
+            limit = max(0.0625, limit * 10 ** (((max_tp - 0.3) - final_peak) / 20))
+        gain += target_lufs - final_loudness
+    else:
+        raise ValueError(
+            "cannot reach programme loudness and encoded true-peak targets (last %.1f LUFS, %.1f dBTP)"
+            % (final_loudness, final_peak)
+        )
+    return {
+        "mix": loud,
+        "mix_peak": peak,
+        "gain": gain,
+        "limit": limit,
+        "output": final_loudness,
+        "output_peak": final_peak,
+    }
+
+
 def render(plan):
     ffmpeg, cues = plan["ffmpeg"], plan["cues"]
     voice_loudness, _ = _measure(ffmpeg, plan["voice"], speech=cues[0][1].get("speech"),
@@ -150,24 +198,10 @@ def render(plan):
         for path, _ in cues:
             cmd += ["-i", path]
         _run([*cmd, "-filter_complex_script", str(script), "-map", "[out]", "-c:a", "pcm_f32le", "-ar", "48000", str(audio)])
-        loud, peak = _measure(ffmpeg, str(audio))
-        gain = -14 - loud
-        limit = 0.84
-        for _ in range(6):
-            _run([*ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(audio), "-af", ("volume=%.5fdB,aresample=192000,alimiter=limit=%.6f:attack=1:release=40:level=0:latency=1,aresample=48000" % (gain, limit)),
-                  "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", "48000", "-t", str(plan["duration"]), plan["out"]])
-            final_loudness, final_peak = _measure(ffmpeg, plan["out"])
-            if final_peak <= -1 and abs(final_loudness + 14) <= 0.5:
-                break
-            if final_peak > -1:
-                limit = max(0.0625, limit * 10 ** ((-1.3 - final_peak) / 20))
-            gain += -14 - final_loudness
-        else:
-            raise ValueError("cannot reach programme loudness and encoded true-peak targets (last %.1f LUFS, %.1f dBTP)" % (final_loudness, final_peak))
+        mastered = master_aac(ffmpeg, audio, plan["out"], plan["duration"])
         print("voice %.1f LUFS; mix %.1f LUFS, %.1f dBTP; final gain %.2f dB; encoded %.1f LUFS, %.1f dBTP" %
-              (voice_loudness, loud, peak, gain, final_loudness, final_peak))
-        return {"voice": voice_loudness, "mix": loud, "mix_peak": peak, "gain": gain,
-                "limit": limit, "output": final_loudness, "output_peak": final_peak}
+              (voice_loudness, mastered["mix"], mastered["mix_peak"], mastered["gain"], mastered["output"], mastered["output_peak"]))
+        return {"voice": voice_loudness, **mastered}
     finally:
         for path in paths:
             path.unlink(missing_ok=True)

@@ -1,0 +1,116 @@
+{
+  "schema": "bti.short/1",
+  "title": "What's Under This Hunter's Coat?",
+  "description": "Technical scans revealed what Bruegel had already painted beneath this hunter. Watch the related video for the full story of The Hunters in the Snow.",
+  "hook_text": "UNDER HIS COAT?",
+  "cta_text": "THE FULL STORY ↓",
+  "cover_t": 1.4,
+  "angle_kind": "technical_discovery",
+  "beats": [
+    {
+      "id": "s01",
+      "text": "What's under this hunter's coat?",
+      "facts": ["f16"]
+    },
+    {
+      "id": "s02",
+      "text": "A tree trunk.",
+      "facts": ["f16"]
+    },
+    {
+      "id": "s03",
+      "text": "Look at the three hunters walking downhill past four bare trees.",
+      "facts": ["f13"]
+    },
+    {
+      "id": "s04",
+      "text": "Now watch the one closest to you, leaning forward.",
+      "facts": ["f16"]
+    },
+    {
+      "id": "s05",
+      "text": "Bruegel added him late.",
+      "facts": ["f16"]
+    },
+    {
+      "id": "s06",
+      "text": "Scans from the Inside Bruegel project revealed what was already on the panel.",
+      "facts": ["f16"]
+    },
+    {
+      "id": "s07",
+      "text": "Bruegel painted the hunter right over a tree trunk and the finished snow.",
+      "facts": ["f16"]
+    },
+    {
+      "id": "s08",
+      "text": "That one figure helped tie the whole picture together.",
+      "facts": ["f16"]
+    },
+    {
+      "id": "s09",
+      "text": "And this whole winter landscape was just one painting in a set showing the seasons.",
+      "facts": ["f02"]
+    },
+    {
+      "id": "s10",
+      "text": "Who ordered the set?",
+      "facts": ["f24"]
+    },
+    {
+      "id": "s11",
+      "text": "Tap the related video for the full story.",
+      "facts": []
+    }
+  ],
+  "shots": [
+    {
+      "beats": ["s01", "s02"],
+      "layout": "hook",
+      "variant": "hook_scan",
+      "region": "CLOSEST_HUNTER_TRACKS",
+      "pointer": {
+        "kind": "circle",
+        "region": "SECOND_HUNTER_HEAD"
+      }
+    },
+    {
+      "beats": ["s03"],
+      "layout": "full_bleed",
+      "region": "HUNTERS_AND_TREES"
+    },
+    {
+      "beats": ["s04", "s05"],
+      "layout": "evidence_split",
+      "region": "HUNTERS_AND_TREES",
+      "region_b": "CLOSEST_HUNTER_TRACKS",
+      "pointer": {
+        "kind": "highlight",
+        "region": "SECOND_HUNTER_HEAD"
+      }
+    },
+    {
+      "beats": ["s06", "s07"],
+      "layout": "animation_showcase",
+      "region": "CLOSEST_HUNTER_TRACKS",
+      "media": "inside_bruegel_late",
+      "media_in": 0.0
+    },
+    {
+      "beats": ["s08"],
+      "layout": "full_bleed",
+      "region": "HUNTERS_AND_TREES"
+    },
+    {
+      "beats": ["s09", "s10"],
+      "layout": "evidence_split",
+      "region": "HIGH_HILLSIDE_SWEEP",
+      "region_b": "FROZEN_PONDS"
+    },
+    {
+      "beats": ["s11"],
+      "layout": "cta_handoff",
+      "region": "CLOSING_WINTER_VALLEY"
+    }
+  ]
+}
