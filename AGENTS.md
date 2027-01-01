@@ -129,6 +129,28 @@ When the owner asks for the whole run and has turned automatic running on, `bti 
 
 **Operating autonomy & narration self-fix:** Once the owner has asked for a pipeline goal (making, updating, or exporting a video), execute every allowed step and safe operational self-fix automatically without pausing to ask — including syncing indices, running `storyboard.compose`/`retime`/`scorecard.make`, approving allowed gates, fixing mechanical/program-card framing faults via `bti ops`, and continuing `bti run`. Stop and ask the owner only when human permission is required (repo code changes outside plain bugs, deploys, `paid` spend, unallowed gates, `picture_mismatch`, genuine content-shot `head_cut_views`, or broken chapters/structure). Specifically for narration: both right after `narration.generate` (before approving `narration` / starting `voice`, even with zero warnings) and when `bti run` stops at the narration gate on a 1–2 sentence warning, read the narration for any sentence that does not make sense, reads awkwardly, compresses into unnatural shorthand, or trips a single-line warning; fix isolated sentences automatically via `bti ops <project> narration` (`replace_text`, plus `set_facts` if a cited fact is dropped, keeping 100% of the exact meaning and source facts and adding nothing new), re-check `bti status <project>`, continue the run, and **report every change made (including every old → new sentence) to the owner at the end**. (If a whole chapter, the structure, the question, or the ending is broken, regenerate with the model or ask the owner.)
 
+## Desktop export layout (Mac)
+
+Whenever bringing an exported video or Short from the server (`output/<artwork key>/`) to the owner's Mac under `~/Desktop/Claude Render/<artwork key>/`, ALWAYS follow this exact two-folder layout (never dump files loosely into `<artwork key>/`, and never touch `~/Desktop/Claude Render/next20/`):
+
+```text
+~/Desktop/Claude Render/<artwork key>/
+├── deploy/                 # Ready-to-upload YouTube package (ONLY the single latest deployable main video)
+│   ├── <latest-main>.mp4   # Current deployable main video (move any older deploy/*.mp4 to versions/ first!)
+│   ├── title.md            # From output/<artwork key>/2_script/title.md
+│   ├── description.txt     # From output/<artwork key>/6_export/description.txt
+│   ├── chapters.txt        # From output/<artwork key>/6_export/chapters.txt
+│   ├── thumbnail/          # Thumbnail image(s) and thumbnail_prompt.md
+│   └── short/              # Ready-to-upload Short (short.mp4 + short.txt; move older shorts to versions/)
+└── versions/               # All previous main-video renders, narration-v<n>.md logs, and old short drafts
+```
+
+Rules when exporting a new version of any painting:
+1. Create `deploy/`, `deploy/thumbnail/`, `deploy/short/`, and `versions/` if missing.
+2. Before placing a newly exported main `.mp4` into `deploy/`, move any existing `.mp4` in `deploy/` into `versions/` so `deploy/` always holds exactly ONE deployable main video.
+3. Refresh `deploy/title.md`, `deploy/description.txt`, and `deploy/chapters.txt` from the server's `output/<artwork key>/` whenever present; save `narration-v<n>.md` in `versions/`.
+4. When a new Short finishes, move any previous `deploy/short/short.mp4` + `short.txt` into `versions/` (with a versioned subfolder/name) and copy the new `output/<artwork key>/short.mp4` and `short.txt` into `deploy/short/`.
+
 ## Where to go on
 
 One document per step, with its goal, what it needs and gives, every action and operation it uses (the action ids are listed there, generated from the code), a worked session with real output, what a good result is and the refusals you will meet:

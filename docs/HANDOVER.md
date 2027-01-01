@@ -22,7 +22,7 @@ and gets general faults fixed in code.
 | Windows server, `D:\code\behind-the-image`, ssh alias `winbox-cmd` | the app on port 8560, the projects, the library data, the renders. Follows `main` |
 | `http://localhost:8561` on the Mac | a tunnel to the server's app (the Mac's own 8560 is the owner's local app) |
 | `output\<artwork key>\` on the server | one readable folder per painting, with `final.mp4` |
-| `~/Desktop/Claude Render/<artwork key>/` on the Mac | finished videos for the owner |
+| `~/Desktop/Claude Render/<artwork key>/` on the Mac | finished videos for the owner: `deploy/` (single latest main `.mp4`, `title.md`, `description.txt`, `chapters.txt`, `thumbnail/`, `short/`) and `versions/` (older renders, `narration-*.md`, old short drafts) |
 | `~/Desktop/prompt/` on the Mac | numbered feature briefs (`1.md`, `2.md`, ...) |
 | `docs/owner/VIDEO_RECORD.md` | every render, what went in, faults, the owner's words |
 
@@ -158,14 +158,21 @@ One sentence: write `ops.json` with a `replace_text` operation (`bti schema ops 
 
 The checks of the app miss things. The last video passed `head_cut_views` with 0 while five views cut heads. So always look.
 
-**6.1 Bring it to the Mac** (this is the owner's folder rule; `fetch_video.sh` puts the file one level too high):
+**6.1 Bring it to the Mac** (this is the owner's mandatory folder rule; `fetch_video.sh` puts the file one level too high):
 
 ```
-K=<artwork key>; mkdir -p "$HOME/Desktop/Claude Render/$K"
-scp "winbox-cmd:D:/code/behind-the-image/output/$K/final.mp4" "$HOME/Desktop/Claude Render/$K/$K-v<n>.mp4"
+K=<artwork key>
+BASE="$HOME/Desktop/Claude Render/$K"
+mkdir -p "$BASE/deploy/thumbnail" "$BASE/deploy/short" "$BASE/versions"
+# Move any previous deployable main MP4 out of deploy/ into versions/ first
+mv "$BASE/deploy/"*.mp4 "$BASE/versions/" 2>/dev/null || true
+scp "winbox-cmd:D:/code/behind-the-image/output/$K/final.mp4" "$BASE/deploy/$K-v<n>.mp4"
+scp "winbox-cmd:D:/code/behind-the-image/output/$K/2_script/title.md" "$BASE/deploy/title.md" 2>/dev/null || true
+scp "winbox-cmd:D:/code/behind-the-image/output/$K/6_export/description.txt" "$BASE/deploy/description.txt" 2>/dev/null || true
+scp "winbox-cmd:D:/code/behind-the-image/output/$K/6_export/chapters.txt" "$BASE/deploy/chapters.txt" 2>/dev/null || true
 ```
 
-Save the narration beside it as `narration-v<n>.md`.
+Save the narration log in `$BASE/versions/narration-v<n>.md`, place thumbnail prompts/images in `$BASE/deploy/thumbnail/`, and copy the finished Short (`short.mp4` + `short.txt`) into `$BASE/deploy/short/` (archiving any older Short into `$BASE/versions/` first). Never touch `~/Desktop/Claude Render/next20/`.
 
 **6.2 Make contact sheets**, a frame every 3 seconds with its time, in your scratch folder, and look at every sheet:
 
