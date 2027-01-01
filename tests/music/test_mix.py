@@ -185,3 +185,45 @@ def test_end_screen_uses_the_existing_recording_and_two_second_fade(tmp_path, mo
         assert disabled == original
         assert disabled["cues"][0][1]["fade_out"] == 1
         assert _build_filters(disabled["cues"], [-20], duration) == _build_filters(original["cues"], [-20], duration)
+
+
+def test_aac_encode_uses_fast_coder_clamps_limit_and_reports_last_metrics(tmp_path, monkeypatch):
+    from bti.music import mix
+
+    encode_cmds = []
+
+    def fake_run(cmd):
+        if "-c:a" in cmd and "aac" in cmd:
+            encode_cmds.append(list(cmd))
+        return ""
+
+    def fake_measure(ffmpeg, path, start=None, length=None, *, speech=None, temp_dir=None):
+        if str(path) == str(tmp_path / "mix.m4a"):
+            return (-14.2, 25.0)
+        return (-18.0, -3.0)
+
+    monkeypatch.setattr(mix, "_run", fake_run)
+    monkeypatch.setattr(mix, "_measure", fake_measure)
+
+    plan = {
+        "ffmpeg": ["ffmpeg"],
+        "voice": str(tmp_path / "voice.wav"),
+        "cues": [[str(tmp_path / "music.wav"),
+                  {"start": 0, "end": 4, "offset": 0, "level": "normal", "role": "swell", "fade_in": 0, "fade_out": 0}]],
+        "out": str(tmp_path / "mix.m4a"),
+        "duration": 4,
+    }
+    with pytest.raises(ValueError, match=r"cannot reach programme loudness and encoded true-peak targets \(last -14\.2 LUFS, 25\.0 dBTP\)"):
+        mix.render(plan)
+
+    assert len(encode_cmds) == 6
+    limits = []
+    for cmd in encode_cmds:
+        idx = cmd.index("-c:a")
+        assert cmd[idx:idx + 4] == ["-c:a", "aac", "-aac_coder", "fast"]
+        af = cmd[cmd.index("-af") + 1]
+        m = re.search(r"alimiter=limit=([0-9.]+)", af)
+        assert m is not None
+        limits.append(float(m.group(1)))
+    assert all(val >= 0.0625 for val in limits)
+    assert limits[-1] == pytest.approx(0.0625)

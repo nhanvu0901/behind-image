@@ -153,17 +153,17 @@ def render(plan):
         loud, peak = _measure(ffmpeg, str(audio))
         gain = -14 - loud
         limit = 0.84
-        for _ in range(4):
+        for _ in range(6):
             _run([*ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(audio), "-af", ("volume=%.5fdB,aresample=192000,alimiter=limit=%.6f:attack=1:release=40:level=0:latency=1,aresample=48000" % (gain, limit)),
-                  "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", str(plan["duration"]), plan["out"]])
+                  "-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k", "-ar", "48000", "-t", str(plan["duration"]), plan["out"]])
             final_loudness, final_peak = _measure(ffmpeg, plan["out"])
             if final_peak <= -1 and abs(final_loudness + 14) <= 0.5:
                 break
             if final_peak > -1:
-                limit *= 10 ** ((-1.3 - final_peak) / 20)
+                limit = max(0.0625, limit * 10 ** ((-1.3 - final_peak) / 20))
             gain += -14 - final_loudness
         else:
-            raise ValueError("cannot reach programme loudness and encoded true-peak targets")
+            raise ValueError("cannot reach programme loudness and encoded true-peak targets (last %.1f LUFS, %.1f dBTP)" % (final_loudness, final_peak))
         print("voice %.1f LUFS; mix %.1f LUFS, %.1f dBTP; final gain %.2f dB; encoded %.1f LUFS, %.1f dBTP" %
               (voice_loudness, loud, peak, gain, final_loudness, final_peak))
         return {"voice": voice_loudness, "mix": loud, "mix_peak": peak, "gain": gain,
