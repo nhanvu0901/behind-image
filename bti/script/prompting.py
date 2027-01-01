@@ -8,7 +8,7 @@ from pathlib import Path
 from . import earlier_lines
 from .brief import REPO_ROOT, build_brief, load_options, render_brief
 from .stats import MAX_SENTENCE_WORDS, WPS_DEFAULT, sentences
-from .limits import ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_WORDS, GROUND_TARGET, LOOK_INVITES_MAX, OFF_LINE_MAX, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS, SOFTENERS_PER_1000, WORDS_PER_THING
+from .limits import ANSWER_MAX_WORDS, BUDGET_WINDOW, CLOSING_MAX_WORDS, GROUND_TARGET, LOOK_INVITES_MAX, OFF_LINE_MAX, OUTRO_MAX_WORDS, OUTRO_MIN_WORDS
 from .store import NChapter, Narration, Outline
 
 PROMPTS = REPO_ROOT / "prompts"
@@ -288,12 +288,13 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
         only_paragraphs = _chapter_paragraphs(outline, want)
     elif phase != "outline":
         raise PromptError(f"unknown phase {phase!r}")
-    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]), "SOFTENERS_PER_1000": str(SOFTENERS_PER_1000), "WORDS_PER_THING": str(WORDS_PER_THING),
+    limits = {"MAX_SENTENCE_WORDS": str(MAX_SENTENCE_WORDS), "GROUND_MIN": str(GROUND_TARGET[0]), "GROUND_MAX": str(GROUND_TARGET[1]),
               "BUDGET_WINDOW": str(round(BUDGET_WINDOW * 100)), "OFF_LINE_PERCENT": str(round(OFF_LINE_MAX * 100)),
               "LOOK_INVITES_MAX": str(LOOK_INVITES_MAX), **number_placeholders()}
     voice_raw = _read("rules_voice.md", root, active_roles=active_roles)
+    history = earlier_lines.render(earlier_lines.load(pdir)) if active_roles is None or active_roles & {"cold_open", "outro"} else ""
     vals = {"BRIEF": render_brief(brief, only_paragraphs=only_paragraphs), "TARGET_WORDS": str(outline.budget_total) if outline else "", "WORDS_PER_SECOND": str(wps), **limits,
-            "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": earlier_lines.render(earlier_lines.load(pdir)), "RULES_VOICE": _fill(fill_kind_blocks(voice_raw, brief, root), limits)}
+            "NOTES": _notes(notes, opts["notes"]), "EARLIER_LINES": history, "RULES_VOICE": _fill(fill_kind_blocks(voice_raw, brief, root), limits)}
     if phase == "outline":
         vals["FORMAT_OUTLINE"] = _format_section("outline", root)
         if ending_card:                     # worker endcard: "When an ENDING CARD is given below the sources" (prompts/outline.md, point 6)
@@ -302,6 +303,8 @@ def build_prompt(phase: str, pdir: Path, *, notes: str = "", chapters: list[str]
         text = _fill(fill_kind_blocks(_read("outline.md", root), brief, root), vals)
     else:
         rest = [c.id for c in outline.chapters if c.id not in want]
+        if active_roles == {"outro"}:
+            rest = [c.id for c in outline.chapters if c.role == "closing" or c.id == answer_id(outline)]
         prev = render_written(narration, rest) if narration else ""
         vals["OUTLINE"] = render_outline(outline, include_kind=brief.get("kind") == "case")
         vals["FORMAT_SCRIPT"] = _format_section("script", root)

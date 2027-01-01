@@ -406,6 +406,8 @@ HINTS: dict[str, dict] = {
     "sheet_not_found": _t("no", "Use a sheet name listed by GET /api/projects/{pid}/scorecard (`sheets`)."),
     # pipewire: export can reject music that no longer matches the project.
     "music_invalid": _t("after_fix", "Correct the music issues listed in the response, then start the export again."),
+    "recording_over_half": _t("after_fix", "Shorten the passage or use other recordings so no recording covers more than half the video."),
+    "recording_not_calm": _t("after_fix", "Choose a recording from the available calm catalogue."),
 }
 
 
@@ -481,6 +483,34 @@ HINTS.update({
     "use_labels": _t("after_fix", "Use labels for two or more named parts in one view, each on its spoken word."),
     "label_needs_group": _t("after_fix", "Use a pointer for one named part, or add labels for the other named parts in the same view."),
     "label_word_not_name": _t("after_fix", "Move the label cue to the first word of the name in the narration."),
+})
+
+
+HINTS.update({
+    "heads_required": _t("after_fix", "List a region for each whole painted head in heads, including any hat or veil."),
+    "invalid_head_region": _t("after_fix", "Use a box containing one whole head including any hat or veil."),
+    "head_cut_view": _t("after_fix", "Adjust the camera to keep the named heads fully in frame."),
+    "first_moment_not_whole": _t("after_fix", "Show the whole painting in the first moment."),
+    "opening_close_view": _t("after_fix", "Widen the opening view to show a whole figure, group or painting."),
+    "closing_view_changes": _t("after_fix", "Hold one still view of the subject throughout the closing chapter."),
+    "closing_view_near_whole": _t("after_fix", "Frame the closing subject clearly or show the entire painting."),
+    "closing_view_detail": _t("after_fix", "Widen the closing view to include the entire subject."),
+    "region_view_near_whole": _t("after_fix", "Use a more specific region or show the whole painting."),
+    "region_out_of_frame": _t("after_fix", "Adjust the camera to include the entire named region."),
+    "detail_insufficient_pixels": _t("after_fix", "Use a higher resolution image for the detail or remove the magnifier."),
+    "main_as_borrowed": _t("after_fix", "Show the main painting as a whole or a region of it, or choose a different borrowed picture."),
+    "picture_unnameable": _t("after_fix", "Choose a picture with a descriptive record or request another picture."),
+    "picture_no_caption": _t("after_fix", "Write a short English caption using only the picture's recorded title, description or source page."),
+    "explainer_marks": _t("after_fix", "Remove painting marks while the timeline or family tree fills the screen."),
+    "explainer_misplaced": _t("after_fix", "Move the explainer to a permitted moment or show the painting here."),
+    "animations_too_many": _t("after_fix", "Reduce the number of animations to the limit in the validation message."),
+    "animation_cues_invalid": _t("after_fix", "Give three labelled cues in increasing word order, starting at the first word and staying within the animation."),
+    "animation_beats_invalid": _t("after_fix", "Give this animation exactly three beats."),
+    "animation_missing_cues": _t("after_fix", "Add a cue at the starting word of each of the three acts."),
+    "animation_cue_too_long": _t("after_fix", "Shorten the cue label to two to seven plain words within the character limit."),
+    "animation_missing_asset": _t("after_fix", "Provide the animation asset in the picture pool or change its ready status."),
+    "animation_unused": _t("after_fix", "Reference the animation in a moment or remove its entry."),
+    "animation_unknown": _t("after_fix", "Use an animation ID declared in the visual script."),
 })
 
 

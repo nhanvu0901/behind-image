@@ -101,7 +101,17 @@ def test_multiple_phrases_count_each_line_once_and_narrator_voice_passes():
 
 def test_prompt_cold_open_examples_pass_all_cold_open_and_voice_checks():
     script_tpl = (prompting.PROMPTS / "script.md").read_text(encoding="utf-8")
-    blocks = re.findall(r"```\n## c01 COLD OPEN\n(.+?)\n```", script_tpl, re.S)
+    # The prompt now models only the first breath. Exercise each cue in a full opening.
+    cues = re.findall(r"^- “(.+?)”$", script_tpl, re.M)
+    assert len(cues) == 3
+    blocks = [
+        f"{cues[0]} Three hunters are heading home with just one fox. Pieter Bruegel the Elder painted Hunters in the Snow in 1565. "
+        "Steep mountains rise behind the frozen village. Why put those peaks in flat Flanders? Let's find out.",
+        f"{cues[1]} In 1573, Paolo Veronese painted a banquet for a monastery. Armed men stand beside the guests. "
+        "Why did a painting of the Last Supper become The Feast in the House of Levi? Welcome to Raking Light.",
+        f"{cues[2]} Johannes Vermeer painted The Milkmaid around 1658. Her blue apron owes its colour to a stone that once cost as much as gold. "
+        "Why spend so much on an apron? Let's follow that blue.",
+    ]
 
     specs = [
         ("Hunters in the Snow", "Pieter Bruegel the Elder", "1565"),
@@ -135,7 +145,7 @@ def test_prompt_cold_open_examples_pass_all_cold_open_and_voice_checks():
         bad_codes = [
             i["code"] for i in iss
             if i["level"] in ("error", "warning")
-            and (i["code"].startswith("cold_open_") or i["code"] in ("attribution_phrase", "spoken_chars", "long_sentence", "beat_too_long"))
+            and (i["code"].startswith("cold_open_") or i["code"] in ("attribution_phrase", "spoken_chars", "long_sentence", "beat_too_long", "instruction_echo"))
         ]
         assert bad_codes == [], (title, iss)
 

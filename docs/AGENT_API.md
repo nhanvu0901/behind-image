@@ -336,6 +336,14 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `agy_timeout` | later | The agent ran past its time limit and was stopped: call again, or work on fewer chapters. |
 | `already_in_library` | after_fix | The painting is in the library from a book: send its key as `artwork_key` to add web research to it. |
 | `already_undone` | no | This turn was already undone. |
+| `animation_beats_invalid` | after_fix | Give this animation exactly three beats. |
+| `animation_cue_too_long` | after_fix | Shorten the cue label to two to seven plain words within the character limit. |
+| `animation_cues_invalid` | after_fix | Give three labelled cues in increasing word order, starting at the first word and staying within the animation. |
+| `animation_missing_asset` | after_fix | Provide the animation asset in the picture pool or change its ready status. |
+| `animation_missing_cues` | after_fix | Add a cue at the starting word of each of the three acts. |
+| `animation_unknown` | after_fix | Use an animation ID declared in the visual script. |
+| `animation_unused` | after_fix | Reference the animation in a moment or remove its entry. |
+| `animations_too_many` | after_fix | Reduce the number of animations to the limit in the validation message. |
 | `answer_budget_high` | after_fix | Keep the answer chapter budget at most 80 words. |
 | `answer_too_long` | after_fix | Answer directly in at most 80 words. Go straight to the thing kept for the answer. |
 | `approval_stale` | after_fix | The storyboard changed after it was approved: approve it again (POST /api/projects/{pid}/approve), then export (unchanged ~60 s parts are reused; a small edit only re-renders its changed parts). |
@@ -397,6 +405,9 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `closing_last_not_view` | after_fix | End the close on the view kept for it: make it the last sentence, in a beat that cites it, with nothing after it. |
 | `closing_no_view` | after_fix | Keep a view of the whole picture for the closing. |
 | `closing_too_long` | after_fix | Keep the close to at most 80 words and the last sentence to at most 25 words. Leave out recaps and new history. |
+| `closing_view_changes` | after_fix | Hold one still view of the subject throughout the closing chapter. |
+| `closing_view_detail` | after_fix | Widen the closing view to include the entire subject. |
+| `closing_view_near_whole` | after_fix | Frame the closing subject clearly or show the entire painting. |
 | `closing_view_outro_marks` | after_fix | Hold the closing view through the outro with no new marks or text. |
 | `codex_auth` | after_fix | Codex is not signed in on the server: the owner must run `codex login` there, then call again. |
 | `codex_config` | no | Codex on this machine cannot be used (too old or not running): choose another agent. |
@@ -415,6 +426,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `conflict` | after_fix | Read `detail`: the project is in a state that refuses this call. GET /api/projects/{pid}/state shows what to do first. |
 | `data_unusable` | after_fix | A data file of the project is missing or damaged: read `detail` for its name and repair it. |
 | `delete_not_confirmed` | after_fix | Call DELETE /api/projects/{pid}?confirm={pid}: `confirm` must be the exact project id. |
+| `detail_insufficient_pixels` | after_fix | Use a higher resolution image for the detail or remove the magnifier. |
 | `document_corrupt` | after_fix | Restore a good copy of the file `detail` names (the storyboard has POST /api/projects/{pid}/storyboard/restore), then call again. |
 | `document_invalid` | after_fix | The document has the wrong shape (see `detail`): send a document as GET returns it. |
 | `dossier_not_found` | no | This artwork has no dossier yet: rebuild the library (python -m bti.library build). |
@@ -437,10 +449,13 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `ending_length` | no | The answer and close are within the 90 to 160 word target. |
 | `ending_too_long` | after_fix | Keep the answer and close together to 90 to 160 words. |
 | `escalate` | after_fix | This request needs a closer look at the picture, more than the chosen scope or a picture the project does not have: on step 5 call again with mode deep, on step 4 search for the picture by hand. |
+| `explainer_marks` | after_fix | Remove painting marks while the timeline or family tree fills the screen. |
+| `explainer_misplaced` | after_fix | Move the explainer to a permitted moment or show the painting here. |
 | `export_file_not_found` | no | Use a file name listed by GET /api/projects/{pid}/export (`files`). |
 | `fact_on_do_not_use_all` | after_fix | Find a permitted source for the fact or remove the fact from the chapter. |
 | `fact_untold` | after_fix | Tell the listed fact in a beat of that chapter that cites it (the thing with what it is or meant), or remove it from the chapter's FACTS. |
 | `file_too_large` | after_fix | Send a file of a supported kind (jpg, jpeg, png, webp, mp4, webm, mov or m4v) of at most 80 MB. |
+| `first_moment_not_whole` | after_fix | Show the whole painting in the first moment. |
 | `forbidden` | no | This call is not allowed on this project; read `detail` for the rule. |
 | `frames_mismatch` | after_fix | The video has the wrong number of frames: call POST /api/projects/{pid}/export/start again; if it repeats, validate the storyboard. |
 | `gate_needs_human` | after_fix | Ask the owner to approve this gate on the page, or to turn automatic running on for this project and allow the gate (the switch on the page, PUT /api/projects/{pid}/auto), then call again. |
@@ -449,6 +464,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `ground_missing` | after_fix | Make the second outline chapter the ground, then approve the outline again. |
 | `ground_told_again` | after_fix | Shorten the later return and use it for a new point, then check the narration again. |
 | `hard_words` | after_fix | Replace the uncommon word with one that is easy to understand by ear. |
+| `head_cut_view` | after_fix | Adjust the camera to keep the named heads fully in frame. |
+| `heads_required` | after_fix | List a region for each whole painted head in heads, including any hat or veil. |
 | `history_file_not_found` | after_fix | Name a file that exists in the project's history/ folder, or leave `file` out to use the newest good one. |
 | `history_file_unreadable` | after_fix | The named history file is not a storyboard: name another file, or leave `file` out. |
 | `i_concludes_nothing` | after_fix | Make the narrator’s I say something that reaches a conclusion. |
@@ -473,6 +490,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `intro_thing_not_shown` | after_fix | Show the whole thing in its region or a region containing it, or remove the intro. |
 | `invalid` | after_fix | Correct the request as `detail` says and send it again. |
 | `invalid_field` | after_fix | Correct the fields listed in `fields` and send the call again. |
+| `invalid_head_region` | after_fix | Use a box containing one whole head including any hat or veil. |
 | `invalid_model` | after_fix | Send each role's model as a non-empty model id string. |
 | `invalid_payload` | after_fix | Send the body in the shape of the route: read `detail`, correct it and send again. |
 | `invalid_project_path` | no | Use a project id that names a folder directly under the projects folder. |
@@ -493,6 +511,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `longjob_not_found` | no | Use the job id the start call answered with (GET /api/projects/{pid}/longjobs lists the jobs of a project). |
 | `longjob_running` | later | Cancel the long job (POST /api/longjobs/{job_id}/cancel) or wait until it is finished, then call again. |
 | `look_invites` | after_fix | Bring the thing in by where it is; keep the invitations to look for the far moves of the eye. |
+| `main_as_borrowed` | after_fix | Show the main painting as a whole or a region of it, or choose a different borrowed picture. |
 | `main_asset_already_set` | after_fix | Use the main painting already chosen for this project. |
 | `main_asset_not_found` | after_fix | Choose the main painting on the page, then run again. |
 | `main_asset_unreadable` | after_fix | The main painting has no readable file: import it again (POST /api/projects/{pid}/picks/import with as_main). |
@@ -533,6 +552,7 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `nothing_to_say` | after_fix | The narration has no sentence to speak: write it (POST /api/projects/{pid}/narration/generate). |
 | `op_invalid` | after_fix | Correct the operation named in `detail` (GET the narration for the current beat and chapter ids), then send the ops again. |
 | `opener_repeated` | after_fix | Vary the opening when three sentences in a row in a chapter start with the same word (And, But, So or Now). Avoid starting a sentence with Or. |
+| `opening_close_view` | after_fix | Widen the opening view to show a whole figure, group or painting. |
 | `opening_cut_in_sentence` | after_fix | Keep one view for the whole opening sentence, with people together and pointers on named things. |
 | `opening_view_short` | after_fix | Keep each opening view at least five seconds; join a shorter sentence with its neighbour, showing people together and pointing to named things. |
 | `options_error` | after_fix | Correct the option named in `detail` and send the options again. |
@@ -575,6 +595,8 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `picks_no_main` | after_fix | Choose the main painting (POST /api/projects/{pid}/picks/import with as_main), then approve the picks. |
 | `picks_nothing_to_do` | no | Every line already has pictures: send redo true to choose them again, or name the lines in `beats`. |
 | `picks_shape` | after_fix | Save the picks again (PUT /api/projects/{pid}/picks): picks.json has the wrong shape (see `detail`). |
+| `picture_no_caption` | after_fix | Write a short English caption using only the picture's recorded title, description or source page. |
+| `picture_unnameable` | after_fix | Choose a picture with a descriptive record or request another picture. |
 | `plan_failed` | after_fix | The export could not be planned: GET /api/projects/{pid} shows the storyboard's issues; fix them first. |
 | `point_word_not_name` | after_fix | Move the pointer to the spoken word that names the region (or remove the pointer on a general or idea moment), then save the visual script again. |
 | `preview_running` | later | Wait until the preview is finished (GET /api/jobs/{job_id}), then call again. |
@@ -597,11 +619,15 @@ word) and `stale_revision` (storyboard, operations) both stay, with one sentence
 | `query_required` | after_fix | Send `query` (words to search for) or a `beat`. |
 | `range_not_satisfiable` | after_fix | Ask for a byte range inside the file, or send no Range header. |
 | `real_models_off` | no | Real model and paid calls are switched off on this machine (BTI_NO_REAL_MODELS): the owner must turn them on. |
+| `recording_not_calm` | after_fix | Choose a recording from the available calm catalogue. |
+| `recording_over_half` | after_fix | Shorten the passage or use other recordings so no recording covers more than half the video. |
 | `region_name` | after_fix | Use a region name made of letters, digits, - and _ (see `region` for the bad one). |
+| `region_out_of_frame` | after_fix | Adjust the camera to include the entire named region. |
 | `region_outside` | after_fix | Keep the region inside the picture (x and y between 0 and 1): see `region`. |
 | `region_repeat` | after_fix | Choose another relevant detail for some visits to this region, including visits caused by missing pictures. |
 | `region_shape` | after_fix | Give the region numeric x and y (and a short label): see `region` for the bad one. |
 | `region_small_in_frame` | after_fix | Show a part that fits the frame (a new region), or a view that holds it with what the words name. |
+| `region_view_near_whole` | after_fix | Use a more specific region or show the whole painting. |
 | `render_failed` | after_fix | Change the values of the shot (and overlay, technique, asset) the answer names, save the storyboard, then render again. |
 | `research_budget` | after_fix | The run used its calls or its dollars: read `detail`, then start it again from the pass it stopped in (POST /api/library/research/{id}/rerun) or ask the owner to raise the limits in config/research.json. |
 | `research_exists` | after_fix | Finish the open run of this painting first (accept, reject or cancel it: GET /api/library/research/{id} lists the calls), then start a new one. |

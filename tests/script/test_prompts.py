@@ -309,10 +309,11 @@ def test_instruction_limits_use_placeholders(tproj):
     for phase in ("outline", "script"):
         text = build_prompt(phase, tproj, outline=make_outline(approved=True))["text"]
         assert f"{GROUND_TARGET[0]} to {GROUND_TARGET[1]} percent" in text
-        assert f"at least {WORDS_PER_THING} words" in text
+        assert f"at least {WORDS_PER_THING} words" not in text
         assert f"at most {LOOK_INVITES_MAX} in a script" in text
         if phase == "script":
-            assert f"More than {SOFTENERS_PER_1000} in a thousand" in text
+            assert f"More than {SOFTENERS_PER_1000} in a thousand" not in text
+            assert "Keep certainty on the exact claim" in text
         n = prompting.number_placeholders()
         assert "THE COLD OPEN (%s to %s words" % (n["COLD_OPEN_MIN_WORDS"], n["COLD_OPEN_MAX_WORDS"]) in text
         assert "THE CLOSE is your last word, at most %s words" % n["CLOSING_MAX_WORDS"] in text
@@ -356,7 +357,7 @@ def test_b1_role_scoped_shapes_for_single_chapter_and_full_for_whole_script(tpro
 
     # Whole-script prompt keeps every shape section
     whole = build_prompt("script", tproj, outline=o)["text"]
-    for heading in ("THE COLD OPEN (", "Three worked cold opens", "THE GROUND comes straight",
+    for heading in ("THE COLD OPEN (", "Three opening cues", "THE GROUND comes straight",
                     "THE CHAPTERS between the ground", "THE ANSWER is the chapter",
                     "THE CLOSE is your last word", "THE OUTRO comes after the close", "THE ENDING CARD."):
         assert heading in whole, heading
@@ -366,14 +367,14 @@ def test_b1_role_scoped_shapes_for_single_chapter_and_full_for_whole_script(tpro
     body = build_prompt("script", tproj, outline=o, chapters=["c03"])["text"]
     assert "THE CHAPTERS between the ground" in body
     assert "<!--" not in body
-    for excluded in ("THE COLD OPEN (", "Three worked cold opens", "THE GROUND comes straight",
+    for excluded in ("THE COLD OPEN (", "Three opening cues", "THE GROUND comes straight",
                      "THE ANSWER is the chapter", "THE CLOSE is your last word",
                      "THE OUTRO comes after the close", "THE ENDING CARD."):
         assert excluded not in body, excluded
 
     # Cold open c01 keeps Cold Open + worked examples only
     cold = build_prompt("script", tproj, outline=o, chapters=["c01"])["text"]
-    assert "THE COLD OPEN (" in cold and "Three worked cold opens" in cold
+    assert "THE COLD OPEN (" in cold and "Three opening cues" in cold
     assert "THE GROUND comes straight" not in cold and "THE CHAPTERS between the ground" not in cold and "THE CLOSE is your last word" not in cold
 
     # Ground c02 keeps Ground only

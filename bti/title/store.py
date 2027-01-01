@@ -91,7 +91,7 @@ def _candidate(raw: Any) -> dict | None:
 
 
 def _suggestions(candidates: list) -> list:
-    return [{"title": c["text"], "why": c["why"], "kind": c["form"]} for c in candidates[:3]]
+    return [{"title": c["text"], "why": c.get("why", ""), "kind": c.get("form", "other")} for c in candidates[:3]]
 
 
 def publishing(doc: dict) -> dict:

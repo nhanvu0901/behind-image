@@ -26,8 +26,8 @@ REPO = Path(__file__).resolve().parents[2]
 RUN_PREFIX = "eval-"
 
 # the files a step's briefing is made of: their hash says whether the prompt changed between two runs
-BRIEFINGS = {"outline": ["prompts/outline.md", "prompts/rules_format.md"],
-             "narration": ["prompts/script.md", "prompts/rules_format.md", "prompts/rules_voice.md"],
+BRIEFINGS = {"outline": ["prompts/outline.md", "prompts/rules_format.md", "prompts/rules_voice.md"],
+             "narration": ["prompts/script.md", "prompts/rules_format.md", "prompts/rules_voice.md", "prompts/narration_editor.md"],
              "draft": ["skills/storyboard_draft/TASK.template.md"],
              "edit_storyboard": ["skills/storyboard_edit/FAST.template.md", "skills/storyboard_draft/TASK.template.md"],
              "edit_picks": ["skills/picks_edit/FAST.template.md"],

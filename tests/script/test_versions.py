@@ -26,7 +26,7 @@ def two(approved, tmp_path, monkeypatch):
         mock.set_judge_canned([answer])
         try:
             job = run(jobs, "narration", pdir, lambda j: versions.run_two(
-                j, pdir, MOCK, {"spec": MOCK}, "Use short sentences.", prompt_root=tmp_path, **options))
+                j, pdir, MOCK, {"spec": MOCK}, "Use short sentences.", prompt_root=tmp_path, context_spec=MOCK, **options))
         finally:
             mock.set_judge_canned([])
         assert job.state == "done", job.error
@@ -57,7 +57,7 @@ def test_two_full_passes_and_random_labels(two, monkeypatch, mapping, winner):
     monkeypatch.setattr(versions, "assign_labels", lambda: mapping)
     result, narration, alt, record = start("Here is the pick.\n```json\n" + answer("B") + "\n```")
 
-    assert len([c for c in mock.CALLS if c["user"].startswith("PHASE: reader")]) == 2
+    assert len([c for c in mock.CALLS if c["user"].startswith("PHASE: narration_editor")]) == 2
     [material] = judge_calls(prompt)
     for label in ("A", "B"):
         assert f"NARRATION {label}" in material and f"NUMBERS OF NARRATION {label}" in material

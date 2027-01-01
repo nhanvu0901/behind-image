@@ -205,11 +205,16 @@ def test_job_repairs_repetition_with_evidence(tproj):
     store.approve(tproj, 'outline', o.rev())
     mock.CALLS.clear()
     job = wait(jobs.start('narration', tproj.name, 'mock', lambda j: generate.run_narration(j, tproj, spec)))
-    retries = [c['user'] for c in mock.CALLS if c['retry']]
-    assert job.result['repetition_repaired'] and retries
-    assert any('Each point may be said at most twice' in text and 'Beats b0' in text and ' repeat ' in text
-               and 'Earlier wording: "' in text and 'Here is the chapter to revise:' in text
-               for text in retries)
+    assert not [c for c in mock.CALLS if c['retry']]
+    prompt, = [c['user'] for c in mock.CALLS if c['user'].startswith('PHASE: narration_editor')]
+    n = store.load_narration(tproj)
+    assert job.result['rev'] == n.rev()
+    issues = repetition_issues(n, outline=o)
+    assert issues
+    for issue in issues:
+        assert issue["code"] in prompt and all(bid in prompt for bid in issue["beats"])
+        if "words" in issue:
+            assert issue["words"] in prompt
 
 
 def test_brief_uses_known_visual_cast_for_name_exemption(tproj):

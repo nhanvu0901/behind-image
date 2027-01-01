@@ -56,35 +56,46 @@ def _read_job(approved):
     return run(jobs, "narration", pdir, lambda job: generate.run_narration(job, pdir, MOCK))
 
 
-def _reader_calls():
-    return [c for c in mock.CALLS if c["user"].startswith("PHASE: reader")]
+def _editor_calls():
+    return [c for c in mock.CALLS if c["user"].startswith("PHASE: narration_editor")]
 
 
-def _rewrite_calls():
-    return [c["user"] for c in mock.CALLS if c["retry"] and "A first-time viewer read" in c["user"]]
+def _propose(monkeypatch, approved, edits, **review):
+    _, pdir = approved
+    complete = mock.complete
+    prompts = []
 
+    def respond(spec, system, user, **kwargs):
+        if not user.startswith("PHASE: narration_editor"):
+            return complete(spec, system, user, **kwargs)
+        prompts.append(user)
+        return json.dumps({"ops": edits(store.load_narration(pdir)), "unresolved": [],
+                           "review": {"follows": True, "missing": "", "lost": [], **review}})
 
-def test_reader_rewrites_one_chapter_and_keeps_the_second_answer(approved):
-    add = {"id": "c03", "adds": "Nothing"}
-    first = {"question": "Who is standing there?", "follows": "yes", "chapters": [add]}
-    second = {"question": "What does the mirror show?", "answer": "Two figures.", "follows": "no",
-              "missing": "What makes them witnesses.", "chapters": [{"id": "c04", "adds": "nothing"}],
-              "lost": [1], "unexplained": ["The frame"]}
-    mock.set_reader_canned([json.dumps(first), json.dumps(second)])
-    try:
-        job = _read_job(approved)
-    finally:
-        mock.set_reader_canned([])
+    monkeypatch.setattr(mock, "complete", respond)
+    job = _read_job(approved)
     assert job.state == "done", job.error
-    assert len(_reader_calls()) == 2
-    rewrite, = _rewrite_calls()
-    assert "Chapters to write now: c03" in rewrite
-    assert "Who is standing there? Of this chapter they said that it told them nothing the answer needs." in rewrite
+    assert len(prompts) == 1 and not [c for c in mock.CALLS if c["retry"]]
+    return job, prompts[0]
+
+
+def _edit(b, old, new):
+    return {"op": "replace_text", "beat": b.id, "old": old, "new": new}
+
+
+def test_editor_preserves_reader_issues_on_final_revision(approved, monkeypatch):
+    def edits(n):
+        return [_edit(n.chapter("c03").beats[0], "Look closely", "Look carefully")]
+
+    job, _ = _propose(monkeypatch, approved, edits, question="What does the mirror show?", answer="Two figures.",
+                      follows=False, missing="What makes them witnesses.", chapters=[{"id": "c04", "adds": "nothing"}],
+                      lost=[1], unexplained=["The frame"])
     assert job.result["reader"]["question"] == "What does the mirror show?"
     _, pdir = approved
     n = store.load_narration(pdir)
     o = store.load_outline(pdir)
-    assert n.reader_review["rewritten"] == ["c03"]
+    assert job.result["reader_repaired"] == ["c03"]
+    assert reader.current_review(n)["ops"][0]["beat"] == n.chapter("c03").beats[0].id
     issues = {i["code"]: i for i in validate_narration(n, o) if i["code"].startswith("reader_")}
     assert issues["reader_question"]["args"]["answer"] == "Two figures."
     assert issues["reader_chapter_adds_nothing"]["chapter"] == "c04"
@@ -96,31 +107,15 @@ def test_reader_rewrites_one_chapter_and_keeps_the_second_answer(approved):
     assert not any(i["code"].startswith("reader_") for i in validate_narration(store.load_narration(pdir), o))
 
 
-def test_reader_rewrites_all_lost_body_chapters_in_outline_order(approved, monkeypatch):
-    first = {"question": "What is it?", "follows": "yes",
-             "chapters": [{"id": cid, "adds": "nothing"} for cid in ("c05", "c04", "c03")]}
-    # Flag the first beat of every chapter, including the cold open.
-    def flag_lost(user):
-        import re
-
-        found = re.findall(r"^c\d+ [^\n]+\n\[(\d+)\]", user, re.M)
-        return json.dumps({**first, "lost": [int(k) for k in found]})
-
-    answers = [flag_lost, lambda _: '{"follows":"yes"}']
-    monkeypatch.setattr(mock, "_mock_reader", lambda user: answers.pop(0)(user))
-    job = _read_job(approved)
-    assert job.state == "done", job.error
-    assert len(_reader_calls()) == 2
-    calls = _rewrite_calls()
-    assert [t.split("Chapters to write now: ")[1].splitlines()[0] for t in calls] == ["c02", "c03", "c04", "c05", "c06"]
-    assert 'At the paragraph that begins "' in calls[0]
-    assert "they said that it told them nothing the answer needs." in calls[1]
-    assert "they could not tell why they were being told this." in calls[1]
-    assert "Keep every fact marked step or other, the budget and the voice rules" in calls[1]
-    assert "Keep every fact of the chapter's FACTS line" not in calls[1]
-    assert (" If the paragraph they were lost at rests on a fact marked ground, aside or background that this chapter "
-            "does not need there, say that fact as a short clause inside the sentence that uses it, or leave it out of "
-            "this chapter. Every fact marked step or other stays.") in calls[1]
+def test_editor_receives_all_chapters_in_order_and_preserves_facts(approved, monkeypatch):
+    job, prompt = _propose(monkeypatch, approved, lambda n: [], lost=[1, 2, 3],
+                           chapters=[{"id": cid, "adds": "nothing"} for cid in ("c05", "c04", "c03")])
+    n = store.load_narration(approved[1])
+    positions = [prompt.index(b.id) for c in n.chapters for b in c.beats]
+    assert positions == sorted(positions)
+    assert job.result["reader"]["lost"] == [1, 2, 3]
+    assert [i["chapter"] for i in job.result["issues"] if i["code"] == "reader_chapter_adds_nothing"] == ["c03","c04","c05"]
+    assert "Preserve order, beat IDs, facts, show" in prompt
 
 
 @pytest.mark.parametrize("fail", ["call", "parse"])
@@ -128,7 +123,7 @@ def test_reader_failure_is_an_info_issue_and_the_job_still_finishes(approved, mo
     call_model = generate.call_model
 
     def call(spec, system, user, job, **kw):
-        if user.startswith("PHASE: reader"):
+        if user.startswith("PHASE: narration_editor"):
             if fail == "call":
                 raise JobError("http", "mock reader call failed")
             return "invalid response"
@@ -146,7 +141,7 @@ def test_reader_waits_until_all_chapters_are_written(approved):
     jobs, pdir = approved
     job = run(jobs, "narration", pdir, lambda j: generate.run_narration(j, pdir, MOCK, chapters=["c01"]))
     assert job.state == "done", job.error
-    assert not _reader_calls()
+    assert not _editor_calls()
 
 
 def test_reader_feedback_never_overwrites_a_concurrent_owner_edit(approved, monkeypatch):
@@ -155,12 +150,13 @@ def test_reader_feedback_never_overwrites_a_concurrent_owner_edit(approved, monk
     first_text = "The owner changed this paragraph."
 
     def call(spec, system, user, job, **kw):
-        if user.startswith("PHASE: reader"):
+        if user.startswith("PHASE: narration_editor"):
             with store.script_lock(pdir):
                 current = store.load_narration(pdir)
+                op = _edit(current.chapter("c02").beats[0], "Look closely", "Look carefully")
                 current.chapter("c03").beats[0].text = first_text
                 store.save_narration(pdir, current)
-            return '{"follows":"yes","chapters":[{"id":"c03","adds":"nothing"}]}'
+            return json.dumps({"ops": [op], "unresolved": [], "review": {"follows": True, "lost": [], "missing": ""}})
         return call_model(spec, system, user, job, **kw)
 
     monkeypatch.setattr(generate, "call_model", call)
@@ -168,6 +164,7 @@ def test_reader_feedback_never_overwrites_a_concurrent_owner_edit(approved, monk
     assert job.state == "done", job.error
     current = store.load_narration(pdir)
     assert current.chapter("c03").beats[0].text == first_text
+    assert current.chapter("c02").beats[0].text.startswith("Look closely")
     assert "reader" not in job.result
     assert not any(i["code"].startswith("reader_") for i in validate_narration(current, store.load_outline(pdir)))
 
@@ -206,37 +203,22 @@ def test_word_findings_are_capped_after_filtering():
     assert reader.parse_reader(json.dumps({"words": ["absent", *words]}), n)["words"] == words[:20]
 
 
-def test_word_only_rewrites_use_a_second_read_of_the_cold_open_and_outro(approved, monkeypatch):
+def test_hard_words_in_protected_lines_are_reported_without_a_second_read(approved, monkeypatch):
     original = mock._mock_script
-    prompts = []
 
     def respond(user, retry, cut=False):
-        text = original(user, retry, cut)
-        if "Chapters to write now: c01" in user:
-            if "A listener whose English" not in user:
-                text = text.replace("does this painting actually show?", "do these wall leaflets show?")
-            else:
-                prompts.append(user)
-        if "Chapters to write now: c07" in user:
-            if "A listener whose English" in user:
-                prompts.append(user)
-            text = text.replace("that quiet room", "that labyrinth").replace("saw this room", "saw this labyrinth")
-        return text
+        return (original(user, retry, cut).replace("does this painting actually show?", "do these wall leaflets show?")
+                .replace("that quiet room", "that labyrinth").replace("saw this room", "saw this labyrinth"))
 
     monkeypatch.setattr(mock, "_mock_script", respond)
-    mock.set_reader_canned(['{"words":["leaflets","labyrinth"]}', '{"words":["leaflets","labyrinth"]}'])
-    try:
-        job = _read_job(approved)
-    finally:
-        mock.set_reader_canned([])
-    assert job.state == "done", job.error
-    assert len(_reader_calls()) == 2
-    assert len(prompts) == 2
-    assert "Keep the painting and painter names within the first 72 words, the core question, and the closing invitation." in prompts[0]
-    assert "Keep its one ask." in prompts[1]
-    assert job.result["reader_repaired"] == ["c01", "c07"]
+    def edits(n):
+        return [_edit(n.chapters[0].beats[-1], "leaflets", "notes"),
+                _edit(n.chapters[-1].beats[0], "labyrinth", "room")]
+
+    job, _ = _propose(monkeypatch, approved, edits, words=["leaflets", "labyrinth"])
+    assert len(job.result["unresolved"]) == 2
     warnings = [i for i in job.result["issues"] if i["code"] == "hard_words"]
-    assert [(i["chapter"], i["word"]) for i in warnings] == [("c07", "labyrinth")]
+    assert [(i["chapter"], i["word"]) for i in warnings] == [("c01", "leaflets"), ("c07", "labyrinth")]
 
 
 @pytest.mark.parametrize("mark", ["ground", "aside", "background", "step", "other"])
@@ -294,132 +276,50 @@ def test_unexplained_with_paragraph_and_missing_answer_reach_rewrite_notes():
     assert "Earlier chapters never explained who commissioned the panel." in notes["c02"]
 
 
-def test_post_reader_repetition_repair_fixes_overlap_introduced_by_reader_rewrite(approved, monkeypatch):
-    from bti.script.validate import repetition_issues
-
+@pytest.mark.parametrize("bad, code", [
+    ("Historians argue that the light marks a quiet warning.", "attribution_phrase"),
+    ("Another figure sits on a quiet wooden stool beside the narrow window in silence.", "sentence_repeated"),
+])
+def test_editor_drops_new_repetition_or_attribution_without_rewriting(approved, monkeypatch, bad, code):
     original = mock._mock_script
     overlap = "a quiet wooden stool beside the narrow window"
-    events = []
-
-    def add_line(text: str, line: str) -> str:
-        marker = "\nWORD COUNT: n/a"
-        assert marker in text
-        return text.replace(marker, f"\n{line}\n{marker}", 1)
 
     def respond(user, retry, cut=False):
         text = original(user, retry, cut)
-        if "Chapters to write now: c02" in user and not retry:
-            return add_line(text, f"There is {overlap} in this room.\n>> facts: f01 | show: the room\n")
-        if "Chapters to write now: c03" in user and retry and "A first-time viewer read" in user:
-            events.append("reader_rewrite")
-            return add_line(text, f"Another figure sits on {overlap} in silence.\n>> facts: f02 | show: the room\n")
-        if (
-            "Chapters to write now: c03" in user
-            and retry
-            and "Each point may be said at most twice" in user
-            and "quiet wooden stool" in user
-        ):
-            events.append("post_repeat_repair")
-            return add_line(text, "Another figure sits near the shuttered opening in silence.\n>> facts: f02 | show: the room\n")
+        if "Chapters to write now: c02" in user:
+            return text.replace("Look closely and you will see it.", f"There is {overlap} in this room.", 1)
         return text
 
     monkeypatch.setattr(mock, "_mock_script", respond)
-    mock.set_reader_canned(['{"follows":"yes","chapters":[{"id":"c03","adds":"nothing"}]}', '{"follows":"yes"}'])
-    try:
-        job = _read_job(approved)
-    finally:
-        mock.set_reader_canned([])
-    assert job.state == "done", job.error
-    assert events == ["reader_rewrite", "post_repeat_repair"]
-    assert "c03" in job.result["reader_repaired"]
-    assert "c03" in job.result["repetition_repaired"]
-    assert job.result["repetition_repaired"].count("c03") == 1
-    assert len(_reader_calls()) == 2
-    _, pdir = approved
-    n = store.load_narration(pdir)
-    o = store.load_outline(pdir)
-    assert not [i for i in repetition_issues(n, outline=o) if i["code"] == "sentence_repeated" and "quiet wooden stool" in i.get("words", "")]
+    def edits(n):
+        return [_edit(n.chapter("c03").beats[0], "Look closely and you will see it.", bad)]
+
+    job, _ = _propose(monkeypatch, approved, edits)
+    assert job.result["unresolved"][0]["reason"] in {code, "return_same_words"}
+    n = store.load_narration(approved[1])
+    issues = validate_narration(n, store.load_outline(approved[1]))
+    assert not [i for i in issues if i["code"] == code and (code == "attribution_phrase" or "quiet wooden stool" in i["words"])]
 
 
-def test_post_reader_attribution_repair_removes_phrase_introduced_by_reader_rewrite(approved, monkeypatch):
+def test_initial_attribution_reaches_editor_and_is_removed(approved, monkeypatch):
     from bti.script.sourcenames import find_attribution
-
     original = mock._mock_script
-    events = []
-
-    def add_line(text: str, line: str) -> str:
-        marker = "\nWORD COUNT: n/a"
-        assert marker in text
-        return text.replace(marker, f"\n{line}\n{marker}", 1)
+    line = "Historians argue that the mirror reflects a second guest."
 
     def respond(user, retry, cut=False):
         text = original(user, retry, cut)
-        if "Chapters to write now: c03" in user and retry and "A first-time viewer read" in user:
-            events.append("reader_rewrite")
-            return add_line(text, "Historians argue that the light marks a quiet warning.\n>> facts: f02 | show: the room\n")
-        if (
-            "Chapters to write now: c03" in user
-            and retry
-            and "Drop these attribution phrase(s):" in user
-            and "Historians" in user
-        ):
-            events.append("post_attribution_repair")
-            return add_line(text, "The light marks a quiet warning.\n>> facts: f02 | show: the room\n")
+        if "Chapters to write now: c02" in user:
+            return text.replace("Look closely and you will see it.", line, 1)
         return text
 
     monkeypatch.setattr(mock, "_mock_script", respond)
-    mock.set_reader_canned(['{"follows":"yes","chapters":[{"id":"c03","adds":"nothing"}]}', '{"follows":"yes"}'])
-    try:
-        job = _read_job(approved)
-    finally:
-        mock.set_reader_canned([])
-    assert job.state == "done", job.error
-    assert events == ["reader_rewrite", "post_attribution_repair"]
-    assert "c03" in job.result["reader_repaired"]
-    assert "c03" in job.result["repetition_repaired"]
-    assert len(_reader_calls()) == 2
-    _, pdir = approved
-    n = store.load_narration(pdir)
-    assert not [b.id for c in n.chapters for b in c.beats if find_attribution(b.text)]
+    def edits(n):
+        return [_edit(n.chapter("c02").beats[0], line, "The mirror reflects a second guest.")]
 
-
-def test_initial_attribution_repair_removes_phrase(approved, monkeypatch):
-    from bti.script.sourcenames import find_attribution
-
-    original = mock._mock_script
-    events = []
-
-    def add_line(text: str, line: str) -> str:
-        marker = "\nWORD COUNT: n/a"
-        assert marker in text
-        return text.replace(marker, f"\n{line}\n{marker}", 1)
-
-    def respond(user, retry, cut=False):
-        text = original(user, retry, cut)
-        if "Chapters to write now: c02" in user and not retry:
-            events.append("initial_write")
-            return add_line(text, "Historians argue that the mirror reflects a second guest.\n>> facts: f01 | show: the room\n")
-        if (
-            "Chapters to write now: c02" in user
-            and retry
-            and "Drop these attribution phrase(s):" in user
-            and "Historians" in user
-        ):
-            events.append("initial_attribution_repair")
-            return add_line(text, "The mirror reflects a second guest.\n>> facts: f01 | show: the room\n")
-        return text
-
-    monkeypatch.setattr(mock, "_mock_script", respond)
-    mock.set_reader_canned(['{"follows":"yes"}'])
-    try:
-        job = _read_job(approved)
-    finally:
-        mock.set_reader_canned([])
-    assert job.state == "done", job.error
-    assert events == ["initial_write", "initial_attribution_repair"]
-    assert "c02" in job.result["repetition_repaired"]
-    _, pdir = approved
-    n = store.load_narration(pdir)
+    job, prompt = _propose(monkeypatch, approved, edits)
+    assert "attribution_phrase" in prompt and line in prompt
+    assert "c02" in job.result["reader_repaired"]
+    n = store.load_narration(approved[1])
     assert not [b.id for c in n.chapters for b in c.beats if find_attribution(b.text)]
 
 
@@ -556,94 +456,35 @@ def test_sentence_issues_appear_once_in_rewrite_notes():
     assert "leaflets" in note
 
 
-def test_viewer_rewrite_prompt_always_includes_original_chapter_and_guards_facts(approved, monkeypatch):
-    _, pdir = approved
-    original = mock._mock_script
-    captured_prompts: list[str] = []
-    original_c03_rendered: list[str] = []
+def test_editor_sees_original_beats_and_cannot_remove_citations(approved, monkeypatch):
+    def edits(n):
+        b = n.chapter("c03").beats[0]
+        return [{"op": "set_facts", "beat": b.id, "facts": []}, _edit(b, b.text, "")]
 
-    def respond(user, retry, cut=False):
-        if "Chapters to write now: c03" in user and retry and "A first-time viewer" in user:
-            captured_prompts.append(user)
-            # First test: try returning a chapter that drops required fact f02 -> must be rejected when targeted!
-            if "flagged these specific sentences" in user:
-                return "## c03 THE MIRROR\nOnly a filler line without facts.\n>> facts: none | show: the room\nWORD COUNT: n/a\n"
-        return original(user, retry, cut)
-
-    monkeypatch.setattr(mock, "_mock_script", respond)
-
-    def make_reader_answer(user):
-        # Capture the exact first sentence of c03 from the reader prompt
-        import re
-        m = re.search(r"^c03 [^\n]+\n\[(\d+)\] (.+)$", user, re.M)
-        assert m, user
-        para = int(m.group(1))
-        first_sent = m.group(2).split(".")[0] + "."
-        # Also snapshot current c03 on disk
-        cur = store.load_narration(pdir)
-        original_c03_rendered.append(prompting.render_chapter(cur.chapter("c03")))
-        return json.dumps({
-            "follows": "yes",
-            "sentence_issues": [{
-                "paragraph": para,
-                "sentence": first_sent,
-                "kind": "redundant_conclusion",
-                "action": "delete",
-                "reason": "Already clear.",
-            }],
-        })
-
-    answers = [make_reader_answer, lambda _: '{"follows":"yes"}']
-    monkeypatch.setattr(mock, "_mock_reader", lambda user: answers.pop(0)(user))
-    job = _read_job(approved)
-    assert job.state == "done", job.error
-    assert len(captured_prompts) == 1
-    assert original_c03_rendered[0] in captured_prompts[0]
-    assert "Here is the exact chapter to revise:" in captured_prompts[0]
-    assert "Do not regenerate the chapter from its outline." in captured_prompts[0]
-    # Because the targeted rewrite dropped required chapter facts, c03 was NOT overwritten.
+    job, prompt = _propose(monkeypatch, approved, edits)
+    chapter = store.load_narration(approved[1]).chapter("c03")
+    assert all(b.id in prompt and b.text in prompt and ", ".join(b.facts) in prompt for b in chapter.beats)
+    assert "Never rewrite a chapter" in prompt
     assert "c03" not in job.result.get("reader_repaired", [])
+    assert len(job.result["unresolved"]) == 2 and chapter.beats[0].facts
 
 
 def test_targeted_delete_succeeds_when_required_facts_are_preserved(approved, monkeypatch):
-    _, pdir = approved
     original = mock._mock_script
     redundant = "That fire outside the inn places this snowy scene inside a calendar of the year."
-
-    deleted = [False]
 
     def respond(user, retry, cut=False):
         text = original(user, retry, cut)
         if "Chapters to write now: c03" in user:
-            if "flagged these specific sentences" in user:
-                deleted[0] = True
-                # Remove only the redundant sentence, preserving all required facts
-                return original(user, False, cut)
-            if not deleted[0]:
-                return text.replace("\n>> facts:", f" {redundant}\n>> facts:", 1)
+            return text.replace("\n>> facts:", f" {redundant}\n>> facts:", 1)
         return text
 
     monkeypatch.setattr(mock, "_mock_script", respond)
+    def edits(n):
+        return [_edit(n.chapter("c03").beats[0], redundant, "")]
 
-    def make_reader_answer(user):
-        import re
-        m = re.search(r"^\[(\d+)\] .*" + re.escape(redundant), user, re.M)
-        assert m, user
-        return json.dumps({
-            "follows": "yes",
-            "sentence_issues": [{
-                "paragraph": int(m.group(1)),
-                "sentence": redundant,
-                "kind": "redundant_conclusion",
-                "action": "delete",
-                "reason": "Already established by prior sentences.",
-            }],
-        })
-
-    answers = [make_reader_answer, lambda _: '{"follows":"yes"}']
-    monkeypatch.setattr(mock, "_mock_reader", lambda user: answers.pop(0)(user))
-    job = _read_job(approved)
-    assert job.state == "done", job.error
+    job, prompt = _propose(monkeypatch, approved, edits)
+    assert redundant in prompt
     assert "c03" in job.result.get("reader_repaired", [])
-    n = store.load_narration(pdir)
+    n = store.load_narration(approved[1])
     assert all(redundant not in b.text for b in n.chapter("c03").beats)

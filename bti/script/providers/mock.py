@@ -368,6 +368,10 @@ def complete(spec: dict, system: str, user: str, *, timeout: float = 60, on_prog
         text = _mock_outline(user, retry)
     elif "PHASE: script" in user[:40]:
         text = _mock_script(user, retry, CUT_MARK in user)
+    elif user.startswith("PHASE: narration_editor"):
+        text = json.dumps({"ops": [], "unresolved": [], "review": {
+            "question": "What is shown in the painting?", "answer": "The details explain the scene.",
+            "follows": True, "missing": "", "lost": [], "context": {"needed": False}}})
     elif user.startswith("PHASE: context_check"):
         text = _mock_context_check(user)
     elif user.startswith("PHASE: reader"):

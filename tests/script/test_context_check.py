@@ -175,172 +175,76 @@ def test_build_rewrite_note_anchor_and_fallback():
     assert context_check.build_rewrite_note({"needed": False}, n, o) is None
 
 
-def test_run_narration_context_check_runs_before_reader_and_uses_context_spec(approved, monkeypatch):
+def test_one_editor_uses_context_spec_and_keeps_context_record(approved, monkeypatch):
     jobs, pdir = approved
-    order: list[str] = []
     ctx_spec = {**MOCK, "id": "mock-context-neon"}
-    original_call = generate.call_model
+    original = generate.call_model
+    calls = []
 
-    def spy_call(spec, system, user, job, **kw):
-        if user.startswith("PHASE: context_check"):
-            order.append(f"context_check:{spec['id']}")
-        elif user.startswith("PHASE: reader"):
-            order.append(f"reader:{spec['id']}")
-        return original_call(spec, system, user, job, **kw)
+    def spy(spec, system, user, job, **kw):
+        if not user.startswith("PHASE: script"):
+            calls.append((spec["id"], user.splitlines()[0]))
+            return json.dumps({"ops": [], "unresolved": [], "review": {
+                "follows": True, "missing": "", "lost": [], "context": {"needed": False, "reason": "Everyday scene."}}})
+        return original(spec, system, user, job, **kw)
 
-    monkeypatch.setattr(generate, "call_model", spy_call)
-    mock.set_context_canned([json.dumps({"needed": False, "reason": "Everyday scene."})])
-    mock.set_reader_canned([json.dumps({"follows": "yes"})])
-    try:
-        job = run(jobs, "narration", pdir, lambda j: generate.run_narration(j, pdir, MOCK, context_spec=ctx_spec))
-    finally:
-        mock.set_context_canned([])
-        mock.set_reader_canned([])
-
+    monkeypatch.setattr(generate, "call_model", spy)
+    job = run(jobs, "narration", pdir, lambda j: generate.run_narration(j, pdir, MOCK, context_spec=ctx_spec))
     assert job.state == "done", job.error
-    assert order == ["context_check:mock-context-neon", "reader:mock"]
+    assert calls == [("mock-context-neon", "PHASE: narration_editor")]
     assert job.result["context_check"] == {"needed": False, "rewritten": False, "reason": "Everyday scene."}
     saved = store.read_object(store.script_dir(pdir) / store.NARRATION_CONTEXT_FILE, "script")
     assert saved["answer"]["needed"] is False
-    # Zero context-rewrite calls happened
+    assert saved["rev"] == store.load_narration(pdir).rev()
     assert not [c for c in mock.CALLS if c["retry"] and "Add a brief clarification" in c["user"]]
 
 
-def test_run_narration_context_check_inserts_one_beat_with_slack_before_reader(approved, monkeypatch):
-    jobs, pdir = approved
-    events: list[str] = []
-    original_mock_script = mock._mock_script
-    original_call = generate.call_model
-    ctx_spec = {**MOCK, "id": "mock-context-neon"}
-    inserted_sentence = (
-        "In a Dutch town, a guild chapel was a small side altar funded by local craftspeople. "
-        "It gave tradesmen a shared place to gather and honor their trade each year."
-    )
-
-    def respond_script(user, retry, cut=False):
-        text = original_mock_script(user, retry, cut)
-        if "Chapters to write now: c02" in user and retry and "Add a brief clarification" in user:
-            events.append("context_rewrite")
-            # Insert a 31-word dedicated clarification beat with >> facts: none so it exceeds tight budgets only within +80 slack
-            marker = "\nWORD COUNT: n/a"
-            extra = (
-                f"\n{inserted_sentence} "
-                "That background explains why their gathering hall mattered to the whole city.\n"
-                ">> facts: none | show: the hall where the group gathered\n"
-            )
-            return text.replace(marker, extra + marker, 1)
-        return text
-
-    def spy_call(spec, system, user, job, **kw):
-        if user.startswith("PHASE: context_check"):
-            events.append("context_check")
-            assert spec["id"] == "mock-context-neon"
-        elif user.startswith("PHASE: reader"):
-            events.append("reader")
-            assert inserted_sentence in user
-        return original_call(spec, system, user, job, **kw)
-
-    monkeypatch.setattr(mock, "_mock_script", respond_script)
-    monkeypatch.setattr(generate, "call_model", spy_call)
-    mock.set_context_canned([json.dumps({
-        "needed": True,
-        "concept": "guild chapel",
-        "chapter": "c02",
-        "after_paragraph": 2,
-        "reason": "Modern viewers do not know what a guild chapel did.",
-        "explain": "A guild chapel was a side altar paid for by local tradespeople for shared gatherings.",
-        "painting_link": "That explains why the room mattered to the city.",
-    })])
-    mock.set_reader_canned([json.dumps({"follows": "yes"})])
-    try:
-        # Force c02 near its budget top so CONTEXT_EXPLAIN_SLACK_WORDS=80 is actually exercised
-        o = store.load_outline(pdir)
-        o.chapter("c02").word_budget = 80
-        store.save_outline(pdir, o)
-        store.approve(pdir, "outline", o.rev())
-        job = run(jobs, "narration", pdir, lambda j: generate.run_narration(j, pdir, MOCK, context_spec=ctx_spec))
-    finally:
-        mock.set_context_canned([])
-        mock.set_reader_canned([])
-
-    assert job.state == "done", job.error
-    assert events == ["context_check", "context_rewrite", "reader"]
-    assert job.result["context_check"] == {
-        "needed": True,
-        "concept": "guild chapel",
-        "chapter": "c02",
-        "rewritten": True,
-    }
-    n = store.load_narration(pdir)
-    c02_texts = [b.text for b in n.chapter("c02").beats]
-    assert any(inserted_sentence in t for t in c02_texts)
-    assert any(b.facts == [] and inserted_sentence in b.text for b in n.chapter("c02").beats)
-    saved = store.read_object(store.script_dir(pdir) / store.NARRATION_CONTEXT_FILE, "script")
-    assert saved["rewritten"] == "c02"
-    assert saved["rev_after"] == n.rev()
-
-
-def test_run_narration_context_check_post_repair_cleans_attribution_before_reader(approved, monkeypatch):
+@pytest.mark.parametrize("attribution", [False, True])
+def test_context_clarification_uses_existing_cited_beat_or_rejects_attribution(approved, monkeypatch, attribution):
     from bti.script.sourcenames import find_attribution
 
     jobs, pdir = approved
-    events: list[str] = []
-    original_mock_script = mock._mock_script
-    original_call = generate.call_model
+    o = store.load_outline(pdir)
+    chapter = o.chapter("c02")
+    chapter.word_budget = 80
+    fact = next(f for f in o.facts if f.id == chapter.facts[0])
+    fact.claim = "The guild chapel was a place for local tradespeople to pray together."
+    store.save_outline(pdir, o)
+    store.approve(pdir, "outline", o.rev())
+    explanation = ("Historians argue that " if attribution else "") + "Local tradespeople prayed together in the guild chapel."
+    original = generate.call_model
+    before = []
+    prompts = []
 
-    def respond_script(user, retry, cut=False):
-        text = original_mock_script(user, retry, cut)
-        marker = "\nWORD COUNT: n/a"
-        if "Chapters to write now: c02" in user and retry and "Add a brief clarification" in user:
-            events.append("context_rewrite")
-            extra = (
-                "\nHistorians argue that a guild chapel served as a shared hall for local tradespeople.\n"
-                ">> facts: none | show: the hall where the group gathered\n"
-            )
-            return text.replace(marker, extra + marker, 1)
-        if "Chapters to write now: c02" in user and retry and "Drop these attribution phrase(s):" in user:
-            events.append("post_context_repair")
-            extra = (
-                "\nA guild chapel served as a shared hall for local tradespeople.\n"
-                ">> facts: none | show: the hall where the group gathered\n"
-            )
-            return text.replace(marker, extra + marker, 1)
-        return text
+    def answer(spec, system, user, job, **kw):
+        if not user.startswith("PHASE: narration_editor"):
+            return original(spec, system, user, job, **kw)
+        prompts.append(user)
+        n = store.load_narration(pdir)
+        b = n.chapter("c02").beats[0]
+        before.append(b)
+        return json.dumps({"ops": [{"op": "replace_text", "beat": b.id, "old": fact.claim, "new": explanation}],
+                           "unresolved": [], "review": {"follows": True, "missing": "", "lost": [],
+                           "context": {"needed": True, "concept": "guild chapel", "chapter": "c02",
+                                       "reason": "Unfamiliar institution.", "explain": explanation}}})
 
-    def spy_call(spec, system, user, job, **kw):
-        if user.startswith("PHASE: context_check"):
-            events.append("context_check")
-        elif user.startswith("PHASE: reader"):
-            events.append("reader")
-            assert "Historians argue" not in user
-            assert "A guild chapel served as a shared hall for local tradespeople." in user
-        return original_call(spec, system, user, job, **kw)
-
-    monkeypatch.setattr(mock, "_mock_script", respond_script)
-    monkeypatch.setattr(generate, "call_model", spy_call)
-    mock.set_context_canned([json.dumps({
-        "needed": True,
-        "concept": "guild chapel",
-        "chapter": "c02",
-        "after_paragraph": 2,
-        "reason": "Modern viewers do not know what a guild chapel did.",
-        "explain": "A guild chapel served as a shared hall for local tradespeople.",
-        "painting_link": "",
-    })])
-    mock.set_reader_canned([json.dumps({"follows": "yes"})])
-    try:
-        job = run(jobs, "narration", pdir, lambda j: generate.run_narration(j, pdir, MOCK))
-    finally:
-        mock.set_context_canned([])
-        mock.set_reader_canned([])
-
+    monkeypatch.setattr(generate, "call_model", answer)
+    job = run(jobs, "narration", pdir, lambda j: generate.run_narration(j, pdir, MOCK))
     assert job.state == "done", job.error
-    assert events == ["context_check", "context_rewrite", "post_context_repair", "reader"]
-    assert "c02" in job.result["repetition_repaired"]
+    assert len(prompts) == 1 and fact.claim in prompts[0]
+    assert job.result["context_check"] == {"needed": True, "concept": "guild chapel",
+                                           "chapter": "c02", "rewritten": not attribution}
     n = store.load_narration(pdir)
+    b = n.chapter("c02").beats[0]
+    assert b.id == before[0].id and b.facts == before[0].facts and fact.id in b.facts
     assert not [b.id for c in n.chapters for b in c.beats if find_attribution(b.text)]
     saved = store.read_object(store.script_dir(pdir) / store.NARRATION_CONTEXT_FILE, "script")
-    assert saved["rev_after"] == n.rev()
+    assert saved["rev"] == n.rev()
+    if attribution:
+        assert b == before[0] and job.result["unresolved"][0]["reason"] == "attribution_phrase"
+    else:
+        assert explanation in b.text and saved["rewritten"] == "c02"
+        assert saved["rev_after"] == n.rev()
 
 
 def test_run_narration_context_check_failure_is_non_fatal(approved, monkeypatch):
@@ -348,7 +252,7 @@ def test_run_narration_context_check_failure_is_non_fatal(approved, monkeypatch)
     original_call = generate.call_model
 
     def spy_call(spec, system, user, job, **kw):
-        if user.startswith("PHASE: context_check"):
+        if user.startswith("PHASE: narration_editor"):
             raise JobError("http", "mock context check failure")
         return original_call(spec, system, user, job, **kw)
 

@@ -74,7 +74,9 @@ def test_the_narration_bench_starts_from_an_approved_outline(tmp_path, client, t
     assert got["ten"]["passed"] is False and got["ten"]["value"] > 0                                    # ten HOURS: it measured, it did not pass
     assert outputs["narration-x-1"]["narration"]["chapters"] and outputs["narration-x-1"]["outline"]["chapters"]
     assert [d.name for d in root.iterdir()] == [] and rec["sample_unchanged"] is True
-    assert rec["briefing"]["files"] == ["prompts/script.md", "prompts/rules_format.md", "prompts/rules_voice.md"]
+    assert rec["briefing"]["files"] == [
+        "prompts/script.md", "prompts/rules_format.md", "prompts/rules_voice.md", "prompts/narration_editor.md",
+        "prompts/kinds/case_voice.md", "prompts/kinds/case_judge.md"]
 
 
 def test_the_copy_is_never_a_project_of_the_owner_and_only_its_own_copies_are_removed(tmp_path, client, transport, samples, root):
