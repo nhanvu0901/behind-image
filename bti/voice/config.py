@@ -33,10 +33,12 @@ DEFAULT_SYNTH = {"exaggeration": 0.35, "cfg_weight": 0.5, "temperature": 0.7, "d
                  "workers": 1, "threads_per_worker": 0}
 
 DEFAULT_AZURE_OMNI_VC = {
-    "voice": "en-US-Andrew:DragonHDOmniV2Neural",
-    "temperature": 0.4,
+    "voice": "en-GB-Harry:MAI-Voice-2.1",
+    "style": "audiobook",
+    "styledegree": 0.65,
+    "temperature": None,
     "timeout": 90,
-    "tempo": 0.95,
+    "tempo": 1.0,
     "chunk": {"min_chars": 160, "max_chars": 2400},
 }
 
@@ -217,10 +219,31 @@ def azure_omni_vc_config(cfg: dict | None) -> dict:
     raw = (cfg or {}).get("azure_omni_vc")
     merged = _merge(DEFAULT_AZURE_OMNI_VC, raw if isinstance(raw, dict) else {})
     chunk = merged.get("chunk") if isinstance(merged.get("chunk"), dict) else {}
-    temp_raw = merged.get("temperature", DEFAULT_AZURE_OMNI_VC["temperature"])
+    style_raw = merged.get("style")
+    if style_raw is None:
+        style: str | None = None
+    else:
+        s = str(style_raw).strip()
+        style = s or None
+    deg_raw = merged.get("styledegree")
+    if deg_raw is None:
+        styledegree: float | None = None
+    elif isinstance(deg_raw, bool):
+        styledegree = float(DEFAULT_AZURE_OMNI_VC["styledegree"])
+    else:
+        try:
+            deg_f = float(deg_raw)
+            if deg_f != deg_f:
+                deg_f = float(DEFAULT_AZURE_OMNI_VC["styledegree"])
+            styledegree = round(min(max(deg_f, 0.01), 2.0), 4)
+        except (TypeError, ValueError):
+            styledegree = float(DEFAULT_AZURE_OMNI_VC["styledegree"])
+    temp_raw = merged.get("temperature")
     temp = None if temp_raw is None else float(temp_raw)
     return {
         "voice": str(merged.get("voice") or DEFAULT_AZURE_OMNI_VC["voice"]),
+        "style": style,
+        "styledegree": styledegree,
         "temperature": temp,
         "timeout": float(merged.get("timeout") or DEFAULT_AZURE_OMNI_VC["timeout"]),
         "tempo": float(merged.get("tempo", DEFAULT_AZURE_OMNI_VC["tempo"])),
@@ -243,7 +266,7 @@ def provider_chunk_bounds(cfg: dict | None, provider_name: str = "chatterbox") -
 def provider_tempo(saved: dict | None, cfg: dict | None, provider_name: str = "chatterbox") -> float:
     """Return effective assembly tempo for `provider_name`.
 
-    `azure_omni_vc` always uses its configured tempo (default `0.95`) because DragonHDOmni V2
+    `azure_omni_vc` always uses its configured tempo (default `1.0`) because MAI-Voice-2.1 (Harry)
     already speaks at a natural master pace. Other providers use the project's saved tempo.
     """
     eff_cfg = cfg or _BUILTIN

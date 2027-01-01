@@ -111,7 +111,11 @@ def test_ssml_longest_match_first_and_valid_xml():
     )
     xml_out, has_tags = ssml.build_chunk_ssml_info(text, rules)
     assert has_tags is True
-    assert f'<voice name="{ssml.DEFAULT_VOICE}" parameters="temperature=0.4">' in xml_out
+    assert 'xml:lang="en-GB"' in xml_out
+    assert 'xmlns:mstts="https://www.w3.org/2001/mstts"' in xml_out
+    assert f'<voice name="{ssml.DEFAULT_VOICE}">' in xml_out
+    assert '<mstts:express-as style="audiobook" styledegree="0.65">' in xml_out
+    assert "parameters=" not in xml_out
     assert '<lang xml:lang="fr-FR">Bruges</lang>' in xml_out
     assert '<lang xml:lang="nl-NL">Jan van Eyck</lang>' in xml_out
     assert '<lang xml:lang="it-IT">Giovanni di Nicolao Arnolfini</lang>\'s' in xml_out
@@ -194,7 +198,9 @@ def test_ssml_protects_latin_inscriptions_and_preserves_paragraphs():
     root = ET.fromstring(xml_out)
     voice_el = root.find("{http://www.w3.org/2001/10/synthesis}voice")
     assert voice_el is not None
-    ps = voice_el.findall("{http://www.w3.org/2001/10/synthesis}p")
+    express_el = voice_el.find("{https://www.w3.org/2001/mstts}express-as")
+    assert express_el is not None
+    ps = express_el.findall("{http://www.w3.org/2001/10/synthesis}p")
     assert len(ps) == 2
     assert len(ps[0].findall("{http://www.w3.org/2001/10/synthesis}s")) == 1
     assert len(ps[1].findall("{http://www.w3.org/2001/10/synthesis}s")) == 2
@@ -301,6 +307,7 @@ def test_chatterbox_speak_ignores_azure_directives():
 
 def test_ssml_ps_wrapping_abbreviations_and_no_cross_sentence_tags():
     ns = "{http://www.w3.org/2001/10/synthesis}"
+    mstts_ns = "{https://www.w3.org/2001/mstts}"
     rules = {
         "Bruges": "lang:fr-FR",
         "La Tour": "lang:fr-FR",
@@ -316,14 +323,18 @@ def test_ssml_ps_wrapping_abbreviations_and_no_cross_sentence_tags():
     xml_out, has_tags = ssml.build_chunk_ssml_info(text, rules, temperature=0.4)
     assert has_tags is True
     assert xml_out.startswith(
-        '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
-        f'<voice name="{ssml.DEFAULT_VOICE}" parameters="temperature=0.4"><p><s>'
+        '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
+        'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="en-GB">'
+        f'<voice name="{ssml.DEFAULT_VOICE}" parameters="temperature=0.4">'
+        '<mstts:express-as style="audiobook" styledegree="0.65"><p><s>'
     )
-    assert xml_out.endswith("</s></p></voice></speak>")
+    assert xml_out.endswith("</s></p></mstts:express-as></voice></speak>")
 
     root = ET.fromstring(xml_out)
     voice_el = root.find(f"{ns}voice")
-    ps = voice_el.findall(f"{ns}p")
+    express_el = voice_el.find(f"{mstts_ns}express-as")
+    assert express_el is not None
+    ps = express_el.findall(f"{ns}p")
     assert len(ps) == 2
 
     p1_sents = ["".join(s.itertext()) for s in ps[0].findall(f"{ns}s")]
@@ -359,3 +370,50 @@ def test_ssml_latin_guard_survives_sentence_split_within_paragraph():
     assert '<lang xml:lang="fr-FR">Bruges</lang>' in xml_out
     assert "</p>" in xml_out and "</s> <s>" in xml_out
     ET.fromstring(xml_out)
+
+
+def test_ssml_default_harry_audiobook_065_envelope():
+    ns = "{http://www.w3.org/2001/10/synthesis}"
+    mstts_ns = "{https://www.w3.org/2001/mstts}"
+    rules = {"Bruges": "lang:fr-FR", "St. Eligius": "sub:Saint Eligius"}
+    xml_out, has_tags = ssml.build_chunk_ssml_info("In Bruges, St. Eligius waited.", rules)
+    assert has_tags is True
+    assert xml_out == (
+        '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
+        'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="en-GB">'
+        '<voice name="en-GB-Harry:MAI-Voice-2.1">'
+        '<mstts:express-as style="audiobook" styledegree="0.65">'
+        '<p><s>In <lang xml:lang="fr-FR">Bruges</lang>, '
+        '<sub alias="Saint Eligius">St. Eligius</sub> waited.</s></p>'
+        "</mstts:express-as></voice></speak>"
+    )
+    assert "parameters=" not in xml_out
+    root = ET.fromstring(xml_out)
+    express = root.find(f"{ns}voice/{mstts_ns}express-as")
+    assert express is not None and express.attrib == {"style": "audiobook", "styledegree": "0.65"}
+
+    # Plain sentence without pronunciation tags still wraps in express-as, with has_tags=False.
+    plain_xml, plain_has_tags = ssml.build_chunk_ssml_info("A quiet gallery.", rules)
+    assert plain_has_tags is False
+    assert '<mstts:express-as style="audiobook" styledegree="0.65">' in plain_xml
+    ET.fromstring(plain_xml)
+
+
+def test_ssml_style_none_or_empty_omits_mstts_and_locale_matches_voice():
+    xml_none = ssml.build_chunk_ssml("Hello world.", style=None)
+    assert "xmlns:mstts" not in xml_none
+    assert "mstts:express-as" not in xml_none
+    assert 'xml:lang="en-GB"' in xml_none
+    ET.fromstring(xml_none)
+
+    xml_empty = ssml.build_chunk_ssml("Hello world.", style="", voice="en-US-Andrew:DragonHDOmniV2Neural")
+    assert "xmlns:mstts" not in xml_empty
+    assert "mstts:express-as" not in xml_empty
+    assert 'xml:lang="en-US"' in xml_empty
+    ET.fromstring(xml_empty)
+
+    xml_fallback = ssml.build_chunk_ssml("Hello world.", style="narration", styledegree=None, voice="CustomVoice")
+    assert 'xml:lang="en-US"' in xml_fallback
+    assert '<mstts:express-as style="narration">' in xml_fallback
+    assert "styledegree=" not in xml_fallback
+    ET.fromstring(xml_fallback)

@@ -14,10 +14,12 @@
   "aac_bitrate": "192k",
   "provider": "chatterbox",
   "azure_omni_vc": {
-    "voice": "en-US-Andrew:DragonHDOmniV2Neural",
-    "temperature": 0.4,
+    "voice": "en-GB-Harry:MAI-Voice-2.1",
+    "style": "audiobook",
+    "styledegree": 0.65,
+    "temperature": null,
     "timeout": 90,
-    "tempo": 0.95,
+    "tempo": 1.0,
     "chunk": {"min_chars": 160, "max_chars": 2400}
   },
   "pronounce": {"enabled": true, "model": "agy:gemini-4-neon-low", "timeout": 120},

@@ -3,7 +3,7 @@ and writes one WAV per chunk. `config/server.json` can select a different worker
 
 Two real providers share the worker subprocess runner:
   - `ChatterboxProvider` (`chatterbox`): default $0 draft voice using Chatterbox Multilingual v3.
-  - `AzureOmniVCProvider` (`azure_omni_vc`): explicit-only final master using Azure DragonHDOmni V2
+  - `AzureOmniVCProvider` (`azure_omni_vc`): explicit-only final master using Azure MAI-Voice-2.1 (Harry)
     Neural SSML piped through ChatterboxVC (never falls back silently to Chatterbox T3).
 
 Every chunk carries its own seed, so a sentence sounds the same wherever it stands in a part."""
@@ -18,6 +18,7 @@ from pathlib import Path
 
 from bti.fsio import atomic_replace
 
+from ..config import DEFAULT_AZURE_OMNI_VC
 from ..errors import VoiceError
 
 
@@ -272,7 +273,7 @@ class ChatterboxProvider:
 
 
 class AzureOmniVCProvider(ChatterboxProvider):
-    """Explicit-only Final Master provider: Azure DragonHDOmni V2 SSML -> ChatterboxVC."""
+    """Explicit-only Final Master provider: Azure MAI-Voice-2.1 (Harry) SSML -> ChatterboxVC."""
 
     name = "azure_omni_vc"
 
@@ -299,7 +300,7 @@ class AzureOmniVCProvider(ChatterboxProvider):
                 row["ssml"] = ssml_text
         # Never store AZURE_SPEECH_KEY in job.json; it is passed solely via subprocess env.
         job["azure_omni_vc"] = {
-            "voice": str(self.azure_cfg.get("voice") or "en-US-Andrew:DragonHDOmniV2Neural"),
+            "voice": str(self.azure_cfg.get("voice") or DEFAULT_AZURE_OMNI_VC["voice"]),
             "timeout": float(self.azure_cfg.get("timeout") or 90.0),
         }
         return job

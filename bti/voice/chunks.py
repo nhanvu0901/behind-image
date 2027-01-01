@@ -145,7 +145,7 @@ def _group_chapter_beats(
     """Group consecutive beats in one chapter into chunks up to `hi` chars.
 
     Returns `(beat_ids, units, ssml_text, first_in_beat)` tuples. Beat texts inside a multi-beat
-    chunk are joined with `\\n\\n` so Azure DragonHDOmniV2Neural pauses naturally between beats.
+    chunk are joined with `\\n\\n` so Azure Neural TTS pauses naturally between beats.
     Oversized single beats (> `hi`) fall back to `chunk_units`.
     """
     packed: list[tuple[list[str], list[Unit], str, bool]] = []
@@ -196,7 +196,9 @@ def build_chunks(
     lang_table = azure_lang_table(table) if is_azure else None
     az_cfg = azure_omni_vc_config(cfg) if is_azure else {}
     azure_voice = az_cfg.get("voice", "")
-    azure_temp = az_cfg.get("temperature", 0.4)
+    azure_style = az_cfg.get("style")
+    azure_styledegree = az_cfg.get("styledegree")
+    azure_temp = az_cfg.get("temperature")
     seeds = seeds or {}
     out: list[Chunk] = []
     cold = bool(narration.chapters) and narration.chapters[0].role == "cold_open"
@@ -236,7 +238,14 @@ def build_chunks(
                     ch_beats.append((beat.id, b_text, b_units))
             for beat_ids, group, ssml_text, first_in_beat in _group_chapter_beats(ch_beats, lo, hi):
                 spoken = _text(group)
-                ssml = build_chunk_ssml(ssml_text, lang_table, voice=azure_voice, temperature=azure_temp)
+                ssml = build_chunk_ssml(
+                    ssml_text,
+                    lang_table,
+                    voice=azure_voice,
+                    style=azure_style,
+                    styledegree=azure_styledegree,
+                    temperature=azure_temp,
+                )
                 hash_key = f"{spoken}|ssml:{ssml}"
                 th = text_hash(hash_key)
                 seed = int(seeds[th]) if th in seeds else default_seed(th)

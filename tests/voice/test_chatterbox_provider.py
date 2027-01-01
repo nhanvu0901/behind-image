@@ -91,7 +91,7 @@ def test_azure_omni_vc_job_hides_key_and_passes_via_env(tmp_path, monkeypatch):
     job = p.job(cs, tmp_path / "out")
     job_text = json.dumps(job)
     assert "super-secret-azure-key-12345" not in job_text
-    assert job["azure_omni_vc"]["voice"] == "en-US-Andrew:DragonHDOmniV2Neural"
+    assert job["azure_omni_vc"]["voice"] == "en-GB-Harry:MAI-Voice-2.1"
     assert job["azure_omni_vc"]["timeout"] == 90.0
     assert all(row.get("ssml", "").startswith("<speak ") for row in job["chunks"])
 

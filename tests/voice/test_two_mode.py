@@ -42,7 +42,7 @@ def test_chunk_bounds_and_tempo_by_provider(tmp_path):
 
     saved = {"tempo": 0.95, "pad": True}
     assert provider_tempo(saved, cfg, "chatterbox") == 0.95
-    assert provider_tempo(saved, cfg, "azure_omni_vc") == 0.95
+    assert provider_tempo(saved, cfg, "azure_omni_vc") == 1.0
 
 
 def test_beat_friendly_chunking_and_cache_isolation(tmp_path):
@@ -54,9 +54,9 @@ def test_beat_friendly_chunking_and_cache_isolation(tmp_path):
     az_plan = make_plan(pdir, cfg=cfg, provider="azure_omni_vc", worker={"reference": "machiavelli_ref.wav"})
 
     assert cb_plan.settings["tempo"] == 0.95
-    assert az_plan.settings["tempo"] == 0.95
+    assert az_plan.settings["tempo"] == 1.0
     assert cb_plan.settings_sig != az_plan.settings_sig
-    assert "azure_omni_vc:en-US-Andrew:DragonHDOmniV2Neural:t0.4:chapter" in az_plan.settings_sig
+    assert "azure_omni_vc:en-GB-Harry:MAI-Voice-2.1:s=audiobook@0.65:chapter" in az_plan.settings_sig
     assert len(az_plan.chunks) < len(cb_plan.chunks)
 
     # Chatterbox uses project ASCII respelling, ignores plain/sub:/lang:, and emits NO SSML.
@@ -111,7 +111,7 @@ def test_status_describe_respects_manifest_provider(tmp_path):
     assert d["provider"] == "azure_omni_vc"
     assert d["state"] == "done"
     assert d["reasons"] == []
-    assert d["settings"]["tempo"] == 0.95
+    assert d["settings"]["tempo"] == 1.0
 
 
 def test_voice_api_validates_provider_and_azure_env(tmp_path, monkeypatch):
@@ -185,7 +185,8 @@ def test_azure_chapter_level_chunking_and_beat_accurate_timing(tmp_path):
     assert az_plan.chunks[0].beats == ["b0001", "b0002", "b0003"]
     assert az_plan.chunks[1].beats == ["b0004", "b0005"]
     assert "<p><s>" in az_plan.chunks[0].ssml and "</p><p>" in az_plan.chunks[0].ssml
-    assert 'parameters="temperature=0.4"' in az_plan.chunks[0].ssml
+    assert '<mstts:express-as style="audiobook" styledegree="0.65">' in az_plan.chunks[0].ssml
+    assert "parameters=" not in az_plan.chunks[0].ssml
     assert len(cb_plan.chunks) == 5
 
     # Chapters keep exact gap kinds and silence lengths matching chatterbox.
@@ -219,3 +220,40 @@ def test_azure_chapter_level_chunking_and_beat_accurate_timing(tmp_path):
     assert timing["words"][timing["beats"][3]["w0"]]["w"] == "Behind"
     assert timing["words"][timing["beats"][4]["w0"]]["w"] == "Two"
     assert [c["id"] for c in timing["chapters"]] == ["c1", "c2"]
+
+
+def test_azure_settings_signature_changes_on_voice_style_degree_and_temperature():
+    from bti.voice.config import azure_omni_vc_config
+
+    worker = {"reference": "machiavelli_ref.wav"}
+    base_cfg = load_voice_config()
+    az_default = azure_omni_vc_config(base_cfg)
+    assert az_default["voice"] == "en-GB-Harry:MAI-Voice-2.1"
+    assert az_default["style"] == "audiobook"
+    assert az_default["styledegree"] == 0.65
+    assert az_default["temperature"] is None
+    assert az_default["tempo"] == 1.0
+
+    sig_base = settings_signature("azure_omni_vc", worker, cfg=base_cfg)
+    sig_voice = settings_signature(
+        "azure_omni_vc", worker, cfg=load_voice_config(override={"azure_omni_vc": {"voice": "en-US-Andrew:DragonHDOmniV2Neural"}})
+    )
+    sig_style = settings_signature(
+        "azure_omni_vc", worker, cfg=load_voice_config(override={"azure_omni_vc": {"style": "narration-professional"}})
+    )
+    sig_no_style = settings_signature(
+        "azure_omni_vc", worker, cfg=load_voice_config(override={"azure_omni_vc": {"style": None}})
+    )
+    sig_deg = settings_signature(
+        "azure_omni_vc", worker, cfg=load_voice_config(override={"azure_omni_vc": {"styledegree": 0.9}})
+    )
+    sig_temp = settings_signature(
+        "azure_omni_vc", worker, cfg=load_voice_config(override={"azure_omni_vc": {"temperature": 0.4}})
+    )
+
+    sigs = {sig_base, sig_voice, sig_style, sig_no_style, sig_deg, sig_temp}
+    assert len(sigs) == 6
+    assert azure_omni_vc_config({"azure_omni_vc": {"style": "", "styledegree": None, "temperature": None}})["style"] is None
+    assert azure_omni_vc_config({"azure_omni_vc": {"styledegree": None}})["styledegree"] is None
+    assert azure_omni_vc_config({"azure_omni_vc": {"styledegree": 5.0}})["styledegree"] == 2.0
+    assert azure_omni_vc_config({"azure_omni_vc": {"styledegree": 0.0}})["styledegree"] == 0.01

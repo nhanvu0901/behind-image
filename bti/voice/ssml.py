@@ -18,8 +18,11 @@ from xml.sax.saxutils import escape
 
 from .lexicon import parse_azure_directive
 
-DEFAULT_VOICE = "en-US-Andrew:DragonHDOmniV2Neural"
-DEFAULT_TEMPERATURE = 0.4
+DEFAULT_VOICE = "en-GB-Harry:MAI-Voice-2.1"
+DEFAULT_STYLE = "audiobook"
+DEFAULT_STYLE_DEGREE = 0.65
+DEFAULT_TEMPERATURE: float | None = None
+_VOICE_LOCALE_RE = re.compile(r"^([a-z]{2,3}-[A-Z]{2})(?=-)")
 _ATTR_ENTITIES = {'"': "&quot;", "'": "&apos;"}
 _STANDALONE_AMP_RE = re.compile(r"(?<!\S)&(?!\S)")
 _PARAGRAPH_SPLIT_RE = re.compile(r"\n\s*\n+")
@@ -53,6 +56,11 @@ def _esc_text(s: str) -> str:
 
 def _esc_attr(s: str) -> str:
     return escape(str(s), _ATTR_ENTITIES)
+
+
+def _voice_locale(voice: str) -> str:
+    m = _VOICE_LOCALE_RE.match(str(voice or "").strip())
+    return m.group(1) if m else "en-US"
 
 
 def _normalize_text(text: str) -> str:
@@ -268,6 +276,8 @@ def build_chunk_ssml_info(
     lang_rules: dict[str, str] | None = None,
     *,
     voice: str = DEFAULT_VOICE,
+    style: str | None = DEFAULT_STYLE,
+    styledegree: float | None = DEFAULT_STYLE_DEGREE,
     temperature: float | None = DEFAULT_TEMPERATURE,
 ) -> tuple[str, bool]:
     """Return `(ssml_xml, has_tags)` wrapped in `<p><s>...</s></p>` (`has_tags` is True if any `<lang>` or `<sub>` emitted)."""
@@ -293,10 +303,20 @@ def build_chunk_ssml_info(
             para_xml.append(f"<p>{' '.join(sent_xml)}</p>")
     inner = "".join(para_xml)
 
+    style_clean = str(style).strip() if style is not None else ""
+    if style_clean:
+        mstts_ns = ' xmlns:mstts="https://www.w3.org/2001/mstts"'
+        deg_attr = f' styledegree="{styledegree:g}"' if styledegree is not None else ""
+        body = f'<mstts:express-as style="{_esc_attr(style_clean)}"{deg_attr}>{inner}</mstts:express-as>'
+    else:
+        mstts_ns = ""
+        body = inner
+
+    locale = _voice_locale(voice)
     temp_attr = f' parameters="temperature={temperature:g}"' if temperature is not None else ""
     ssml = (
-        '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
-        f'<voice name="{_esc_attr(voice)}"{temp_attr}>{inner}</voice>'
+        f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis"{mstts_ns} xml:lang="{_esc_attr(locale)}">'
+        f'<voice name="{_esc_attr(voice)}"{temp_attr}>{body}</voice>'
         "</speak>"
     )
     return ssml, has_tags
@@ -307,8 +327,17 @@ def build_chunk_ssml(
     lang_rules: dict[str, str] | None = None,
     *,
     voice: str = DEFAULT_VOICE,
+    style: str | None = DEFAULT_STYLE,
+    styledegree: float | None = DEFAULT_STYLE_DEGREE,
     temperature: float | None = DEFAULT_TEMPERATURE,
 ) -> str:
     """Build clean Azure Neural SSML XML for one chunk or chapter."""
-    ssml, _ = build_chunk_ssml_info(text, lang_rules, voice=voice, temperature=temperature)
+    ssml, _ = build_chunk_ssml_info(
+        text,
+        lang_rules,
+        voice=voice,
+        style=style,
+        styledegree=styledegree,
+        temperature=temperature,
+    )
     return ssml
