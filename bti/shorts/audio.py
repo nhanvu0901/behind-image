@@ -1,7 +1,6 @@
-"""Isolated Short voice synthesis, Whisper alignment, duration control, music selection, and mastering."""
+"""Silent Short classical music selection, cached RMS climax scoring, and AAC mastering."""
 from __future__ import annotations
 
-import copy
 import json
 import math
 import subprocess
@@ -9,551 +8,393 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from bti.music import export as music_export
-from bti.music import inputs as music_inputs
 from bti.music import library as music_library
 from bti.music import mix as music_mix
 from bti.music import store as music_store
-from bti.script.store import Beat as NBeat, NChapter, Narration, write_json_atomic
-from bti.voice import align, config as voice_config, files as voice_files
-from bti.voice.assemble import SR, assemble_dry, decode_chunk
-from bti.voice.errors import VoiceError
-from bti.voice.plan import make_plan
-from bti.voice.providers import resolve as resolve_voice_provider
+from bti.script.store import write_json_atomic
 
 from .plan import ShortError
 
 FPS = 30
-TARGET_DURATION_MIN = 40.0
-TARGET_DURATION_MAX = 48.0
-HARD_DURATION_MIN = 35.0
-HARD_DURATION_MAX = 55.0
-TEMPO_NUDGE_MAX = 0.05
-MIN_ALIGN_MATCH_RATIO = 0.90
-
-SHORT_SILENCE = {
-    "lead": 0.05,
-    "title": 0.0,
-    "card": 0.0,
-    "chapter": 0.0,
-    "beat": 0.20,
-    "sentence": 0.14,
-    "tail": 0.45,
-}
-
+TARGET_LUFS = -14.0
+TOL_LUFS = 0.5
+MAX_TP = -1.0
+RMS_BIN_S = 0.5
+FADE_IN_S = 0.12
+FADE_OUT_S = 0.55
+_EDGE_PAD_S = 3.0
+_MIN_HEADROOM_S = 8.0
+_PCM_SR = 8000
 _ALLOWED_LICENSES = frozenset({"CC0", "Public domain"})
+_POLICY_FILE = "shorts_music.json"
+_CACHE_FILE = "shorts_rms_cache.json"
 
 
-class _NullCtx:
-    """Minimal longjob context stub when audio helpers are called outside a longjob worker."""
-
-    def __init__(self, workdir: Path):
-        self.workdir = Path(workdir)
-
-    def cancelled(self) -> bool:
-        return False
-
-    def progress(self, frac: float, message: str = "") -> None:
-        return None
-
-    def run_process(self, cmd: list[str], cwd: str | Path | None = None, env: dict | None = None, on_line=None) -> int:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(cwd) if cwd else None,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-        )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            if on_line is not None:
-                on_line(line)
-        return proc.wait()
+def _ffmpeg_cmd(ffmpeg: str | list[str] | None) -> list[str]:
+    if ffmpeg is None:
+        from bti.export.render import Tools
+        from bti.export.settings import load_settings
+        return list(Tools.from_settings(load_settings()).ffmpeg)
+    return [ffmpeg] if isinstance(ffmpeg, str) else list(ffmpeg)
 
 
-def build_short_narration(plan: dict[str, Any], *, project: str = "") -> Narration:
-    """Build an in-memory single-chapter Narration from a validated `bti.short/1` plan."""
-    beats = [
-        NBeat(id=str(b["id"]), text=str(b["text"]).strip(), facts=list(b.get("facts") or []))
-        for b in plan["beats"]
+def load_shorts_music_policy(music_dir: Path) -> dict[str, Any]:
+    """Read optional `<music_dir>/shorts_music.json` (`{\"allow\": [...], \"deny\": [...]}`)."""
+    path = Path(music_dir) / _POLICY_FILE
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def compute_rms_curve(
+    audio_path: Path,
+    *,
+    ffmpeg: str | list[str],
+    bin_s: float = RMS_BIN_S,
+) -> list[float]:
+    """Decode audio to 8 kHz mono s16le PCM and return per-bin RMS levels in dBFS."""
+    ff = _ffmpeg_cmd(ffmpeg)
+    cmd = [
+        *ff, "-v", "error", "-nostdin",
+        "-i", str(audio_path),
+        "-ac", "1", "-ar", str(_PCM_SR),
+        "-f", "s16le", "pipe:1",
     ]
-    chapter = NChapter(id="c01", role="cold_open", title="", card=False, beats=beats)
-    return Narration(
-        project=project,
-        title=str(plan.get("title") or ""),
-        language="en",
-        chapters=[chapter],
-    )
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", "replace")[-300:]
+        raise ShortError("short_audio_failed", f"Could not analyze audio {Path(audio_path).name}: {err}")
+    samples = np.frombuffer(res.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    bin_samples = max(1, int(round(_PCM_SR * bin_s)))
+    n_bins = samples.size // bin_samples
+    if n_bins <= 0:
+        return []
+    frames = samples[: n_bins * bin_samples].reshape(n_bins, bin_samples)
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
+    db = np.maximum(-90.0, 20.0 * np.log10(np.maximum(rms, 1e-5)))
+    return [round(float(x), 3) for x in db]
 
 
-def source_voice_provider(pdir: Path) -> str | None:
-    """Return the main project's voice provider from `voice/voice.json`, or None."""
-    manifest = voice_files.read_manifest(pdir)
-    if not isinstance(manifest, dict):
-        return None
-    prov = manifest.get("provider")
-    return str(prov) if isinstance(prov, str) and prov.strip() else None
-
-
-def choose_voice_provider(
-    pdir: Path,
+def cached_rms_curve(
+    row: dict[str, Any],
+    audio_path: Path,
+    cache_path: Path,
     *,
-    requested_provider: str | None = None,
-    allow_paid: bool = False,
-) -> tuple[str, str | None, list[str]]:
-    """Apply the Short voice policy (section 2.1).
+    ffmpeg: str | list[str],
+    bin_s: float = RMS_BIN_S,
+) -> list[float]:
+    """Return cached 0.5s RMS dBFS curve keyed by recording ID, mtime, and byte size."""
+    rec_id = str(row["id"])
+    st = audio_path.stat()
+    sig_mtime = st.st_mtime_ns
+    sig_size = st.st_size
 
-    Automatic/default always returns `"chatterbox"` (recording `"voice_provider_fallback"`
-    if the main project used `"azure_omni_vc"`). `"azure_omni_vc"` requires explicit
-    `requested_provider="azure_omni_vc"` AND `allow_paid=True`.
-    """
-    src = source_voice_provider(pdir)
-    warnings: list[str] = []
-    if requested_provider is None or requested_provider == "chatterbox":
-        if src == "azure_omni_vc":
-            warnings.append("voice_provider_fallback")
-        return "chatterbox", src, warnings
-    if requested_provider == "azure_omni_vc":
-        if not allow_paid:
-            raise ShortError(
-                "spend_needs_human",
-                "azure_omni_vc requires explicit owner confirmation on the page",
-                retry="no",
-                fix="Use Chatterbox for automatic/CLI runs, or confirm paid Azure on the Export page.",
-            )
-        return "azure_omni_vc", src, warnings
-    raise ShortError(
-        "short_audio_failed",
-        f"Unsupported Short voice provider: {requested_provider!r}",
-        retry="after_fix",
-    )
-
-
-def make_short_voice_config(
-    pdir: Path,
-    *,
-    base_cfg: dict | None = None,
-    tempo_override: float | None = None,
-) -> dict:
-    """Clone voice config with project settings applied, `SHORT_SILENCE`, and `pad=False`."""
-    cfg = copy.deepcopy(base_cfg if base_cfg is not None else voice_config.load_voice_config())
-    saved = voice_files.read_settings(pdir)
-    cfg = voice_config.silenced(cfg, saved)
-    cfg["silence"] = {**cfg.get("silence", {}), **SHORT_SILENCE}
-    cfg.setdefault("pad", {})["enabled"] = False
-    if tempo_override is not None:
-        cfg["tempo"] = float(tempo_override)
-    return cfg
-
-
-def _word_beat_ids(chunks) -> list[str]:
-    """Map every written token produced by `align.build_words` back to its owning beat ID."""
-    beat_ids: list[str] = []
-    for c in chunks:
-        fallback_beat = str(c.beat or "")
-        for u in c.units:
-            owner = str(getattr(u, "beat", "") or fallback_beat)
-            for _ in u.written:
-                beat_ids.append(owner)
-    return beat_ids
-
-
-def _validate_alignment(
-    words: list[dict[str, Any]],
-    stats: dict[str, Any],
-    plan: dict[str, Any],
-    duration: float,
-    *,
-    min_match_ratio: float = MIN_ALIGN_MATCH_RATIO,
-) -> None:
-    total = int(stats.get("total") or 0)
-    matched = int(stats.get("matched") or 0)
-    if total <= 0:
-        raise ShortError("short_alignment_failed", "Alignment reported zero spoken words")
-    ratio = matched / total
-    if ratio < min_match_ratio:
-        raise ShortError(
-            "short_alignment_failed",
-            f"Whisper word match ratio {ratio:.1%} is below required {min_match_ratio:.0%} ({matched}/{total})",
-        )
-    if not words:
-        raise ShortError("short_alignment_failed", "Alignment produced no word timestamps")
-
-    prev_s = -1e-4
-    for i, w in enumerate(words):
-        s, e = w.get("s"), w.get("e")
-        if not isinstance(s, (int, float)) or not isinstance(e, (int, float)):
-            raise ShortError("short_alignment_failed", f"Word {i} ({w.get('w')!r}) has non-numeric timestamps")
-        if not (math.isfinite(s) and math.isfinite(e)):
-            raise ShortError("short_alignment_failed", f"Word {i} ({w.get('w')!r}) has non-finite timestamps")
-        if s < prev_s - 1e-4 or e < s - 1e-4:
-            raise ShortError("short_alignment_failed", f"Word timestamps are not monotonic at word {i} ({w.get('w')!r})")
-        if e > duration + 0.05:
-            raise ShortError("short_alignment_failed", f"Word {i} end {e:.3f}s exceeds audio duration {duration:.3f}s")
-        prev_s = s
-
-    covered = {w.get("beat") for w in words if w.get("beat")}
-    expected = [str(b["id"]) for b in plan["beats"]]
-    missing = [bid for bid in expected if bid not in covered]
-    if missing:
-        raise ShortError(
-            "short_alignment_failed",
-            f"Alignment lost all timestamps for beat(s): {', '.join(missing)}",
-        )
-
-
-def compute_shot_timings(
-    plan: dict[str, Any],
-    words: list[dict[str, Any]],
-    audio_duration: float,
-    *,
-    fps: int = FPS,
-) -> tuple[int, float, list[dict[str, Any]]]:
-    """Convert audio duration + word timestamps into integer 30fps frame spans for every shot."""
-    frames = max(1, int(math.ceil(float(audio_duration) * fps)))
-    duration = frames / fps
-
-    first_word_by_beat: dict[str, float] = {}
-    for w in words:
-        bid = w.get("beat")
-        if isinstance(bid, str) and bid and bid not in first_word_by_beat:
-            first_word_by_beat[bid] = float(w["s"])
-
-    shots = plan["shots"]
-    starts: list[int] = [0]
-    for idx in range(1, len(shots)):
-        first_beat = shots[idx]["beats"][0]
-        t_s = first_word_by_beat.get(first_beat)
-        if t_s is None:
-            raise ShortError("short_alignment_failed", f"No timestamp found for start beat {first_beat!r} of shot {idx}")
-        f0 = int(round(t_s * fps))
-        f0 = max(starts[-1] + 1, min(frames - (len(shots) - idx), f0))
-        starts.append(f0)
-
-    timings: list[dict[str, Any]] = []
-    for idx, shot in enumerate(shots):
-        f_start = starts[idx]
-        f_end = starts[idx + 1] if idx + 1 < len(shots) else frames
-        timings.append({
-            "index": idx,
-            "layout": shot["layout"],
-            "beats": list(shot["beats"]),
-            "start_frame": f_start,
-            "end_frame": f_end,
-            "start_s": f_start / fps,
-            "end_s": f_end / fps,
-            "duration_s": (f_end - f_start) / fps,
-        })
-    return frames, duration, timings
-
-
-def _nudge_tempo(current_tempo: float, dry_duration: float) -> float | None:
-    """Suggest a gentle tempo change within ±5% when duration is in [35, 40) or (48, 55]."""
-    if TARGET_DURATION_MIN <= dry_duration <= TARGET_DURATION_MAX:
-        return None
-    target = 44.0
-    ideal = current_tempo * (dry_duration / target)
-    lo = current_tempo * (1.0 - TEMPO_NUDGE_MAX)
-    hi = current_tempo * (1.0 + TEMPO_NUDGE_MAX)
-    nudged = round(min(max(ideal, lo), hi), 3)
-    if abs(nudged - current_tempo) < 0.005:
-        return None
-    return nudged
-
-
-def synthesize_short_audio(
-    pdir: Path,
-    plan: dict[str, Any],
-    workdir: Path,
-    *,
-    provider_name: str = "chatterbox",
-    provider_obj=None,
-    server: dict | None = None,
-    base_cfg: dict | None = None,
-    aligner_obj=None,
-    ctx=None,
-    tempo_override: float | None = None,
-    decode=None,
-    min_match_ratio: float = MIN_ALIGN_MATCH_RATIO,
-    allow_tempo_nudge: bool = True,
-    enforce_duration: bool = True,
-) -> dict[str, Any]:
-    """Synthesize Short voice into isolated `workdir`, align with Whisper, enforce duration, and build shot timings."""
-    pdir = Path(pdir)
-    workdir = Path(workdir)
-    workdir.mkdir(parents=True, exist_ok=True)
-    ctx = ctx if ctx is not None else _NullCtx(workdir)
-    server = server if server is not None else voice_config.load_server_config()
-
-    short_cfg = make_short_voice_config(pdir, base_cfg=base_cfg, tempo_override=tempo_override)
-    short_narration = build_short_narration(plan, project=pdir.name)
-    worker = voice_config.voice_worker(server)
-
-    try:
-        vplan = make_plan(
-            pdir,
-            cfg=short_cfg,
-            provider=provider_name,
-            worker=worker,
-            narration=short_narration,
-            need_approval=False,
-        )
-    except VoiceError as exc:
-        raise ShortError("short_audio_failed", exc.message) from exc
-
-    if tempo_override is not None:
-        vplan.settings["tempo"] = float(tempo_override)
-
-    # Resolve aligner up-front before spending synth time (NO silent EvenAligner fallback).
-    if aligner_obj is None:
-        acfg = voice_config.aligner_config(server)
+    cache: dict[str, Any] = {}
+    if cache_path.is_file():
         try:
-            aligner_obj = align.choose(short_cfg, acfg, language="en", force="whisper")
-        except VoiceError as exc:
-            raise ShortError("short_alignment_failed", exc.message) from exc
-    if getattr(aligner_obj, "name", "") == "even" or getattr(aligner_obj, "quality", "") != "aligned":
-        raise ShortError("short_alignment_failed", "EvenAligner fallback is disallowed for Shorts; Whisper is required")
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cache = loaded
+        except (OSError, ValueError):
+            cache = {}
 
-    if provider_obj is None:
-        try:
-            provider_obj = resolve_voice_provider(provider_name, server, cfg=short_cfg)
-        except VoiceError as exc:
-            raise ShortError("short_audio_failed", exc.message) from exc
+    entry = cache.get(rec_id)
+    if (
+        isinstance(entry, dict)
+        and entry.get("mtime_ns") == sig_mtime
+        and entry.get("size") == sig_size
+        and abs(float(entry.get("bin_s") or 0.0) - bin_s) < 1e-6
+        and isinstance(entry.get("rms_db"), list)
+        and entry["rms_db"]
+    ):
+        return [float(x) for x in entry["rms_db"]]
 
-    chunks_dir = voice_files.chunks_dir(workdir)
-    chunks_dir.mkdir(parents=True, exist_ok=True)
-    synth_res = provider_obj.synth(vplan.chunks, chunks_dir, ctx, workdir)
-    if ctx.cancelled():
-        raise ShortError("short_audio_failed", "Short voice synthesis cancelled", retry="later")
-    failed = {cid: info for cid, info in (synth_res or {}).items() if not info.get("ok")}
-    if failed:
-        first_err = next(iter(failed.values())).get("error", "chunk synthesis failed")
-        raise ShortError("short_audio_failed", f"{len(failed)} Short voice chunk(s) failed: {first_err}")
-
-    decode_fn = decode if decode is not None else decode_chunk
+    curve = compute_rms_curve(audio_path, ffmpeg=ffmpeg, bin_s=bin_s)
+    cache[rec_id] = {
+        "mtime_ns": sig_mtime,
+        "size": sig_size,
+        "bin_s": bin_s,
+        "rms_db": curve,
+    }
     try:
-        dry = assemble_dry(workdir, vplan.chunks, vplan.settings, short_cfg, workdir, ctx=ctx, decode=decode_fn)
-    except VoiceError as exc:
-        raise ShortError("short_audio_failed", exc.message) from exc
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomic(cache_path, cache, levels=2)
+    except OSError:
+        pass
+    return curve
 
-    dry_dur = float(dry["duration"])
-    applied_tempo = float(vplan.settings["tempo"])
 
-    # Optional gentle tempo nudge when duration is slightly outside [40, 48]s (within [35, 55]s)
-    if enforce_duration and allow_tempo_nudge and tempo_override is None and HARD_DURATION_MIN <= dry_dur <= HARD_DURATION_MAX:
-        nudged = _nudge_tempo(applied_tempo, dry_dur)
-        if nudged is not None:
-            new_settings = {**vplan.settings, "tempo": nudged}
+def score_music_window(
+    rms_db: list[float],
+    duration_s: float,
+    climax_t: float,
+    *,
+    bin_s: float = RMS_BIN_S,
+) -> dict[str, float] | None:
+    """Slide a `duration_s` window across `rms_db` to align a musical swell peak to `climax_t`."""
+    if not rms_db or duration_s <= 0.0 or bin_s <= 0.0:
+        return None
+    arr = np.asarray(rms_db, dtype=np.float32)
+    win_bins = int(round(duration_s / bin_s))
+    if win_bins < 4:
+        return None
+
+    total_s = arr.size * bin_s
+    pad_s = _EDGE_PAD_S if total_s >= duration_s + 2.0 * _EDGE_PAD_S else 0.0
+    min_start = int(math.ceil(pad_s / bin_s))
+    max_start = int(math.floor((total_s - duration_s - pad_s) / bin_s))
+    if max_start < min_start:
+        if arr.size < win_bins:
+            return None
+        min_start, max_start = 0, arr.size - win_bins
+
+    # 3-bin moving average smooths transient plucks while preserving phrase swells
+    if arr.size >= 3:
+        kernel = np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0], dtype=np.float32)
+        smooth = np.convolve(np.pad(arr, 1, mode="edge"), kernel, mode="valid")
+    else:
+        smooth = arr
+
+    p_lo = max(0, int(round(0.55 * win_bins)))
+    p_hi = min(win_bins, max(p_lo + 1, int(round(0.88 * win_bins))))
+    early_lo = max(0, int(round(0.15 * win_bins)))
+    early_hi = min(win_bins, max(early_lo + 1, int(round(0.40 * win_bins))))
+    mid_lo = max(0, int(round(0.60 * win_bins)))
+    mid_hi = min(win_bins, max(mid_lo + 1, int(round(0.82 * win_bins))))
+    open_hi = min(win_bins, max(1, int(round(0.20 * win_bins))))
+
+    best: dict[str, float] | None = None
+    for s_bin in range(min_start, max_start + 1):
+        seg = smooth[s_bin : s_bin + win_bins]
+        mean_db = float(np.mean(seg))
+        if mean_db <= -55.0:
+            continue
+
+        peak_rel_bin = p_lo + int(np.argmax(seg[p_lo:p_hi]))
+        peak_s = (peak_rel_bin + 0.5) * bin_s
+        peak_db = float(seg[peak_rel_bin])
+
+        align_err = abs(peak_s - climax_t)
+        lift_db = float(np.mean(seg[mid_lo:mid_hi]) - np.mean(seg[early_lo:early_hi]))
+        opening_drop = float(peak_db - np.mean(seg[:open_hi]))
+
+        # Alignment: crisp bonus when peak lands within 1.5s of climax_t
+        if align_err <= 1.5:
+            align_score = 4.0 - align_err * 0.8
+        else:
+            align_score = 2.8 - (align_err - 1.5) * 1.4
+
+        # Dynamic lift: reward +1.5..+6.0 dB swell; strongly penalize flat/falling windows
+        if lift_db < 0.5:
+            lift_score = -5.0 + (lift_db - 0.5) * 2.0
+        elif lift_db <= 6.0:
+            lift_score = min(lift_db, 5.0) * 1.2
+        else:
+            lift_score = 6.0 - (lift_db - 6.0) * 0.3
+
+        # Calmer opening before the swell
+        if opening_drop >= 1.5:
+            open_score = min(opening_drop, 6.0) * 0.35
+        else:
+            open_score = (opening_drop - 1.5) * 0.7
+
+        # Gentle penalty if the excerpt is globally near-silent / whisper-thin
+        quiet_pen = -2.0 if mean_db < -38.0 else 0.0
+
+        score = align_score + lift_score + open_score + quiet_pen
+        if best is None or score > best["score"]:
+            start_s = round(s_bin * bin_s, 3)
+            best = {
+                "start_s": start_s,
+                "end_s": round(start_s + duration_s, 3),
+                "peak_s": round(peak_s, 3),
+                "lift_db": round(lift_db, 3),
+                "align_err": round(align_err, 3),
+                "score": round(score, 4),
+            }
+    return best
+
+
+def _eligible_candidates(
+    pdir: Path,
+    duration_s: float,
+    *,
+    music_dir: Path,
+    exclude_ids: set[str],
+) -> list[tuple[dict[str, Any], Path]]:
+    rows = music_library.read(music_dir)
+    policy = load_shorts_music_policy(music_dir)
+    allow = set(policy.get("allow") or []) if isinstance(policy.get("allow"), list) and policy.get("allow") else None
+    deny = set(policy.get("deny") or []) if isinstance(policy.get("deny"), list) else set()
+
+    def _collect(all_rows: list[dict[str, Any]], min_dur: float, *, respect_policy: bool = True) -> list[tuple[dict[str, Any], Path]]:
+        found: list[tuple[dict[str, Any], Path]] = []
+        for row in all_rows:
+            rid = str(row.get("id") or "")
+            if not rid or rid in exclude_ids or row.get("hidden"):
+                continue
+            if respect_policy:
+                if rid in deny:
+                    continue
+                if allow is not None and rid not in allow:
+                    continue
+            if row.get("license") not in _ALLOWED_LICENSES:
+                continue
             try:
-                dry2 = assemble_dry(workdir, vplan.chunks, new_settings, short_cfg, workdir, ctx=ctx, decode=decode_fn)
-            except VoiceError as exc:
-                raise ShortError("short_audio_failed", exc.message) from exc
-            if HARD_DURATION_MIN <= float(dry2["duration"]) <= HARD_DURATION_MAX:
-                dry = dry2
-                dry_dur = float(dry["duration"])
-                applied_tempo = nudged
+                rec_dur = float(row.get("duration") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(rec_dur) or rec_dur < min_dur:
+                continue
+            try:
+                path = music_export.recording_path(music_dir, row)
+            except Exception:
+                continue
+            found.append((row, path))
+        return found
 
-    if enforce_duration and not (HARD_DURATION_MIN <= dry_dur <= HARD_DURATION_MAX):
-        raise ShortError(
-            "short_duration_invalid",
-            f"Short voice duration {dry_dur:.2f}s is outside allowed range [{HARD_DURATION_MIN:.0f}, {HARD_DURATION_MAX:.0f}]s",
-            fields=["beats"],
-        )
+    candidates = _collect(rows, duration_s + _MIN_HEADROOM_S, respect_policy=True)
+    if candidates:
+        return candidates
 
-    # Final Whisper alignment on the final dry WAV
-    try:
-        heard = aligner_obj.heard(vplan.chunks, dry["spans"], dry["dry_path"], ctx, workdir)
-    except VoiceError as exc:
-        raise ShortError("short_alignment_failed", exc.message) from exc
-    if ctx.cancelled():
-        raise ShortError("short_alignment_failed", "Short alignment cancelled", retry="later")
-
-    words, stats = align.build_words(vplan.chunks, dry["spans"], heard)
-    beat_map = _word_beat_ids(vplan.chunks)
-    for w, bid in zip(words, beat_map):
-        w["beat"] = bid
-
-    _validate_alignment(words, stats, plan, dry_dur, min_match_ratio=min_match_ratio)
-
-    tail_warnings = align.detect_tail_warnings(vplan.chunks, dry["spans"], heard, dry["dry_path"])
-    frames, duration, shot_timings = compute_shot_timings(plan, words, dry_dur, fps=FPS)
-
-    words_doc = {
-        "schema": "bti.short.words/1",
-        "duration": round(duration, 4),
-        "audio_duration": round(dry_dur, 4),
-        "frames": frames,
-        "tempo": applied_tempo,
-        "matched": stats["matched"],
-        "total": stats["total"],
-        "match_ratio": round(stats["matched"] / max(1, stats["total"]), 4),
-        "tail_warnings": tail_warnings,
-        "words": words,
-        "shots": shot_timings,
-    }
-    words_path = workdir / "words.json"
-    write_json_atomic(words_path, words_doc, levels=2)
-
-    return {
-        "dry_path": dry["dry_path"],
-        "words_path": words_path,
-        "words": words,
-        "stats": stats,
-        "tail_warnings": tail_warnings,
-        "audio_duration": dry_dur,
-        "duration": duration,
-        "frames": frames,
-        "tempo": applied_tempo,
-        "shot_timings": shot_timings,
-    }
-
-
-def _speech_ranges(words: list[dict[str, Any]], pauses: list[dict[str, Any]], duration: float) -> list[list[float]]:
-    valid = [w for w in words if isinstance(w.get("s"), (int, float)) and isinstance(w.get("e"), (int, float)) and w["e"] > w["s"]]
-    if not valid:
-        return [[0.0, duration]]
-    last_word = max(float(w["e"]) for w in valid)
-    speech: list[list[float]] = []
-    start = float(valid[0]["s"])
-    for gap in pauses:
-        if gap["start"] > start:
-            speech.append([start, float(gap["start"])])
-        start = float(gap["end"])
-    if last_word > start:
-        speech.append([start, last_word])
-    return speech or [[float(valid[0]["s"]), last_word]]
-
-
-def select_music_cue(
-    pdir: Path,
-    duration: float,
-    words: list[dict[str, Any]],
-    *,
-    library_rows: dict[str, dict[str, Any]] | None = None,
-    music_root: Path | None = None,
-) -> tuple[Path, dict[str, Any], dict[str, Any]] | None:
-    """Pick one valid licensed background recording from `music.json` (never modifying `music.json`).
-
-    Priority: first cue -> first `ending` cue -> first `bed` cue -> None (voice-only).
-    """
+    # Fallback: inspect project's music.json cues for any existing licensed file >= duration_s + 2.0
+    by_id = {str(r["id"]): r for r in rows}
     doc = music_store.read(pdir)
-    if not isinstance(doc, dict):
-        return None
-    raw_cues = doc.get("cues")
-    if not isinstance(raw_cues, list) or not raw_cues:
-        return None
-    rows = library_rows if library_rows is not None else music_library.index()
-    root = Path(music_root) if music_root is not None else music_library.directory()
-
-    ordered: list[dict[str, Any]] = []
-    if isinstance(raw_cues[0], dict):
-        ordered.append(raw_cues[0])
-    ordered.extend(c for c in raw_cues[1:] if isinstance(c, dict) and c.get("role") == "ending")
-    ordered.extend(c for c in raw_cues[1:] if isinstance(c, dict) and c.get("role") == "bed")
-
-    gaps = music_inputs.pauses(words)
-    speech = _speech_ranges(words, gaps, duration)
-    voice_end = max((float(w["e"]) for w in words if isinstance(w.get("e"), (int, float))), default=duration)
-
-    for raw in ordered:
-        rec_id = raw.get("recording")
-        if not isinstance(rec_id, str) or rec_id not in rows:
-            continue
-        row = rows[rec_id]
-        if row.get("license") not in _ALLOWED_LICENSES:
-            continue
-        try:
-            rec_dur = float(row.get("duration") or 0.0)
-        except (TypeError, ValueError):
-            continue
-        if not math.isfinite(rec_dur) or rec_dur < duration:
-            continue
-        try:
-            path = music_export.recording_path(root, row)
-        except Exception:
-            continue
-        orig_offset = raw.get("offset", 0.0)
-        try:
-            orig_offset_f = float(orig_offset)
-        except (TypeError, ValueError):
-            orig_offset_f = 0.0
-        safe_offset = max(0.0, min(orig_offset_f, rec_dur - duration))
-        cue = {
-            "recording": rec_id,
-            "start": 0.0,
-            "end": duration,
-            "offset": safe_offset,
-            "role": "bed",
-            "level": "soft",
-            "fade_in": min(0.35, duration / 2.0),
-            "fade_out": min(1.50, duration / 2.0),
-            "speech": speech,
-            "pauses": gaps,
-            "voice_end": voice_end,
-        }
-        return path, cue, row
-    return None
+    if isinstance(doc, dict) and isinstance(doc.get("cues"), list):
+        cue_rows = []
+        seen: set[str] = set()
+        for cue in doc["cues"]:
+            rid = cue.get("recording") if isinstance(cue, dict) else None
+            if isinstance(rid, str) and rid in by_id and rid not in seen:
+                seen.add(rid)
+                cue_rows.append(by_id[rid])
+        candidates = _collect(cue_rows, duration_s + 2.0, respect_policy=False)
+    return candidates
 
 
-def mix_short_audio(
-    ffmpeg: list[str] | str,
-    dry_wav: Path,
-    out_m4a: Path,
-    duration: float,
+def select_short_music(
+    pdir: Path,
+    duration_s: float,
+    climax_t: float,
     *,
-    music_choice: tuple[Path, dict[str, Any], dict[str, Any]] | None = None,
-    workdir: Path | None = None,
+    ffmpeg: str | list[str] | None = None,
+    music_dir: Path | None = None,
+    exclude_ids: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Mix Short voice (+ optional music bed) and master to AAC 192k 48kHz stereo at -14 LUFS / <= -1 dBTP."""
-    ff_cmd = [ffmpeg] if isinstance(ffmpeg, str) else list(ffmpeg)
+    """Select the highest-scoring licensed classical recording and swell window synced to `climax_t`."""
+    pdir = Path(pdir)
+    mdir = Path(music_dir) if music_dir is not None else music_library.directory()
+    ff = _ffmpeg_cmd(ffmpeg)
+    excl = set(exclude_ids or ())
+
+    candidates = _eligible_candidates(pdir, duration_s, music_dir=mdir, exclude_ids=excl)
+    if not candidates:
+        raise ShortError("short_audio_failed", "No approved music recordings found for Short.")
+
+    cache_path = mdir / _CACHE_FILE
+    best: dict[str, Any] | None = None
+    for row, path in candidates:
+        curve = cached_rms_curve(row, path, cache_path, ffmpeg=ff, bin_s=RMS_BIN_S)
+        scored = score_music_window(curve, duration_s, climax_t, bin_s=RMS_BIN_S)
+        if scored is None:
+            continue
+        if best is None or scored["score"] > best["score"]:
+            best = {
+                "row": row,
+                "path": path,
+                "start_s": scored["start_s"],
+                "end_s": scored["end_s"],
+                "peak_s": scored["peak_s"],
+                "lift_db": scored["lift_db"],
+                "align_err": scored["align_err"],
+                "score": scored["score"],
+            }
+
+    if best is None:
+        raise ShortError("short_audio_failed", "No approved music recordings yielded a valid climax window.")
+    return best
+
+
+def master_short_music(
+    selection: dict[str, Any],
+    out_m4a: Path,
+    duration_s: float,
+    *,
+    tools=None,
+    scratch_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Trim selected excerpt with clean fades and master to AAC 192k 48kHz stereo at -14 LUFS / <= -1 dBTP."""
+    if tools is None:
+        from bti.export.render import Tools
+        from bti.export.settings import load_settings
+        tools = Tools.from_settings(load_settings())
+    ff = _ffmpeg_cmd(tools.ffmpeg)
+
     out_m4a = Path(out_m4a)
     out_m4a.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        if music_choice is not None:
-            rec_path, cue, _row = music_choice
-            res = music_mix.render({
-                "ffmpeg": ff_cmd,
-                "voice": str(dry_wav),
-                "cues": [(str(rec_path), cue)],
-                "out": str(out_m4a),
-                "duration": duration,
-            })
-            return {**res, "voice_only": False}
+    tmp_dir = Path(scratch_dir) if scratch_dir is not None else out_m4a.parent
+    tmp_dir.mkdir(parents=True, exist_ok=True)
 
-        # Voice-only fallback: format mono dry voice to 48kHz stereo PCM, then reuse shared master_aac helper.
-        tmp_dir = Path(workdir) if workdir is not None else out_m4a.parent
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=tmp_dir, prefix="short-vo-", suffix=".wav", delete=False) as tf:
-            stereo_wav = Path(tf.name)
+    start_s = float(selection["start_s"])
+    fade_out_start = max(0.0, float(duration_s) - FADE_OUT_S)
+    af = (
+        f"aformat=channel_layouts=stereo,"
+        f"afade=t=in:st=0:d={FADE_IN_S:.3f},"
+        f"afade=t=out:st={fade_out_start:.3f}:d={FADE_OUT_S:.3f},"
+        f"apad=whole_dur={duration_s:.6f},atrim=duration={duration_s:.6f}"
+    )
+
+    with tempfile.NamedTemporaryFile(dir=tmp_dir, prefix="short-mus-", suffix=".wav", delete=False) as tf:
+        tmp_wav = Path(tf.name)
+    try:
+        proc = subprocess.run(
+            [
+                *ff, "-y", "-v", "error", "-nostdin",
+                "-ss", f"{start_s:.6f}",
+                "-i", str(selection["path"]),
+                "-t", f"{duration_s:.6f}",
+                "-af", af,
+                "-c:a", "pcm_f32le", "-ar", "48000", "-ac", "2",
+                str(tmp_wav),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise ShortError("short_audio_failed", f"Music trim failed: {proc.stderr[-400:]}")
+
         try:
-            proc = subprocess.run(
-                [
-                    *ff_cmd, "-y", "-v", "error", "-nostdin", "-i", str(dry_wav),
-                    "-af", f"aformat=channel_layouts=stereo,apad=whole_dur={duration:.6f},atrim=duration={duration:.6f}",
-                    "-c:a", "pcm_f32le", "-ar", str(SR), str(stereo_wav),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if proc.returncode != 0:
-                raise RuntimeError(proc.stderr[-1000:])
-            res = music_mix.master_aac(
-                ff_cmd,
-                stereo_wav,
+            mastered = music_mix.master_aac(
+                ff,
+                tmp_wav,
                 out_m4a,
-                duration,
-                target_lufs=-14.0,
-                tol_lufs=0.5,
-                max_tp=-1.0,
+                duration_s,
+                target_lufs=TARGET_LUFS,
+                tol_lufs=TOL_LUFS,
+                max_tp=MAX_TP,
                 stereo=True,
             )
-            return {**res, "voice_only": True}
-        finally:
-            stereo_wav.unlink(missing_ok=True)
-    except ShortError:
-        raise
-    except Exception as exc:
-        raise ShortError("short_audio_failed", f"Audio mastering failed: {exc}") from exc
+        except Exception as exc:
+            raise ShortError("short_audio_failed", f"Music mastering failed: {exc}") from exc
+
+        row = selection.get("row") or {}
+        return {
+            **mastered,
+            "recording_id": str(row.get("id") or ""),
+            "title": str(row.get("title") or row.get("work") or ""),
+            "composer": str(row.get("composer") or ""),
+            "start_s": round(start_s, 3),
+            "end_s": round(start_s + float(duration_s), 3),
+            "peak_s": float(selection.get("peak_s") or 0.0),
+            "lift_db": float(selection.get("lift_db") or 0.0),
+        }
+    finally:
+        tmp_wav.unlink(missing_ok=True)

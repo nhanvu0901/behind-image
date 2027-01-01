@@ -12,11 +12,14 @@ from bti.output import facts as F, fsutil, parts as P, publish as output_publish
 from bti.output.paths import FINAL_VIDEO, SHORT_TEXT, SHORT_VIDEO, STATE_FILE, folder_of
 from bti.script import store as sstore
 
+from . import plan as short_plan
 from .plan import ShortError, short_dir
 
 log = logging.getLogger("bti.shorts.publish")
 
-SCHEMA = "bti.short/1"
+SCHEMA = short_plan.SCHEMA
+FORMAT = short_plan.FORMAT
+FORMAT_LABEL = "Silent Story"
 STATUS_SCHEMA = "bti.short.status/1"
 
 
@@ -62,7 +65,7 @@ def resolve_related_title(pdir: Path) -> str:
 
 
 def resolve_music_label(pdir: Path, music_row: dict[str, Any] | None = None) -> str:
-    """Build the MUSIC block text for `short.txt`."""
+    """Build the clean MUSIC block text for `short.txt`."""
     row = music_row
     if row is None:
         try:
@@ -77,20 +80,18 @@ def resolve_music_label(pdir: Path, music_row: dict[str, Any] | None = None) -> 
         except Exception:  # noqa: BLE001
             row = None
     if not isinstance(row, dict):
-        return "None (voice only)"
+        return "Classical recording"
     composer = str(row.get("composer") or "").strip()
-    work = str(row.get("work") or "").strip()
     title = str(row.get("title") or "").strip()
-    lines: list[str] = []
-    if composer and work:
-        lines.append(f"{composer} - {work}")
-    elif composer:
-        lines.append(composer)
-    elif work:
-        lines.append(work)
-    if title and title != work:
-        lines.append(title)
-    return "\n".join(lines) if lines else "None (voice only)"
+    work = str(row.get("work") or "").strip()
+    piece = title or work
+    if composer and piece:
+        return f"{composer} - {piece}"
+    if piece:
+        return piece
+    if composer:
+        return composer
+    return "Classical recording"
 
 
 def build_short_txt(
@@ -100,25 +101,24 @@ def build_short_txt(
     music_row: dict[str, Any] | None = None,
     related_title: str | None = None,
 ) -> str:
-    """Render `short.txt` matching section 9.2 exactly."""
+    """Render clean `bti.short/2` `short.txt` (no CTA section)."""
     pdir = Path(pdir)
     rel = related_title.strip() if isinstance(related_title, str) and related_title.strip() else resolve_related_title(pdir)
     music_txt = resolve_music_label(pdir, music_row=music_row)
-    cover = format_cover_ts(float(plan.get("cover_t") or 0.0))
+    cover_raw = plan.get("cover_t")
+    cover = format_cover_ts(short_plan.DEFAULT_COVER_T if cover_raw is None else float(cover_raw))
     title = str(plan.get("title") or "").strip()
     desc = str(plan.get("description") or "").strip()
-    cta = str(plan.get("cta_text") or "THE FULL STORY ↓").strip()
     return (
         f"TITLE\n{title}\n\n"
         f"DESCRIPTION\n{desc}\n\n"
         f"RELATED VIDEO\n{rel}\n\n"
         f"PROJECT\n{pdir.name}\n\n"
         f"COVER\n{cover}\n\n"
-        f"CTA\n{cta}\n\n"
+        f"FORMAT\n{FORMAT_LABEL}\n\n"
         f"MUSIC\n{music_txt}\n\n"
         "PUBLISHING\n"
-        "Select the main video as the Related Video\n"
-        "in YouTube Studio before publishing.\n"
+        "Select the main video as the Related Video in YouTube Studio before publishing.\n"
     )
 
 
@@ -165,9 +165,12 @@ def short_state_entry(plan: dict[str, Any], source_rev: str, qc: dict[str, Any])
     """Build the optional `"short"` object stored in `output/<key>/state.json`."""
     return {
         "schema": SCHEMA,
+        "format": FORMAT,
         "source_rev": source_rev,
         "video": SHORT_VIDEO,
         "text": SHORT_TEXT,
+        "title": str(plan.get("title") or "").strip(),
+        "cards": len(plan.get("cards") or []),
         "duration": round(float(qc.get("duration") or 0.0), 3),
         "width": int(qc.get("width") or 1080),
         "height": int(qc.get("height") or 1920),
@@ -200,6 +203,8 @@ def _write_status_done(
     job_id: str | None,
     provider: str,
     source_provider: str | None,
+    plan: dict[str, Any],
+    music_row: dict[str, Any] | None,
     qc: dict[str, Any],
     frames: int,
     warnings: list[str] | None = None,
@@ -207,13 +212,23 @@ def _write_status_done(
 ) -> dict[str, Any]:
     sdir = short_dir(pdir)
     sdir.mkdir(parents=True, exist_ok=True)
+    mrow = music_row if isinstance(music_row, dict) else {}
+    music_id = str(mrow.get("id") or mrow.get("recording_id") or "").strip() or None
+    music_title = str(mrow.get("title") or mrow.get("work") or "").strip() or None
+    music_composer = str(mrow.get("composer") or "").strip() or None
     doc = {
         "schema": STATUS_SCHEMA,
+        "format": FORMAT,
         "source_rev": source_rev,
         "state": "done",
         "job_id": job_id,
         "provider": provider,
         "source_provider": source_provider,
+        "title": str(plan.get("title") or "").strip() or None,
+        "cards": len(plan.get("cards") or []),
+        "music_id": music_id,
+        "music_title": music_title,
+        "music_composer": music_composer,
         "duration": round(float(qc.get("duration") or 0.0), 3),
         "frames": int(frames),
         "width": int(qc.get("width") or 1080),
@@ -239,14 +254,14 @@ def publish_short(
     qc: dict[str, Any],
     frames: int = 0,
     job_id: str | None = None,
-    provider: str = "chatterbox",
+    provider: str = "silent",
     source_provider: str | None = None,
     music_row: dict[str, Any] | None = None,
     related_title: str | None = None,
     warnings: list[str] | None = None,
     write_status: bool = True,
 ) -> dict[str, Any]:
-    """Atomically publish a verified Short per Section 9.1.
+    """Atomically publish a verified Short.
 
     Order:
     1. Verify `partial_mp4`.
@@ -318,6 +333,8 @@ def publish_short(
             job_id=job_id,
             provider=provider,
             source_provider=source_provider,
+            plan=plan,
+            music_row=music_row,
             qc=qc,
             frames=frames,
             warnings=warnings,
@@ -365,8 +382,9 @@ def sync_short_if_current(pdir: Path, folder: Path, state: dict[str, Any]) -> li
         if proj_txt.is_file():
             if fsutil.write_text(folder / SHORT_TEXT, proj_txt.read_text(encoding="utf-8")):
                 written.append(SHORT_TEXT)
-        state["short"] = {
-            "schema": SCHEMA,
+        is_v2 = status.get("format") == FORMAT
+        entry: dict[str, Any] = {
+            "schema": SCHEMA if is_v2 else "bti.short/1",
             "source_rev": exp_rev,
             "video": SHORT_VIDEO,
             "text": SHORT_TEXT,
@@ -374,6 +392,13 @@ def sync_short_if_current(pdir: Path, folder: Path, state: dict[str, Any]) -> li
             "width": int(status.get("width") or 1080),
             "height": int(status.get("height") or 1920),
         }
+        if is_v2:
+            entry["format"] = FORMAT
+            if status.get("title"):
+                entry["title"] = str(status["title"])
+            if status.get("cards") is not None:
+                entry["cards"] = int(status["cards"])
+        state["short"] = entry
     except OSError as exc:
         log.warning("short: failed to restore Short for %s during output sync: %s", pdir.name, exc)
     return written

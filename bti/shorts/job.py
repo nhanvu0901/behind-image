@@ -1,4 +1,4 @@
-"""Short lifecycle, idempotent longjob orchestration, and post-export background dispatcher."""
+"""Short lifecycle, idempotent longjob orchestration, and post-export background dispatcher (`bti.short/2`)."""
 from __future__ import annotations
 
 import logging
@@ -14,13 +14,8 @@ from bti.export.render import Tools
 from bti.export.settings import load_settings
 from bti.longjob import Busy, Part, PartError, manager as default_manager
 from bti.output import fsutil, publish as output_publish
-from bti.output.paths import STATE_FILE, folder_of
+from bti.output.paths import folder_of
 from bti.script import store as sstore
-from bti.voice import align as voice_align, config as voice_config, files as voice_files
-from bti.voice.assemble import assemble_dry, decode_chunk
-from bti.voice.errors import VoiceError
-from bti.voice.plan import make_plan as make_voice_plan
-from bti.voice.providers import resolve as resolve_voice_provider
 
 from . import audio as short_audio, plan as short_plan, publish as short_publish, render as short_render
 from .plan import ShortError, short_dir
@@ -29,6 +24,8 @@ log = logging.getLogger("bti.shorts.job")
 
 KIND = "short"
 STATUS_SCHEMA = "bti.short.status/1"
+PROVIDER = "silent"
+FORMAT = short_plan.FORMAT
 ACTIVE_STATES = ("queued", "waiting", "running")
 RECOVERY_INTERVAL_S = 60.0
 
@@ -99,6 +96,22 @@ def _short_part_error(exc: ShortError) -> PartError:
     return PartError(exc.code, exc.detail)
 
 
+_COMPILED_PLAN_KEYS = frozenset({"source", "fps", "frames", "duration_s", "climax_t"})
+_COMPILED_CARD_KEYS = frozenset({"start_frame", "end_frame", "frames", "start_s", "end_s", "duration_s"})
+
+
+def _strip_compiled_fields(doc: dict[str, Any]) -> dict[str, Any]:
+    """Strip timing/source fields added by `compile_timeline` so saved `short.json` re-validates cleanly."""
+    clean = {k: v for k, v in doc.items() if k not in _COMPILED_PLAN_KEYS}
+    cards = doc.get("cards")
+    if isinstance(cards, list):
+        clean["cards"] = [
+            {k: v for k, v in c.items() if k not in _COMPILED_CARD_KEYS} if isinstance(c, dict) else c
+            for c in cards
+        ]
+    return clean
+
+
 def _has_valid_saved_plan(pdir: Path) -> bool:
     p = short_dir(pdir) / "short.json"
     if not p.is_file():
@@ -107,8 +120,7 @@ def _has_valid_saved_plan(pdir: Path) -> bool:
     if not isinstance(doc, dict) or doc.get("schema") != short_plan.SCHEMA:
         return False
     try:
-        outline = sstore.load_outline(pdir)
-        short_plan.validate_plan(doc, pdir, outline, check_media=False)
+        short_plan.validate_plan(_strip_compiled_fields(doc), pdir=pdir)
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -162,10 +174,12 @@ def published_export_info(pdir: Path, output_root: Path | None) -> dict[str, Any
 
 
 def is_current(pdir: Path, output_root: Path | None = None) -> bool:
-    """True when `status.json` says `done` for the current `source_rev` and `short.mp4` exists."""
+    """True when `status.json` says `done` for current `source_rev`, format `silent_story`, and `short.mp4` exists."""
     pdir = Path(pdir)
     st = read_status(pdir)
     if not isinstance(st, dict) or st.get("state") != "done":
+        return False
+    if st.get("format") != FORMAT:
         return False
     rev = short_publish.current_source_rev(pdir)
     if not rev or st.get("source_rev") != rev:
@@ -182,7 +196,7 @@ def is_current(pdir: Path, output_root: Path | None = None) -> bool:
 
 
 def public_status(pdir: Path, *, output_root: Path | None = None, manager=None) -> dict[str, Any] | None:
-    """Return Short status payload for API/state/CLI, or None when no record exists and export isn't published."""
+    """Return clean Short status payload for API/state/CLI, or None when no record exists and export isn't published."""
     pdir = Path(pdir)
     pid = pdir.name
     st = read_status(pdir)
@@ -219,19 +233,39 @@ def public_status(pdir: Path, *, output_root: Path | None = None, manager=None) 
         except OSError:
             txt_content = None
 
+    fmt = (st or {}).get("format") or (FORMAT if st is None or active_job is not None else "legacy")
+    cur_ok = bool(
+        state_name == "done"
+        and source_rev
+        and (st or {}).get("source_rev") == source_rev
+        and (st or {}).get("format") == FORMAT
+        and has_video
+    )
+    stale_flag = bool(state_name == "stale" or (state_name == "done" and not cur_ok))
+
     return {
         "schema": STATUS_SCHEMA,
         "state": state_name,
+        "format": fmt,
+        "provider": (st or {}).get("provider") or PROVIDER,
+        "title": (st or {}).get("title"),
+        "cards": (st or {}).get("cards"),
+        "duration": (st or {}).get("duration"),
+        "frames": (st or {}).get("frames"),
+        "width": (st or {}).get("width"),
+        "height": (st or {}).get("height"),
+        "lufs": (st or {}).get("lufs"),
+        "true_peak": (st or {}).get("true_peak"),
+        "music_id": (st or {}).get("music_id"),
+        "music_title": (st or {}).get("music_title"),
+        "music_composer": (st or {}).get("music_composer"),
         "source_rev": (st or {}).get("source_rev") or source_rev,
         "current_source_rev": source_rev,
-        "current": bool(state_name == "done" and source_rev and (st or {}).get("source_rev") == source_rev and has_video),
+        "current": cur_ok,
+        "stale": stale_flag,
         "job_id": (active_job or {}).get("id") or (st or {}).get("job_id"),
         "progress": (active_job or {}).get("progress") if active_job is not None else (1.0 if state_name == "done" else 0.0),
         "job": active_job,
-        "provider": (st or {}).get("provider") or "chatterbox",
-        "source_provider": (st or {}).get("source_provider") or short_audio.source_voice_provider(pdir),
-        "duration": (st or {}).get("duration"),
-        "frames": (st or {}).get("frames"),
         "error": (st or {}).get("error"),
         "warnings": list((st or {}).get("warnings") or []),
         "video": short_publish.SHORT_VIDEO if has_video else None,
@@ -239,9 +273,11 @@ def public_status(pdir: Path, *, output_root: Path | None = None, manager=None) 
         "text_content": txt_content,
         "video_url": f"/api/projects/{pid}/export/short/video" if has_video else None,
         "text_url": f"/api/projects/{pid}/export/short/text" if has_text else None,
+        "can_download": bool(has_video and state_name == "done"),
         "published": bool(pub["published"]),
         "output_owner_ok": bool(pub["owner_ok"]),
         "has_plan": _has_valid_saved_plan(pdir),
+        "related_title": short_publish.resolve_related_title(pdir),
     }
 
 
@@ -260,7 +296,6 @@ def _export_job_ok(pdir: Path, manifest: dict[str, Any], manager) -> bool:
     if state == "done":
         return True
     if state == "interrupted":
-        # Restart recovery: only accept when manifest is fresh and files already match.
         return export_run.stale_reason(pdir, manifest) is None
     return False
 
@@ -290,7 +325,11 @@ def eligible_for_short(
     *,
     script_jobs=None,
 ) -> tuple[bool, str | None, dict[str, Any]]:
-    """Evaluate exact dispatcher eligibility rules from Section 1.3."""
+    """Evaluate exact dispatcher eligibility rules.
+
+    Intentionally skips any already-done Short for the current `source_rev` (including older v1
+    Shorts) so deploying v2 never unexpectedly kicks off background renders on existing videos.
+    """
     pdir = Path(pdir)
     if output_root is None or not Path(output_root).is_dir():
         return False, "no_output_root", {}
@@ -354,7 +393,6 @@ def cancel_stale_short(pid: str, manager=None) -> bool:
     jid = active.get("id")
     if not isinstance(jid, str) or not jid:
         return False
-    pdir = None
     try:
         pdir = mgr._project_dir(pid)
         if pdir is not None:
@@ -369,45 +407,33 @@ def _build_parts(
     *,
     source_rev: str,
     supplied_plan: dict[str, Any] | None,
-    provider_name: str,
-    source_provider: str | None,
+    force: bool,
     warnings: list[str],
     output_root: Path | None,
-    paid: bool,
-    provider_factory: Callable | None = None,
-    aligner_factory: Callable | None = None,
+    plan_fn: Callable | None = None,
     model_provider=None,
     model_spec: dict[str, Any] | None = None,
-    decode_fn=None,
-    tools: Tools | None = None,
-    check_media: bool = True,
-    enforce_duration: bool = True,
-    allow_tempo_nudge: bool = True,
-    min_match_ratio: float = short_audio.MIN_ALIGN_MATCH_RATIO,
-    audio_fn: Callable | None = None,
+    review_provider=None,
+    music_fn: Callable | None = None,
+    music_dir: Path | None = None,
     render_fn: Callable | None = None,
-    mix_fn: Callable | None = None,
     verify_fn: Callable | None = None,
     publish_fn: Callable | None = None,
-    music_library_rows: dict[str, dict[str, Any]] | None = None,
-    music_root: Path | None = None,
+    tools: Tools | None = None,
     part_cls=None,
 ) -> list:
     PCls = part_cls or Part
     st: dict[str, Any] = {
         "plan": None,
+        "timeline": None,
         "resources": None,
-        "vplan": None,
-        "short_cfg": None,
-        "aligner": None,
-        "dry": None,
-        "dry_dur": 0.0,
-        "tempo": 1.0,
-        "words": None,
-        "shot_timings": None,
         "frames": 0,
         "duration": 0.0,
+        "climax_t": 0.0,
+        "mix_m4a": None,
         "music_row": None,
+        "picture_mp4": None,
+        "partial_mp4": None,
         "qc": None,
         "scratch": None,
         "job_id": None,
@@ -430,14 +456,14 @@ def _build_parts(
             try:
                 _init_scratch(ctx)
                 if st["job_id"]:
-                    _update_status(pdir, state="running", job_id=st["job_id"], source_rev=source_rev, error=None)
+                    _update_status(pdir, state="running", job_id=st["job_id"], source_rev=source_rev, format=FORMAT, provider=PROVIDER, error=None)
                 return fn(ctx)
             except ShortError as exc:
                 if ctx.cancelled():
                     _mark_cancelled_unless_stale(pdir)
                     _cleanup_scratch(st["scratch"]) if st["scratch"] else None
                     return None
-                next_state = "needs_owner" if exc.code in ("spend_needs_human", "voice_not_configured", "azure_not_configured") else "error"
+                next_state = "needs_owner" if exc.code == "spend_needs_human" else "error"
                 _update_status(pdir, state=next_state, error=exc.to_dict())
                 _cleanup_scratch(st["scratch"]) if st["scratch"] else None
                 raise _short_part_error(exc) from exc
@@ -459,179 +485,95 @@ def _build_parts(
 
     def do_plan(ctx):
         _check_cancel(ctx)
-        ctx.progress(0.1, "Lập kế hoạch Short")
+        ctx.progress(0.1, "Lập kịch bản thẻ Short")
         outline = sstore.load_outline(pdir)
         narration = sstore.load_narration(pdir)
         if outline is None or narration is None:
             raise ShortError("short_plan_invalid", "Project outline or narration is missing")
         resources = short_plan.load_resources(pdir)
         st["resources"] = resources
-        t = tools or Tools.from_settings(load_settings())
+
         plan_input = supplied_plan
-        if plan_input is None and _has_valid_saved_plan(pdir):
-            plan_input = fsutil.read_json(short_dir(pdir) / "short.json")
-        norm_plan, _rep = short_plan.generate_plan(
-            pdir,
-            outline,
-            narration,
-            plan=plan_input,
-            resources=resources,
-            provider=model_provider,
-            spec=model_spec,
-            grounding_provider=model_provider if model_provider is not None else None,
-            main_title=short_publish.resolve_related_title(pdir),
-            check_media=check_media,
-            ffprobe=t.ffprobe,
-        )
-        short_plan.save_plan(pdir, norm_plan)
-        st["plan"] = norm_plan
-        ctx.progress(1.0, "Xong kế hoạch Short")
-        return {"title": norm_plan["title"]}
+        if plan_input is None and not force and _has_valid_saved_plan(pdir):
+            saved = fsutil.read_json(short_dir(pdir) / "short.json")
+            plan_input = _strip_compiled_fields(saved) if isinstance(saved, dict) else None
 
-    def do_synth(ctx):
-        _check_cancel(ctx)
-        work = _init_scratch(ctx)
-        ctx.progress(0.1, "Tổng hợp giọng đọc Short")
-        if audio_fn is not None:
-            res = audio_fn(pdir, st["plan"], work, ctx=ctx, provider_name=provider_name)
-            st["audio_result"] = res
-            ctx.progress(1.0, "Xong giọng đọc Short")
-            return {"audio_duration": res.get("audio_duration")}
-
-        server = voice_config.load_server_config()
-        short_cfg = short_audio.make_short_voice_config(pdir)
-        short_narration = short_audio.build_short_narration(st["plan"], project=pdir.name)
-        worker = voice_config.voice_worker(server)
-        try:
-            vplan = make_voice_plan(
+        if plan_fn is not None:
+            compiled, frames, rep = plan_fn(
                 pdir,
-                cfg=short_cfg,
-                provider=provider_name,
-                worker=worker,
-                narration=short_narration,
-                need_approval=False,
+                outline,
+                narration,
+                plan=plan_input,
+                resources=resources,
+                main_title=short_publish.resolve_related_title(pdir),
             )
-        except VoiceError as exc:
-            code = "azure_not_configured" if provider_name == "azure_omni_vc" else "voice_not_configured"
-            raise ShortError(code if "config" in exc.code or "not_configured" in exc.code else "short_audio_failed", exc.message) from exc
-
-        # Resolve aligner up-front before spending synth time
-        if aligner_factory is not None:
-            aligner_obj = aligner_factory(short_cfg, server)
+            timeline = rep.get("timeline") if isinstance(rep, dict) and rep.get("timeline") else short_plan.compile_timeline(compiled, frames)[1]
         else:
-            try:
-                aligner_obj = voice_align.choose(short_cfg, voice_config.aligner_config(server), language="en", force="whisper")
-            except VoiceError as exc:
-                raise ShortError("short_alignment_failed", exc.message) from exc
-        if getattr(aligner_obj, "name", "") == "even" or getattr(aligner_obj, "quality", "") != "aligned":
-            raise ShortError("short_alignment_failed", "EvenAligner fallback is disallowed for Shorts; Whisper is required")
-
-        if provider_factory is not None:
-            prov_obj = provider_factory(provider_name, server, short_cfg)
-        else:
-            try:
-                prov_obj = resolve_voice_provider(provider_name, server, cfg=short_cfg)
-            except VoiceError as exc:
-                code = "azure_not_configured" if provider_name == "azure_omni_vc" else "short_audio_failed"
-                raise ShortError(code, exc.message) from exc
-
-        chunks_dir = voice_files.chunks_dir(work)
-        chunks_dir.mkdir(parents=True, exist_ok=True)
-        synth_res = prov_obj.synth(vplan.chunks, chunks_dir, ctx, work)
-        _check_cancel(ctx)
-        failed = {cid: info for cid, info in (synth_res or {}).items() if not info.get("ok")}
-        if failed:
-            first_err = next(iter(failed.values())).get("error", "chunk synthesis failed")
-            raise ShortError("short_audio_failed", f"{len(failed)} Short voice chunk(s) failed: {first_err}")
-
-        dec = decode_fn or decode_chunk
-        try:
-            dry = assemble_dry(work, vplan.chunks, vplan.settings, short_cfg, work, ctx=ctx, decode=dec)
-        except VoiceError as exc:
-            raise ShortError("short_audio_failed", exc.message) from exc
-
-        dry_dur = float(dry["duration"])
-        applied_tempo = float(vplan.settings["tempo"])
-        if enforce_duration and allow_tempo_nudge and short_audio.HARD_DURATION_MIN <= dry_dur <= short_audio.HARD_DURATION_MAX:
-            nudged = short_audio._nudge_tempo(applied_tempo, dry_dur)
-            if nudged is not None:
-                try:
-                    dry2 = assemble_dry(work, vplan.chunks, {**vplan.settings, "tempo": nudged}, short_cfg, work, ctx=ctx, decode=dec)
-                except VoiceError as exc:
-                    raise ShortError("short_audio_failed", exc.message) from exc
-                if short_audio.HARD_DURATION_MIN <= float(dry2["duration"]) <= short_audio.HARD_DURATION_MAX:
-                    dry = dry2
-                    dry_dur = float(dry["duration"])
-                    applied_tempo = nudged
-
-        if enforce_duration and not (short_audio.HARD_DURATION_MIN <= dry_dur <= short_audio.HARD_DURATION_MAX):
-            raise ShortError(
-                "short_duration_invalid",
-                f"Short voice duration {dry_dur:.2f}s is outside allowed range [{short_audio.HARD_DURATION_MIN:.0f}, {short_audio.HARD_DURATION_MAX:.0f}]s",
-                fields=["beats"],
+            compiled, frames, rep = short_plan.generate_plan(
+                pdir,
+                outline,
+                narration,
+                plan=plan_input,
+                resources=resources,
+                provider=model_provider,
+                spec=model_spec,
+                review_provider=review_provider,
+                main_title=short_publish.resolve_related_title(pdir),
             )
+            timeline = rep.get("timeline") if isinstance(rep, dict) and rep.get("timeline") else short_plan.compile_timeline(compiled, frames)[1]
 
-        st["vplan"] = vplan
-        st["short_cfg"] = short_cfg
-        st["aligner"] = aligner_obj
-        st["dry"] = dry
-        st["dry_dur"] = dry_dur
-        st["tempo"] = applied_tempo
-        ctx.progress(1.0, "Xong giọng đọc Short")
-        return {"audio_duration": round(dry_dur, 4), "tempo": applied_tempo}
+        short_plan.save_plan(pdir, compiled)
+        st["plan"] = compiled
+        st["timeline"] = timeline
+        st["frames"] = int(compiled["frames"])
+        st["duration"] = float(compiled["duration_s"])
+        st["climax_t"] = float(compiled["climax_t"])
+        _update_status(
+            pdir,
+            title=str(compiled.get("title") or "").strip() or None,
+            cards=len(compiled.get("cards") or []),
+            frames=st["frames"],
+            duration=round(st["duration"], 3),
+        )
+        ctx.progress(1.0, "Xong kịch bản Short")
+        return {"title": compiled["title"], "cards": len(compiled.get("cards") or []), "duration": round(st["duration"], 3)}
 
-    def do_align(ctx):
+    def do_music(ctx):
         _check_cancel(ctx)
         work = _init_scratch(ctx)
-        ctx.progress(0.1, "Căn thời gian từng từ")
-        if audio_fn is not None:
-            res = st["audio_result"]
-            st["dry"] = {"dry_path": Path(res["dry_path"])}
-            st["words"] = res["words"]
-            st["shot_timings"] = res["shot_timings"]
-            st["frames"] = int(res["frames"])
-            st["duration"] = float(res["duration"])
-            ctx.progress(1.0, "Xong căn thời gian")
-            return {"frames": st["frames"], "duration": round(st["duration"], 4)}
-
-        vplan = st["vplan"]
-        dry = st["dry"]
-        dry_dur = st["dry_dur"]
-        aligner_obj = st["aligner"]
-        try:
-            heard = aligner_obj.heard(vplan.chunks, dry["spans"], dry["dry_path"], ctx, work)
-        except VoiceError as exc:
-            raise ShortError("short_alignment_failed", exc.message) from exc
-        _check_cancel(ctx)
-
-        words, stats = voice_align.build_words(vplan.chunks, dry["spans"], heard)
-        beat_map = short_audio._word_beat_ids(vplan.chunks)
-        for w, bid in zip(words, beat_map):
-            w["beat"] = bid
-        short_audio._validate_alignment(words, stats, st["plan"], dry_dur, min_match_ratio=min_match_ratio)
-        tail_warnings = voice_align.detect_tail_warnings(vplan.chunks, dry["spans"], heard, dry["dry_path"])
-        frames, duration, shot_timings = short_audio.compute_shot_timings(st["plan"], words, dry_dur, fps=short_audio.FPS)
-
-        words_doc = {
-            "schema": "bti.short.words/1",
-            "duration": round(duration, 4),
-            "audio_duration": round(dry_dur, 4),
-            "frames": frames,
-            "tempo": st["tempo"],
-            "matched": stats["matched"],
-            "total": stats["total"],
-            "match_ratio": round(stats["matched"] / max(1, stats["total"]), 4),
-            "tail_warnings": tail_warnings,
-            "words": words,
-            "shots": shot_timings,
-        }
-        sstore.write_json_atomic(work / "words.json", words_doc, levels=2)
-        st["words"] = words
-        st["shot_timings"] = shot_timings
-        st["frames"] = frames
-        st["duration"] = duration
-        ctx.progress(1.0, "Xong căn thời gian")
-        return {"frames": frames, "duration": round(duration, 4), "match_ratio": words_doc["match_ratio"]}
+        mix_m4a = work / "mix.m4a"
+        ctx.progress(0.1, "Chọn nhạc cổ điển và chuẩn hóa âm lượng")
+        t = tools or Tools.from_settings(load_settings())
+        if music_fn is not None:
+            res = music_fn(pdir, st["duration"], st["climax_t"], mix_m4a, tools=t, music_dir=music_dir, scratch_dir=work)
+            row = res.get("row") if isinstance(res, dict) and isinstance(res.get("row"), dict) else res
+            st["music_row"] = row if isinstance(row, dict) else None
+        else:
+            sel = short_audio.select_short_music(
+                pdir,
+                st["duration"],
+                st["climax_t"],
+                ffmpeg=t.ffmpeg,
+                music_dir=music_dir,
+            )
+            mastered = short_audio.master_short_music(
+                sel,
+                mix_m4a,
+                st["duration"],
+                tools=t,
+                scratch_dir=work,
+            )
+            st["music_row"] = sel.get("row") if isinstance(sel.get("row"), dict) else mastered
+        st["mix_m4a"] = mix_m4a
+        mrow = st["music_row"] or {}
+        _update_status(
+            pdir,
+            music_id=str(mrow.get("id") or mrow.get("recording_id") or "").strip() or None,
+            music_title=str(mrow.get("title") or mrow.get("work") or "").strip() or None,
+            music_composer=str(mrow.get("composer") or "").strip() or None,
+        )
+        ctx.progress(1.0, "Xong nhạc nền")
+        return {"music_title": mrow.get("title") or mrow.get("work"), "music_composer": mrow.get("composer")}
 
     def do_render(ctx):
         _check_cancel(ctx)
@@ -639,12 +581,11 @@ def _build_parts(
         pic_mp4 = work / "picture.mp4"
         ctx.progress(0.05, "Dựng hình dọc 9:16")
         if render_fn is not None:
-            res = render_fn(st["plan"], st["shot_timings"], st["words"], st["resources"], pic_mp4, ctx=ctx)
+            res = render_fn(st["plan"], st["timeline"], st["resources"], pic_mp4, ctx=ctx)
         else:
             res = short_render.render_picture(
                 st["plan"],
-                st["shot_timings"],
-                st["words"],
+                st["timeline"],
                 st["resources"],
                 pic_mp4,
                 tools=tools,
@@ -652,40 +593,10 @@ def _build_parts(
                 progress_cb=lambda frac, msg: ctx.progress(frac, msg),
             )
         st["picture_mp4"] = pic_mp4
-        if isinstance(res, dict) and res.get("head_warnings"):
+        if isinstance(res, dict) and res.get("warnings"):
             warnings.append("head_clipping_warning")
         ctx.progress(1.0, "Xong dựng hình")
         return {"frames": st["frames"]}
-
-    def do_mix(ctx):
-        _check_cancel(ctx)
-        work = _init_scratch(ctx)
-        mix_m4a = work / "mix.m4a"
-        ctx.progress(0.1, "Trộn nhạc nền và chuẩn hóa âm lượng")
-        t = tools or Tools.from_settings(load_settings())
-        music_choice = short_audio.select_music_cue(
-            pdir,
-            st["duration"],
-            st["words"],
-            library_rows=music_library_rows,
-            music_root=music_root,
-        )
-        if music_choice is not None:
-            st["music_row"] = music_choice[2]
-        if mix_fn is not None:
-            res = mix_fn(t.ffmpeg, st["dry"]["dry_path"], mix_m4a, st["duration"], music_choice=music_choice, workdir=work)
-        else:
-            res = short_audio.mix_short_audio(
-                t.ffmpeg,
-                st["dry"]["dry_path"],
-                mix_m4a,
-                st["duration"],
-                music_choice=music_choice,
-                workdir=work,
-            )
-        st["mix_m4a"] = mix_m4a
-        ctx.progress(1.0, "Xong âm thanh")
-        return {"voice_only": bool(res.get("voice_only")) if isinstance(res, dict) else False}
 
     def do_verify(ctx):
         _check_cancel(ctx)
@@ -716,8 +627,7 @@ def _build_parts(
             qc=st["qc"],
             frames=st["frames"],
             job_id=st["job_id"],
-            provider=provider_name,
-            source_provider=source_provider,
+            provider=PROVIDER,
             music_row=st["music_row"],
             warnings=warnings,
             write_status=True,
@@ -728,18 +638,17 @@ def _build_parts(
             "published": bool(res.get("published")),
             "video": short_publish.SHORT_VIDEO,
             "text": short_publish.SHORT_TEXT,
+            "format": FORMAT,
             "duration": st["qc"].get("duration"),
             "source_rev": source_rev,
         }
 
     return [
-        PCls(key="plan", title="Lập kế hoạch Short", run=_guard(do_plan, error_code="short_plan_invalid"), heavy=False, est_seconds=60),
-        PCls(key="synth", title="Tổng hợp giọng đọc", run=_guard(do_synth, error_code="short_audio_failed"), heavy=True, est_seconds=180),
-        PCls(key="align", title="Căn thời gian từng từ", run=_guard(do_align, error_code="short_alignment_failed"), heavy=True, est_seconds=60),
-        PCls(key="render", title="Dựng hình dọc 9:16", run=_guard(do_render, error_code="short_render_failed"), heavy=True, est_seconds=180),
-        PCls(key="mix", title="Trộn âm thanh", run=_guard(do_mix, error_code="short_audio_failed"), heavy=False, est_seconds=60),
-        PCls(key="verify", title="Ghép và kiểm tra QC", run=_guard(do_verify, error_code="short_qc_failed"), heavy=False, est_seconds=30),
-        PCls(key="publish", title="Phát hành Short", run=_guard(do_publish, error_code="short_publish_failed"), heavy=False, est_seconds=15),
+        PCls(key="plan", title="Lập kịch bản Short", run=_guard(do_plan, error_code="short_plan_invalid"), heavy=False, est_seconds=45),
+        PCls(key="music", title="Chọn và chuẩn hóa nhạc", run=_guard(do_music, error_code="short_audio_failed"), heavy=False, est_seconds=15),
+        PCls(key="render", title="Dựng hình dọc 9:16", run=_guard(do_render, error_code="short_render_failed"), heavy=True, est_seconds=60),
+        PCls(key="verify", title="Ghép và kiểm tra QC", run=_guard(do_verify, error_code="short_qc_failed"), heavy=False, est_seconds=15),
+        PCls(key="publish", title="Phát hành Short", run=_guard(do_publish, error_code="short_publish_failed"), heavy=False, est_seconds=10),
     ]
 
 
@@ -750,38 +659,20 @@ def start_short(
     actor: str = "cli:short",
     force: bool = False,
     plan: dict[str, Any] | None = None,
-    paid: bool = False,
-    confirm_paid: bool = False,
     output_root: Path | None = None,
     is_recovery: bool = False,
     **part_kwargs: Any,
 ) -> dict[str, Any]:
-    """Start or reuse a Short longjob for `pdir` (idempotent per `source_rev`)."""
+    """Start or reuse a `bti.short/2` silent-story Short longjob (idempotent per `source_rev`)."""
     pdir = Path(pdir)
     pid = pdir.name
     mgr = manager or default_manager
-
-    if paid:
-        if actor != "human":
-            raise ShortError(
-                "spend_needs_human",
-                "Paid Azure Short voice requires the owner on the Export page.",
-                retry="no",
-                fix="Ask the owner to click the paid Azure button on the Export page.",
-            )
-        if not confirm_paid:
-            raise ShortError(
-                "confirm_required",
-                "confirm_paid: true is required for paid Azure Short voice.",
-                retry="after_fix",
-                fix="Confirm paid Azure spending in the UI before calling generate-final.",
-            )
 
     with _project_lock(pdir):
         m = export_run.read_manifest(pdir)
         if not isinstance(m, dict) or export_run.stale_reason(pdir, m) is not None or m.get("report_status") == "error":
             raise ShortError("short_not_published", "Main video export is missing, stale, or failed.")
-        f, source_rev = short_publish.current_export_facts(pdir)
+        _f, source_rev = short_publish.current_export_facts(pdir)
         if not source_rev:
             raise ShortError("short_not_published", "Main video export revision cannot be determined.")
 
@@ -790,16 +681,15 @@ def start_short(
             if pub["output_state"] is None:
                 raise ShortError("short_not_published", "Main video has not been published to output/ yet.")
             if not pub["owner_ok"]:
-                raise ShortError("short_output_owner", f"Output folder belongs to another project.")
+                raise ShortError("short_output_owner", "Output folder belongs to another project.")
             if not pub["published"]:
                 raise ShortError("short_not_published", "Published final.mp4 is missing or out of date.")
 
         # Idempotency check against active job + status.json
         active = mgr.active(pid, KIND)
         if active is not None:
-            if (active.get("meta") or {}).get("source_rev") == source_rev:
+            if not force and (active.get("meta") or {}).get("source_rev") == source_rev:
                 return {"job_id": active["id"], "job": active, "reused": True}
-            # Stale running short for older revision: cancel so new revision takes over cleanly
             mgr.cancel(active["id"])
 
         cur_st = read_status(pdir)
@@ -808,56 +698,41 @@ def start_short(
             and isinstance(cur_st, dict)
             and cur_st.get("state") == "done"
             and cur_st.get("source_rev") == source_rev
+            and cur_st.get("format") == FORMAT
             and (short_dir(pdir) / short_publish.SHORT_VIDEO).is_file()
         ):
             return {
                 "state": "done",
                 "reused": True,
+                "format": FORMAT,
+                "provider": PROVIDER,
                 "video": short_publish.SHORT_VIDEO,
                 "text": short_publish.SHORT_TEXT,
                 "source_rev": source_rev,
             }
 
-        req_provider = "azure_omni_vc" if paid else "chatterbox"
-        provider_name, source_provider, warnings = short_audio.choose_voice_provider(
-            pdir,
-            requested_provider=req_provider,
-            allow_paid=bool(paid and confirm_paid),
-        )
-
         # Pre-validate supplied plan synchronously so invalid plans fail immediately without creating a job
         validated_plan = None
         if plan is not None:
-            outline = sstore.load_outline(pdir)
-            resources = short_plan.load_resources(pdir)
-            norm = short_plan.resolve_animation_ids(plan, resources)
-            short_plan.validate_plan(
-                norm,
-                pdir,
-                outline,
-                resources=resources,
-                check_media=bool(part_kwargs.get("check_media", True)),
-                ffprobe=(part_kwargs.get("tools") or None) and part_kwargs["tools"].ffprobe,
-            )
-            validated_plan = norm
+            short_plan.validate_plan(plan, pdir=pdir)
+            validated_plan = plan
 
+        warnings: list[str] = []
         parts = _build_parts(
             pdir,
             source_rev=source_rev,
             supplied_plan=validated_plan,
-            provider_name=provider_name,
-            source_provider=source_provider,
+            force=force,
             warnings=warnings,
             output_root=output_root,
-            paid=paid,
             **part_kwargs,
         )
         meta = {
             "source_rev": source_rev,
-            "provider": provider_name,
-            "source_provider": source_provider,
+            "format": FORMAT,
+            "provider": PROVIDER,
             "actor": actor,
-            "paid": paid,
+            "paid": False,
         }
         try:
             job = mgr.start(kind=KIND, pid=pid, project_dir=pdir, parts=parts, meta=meta, parallel=1)
@@ -871,13 +746,15 @@ def start_short(
             "source_rev": source_rev,
             "state": "queued",
             "job_id": job["id"],
-            "provider": provider_name,
-            "source_provider": source_provider,
+            "format": FORMAT,
+            "provider": PROVIDER,
+            "title": (validated_plan or {}).get("title"),
+            "cards": len((validated_plan or {}).get("cards") or []) if validated_plan else None,
             "duration": None,
             "frames": None,
             "error": None,
             "warnings": warnings,
-            "paid": paid,
+            "paid": False,
             "auto_recovery_attempted": bool(is_recovery),
         })
         return {"job_id": job["id"], "job": job}

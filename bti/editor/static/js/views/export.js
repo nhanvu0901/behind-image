@@ -151,25 +151,6 @@ async function startShort(force = false) {
   } catch (e) { toast(errText(e).text, 'err', 9000); }
   finally { if (S) { S.shortBusy = false; paintShort(); } }
 }
-async function startShortAzure() {
-  if (S.shortBusy || S.shortJob) return;
-  const ok = await confirmDialog('Tạo lại Short bằng giọng Azure có phí? Video chính không bị ảnh hưởng.', {
-    title: 'Dùng giọng Azure có phí',
-    ok: 'Xác nhận tạo Short',
-    cancel: 'Hủy',
-    danger: false,
-  });
-  if (!ok) return;
-  S.shortBusy = true; paintShort();
-  try {
-    const r = await api.post(`${P()}/export/short/generate-final`, { confirm_paid: true, force: true });
-    if (r.job_id) {
-      S.shortJob = r.job && r.job.id ? r.job : { id: r.job_id, state: 'queued', progress: 0 };
-      startShortPolling();
-    }
-  } catch (e) { toast(errText(e).text, 'err', 9000); }
-  finally { if (S) { S.shortBusy = false; paintShort(); } }
-}
 async function cancelShort() {
   if (!S.shortJob) return;
   try { await api.post(`/api/longjobs/${encodeURIComponent(S.shortJob.id)}/cancel`, {}); toast('Đang dừng tạo Short...', 'warn'); pollShort(); }
@@ -187,27 +168,30 @@ function shortBox(d) {
   if (!canShow) return null;
   const running = isActive(S.shortJob) || (sh && ['queued', 'waiting', 'running'].includes(sh.state));
   const pct = Math.round(((S.shortJob?.progress ?? sh?.progress) || 0) * 100);
-  const provLabel = (sh?.provider === 'azure_omni_vc') ? 'Giọng Azure' : 'Giọng Chatterbox';
+  const musicLabel = [sh?.music_composer, sh?.music_title].filter(Boolean).join(' — ');
   const body = [];
   if (running) {
     body.push(
       h('div', { class: 'muted', text: `Đang dựng hình · ${pct}%` }),
       h('div', { class: 'bar' }, h('i', { style: { width: pct + '%' } })),
-      h('div', { class: 'muted', text: provLabel }),
+      h('div', { class: 'muted', text: 'Chữ và nhạc' }),
       h('div', { class: 'ex-acts' }, h('button', { type: 'button', class: 'danger', text: 'Dừng tạo Short', onclick: cancelShort }))
     );
   } else if (sh?.state === 'done' && sh.video_url) {
-    const dur = sh.duration ? ` · ${Math.round(sh.duration)} giây` : '';
-    const copyBtn = h('button', { type: 'button', text: 'Sao chép nội dung' });
-    copyBtn.onclick = () => copyText(sh.text_content || '', copyBtn, 'Sao chép nội dung');
+    const metaParts = [];
+    if (sh.duration) metaParts.push(`${Math.round(sh.duration)}s`);
+    if (sh.cards) metaParts.push(`${sh.cards} thẻ`);
+    metaParts.push('Chữ và nhạc');
     body.push(
-      h('div', { class: 'ok', text: `✓ Short đã sẵn sàng${dur}` }),
-      h('div', { class: 'muted', text: sh.warnings?.includes('voice_provider_fallback') ? 'Giọng Chatterbox (video chính dùng Azure)' : provLabel }),
+      sh.title ? h('div', { class: 'ex-short-title', text: sh.title }) : null,
+      h('div', { class: 'ok', text: `✓ ${metaParts.join(' · ')}` }),
+      musicLabel ? h('div', { class: 'muted', text: `Nhạc: ${musicLabel}` }) : null,
+      sh.related_title ? h('div', { class: 'muted', text: `Video liên quan: ${sh.related_title}` }) : null,
       h('div', { class: 'ex-acts' },
-        h('a', { class: 'lnk', href: api.url(sh.video_url) + '?download=1', text: 'Tải short.mp4' }),
-        sh.text_content ? copyBtn : null,
-        h('button', { type: 'button', text: 'Tạo lại', disabled: S.shortBusy || null, onclick: () => startShort(true) }),
-        h('button', { type: 'button', text: 'Dùng giọng Azure có phí', disabled: S.shortBusy || null, onclick: startShortAzure }))
+        h('a', { class: 'lnk', href: api.url(sh.video_url), target: '_blank', rel: 'noopener', text: 'Xem Short' }),
+        h('a', { class: 'lnk', href: api.url(sh.video_url) + '?download=1', text: 'Tải MP4' }),
+        sh.text_url ? h('a', { class: 'lnk', href: api.url(sh.text_url), target: '_blank', rel: 'noopener', text: 'Thông tin đăng' }) : null,
+        h('button', { type: 'button', text: 'Tạo lại', disabled: S.shortBusy || null, onclick: () => startShort(true) }))
     );
   } else if (sh?.state === 'error' || sh?.state === 'needs_owner') {
     const err = sh.error || {};
@@ -215,15 +199,13 @@ function shortBox(d) {
       h('div', { class: 'hint warn', text: `Chưa tạo được Short (${err.code || sh.state}). Video chính vẫn sẵn sàng bình thường.` }),
       err.detail ? h('div', { class: 'muted', text: String(err.detail) }) : null,
       h('div', { class: 'ex-acts' },
-        h('button', { type: 'button', text: 'Thử lại Short', disabled: S.shortBusy || null, onclick: () => startShort(true) }),
-        h('button', { type: 'button', text: 'Dùng giọng Azure có phí', disabled: S.shortBusy || null, onclick: startShortAzure }))
+        h('button', { type: 'button', text: 'Tạo lại', disabled: S.shortBusy || null, onclick: () => startShort(true) }))
     );
   } else {
     body.push(
       h('div', { class: 'muted', text: sh?.state === 'stale' ? 'Short cũ không còn khớp video chính mới.' : 'Chưa tạo Short dọc 9:16 cho bản xuất này.' }),
       h('div', { class: 'ex-acts' },
-        h('button', { type: 'button', text: 'Tạo Short', disabled: S.shortBusy || null, onclick: () => startShort(false) }),
-        h('button', { type: 'button', text: 'Dùng giọng Azure có phí', disabled: S.shortBusy || null, onclick: startShortAzure }))
+        h('button', { type: 'button', text: 'Tạo Short', disabled: S.shortBusy || null, onclick: () => startShort(false) }))
     );
   }
   return h('div', { class: 'box ex-short' }, h('h4', { text: 'Short · 9:16' }), ...kids(...body));

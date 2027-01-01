@@ -353,10 +353,12 @@ def get_short(pid: str, request: Request):
         return {
             "schema": short_job.STATUS_SCHEMA,
             "state": "none",
+            "format": short_job.FORMAT,
+            "provider": short_job.PROVIDER,
             "current": False,
+            "stale": False,
             "published": False,
-            "provider": "chatterbox",
-            "source_provider": None,
+            "can_download": False,
             "job_id": None,
             "progress": 0.0,
             "error": None,
@@ -377,13 +379,6 @@ def start_short_generate(pid: str, request: Request, body: dict = Body(default={
     d = project_dir(request, pid)
     if not isinstance(body, dict):
         raise ApiError(422, "body must be an object", code="invalid_field", field="body")
-    if body.get("provider") == "azure_omni_vc":
-        raise ApiError(
-            403,
-            "Paid Azure Short voice requires the owner on the Export page.",
-            code="spend_needs_human",
-            kind="paid",
-        )
     actor = actor_of(body)
     force = bool(body.get("force", False))
     plan = body.get("plan")
@@ -394,43 +389,13 @@ def start_short_generate(pid: str, request: Request, body: dict = Body(default={
         auto_doc, _prob = auto_mod.read_project(d)
         if not auto_mod.spend_allowed(auto_doc, "machine_time"):
             raise ApiError(403, "Owner has not permitted machine_time spending for this project.", code="spend_needs_human", kind="machine_time", actor=actor)
-        if plan is None and not short_job._has_valid_saved_plan(d) and not auto_mod.spend_allowed(auto_doc, "model"):
+        if plan is None and (force or not short_job._has_valid_saved_plan(d)) and not auto_mod.spend_allowed(auto_doc, "model"):
             raise ApiError(403, "Owner has not permitted model spending for this project.", code="spend_needs_human", kind="model", actor=actor)
 
     mgr = getattr(request.app.state, "longjob_manager", None) or run.get_manager()
     out_root = getattr(request.app.state, "output_root", None)
     try:
-        return short_job.start_short(d, mgr, actor=actor, force=force, plan=plan, paid=False, output_root=out_root)
-    except ShortError as exc:
-        raise _short_http_error(exc)
-
-
-@router.post("/projects/{pid}/export/short/generate-final")
-def start_short_generate_final(pid: str, request: Request, body: dict = Body(default={})):
-    from bti.shorts import ShortError, job as short_job
-    from .auto_api import paid_actor
-    d = project_dir(request, pid)
-    if not isinstance(body, dict):
-        raise ApiError(422, "body must be an object", code="invalid_field", field="body")
-    actor = paid_actor(body)
-    if body.get("confirm_paid") is not True:
-        raise ApiError(422, "confirm_paid: true is required for paid Azure Short voice.", code="confirm_required", field="confirm_paid")
-    plan = body.get("plan")
-    if plan is not None and not isinstance(plan, dict):
-        raise ApiError(422, "plan must be a JSON object", code="short_plan_invalid", field="plan")
-    mgr = getattr(request.app.state, "longjob_manager", None) or run.get_manager()
-    out_root = getattr(request.app.state, "output_root", None)
-    try:
-        return short_job.start_short(
-            d,
-            mgr,
-            actor=actor,
-            force=bool(body.get("force", True)),
-            plan=plan,
-            paid=True,
-            confirm_paid=True,
-            output_root=out_root,
-        )
+        return short_job.start_short(d, mgr, actor=actor, force=force, plan=plan, output_root=out_root)
     except ShortError as exc:
         raise _short_http_error(exc)
 

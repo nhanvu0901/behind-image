@@ -1,0 +1,90 @@
+{
+  "schema": "bti.short/2",
+  "title": "Where Would You Step Into Bruegel's Winter?",
+  "description": "I'd take the ice. But why is that man holding straw over the flames? The related video takes you back to the inn in Bruegel's The Hunters in the Snow.",
+  "archetype": "calm",
+  "climax_card": "s09",
+  "bridge_beats": [
+    "b0011",
+    "b0013"
+  ],
+  "cards": [
+    {
+      "id": "s01",
+      "region": "HILLSIDE_AND_VALLEY",
+      "text": "I wanted to step inside this winter scene...",
+      "facts": ["f27"],
+      "beats": ["b0033"]
+    },
+    {
+      "id": "s02",
+      "region": "HUNTERS_AND_TREES",
+      "text": "...until I followed the hunters home.",
+      "facts": ["f13"],
+      "beats": ["b0015"]
+    },
+    {
+      "id": "s03",
+      "region": "HOUND_AND_HUNTERS",
+      "text": "Three men and a whole pack of dogs come back...",
+      "facts": ["f13", "f15"],
+      "beats": ["b0015", "b0018"]
+    },
+    {
+      "id": "s04",
+      "region": "FIRST_HUNTER_FOX",
+      "text": "...with just one fox between them.",
+      "facts": ["f13"],
+      "beats": ["b0015"]
+    },
+    {
+      "id": "s05",
+      "region": "HUNTERS_AND_TREES",
+      "text": "None of the hunters looks back at us.",
+      "facts": ["f13", "f15"],
+      "beats": ["b0015", "b0019"]
+    },
+    {
+      "id": "s06",
+      "region": "BLACK_HOUND",
+      "text": "But look at that black hound.",
+      "facts": ["f15"],
+      "beats": ["b0019"]
+    },
+    {
+      "id": "s07",
+      "region": "BLACK_HOUND",
+      "text": "Did you catch him glancing our way?",
+      "facts": ["f15"],
+      "beats": ["b0019"]
+    },
+    {
+      "id": "s08",
+      "region": "FIRE_VILLAGERS",
+      "text": "Even by the fire, the villagers are working.",
+      "facts": ["f09"],
+      "beats": ["b0009", "b0010", "b0011"]
+    },
+    {
+      "id": "s09",
+      "region": "UPPER_POND",
+      "text": "Yet just down the hill, on the ice...",
+      "facts": ["f17", "f27"],
+      "beats": ["b0020", "b0033"]
+    },
+    {
+      "id": "s10",
+      "region": "POND_COUPLE",
+      "text": "...a couple stands there holding hands.",
+      "facts": ["f17"],
+      "beats": ["b0020"]
+    },
+    {
+      "id": "s11",
+      "region": "WINTER_FIGURES_WIDE",
+      "text": "I'd still step inside. Just a little farther downhill.",
+      "facts": ["f13", "f17", "f27"],
+      "beats": ["b0015", "b0020", "b0033"]
+    }
+  ]
+}

@@ -221,12 +221,14 @@ def short_lines(st: dict) -> list[str]:
     if state in ("queued", "waiting", "running"):
         extra = " (%s)" % pct(sh.get("progress"))
     elif state == "done" and sh.get("duration"):
-        extra = " (%.1fs)" % float(sh["duration"])
+        cards = " · %d cards" % int(sh["cards"]) if sh.get("cards") else ""
+        extra = " (%.1fs%s)" % (float(sh["duration"]), cards)
     lines = ["short: %s%s" % (state, extra)]
-    if sh.get("provider"):
-        lines.append("  voice: %s" % sh["provider"])
-    if sh.get("source_provider"):
-        lines.append("  source voice: %s" % sh["source_provider"])
+    if sh.get("format"):
+        lines.append("  format: %s" % sh["format"])
+    if sh.get("music_title") or sh.get("music_composer"):
+        label = " — ".join(p for p in (sh.get("music_composer"), sh.get("music_title")) if p)
+        lines.append("  music: %s" % label)
     if sh.get("job_id") and state in ("queued", "waiting", "running"):
         lines.append("  job: %s" % sh["job_id"])
     if state == "error" and isinstance(sh.get("error"), dict):

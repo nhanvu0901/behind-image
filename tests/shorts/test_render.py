@@ -1,174 +1,149 @@
 from __future__ import annotations
 
-import copy
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from bti.shorts.plan import ShortError, load_resources
-from bti.shorts.render import (
-    HEIGHT,
-    HOOK_HEADLINE_BOX,
-    SAFE,
-    WIDTH,
-    CTA_BOX,
-    CAPTION_BOX,
-    ShortRenderer,
-    affine_point,
-    check_head_clipping,
-    chunk_words,
-    crop_for_viewport,
-    draw_caption,
-    draw_pointer,
-    mux_video_audio,
-    render_picture,
-    verify_video,
-)
-
-NEED_FFMPEG = pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="ffmpeg/ffprobe unavailable")
+from bti.shorts import audio, plan as sp, render
+from tests.shorts.conftest import make_music_library, make_painting, resolve_test_tools
 
 
-def _sample_words(plan: dict, shot_dur: float = 2.0) -> tuple[list[dict], list[dict]]:
-    words = []
-    timings = []
-    t = 0.0
-    fps = 30
-    frame = 0
-    for idx, shot in enumerate(plan["shots"]):
-        f0 = frame
-        n_frames = int(round(shot_dur * fps))
-        for bid in shot["beats"]:
-            b = next(x for x in plan["beats"] if x["id"] == bid)
-            toks = b["text"].split()
-            dt = (shot_dur / max(1, len(shot["beats"]))) / max(1, len(toks))
-            for tok in toks:
-                words.append({"w": tok, "s": round(t, 4), "e": round(t + dt * 0.9, 4), "beat": bid})
-                t += dt
-        frame += n_frames
-        timings.append({
-            "index": idx,
-            "layout": shot["layout"],
-            "beats": list(shot["beats"]),
-            "start_frame": f0,
-            "end_frame": frame,
-            "start_s": f0 / fps,
-            "end_s": frame / fps,
-            "duration_s": n_frames / fps,
-        })
-    return words, timings
+def test_gallery_rect_landscape_square_and_portrait():
+    # Wide landscape (Hunters 3840x2733)
+    lx0, ly0, lx1, ly1 = render.compute_gallery_rect(3840, 2733)
+    assert (lx1 - lx0) == 1080
+    assert 765 <= (ly1 - ly0) <= 772
+    assert ly0 >= render.GALLERY_TOP_BAND and ly1 <= render.GALLERY_BOTTOM_SAFE
+
+    # Square
+    sx0, sy0, sx1, sy1 = render.compute_gallery_rect(2000, 2000)
+    assert (sx1 - sx0) == 960 and (sy1 - sy0) == 960
+    assert sx0 == 60 and sy0 == render.GALLERY_TOP_BAND and sy1 == render.GALLERY_BOTTOM_SAFE
+
+    # Tall portrait (Arnolfini-style 2000x2800)
+    px0, py0, px1, py1 = render.compute_gallery_rect(2000, 2800)
+    assert (py1 - py0) == 960
+    assert 680 <= (px1 - px0) <= 690
+    assert px0 == (render.WIDTH - (px1 - px0)) // 2
+    assert py0 == render.GALLERY_TOP_BAND and py1 == render.GALLERY_BOTTOM_SAFE
 
 
-def test_safe_zone_bounds_and_all_five_layouts_plus_hook_variants(short_project, option_a):
-    res = load_resources(short_project)
-    words, timings = _sample_words(option_a, shot_dur=2.0)
+def test_gallery_plate_dark_hairline_and_content_box(tmp_path: Path):
+    bright_path = tmp_path / "bright.jpg"
+    dark_path = tmp_path / "dark.jpg"
+    make_painting(bright_path, 2000, 2800, dark=False)
+    make_painting(dark_path, 2000, 2800, dark=True)
 
-    for variant in ("hook_scan", "hook_pan", "hook_reveal"):
-        p = copy.deepcopy(option_a)
-        p["shots"][0]["variant"] = variant
-        renderer = ShortRenderer(p, timings, words, res, alt_animation_layout=(variant == "hook_reveal"))
-        try:
-            # Check text glyph bounds stay inside SAFE = (90, 270, 890, 1248)
-            for bounds in (renderer.hook_bounds, renderer.cta_bounds):
-                assert bounds[0] >= SAFE[0] - 4
-                assert bounds[1] >= SAFE[1] - 4
-                assert bounds[2] <= SAFE[2] + 4
-                assert bounds[3] <= SAFE[3] + 4
+    bright_rgb = render.load_rgb_image(bright_path)
+    plate_b, rect_b = render._prepare_gallery_plate(bright_rgb, (100, 100, 1900, 2700))
+    assert plate_b.shape == (1920, 1080, 3)
+    # Corners stay pure jet black
+    assert tuple(plate_b[0, 0]) == (0, 0, 0)
+    assert tuple(plate_b[1919, 1079]) == (0, 0, 0)
+    # Bright portrait has no #222222 hairline drawn over edge
+    bx0, by0, bx1, by1 = rect_b
+    assert not (tuple(plate_b[by0, bx0 + 10]) == render.HAIRLINE_RGB)
 
-            # Render representative frame from every shot (covers all 5 layouts)
-            for si, st in enumerate(timings):
-                mid = (st["start_frame"] + st["end_frame"]) // 2
-                frame = renderer.render_shot_frame(si, mid)
-                assert frame.shape == (HEIGHT, WIDTH, 3)
-                assert frame.dtype == np.uint8
-                assert frame.mean() > 5.0  # never black frame
-                # First frame of hook shows painting immediately (no black intro)
-                if si == 0:
-                    f_zero = renderer.render_shot_frame(0, 0)
-                    assert f_zero.mean() > 20.0
-        finally:
-            renderer.close()
+    dark_rgb = render.load_rgb_image(dark_path)
+    plate_d, rect_d = render._prepare_gallery_plate(dark_rgb, None)
+    dx0, dy0, dx1, dy1 = rect_d
+    assert tuple(plate_d[dy0, dx0 + 10]) == render.HAIRLINE_RGB
+    assert tuple(plate_d[dy1 - 1, dx1 - 10]) == render.HAIRLINE_RGB
 
 
-def test_caption_bounds_and_chunking():
-    words = [{"w": w, "s": i * 0.3, "e": i * 0.3 + 0.25, "beat": "s01"} for i, w in enumerate(["Look", "at", "the", "three", "hunters", "walking", "downhill."])]
-    chunks = chunk_words(words)
-    assert all(len(c) <= 6 for c in chunks)
-    canvas = np.zeros((HEIGHT, WIDTH, 3), dtype=np.uint8)
-    gb = draw_caption(canvas, chunks[0], 1)
-    assert gb[0] >= CAPTION_BOX[0]
-    assert gb[1] >= CAPTION_BOX[1]
-    assert gb[2] <= CAPTION_BOX[2]
-    assert gb[3] <= CAPTION_BOX[3]
+def test_detail_crop_respects_content_box_upscale_and_heads():
+    cb = (200.0, 150.0, 3640.0, 2580.0)
+    tiny_region = (0.08, 0.72, 0.12, 0.78)
+    c0 = render.compute_detail_crop(tiny_region, (3840, 2733), content_box=cb, zoom=1.0)
+    c1 = render.compute_detail_crop(tiny_region, (3840, 2733), content_box=cb, zoom=render.PUSH_IN_ZOOM)
+    assert c0[0] >= cb[0] and c0[1] >= cb[1] and c0[2] <= cb[2] and c0[3] <= cb[3]
+    assert c1[0] >= cb[0] and c1[1] >= cb[1] and c1[2] <= cb[2] and c1[3] <= cb[3]
+    min_cw = max(270.0, render.WIDTH / render.MAX_UPSCALE)
+    assert (c0[2] - c0[0]) >= min_cw - 0.5
+    assert (c1[2] - c1[0]) >= min_cw - 0.5
+
+    # Head-safe nudge keeps nearby head unclipped
+    heads = {"HEAD": (0.24, 0.40, 0.28, 0.48)}
+    near_region = (0.22, 0.42, 0.35, 0.72)
+    hc = render.compute_detail_crop(near_region, (3840, 2733), heads=heads, zoom=1.0)
+    assert render.check_head_clipping(hc, (3840, 2733), heads) == []
 
 
-def test_pointer_follows_camera_affine_transform():
-    vp = (0, 0, WIDTH, HEIGHT)
-    src = (3840, 2733)
-    norm_box = (0.18, 0.42, 0.25, 0.50)
-    crop1 = crop_for_viewport((0.08, 0.35, 0.34, 0.88), src, vp, zoom=1.0)
-    crop2 = crop_for_viewport((0.08, 0.35, 0.34, 0.88), src, vp, zoom=1.10)
+def test_wrap_balanced_and_text_overlay_and_choose_y():
+    font = render.load_short_font(64)
+    assert font is not None
 
-    canvas = np.zeros((HEIGHT, WIDTH, 3), dtype=np.uint8)
-    sb1 = draw_pointer(canvas, "circle", norm_box, src, crop1, vp, t_in_shot=0.8, shot_dur=3.0)
-    sb2 = draw_pointer(canvas, "highlight", norm_box, src, crop2, vp, t_in_shot=0.8, shot_dur=3.0)
-    assert sb1 is not None and sb2 is not None
-    # Zoomed box must match exact affine transform of source corners
-    exp_x0, exp_y0 = affine_point(norm_box[0] * src[0], norm_box[1] * src[1], crop2, vp)
-    exp_x1, exp_y1 = affine_point(norm_box[2] * src[0], norm_box[3] * src[1], crop2, vp)
-    assert sb2 == pytest.approx((exp_x0, exp_y0, exp_x1, exp_y1))
-    assert (sb2[2] - sb2[0]) >= (sb1[2] - sb1[0])  # zoomed in -> wider pointer
+    lines, sz = render.wrap_balanced_lines("Three men and a whole pack of dogs come back...")
+    assert 1 <= len(lines) <= 3
+    assert 54 <= sz <= 68
+    if len(lines) >= 2:
+        assert len(lines[-1].split()) >= 2  # avoids single-word orphan
 
+    grect = render.compute_gallery_rect(3840, 2733)
+    gy = render.choose_text_y("full_on_black", 140, gallery_rect=grect)
+    assert 190 <= gy - 70 and gy + 70 <= grect[1] - 54
 
-def test_upscale_guard_and_head_clipping_detection():
-    src = (3840, 2733)
-    vp = (0, 0, 1080, 1920)
-    # Very tiny target box must widen crop so upscale stays <= 1.35x
-    crop = crop_for_viewport((0.5, 0.5, 0.51, 0.51), src, vp, max_upscale=1.35)
-    cw, ch = crop[2] - crop[0], crop[3] - crop[1]
-    assert vp[2] / cw <= 1.36
-    assert vp[3] / ch <= 1.36
+    # Detail crop shifts text away when focal box covers top band
+    top_focal = (150.0, 260.0, 930.0, 620.0)
+    dy = render.choose_text_y("detail_crop", 140, focal_vp_box=top_focal)
+    assert dy >= int(round(0.34 * render.HEIGHT)) - 2
 
-    heads = {"H1": (0.20, 0.20, 0.30, 0.30)}
-    # Crop cutting straight through H1
-    clipped = check_head_clipping((0.25 * src[0], 0.0, src[0], src[1]), src, heads)
-    assert clipped == ["H1"]
-    # Crop fully containing H1
-    assert check_head_clipping((0.0, 0.0, src[0], src[1]), src, heads) == []
+    ov = render.render_text_overlay(lines, sz, gy)
+    assert ov.size == (render.WIDTH, render.HEIGHT)
+    assert ov.mode == "RGBA"
+    alpha = np.asarray(ov)[..., 3]
+    assert int(alpha.max()) == 255
 
 
-@NEED_FFMPEG
-def test_render_mux_and_verify_real_ffmpeg(short_project, option_a, tmp_path):
-    res = load_resources(short_project)
-    # Fast 1-second smoke render for picture stream + mux + verify_video
-    words, timings = _sample_words(option_a, shot_dur=0.2)
-    pic = tmp_path / "picture.mp4"
-    rep = render_picture(option_a, timings, words, res, pic)
-    assert pic.is_file() and pic.stat().st_size > 0
-    assert rep["frames"] == timings[-1]["end_frame"]
+def test_render_mux_and_verify_real_ffmpeg(short_project: Path, hunters_v2_a: dict, tmp_path: Path):
+    tools = resolve_test_tools()
+    res = sp.load_resources(short_project)
+    norm, frames = sp.validate_plan(hunters_v2_a, short_project, resources=res)
+    # Render a fast 3-card real slice (full_on_black -> detail_crop push_in -> full_on_black)
+    sub_plan, full_tl = sp.compile_timeline(norm, frames)
+    mini_tl = [
+        {**full_tl[0], "start_frame": 0, "end_frame": 12},
+        {**full_tl[5], "start_frame": 12, "end_frame": 27},
+        {**full_tl[-1], "start_frame": 27, "end_frame": 39},
+    ]
 
-    # Create a matching stereo AAC audio track mastered to -14 LUFS
-    from bti.shorts.audio import mix_short_audio
-    tone = tmp_path / "tone.wav"
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={rep['duration']:.3f}", str(tone)],
-        check=True,
-    )
-    m4a = tmp_path / "mix.m4a"
-    mix_short_audio(["ffmpeg"], tone, m4a, rep["duration"], workdir=tmp_path)
+    pic_mp4 = tmp_path / "picture.mp4"
+    rep = render.render_picture(sub_plan, mini_tl, res, pic_mp4, tools=tools, fps=30)
+    assert pic_mp4.is_file()
+    assert rep["frames"] == 39
+    assert rep["width"] == 1080 and rep["height"] == 1920
+
+    # Master a matching 1.3s music clip using real ffmpeg and verify mux + QC
+    mdir = make_music_library(tmp_path / "music")
+    sel = {
+        "row": {"id": "swell01", "title": "Swelling Adagio", "composer": "W. A. Mozart"},
+        "path": mdir / "swell_adagio.wav",
+        "start_s": 30.0,
+        "peak_s": 0.9,
+        "lift_db": 3.0,
+    }
+    mix_m4a = tmp_path / "mix.m4a"
+    audio.master_short_music(sel, mix_m4a, 39 / 30.0, tools=tools, scratch_dir=tmp_path)
 
     final_mp4 = tmp_path / "short.mp4"
-    mux_video_audio(pic, m4a, final_mp4)
-    qc = verify_video(final_mp4, min_duration_s=1.0, max_duration_s=5.0)
+    render.mux_video_audio(pic_mp4, mix_m4a, final_mp4, tools=tools)
+    qc = render.verify_video(final_mp4, tools=tools, min_duration_s=1.0, max_duration_s=2.0)
     assert qc["ok"] is True
     assert qc["width"] == 1080 and qc["height"] == 1920
-    assert abs(qc["lufs"] + 14.0) <= 0.5
+    assert abs(qc["lufs"] - (-14.0)) <= 0.5
     assert qc["true_peak"] <= -1.0
 
-    # Reject wrong duration range
-    with pytest.raises(ShortError) as ei:
-        verify_video(final_mp4, min_duration_s=35.0, max_duration_s=55.0)
-    assert ei.value.code == "short_qc_failed"
+    # Verify bt709 tags via ffprobe
+    probe = subprocess.run(
+        [*tools.ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_space,pix_fmt,codec_name", "-of", "json", str(final_mp4)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    vs = json.loads(probe.stdout)["streams"][0]
+    assert vs["codec_name"] == "h264"
+    assert vs["pix_fmt"] == "yuv420p"
+    assert vs["color_space"] == "bt709"

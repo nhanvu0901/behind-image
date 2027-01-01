@@ -288,14 +288,10 @@ SPECS: list[Spec] = [
          cost=("machine_time", "about 25 minutes"),
          when="Once the storyboard is approved. On the visual path, a missing review or any remaining finding also waits for the owner to allow export for this revision. Ready unless an export runs, or the audio mix or timing is missing. Advances until a video is exported. Renders in ~60-second parts keyed by what each part shows; kept parts from the last export are reused, so a small edit costs only its changed parts."),
     Spec("export.cancel", "export", "Dừng", "POST", "/api/longjobs/{job_id}/cancel", when="While an export job of the project runs."),
-    Spec("short.generate", "export", "Tạo Short", "POST", P + "/export/short/generate",
+    Spec("short.generate", "export", "Tạo Short 9:16 (chữ kể chuyện + nhạc, không giọng đọc)", "POST", P + "/export/short/generate",
          long_job=True, follow=LONGJOBS, role="script.narration",
-         cost=("machine_time", "one vertical Short (Chatterbox TTS + render)"),
-         when="After the main video is published to output/ and no current Short exists for this export revision. Uses Chatterbox by default; accepts an optional pre-validated `bti.short/1` `plan`. Never advances the main pipeline."),
-    Spec("short.generate_final", "export", "Tạo Short (giọng Azure có phí)", "POST", P + "/export/short/generate-final",
-         long_job=True, follow=LONGJOBS,
-         cost=("paid", "Azure voice synthesis (owner confirmation required)"), auto_ok=False, owner_only=True,
-         when="Owner-only paid Azure voice option for a published export. Requires explicit confirmation on the Export page (`confirm_paid: true`). Never advances the main pipeline."),
+         cost=("machine_time", "one vertical Short (silent story + classical music render)"),
+         when="After the main video is published to output/ and no current silent-story Short exists for this export revision. Accepts optional `force` (boolean, true regenerates even if current) and optional pre-validated `bti.short/2` `plan`. Never advances the main pipeline."),
     Spec("short.cancel", "export", "Dừng tạo Short", "POST", "/api/longjobs/{job_id}/cancel", when="While a Short job of the project runs."),
     Spec("title.choose", "export", "Chọn tựa YouTube", "PUT", P + "/title/choose",
          when="Save the owner's YouTube title using text or a suggestion number (1–3). The saved video title and storyboard are untouched."),
@@ -1432,7 +1428,7 @@ def b_export_accept_leftovers(c: Ctx):
 
 
 # c6auto: the actions of a person's own content or choice that are never taken by the automatic run (so they are not part of its cost)
-RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit", "voice.reassemble", "short.generate", "short.generate_final"})
+RUN_MANUAL = frozenset({"picks.import_clip", "picks.tighten", "draft.edit", "picks.edit", "visual.edit", "voice.reassemble", "short.generate"})
 
 
 def _published_export_available(c: Ctx) -> bool:
@@ -1452,13 +1448,6 @@ def b_short_generate(c: Ctx):
     if not _try(lambda: short_job._has_valid_saved_plan(c.d), False):
         needs += _model_needs(c, "script.narration")
     return E(list(dict.fromkeys(needs)), {"actor": "cli:short", "force": False}, advances=False)
-
-
-def b_short_generate_final(c: Ctx):
-    if not _published_export_available(c):
-        return None
-    needs = ["no_running_job"] if c.jobs else []
-    return E(needs, {"confirm_paid": True, "force": True}, advances=False)
 
 
 def main_auto_cost(spec: Spec) -> dict | None:
@@ -1643,7 +1632,7 @@ BUILDERS: dict[str, Callable[[Ctx], dict | None]] = {
     "draft.edit": b_draft_edit, "identity.set": b_identity_set,
     "music.auto": b_music_auto, "music.set": b_music_set, "music.clear": b_music_clear,
     "thumbnail.prompt": b_thumbnail_prompt,
-    "export.start": b_export_start, "export.accept_leftovers": b_export_accept_leftovers, "short.generate": b_short_generate, "short.generate_final": b_short_generate_final, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
+    "export.start": b_export_start, "export.accept_leftovers": b_export_accept_leftovers, "short.generate": b_short_generate, "auto.run": b_auto_run, "output.build": b_output_build, "scorecard.make": b_scorecard_make,
 }
 CANCELS = set(CANCEL_ID.values())
 
