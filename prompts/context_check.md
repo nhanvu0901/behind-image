@@ -16,23 +16,18 @@ FACT TABLE (ONLY PAINTING-SPECIFIC CLAIMS ALLOWED):
 FULL NARRATION (chapter ids in capitals; paragraphs numbered):
 {{NARRATION}}
 
-Your job is STRICTLY narrow: decide whether there is ONE historical, religious, social, or institutional concept that a modern general viewer will NOT understand, and that truly matters to understanding this painting.
+Listen for every unfamiliar term at first mention, including historical, religious, institutional, social, legal, medical and art terms. Can a listener say what people did or what the thing is? Check minor details too. A second unfamiliar label or an explanation several paragraphs later still leaves a gap. Skip familiar words and terms already clear on first hearing.
 
-Rules:
-1. Default to {"needed": false}. Many paintings (such as a marriage portrait, family scene, landscape, or royal portrait) rely on everyday human ideas modern viewers already understand. Do NOT invent a gap just to add content.
-2. Answer {"needed": true} ONLY when ONE concept clearly passes ALL THREE tests:
-   - Central to this painting: it matters to why the painting was made, who commissioned it, its date/setting, or its main argument (never a throwaway one-sentence footnote).
-   - Unfamiliar to a modern general audience: a historical institution, social custom, civic/trade body, or religious practice whose real-world function is unclear today (for example, a medieval craft guild and its guild chapel, a civic guard company, a Renaissance altarpiece commission, a papal indulgence, or the Paris Salon jury). Everyday ideas (wedding, merchant, king, portrait, mirror, dog, mourning, wealth) do NOT qualify.
-   - Currently unexplained: after hearing the existing explanation once, the listener would still be unable to describe what the person actually did, how the institution worked or why the practice mattered. A historical title followed by another unfamiliar title is not enough. A definition should make the real-world action clear. If the surrounding narration already makes the practical meaning clear, consider the concept explained.
-3. Choose AT MOST ONE concept and ONE chapter to clarify it — never cold_open, closing, or outro. Prefer the first chapter after the cold open where the painter or that concept is introduced.
-4. Two-boundary grounding rule:
-   - "explain": 1–2 plain, concrete sentences about what people actually did, who was involved and what the practice changed in everyday life. Begin with a familiar activity whenever possible. Use ordinary spoken verbs. Avoid dictionary-style definitions and explanations that require the listener to know another specialist term. Use only supplied facts even for the definition. If support is missing, report the gap in reason without guessing. Do NOT add extra dates, extra proper names, jargon, or phrases like "historians say" or "scholars believe".
-   - "painting_link": at most 1 short sentence connecting that concept to THIS painting using ONLY facts already present in the FACT TABLE or FULL NARRATION. Never invent painting-specific claims. Return an empty string if either neighbouring paragraph already makes the connection. Never repeat its date or event just to illustrate the definition.
-5. Spoiler guard: if the chosen chapter comes before the ENDING ANSWER, NEVER reveal or spoil the ending answer or mid-video turn in "painting_link". Frame only why the concept makes the setting, occasion, or date meaningful, leaving the final conclusion for the ending answer.
+For each gap, prefer a plain verb or everyday phrase that keeps the exact distinction. If the term matters, give its meaning inline in 3–8 everyday words. Keep unfamiliar terms in separate sentences. Use standard dictionary meanings only when the sense is clear. Never infer a historical practice, event, date, name, motive or interpretation from a definition. If the sense is uncertain, flag it in reason without guessing.
+
+Report the earliest safe clarification outside cold_open, closing and outro in the structured fields below. List any other gaps in reason with paragraph numbers and plain wording where possible. Keep separate suggestions out of explain.
+- chapter and after_paragraph identify the first use in that chapter.
+- explain gives the plain wording to use there. Keep any account of what happened specific to the supplied facts.
+- painting_link is empty unless the listener needs a connection absent from both neighbours. Use at most one short sentence supported by the fact table. Never spoil the turn or ending.
 
 ANSWER WITH ONE JSON OBJECT AND NOTHING ELSE:
-If no concept clearly passes all three tests:
-{"needed": false, "reason": "one short sentence"}
+If no safe clarification fits, give the reason and flag any remaining gaps:
+{"needed": false, "reason": ""}
 
-If one concept clearly passes all three tests:
+If a clarification fits:
 {"needed": true, "concept": "", "chapter": "c02", "after_paragraph": 4, "reason": "", "explain": "", "painting_link": ""}

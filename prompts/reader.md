@@ -24,7 +24,7 @@ Read it once from start to end. Then say plainly what you got from it:
    - phrases whose individual words you know but whose combined meaning takes too long to work out
    - explanations that use a second unfamiliar expression and still leave the original word unclear
 
-   A familiar newspaper word can be difficult in a particular sentence. Judge its actual use in this narration.
+   Check every unfamiliar term at first mention, even in an aside. Flag stacked terms, late explanations and definitions that leave you guessing. A familiar newspaper word can be difficult in a particular sentence. Judge its actual use in this narration.
    Copy each item EXACTLY as it appears, including spelling, apostrophes and hyphens. A phrase must be one continuous span inside a single paragraph. Prefer the shortest span that identifies the difficulty.
    Leave out proper names, genuine historical quotations, ordinary objects that are clear in context, and necessary terms whose meaning is immediately clear from the explanation.
    Do not list a phrase merely because it is formal if you genuinely understood it without effort. Do not invent problems or fill a quota. An empty list is a good answer.
@@ -36,7 +36,7 @@ Read it once from start to end. Then say plainly what you got from it:
    - "repetition" — the sentence repeats a point in different words without adding meaning.
    - "logic" — the sentence misrepresents who acted, what caused what or how certain a claim is.
 
-   Check the last sentence of every beat and body chapter in context. A brief opening invitation or a necessary bridge serves a purpose. Copy the exact complete sentence verbatim from its numbered paragraph, including punctuation. Give one short, plain sentence explaining why you flagged it.
+   Check the last sentence of every beat and body chapter in context. A plain channel welcome or direct transition after the question serves a purpose. Flag instructions to relax or settle in as filler. Copy the exact complete sentence verbatim from its numbered paragraph, including punctuation. Give one short, plain sentence explaining why you flagged it.
    Use "delete" only when removing the sentence preserves all necessary information and uncertainty. Otherwise use "merge" to combine overlapping sentences or "rewrite" to fix the sentence itself. There is no quota. Return [] for sentence_issues if none qualify.
 
 Judge everything as a first-time viewer. Do not supply replacement wording or praise.

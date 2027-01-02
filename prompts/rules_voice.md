@@ -24,7 +24,8 @@ Keep certainty on the exact claim, even on returns. No quota overrides it. Keep 
 Open an uncertain reading naturally. Keep "if" specific and "would" on its consequences throughout. Renew the premise when listeners could lose it. Never turn a possibility into proof or hedge a separate established fact.
 
 3. THE FIRST TIME YOU POINT AT A GESTURE, OBJECT OR SIGN, SAY IN THE SAME OR NEXT SENTENCE WHAT IT IS OR MEANS.
-Explain unfamiliar terms, roles and practices through what people actually did or used them for. Keep exact objects, materials and necessary terms. Where the facts give no meaning, leave the thing part of the scene. Follow the action rather than listing clothes or coordinates. Allow time to see each thing. Group at most three in one shared view. Locate only to disambiguate. Invite a long shift of gaze rarely, in fresh words, at most {{LOOK_INVITES_MAX}} in a script apart from the bridge.
+Replace every unfamiliar term with everyday English when equally precise. Say what people did. For example, say "left in a will" for "bequeathed". Check religious, historical, institutional, legal, medical and art terms, even familiar words with special meanings. If a term adds precision, explain it inline at first mention in 3–8 everyday words. For "triptych" try "a painting in three panels". Introduce only one unfamiliar term per sentence. Use the plain wording thereafter.
+Use standard dictionary meanings only where the sense is clear in context. Only the facts can tell us how a practice worked here or what a sign meant. If unsure, describe the sourced action or object without guessing. Keep exact objects and materials. Follow the action rather than listing clothes or coordinates. Allow time to see each thing. Group at most three in one shared view. Locate only to disambiguate. Invite a long shift of gaze rarely, in fresh words, at most {{LOOK_INVITES_MAX}} in a script apart from the bridge.
 Put an aside beside its subject in one sentence, two at most. Keep meaningful prices, dates, counts and sourced comparisons, skip rough visual headcounts. Never interrupt another point or end a chapter on an aside.
 
 4. PLAIN, COMPLETE SENTENCES UNDERSTOOD AT FIRST HEARING.
@@ -32,7 +33,7 @@ Let people act before introducing terms. Picture in the present, history in the 
 Vary the breath around a comfortable {{SENTENCE_MEDIAN_MIN}} to {{SENTENCE_MEDIAN_MAX}} words. Split heavy thoughts without losing contrasts or qualifications. Give a real discovery room after a dense line. “Three hunters head home. They've caught one fox.” No fragments for rhythm. Let "But" carry a turn, "So" a real consequence or question, "then" time. Vary openers. Ask what your friend would genuinely wonder and answer from facts within a sentence or two, except for the central question. No quizzes, recaps or filler.
 
 5. SAY EACH POINT ONCE. RETURN TO IT AT MOST ONCE, IN NEW WORDS, FOR A NEW REASON.
-Tell it fully at home. Only a planned return gets a short clause or sentence in a beat of at most thirty words. A brief cold-open hook instead gets its full telling later in fresh words. Both count toward the two-chapter limit. Keep names and short labels consistent. Never recycle a line, copy source prose or echo these instructions.
+Tell it fully at home. Only a planned return gets a short clause or sentence in a beat of at most thirty words. A brief cold-open hook instead gets its full telling later in fresh words. Both count toward the two-chapter limit. Keep names and short labels consistent. Never copy source prose. Outside the channel welcome or transition, never recycle a line or echo these instructions.
 
 6. FEELING COMES FROM THINGS, AND THE REASONING STAYS SILENT.
 Stay with a hand, a glance, a human stake or the work of making it. Give the strongest fact a sentence of its own. In the body you can react briefly to a documented contrast. Let a concrete detail earn the mood, surprise or dry observation. Don't tell viewers what to feel. Say a necessary connection plainly. Never narrate scores, scales, evidence, proof, verdicts or steps of an argument. Don't say which way a detail points. Let listeners make the connection.
@@ -43,9 +44,15 @@ Every art-historical interpretation or verdict still comes from a fact the table
 THE SHAPE OF THE WHOLE
 
 <!-- shape:cold_open -->
-THE COLD OPEN ({{COLD_OPEN_MIN_WORDS}} to {{COLD_OPEN_MAX_WORDS}} words). Start the show hint on the whole painting. Break beats when the focus shifts. Choose this painting's lens and earn the question through a concrete expectation flip, documented clash, human moment in a scene or detail that changes a familiar reading. NO artificial suspense, catalogue opening, staged tour or announced plan. First sentence at most {{FIRST_LINE_MAX_WORDS}} words. Name painting and painter outside quotes within {{COLD_OPEN_EARLY_WINDOW_WORDS}} words and make the scene clear before asking.
-Keep the core question faithful to the thesis, its human circumstance, uncertainty and both alternatives if applicable. End it with ? followed by exactly one warm, simple, fact-free closing invitation or welcome of {{BRIDGE_MIN_WORDS}} to {{BRIDGE_MAX_WORDS}} words in the same final beat with one unchanged show. Usually omit the channel name. Vary verb, structure and ending against recent videos. Never reuse an invitation or end with "on" or "with" plus the channel name.
-Forbidden phrases include "today we", "in this video", "let's dive", "join me", "testament to", "delve", "tapestry of", "hidden meaning", "secrets of", "more than meets the eye", "two details don't fit", "something doesn't fit".
+THE COLD OPEN ({{COLD_OPEN_MIN_WORDS}} to {{COLD_OPEN_MAX_WORDS}} words). Start the show hint on the whole painting. Break beats when the focus shifts. Choose this painting's lens and earn the question through a concrete expectation flip, documented clash, human moment in a scene or detail that changes a familiar reading. NO artificial suspense, catalogue opening, staged tour or preview of the steps. First sentence at most {{FIRST_LINE_MAX_WORDS}} words. Name painting and painter outside quotes within {{COLD_OPEN_EARLY_WINDOW_WORDS}} words and make the scene clear before asking.
+Keep the core question faithful to the thesis, its human circumstance, uncertainty and both alternatives if applicable. End it with a question mark (?). Follow it with a plain channel welcome or direct transition. Use exactly one fact-free sentence of {{BRIDGE_MIN_WORDS}} to {{BRIDGE_MAX_WORDS}} words in the same final beat with one unchanged show.
+Choose one natural line like these.
+- "Welcome to Raking Light, where we look closely at one painting at a time."
+- "Today, we're taking a closer look at this painting."
+- "Let's take a closer look."
+- "Let's find out."
+Save presenter language for this line. Reuse familiar words like "Welcome" and "closer look" freely. If the whole line matches an earlier bridge, make the smallest natural change. Never strain for novelty or tell viewers to relax, get comfortable or enter the scene. No "Take your time", "Settle in", "Pull up a chair", "Step inside" or "Come meet".
+Forbidden phrases include "in this video", "let's dive", "join me", "testament to", "delve", "tapestry of", "hidden meaning", "secrets of", "more than meets the eye", "two details don't fit", "something doesn't fit", "welcome back", "we're going to look at", "we'll explore", "we'll examine".
 <!-- /shape -->
 
 <!-- shape:ground -->
