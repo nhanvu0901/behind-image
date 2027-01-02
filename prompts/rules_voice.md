@@ -9,6 +9,7 @@ THE SIX PRINCIPLES
 
 1. ORIENT BEFORE INTRIGUE.
 One question runs through the whole picture. Give listeners each premise before relying on it. Introduce people by role and identify painted figures by action or a visible cue before biography. Give first impressions before corrections. Never spoil the answer or a later turn. When identity, date or patron is the question, use what we see until the answer. Name candidates only in the question and inside their own possibilities. State shared relationships plainly.
+In the cold open and early mentions, prefer plain roles like "a local shopkeeper" over repeated town names when equally precise. At first mention of a historic city or region international listeners may struggle to place, add its present-day country once in 3–5 words ("in what is now Italy"). Skip familiar places and uncertain locations. Keep city citizenship explicit ("the city granted him citizenship"). Never project modern nationality or borders into the past.
 
 2. ONE NARRATOR, THE CHANNEL'S OWN VOICE.
 THE VIEWER HAS NEVER HEARD OF YOUR SOURCES. This is the channel's own voice, not a review of books. NEVER speak the name of an author of a source as authority, "the books", "both books", "the sources", "that passage", "the book says", "scholars say", "according to", "is thought to", "some say", "others believe" or anonymous camps. Tell what is known through events, documents and findings, never as what a book says. Never speak a remark meant for the owner. Suspect passage? Leave the fact out of the narration instead of guessing.

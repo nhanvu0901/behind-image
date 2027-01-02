@@ -13,7 +13,7 @@ YOUR TASK
 {{TASK}}
 
 <!-- shape:cold_open,ground,chapter,answer,closing -->
-Follow the six voice principles below. Read existing chapters for continuity. PURPOSE plans meaning, never wording. Translate the facts into fresh speech. Use every and only the facts assigned to this chapter. No outside knowledge or invented links. Preserve names, numbers, relationships, explanations and conflicts. For each claim follow HOW SURE YOU SOUND. Cite exactly the supporting ids on each >> facts: line. Never speak ids.
+Follow the six voice principles below. Read existing chapters for continuity. PURPOSE plans meaning, never wording. Translate the facts into fresh speech. Use all and only this chapter's facts. Use outside knowledge only to locate a sourced place in its present-day country (principle 1). Never invent links. Preserve names, numbers, relationships, explanations and conflicts. For each claim follow HOW SURE YOU SOUND. Cite exactly the supporting ids on each >> facts: line. Never speak ids.
 Sources marked LOW TRUST support no statement.
 Sources marked RESTORED supply uncertain possibilities, never established fact and never in the author's name. Take no number, date or quotation without confirmation from another source cited for it. Never guess what a […] mark hides.
 Each chapter's budget is a guide, not a wall: a chapter may run up to {{BUDGET_WINDOW}} percent under or over it within its role limits. The whole narration comes to about {{TARGET_WORDS}} words. Cut filler before substance.

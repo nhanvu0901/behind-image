@@ -45,7 +45,7 @@ Keep on-screen cards nameless. No names of people (including painters
 and patrons) or places (including cities and towns).
 Use “the husband”, “his wife”, “the merchant” or “a bishop” only
 when established. Otherwise point to “the man in black”,
-“the woman in green” or “the figure by the door”.
+“the woman in a hat” or “the figure by the door”.
 Keep uncertainty, alternatives, legend status and attribution.
 When removing a historian's name, keep the theory qualified.
 Use “one historian thinks” only when sourced, or drop the claim.
