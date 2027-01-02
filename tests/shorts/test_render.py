@@ -65,11 +65,63 @@ def test_detail_crop_respects_content_box_upscale_and_heads():
     assert (c0[2] - c0[0]) >= min_cw - 0.5
     assert (c1[2] - c1[0]) >= min_cw - 0.5
 
-    # Head-safe nudge keeps nearby head unclipped
+    # Head-safe nudge keeps nearby head unclipped AND retains target region
     heads = {"HEAD": (0.24, 0.40, 0.28, 0.48)}
     near_region = (0.22, 0.42, 0.35, 0.72)
     hc = render.compute_detail_crop(near_region, (3840, 2733), heads=heads, zoom=1.0)
     assert render.check_head_clipping(hc, (3840, 2733), heads) == []
+    rx0, ry0, rx1, ry1 = near_region[0] * 3840, near_region[1] * 2733, near_region[2] * 3840, near_region[3] * 2733
+    assert render._region_inside_crop(hc, (rx0, ry0, rx1, ry1), (0.0, 0.0, 3840.0, 2733.0))
+
+
+def test_head_nudge_excludes_bystander_and_retains_target_subject():
+    sw, sh = 2000, 2800
+    # Small detail region (e.g. a mirror between two figures)
+    target = (0.44, 0.32, 0.56, 0.44)
+    target_px = (target[0] * sw, target[1] * sh, target[2] * sw, target[3] * sh)
+    base_crop = render.compute_detail_crop(target, (sw, sh), heads={}, zoom=1.0)
+    # 1. Bystander head grazing left edge outside target with room to exclude cleanly
+    hx0 = (base_crop[0] - 180.0) / sw
+    hx1 = (base_crop[0] + 40.0) / sw
+    heads = {"BYSTANDER": (hx0, 0.33, hx1, 0.45)}
+    nudged = render.compute_detail_crop(target, (sw, sh), heads=heads, zoom=1.0)
+    # Hard invariant: 100% of target region remains inside crop
+    assert nudged[0] <= target_px[0] and nudged[2] >= target_px[2]
+    assert nudged[1] <= target_px[1] and nudged[3] >= target_px[3]
+    # Bystander head excluded cleanly (not clipped, lying outside left edge)
+    assert render.check_head_clipping(nudged, (sw, sh), heads) == []
+    assert nudged[0] >= hx1 * sw
+
+    # 2. Bystander head extending so far that NEITHER exclude nor include preserves target -> keep base_crop
+    tight_hx1 = (base_crop[0] + 60.0) / sw
+    unresolvable_heads = {"BIG_BYSTANDER": (hx0, 0.33, tight_hx1, 0.45)}
+    kept_base = render.compute_detail_crop(target, (sw, sh), heads=unresolvable_heads, zoom=1.0)
+    assert kept_base == base_crop
+
+    # 3. When a head IS inside/overlapping the target region, prefer INCLUDE keeping both head and target
+    overlap_hx0 = (base_crop[0] - 20.0) / sw
+    overlap_hx1 = (target_px[0] + 30.0) / sw
+    overlap_heads = {"SUBJECT_HEAD": (overlap_hx0, 0.33, overlap_hx1, 0.43)}
+    kept = render.compute_detail_crop(target, (sw, sh), heads=overlap_heads, zoom=1.0)
+    assert render._region_inside_crop(kept, target_px, (0.0, 0.0, float(sw), float(sh)))
+    assert kept[0] <= overlap_hx0 * sw and kept[2] >= overlap_hx1 * sw
+    assert render.check_head_clipping(kept, (sw, sh), overlap_heads) == []
+
+
+def test_tighter_fill_x_084_on_horizontal_region():
+    sw, sh = 3000, 2000
+    # Horizontal region whose width dominates the 9:16 crop width without hitting vertical bounds
+    horiz = (0.40, 0.45, 0.60, 0.55)  # rw = 600, rh = 200
+    crop = render.compute_detail_crop(horiz, (sw, sh), zoom=1.0)
+    cw = crop[2] - crop[0]
+    ch = crop[3] - crop[1]
+    expected_cw = 600.0 / 0.84
+    expected_ch = expected_cw / (render.WIDTH / render.HEIGHT)
+    assert abs(cw - expected_cw) < 1.0
+    assert abs(ch - expected_ch) < 1.0
+    # Focal vertical center sits at 0.55 of crop height
+    fcy = 0.5 * (0.45 + 0.55) * sh
+    assert abs((fcy - crop[1]) / ch - 0.55) < 0.01
 
 
 def test_wrap_balanced_and_text_overlay_and_choose_y():

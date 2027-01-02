@@ -62,6 +62,21 @@ Never invent dialogue, motive, death, suffering, prior ignorance, a scan,
 a particular scan modality or an alternate composition. Cite every card,
 including the hook, fragment and closing interpretation. No copied sentences.
 
+Keep all on-screen cards **nameless**: do NOT put proper names of people,
+painters, patrons, or cities/places on cards (no sitter names, artist
+surnames, patron names, or town names). Refer to figures and places by
+immediate, universal roles (*the husband, his wife, the couple, the painter,
+the merchant, a bishop, the hunters, the villagers*). Prefer clear relative
+timing (*"a year after his wife died"*) over stacking multiple dates.
+The `title` and `description` may still name the painting and artist for
+YouTube context.
+
+Each region below shows its actual `9:16` vertical crop scale (`close-up`,
+`medium`, or `WIDE / near-full painting`). For middle cards (`s02..s{N-1}`),
+prefer `close-up` or `medium` regions matching the exact detail on the card;
+avoid `WIDE / near-full painting` regions for single-object details, and do
+not stack two consecutive distinct `WIDE` cards.
+
 Return only one JSON object with the following keys. Output no timing or layout.
 {"schema":"bti.short/2","title":"...","description":"...","archetype":"calm",
  "climax_card":"s09","bridge_beats":["b..."],

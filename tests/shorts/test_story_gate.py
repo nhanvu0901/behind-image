@@ -171,6 +171,7 @@ def test_review_copy_accepts_fenced_json_and_rejects_failures(hunters_v2_a: dict
                 "reframe": True,
                 "bridge": True,
                 "original": True,
+                "nameless": True,
                 "errors": [],
             })
             + "\n```"
@@ -186,11 +187,72 @@ def test_review_copy_accepts_fenced_json_and_rejects_failures(hunters_v2_a: dict
             "reframe": True,
             "bridge": True,
             "original": True,
+            "nameless": True,
             "errors": ["s07: invented motive"],
         })
 
     with pytest.raises(ValueError, match="s07: invented motive"):
         story_gate.review_copy(hunters_v2_a, facts, beats, regions, fail_provider, {})
 
+    def fail_nameless_provider(spec, sys_msg, user_msg, timeout=120.0):
+        return json.dumps({
+            "grounded": True,
+            "dependency": True,
+            "reframe": True,
+            "bridge": True,
+            "original": True,
+            "nameless": False,
+            "errors": [],
+        })
+
+    with pytest.raises(ValueError, match="story review failed"):
+        story_gate.review_copy(hunters_v2_a, facts, beats, regions, fail_nameless_provider, {})
+
     frames = story_gate.gate(hunters_v2_a, facts, beats, regions, ok_provider, {})
     assert sum(frames) == 960
+
+
+@pytest.mark.parametrize(
+    "bad_text, expected_word",
+    [
+        ("Notice Giovanni standing beside the open bed.", "Giovanni"),
+        ("But Van Eyck painted the mirror himself.", "Van"),
+        ("Even in Bruges, the street stays empty.", "Bruges"),
+        ("Bruegel painted the hunters heading downhill.", "Bruegel"),
+        ("Eligius wears the bright red bishop hat.", "Eligius"),
+    ],
+)
+def test_check_copy_rejects_proper_names_on_cards(hunters_v2_a: dict, bad_text: str, expected_word: str):
+    p = copy.deepcopy(hunters_v2_a)
+    facts, beats, regions = _refs(p)
+    # Include harvested proper names mid-sentence in facts/beats to catch sentence-initial names too.
+    facts["f16"] = "(established) Scans from Inside Bruegel revealed a late change."
+    beats["b0016"] = "The saint Eligius sits behind the wooden counter."
+    p["cards"][4]["text"] = bad_text
+    with pytest.raises(ValueError, match=f"proper name '{expected_word}'"):
+        story_gate.check_copy(p, facts, beats, regions)
+
+
+def test_check_copy_allows_safe_pronouns_months_and_titled_metadata(hunters_v2_a: dict):
+    p = copy.deepcopy(hunters_v2_a)
+    # Title and description keep artist/painting names allowed
+    assert "Bruegel" in p["title"]
+    assert "Bruegel" in p["description"]
+    # Safe allowlist words mid-sentence on cards pass
+    p["cards"][4]["text"] = "Wait until May, when I'd walk this road."
+    facts, beats, regions = _refs(p)
+    facts["f16"] = "(established) Scans from Inside Bruegel showed the change."
+    frames = story_gate.check_copy(p, facts, beats, regions)
+    assert len(frames) == 11
+
+
+def test_harvest_ignores_certainty_prefix_and_lowercase_common_words(hunters_v2_a: dict):
+    p = copy.deepcopy(hunters_v2_a)
+    facts, beats, regions = _refs(p)
+    # Certainty prefix "(established) " must not make sentence-initial "None" / "Even" look mid-sentence.
+    facts["f09"] = "(established) Even villagers work by the fire; hunters walk in snow."
+    beats["b0015"] = "In The Hunters in the Snow, three hunters return."
+    p["cards"][4]["text"] = "None of the hunters looks back at us."
+    p["cards"][7]["text"] = "Even by the fire, the villagers are working."
+    frames = story_gate.check_copy(p, facts, beats, regions)
+    assert len(frames) == 11

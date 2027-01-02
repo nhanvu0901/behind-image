@@ -125,17 +125,16 @@ def _normalize_region_box(region_entry: Any, width: int, height: int) -> tuple[f
     return None
 
 
-def _scale_hint(box: tuple[float, float, float, float]) -> str:
-    area = max(0.0, (box[2] - box[0]) * (box[3] - box[1]))
-    if area >= 0.25:
-        return "wide"
-    if area >= 0.06:
-        return "medium"
-    return "detail"
+def _scale_hint_9_16(crop_h_pct: int) -> str:
+    if crop_h_pct <= 45:
+        return f"close-up in 9:16 ({crop_h_pct}% height)"
+    if crop_h_pct <= 68:
+        return f"medium in 9:16 ({crop_h_pct}% height)"
+    return f"WIDE / near-full painting in 9:16 ({crop_h_pct}% height — avoid for close-up details)"
 
 
-def _region_label(name: str, entry: Any, box: tuple[float, float, float, float]) -> str:
-    scale = _scale_hint(box)
+def _region_label(name: str, entry: Any, crop_h_pct: int) -> str:
+    scale = _scale_hint_9_16(crop_h_pct)
     desc_parts: list[str] = []
     if isinstance(entry, dict):
         for k in ("label", "note", "description"):
@@ -176,14 +175,12 @@ def load_resources(pdir: Path) -> dict[str, Any]:
         raw_regions.update(main["regions"])
 
     regions: dict[str, tuple[float, float, float, float]] = {}
-    region_labels: dict[str, str] = {}
     for name, entry in raw_regions.items():
         if not isinstance(name, str):
             continue
         box = _normalize_region_box(entry, width, height)
         if box is not None:
             regions[name] = box
-            region_labels[name] = _region_label(name, entry, box)
 
     visual = vstore.load(pdir)
     # Fallback for legacy projects with sparse picks.json regions
@@ -202,7 +199,6 @@ def load_resources(pdir: Path) -> dict[str, Any]:
                 if box is not None:
                     raw_regions[name] = entry
                     regions[name] = box
-                    region_labels[name] = _region_label(name, entry, box)
 
     head_names: list[str] = []
     if isinstance(visual, dict) and isinstance(visual.get("heads"), list):
@@ -217,6 +213,23 @@ def load_resources(pdir: Path) -> dict[str, Any]:
         name: regions[name] for name in head_names if name in regions
     }
 
+    from . import render as short_render
+
+    bound_h = (
+        max(1.0, min(float(height), float(content_box[3])) - max(0.0, float(content_box[1])))
+        if content_box is not None
+        else max(1.0, float(height))
+    )
+    region_crop_h_pct: dict[str, int] = {}
+    region_labels: dict[str, str] = {}
+    for name, box in regions.items():
+        crop = short_render.compute_detail_crop(
+            box, (width, height), heads=heads, content_box=content_box, zoom=1.0
+        )
+        crop_h_pct = int(round(100.0 * (crop[3] - crop[1]) / bound_h))
+        region_crop_h_pct[name] = crop_h_pct
+        region_labels[name] = _region_label(name, raw_regions.get(name), crop_h_pct)
+
     return {
         "pdir": pdir,
         "main_key": main_key,
@@ -226,6 +239,7 @@ def load_resources(pdir: Path) -> dict[str, Any]:
         "height": height,
         "content_box": content_box,
         "regions": regions,
+        "region_crop_h_pct": region_crop_h_pct,
         "region_labels": region_labels,
         "raw_regions": raw_regions,
         "heads": heads,
@@ -395,6 +409,28 @@ def validate_plan(
 
     assert isinstance(frames, list)
     norm = normalize_plan(plan, resources)
+
+    crop_h_pct_map = (resources or {}).get("region_crop_h_pct") or {}
+    if crop_h_pct_map:
+        middle = norm["cards"][1:-1]
+        for a, b in zip(middle, middle[1:]):
+            if a.get("mode") != "detail_crop" or b.get("mode") != "detail_crop":
+                continue
+            ra, rb = a.get("region"), b.get("region")
+            if ra == rb:
+                continue
+            pa, pb = crop_h_pct_map.get(ra), crop_h_pct_map.get(rb)
+            if pa is not None and pb is not None and pa >= 72 and pb >= 72:
+                raise ShortError(
+                    "short_plan_invalid",
+                    (
+                        f"{a['id']} ({ra}, {pa}% height) and {b['id']} ({rb}, {pb}% height) "
+                        "are consecutive distinct WIDE regions in 9:16 — replace at least one "
+                        "with a close-up or medium region"
+                    ),
+                    fields=["cards"],
+                )
+
     return norm, frames
 
 

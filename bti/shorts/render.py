@@ -110,6 +110,56 @@ def _clamp_in_bounds(
     return (cx0, cy0, cx0 + cw, cy0 + ch)
 
 
+def _region_inside_crop(
+    crop: tuple[float, float, float, float],
+    region_px: tuple[float, float, float, float],
+    bounds: tuple[float, float, float, float] | None = None,
+    *,
+    min_vis: float = 0.95,
+) -> bool:
+    """Return True iff at least `min_vis` of `region_px`'s width and height lie inside `crop`.
+
+    If `region_px` exceeds `crop` on an axis, require that `crop` stays centered over it.
+    """
+    rx0, ry0, rx1, ry1 = region_px
+    if bounds is not None:
+        bx0, by0, bx1, by1 = bounds
+        rx0 = max(bx0, min(bx1, rx0))
+        rx1 = max(rx0, min(bx1, rx1))
+        ry0 = max(by0, min(by1, ry0))
+        ry1 = max(ry0, min(by1, ry1))
+    rw = max(1e-6, rx1 - rx0)
+    rh = max(1e-6, ry1 - ry0)
+    cx0, cy0, cx1, cy1 = crop
+    cw = max(1e-6, cx1 - cx0)
+    ch = max(1e-6, cy1 - cy0)
+
+    if rw <= cw:
+        vis_w = max(0.0, min(cx1, rx1) - max(cx0, rx0))
+        if vis_w / rw < min_vis:
+            return False
+    else:
+        if abs(0.5 * (cx0 + cx1) - 0.5 * (rx0 + rx1)) > 0.05 * rw:
+            return False
+
+    if rh <= ch:
+        vis_h = max(0.0, min(cy1, ry1) - max(cy0, ry0))
+        if vis_h / rh < min_vis:
+            return False
+    else:
+        if abs(0.5 * (cy0 + cy1) - 0.5 * (ry0 + ry1)) > 0.05 * rh:
+            return False
+
+    return True
+
+
+def _boxes_overlap(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> bool:
+    return a[2] > b[0] and a[0] < b[2] and a[3] > b[1] and a[1] < b[3]
+
+
 def compute_detail_crop(
     region_box: tuple[float, float, float, float],
     source_size: tuple[int, int],
@@ -135,13 +185,14 @@ def compute_detail_crop(
     ar = WIDTH / HEIGHT  # 0.5625
 
     rx0, ry0, rx1, ry1 = _box_to_px(region_box, sw, sh)
+    region_px = (rx0, ry0, rx1, ry1)
     rw = max(1.0, rx1 - rx0)
     rh = max(1.0, ry1 - ry0)
     fcx = 0.5 * (rx0 + rx1)
     fcy = 0.5 * (ry0 + ry1)
 
-    # Target focal fill: fill_x=0.68, fill_y=0.45 so upper safe band stays calm for text
-    cw = max(rw / 0.68, (rh / 0.45) * ar)
+    # Target focal fill: fill_x=0.84 (8% horizontal margins), fill_y=0.50 so upper safe band stays calm for text
+    cw = max(rw / 0.84, (rh / 0.50) * ar)
     ch = cw / ar
 
     # Upscale ceiling
@@ -163,28 +214,69 @@ def compute_detail_crop(
         cw *= fit
         ch *= fit
 
-    # Focal center slightly below vertical midpoint (0.56) leaving top safe band clear
+    # Focal center slightly below vertical midpoint (0.55) leaving top safe band clear
     cx0 = fcx - cw * 0.5
-    cy0 = fcy - ch * 0.56
+    cy0 = fcy - ch * 0.55
     cx0, cy0, cx1, cy1 = _clamp_in_bounds(cx0, cy0, cw, ch, bounds)
 
-    # Head-safe nudge: avoid slicing annotated heads across crop boundaries
+    # Subject-retaining head-safe nudge: avoid slicing annotated heads across crop boundaries
+    # without ever pushing the target region out of frame.
     if heads:
         for _name, hbox in heads.items():
             hx0, hy0, hx1, hy1 = _box_to_px(hbox, sw, sh)
+            hpx = (hx0, hy0, hx1, hy1)
             if hx1 <= cx0 or hx0 >= cx1 or hy1 <= cy0 or hy0 >= cy1:
                 continue
-            pad_y = max(4.0, 0.12 * (hy1 - hy0))
-            if hy0 < cy0 < hy1 and (hy1 - hy0) + 2.0 * pad_y <= ch:
-                cy0 = hy0 - pad_y
-            elif hy0 < cy1 < hy1 and (hy1 - hy0) + 2.0 * pad_y <= ch:
-                cy0 = hy1 + pad_y - ch
             pad_x = max(4.0, 0.10 * (hx1 - hx0))
-            if hx0 < cx0 < hx1 and (hx1 - hx0) + 2.0 * pad_x <= cw:
-                cx0 = hx0 - pad_x
-            elif hx0 < cx1 < hx1 and (hx1 - hx0) + 2.0 * pad_x <= cw:
-                cx0 = hx1 + pad_x - cw
-            cx0, cy0, cx1, cy1 = _clamp_in_bounds(cx0, cy0, cw, ch, bounds)
+            pad_y = max(4.0, 0.12 * (hy1 - hy0))
+            can_fit_x = (hx1 - hx0) + 2.0 * pad_x <= cw
+            can_fit_y = (hy1 - hy0) + 2.0 * pad_y <= ch
+
+            raw_candidates: list[tuple[str, tuple[float, float, float, float]]] = []
+            if hy0 < cy0 < hy1:
+                raw_candidates.append(("exclude", _clamp_in_bounds(cx0, hy1 + pad_y, cw, ch, bounds)))
+                if can_fit_y:
+                    raw_candidates.append(("include", _clamp_in_bounds(cx0, hy0 - pad_y, cw, ch, bounds)))
+            elif hy0 < cy1 < hy1:
+                raw_candidates.append(("exclude", _clamp_in_bounds(cx0, hy0 - pad_y - ch, cw, ch, bounds)))
+                if can_fit_y:
+                    raw_candidates.append(("include", _clamp_in_bounds(cx0, hy1 + pad_y - ch, cw, ch, bounds)))
+
+            if hx0 < cx0 < hx1:
+                raw_candidates.append(("exclude", _clamp_in_bounds(hx1 + pad_x, cy0, cw, ch, bounds)))
+                if can_fit_x:
+                    raw_candidates.append(("include", _clamp_in_bounds(hx0 - pad_x, cy0, cw, ch, bounds)))
+            elif hx0 < cx1 < hx1:
+                raw_candidates.append(("exclude", _clamp_in_bounds(hx0 - pad_x - cw, cy0, cw, ch, bounds)))
+                if can_fit_x:
+                    raw_candidates.append(("include", _clamp_in_bounds(hx1 + pad_x - cw, cy0, cw, ch, bounds)))
+
+            if not raw_candidates:
+                continue
+
+            cur_crop = (cx0, cy0, cx1, cy1)
+            cur_clips = len(check_head_clipping(cur_crop, source_size, heads))
+            cur_cx = 0.5 * (cx0 + cx1)
+            cur_cy = 0.5 * (cy0 + cy1)
+            overlaps_target = _boxes_overlap(hpx, region_px)
+
+            valid: list[tuple[tuple[float, ...], tuple[float, float, float, float]]] = []
+            for kind, cand in raw_candidates:
+                if not _region_inside_crop(cand, region_px, bounds):
+                    continue
+                cand_clips = len(check_head_clipping(cand, source_size, heads))
+                if cand_clips > cur_clips:
+                    continue
+                shift = math.hypot(0.5 * (cand[0] + cand[2]) - cur_cx, 0.5 * (cand[1] + cand[3]) - cur_cy)
+                if overlaps_target:
+                    rank = (cand_clips, 0 if kind == "include" else 1, shift)
+                else:
+                    rank = (cand_clips, shift)
+                valid.append((rank, cand))
+
+            if valid:
+                valid.sort(key=lambda item: item[0])
+                cx0, cy0, cx1, cy1 = valid[0][1]
 
     return (cx0, cy0, cx1, cy1)
 

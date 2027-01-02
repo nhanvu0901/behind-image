@@ -17,6 +17,7 @@ def _ok_review_json() -> str:
         "reframe": True,
         "bridge": True,
         "original": True,
+        "nameless": True,
         "errors": [],
     })
 
@@ -31,8 +32,12 @@ def test_load_resources_reads_content_box_labels_and_visual_fallback(short_proje
     assert res["content_box"] == (40.0, 30.0, 3800.0, 2700.0)
     assert "BLACK_HOUND" in res["regions"]
     assert "black hound" in res["region_labels"]["BLACK_HOUND"].lower()
-    assert "(detail)" in res["region_labels"]["BLACK_HOUND"]
-    assert "(wide)" in res["region_labels"]["HILLSIDE_AND_VALLEY"]
+    assert "close-up in 9:16" in res["region_labels"]["SECOND_HUNTER_HEAD"]
+    assert "medium in 9:16" in res["region_labels"]["BLACK_HOUND"]
+    assert "WIDE / near-full painting in 9:16" in res["region_labels"]["HILLSIDE_AND_VALLEY"]
+    assert res["region_crop_h_pct"]["SECOND_HUNTER_HEAD"] <= 45
+    assert 46 <= res["region_crop_h_pct"]["BLACK_HOUND"] <= 68
+    assert res["region_crop_h_pct"]["HILLSIDE_AND_VALLEY"] >= 95
     assert "SECOND_HUNTER_HEAD" in res["heads"]
 
     # Sparse picks.json (< 4 regions) should fall back to visual.json regions
@@ -46,6 +51,7 @@ def test_load_resources_reads_content_box_labels_and_visual_fallback(short_proje
     visual["regions"] = {
         "EXTRA_POND": {"box": [0.6, 0.2, 0.9, 0.8], "label": "frozen pond"},
         "EXTRA_FIRE": {"box": [0.02, 0.3, 0.2, 0.7], "label": "inn fire"},
+        "WIDE_16_9_BAND": {"box": [0.1, 0.4, 0.9, 0.55], "label": "wide horizontal band"},
     }
     visual_path.write_text(json.dumps(visual), encoding="utf-8")
 
@@ -53,6 +59,30 @@ def test_load_resources_reads_content_box_labels_and_visual_fallback(short_proje
     assert "EXTRA_POND" in res2["regions"]
     assert "EXTRA_FIRE" in res2["regions"]
     assert "frozen pond" in res2["region_labels"]["EXTRA_POND"]
+    # Raw area is only 0.12 (0.8 * 0.15), yet in 9:16 vertical framing it is near-full height
+    assert res2["region_crop_h_pct"]["WIDE_16_9_BAND"] >= 95
+    assert "WIDE / near-full painting in 9:16" in res2["region_labels"]["WIDE_16_9_BAND"]
+
+
+def test_validate_plan_rejects_consecutive_distinct_wide_cards_allows_hold(short_project: Path, hunters_v2_a: dict):
+    res = sp.load_resources(short_project)
+    assert res["region_crop_h_pct"]["HOUND_AND_HUNTERS"] >= 72
+    assert res["region_crop_h_pct"]["UPPER_POND"] >= 72
+
+    bad = copy.deepcopy(hunters_v2_a)
+    bad["cards"][1]["region"] = "HOUND_AND_HUNTERS"
+    bad["cards"][2]["region"] = "UPPER_POND"
+    with pytest.raises(sp.ShortError) as exc_info:
+        sp.validate_plan(bad, short_project, resources=res)
+    assert exc_info.value.code == "short_plan_invalid"
+    assert "consecutive distinct WIDE" in exc_info.value.detail
+
+    # Intentional same-region hold stays allowed even on a WIDE region
+    hold = copy.deepcopy(hunters_v2_a)
+    hold["cards"][5]["region"] = "UPPER_POND"
+    hold["cards"][6]["region"] = "UPPER_POND"
+    norm, _frames = sp.validate_plan(hold, short_project, resources=res)
+    assert norm["cards"][5]["region"] == norm["cards"][6]["region"] == "UPPER_POND"
 
 
 def test_normalize_and_compile_timeline(short_project: Path, hunters_v2_a: dict):
