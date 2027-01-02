@@ -109,13 +109,15 @@ def test_generate_plan_retries_once_and_runs_review(short_project: Path, hunters
     calls: list[str] = []
 
     def fake_provider(spec, sys_msg, user_msg, timeout=120.0):
-        calls.append(sys_msg)
+        calls.append(user_msg)
         if len(calls) == 1:
             bad = copy.deepcopy(hunters_v2_a)
             bad["cards"][0]["region"] = "BAD_REGION"
             return json.dumps(bad)
         if len(calls) == 2:
             assert "BAD_REGION" in user_msg
+            assert "Previous draft:" in user_msg
+            assert '"region": "BAD_REGION"' in user_msg
             return f"```json\n{json.dumps(hunters_v2_a)}\n```"
         return _ok_review_json()
 
@@ -131,6 +133,33 @@ def test_generate_plan_retries_once_and_runs_review(short_project: Path, hunters
     assert rep["attempts"] == 2
     assert rep["semantic_checked"] is True
     assert compiled["frames"] == sum(frames) == 960
+
+
+def test_generate_plan_fails_after_three_attempts(short_project: Path, hunters_v2_a: dict, hunters_outline, hunters_narration):
+    calls: list[str] = []
+
+    def bad_provider(spec, sys_msg, user_msg, timeout=120.0):
+        calls.append(user_msg)
+        bad = copy.deepcopy(hunters_v2_a)
+        bad["cards"][0]["region"] = f"BAD_REGION_{len(calls)}"
+        return json.dumps(bad)
+
+    with pytest.raises(sp.ShortError) as exc_info:
+        sp.generate_plan(
+            short_project,
+            hunters_outline,
+            hunters_narration,
+            provider=bad_provider,
+            spec={"timeout": 60},
+            main_title="The Hunters in the Snow",
+        )
+    assert exc_info.value.code == "short_region_missing"
+    assert len(calls) == 3
+    assert "Previous draft:" not in calls[0]
+    assert "Previous draft:" in calls[1]
+    assert "BAD_REGION_1" in calls[1]
+    assert "Previous draft:" in calls[2]
+    assert "BAD_REGION_2" in calls[2]
 
 
 def test_generate_plan_supplied_and_blocked(short_project: Path, hunters_v2_a: dict, hunters_outline, hunters_narration):

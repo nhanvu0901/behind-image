@@ -23,7 +23,7 @@ def test_hunters_v2_a_passes_check_and_schedules_32s(hunters_v2_a: dict):
     assert isinstance(frames, list)
     assert len(frames) == 11
     assert sum(frames) == 960  # 32.0s at 30fps
-    assert all(72 <= f <= 126 for f in frames)
+    assert all(60 <= f <= 126 for f in frames)
 
 
 def test_schedule_bounds_8_to_11_cards():
@@ -36,9 +36,55 @@ def test_schedule_bounds_8_to_11_cards():
     with pytest.raises(ValueError, match="word budget"):
         story_gate.schedule([10] * 11)
 
-    # 4-word card impossible within 2.4..4.2s @ 140..165 WPM
+    # 3-word card impossible within 2.0..4.2s @ 100..165 WPM
     with pytest.raises(ValueError, match="impossible card length"):
+        story_gate.schedule([3] * 10)
+
+    # 10 cards of 4 words = 40 words cannot reach 26s within overall 135..165 WPM
+    with pytest.raises(ValueError, match="word budget"):
         story_gate.schedule([4] * 10)
+
+
+def test_four_and_five_word_punch_cards_schedule_and_validate(hunters_v2_a: dict):
+    # 4-word punch card ("It wasn't a mistake.") and 5-word punch card inside a normal 11-card plan
+    plan = copy.deepcopy(hunters_v2_a)
+    plan["cards"][3]["text"] = "...it wasn't a mistake."
+    plan["cards"][5]["text"] = "But look at that hound."
+    # Keep total words healthy for overall 135..165 WPM in 26..38s
+    plan["cards"][2]["text"] = "Three men and a whole pack of dogs walk back..."
+    assert story_gate.word_count(plan["cards"][3]["text"]) == 4
+    assert story_gate.word_count(plan["cards"][5]["text"]) == 5
+
+    facts, beats, regions = _refs(plan)
+    frames = story_gate.check_copy(plan, facts, beats, regions)
+    assert isinstance(frames, list)
+    assert 60 <= frames[3] <= 72
+    assert 60 <= frames[5] <= 90
+    assert 780 <= sum(frames) <= 1140
+    total_words = sum(story_gate.word_count(c["text"]) for c in plan["cards"])
+    overall_wpm = 1800 * total_words / sum(frames)
+    assert 135 <= overall_wpm <= 165
+
+    # Verify rendered=True accepts the exact same scheduled timings
+    rendered_plan = copy.deepcopy(plan)
+    cur = 0
+    for c, f in zip(rendered_plan["cards"], frames):
+        c["start_s"] = cur / story_gate.FPS
+        c["end_s"] = (cur + f) / story_gate.FPS
+        cur += f
+    verified_total = story_gate.check_copy(rendered_plan, facts, beats, regions, rendered=True)
+    assert verified_total == sum(frames)
+
+
+def test_description_accepts_full_video_and_two_questions(hunters_v2_a: dict):
+    facts, beats, regions = _refs(hunters_v2_a)
+    plan_full = copy.deepcopy(hunters_v2_a)
+    plan_full["description"] = "I'd take the ice. Why is he holding straw over the flames? See the full video."
+    assert isinstance(story_gate.check_copy(plan_full, facts, beats, regions), list)
+
+    plan_two_q = copy.deepcopy(hunters_v2_a)
+    plan_two_q["description"] = "Would you stop here? Or keep walking to the ice? Watch the full video for the inn scene."
+    assert isinstance(story_gate.check_copy(plan_two_q, facts, beats, regions), list)
 
 
 def test_accepts_8_card_plan_and_rejects_7_or_12(hunters_v2_a: dict):
@@ -80,7 +126,10 @@ def test_accepts_8_card_plan_and_rejects_7_or_12(hunters_v2_a: dict):
         (lambda p: p.__setitem__("archetype", "dramatic"), "archetype"),
         (lambda p: p.__setitem__("climax_card", "s01"), "climax_card"),
         (lambda p: p.__setitem__("climax_card", "s11"), "climax_card"),
+        (lambda p: p.__setitem__("description", ""), "non-empty"),
         (lambda p: p.__setitem__("description", "Watch more in the related video."), "question"),
+        (lambda p: p.__setitem__("description", "Why this? Why that? Why now? Watch the full video."), "question"),
+        (lambda p: p.__setitem__("description", "Why is that man holding straw over the flames?"), "video"),
         (lambda p: p["cards"][5].__setitem__("text", "Subscribe for the full story now."), "CTA"),
         (lambda p: (p["cards"][1].__setitem__("text", "...I followed the hunters home."), p["cards"][8].__setitem__("text", "Just down the hill, on the ice...")), "pivot"),
         (lambda p: p["cards"][1].__setitem__("text", "Until I followed the hunters home."), "unpaired"),

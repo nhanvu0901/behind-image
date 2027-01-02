@@ -458,7 +458,7 @@ def generate_plan(
     review_provider=None,
     main_title: str = "",
 ) -> tuple[dict[str, Any], list[int], dict[str, Any]]:
-    """Validate a supplied `bti.short/2` plan OR generate one via LLM with 1 repair retry.
+    """Validate a supplied `bti.short/2` plan OR generate one via LLM with up to 2 repair retries.
 
     Returns `(compiled_plan, frames, review_report)`.
     """
@@ -500,7 +500,7 @@ def generate_plan(
     reviewer = review_provider or provider
     last_err: ShortError | None = None
 
-    for attempt in (1, 2):
+    for attempt in (1, 2, 3):
         raw = provider(spec, sys_msg, prompt, timeout=float(spec.get("timeout") or 300.0))
         try:
             cand = extract_json_object(raw)
@@ -525,12 +525,15 @@ def generate_plan(
             return compiled, frames, report
         except ShortError as exc:
             last_err = exc
-            if attempt == 2:
+            if attempt == 3:
                 raise
             prompt = (
                 base_prompt
-                + f"\n\n### Repair Needed\nYour previous JSON failed validation ({exc.code}): {exc.detail}\n"
-                + "Return a single corrected bti.short/2 JSON object fixing every reported issue."
+                + f"\n\n### Repair Needed (Attempt {attempt})\n"
+                + f"Your previous draft failed validation ({exc.code}): {exc.detail}\n"
+                + f"Previous draft:\n{str(raw)[:8000]}\n\n"
+                + "Fix ONLY the reported issue(s) while keeping all valid cards, citations, and structure intact. "
+                + "Return exactly one corrected bti.short/2 JSON object."
             )
 
     raise last_err or ShortError("short_plan_invalid", "Failed to generate a valid bti.short/2 plan")

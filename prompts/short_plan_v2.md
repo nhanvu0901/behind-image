@@ -47,9 +47,9 @@ or reverse the previous one. Try swapping two adjacent details. If nothing
 changes, rewrite them around a single human choice or question.
 
 End on a complete thought that reuses a concrete idea from the opening
-with a changed meaning. Resolve the Short here. The description must ask one
-new, specific question growing from that ending or its evidence and point
-to the related video in plain language. Cite the exact answering beat IDs
+with a changed meaning. Resolve the Short here. The description (<=500 chars)
+must include the exact phrase 'related video' and ask one specific question
+(one '?') growing from that ending or its evidence. Cite the exact answering beat IDs
 in bridge_beats. Set climax_card to the card ID (usually 60–85% through
 the Short) carrying the primary emotional turn or payoff.
 No on-screen CTA, generic cliffhanger or subscription request.

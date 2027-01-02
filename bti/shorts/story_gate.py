@@ -13,11 +13,14 @@ MIN_CARDS = 8
 MAX_CARDS = 11
 MIN_WORDS_CARD = 4
 MAX_WORDS_CARD = 13
-MIN_CARD_FRAMES = 72     # 2.4 s
+MIN_CARD_FRAMES = 60     # 2.0 s
 MAX_CARD_FRAMES = 126    # 4.2 s
 MIN_TOTAL_FRAMES = 780   # 26.0 s
 TARGET_TOTAL_FRAMES = 960  # 32.0 s
 MAX_TOTAL_FRAMES = 1140  # 38.0 s
+PUNCH_MAX_WORDS = 5
+PUNCH_MIN_WPM = 100
+OVERALL_MIN_WPM = 135
 MIN_WPM = 140
 MAX_WPM = 165
 ARCHETYPES = frozenset({"calm", "secret", "witness"})
@@ -81,18 +84,29 @@ def extract_json_object(text: str) -> dict[str, Any]:
     return obj
 
 
+def _card_min_wpm(n: int) -> int:
+    return PUNCH_MIN_WPM if n <= PUNCH_MAX_WORDS else MIN_WPM
+
+
 def schedule(lengths: list[int]) -> list[int]:
-    """Assign integer 30fps frame counts per card meeting inclusive 140..165 WPM and 26..38s total."""
+    """Assign integer 30fps frame counts per card meeting WPM bounds and 26..38s total."""
     need(bool(lengths), "no cards to schedule")
-    # 30 fps integer math: 140 * f <= 1800 * n <= 165 * f
+    # 30 fps integer math: card_min_wpm * f <= 1800 * n <= MAX_WPM * f
     low = [max(MIN_CARD_FRAMES, math.ceil(1800 * n / MAX_WPM)) for n in lengths]
-    high = [min(MAX_CARD_FRAMES, math.floor(1800 * n / MIN_WPM)) for n in lengths]
+    high = [min(MAX_CARD_FRAMES, math.floor(1800 * n / _card_min_wpm(n))) for n in lengths]
     for i, (a, b, n) in enumerate(zip(low, high, lengths), 1):
-        need(a <= b, f"s{i:02d}: rewrite impossible card length ({n} words cannot fit 140..165 WPM in 2.4..4.2s)")
-    end = min(MAX_TOTAL_FRAMES, sum(high), max(TARGET_TOTAL_FRAMES, sum(low)))
+        cmin = _card_min_wpm(n)
+        need(
+            a <= b,
+            f"s{i:02d}: rewrite impossible card length ({n} words cannot fit {cmin}..{MAX_WPM} WPM in {MIN_CARD_FRAMES / FPS:.1f}..{MAX_CARD_FRAMES / FPS:.1f}s)",
+        )
+    total_words = sum(lengths)
+    min_end = max(MIN_TOTAL_FRAMES, sum(low), math.ceil(1800 * total_words / MAX_WPM))
+    max_end = min(MAX_TOTAL_FRAMES, sum(high), math.floor(1800 * total_words / OVERALL_MIN_WPM))
+    end = min(max_end, max(TARGET_TOTAL_FRAMES, min_end))
     need(
-        max(MIN_TOTAL_FRAMES, sum(low)) <= end,
-        f"retime or rewrite total word budget (feasible {sum(low) / FPS:.1f}..{sum(high) / FPS:.1f}s outside 26.0..38.0s)",
+        min_end <= end,
+        f"retime or rewrite total word budget (feasible {sum(low) / FPS:.1f}..{sum(high) / FPS:.1f}s outside 26.0..38.0s or overall {OVERALL_MIN_WPM}..{MAX_WPM} WPM)",
     )
     frames = low.copy()
     while sum(frames) < end:
@@ -138,9 +152,14 @@ def check_copy(
     need(isinstance(title, str) and 0 < len(title.strip()) <= 80, "title must be 1..80 characters")
 
     desc = plan.get("description")
+    desc_low = desc.lower() if isinstance(desc, str) else ""
     need(
-        isinstance(desc, str) and len(desc) <= 500 and desc.count("?") == 1 and "related video" in desc.lower(),
-        "description must be <=500 chars, ask exactly one specific question, and mention the related video",
+        isinstance(desc, str)
+        and bool(desc.strip())
+        and len(desc) <= 500
+        and 1 <= desc.count("?") <= 2
+        and ("related video" in desc_low or "full video" in desc_low),
+        "description must be non-empty, <=500 chars, ask 1-2 specific questions, and mention the related or full video",
     )
 
     texts: list[str] = []
@@ -186,8 +205,9 @@ def check_copy(
             )
             start, end = round(a * FPS), round(b * FPS)
             f = end - start
+            cmin = _card_min_wpm(n)
             need(
-                start == prev and MIN_CARD_FRAMES <= f <= MAX_CARD_FRAMES and MIN_WPM * f <= 1800 * n <= MAX_WPM * f,
+                start == prev and MIN_CARD_FRAMES <= f <= MAX_CARD_FRAMES and cmin * f <= 1800 * n <= MAX_WPM * f,
                 f"{key} cut or WPM out of bounds ({f} frames for {n} words)",
             )
             prev = end
@@ -216,6 +236,11 @@ def check_copy(
 
     if rendered:
         need(MIN_TOTAL_FRAMES <= prev <= MAX_TOTAL_FRAMES, f"runtime {prev / FPS:.2f}s outside 26.0..38.0s")
+        total_words = sum(lengths)
+        need(
+            OVERALL_MIN_WPM * prev <= 1800 * total_words <= MAX_WPM * prev,
+            f"overall WPM {1800 * total_words / prev:.1f} outside {OVERALL_MIN_WPM}..{MAX_WPM}",
+        )
         if "music_in_sec" in plan and "music_out_sec" in plan:
             need(
                 abs((plan["music_out_sec"] - plan["music_in_sec"]) - prev / FPS) < 1e-6,
