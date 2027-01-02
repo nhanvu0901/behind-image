@@ -223,6 +223,16 @@ def test_inward_zoom_crop_preserves_exact_center_and_avoids_head_drift(tmp_path:
     held = render._safe_push_in_crop(start_crop, src_size, head_near_edge, render.PUSH_IN_ZOOM)
     assert held == start_crop
 
+    # If zooming 3.5% inward would drop a nudged target region below 95% visibility, hold at start_crop.
+    bounds = (0.0, 0.0, float(src_size[0]), float(src_size[1]))
+    tight_target_px = (start_crop[0] - 20.0, 500.0, start_crop[0] + 500.0, 1200.0)
+    assert render._region_inside_crop(start_crop, tight_target_px, bounds) is True
+    assert render._region_inside_crop(end_crop, tight_target_px, bounds) is False
+    held_target = render._safe_push_in_crop(
+        start_crop, src_size, None, render.PUSH_IN_ZOOM, target_px=tight_target_px
+    )
+    assert held_target == start_crop
+
     # End-to-end check inside render_picture: even with a head positioned where independent zoom calls diverge,
     # every frame stays strictly centered on crop0's exact center with zero sideways drift.
     img_path = tmp_path / "arnolfini_like.jpg"

@@ -18,6 +18,8 @@ def _ok_review_json() -> str:
         "bridge": True,
         "original": True,
         "nameless": True,
+        "plain_english": True,
+        "strong_evidence": True,
         "errors": [],
     })
 
@@ -32,13 +34,16 @@ def test_load_resources_reads_content_box_labels_and_visual_fallback(short_proje
     assert res["content_box"] == (40.0, 30.0, 3800.0, 2700.0)
     assert "BLACK_HOUND" in res["regions"]
     assert "black hound" in res["region_labels"]["BLACK_HOUND"].lower()
-    assert "close-up in 9:16" in res["region_labels"]["SECOND_HUNTER_HEAD"]
-    assert "medium in 9:16" in res["region_labels"]["BLACK_HOUND"]
-    assert "WIDE / near-full painting in 9:16" in res["region_labels"]["HILLSIDE_AND_VALLEY"]
+    assert f"[close-up · {res['region_crop_h_pct']['SECOND_HUNTER_HEAD']}% H]" in res["region_labels"]["SECOND_HUNTER_HEAD"]
+    assert f"[medium · {res['region_crop_h_pct']['BLACK_HOUND']}% H]" in res["region_labels"]["BLACK_HOUND"]
+    assert f"[WIDE · {res['region_crop_h_pct']['HILLSIDE_AND_VALLEY']}% H]" in res["region_labels"]["HILLSIDE_AND_VALLEY"]
     assert res["region_crop_h_pct"]["SECOND_HUNTER_HEAD"] <= 45
-    assert 46 <= res["region_crop_h_pct"]["BLACK_HOUND"] <= 68
+    assert 46 <= res["region_crop_h_pct"]["BLACK_HOUND"] < sp.WIDE_MIN_PCT
     assert res["region_crop_h_pct"]["HILLSIDE_AND_VALLEY"] >= 95
     assert "SECOND_HUNTER_HEAD" in res["heads"]
+    assert sp.WIDE_MIN_PCT == 72
+    assert sp._scale_hint_9_16(71) == "[medium · 71% H]"
+    assert sp._scale_hint_9_16(72) == "[WIDE · 72% H]"
 
     # Sparse picks.json (< 4 regions) should fall back to visual.json regions
     picks["assets"]["main"]["regions"] = {
@@ -61,7 +66,7 @@ def test_load_resources_reads_content_box_labels_and_visual_fallback(short_proje
     assert "frozen pond" in res2["region_labels"]["EXTRA_POND"]
     # Raw area is only 0.12 (0.8 * 0.15), yet in 9:16 vertical framing it is near-full height
     assert res2["region_crop_h_pct"]["WIDE_16_9_BAND"] >= 95
-    assert "WIDE / near-full painting in 9:16" in res2["region_labels"]["WIDE_16_9_BAND"]
+    assert f"[WIDE · {res2['region_crop_h_pct']['WIDE_16_9_BAND']}% H]" in res2["region_labels"]["WIDE_16_9_BAND"]
 
 
 def test_validate_plan_rejects_consecutive_distinct_wide_cards_allows_hold(short_project: Path, hunters_v2_a: dict):
@@ -83,6 +88,46 @@ def test_validate_plan_rejects_consecutive_distinct_wide_cards_allows_hold(short
     hold["cards"][6]["region"] = "UPPER_POND"
     norm, _frames = sp.validate_plan(hold, short_project, resources=res)
     assert norm["cards"][5]["region"] == norm["cards"][6]["region"] == "UPPER_POND"
+
+
+def test_validate_plan_small_image_wide_checks_crop_iou(short_project: Path, hunters_v2_a: dict):
+    # On a small 1200x700 image, upscale cap forces even small regions >= 72% height.
+    # Opposite ends (low IoU < 0.55) should pass; heavily overlapping regions (IoU >= 0.55) still fail.
+    small_res = {
+        "width": 1200,
+        "height": 700,
+        "content_box": None,
+        "heads": {},
+        "regions": {
+            "LEFT_EDGE": (0.02, 0.30, 0.12, 0.65),
+            "RIGHT_EDGE": (0.88, 0.30, 0.98, 0.65),
+            "LEFT_NEAR": (0.05, 0.32, 0.15, 0.67),
+        },
+        "region_crop_h_pct": {
+            "LEFT_EDGE": 72,
+            "RIGHT_EDGE": 72,
+            "LEFT_NEAR": 72,
+        },
+        "region_labels": {
+            "LEFT_EDGE": "LEFT_EDGE — left [WIDE · 72% H]",
+            "RIGHT_EDGE": "RIGHT_EDGE — right [WIDE · 72% H]",
+            "LEFT_NEAR": "LEFT_NEAR — left near [WIDE · 72% H]",
+        },
+    }
+    plan_ok = copy.deepcopy(hunters_v2_a)
+    for c in plan_ok["cards"]:
+        c["region"] = "LEFT_EDGE"
+    plan_ok["cards"][2]["region"] = "RIGHT_EDGE"
+    norm, _frames = sp.validate_plan(plan_ok, short_project, resources=small_res)
+    assert norm["cards"][1]["region"] == "LEFT_EDGE"
+    assert norm["cards"][2]["region"] == "RIGHT_EDGE"
+
+    plan_bad = copy.deepcopy(plan_ok)
+    plan_bad["cards"][2]["region"] = "LEFT_NEAR"
+    with pytest.raises(sp.ShortError) as exc_info:
+        sp.validate_plan(plan_bad, short_project, resources=small_res)
+    assert exc_info.value.code == "short_plan_invalid"
+    assert "consecutive distinct WIDE" in exc_info.value.detail
 
 
 def test_normalize_and_compile_timeline(short_project: Path, hunters_v2_a: dict):
@@ -116,7 +161,7 @@ def test_build_prompt_handles_json_braces_safely(short_project: Path, hunters_ou
     assert "{narration}" not in prompt
     assert "{facts}" not in prompt
     assert "{regions}" not in prompt
-    assert '"climax_card":"s09"' in prompt
+    assert '"climax_card":"s07"' in prompt
     assert "The Hunters in the Snow" in prompt
     assert "BLACK_HOUND" in prompt
 
@@ -204,7 +249,10 @@ def test_generate_plan_supplied_and_blocked(short_project: Path, hunters_v2_a: d
     assert compiled["duration_s"] == 32.0
     assert len(frames) == 11
 
+    blocked_calls: list[str] = []
+
     def blocked_provider(spec, sys_msg, user_msg, timeout=120.0):
+        blocked_calls.append(sys_msg)
         return json.dumps({"blocked": "no supported turn"})
 
     with pytest.raises(sp.ShortError) as exc_info:
@@ -217,3 +265,5 @@ def test_generate_plan_supplied_and_blocked(short_project: Path, hunters_v2_a: d
         )
     assert exc_info.value.code == "short_plan_invalid"
     assert "blocked" in exc_info.value.detail
+    assert len(blocked_calls) == 1
+    assert "blocked" in blocked_calls[0]

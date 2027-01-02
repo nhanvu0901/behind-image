@@ -305,17 +305,25 @@ def _safe_push_in_crop(
     zoom: float,
     *,
     content_box: tuple[float, float, float, float] | None = None,
+    target_px: tuple[float, float, float, float] | None = None,
 ) -> tuple[float, float, float, float]:
-    """Apply centered `inward_zoom_crop` respecting upscale ceiling and avoiding new head clips."""
+    """Apply centered `inward_zoom_crop` respecting upscale ceiling, heads, and target visibility."""
     if zoom <= 1.0:
         return crop0
     sw = float(source_size[0])
-    bound_w = (
-        min(sw, float(content_box[2])) - max(0.0, float(content_box[0]))
+    sh = float(source_size[1])
+    bounds = (
+        (
+            max(0.0, float(content_box[0])),
+            max(0.0, float(content_box[1])),
+            min(sw, float(content_box[2])),
+            min(sh, float(content_box[3])),
+        )
         if content_box is not None
-        else sw
+        else (0.0, 0.0, sw, sh)
     )
-    min_cw = min(max(1.0, bound_w), max(270.0, WIDTH / MAX_UPSCALE))
+    bound_w = max(1.0, bounds[2] - bounds[0])
+    min_cw = min(bound_w, max(270.0, WIDTH / MAX_UPSCALE))
     crop0_w = max(0.0, crop0[2] - crop0[0])
     eff_zoom = min(float(zoom), crop0_w / max(min_cw, 1e-6))
     if eff_zoom <= 1.0:
@@ -324,6 +332,12 @@ def _safe_push_in_crop(
     clipped_start = set(check_head_clipping(crop0, source_size, heads))
     clipped_end = set(check_head_clipping(cand, source_size, heads))
     if clipped_end - clipped_start:
+        return crop0
+    if (
+        target_px is not None
+        and _region_inside_crop(crop0, target_px, bounds)
+        and not _region_inside_crop(cand, target_px, bounds)
+    ):
         return crop0
     return cand
 
@@ -663,7 +677,10 @@ def render_picture(
                 rbox = regions[rname]
                 crop0 = compute_detail_crop(rbox, src_size, heads=heads, content_box=content_box, zoom=1.0)
                 end_zoom = PUSH_IN_ZOOM if motion == "push_in" else 1.0
-                crop1 = _safe_push_in_crop(crop0, src_size, heads, end_zoom, content_box=content_box)
+                target_px = _box_to_px(rbox, src_size[0], src_size[1])
+                crop1 = _safe_push_in_crop(
+                    crop0, src_size, heads, end_zoom, content_box=content_box, target_px=target_px
+                )
                 card_motion = "push_in" if crop1 != crop0 else "hold"
 
                 clipped_start = check_head_clipping(crop0, src_size, heads)

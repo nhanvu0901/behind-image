@@ -20,6 +20,7 @@ FORMAT = "silent_story"
 PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / "short_plan_v2.md"
 FPS = 30
 DEFAULT_COVER_T = 1.4
+WIDE_MIN_PCT = 72
 
 _URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _VALID_MODES = frozenset({"full_on_black", "detail_crop"})
@@ -127,10 +128,10 @@ def _normalize_region_box(region_entry: Any, width: int, height: int) -> tuple[f
 
 def _scale_hint_9_16(crop_h_pct: int) -> str:
     if crop_h_pct <= 45:
-        return f"close-up in 9:16 ({crop_h_pct}% height)"
-    if crop_h_pct <= 68:
-        return f"medium in 9:16 ({crop_h_pct}% height)"
-    return f"WIDE / near-full painting in 9:16 ({crop_h_pct}% height — avoid for close-up details)"
+        return f"[close-up · {crop_h_pct}% H]"
+    if crop_h_pct < WIDE_MIN_PCT:
+        return f"[medium · {crop_h_pct}% H]"
+    return f"[WIDE · {crop_h_pct}% H]"
 
 
 def _region_label(name: str, entry: Any, crop_h_pct: int) -> str:
@@ -142,9 +143,9 @@ def _region_label(name: str, entry: Any, crop_h_pct: int) -> str:
             if isinstance(val, str) and val.strip() and val.strip().lower() not in {"region", name.lower()}:
                 desc_parts.append(val.strip())
     if desc_parts:
-        return f"{name} — {'; '.join(desc_parts)} ({scale})"
+        return f"{name} — {'; '.join(desc_parts)} {scale}"
     readable = name.replace("_", " ").lower()
-    return f"{name} — {readable} ({scale})"
+    return f"{name} — {readable} {scale}"
 
 
 def load_resources(pdir: Path) -> dict[str, Any]:
@@ -378,6 +379,23 @@ def compile_timeline(
     return out, timeline
 
 
+def _crop_iou(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> float:
+    ix0 = max(a[0], b[0])
+    iy0 = max(a[1], b[1])
+    ix1 = min(a[2], b[2])
+    iy1 = min(a[3], b[3])
+    inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+    if inter <= 0.0:
+        return 0.0
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    union = area_a + area_b - inter
+    return inter / union if union > 0.0 else 0.0
+
+
 def validate_plan(
     plan: Any,
     pdir: Path | None = None,
@@ -412,6 +430,7 @@ def validate_plan(
 
     crop_h_pct_map = (resources or {}).get("region_crop_h_pct") or {}
     if crop_h_pct_map:
+        has_non_wide = any(pct < WIDE_MIN_PCT for pct in crop_h_pct_map.values())
         middle = norm["cards"][1:-1]
         for a, b in zip(middle, middle[1:]):
             if a.get("mode") != "detail_crop" or b.get("mode") != "detail_crop":
@@ -420,7 +439,24 @@ def validate_plan(
             if ra == rb:
                 continue
             pa, pb = crop_h_pct_map.get(ra), crop_h_pct_map.get(rb)
-            if pa is not None and pb is not None and pa >= 72 and pb >= 72:
+            if pa is not None and pb is not None and pa >= WIDE_MIN_PCT and pb >= WIDE_MIN_PCT:
+                if not has_non_wide:
+                    res_regions = (resources or {}).get("regions") or {}
+                    sw = int((resources or {}).get("width") or 0)
+                    sh = int((resources or {}).get("height") or 0)
+                    if ra in res_regions and rb in res_regions and sw > 0 and sh > 0:
+                        from . import render as short_render
+
+                        heads = (resources or {}).get("heads") or {}
+                        cbox = (resources or {}).get("content_box")
+                        ca = short_render.compute_detail_crop(
+                            res_regions[ra], (sw, sh), heads=heads, content_box=cbox, zoom=1.0
+                        )
+                        cb = short_render.compute_detail_crop(
+                            res_regions[rb], (sw, sh), heads=heads, content_box=cbox, zoom=1.0
+                        )
+                        if _crop_iou(ca, cb) < 0.55:
+                            continue
                 raise ShortError(
                     "short_plan_invalid",
                     (
@@ -530,7 +566,10 @@ def generate_plan(
     if provider is None or spec is None:
         spec, provider = _resolve_model(pdir)
 
-    sys_msg = "Return exactly one valid bti.short/2 JSON object. No commentary, no markdown fences."
+    sys_msg = (
+        'Return exactly one valid bti.short/2 JSON object (or {"blocked":"no supported turn"} if unsupported). '
+        "No commentary, no markdown fences."
+    )
     base_prompt = build_prompt(outline, narration, res, main_title=main_title)
     prompt = base_prompt
     reviewer = review_provider or provider
@@ -538,27 +577,31 @@ def generate_plan(
 
     for attempt in (1, 2, 3):
         raw = provider(spec, sys_msg, prompt, timeout=float(spec.get("timeout") or 300.0))
+        blocked_detail: str | None = None
         try:
             cand = extract_json_object(raw)
-            norm, frames = validate_plan(cand, pdir, outline, narration, resources=res)
-            try:
-                review_res = story_gate.review_copy(norm, facts, beats, reg_labels, reviewer, spec)
-            except ValueError as exc:
-                raise ShortError("short_unsupported_claim", str(exc), fields=["cards"]) from exc
-            compiled, timeline = compile_timeline(norm, frames)
-            report = {
-                "ok": True,
-                "schema": SCHEMA,
-                "supplied": False,
-                "attempts": attempt,
-                "frames": compiled["frames"],
-                "duration_s": compiled["duration_s"],
-                "climax_t": compiled["climax_t"],
-                "timeline": timeline,
-                "review": review_res,
-                "semantic_checked": True,
-            }
-            return compiled, frames, report
+            if "blocked" in cand:
+                blocked_detail = f"plan blocked: {cand.get('blocked')}"
+            else:
+                norm, frames = validate_plan(cand, pdir, outline, narration, resources=res)
+                try:
+                    review_res = story_gate.review_copy(norm, facts, beats, reg_labels, reviewer, spec)
+                except ValueError as exc:
+                    raise ShortError("short_unsupported_claim", str(exc), fields=["cards"]) from exc
+                compiled, timeline = compile_timeline(norm, frames)
+                report = {
+                    "ok": True,
+                    "schema": SCHEMA,
+                    "supplied": False,
+                    "attempts": attempt,
+                    "frames": compiled["frames"],
+                    "duration_s": compiled["duration_s"],
+                    "climax_t": compiled["climax_t"],
+                    "timeline": timeline,
+                    "review": review_res,
+                    "semantic_checked": True,
+                }
+                return compiled, frames, report
         except ShortError as exc:
             last_err = exc
             if attempt == 3:
@@ -571,6 +614,8 @@ def generate_plan(
                 + "Fix ONLY the reported issue(s) while keeping all valid cards, citations, and structure intact. "
                 + "Return exactly one corrected bti.short/2 JSON object."
             )
+        if blocked_detail is not None:
+            raise ShortError("short_plan_invalid", blocked_detail)
 
     raise last_err or ShortError("short_plan_invalid", "Failed to generate a valid bti.short/2 plan")
 

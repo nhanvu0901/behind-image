@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from bti.shorts import story_gate
+from bti.shorts import plan as sp, story_gate
 
 
 def _refs(plan: dict):
@@ -172,6 +172,8 @@ def test_review_copy_accepts_fenced_json_and_rejects_failures(hunters_v2_a: dict
                 "bridge": True,
                 "original": True,
                 "nameless": True,
+                "plain_english": True,
+                "strong_evidence": True,
                 "errors": [],
             })
             + "\n```"
@@ -188,25 +190,33 @@ def test_review_copy_accepts_fenced_json_and_rejects_failures(hunters_v2_a: dict
             "bridge": True,
             "original": True,
             "nameless": True,
+            "plain_english": True,
+            "strong_evidence": True,
             "errors": ["s07: invented motive"],
         })
 
     with pytest.raises(ValueError, match="s07: invented motive"):
         story_gate.review_copy(hunters_v2_a, facts, beats, regions, fail_provider, {})
 
-    def fail_nameless_provider(spec, sys_msg, user_msg, timeout=120.0):
-        return json.dumps({
+    for bad_key in ("nameless", "plain_english", "strong_evidence"):
+        payload = {
             "grounded": True,
             "dependency": True,
             "reframe": True,
             "bridge": True,
             "original": True,
-            "nameless": False,
+            "nameless": True,
+            "plain_english": True,
+            "strong_evidence": True,
             "errors": [],
-        })
+        }
+        payload[bad_key] = False
 
-    with pytest.raises(ValueError, match="story review failed"):
-        story_gate.review_copy(hunters_v2_a, facts, beats, regions, fail_nameless_provider, {})
+        def fail_key_provider(spec, sys_msg, user_msg, timeout=120.0, _payload=payload):
+            return json.dumps(_payload)
+
+        with pytest.raises(ValueError, match="story review failed"):
+            story_gate.review_copy(hunters_v2_a, facts, beats, regions, fail_key_provider, {})
 
     frames = story_gate.gate(hunters_v2_a, facts, beats, regions, ok_provider, {})
     assert sum(frames) == 960
@@ -218,41 +228,105 @@ def test_review_copy_accepts_fenced_json_and_rejects_failures(hunters_v2_a: dict
         ("Notice Giovanni standing beside the open bed.", "Giovanni"),
         ("But Van Eyck painted the mirror himself.", "Van"),
         ("Even in Bruges, the street stays empty.", "Bruges"),
+        ("Even in bruges, the street stays empty.", "bruges"),
+        ("BRUGES stays quiet behind that window.", "BRUGES"),
         ("Bruegel painted the hunters heading downhill.", "Bruegel"),
+        ("Nicolaes ordered this whole set of panels.", "Nicolaes"),
+        ("Jan worked on the upper layer carefully.", "Jan"),
         ("Eligius wears the bright red bishop hat.", "Eligius"),
     ],
 )
 def test_check_copy_rejects_proper_names_on_cards(hunters_v2_a: dict, bad_text: str, expected_word: str):
     p = copy.deepcopy(hunters_v2_a)
     facts, beats, regions = _refs(p)
-    # Include harvested proper names mid-sentence in facts/beats to catch sentence-initial names too.
-    facts["f16"] = "(established) Scans from Inside Bruegel revealed a late change."
+    # Include harvested proper names (mid-sentence + sentence-initial multi-word + nobiliary particle).
+    facts["f16"] = "(established) Scans from Inside Bruegel revealed a late change in Bruges."
+    facts["f24"] = "(established) Nicolaes Jongelinck ordered the set of seasons panels."
+    facts["f25"] = "(established) Jan van Eyck painted the room."
     beats["b0016"] = "The saint Eligius sits behind the wooden counter."
     p["cards"][4]["text"] = bad_text
     with pytest.raises(ValueError, match=f"proper name '{expected_word}'"):
         story_gate.check_copy(p, facts, beats, regions)
 
 
-def test_check_copy_allows_safe_pronouns_months_and_titled_metadata(hunters_v2_a: dict):
+def test_check_copy_allows_safe_words_clause_starts_and_context_terms(hunters_v2_a: dict):
     p = copy.deepcopy(hunters_v2_a)
     # Title and description keep artist/painting names allowed
     assert "Bruegel" in p["title"]
     assert "Bruegel" in p["description"]
-    # Safe allowlist words mid-sentence on cards pass
-    p["cards"][4]["text"] = "Wait until May, when I'd walk this road."
     facts, beats, regions = _refs(p)
-    facts["f16"] = "(established) Scans from Inside Bruegel showed the change."
-    frames = story_gate.check_copy(p, facts, beats, regions)
-    assert len(frames) == 11
+    facts["f16"] = "(established) Scans from Inside Bruegel showed Latin text near a Bible."
+    for text in (
+        "Wait until May, when I'd walk this road.",
+        "Look at the Latin inscription above.",
+        "An X-ray shows another hand under paint.",
+        "On Christmas, the open Bible stays here.",
+        "Wait until Sunday, when the room clears.",
+        "But look here—The hand is open.",
+        "But look here–The hand is open.",
+        'But he writes "The painter was here."',
+        "But he writes “The painter was here.”",
+        "Look at the hand of God above.",
+        "Look at the face of Christ here.",
+        "Only Death waits behind that door.",
+    ):
+        cand = copy.deepcopy(p)
+        cand["cards"][4]["text"] = text
+        frames = story_gate.check_copy(cand, facts, beats, regions)
+        assert len(frames) == 11
 
 
-def test_harvest_ignores_certainty_prefix_and_lowercase_common_words(hunters_v2_a: dict):
+def test_harvest_ignores_certainty_prefix_lowercase_and_title_case_words(hunters_v2_a: dict):
     p = copy.deepcopy(hunters_v2_a)
     facts, beats, regions = _refs(p)
     # Certainty prefix "(established) " must not make sentence-initial "None" / "Even" look mid-sentence.
     facts["f09"] = "(established) Even villagers work by the fire; hunters walk in snow."
+    facts["f10"] = "(established) From the Book of Hours to the Italian Portrait."
     beats["b0015"] = "In The Hunters in the Snow, three hunters return."
     p["cards"][4]["text"] = "None of the hunters looks back at us."
     p["cards"][7]["text"] = "Even by the fire, the villagers are working."
     frames = story_gate.check_copy(p, facts, beats, regions)
     assert len(frames) == 11
+
+    # "Snow" appears lowercase in facts -> NOT harvested. "Portrait" / "Book" / "Italian" excluded.
+    harvested = story_gate._harvest_proper_names(facts, beats)
+    for w in ("snow", "book", "italian", "portrait", "none", "even"):
+        assert w not in harvested
+
+
+def test_max_words_card_is_11_and_rejects_12_words(hunters_v2_a: dict):
+    assert story_gate.MAX_WORDS_CARD == 11
+    p = copy.deepcopy(hunters_v2_a)
+    p["cards"][4]["text"] = "None of the tired hunters on this ridge looks back at us."
+    assert story_gate.word_count(p["cards"][4]["text"]) == 12
+    facts, beats, regions = _refs(p)
+    with pytest.raises(ValueError, match="outside 4..11"):
+        story_gate.check_copy(p, facts, beats, regions)
+
+
+@pytest.mark.parametrize(
+    "bad_text",
+    [
+        "Notice her dark mourning attire near the bed.",
+        "The dark palette makes this room feel cold.",
+        "One tentative guess links this to a loss.",
+        "These black clothes read like a quiet funeral.",
+        "That small mark symbolizes a hidden promise here.",
+        "The tiny scene depicts winter chores outside.",
+    ],
+)
+def test_check_copy_rejects_banned_jargon(hunters_v2_a: dict, bad_text: str):
+    p = copy.deepcopy(hunters_v2_a)
+    p["cards"][4]["text"] = bad_text
+    facts, beats, regions = _refs(p)
+    with pytest.raises(ValueError, match="banned museum/hedging jargon"):
+        story_gate.check_copy(p, facts, beats, regions)
+
+
+def test_compile_timeline_round_trips_through_rendered_gate(hunters_v2_a: dict):
+    facts, beats, regions = _refs(hunters_v2_a)
+    frames = story_gate.check_copy(hunters_v2_a, facts, beats, regions)
+    assert isinstance(frames, list)
+    compiled, _timeline = sp.compile_timeline(hunters_v2_a, frames)
+    verified_total = story_gate.check_copy(compiled, facts, beats, regions, rendered=True)
+    assert verified_total == compiled["frames"] == 960
