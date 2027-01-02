@@ -86,6 +86,10 @@ def resolve_music_label(pdir: Path, music_row: dict[str, Any] | None = None) -> 
     work = str(row.get("work") or "").strip()
     piece = title or work
     if composer and piece:
+        piece_cf = piece.casefold()
+        comp_cf = composer.casefold()
+        if piece_cf.startswith(f"{comp_cf} - ") or piece_cf.startswith(f"{comp_cf} — "):
+            return piece
         return f"{composer} - {piece}"
     if piece:
         return piece

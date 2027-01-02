@@ -147,3 +147,56 @@ def test_render_mux_and_verify_real_ffmpeg(short_project: Path, hunters_v2_a: di
     assert vs["codec_name"] == "h264"
     assert vs["pix_fmt"] == "yuv420p"
     assert vs["color_space"] == "bt709"
+
+
+def test_inward_zoom_crop_preserves_exact_center_and_avoids_head_drift(tmp_path: Path, monkeypatch):
+    start_crop = (400.0, 200.0, 1300.0, 1800.0)
+    end_crop = render.inward_zoom_crop(start_crop, render.PUSH_IN_ZOOM)
+
+    start_cx = 0.5 * (start_crop[0] + start_crop[2])
+    start_cy = 0.5 * (start_crop[1] + start_crop[3])
+    end_cx = 0.5 * (end_crop[0] + end_crop[2])
+    end_cy = 0.5 * (end_crop[1] + end_crop[3])
+    assert abs(end_cx - start_cx) < 1e-6
+    assert abs(end_cy - start_cy) < 1e-6
+    assert end_crop[0] >= start_crop[0] and end_crop[1] >= start_crop[1]
+    assert end_crop[2] <= start_crop[2] and end_crop[3] <= start_crop[3]
+    assert abs((end_crop[2] - end_crop[0]) / (end_crop[3] - end_crop[1]) - render.WIDTH / render.HEIGHT) < 1e-6
+
+    # If zooming 3.5% inward would clip a head fully inside start_crop, hold at start_crop instead of panning.
+    src_size = (3000, 3000)
+    head_near_edge = {"EDGE_HEAD": ((start_crop[0] + 2.0) / 3000.0, 1000.0 / 3000.0, (start_crop[0] + 80.0) / 3000.0, 1120.0 / 3000.0)}
+    assert render.check_head_clipping(start_crop, src_size, head_near_edge) == []
+    assert render.check_head_clipping(end_crop, src_size, head_near_edge) == ["EDGE_HEAD"]
+    held = render._safe_push_in_crop(start_crop, src_size, head_near_edge, render.PUSH_IN_ZOOM)
+    assert held == start_crop
+
+    # End-to-end check inside render_picture: even with a head positioned where independent zoom calls diverge,
+    # every frame stays strictly centered on crop0's exact center with zero sideways drift.
+    img_path = tmp_path / "arnolfini_like.jpg"
+    make_painting(img_path, 3000, 4000)
+    recorded_crops: list[tuple[float, float, float, float]] = []
+    real_warp = render._warp_crop
+
+    def _spy_warp(src_rgb, crop):
+        recorded_crops.append(crop)
+        return real_warp(src_rgb, crop)
+
+    monkeypatch.setattr(render, "_warp_crop", _spy_warp)
+
+    region = (0.35, 0.30, 0.65, 0.65)
+    c0 = render.compute_detail_crop(region, (3000, 4000), heads={}, zoom=1.0)
+    # Place a head right across the boundary where zoom=1.035 would trigger a sideways nudge
+    edge_x0 = c0[0] + 0.01 * (c0[2] - c0[0])
+    heads = {"SIDE_HEAD": (edge_x0 / 3000.0, 0.42, (edge_x0 + 90.0) / 3000.0, 0.49)}
+    plan = {"cards": [{"id": "s03", "mode": "detail_crop", "region": "REG", "motion": "push_in", "text": "Look closely."}]}
+    tl = [{"id": "s03", "mode": "detail_crop", "region": "REG", "motion": "push_in", "start_frame": 0, "end_frame": 12}]
+    resources = {"full_image": str(img_path), "regions": {"REG": region}, "heads": heads, "content_box": None}
+
+    tools = resolve_test_tools()
+    render.render_picture(plan, tl, resources, tmp_path / "s03.mp4", tools=tools, fps=30)
+    assert len(recorded_crops) == 12
+    cxs = [0.5 * (c[0] + c[2]) for c in recorded_crops]
+    cys = [0.5 * (c[1] + c[3]) for c in recorded_crops]
+    assert max(cxs) - min(cxs) < 1e-6
+    assert max(cys) - min(cys) < 1e-6

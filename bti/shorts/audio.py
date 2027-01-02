@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +33,27 @@ _PCM_SR = 8000
 _ALLOWED_LICENSES = frozenset({"CC0", "Public domain"})
 _POLICY_FILE = "shorts_music.json"
 _CACHE_FILE = "shorts_rms_cache.json"
+_FAST_TEMPO_RE = re.compile(
+    r"\b(?:vivace|allegro|allegretto|presto|prestissimo|scherzo|galop|march|marcia|rondo|polka|waltz|valse|tarantella|gigue|bourr[eé]e|courante|badinerie|capriccio|toccata|finale|agitato|con fuoco|furioso|con brio)\b",
+    re.I,
+)
+_SLOW_EMOTIONAL_RE = re.compile(
+    r"\b(?:adagio|largo|larghetto|lento|grave|andante|air|sarabande|nocturne|prelude|pr[eé]lude|elegy|el[eé]gie|lament|pavane|berceuse|lacrimosa|requiem|meditation|m[eé]ditation|chaconne|chant|cantabile|sostenuto|des pas|moonlight|gymnop[eé]die|gnossienne)\b",
+    re.I,
+)
+_MOOD_BONUS = 1.5
+_DIVERSITY_SCORE_BAND = 2.0
+_DIVERSITY_MIN_LIFT_DB = 1.5
+_DIVERSITY_POOL_SIZE = 5
+
+
+def _track_label(row: dict[str, Any]) -> str:
+    parts = [
+        str(row.get("composer") or "").strip(),
+        str(row.get("work") or "").strip(),
+        str(row.get("title") or "").strip(),
+    ]
+    return " ".join(p for p in parts if p)
 
 
 def _ffmpeg_cmd(ffmpeg: str | list[str] | None) -> list[str]:
@@ -298,28 +321,44 @@ def select_short_music(
     if not candidates:
         raise ShortError("short_audio_failed", "No approved music recordings found for Short.")
 
+    # Reject fast/bouncy movements unless doing so leaves zero eligible candidates.
+    calm_candidates = [(row, path) for row, path in candidates if not _FAST_TEMPO_RE.search(_track_label(row))]
+    if calm_candidates:
+        candidates = calm_candidates
+
     cache_path = mdir / _CACHE_FILE
-    best: dict[str, Any] | None = None
+    scored_candidates: list[dict[str, Any]] = []
     for row, path in candidates:
         curve = cached_rms_curve(row, path, cache_path, ffmpeg=ff, bin_s=RMS_BIN_S)
         scored = score_music_window(curve, duration_s, climax_t, bin_s=RMS_BIN_S)
         if scored is None:
             continue
-        if best is None or scored["score"] > best["score"]:
-            best = {
-                "row": row,
-                "path": path,
-                "start_s": scored["start_s"],
-                "end_s": scored["end_s"],
-                "peak_s": scored["peak_s"],
-                "lift_db": scored["lift_db"],
-                "align_err": scored["align_err"],
-                "score": scored["score"],
-            }
+        label = _track_label(row)
+        mood_bonus = _MOOD_BONUS if (row.get("calm") is True or _SLOW_EMOTIONAL_RE.search(label)) else 0.0
+        scored_candidates.append({
+            "row": row,
+            "path": path,
+            "start_s": scored["start_s"],
+            "end_s": scored["end_s"],
+            "peak_s": scored["peak_s"],
+            "lift_db": scored["lift_db"],
+            "align_err": scored["align_err"],
+            "score": round(scored["score"] + mood_bonus, 4),
+        })
 
-    if best is None:
+    if not scored_candidates:
         raise ShortError("short_audio_failed", "No approved music recordings yielded a valid climax window.")
-    return best
+
+    scored_candidates.sort(key=lambda item: (-item["score"], str(item["row"].get("id") or "")))
+    best_score = scored_candidates[0]["score"]
+    pool = [
+        item for item in scored_candidates
+        if item["score"] >= best_score - _DIVERSITY_SCORE_BAND and item["lift_db"] >= _DIVERSITY_MIN_LIFT_DB
+    ][:_DIVERSITY_POOL_SIZE]
+    if len(pool) > 1:
+        idx = zlib.crc32(pdir.name.encode("utf-8")) % len(pool)
+        return pool[idx]
+    return pool[0] if pool else scored_candidates[0]
 
 
 def master_short_music(
@@ -389,8 +428,8 @@ def master_short_music(
         return {
             **mastered,
             "recording_id": str(row.get("id") or ""),
-            "title": str(row.get("title") or row.get("work") or ""),
-            "composer": str(row.get("composer") or ""),
+            "title": str(row.get("title") or row.get("work") or "").strip(),
+            "composer": str(row.get("composer") or "").strip(),
             "start_s": round(start_s, 3),
             "end_s": round(start_s + float(duration_s), 3),
             "peak_s": float(selection.get("peak_s") or 0.0),

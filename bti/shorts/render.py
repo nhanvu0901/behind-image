@@ -189,6 +189,53 @@ def compute_detail_crop(
     return (cx0, cy0, cx1, cy1)
 
 
+def inward_zoom_crop(
+    start_crop: tuple[float, float, float, float],
+    zoom: float,
+) -> tuple[float, float, float, float]:
+    """Shrink `start_crop` strictly symmetrically around its exact center by `zoom`."""
+    cx0, cy0, cx1, cy1 = (float(v) for v in start_crop)
+    if zoom <= 1.0:
+        return (cx0, cy0, cx1, cy1)
+    sw = max(0.0, cx1 - cx0)
+    sh = max(0.0, cy1 - cy0)
+    cx = 0.5 * (cx0 + cx1)
+    cy = 0.5 * (cy0 + cy1)
+    ew = sw / float(zoom)
+    eh = sh / float(zoom)
+    return (cx - 0.5 * ew, cy - 0.5 * eh, cx + 0.5 * ew, cy + 0.5 * eh)
+
+
+def _safe_push_in_crop(
+    crop0: tuple[float, float, float, float],
+    source_size: tuple[int, int],
+    heads: dict[str, tuple[float, float, float, float]] | None,
+    zoom: float,
+    *,
+    content_box: tuple[float, float, float, float] | None = None,
+) -> tuple[float, float, float, float]:
+    """Apply centered `inward_zoom_crop` respecting upscale ceiling and avoiding new head clips."""
+    if zoom <= 1.0:
+        return crop0
+    sw = float(source_size[0])
+    bound_w = (
+        min(sw, float(content_box[2])) - max(0.0, float(content_box[0]))
+        if content_box is not None
+        else sw
+    )
+    min_cw = min(max(1.0, bound_w), max(270.0, WIDTH / MAX_UPSCALE))
+    crop0_w = max(0.0, crop0[2] - crop0[0])
+    eff_zoom = min(float(zoom), crop0_w / max(min_cw, 1e-6))
+    if eff_zoom <= 1.0:
+        return crop0
+    cand = inward_zoom_crop(crop0, eff_zoom)
+    clipped_start = set(check_head_clipping(crop0, source_size, heads))
+    clipped_end = set(check_head_clipping(cand, source_size, heads))
+    if clipped_end - clipped_start:
+        return crop0
+    return cand
+
+
 def check_head_clipping(
     crop: tuple[float, float, float, float],
     source_size: tuple[int, int],
@@ -524,7 +571,8 @@ def render_picture(
                 rbox = regions[rname]
                 crop0 = compute_detail_crop(rbox, src_size, heads=heads, content_box=content_box, zoom=1.0)
                 end_zoom = PUSH_IN_ZOOM if motion == "push_in" else 1.0
-                crop1 = compute_detail_crop(rbox, src_size, heads=heads, content_box=content_box, zoom=end_zoom)
+                crop1 = _safe_push_in_crop(crop0, src_size, heads, end_zoom, content_box=content_box)
+                card_motion = "push_in" if crop1 != crop0 else "hold"
 
                 clipped_start = check_head_clipping(crop0, src_size, heads)
                 clipped_end = check_head_clipping(crop1, src_size, heads)
@@ -541,7 +589,7 @@ def render_picture(
                 for i in range(n_frames):
                     if ctx is not None and ctx.cancelled():
                         raise ShortError("short_render_failed", "Short render cancelled", retry="later")
-                    u = i / max(1, n_frames - 1) if motion == "push_in" and n_frames > 1 else 0.0
+                    u = i / max(1, n_frames - 1) if card_motion == "push_in" and n_frames > 1 else 0.0
                     s = u * u * (3.0 - 2.0 * u)
                     crop = (
                         crop0[0] + (crop1[0] - crop0[0]) * s,
